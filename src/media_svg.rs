@@ -1,33 +1,31 @@
-//! Draws an SVG file nobody vouches for. The boundary is the renderer's own setup: it gets no way to
-//! load anything but small pictures embedded in the file, so no path, share or address is ever
-//! opened. The renderer trusts its input in other ways, so drawings that would unfold into too many
-//! elements or too much memory are refused before they reach it.
+//! Draws an SVG file nobody vouches for, in a short-lived process of its own (`cozzle draw-svg`). A
+//! small file can ask the renderer for endless work or memory, so that process stops itself at a
+//! memory limit and is stopped at a time limit; a crash stays in it too. The renderer gets no way to
+//! load anything outside the file, so no path, share or address is ever opened.
 
-use std::collections::HashMap;
-use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io::{Read as _, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
-use image::{Frame, ImageFormat, ImageReader, RgbaImage};
+use image::{Frame, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{FontResolver, Group, ImageHrefResolver, ImageKind, Node, Options, Paint, Tree, fontdb, roxmltree};
+use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Tree, fontdb};
 
-use crate::media::Problem;
+use crate::media::{PrivateDir, Problem, failed, run_for};
 
-/// Text size from which a file no longer gets drawn.
-const MAX_TEXT: usize = 50 * 1024 * 1024;
-/// Elements after every reference is followed, with long values counted as more than one.
-const MAX_ELEMENTS: u64 = 1_000_000;
-const VALUE_PER_ELEMENT: usize = 512;
-/// Elements inside elements, through references too.
-const MAX_DEPTH: usize = 256;
+/// First argument that makes the app draw an SVG instead of opening a window.
+pub const ARG: &str = "draw-svg";
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// Far above what exported drawings take.
+const MAX_MEMORY: usize = 768 * 1024 * 1024;
+const MEMORY_CHECK: Duration = Duration::from_millis(5);
+/// How the drawing process says the file is no SVG. Any other failure means it gave up.
+const EXIT_CORRUPT: i32 = 1;
+const EXIT_GAVE_UP: i32 = 2;
 /// The renderer calls itself once per level.
 const STACK: usize = 64 * 1024 * 1024;
-/// Pixels that layers, patterns and embedded pictures may take at once.
-const MAX_PIXELS: f64 = 128. * 1024. * 1024.;
-/// What written-out XML entities may add to the text.
-const MAX_ENTITY: usize = 1024;
-const MAX_ENTITY_TEXT: usize = 64 * 1024 * 1024;
 /// A drawing is made this much larger than its own size, within these sides, so zooming stays sharp.
 const OVERSAMPLE: f32 = 4.;
 const SIDES: (f32, f32) = (1024., 4096.);
@@ -39,230 +37,151 @@ pub struct Drawing {
     pub height: f32,
 }
 
-pub fn draw(bytes: Vec<u8>) -> Result<Drawing, Problem> {
-    // Its own thread, because background threads have small stacks.
-    let work = std::thread::Builder::new().stack_size(STACK).spawn(move || draw_here(&bytes));
-    let work = work.map_err(|e| Problem::Read(crate::workspace::io_reason(&e)))?;
-    work.join().unwrap_or(Err(Problem::Corrupt))
+impl Drawing {
+    fn to_bytes(&self) -> Vec<u8> {
+        let pixels = self.frame.buffer();
+        let sides = [pixels.width().to_le_bytes(), pixels.height().to_le_bytes()];
+        [&self.width.to_le_bytes(), &self.height.to_le_bytes(), &sides[0], &sides[1], &pixels.as_raw()[..]].concat()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (head, pixels) = bytes.split_at_checked(16)?;
+        let part = |at: usize| head[at..at + 4].try_into().ok();
+        let frame = RgbaImage::from_raw(u32::from_le_bytes(part(8)?), u32::from_le_bytes(part(12)?), pixels.to_vec())?;
+        Some(Self { frame: Frame::new(frame), width: f32::from_le_bytes(part(0)?), height: f32::from_le_bytes(part(4)?) })
+    }
 }
 
-fn draw_here(bytes: &[u8]) -> Result<Drawing, Problem> {
-    if bytes.len() > MAX_TEXT {
-        return Err(Problem::TooLarge);
+/// Draws the SVG file at `path` in another process.
+pub fn draw(path: &Path) -> Result<Drawing, Problem> {
+    // The test program has no `draw-svg`; `tests/draw_svg.rs` covers the process.
+    if cfg!(test) {
+        return draw_here(&std::fs::read(path).map_err(failed)?).ok_or(Problem::Corrupt);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| Problem::Corrupt)?;
-    if !has_small_entities(text) {
-        return Err(Problem::TooLarge);
+    let dir = PrivateDir::new().map_err(failed)?;
+    let out = dir.0.join("out");
+    let mut command = Command::new(std::env::current_exe().map_err(failed)?);
+    command.arg(ARG).stdin(std::fs::File::open(path).map_err(failed)?);
+    command.stdout(std::fs::File::create(&out).map_err(failed)?).stderr(Stdio::null());
+    match run_for(&mut command, TIMEOUT, &out) {
+        Some(0) => Drawing::from_bytes(&std::fs::read(&out).map_err(failed)?).ok_or(Problem::TooComplex),
+        Some(EXIT_CORRUPT) => Err(Problem::Corrupt),
+        _ => Err(Problem::TooComplex),
     }
-    let options =
-        roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: MAX_ELEMENTS as u32, ..Default::default() };
-    let doc = roxmltree::Document::parse_with_options(text, options).map_err(|_| Problem::Corrupt)?;
-    if Unfolded::count(&doc).is_none_or(|n| n > MAX_ELEMENTS) {
-        return Err(Problem::TooLarge);
-    }
-    let tree = Tree::from_xmltree(&doc, &sealed_options()).map_err(|_| Problem::Corrupt)?;
-    let (width, height) = (tree.size().width(), tree.size().height());
-    let longest = width.max(height);
-    let mut scale = (longest * OVERSAMPLE).clamp(SIDES.0, SIDES.1) / longest;
-    // Layers shrink with the drawing.
-    let fits = |scale: f32| {
-        let canvas = f64::from(width * scale) * f64::from(height * scale);
-        let mut layers = Layers { left: MAX_ELEMENTS, canvas };
-        layers.weigh(tree.root(), f64::from(scale)).map(|peak| peak + canvas <= MAX_PIXELS)
+}
+
+/// The drawing process: an SVG on standard input, `Drawing::to_bytes` on standard output.
+pub fn run() -> ! {
+    end_quietly_on_crash();
+    std::thread::spawn(|| {
+        loop {
+            if memory_in_use() > MAX_MEMORY {
+                std::process::exit(EXIT_GAVE_UP);
+            }
+            std::thread::sleep(MEMORY_CHECK);
+        }
+    });
+    let mut bytes = Vec::new();
+    let is_read = std::io::stdin().read_to_end(&mut bytes).is_ok();
+    // Its own thread for the larger stack.
+    let work = std::thread::Builder::new().stack_size(STACK).spawn(move || draw_here(&bytes));
+    let code = match work.map(|work| work.join()) {
+        Ok(Ok(Some(drawing))) if is_read && std::io::stdout().write_all(&drawing.to_bytes()).is_ok() => 0,
+        Ok(Ok(None)) => EXIT_CORRUPT,
+        _ => EXIT_GAVE_UP,
     };
-    while !fits(scale).ok_or(Problem::TooLarge)? {
-        scale /= 2.;
-        if longest * scale < 64. {
-            return Err(Problem::TooLarge);
+    std::process::exit(code);
+}
+
+/// Without this the system tells the user that cozzle crashed.
+fn end_quietly_on_crash() {
+    #[cfg(unix)]
+    {
+        extern "C" fn end(_: libc::c_int) {
+            // SAFETY: `_exit` is allowed in a signal handler and does not return.
+            unsafe { libc::_exit(EXIT_GAVE_UP) }
+        }
+        // SAFETY: `action` is plain data, and the handler makes one call that signal handlers may make. It
+        // runs on the spare stack that Rust gives every thread, because the thread's own may be full.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = end as extern "C" fn(libc::c_int) as usize;
+            action.sa_flags = libc::SA_ONSTACK;
+            for signal in [libc::SIGSEGV, libc::SIGBUS, libc::SIGABRT] {
+                libc::sigaction(signal, &action, std::ptr::null_mut());
+            }
         }
     }
+    #[cfg(windows)]
+    // SAFETY: sets a flag of this process.
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SEM_NOGPFAULTERRORBOX, SetErrorMode};
+        SetErrorMode(SEM_NOGPFAULTERRORBOX);
+    }
+}
+
+/// Memory of this process in bytes, without files it only maps (fonts).
+#[cfg(target_os = "macos")]
+fn memory_in_use() -> usize {
+    // SAFETY: the call fills plain data of the kind its second argument names.
+    unsafe {
+        let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+        libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut info).cast());
+        info.ri_phys_footprint as usize
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn memory_in_use() -> usize {
+    // Pages: total, resident, shared with files.
+    let pages = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    let mut pages = pages.split(' ').skip(1).map(|n| n.parse::<usize>().unwrap_or(0));
+    let own = pages.next().unwrap_or(0).saturating_sub(pages.next().unwrap_or(0));
+    // SAFETY: reads a constant of the system.
+    own * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize
+}
+
+#[cfg(windows)]
+fn memory_in_use() -> usize {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    // SAFETY: the call fills plain data of the size given with it.
+    unsafe {
+        let mut info: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        K32GetProcessMemoryInfo(windows_sys::Win32::System::Threading::GetCurrentProcess(), &mut info, size);
+        info.PagefileUsage
+    }
+}
+
+/// None for a file that is no SVG.
+fn draw_here(bytes: &[u8]) -> Option<Drawing> {
+    let tree = Tree::from_data(bytes, &sealed_options()).ok()?;
+    let (width, height) = (tree.size().width(), tree.size().height());
+    let longest = width.max(height);
+    let scale = (longest * OVERSAMPLE).clamp(SIDES.0, SIDES.1) / longest;
     let side = |length: f32| (length * scale).round().max(1.) as u32;
-    let mut pixmap = Pixmap::new(side(width), side(height)).ok_or(Problem::TooLarge)?;
+    let mut pixmap = Pixmap::new(side(width), side(height))?;
     resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let mut image = RgbaImage::new(pixmap.width(), pixmap.height());
     for (to, from) in image.pixels_mut().zip(pixmap.pixels()) {
         let color = from.demultiply();
         to.0 = [color.blue(), color.green(), color.red(), color.alpha()];
     }
-    Ok(Drawing { frame: Frame::new(image), width: width.round(), height: height.round() })
+    Some(Drawing { frame: Frame::new(image), width: width.round(), height: height.round() })
 }
 
-/// Whether the document's entities stay small written out. The XML reader limits how deep they go,
-/// not how much text they make.
-fn has_small_entities(text: &str) -> bool {
-    let mut longest = 0;
-    for declared in text.split("<!ENTITY").skip(1) {
-        let Some(start) = declared.find(['"', '\'']) else { return false };
-        let quote = &declared[start..start + 1];
-        let Some(value) = declared[start + 1..].split_once(quote).map(|(value, _)| value) else { return false };
-        // Entities made of entities grow with every level; drawings do not need them.
-        if value.len() > MAX_ENTITY || value.replace("&#", "").contains('&') {
-            return false;
-        }
-        longest = longest.max(value.len());
-    }
-    text.matches('&').count().saturating_mul(longest) <= MAX_ENTITY_TEXT
-}
-
-/// How many elements a document has after every reference is followed. `<use>`, markers and masks
-/// that refer to each other can make a short file endless.
-struct Unfolded<'a, 'b> {
-    by_id: HashMap<&'a str, Vec<roxmltree::Node<'a, 'b>>>,
-    /// References in a style sheet can apply to any element.
-    styled: Vec<&'a str>,
-    /// None while the element is being counted.
-    known: HashMap<roxmltree::NodeId, Option<u64>>,
-}
-
-impl<'a, 'b> Unfolded<'a, 'b> {
-    /// None for a document that refers to itself or goes too deep.
-    fn count(doc: &'a roxmltree::Document<'b>) -> Option<u64> {
-        let mut by_id: HashMap<&str, Vec<_>> = HashMap::new();
-        let mut styled = Vec::new();
-        for node in doc.descendants().filter(|n| n.is_element()) {
-            if let Some(id) = node.attribute("id") {
-                by_id.entry(id).or_default().push(node);
-            }
-            if node.tag_name().name() == "style" {
-                node.children().filter_map(|c| c.text()).for_each(|text| styled.extend(style_references(text)));
-            }
-        }
-        Self { by_id, styled, known: HashMap::new() }.element(doc.root_element(), 0)
-    }
-
-    fn element(&mut self, node: roxmltree::Node<'a, 'b>, depth: usize) -> Option<u64> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        if let Some(known) = self.known.get(&node.id()) {
-            return *known;
-        }
-        self.known.insert(node.id(), None);
-        let text = node.attributes().map(|a| a.value().len()).sum::<usize>() + node.text().map_or(0, str::len);
-        let mut total = 1 + (text / VALUE_PER_ELEMENT) as u64;
-        // A marker is drawn at every corner of its line.
-        let corners = node.attribute("d").or(node.attribute("points")).map_or(1, |line| line.len() as u64 / 2 + 1);
-        let mut references: Vec<(&str, bool)> = Vec::new();
-        for attribute in node.attributes() {
-            let (name, value) = (attribute.name(), attribute.value());
-            if name == "href" {
-                references.extend(value.trim().strip_prefix('#').map(|id| (id, false)));
-            }
-            let is_marker = name.starts_with("marker") || value.contains("marker");
-            references.extend(style_references(value).map(|id| (id, is_marker)));
-        }
-        if !matches!(node.tag_name().name(), "style" | "defs" | "stop") {
-            references.extend(self.styled.iter().map(|id| (*id, true)));
-        }
-        for (id, is_marker) in references {
-            for target in self.by_id.get(id).cloned().unwrap_or_default() {
-                // Gradients are small and shared.
-                if !matches!(target.tag_name().name(), "linearGradient" | "radialGradient") {
-                    let times = if is_marker { corners } else { 1 };
-                    total = total.saturating_add(self.element(target, depth + 1)?.saturating_mul(times));
-                }
-            }
-        }
-        for child in node.children().filter(|c| c.is_element()) {
-            total = total.saturating_add(self.element(child, depth + 1)?);
-        }
-        self.known.insert(node.id(), Some(total));
-        Some(total)
-    }
-}
-
-/// The ids in `url(#id)`.
-fn style_references(text: &str) -> impl Iterator<Item = &str> {
-    text.split("url(").skip(1).filter_map(|rest| {
-        let id = rest.split(')').next()?.trim().trim_matches(['"', '\'']).trim();
-        id.strip_prefix('#')
-    })
-}
-
-/// Memory the renderer needs beside the canvas, in pixels.
-struct Layers {
-    /// Elements still allowed. Shared masks are drawn again at each use.
-    left: u64,
-    canvas: f64,
-}
-
-impl Layers {
-    /// The most that is in use at one moment while drawing `group`, or None when it has too many parts.
-    fn weigh(&mut self, group: &Group, scale: f64) -> Option<f64> {
-        self.left = self.left.checked_sub(1)?;
-        let mut own = 0.;
-        if group.should_isolate() {
-            let place = group.abs_layer_bounding_box();
-            let area = (f64::from(place.width()) * scale + 4.) * (f64::from(place.height()) * scale + 4.);
-            let steps: usize = group.filters().iter().map(|f| f.primitives().len() + 2).sum();
-            // The renderer cuts layers to this many canvases; clips and masks need two more.
-            own = area.min(self.canvas * 25.) * (steps + 3) as f64;
-        }
-        let mut inside: f64 = 0.;
-        for node in group.children() {
-            self.left = self.left.checked_sub(1)?;
-            inside = inside.max(match node {
-                Node::Group(group) => self.weigh(group, scale)?,
-                Node::Text(text) => self.weigh(text.flattened(), scale)?,
-                Node::Path(path) => {
-                    let paints = [path.fill().map(|f| f.paint()), path.stroke().map(|s| s.paint())];
-                    let mut most: f64 = 0.;
-                    for paint in paints.into_iter().flatten() {
-                        let Paint::Pattern(pattern) = paint else { continue };
-                        let (across, down) = path.abs_transform().pre_concat(pattern.transform()).get_scale();
-                        let (across, down) = (f64::from(across) * scale, f64::from(down) * scale);
-                        let tile = f64::from(pattern.rect().width()) * across * f64::from(pattern.rect().height()) * down;
-                        most = most.max(tile + self.weigh(pattern.root(), scale * across.max(down).max(1.))?);
-                    }
-                    most
-                }
-                Node::Image(_) => 0.,
-            });
-        }
-        let mut clip = group.clip_path();
-        while let Some(path) = clip {
-            inside = inside.max(self.weigh(path.root(), scale)?);
-            clip = path.clip_path();
-        }
-        let mut mask = group.mask();
-        while let Some(next) = mask {
-            inside = inside.max(self.weigh(next.root(), scale)?);
-            mask = next.mask();
-        }
-        Some(own + inside)
-    }
-}
-
+/// Only what is embedded in the file gets loaded. Drawings embedded in it get the same rule.
 fn sealed_options() -> Options<'static> {
-    let used = AtomicU64::new(0);
     Options {
         image_href_resolver: ImageHrefResolver {
             resolve_string: Box::new(|_, _| None),
-            resolve_data: Box::new(move |_, data, _| embedded(data, &used)),
+            resolve_data: ImageHrefResolver::default_data_resolver(),
         },
         font_resolver: FontResolver {
             select_font: Box::new(select_font),
             select_fallback: FontResolver::default_fallback_selector(),
         },
         ..Options::default()
-    }
-}
-
-/// A picture embedded in the file, while they fit in memory together. An SVG inside an SVG is left
-/// out: it would pass by the checks above.
-fn embedded(data: Arc<Vec<u8>>, used: &AtomicU64) -> Option<ImageKind> {
-    let format = image::guess_format(&data).ok()?;
-    let (width, height) = ImageReader::with_format(Cursor::new(data.as_slice()), format).into_dimensions().ok()?;
-    let pixels = u64::from(width) * u64::from(height);
-    if used.fetch_add(pixels, Ordering::Relaxed).saturating_add(pixels) > MAX_PIXELS as u64 {
-        return None;
-    }
-    match format {
-        ImageFormat::Png => Some(ImageKind::PNG(data)),
-        ImageFormat::Jpeg => Some(ImageKind::JPEG(data)),
-        ImageFormat::Gif => Some(ImageKind::GIF(data)),
-        ImageFormat::WebP => Some(ImageKind::WEBP(data)),
-        _ => None,
     }
 }
 
@@ -283,8 +202,7 @@ fn select_font(font: &resvg::usvg::Font, fonts: &mut Arc<fontdb::Database>) -> O
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, draw, has_small_entities};
-    use crate::media::Problem;
+    use super::{Drawing, draw_here};
 
     fn svg(body: &str) -> String {
         format!(
@@ -294,7 +212,7 @@ mod tests {
     }
 
     fn drawn(text: &str) -> Drawing {
-        draw(text.as_bytes().to_vec()).unwrap_or_else(|problem| panic!("{problem:?}: {text:.300}"))
+        draw_here(text.as_bytes()).unwrap_or_else(|| panic!("{text:.300}"))
     }
 
     fn is_blank(drawing: &Drawing) -> bool {
@@ -326,10 +244,18 @@ mod tests {
         let data = base64(&red_png());
         let picture = format!("<image width='20' height='10' xlink:href='data:image/png;base64,{data}'/>");
         assert!(!is_blank(&drawn(&svg(&picture))));
-        // An SVG inside an SVG would pass by the checks.
         let inner = base64(svg("<rect width='9' height='9'/>").as_bytes());
         let nested = format!("<image width='9' height='9' href='data:image/svg+xml;base64,{inner}'/>");
-        assert!(is_blank(&drawn(&svg(&nested))));
+        assert!(!is_blank(&drawn(&svg(&nested))));
+    }
+
+    #[test]
+    fn a_drawing_survives_the_way_between_processes() {
+        let drawing = drawn(&svg("<rect width='20' height='10' fill='#f00'/>"));
+        let copy = Drawing::from_bytes(&drawing.to_bytes()).expect("the same form");
+        assert_eq!((copy.width, copy.height), (20., 10.));
+        assert_eq!(copy.frame.buffer(), drawing.frame.buffer());
+        assert!(Drawing::from_bytes(b"short").is_none());
     }
 
     /// Every way to name a file, aimed at a real picture and at a pipe: opening the pipe would wait
@@ -354,7 +280,9 @@ mod tests {
         }
         for target in targets {
             let hidden: String = target.chars().map(|c| format!("&#{};", c as u32)).collect();
+            let inner = base64(svg(&format!("<image width='20' height='10' href='{target}'/>")).as_bytes());
             let bodies = [
+                format!("<image width='20' height='10' href='data:image/svg+xml;base64,{inner}'/>"),
                 format!("<image width='20' height='10' href='{target}'/>"),
                 format!("<image width='20' height='10' xlink:href='{target}'/>"),
                 format!("<image width='20' height='10' href='{hidden}'/>"),
@@ -367,57 +295,20 @@ mod tests {
                 let entity = format!("<!DOCTYPE svg SYSTEM '{target}' [<!ENTITY e '{target}'><!ENTITY x SYSTEM '{target}'>]>");
                 let text = format!("{entity}{}", svg(&body));
                 let (done, result) = std::sync::mpsc::channel();
-                std::thread::spawn(move || done.send(draw(text.into_bytes())));
+                std::thread::spawn(move || done.send(draw_here(text.as_bytes())));
                 let result = result.recv_timeout(std::time::Duration::from_secs(60)).expect("opened the pipe");
                 let is_red = |d: Drawing| d.frame.buffer().pixels().any(|p| p[2] > 0);
-                assert!(!result.is_ok_and(is_red), "{body}");
+                assert!(!result.is_some_and(is_red), "{body}");
             }
         }
         assert!(listener.accept().is_err(), "connected");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn drawings_that_unfold_without_end_are_refused() {
-        let refused = |text: String| match draw(text.into_bytes()) {
-            Err(problem) => assert_ne!(problem, Problem::Empty),
-            Ok(_) => panic!("drawn"),
-        };
-        let doubled = |tag: &str, link: &dyn Fn(usize) -> String| -> String {
-            (0..40).map(|n| format!("<{tag} id='a{n}'>{0}{0}</{tag}>", link(n + 1))).collect()
-        };
-        refused(svg(&(doubled("g", &|n| format!("<use href='#a{n}'/>")) + "<use href='#a0'/>")));
-        let masked = doubled("mask", &|n| format!("<rect width='9' height='9' mask='url(#a{n})'/>"));
-        refused(svg(&(masked + "<rect width='9' height='9' mask='url(#a0)'/>")));
-        refused(svg("<g id='a'><use href='#b'/><use href='#b'/></g><g id='b'><use href='#a'/><use href='#a'/></g>"));
-        refused(svg(&format!("{}{}", "<g>".repeat(100_000), "</g>".repeat(100_000))));
-        refused(svg(
-            "<pattern id='p' width='900000' height='900000' patternUnits='userSpaceOnUse'><rect width='9' height='9'/>\
-             </pattern><rect width='20' height='10' fill='url(#p)'/>",
-        ));
-        let corners = "L1 1".repeat(100_000);
-        refused(svg(&format!(
-            "<marker id='m'>{}</marker><path d='M0 0{corners}' marker-mid='url(#m)'/>",
-            "<path d='M0 0L1 1'/>".repeat(100)
-        )));
-        let laughs: String = (1..10).map(|n| format!("<!ENTITY l{n} '{}'>", format!("&l{};", n - 1).repeat(10))).collect();
-        refused(format!("<!DOCTYPE svg [<!ENTITY l0 'ha'>{laughs}]>{}", svg("<text>&l9;</text>")));
-        let long = "a".repeat(1000);
-        let many = "&l;".repeat(200_000);
-        assert!(!has_small_entities(&format!("<!DOCTYPE svg [<!ENTITY l '{long}'>]>{}", svg(&many))));
-    }
-
-    #[test]
-    fn deep_layers_are_drawn_smaller_instead_of_filling_memory() {
-        let open = "<g opacity='.9'>".repeat(60);
-        let text = svg(&format!("{open}<rect width='20' height='10'/>{}", "</g>".repeat(60)));
-        assert!(!is_blank(&drawn(&text)));
-    }
-
     proptest::proptest! {
         #[test]
         fn any_text_is_safe(text in "[ -~]{0,200}") {
-            let _ = draw(svg(&text).into_bytes());
+            let _ = draw_here(svg(&text).as_bytes());
         }
     }
 }

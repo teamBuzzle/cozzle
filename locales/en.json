@@ -1324,6 +1324,7 @@
   "media.problem.corrupt": "This file is damaged or isn't an image",
   "media.problem.unsupported": "This computer can't decode this format",
   "media.problem.too_large": "This image is too large to show here",
+  "media.problem.too_complex": "This SVG is too complex to preview",
   "media.color.gray": "Grayscale",
   "media.color.gray_alpha": "Grayscale with alpha",
   "media.fit": "Fit",

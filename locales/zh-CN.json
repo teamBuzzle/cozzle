@@ -1324,6 +1324,7 @@
   "media.problem.corrupt": "文件已损坏或不是图像",
   "media.problem.unsupported": "此电脑无法解码该格式",
   "media.problem.too_large": "图像太大，无法在此显示",
+  "media.problem.too_complex": "此 SVG 过于复杂，无法预览",
   "media.color.gray": "灰度",
   "media.color.gray_alpha": "灰度 + 透明",
   "media.fit": "适合",
