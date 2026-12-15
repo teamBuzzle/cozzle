@@ -964,7 +964,7 @@
   "update.button.update_now": "Actualizar ahora",
   "update.button.view_release": "Ver versión",
   "update.detail.confirm": "Los comandos marcados se vuelven a ejecutar en la misma pestaña",
-  "update.detail.package": "Esta copia se actualiza con el gestor de paquetes del sistema",
+  "update.detail.package": "Se actualiza con tu gestor de paquetes. Reinicia cozzle cuando termine",
   "update.detail.ready": "{version} está lista. Tras reiniciar, sigues donde lo dejaste",
   "update.detail.source": "Las compilaciones desde el código fuente no se actualizan solas",
   "update.detail.source_installed": "Es una compilación desde el código fuente. Puedes abrir la app instalada",

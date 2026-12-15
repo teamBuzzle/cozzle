@@ -27,7 +27,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않아요. 위 설치 명령과 Homebrew는 내려받은 파일의 격리 표시를 지우니 이 단계가 필요 없어요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
 
-**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요.
+**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치하려면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `.deb`(Ubuntu 24.04 이상, Debian 13)나 `.rpm`(Fedora 44 이상)을 받아 `sudo apt install ./cozzle_*.deb` 또는 `sudo dnf install ./cozzle-*.rpm`을 실행하세요([자세히](docs/wiki/Getting-Started-ko.md#deb-rpm으로-설치하기-linux)).
 
 **Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 

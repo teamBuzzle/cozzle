@@ -73,6 +73,20 @@ impl Package {
         }
     }
 
+    /// The file that adds cozzle's package repository, under the name the install steps give it.
+    fn repository_file(self) -> &'static str {
+        match self {
+            Package::Apt => "/etc/apt/sources.list.d/cozzle.sources",
+            Package::Rpm => "/etc/yum.repos.d/cozzle.repo",
+        }
+    }
+
+    /// Whether the package manager can find new versions. A package installed from a downloaded
+    /// file has no repository, so the upgrade command would find nothing.
+    pub fn has_repository(self) -> bool {
+        Path::new(self.repository_file()).is_file()
+    }
+
     /// The query (program, flag) that succeeds when a package of this database owns a file.
     fn owner_query(self) -> (&'static str, &'static str) {
         match self {
@@ -112,7 +126,7 @@ pub fn detect() -> Method {
     let Ok(exe) = std::env::current_exe() else {
         return Method::Unknown;
     };
-    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
+    let exe = dunce::canonicalize(&exe).unwrap_or_else(|_| before_replacement(exe));
     if cfg!(windows) {
         let listed = Command::new("winget")
             .args(["list", "--id", WINGET_ID, "--exact"])
@@ -187,6 +201,15 @@ fn binaries(exe: &Path) -> Method {
             dir: dir.to_path_buf(),
         },
         _ => Method::Unknown,
+    }
+}
+
+/// Linux adds " (deleted)" to the path of a running executable whose file was replaced, as a package
+/// upgrade does. The install method is that of the file now in its place.
+fn before_replacement(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) => PathBuf::from(path),
+        None => exe,
     }
 }
 
@@ -979,6 +1002,10 @@ mod tests {
             detect_unix(Path::new("/nonexistent/bin/cozzle"), |_| false),
             Method::Unknown
         );
+        // Still running the old file after an upgrade: the path is the installed one again.
+        let replaced = PathBuf::from("/usr/bin/cozzle (deleted)");
+        assert_eq!(super::before_replacement(replaced), Path::new("/usr/bin/cozzle"));
+        assert_eq!(super::before_replacement(exe.clone()), exe);
         // A source build is never asked about, whatever the database would say.
         let source = Path::new("/w/target/release/cozzle");
         assert_eq!(detect_unix(source, |_| panic!("not asked")), Method::Source);

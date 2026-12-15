@@ -964,7 +964,7 @@
   "update.button.update_now": "Update Now",
   "update.button.view_release": "View Release",
   "update.detail.confirm": "Checked commands run again in the same tab",
-  "update.detail.package": "Your system's package manager updates this copy",
+  "update.detail.package": "Updates through your package manager. Restart cozzle when it finishes",
   "update.detail.ready": "{version} is in place. Your work picks up where you left off after the restart",
   "update.detail.source": "Source builds don't update themselves",
   "update.detail.source_installed": "This is a source build. You can open the installed app instead",

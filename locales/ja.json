@@ -964,7 +964,7 @@
   "update.button.update_now": "今すぐアップデート",
   "update.button.view_release": "リリースを表示",
   "update.detail.confirm": "選んだコマンドは同じタブで再実行します",
-  "update.detail.package": "この cozzle はシステムのパッケージマネージャーでアップデートします",
+  "update.detail.package": "パッケージマネージャーでアップデートします。終わったら cozzle を再起動してください",
   "update.detail.ready": "{version} を用意しました。再起動しても作業はそのまま続きます",
   "update.detail.source": "ソースビルドは自動でアップデートしません",
   "update.detail.source_installed": "ソースビルドです。インストール済みのアプリを別に開けます",

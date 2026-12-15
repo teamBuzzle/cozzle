@@ -18,7 +18,7 @@
 set -eu
 
 # The newest Fedora and the oldest one still supported; raise the number when it reaches end of life.
-APT_IMAGES="ubuntu:24.04 debian:stable"
+APT_IMAGES="ubuntu:24.04 ubuntu:26.04 debian:stable"
 DNF_IMAGES="fedora:latest fedora:44"
 
 root=$(cd "$(dirname "$0")/.." && pwd)

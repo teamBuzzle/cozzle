@@ -545,6 +545,10 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
           fi
           gh release edit "$TAG" --draft=false --latest
+          # The apt and dnf repositories are another repository's job, which holds the signing key
+          # and picks the release up within the hour. Say so while they do not exist.
+          curl -fsS -o /dev/null --max-time 20 https://teambuzzle.github.io/cozzle-packages/VERSION \
+            || echo "::notice::The apt and dnf repositories are not set up yet, so $TAG was not published there; its .deb and .rpm are release files only. See docs/MAINTAINING.md."
 
   # Windows package repository (microsoft/winget-pkgs). First the manifests of this release are checked
   # on a Windows machine, then a pull request with them is opened upstream. Its review is upstream's.

@@ -964,7 +964,7 @@
   "update.button.update_now": "Mettre à jour",
   "update.button.view_release": "Voir la version",
   "update.detail.confirm": "Les commandes cochées sont relancées dans le même onglet",
-  "update.detail.package": "Cette copie se met à jour avec le gestionnaire de paquets du système",
+  "update.detail.package": "La mise à jour passe par votre gestionnaire de paquets. Redémarrez cozzle ensuite",
   "update.detail.ready": "{version} est prête. Après le redémarrage, vous reprenez là où vous étiez",
   "update.detail.source": "Les builds depuis les sources ne se mettent pas à jour seuls",
   "update.detail.source_installed": "C'est un build depuis les sources. Vous pouvez ouvrir l'app installée",

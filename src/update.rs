@@ -796,9 +796,11 @@ impl Updater {
                 self.installed_copy = install::installed_copy();
                 return self.set_stage(Stage::Source, cx);
             }
-            install::Method::Package(package) => {
+            install::Method::Package(package) if package.has_repository() => {
                 return self.set_stage(Stage::Package(package), cx);
             }
+            // Installed from a downloaded package: the release page has the new one.
+            install::Method::Package(_) => return cx.open_url(&release.page),
             // Outside macOS, a folder we cannot write to: open this system's release file to download.
             install::Method::Unknown if !cfg!(target_os = "macos") => {
                 return cx.open_url(release.zip.as_ref().map_or(&release.page, |a| &a.url));

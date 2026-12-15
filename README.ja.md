@@ -27,7 +27,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases) から `.dmg` をダウンロードしてもかまいません。アプリは Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも通りません。インストールコマンドと Homebrew はダウンロードの隔離フラグを消すので、この問題は起きません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
 
-**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。
+**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。パッケージマネージャーで全ユーザー向けに入れるには、[Releases](https://github.com/teamBuzzle/cozzle/releases/latest) から `.deb`（Ubuntu 24.04 以降、Debian 13）または `.rpm`（Fedora 44 以降）をダウンロードし、`sudo apt install ./cozzle_*.deb` または `sudo dnf install ./cozzle-*.rpm` を実行します（[詳細](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)）。
 
 **Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-v<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 

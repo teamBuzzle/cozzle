@@ -85,6 +85,31 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 To update, run the command again or click **Update Now** on the update card. cozzle downloads the new `.tar.gz`, checks it against `SHA256SUMS.txt` and its signature, renames the new `cozzle` and `cozzle-cli` over the old ones in their folder and restarts. If it cannot write to that folder, the button opens the `.tar.gz` instead.[^update]
 
+### Install a .deb or .rpm (Linux)
+
+Releases also have a package for each CPU. It puts the same files in `/usr/bin` and the app menu for every user of the computer, and your package manager installs the libraries cozzle needs, WebKitGTK 4.1 included.[^release]
+
+| System | Tested versions | x86_64 | aarch64 |
+|---|---|---|---|
+| Ubuntu | 24.04, 26.04 | `cozzle_<version>-1_amd64.deb` | `cozzle_<version>-1_arm64.deb` |
+| Debian | 13 | `cozzle_<version>-1_amd64.deb` | `cozzle_<version>-1_arm64.deb` |
+| Fedora | 44, 45 | `cozzle-<version>-1.x86_64.rpm` | `cozzle-<version>-1.aarch64.rpm` |
+
+Older versions, such as Ubuntu 22.04 and Debian 12, have an older glibc than cozzle needs, so the package manager refuses the package.
+
+1. Download the file for your system from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
+2. Install it from the folder you downloaded it to:
+
+   ```sh
+   sudo apt install ./cozzle_*.deb      # Ubuntu, Debian
+   sudo dnf install ./cozzle-*.rpm      # Fedora
+   ```
+3. Start cozzle from the app menu, or run `cozzle`.
+
+To update, download the newer file, install it the same way and restart cozzle. cozzle never replaces files that belong to a package, so **Update Now** opens the release page instead.[^update] To uninstall, run `sudo apt remove cozzle` or `sudo dnf remove cozzle`.
+
+The packages carry no signature of their own. To check one before you install it, see [Verify a download](Enterprise-and-Security-Review.md#verify-a-download).
+
 ### Download from Releases (Windows)
 
 Download `cozzle-v<version>-windows-x86_64.zip` (for example `cozzle-v0.29.0-windows-x86_64.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest), unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
@@ -209,6 +234,8 @@ When a new version is out, the update card shows **Update Now**. The update does
 Terminals keep running through the restart. Shells, dev servers and Claude Code or Codex sessions stay alive in a terminal host, and the new version reattaches to them. See [Terminal → Terminals survive restarts](Terminal.md#terminals-survive-restarts).
 
 If you turned the terminal host off, cozzle lists the programs that will stop before it restarts. Checked commands, such as `npm run dev`, run again in the same tab, and Claude Code and Codex sessions resume.
+
+A `.deb` or `.rpm` install updates through your package manager. See [Install a .deb or .rpm (Linux)](#install-a-deb-or-rpm-linux).
 
 A source build (`target/…`) does not update itself. Its card offers **Open Installed App** when cozzle is installed, or **Install**, which runs the install script in a new terminal tab.
 

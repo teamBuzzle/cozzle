@@ -85,6 +85,31 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 업데이트는 같은 명령을 다시 돌리거나 업데이트 카드의 **지금 업데이트**를 누르면 돼요. cozzle이 새 `.tar.gz`를 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 새 `cozzle`과 `cozzle-cli`를 원래 폴더의 옛 파일 자리에 이름 바꾸기로 넣은 뒤 다시 켜요. 그 폴더에 쓸 수 없으면 단추가 `.tar.gz`를 열어요.[^update]
 
+### .deb, .rpm으로 설치하기 (Linux)
+
+릴리스에는 CPU별 패키지도 있어요. 같은 파일을 `/usr/bin`과 앱 메뉴에 넣어 컴퓨터의 모든 사용자가 쓸 수 있고, WebKitGTK 4.1 같은 필요한 라이브러리는 패키지 관리자가 함께 설치해요.[^release]
+
+| 운영체제 | 시험한 버전 | x86_64 | aarch64 |
+|---|---|---|---|
+| Ubuntu | 24.04, 26.04 | `cozzle_<버전>-1_amd64.deb` | `cozzle_<버전>-1_arm64.deb` |
+| Debian | 13 | `cozzle_<버전>-1_amd64.deb` | `cozzle_<버전>-1_arm64.deb` |
+| Fedora | 44, 45 | `cozzle-<버전>-1.x86_64.rpm` | `cozzle-<버전>-1.aarch64.rpm` |
+
+Ubuntu 22.04나 Debian 12 같은 옛 버전은 glibc가 cozzle에 필요한 것보다 낮아서 패키지 관리자가 설치를 거절해요.
+
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 내 시스템에 맞는 파일을 받아요.
+2. 받은 폴더에서 설치해요.
+
+   ```sh
+   sudo apt install ./cozzle_*.deb      # Ubuntu, Debian
+   sudo dnf install ./cozzle-*.rpm      # Fedora
+   ```
+3. 앱 메뉴에서 cozzle을 켜거나 `cozzle`을 실행해요.
+
+업데이트하려면 새 파일을 받아 같은 방법으로 설치하고 cozzle을 다시 켜요. cozzle은 패키지에 속한 파일을 직접 바꾸지 않아서, **지금 업데이트**를 누르면 릴리스 페이지가 열려요.[^update] 지우려면 `sudo apt remove cozzle`이나 `sudo dnf remove cozzle`을 실행해요.
+
+패키지 자체에는 서명이 없어요. 설치하기 전에 확인하려면 [다운로드 확인](Enterprise-and-Security-Review-ko.md#다운로드-확인)을 보세요.
+
 ### Releases에서 받기 (Windows)
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`(예: `cozzle-v0.29.0-windows-x86_64.zip`)을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행해요. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있어요. **추가 정보 → 실행**을 누르세요.[^release]
@@ -209,6 +234,8 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 터미널은 다시 시작하는 동안에도 계속 돌아가요. 셸, 개발 서버, Claude Code·Codex 세션이 터미널 호스트에서 살아 있고, 새 버전이 그대로 다시 붙어요. [터미널 → 다시 켜도 살아 있는 터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)을 보세요.
 
 터미널 호스트를 껐다면 다시 시작하기 전에 멈출 프로그램을 보여 줘요. 고른 명령(`npm run dev` 등)은 같은 탭에서 다시 돌고, Claude Code·Codex 세션은 이어서 열려요.
+
+`.deb`나 `.rpm`으로 설치한 cozzle은 패키지 관리자로 업데이트해요. [.deb, .rpm으로 설치하기 (Linux)](#deb-rpm으로-설치하기-linux)를 보세요.
 
 소스 빌드(`target/…`)는 스스로 업데이트하지 않아요. 카드에 설치된 cozzle이 있으면 **설치된 앱 열기**, 없으면 설치 스크립트를 새 터미널 탭에서 돌리는 **설치하기**가 보여요.
 

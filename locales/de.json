@@ -964,7 +964,7 @@
   "update.button.update_now": "Jetzt aktualisieren",
   "update.button.view_release": "Release ansehen",
   "update.detail.confirm": "Markierte Befehle laufen im selben Tab erneut",
-  "update.detail.package": "Diese Kopie aktualisiert der Paketmanager deines Systems",
+  "update.detail.package": "Aktualisiert wird über deinen Paketmanager. Starte cozzle danach neu",
   "update.detail.ready": "{version} ist bereit. Nach dem Neustart geht es dort weiter, wo du warst",
   "update.detail.source": "Builds aus Quellcode aktualisieren sich nicht selbst",
   "update.detail.source_installed": "Das ist ein Build aus Quellcode. Du kannst die installierte App öffnen",

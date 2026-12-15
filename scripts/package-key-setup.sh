@@ -40,8 +40,9 @@ fi
 
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 export GNUPGHOME="$work/gnupg"
+# The agent holds the unlocked key in memory, so stop it before its folder goes.
+trap 'gpgconf --kill all >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 mkdir "$GNUPGHOME"
 openssl rand -base64 32 > "$work/passphrase"
 gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$work/passphrase" \
