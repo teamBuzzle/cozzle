@@ -62,8 +62,8 @@ A project file comes with the repository, so someone else can write it. cozzle l
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
-| Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste and confirm close while running can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
-| All projects only | Language, shell and shell arguments, new tab start page, new-window links, safe rendering, prevent sleep while working, system notifications and their kinds and sound, check for updates automatically and its time, shortcuts, extensions |
+| Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste, confirm close while running and ask before agents use saved logins can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
+| All projects only | Language, shell and shell arguments, new tab start page, new-window links, safe rendering, prevent sleep while working, container image and container network, system notifications and their kinds and sound, check for updates automatically and its time, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -101,6 +101,8 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Agents | — | Each agent cozzle recognizes, what it supports for it (Status, Notifications, Resume, cozzle guide, Skip prompts) and whether it is installed. See [AI agents](AI-Agents.md#other-terminal-agents) |
 | Audit log | Off | Writes agent actions on this computer to `~/.config/cozzle/audit.jsonl` (one JSON event per line). Key `auditLog`, file `auditLogPath`. See [For organizations](For-Organizations.md#audit-log) |
 | Prevent sleep while agents work | On | Keeps the screen on and the computer awake while Claude Code or Codex works (not while it waits for you), until 30 seconds after it stops. See [AI agents](AI-Agents.md#prevent-sleep-while-working) |
+| Advanced › Containers › Container image | — | The image **New Agent in Container** uses when the repository's `.devcontainer/devcontainer.json` names none, or when you choose **Use Settings Image**. Key `containerImage`. All projects only. See [Agents in containers](Agent-Containers.md#what-you-need) |
+| Advanced › Containers › Container network | On | **Off** starts agent containers without network access. Key `containerNetwork` (`on`, `off`). All projects only. See [Agents in containers](Agent-Containers.md#what-is-isolated) |
 
 ## Terminal
 
@@ -156,7 +158,7 @@ To install a server:
 | New tab start page | Blank page | A blank page, or **Use current page**. Only `http` and `https` addresses are accepted |
 | New tab screen size | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |
-| Open new-window links in default browser | Off | When off, new-window links open in the same tab |
+| Open new-window links in default browser | Off | When off, a link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. When on, it opens in the operating system's default browser |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
 | Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too |
@@ -186,7 +188,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 ## Extensions
 
-Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run only on macOS 15.4 or later. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
+Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
 
 ## Settings file
 

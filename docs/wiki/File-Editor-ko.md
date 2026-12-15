@@ -17,6 +17,12 @@ sources:
   - id: debug
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/debug_view.rs
     title: "src/debug_view.rs"
+  - id: lsp
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/lsp/mod.rs
+    title: "src/lsp/mod.rs"
+  - id: blame
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/blame.rs
+    title: "src/blame.rs"
 ---
 
 [English](File-Editor.md) | 한국어

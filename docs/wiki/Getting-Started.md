@@ -32,9 +32,9 @@ Follow this page to install cozzle, open your first workspace, and start an agen
 
 ### Download from Releases (macOS)
 
-The release app is a universal app for Apple silicon and Intel. It needs macOS 12 or later.[^release]
+Each release has an app for Apple silicon (`cozzle-v<version>-macos-arm64.zip`), one for Intel (`-macos-x86_64.zip`) and a universal app for both (`-macos-universal.zip` and `-macos-universal.dmg`). `<version>` is the release number, as in `cozzle-v0.29.0-macos-arm64.zip`. cozzle needs macOS 12 or later.[^release]
 
-The recommended way is the install script. It puts `cozzle.app` in `/Applications` (or `~/Applications`) and clears the download quarantine flag, so macOS opens cozzle without a warning:[^install]
+The recommended way is the install script. It downloads the zip for your Mac's CPU (the universal one when a release has none), checks it against the release's `SHA256SUMS.txt`, puts `cozzle.app` in `/Applications` (or `~/Applications` when you cannot write there) and clears the download quarantine flag, so macOS opens cozzle without a warning:[^install]
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -49,7 +49,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 To install from the dmg instead:
 
-1. Download `cozzle-<version>-macos-universal.dmg` (or the `.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
+1. Download `cozzle-v<version>-macos-universal.dmg` (or the `.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
 2. Open the dmg and drag cozzle to the Applications folder.
 3. Open cozzle once. The app is not signed with an Apple Developer ID, so macOS blocks it. On macOS 15 and later, right-click → Open no longer gets past this.
 4. Go to System Settings → Privacy & Security and click **Open Anyway**. Or run:
@@ -68,9 +68,9 @@ The release app includes the `cozzle` command (`cozzle-cli`). [Releases and vers
 
 ### Download from Releases (Linux)
 
-Releases have `cozzle-<version>-linux-x86_64.tar.gz` and `cozzle-<version>-linux-aarch64.tar.gz`. They are built on Ubuntu 24.04, so they need glibc 2.39 or later, and the browser tab needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu).[^release]
+Releases have `cozzle-v<version>-linux-x86_64.tar.gz` and `cozzle-v<version>-linux-aarch64.tar.gz`. They are built on Ubuntu 24.04, so they need glibc 2.39 or later, and the browser tab needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu).[^release]
 
-The install script picks the file for your CPU, checks it against `SHA256SUMS.txt`, puts `cozzle` and `cozzle-cli` in `~/.local/bin`, and adds a menu entry in `~/.local/share/applications`:[^install]
+The install script picks the file for your CPU, checks the signature of `SHA256SUMS.txt` (when your `openssl` supports Ed25519, as OpenSSL 3 does) and the file against it, puts `cozzle` and `cozzle-cli` in `~/.local/bin`, and adds a menu entry in `~/.local/share/applications`:[^install]
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -87,7 +87,7 @@ To update, run the command again or click **Update Now** on the update card. coz
 
 ### Download from Releases (Windows)
 
-Download `cozzle-<version>-windows-x86_64.zip`, unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
+Download `cozzle-v<version>-windows-x86_64.zip` (for example `cozzle-v0.29.0-windows-x86_64.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest), unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
 
 **Update Now** downloads the new zip, checks it against `SHA256SUMS.txt` and its signature, swaps `cozzle.exe` and `cozzle-cli.exe` in their folder and restarts. Windows cannot overwrite a running program, so cozzle renames the old files aside first and deletes them at a later update. A cozzle installed with winget updates through winget.[^update]
 
@@ -95,13 +95,32 @@ Every push to `main`, every pull request and a weekly run build and test cozzle 
 
 On Linux the app links WebKitGTK 4.1 for browser tabs and does not start without it. The install script checks for it first and prints the package to install, for example `sudo apt install libwebkit2gtk-4.1-0` on Debian or Ubuntu. If the library is there but a browser tab cannot start, that tab shows **Browser needs WebKitGTK 4.1** with **Retry**, and terminals, files and Git keep working.
 
+### Troubleshoot the install
+
+| What you see | Cause | What to do |
+|---|---|---|
+| `cozzle install: curl is required` (or `shasum`, `ditto`, `sha256sum`, `tar`) | The script needs that tool and did not find it | Install the tool with your package manager and run the command again |
+| `cozzle install: cozzle needs WebKitGTK 4.1. Install it first, …` | Linux: the library for browser tabs is missing, and the app does not start without it | Install the package the message names (`sudo apt install libwebkit2gtk-4.1-0` on Debian or Ubuntu, `sudo dnf install webkit2gtk4.1` on Fedora, `sudo pacman -S webkit2gtk-4.1` on Arch), then run the command again |
+| `cozzle install: only x86_64 and aarch64 are supported on Linux` | Releases have no file for this CPU | [Build from source](#build-from-source) |
+| `cozzle install: only macOS and Linux are supported (on Windows, download the zip from the releases page)` | The script does not install on this system | On Windows, follow [Download from Releases (Windows)](#download-from-releases-windows) |
+| `cozzle install: could not find the latest release` | The script could not reach `api.github.com`, or GitHub refused the request | Check the network or proxy and try again later, or download the file from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) |
+| `cozzle install: signature check failed` or `cozzle install: checksum mismatch` | The download does not match the release's signed `SHA256SUMS.txt`. Nothing was installed | Run the command again. If it fails again, do not install the file; [open an issue](Feedback-and-Issues.md) |
+| `No openssl with Ed25519 support; checking the SHA-256 checksum only` | Not an error. The `openssl` on this computer cannot check Ed25519 signatures (the one that comes with macOS cannot), so the script checks only the checksum | Nothing. The install goes on |
+| The app landed in `~/Applications`, not `/Applications` | macOS: you cannot write to `/Applications`, so the script used your own Applications folder | Nothing, or set `PREFIX` to choose the folder |
+| `Add <folder> to your PATH to run cozzle from a terminal` | Linux: `~/.local/bin` is not on your `PATH`. The menu entry works without it | Add the folder to `PATH` in your shell startup file |
+| macOS says it cannot verify cozzle or that it is from an unidentified developer | You installed from the dmg or zip. The app has no Apple Developer ID signature | System Settings → Privacy & Security → **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`. The install script clears the flag for you |
+| Windows shows a SmartScreen warning | The binaries are not code-signed | **More info → Run anyway** |
+| `cozzle: command not found` in a cozzle terminal | `cozzle-cli` is not next to the app binary | See [FAQ](FAQ.md#troubleshooting) |
+
+More fixes are in [FAQ and troubleshooting](FAQ.md).
+
 ### Build from source
 
 You need:
 
 - A Rust toolchain. cozzle uses edition 2024, so you need Rust 1.85 or later.
 - `git`. The Git graph, Source Control, Search and the file list colors all call `git`.
-- `curl`. cozzle uses it to download commit author avatars and Claude usage. The app works without it.
+- `curl`. cozzle uses it to download commit author avatars and to check for updates. The app works without it.
 
 ```sh
 git clone https://github.com/teamBuzzle/cozzle.git

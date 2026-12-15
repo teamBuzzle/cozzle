@@ -71,7 +71,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 - `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
-- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. Any other `--option` is an on/off switch.[^commands]
+- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
 ## Tabs
@@ -208,12 +208,24 @@ Without `--tab`, only tabs of the `--session <name>` given count (tabs without a
 ```
 cozzle browser open <url> [--split] [--new] [--name name] [--session name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
 cozzle browser info                     # tab, url (the page shown, not one still loading), title, device
-cozzle browser snapshot [--limit 300]   # clickable and editable elements with refs (e1, e2...)
-cozzle browser click <ref|css>
+cozzle browser tabs                     # every browser tab: id, url, title, visible, opener, session (null: your own tabs)
+cozzle browser snapshot [--max 300]     # clickable and editable elements with refs (e1, e2...); --limit works too
+cozzle browser screenshot [--full] [--selector <ref|css>]  # prints the path of a PNG; --full: the whole page, up to 16000 px high
+cozzle browser click <ref|css|text:words>   # answers popup { tab, url } when the page opened a new window
+cozzle browser hover <ref|css|text:words>
 cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditable
+cozzle browser type <text>              # key by key into the focused field (click it first)
 cozzle browser press [key]              # Enter by default. Tab, Escape ...
-cozzle browser scroll [up|down|top|bottom|ref]  # down by default
-cozzle browser wait <css|text:words>
+cozzle browser select <ref|css> <value|label>
+cozzle browser check <ref|css> | uncheck <ref|css>
+cozzle browser drag <from> <to>
+cozzle browser upload <file input> <file>...    # 25 MB in total; an element that is not a file input gets a drop
+cozzle browser scroll [up|down|top|bottom|ref]  # down by default; answers y, height, atBottom
+cozzle browser wait <css|ref|text:words>        # until it shows; every wait answers url and title
+cozzle browser wait --gone <target> | --url <pattern> | --network-idle
+cozzle browser dialog [list]            # the open dialog and the history
+cozzle browser dialog accept|dismiss [--text <text>]   # answer the open dialog, else the next one in this tab
+cozzle browser downloads                # url, saved path, state (your Downloads folder)
 cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]  # a condition already true fails at once
 cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending request
 cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first)
@@ -226,6 +238,10 @@ cozzle browser extensions               # installed extensions and user scripts
 
 - `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
+- `wait --url <pattern>` matches the whole address as a glob when the pattern has a `*` (`*/done`), and any part of the address otherwise. `wait --network-idle` ends when the page has loaded and no fetch or XHR ran for 0.5 seconds.
+- A new window that a page opens becomes a browser tab in the same workspace, in the background: `click` answers it as `popup`, and `tabs` shows the tab that opened it as `opener`. With **Open new-window links in default browser** on, it opens in the operating system's browser instead and no command reaches it.
+- `screenshot` files stay in cozzle's cache folder for a day.
+- `dialog accept` and `dialog dismiss` answer the page's open `alert`, `confirm` or `prompt` (`--text` is the answer to a `prompt`). With no dialog open, the answer waits for the next dialog in that tab and applies once. See [Browser](Browser.md#javascript-dialogs).
 - `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Not now** and **I've done it**, a hand icon on the tab and a notification titled **Request from <agent>** (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `skipped` with a `reason` (1) or `timeout` (2).
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
@@ -262,7 +278,7 @@ printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <
 
 - `login --submit` signs in with one call. It waits for the page to load, and on forms that ask for the username first it fills the username, goes to the next screen, waits for the password field on the same site, fills it and submits. `result` is `submitted` or `needs-2fa` (then run `otp --submit`); without `--submit` it is `filled` or `username-only`.
 - `login` and `otp` never return the password or code. They refuse pages where an agent ran `eval`; reload the page and call `login` before any `eval` or `html`.
-- After a fill, only `snapshot` (field values hidden), `text`, `wait`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused.
+- After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused.
 - `login save` stores a login the user gave the agent. The password comes only from standard input; `--password` and other secrets in arguments are refused, because other programs can see arguments. With `--totp-secret-stdin`, the second line is the two-factor secret. The site is stored as its origin, as in Settings.
 - `login save` only creates new entries. A site and username that already exist are refused, and agents cannot edit, delete or read saved logins. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
 
@@ -314,7 +330,7 @@ cozzle agents [id|self]     # subagents started by that tab's Claude Code or Cod
 cozzle agent config         # Claude Code and Codex configuration of this workspace
 ```
 
-Columns of `agent config`: `tool` (claude, codex), `kind` (instructions, settings, skill, command, prompt, agent, rule, mcp, plugin), `scope` (project, parent, user), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).
+Columns of `agent config`: `tool` (claude, codex), `kind` (instructions, settings, skill, command, prompt, agent, output-style, workflow, agent-memory, rule, mcp, plugin), `scope` (project, parent, user, managed for an administrator's policy, plugin), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).
 
 ## Read settings
 
@@ -340,11 +356,11 @@ The agent guide tells agents not to edit settings files and to ask the user inst
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
-cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since)
+cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)
 cozzle checkpoint restore <id>         # asks you on the request card first; returns files, committed_since, undo
-cozzle git status                      # changed files (path, change)
-cozzle git log [--limit 20]            # hash, subject, author, when, refs
+cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change)
+cozzle git log [--limit 20] [--repo <path>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle debug status|stack|vars          # your debug session, read only
 cozzle debug eval <expression>         # asks you first
@@ -354,6 +370,7 @@ cozzle guide                           # same as help, --help, -h
 
 - `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open Sessions in the Agent section.
 - `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent tab evaluate until the tab closes or a new debug session starts; each evaluation shows in the debug console, and the audit log records the decision without the expression.
+- In a workspace folder that holds several repositories, `git status` lists each one. `git log` reads one repository: there it fails with the list of repositories until you name one with `--repo <path from the workspace root>`.
 - `diagnostics` lists what the language servers and linters report, the same list as the **Problems** panel. Lines and columns count from 1. `--severity warning` lists warnings and errors, `error` only errors. Only files open in an editor tab are checked, so `--file` with a file that is not open fails and says to `cozzle open` it first.
 - `notify` also shows an operating system notification unless the user turned off system notifications in Settings.
 

@@ -55,6 +55,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 
 ## Requirements
 
+- macOS: 12 or later. Separate browser sessions need macOS 14, and browser extensions macOS 15.4.
 - Linux: glibc 2.39 or later and WebKitGTK 4.1. The app links WebKitGTK and does not start without it; the install script checks for it first. See [Getting started](Getting-Started.md).
 - Agent integration needs zsh, bash or sh.
 

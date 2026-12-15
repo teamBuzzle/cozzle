@@ -155,7 +155,7 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 cozzle 터미널에서 Claude Code나 Codex가 일하는 동안 화면이 꺼지거나 컴퓨터가 잠들지 않게 해요. 답을 기다리는 에이전트는 일하는 것으로 치지 않아요. 마지막 에이전트가 일을 멈추고 30초 뒤에 풀리고, 설정을 끄면 바로 풀려요.
 
-종료할 때 **백그라운드에서 계속**을 고르면([터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)) 터미널 호스트가 이어 맡아요. 붙은 cozzle 앱이 없고 일하는 에이전트가 있는 동안 macOS는 `caffeinate -i -w <호스트 pid>`, Linux는 `systemd-inhibit --what=sleep`을 돌려요(시스템만 깨워 두고 화면은 꺼질 수 있음). Windows에는 터미널 호스트가 없어요.
+종료할 때 **백그라운드에서 계속**을 고르면([터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)) 터미널 호스트가 이어 맡아요. 붙은 cozzle 앱이 없고 일하는 에이전트가 있는 동안 macOS는 `caffeinate -i -w <호스트 pid>`, Linux는 `systemd-inhibit --what=sleep`, Windows는 아래 표의 PowerShell 도우미를 돌려요(시스템만 깨워 두고 화면은 꺼질 수 있음).
 
 | 운영체제 | 방법 |
 |---|---|

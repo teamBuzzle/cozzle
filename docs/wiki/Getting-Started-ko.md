@@ -32,9 +32,9 @@ sources:
 
 ### Releases에서 받기 (macOS)
 
-릴리스 앱은 Apple 실리콘과 Intel에서 모두 도는 유니버설 앱이에요. macOS 12 이상이 필요해요.[^release]
+릴리스마다 Apple 실리콘용 앱(`cozzle-v<버전>-macos-arm64.zip`), Intel용 앱(`-macos-x86_64.zip`), 둘 다에서 도는 유니버설 앱(`-macos-universal.zip`, `-macos-universal.dmg`)이 있어요. `<버전>`은 릴리스 번호예요(예: `cozzle-v0.29.0-macos-arm64.zip`). macOS 12 이상이 필요해요.[^release]
 
-설치 스크립트를 권장해요. `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣고 내려받은 파일의 격리 표시를 지워, macOS가 경고 없이 열어요.[^install]
+설치 스크립트를 권장해요. 내 Mac의 CPU에 맞는 zip(릴리스에 없으면 유니버설 zip)을 받아 릴리스의 `SHA256SUMS.txt`로 확인하고, `cozzle.app`을 `/Applications`(쓸 수 없으면 `~/Applications`)에 넣고, 내려받은 파일의 격리 표시를 지워요. 그래서 macOS가 경고 없이 열어요.[^install]
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -49,7 +49,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 dmg로 설치하려면:
 
-1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-<버전>-macos-universal.dmg`(또는 `.zip`)를 받아요.
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-macos-universal.dmg`(또는 `.zip`)를 받아요.
 2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓아요.
 3. cozzle을 한 번 열어 봐요. Apple Developer ID 서명이 없어 macOS가 막아요. macOS 15부터는 우클릭 → 열기로도 열리지 않아요.
 4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 눌러요. 또는 아래 명령을 실행해요.
@@ -68,9 +68,9 @@ shasum -a 256 cozzle-*-macos-universal.dmg
 
 ### Releases에서 받기 (Linux)
 
-릴리스에 `cozzle-<버전>-linux-x86_64.tar.gz`와 `cozzle-<버전>-linux-aarch64.tar.gz`가 있어요. Ubuntu 24.04에서 빌드해 glibc 2.39 이상이 필요하고, 브라우저 탭에는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`)이 필요해요.[^release]
+릴리스에 `cozzle-v<버전>-linux-x86_64.tar.gz`와 `cozzle-v<버전>-linux-aarch64.tar.gz`가 있어요. Ubuntu 24.04에서 빌드해 glibc 2.39 이상이 필요하고, 브라우저 탭에는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`)이 필요해요.[^release]
 
-설치 스크립트가 CPU에 맞는 파일을 골라 `SHA256SUMS.txt`로 확인하고 `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요.[^install]
+설치 스크립트가 CPU에 맞는 파일을 골라요. `SHA256SUMS.txt`의 서명을 확인하고(OpenSSL 3처럼 `openssl`이 Ed25519를 지원할 때) 그 파일로 받은 파일을 확인한 뒤, `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요.[^install]
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 ### Releases에서 받기 (Windows)
 
-`cozzle-<버전>-windows-x86_64.zip`을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행해요. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있어요. **추가 정보 → 실행**을 누르세요.[^release]
+[Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`(예: `cozzle-v0.29.0-windows-x86_64.zip`)을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행해요. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있어요. **추가 정보 → 실행**을 누르세요.[^release]
 
 **지금 업데이트**는 새 zip을 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 원래 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 바꾼 뒤 다시 켜요. Windows는 돌고 있는 프로그램을 덮어쓸 수 없어서 옛 파일을 먼저 다른 이름으로 옮기고, 다음 업데이트 때 지워요. winget으로 설치했으면 winget으로 업데이트해요.[^update]
 
@@ -95,13 +95,32 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 Linux에서는 앱이 브라우저 탭용 WebKitGTK 4.1에 링크되어 있어 이것 없이는 켜지지 않아요. 설치 스크립트가 먼저 확인하고 설치할 패키지를 알려 줘요(예: Debian·Ubuntu는 `sudo apt install libwebkit2gtk-4.1-0`). 라이브러리는 있는데 브라우저 탭을 띄우지 못하면 그 탭에 **브라우저에는 WebKitGTK 4.1이 필요해요**와 **다시 시도**가 보이고, 터미널·파일·Git은 그대로 써요.
 
+### 설치 문제 해결하기
+
+| 보이는 것 | 까닭 | 할 일 |
+|---|---|---|
+| `cozzle install: curl is required`(또는 `shasum`, `ditto`, `sha256sum`, `tar`) | 스크립트에 필요한 도구가 없어요 | 패키지 관리자로 그 도구를 설치하고 명령을 다시 실행해요 |
+| `cozzle install: cozzle needs WebKitGTK 4.1. Install it first, …` | Linux: 브라우저 탭에 쓰는 라이브러리가 없어요. 이것 없이는 앱이 켜지지 않아요 | 메시지에 나온 패키지를 설치하고(Debian·Ubuntu `sudo apt install libwebkit2gtk-4.1-0`, Fedora `sudo dnf install webkit2gtk4.1`, Arch `sudo pacman -S webkit2gtk-4.1`) 명령을 다시 실행해요 |
+| `cozzle install: only x86_64 and aarch64 are supported on Linux` | 릴리스에 이 CPU용 파일이 없어요 | [직접 빌드](#직접-빌드하기)해요 |
+| `cozzle install: only macOS and Linux are supported (on Windows, download the zip from the releases page)` | 스크립트는 이 운영체제에 설치하지 않아요 | Windows라면 [Releases에서 받기 (Windows)](#releases에서-받기-windows)를 따라 해요 |
+| `cozzle install: could not find the latest release` | `api.github.com`에 닿지 못했거나 GitHub가 요청을 거절했어요 | 네트워크나 프록시를 확인하고 나중에 다시 해 보거나, [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 파일을 직접 받아요 |
+| `cozzle install: signature check failed` 또는 `cozzle install: checksum mismatch` | 받은 파일이 릴리스의 서명된 `SHA256SUMS.txt`와 달라요. 아무것도 설치하지 않았어요 | 명령을 다시 실행해요. 또 실패하면 그 파일을 설치하지 말고 [이슈를 남겨](Feedback-and-Issues-ko.md) 주세요 |
+| `No openssl with Ed25519 support; checking the SHA-256 checksum only` | 오류가 아니에요. 이 컴퓨터의 `openssl`이 Ed25519 서명을 확인하지 못해(macOS에 들어 있는 것이 그래요) 체크섬만 확인해요 | 할 일이 없어요. 설치는 계속돼요 |
+| 앱이 `/Applications`가 아니라 `~/Applications`에 들어갔어요 | macOS: `/Applications`에 쓸 수 없어 내 응용 프로그램 폴더를 썼어요 | 그대로 쓰거나, `PREFIX`로 폴더를 정해요 |
+| `Add <폴더> to your PATH to run cozzle from a terminal` | Linux: `~/.local/bin`이 `PATH`에 없어요. 메뉴 항목은 그대로 돼요 | 셸 시작 파일에서 그 폴더를 `PATH`에 넣어요 |
+| macOS가 cozzle을 확인할 수 없다거나 확인되지 않은 개발자의 앱이라고 해요 | dmg나 zip으로 설치했어요. 앱에 Apple Developer ID 서명이 없어요 | 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**를 누르거나 `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행해요. 설치 스크립트는 이 표시를 지워 줘요 |
+| Windows에 SmartScreen 경고가 떠요 | 실행 파일에 코드 서명이 없어요 | **추가 정보 → 실행**을 눌러요 |
+| cozzle 터미널에서 `cozzle: command not found` | `cozzle-cli`가 앱 실행 파일 옆에 없어요 | [자주 묻는 질문](FAQ-ko.md#문제-해결)을 보세요 |
+
+다른 문제는 [자주 묻는 질문·문제 해결](FAQ-ko.md)에 있어요.
+
 ### 직접 빌드하기
 
 준비물:
 
 - Rust 툴체인. 에디션 2024를 쓰므로 Rust 1.85 이상이 필요해요.
 - `git`. Git 그래프, 소스 제어, 검색, 파일 목록 색이 모두 `git`을 불러요.
-- `curl`. 커밋 작성자 프로필 이미지와 Claude 사용량을 받을 때 써요. 없어도 앱은 돌아가요.
+- `curl`. 커밋 작성자 프로필 이미지를 받고 업데이트를 확인할 때 써요. 없어도 앱은 돌아가요.
 
 ```sh
 git clone https://github.com/teamBuzzle/cozzle.git

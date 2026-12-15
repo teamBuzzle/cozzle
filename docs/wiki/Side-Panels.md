@@ -38,6 +38,9 @@ sources:
   - id: problems
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/problems_view.rs
     title: "src/problems_view.rs"
+  - id: checkpoints
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/checkpoints.rs
+    title: "src/checkpoints.rs"
 ---
 
 English | [한국어](Side-Panels-ko.md)

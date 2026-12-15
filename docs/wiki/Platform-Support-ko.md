@@ -55,6 +55,7 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 
 ## 필요한 것
 
+- macOS: 12 이상. 브라우저 별도 세션은 macOS 14, 브라우저 확장은 macOS 15.4부터 돼요.
 - Linux: glibc 2.39 이상과 WebKitGTK 4.1. 앱이 WebKitGTK에 링크되어 있어 없으면 켜지지 않고, 설치 스크립트가 먼저 확인해요. [시작하기](Getting-Started-ko.md)를 보세요.
 - 에이전트 통합에는 zsh, bash, sh 중 하나가 필요해요.
 

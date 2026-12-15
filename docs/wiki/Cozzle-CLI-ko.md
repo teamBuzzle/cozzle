@@ -69,7 +69,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 - `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받아요(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
-- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --color --label --line --direction --until --pane --index`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
+- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 써요.
 
 ## 탭
@@ -206,12 +206,24 @@ cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이
 ```
 cozzle browser open <url> [--split] [--new] [--name 이름] [--session 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
 cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
-cozzle browser snapshot [--limit 300]   # 클릭·입력 가능한 요소와 ref(e1, e2…)
-cozzle browser click <ref|css>
+cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭)
+cozzle browser snapshot [--max 300]     # 클릭·입력 가능한 요소와 ref(e1, e2…). --limit도 같음
+cozzle browser screenshot [--full] [--selector <ref|css>]  # PNG 경로를 찍음. --full은 페이지 전체(높이 16000px까지)
+cozzle browser click <ref|css|text:글자>   # 페이지가 새 창을 열면 popup { tab, url }도 답함
+cozzle browser hover <ref|css|text:글자>
 cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditable
+cozzle browser type <text>              # 포커스된 칸에 한 글자씩 침(먼저 click)
 cozzle browser press [key]              # 기본 Enter. Tab, Escape …
-cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down
-cozzle browser wait <css|text:글자>
+cozzle browser select <ref|css> <값|라벨>
+cozzle browser check <ref|css> | uncheck <ref|css>
+cozzle browser drag <끌 대상> <놓을 대상>
+cozzle browser upload <파일 칸> <파일>...       # 합쳐서 25 MB까지. 파일 칸이 아니면 끌어 놓기로 넣음
+cozzle browser scroll [up|down|top|bottom|ref]  # 기본 down. y, height, atBottom을 답함
+cozzle browser wait <css|ref|text:글자>         # 보일 때까지. wait는 모두 url과 title을 답함
+cozzle browser wait --gone <대상> | --url <패턴> | --network-idle
+cozzle browser dialog [list]            # 열린 대화상자와 지난 기록
+cozzle browser dialog accept|dismiss [--text <글자>]   # 열린 대화상자에 답함. 없으면 이 탭의 다음 대화상자에 답함
+cozzle browser downloads                # url, 저장한 경로, state(내 다운로드 폴더)
 cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]  # 이미 참인 조건은 바로 실패
 cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
 cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기)
@@ -223,6 +235,10 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 ```
 
 - `open`은 대상 탭을 다시 써요. `--new`면 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
+- `wait --url <패턴>`은 패턴에 `*`가 있으면 주소 전체를 글롭으로 맞추고(`*/done`), 없으면 주소 일부만 맞아도 돼요. `wait --network-idle`은 페이지를 다 열고 fetch·XHR이 0.5초 동안 없으면 끝나요.
+- 페이지가 여는 새 창은 같은 워크스페이스의 브라우저 탭으로 뒤에서 열려요. `click`은 그 탭을 `popup`으로 답하고, `tabs`의 `opener`가 그 탭을 연 탭이에요. **새 창 링크를 기본 브라우저로 열기**를 켜면 운영체제 브라우저에서 열려 명령이 닿지 않아요.
+- `screenshot` 파일은 cozzle 캐시 폴더에 하루 동안 남아요.
+- `dialog accept`·`dialog dismiss`는 페이지가 띄운 `alert`·`confirm`·`prompt`에 답해요(`--text`는 `prompt`의 답). 열린 대화상자가 없으면 그 탭의 다음 대화상자에 한 번 적용돼요. [브라우저](Browser-ko.md#javascript-대화상자)를 보세요.
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받아요.
 - `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁해요. 페이지 위에 **나중에**·**다 했어요** 단추가 있는 줄을 띄우고, 탭 아이콘을 손 모양으로 바꾸고, **<에이전트 이름>의 요청** 알림을 보내요([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍어요: `met`·`done`(종료 코드 0), `reason`이 붙은 `skipped`(1), `timeout`(2).
 - `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답해요. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패해요(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패해요.
@@ -260,7 +276,7 @@ printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <
 
 - `login --submit`은 한 번 불러 로그인을 끝내요. 페이지가 다 열리기를 기다리고, 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘긴 뒤 같은 사이트에 비밀번호 칸이 나오면 채워 제출해요. `result`는 `submitted`나 `needs-2fa`(이때 `otp --submit`)이고, `--submit`이 없으면 `filled`나 `username-only`예요.
 - `login`·`otp`는 비밀번호와 코드를 돌려주지 않아요. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 불러요.
-- 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.
+- 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`ask`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.
 - `login save`는 사용자가 에이전트에게 준 로그인을 저장해요. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절해요(다른 프로그램이 인자를 볼 수 있어요). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이에요. 사이트는 설정 화면처럼 origin으로 저장해요.
 - `login save`는 새 항목만 만들어요. 같은 사이트·아이디가 있으면 거절하고, 에이전트는 저장한 로그인을 고치거나 지우거나 읽지 못해요. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열려요. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장해요. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 물어요.[^logins]
 
@@ -312,7 +328,7 @@ cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이�
 cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
 ```
 
-`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·rule·mcp·plugin), `scope`(project·parent·user), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
 
 ## 설정 읽기
 
@@ -338,20 +354,21 @@ cozzle settings --scope workspace
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
-cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since)
+cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
-cozzle git status                      # 바뀐 파일 (path, change)
-cozzle git log [--limit 20]            # hash, subject, author, when, refs
+cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
+cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
-cozzle debug status|stack|vars          # your debug session, read only
-cozzle debug eval <expression>         # asks you first
+cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
+cozzle debug eval <식>                 # 먼저 사용자에게 물음
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
 
 - `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받아요. `sessions`·`세션`은 에이전트 구역의 세션을 열어요.
 - `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽어요. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행해요. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남아요.
+- 워크스페이스 폴더에 저장소가 여럿이면 `git status`는 저장소마다 보여 줘요. `git log`는 저장소 하나만 읽어서, 그런 폴더에서는 저장소 목록과 함께 실패해요. `--repo <워크스페이스 루트 기준 경로>`로 하나를 골라요.
 - `diagnostics`는 언어 서버와 린터가 알린 문제를 **문제** 패널과 같은 목록으로 돌려줘요. 줄과 칸은 1부터 세어요. `--severity warning`은 경고와 오류를, `error`는 오류만 보여요. 편집 탭에 열린 파일만 검사하므로, 열리지 않은 파일을 `--file`로 주면 먼저 `cozzle open` 하라는 오류가 나요.
 - `notify`는 설정에서 시스템 알림을 끄지 않았다면 운영체제 알림으로도 떠요.
 

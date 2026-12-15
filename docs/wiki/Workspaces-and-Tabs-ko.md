@@ -20,6 +20,9 @@ sources:
   - id: remote
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/remote.rs
     title: "src/remote.rs"
+  - id: remote-fs
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/remote_fs.rs
+    title: "src/remote_fs.rs"
 ---
 
 [English](Workspaces-and-Tabs.md) | 한국어

@@ -74,7 +74,7 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 ### Browser extensions cannot be installed
 
-If Settings → Extensions shows "Extensions aren't available on this OS version", your operating system cannot run extensions. Extensions need macOS 15.4 or later. User scripts (`.user.js`) work on every operating system.[^extensions]
+If Settings → Extensions shows "Extensions aren't available on this OS version", your operating system cannot run extensions. Extensions need macOS 15.4 or later, or Windows; the Linux web view cannot load them. User scripts (`.user.js`) work on every operating system.[^extensions]
 
 ### Sign out of all sites in the browser
 
@@ -104,17 +104,17 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 **Operating systems**
 - On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows).
-- Only on macOS does cozzle show browser JS dialogs (`alert`, `confirm`, `prompt`) itself. Other systems use the web view engine's default behavior.
-- Browser extensions need macOS 15.4 or later.
+- On Linux, the leave-page question (`beforeunload`) is the web view engine's own dialog. `alert`, `confirm` and `prompt` are cozzle cards on every system.
+- Browser extensions need macOS 15.4 or later, or Windows. The Linux web view cannot load them.
 - The info panel (About cozzle) and the menu bar exist only on macOS.
-- Linux and Windows builds are built and tested on every push to `main`, on pull requests and every week, but cozzle is used daily only on macOS. On Windows, terminals do not survive a restart, because there is no terminal host. Every difference is in [Platform support](Platform-Support.md).
+- Linux and Windows builds are built and tested on every push to `main`, on pull requests and every week, but cozzle is used daily only on macOS. Every difference is in [Platform support](Platform-Support.md).
 - On Linux, a browser tab that stays blank or crashes: set Settings → Browser → Advanced → **Safe rendering** to **On** and restart. See [Browser](Browser.md#linux-rendering).
 
 **Screen and tabs**
 - Tabs can be dragged only within their workspace.
 - Editor tabs cannot be duplicated.
 - The file tree shows at most 2,000 rows at a time.
-- The browser opens only `http` and `https`. New-window links open in the same tab (a setting can send them to the default browser).
+- The browser opens `http` and `https` addresses and local files that you or an agent open. A link that opens a new window opens as a new browser tab (a setting can send it to the default browser).
 
 **Git**
 - The Git graph shows the latest 1,000 commits and cuts the graph above 8 lanes.
