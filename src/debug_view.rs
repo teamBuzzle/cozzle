@@ -808,7 +808,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         let ask = serde_json::json!({
-            "key": format!("{DEBUG_EVAL_KEY}{}:{}", caller_id.unwrap_or(usize::MAX), &crate::ipc::token()[..8]),
+            "key": self.own_ask_key(DEBUG_EVAL_KEY),
             "tool": tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
             // Escaped like the launch prompt: hidden characters and line breaks show.
             "detail": config::shown(&expression),

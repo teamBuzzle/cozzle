@@ -189,6 +189,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `cli` | `args`: 명령 낱말(가림 처리) | 앱으로 온 모든 `cozzle` 명령(권한 훅은 대신 `permission.answer`로 남김) |
 | `browser.navigate` | `url` | 에이전트가 주소를 엶(`cozzle browser open`, 터미널 프로그램이 연 링크) |
 | `permission.answer` | `tool`, `answer`(`allow`, `allow_session`, `deny`, `pick`), `agent`(서브 에이전트 종류 또는 `null`) | 권한·질문 카드에 답함 |
+| `cli.approval` | `what`(명령과 설정·대상), `decision`(`allowed_once`, `denied`, `unanswered`) | 보호를 약하게 하는 설정 변경처럼 `cozzle` 명령이 요청 카드에서 답을 기다림 |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |

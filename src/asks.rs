@@ -61,6 +61,11 @@ fn per_tab(ask: &Ask) -> bool {
     ask.key.starts_with(TAB_INPUT_KEY) || ask.key.starts_with(DEBUG_EVAL_KEY)
 }
 
+/// Whether `tool` is the whole title, because cozzle itself raised the request.
+fn own_title(ask: &Ask) -> bool {
+    per_tab(ask) || ask.key.starts_with(super::cli_access::APPROVE_KEY)
+}
+
 /// How long a resolved key is remembered: a hook still running may ask again after its hold ends.
 const GONE_FOR: Duration =
     Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
@@ -281,7 +286,7 @@ impl CozzleApp {
                 &[("agent", &agent), ("tool", &ask.tool), ("who", &who), ("name", &place)],
             )
         };
-        let title = if per_tab(ask) {
+        let title = if own_title(ask) {
             format!("{} · {place}", ask.tool)
         } else {
             title
@@ -310,6 +315,14 @@ impl CozzleApp {
         }
         self.asks = asks;
         self.forget_asks(gone, cx);
+    }
+
+    /// What every held request gets after `HOLD`, without the wait.
+    #[cfg(test)]
+    pub(super) fn release_asks(&mut self) {
+        for reply in self.asks.iter_mut().filter_map(|a| a.reply.take()) {
+            reply.try_send(Ok(json!({ "answer": "wait" }))).ok();
+        }
     }
 
     /// A hook event settled requests (`agent_ask::settles`): the tool finished, the turn ended.
@@ -745,7 +758,7 @@ impl CozzleApp {
             .as_ref()
             .map_or_else(String::new, |a| format!(" ({a})"));
         let agent = self.asker(pending.tab, cx);
-        let title = if per_tab(ask) {
+        let title = if own_title(ask) {
             ask.tool.clone()
         } else if ask.is_question() {
             tr_args("app.ask.card_question", &[("agent", &agent), ("who", &who)])

@@ -47,6 +47,8 @@ mod asks;
 mod browser_ask_view;
 #[path = "checkpoints_view.rs"]
 mod checkpoints_view;
+#[path = "cli_access.rs"]
+mod cli_access;
 #[path = "commands.rs"]
 mod commands;
 #[path = "editor_agent_view.rs"]
@@ -77,6 +79,8 @@ mod app_panel_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "settings_cli.rs"]
+mod settings_cli;
 #[path = "settings_view.rs"]
 mod settings_view;
 #[path = "split.rs"]
@@ -271,6 +275,8 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
+    /// Requests cozzle raised itself so far, for `own_ask_key`.
+    own_asks: u64,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -755,6 +761,7 @@ impl CozzleApp {
             window_active: false,
             asks: Vec::new(),
             ask_seq: 0,
+            own_asks: 0,
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),
@@ -1261,13 +1268,22 @@ impl CozzleApp {
         let before = self.settings_for(w);
         let mut after = before.clone();
         change(&mut after);
-        let changes = before.changes(&after);
+        let target = self.workspaces.get(w).map_or(settings::SaveTarget::All, |ws| ws.save_target);
+        self.save_changes(w, target, before.changes(&after), cx);
+    }
+
+    /// Saves `changes` (`settings.json` keys) for workspace `w` and applies them. The Settings screen and
+    /// `cozzle settings set` both end here. A failed save is left in `settings_error`.
+    fn save_changes(
+        &mut self,
+        w: usize,
+        target: settings::SaveTarget,
+        changes: std::collections::BTreeMap<String, serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) {
         let policy = crate::policy::current();
         let empty = settings::Overlay::default();
-        let (target, overlay) = match self.workspaces.get(w) {
-            Some(ws) => (ws.save_target, &ws.settings),
-            None => (settings::SaveTarget::All, &empty),
-        };
+        let overlay = self.workspaces.get(w).map_or(&empty, |ws| &ws.settings);
         let routed = settings::route(target, overlay, changes, |key| policy.locks(key));
         let mut error = None;
         if !routed.user.is_empty() {

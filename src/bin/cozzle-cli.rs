@@ -249,7 +249,8 @@ fn main() -> ExitCode {
             println!("{}", agent_args(&args[1..]));
             ExitCode::SUCCESS
         }
-        Some("settings") => match settings_command(&args[1..]) {
+        // Changing a setting is the app's work: it applies at once and may ask the user.
+        Some("settings") if !matches!(args.get(1).map(String::as_str), Some("set" | "unset" | "describe")) => match settings_command(&args[1..]) {
             Ok(value) => {
                 print_value(&value);
                 ExitCode::SUCCESS

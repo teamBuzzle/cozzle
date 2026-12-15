@@ -340,14 +340,43 @@ cozzle settings [list|get <키>] [--scope user|workspace|policy]
 - `--scope policy`는 조직 정책만 보여요. [조직에서 쓰기](For-Organizations-ko.md)를 보세요.
 - `--scope user`는 사용자 파일 값, `--scope workspace`는 `.cozzle/settings.json`이 덮어쓰는 키만 보여요.
 - 키는 `settings.json`의 이름 그대로예요(`terminalFontSize`, `browser.zoom` 등).
-- 읽기만 해요. 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정해요.[^cli]
+- `list`와 `get`은 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정해요.[^cli]
 
 ```sh
 cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있어요. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
+범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
+
+## 설정 바꾸기
+
+```
+cozzle settings describe [키]
+cozzle settings set <키> <값> [--scope user|workspace]
+cozzle settings unset <키> [--scope user|workspace]
+```
+
+- `describe`는 설정마다 지금 값, 받는 값, 프로젝트 파일에 둘 수 있는 값(`project`), 언제 묻는지(`asks_user`), 조직이 정했는지(`managed`)를 보여요.
+- `set`과 `unset`은 설정 화면과 똑같이 저장해요. 값을 검사하고, 바로 적용하고, 알림에 남겨요. `--scope`를 빼면 모든 프로젝트에 저장해요. `--scope workspace`는 프로젝트의 `.cozzle/settings.json`에 저장하고, **프로젝트에 저장**과 같은 제한을 받아요.
+- `unset`은 기본값으로 되돌려요. `--scope workspace`를 붙이면 프로젝트 값을 지워요.
+- 답에는 `old`와 `value`가 있고, 다른 파일의 값이 아직 앞서면 `in_use`도 나와요.
+- 조직이 정한 설정은 거절해요.
+
+```sh
+cozzle settings describe terminalTheme
+cozzle settings set terminalFontSize 15
+cozzle settings set terminalTheme light --scope workspace
+cozzle settings unset terminalFontSize
+```
+
+몇몇 변경은 요청 카드에서 먼저 물어요. 카드에는 이전 값, 새 값, 파일이 나와요. **거부**를 누르거나 10분 동안 답하지 않으면 바꾸지 않고 끝나요. 에이전트는 이 카드에 답할 수 없어요.
+
+| 묻는 때 | 설정 |
+|---|---|
+| 보호를 약하게 할 때 | `bypassPermissions` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
+| 바꿀 때마다 | `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 
 ## 그 밖
 

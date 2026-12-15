@@ -345,7 +345,7 @@ impl CozzleApp {
             &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &label)],
         );
         let ask = json!({
-            "key": format!("{TAB_INPUT_KEY}{}:{target}:{}", caller_id.unwrap_or(usize::MAX), &crate::ipc::token()[..8]),
+            "key": self.own_ask_key(TAB_INPUT_KEY),
             "tool": title,
             "detail": shown,
             "questions": [],

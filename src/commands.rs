@@ -41,6 +41,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--file",
     "--severity",
     "--session",
+    "--scope",
 ];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
@@ -502,6 +503,14 @@ impl CozzleApp {
             reply.try_send(Err("not allowed from a container".into())).ok();
             return;
         }
+        // Only commands with a class run (`cli_access`).
+        let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+        if !words.is_empty()
+            && let Err(error) = cli_access::access(&words)
+        {
+            reply.try_send(Err(error)).ok();
+            return;
+        }
         let mut secret = request.secret;
         self.sync_split();
         // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.
@@ -524,6 +533,7 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
+            Some("settings") => self.settings_command(&args, caller, &reply, window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => {
                 self.debug_command(&args, me, caller, &reply, cx)
@@ -629,7 +639,7 @@ impl CozzleApp {
             // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
             Some("ask") => {
                 let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                if self.receive_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
+                if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
                     Answer::Later
                 } else {
                     Answer::Now(Err("ask <json>".into()))
@@ -663,7 +673,7 @@ impl CozzleApp {
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
-                        if self.receive_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                        if self.receive_outside_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
                             Answer::Later
                         } else {
                             Answer::Now(Ok(Value::Null))
@@ -748,7 +758,7 @@ impl CozzleApp {
         }
     }
 
-    fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
+    pub(super) fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
         caller.map_or(self.active_workspace, |(w, _)| w)
     }
 
