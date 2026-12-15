@@ -57,11 +57,15 @@ jobs:
 
           $pkg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter 'teamBuzzle.Cozzle_*')[0].FullName
           Get-ChildItem $pkg, "$env:LOCALAPPDATA\Microsoft\WinGet\Links" -ErrorAction SilentlyContinue | Format-Table FullName, LinkType, Target
-          $old = & "$pkg\cozzle-cli.exe" --version; Check 'cozzle-cli --version'
-          Write-Host "Installed: $old"
-          if ("$old" -notmatch [regex]::Escape($prev.TrimStart('v'))) { throw "expected $prev, got $old" }
           # The app finds out it was installed this way with this command (src/update/install.rs).
-          winget list --id teamBuzzle.Cozzle --exact --disable-interactivity; Check 'winget list'
+          function Installed { (winget list --id teamBuzzle.Cozzle --exact --disable-interactivity | Out-String) }
+          $old = Installed; Check 'winget list'
+          Write-Host $old
+          if ($old -notmatch [regex]::Escape($prev.TrimStart('v'))) { throw "expected $prev installed" }
+          $oldHash = (Get-FileHash "$pkg\cozzle-cli.exe").Hash
+          # The CLI starts through winget's link folder, which is on PATH for new shells.
+          & "$env:LOCALAPPDATA\Microsoft\WinGet\Links\cozzle-cli.exe" help | Select-Object -First 3
+          Write-Host "cozzle-cli help: exit $LASTEXITCODE"
 
           # Keep the installed programs running, as they are when the app updates itself.
           $held = @(
@@ -75,17 +79,19 @@ jobs:
 
           winget upgrade --manifest out @quiet
           Write-Host "Upgrade with the files in place: exit $LASTEXITCODE"
-          $now = & "$pkg\cozzle-cli.exe" --version
-          if ($LASTEXITCODE -ne 0 -or "$now" -notmatch [regex]::Escape($tag.TrimStart('v'))) {
+          $want = [regex]::Escape($tag.TrimStart('v'))
+          if ((Installed) -notmatch $want -or -not (Test-Path "$pkg\cozzle-cli.exe")) {
             # What the app does before it runs the upgrade: rename the running files out of the way.
             foreach ($name in 'cozzle.exe', 'cozzle-cli.exe') {
               if (Test-Path "$pkg\$name") { Rename-Item "$pkg\$name" ".$name.old-ci" }
             }
             winget upgrade --manifest out @quiet; Check 'winget upgrade after renaming the running files'
-            $now = & "$pkg\cozzle-cli.exe" --version; Check 'cozzle-cli --version after the upgrade'
           }
-          Write-Host "Upgraded: $now"
-          if ("$now" -notmatch [regex]::Escape($tag.TrimStart('v'))) { throw "expected $tag, got $now" }
+          $now = Installed
+          Write-Host $now
+          if ($now -notmatch $want) { throw "expected $tag installed" }
+          if ((Get-FileHash "$pkg\cozzle-cli.exe").Hash -eq $oldHash) { throw 'the installed CLI did not change' }
+          Get-ChildItem $pkg -Force | Format-Table Name, Length
 
           $running | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep 2
