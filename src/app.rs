@@ -4950,7 +4950,7 @@ impl CozzleApp {
             PasteKind::Text => false,
             PasteKind::Paths(paths) => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.paste_text(paths, cx));
+                self.paste_paths(terminal, &paths, cx);
                 true
             }
             PasteKind::Image => {
@@ -4977,6 +4977,73 @@ impl CozzleApp {
                 true
             }
         }
+    }
+
+    /// Puts the paths of copied or dropped files at the prompt, quoted and separated by spaces. Never
+    /// sends Enter. Each path is its own paste: Codex attaches an image only when a paste is one path.
+    /// A remote or container tab gets the same local paths.
+    fn paste_paths(&self, terminal: &Entity<TerminalState>, paths: &[PathBuf], cx: &mut App) {
+        let shell = self.quoting_shell(terminal, cx);
+        terminal.update(cx, |state, cx| {
+            for (i, path) in paths.iter().enumerate() {
+                if i > 0 {
+                    state.paste_text(" ", cx);
+                }
+                state.paste_text(quoted_path(&path.to_string_lossy(), &shell), cx);
+            }
+        });
+    }
+
+    /// The program whose quoting rules a path typed into this terminal must follow.
+    fn quoting_shell(&self, terminal: &Entity<TerminalState>, cx: &App) -> String {
+        let place = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
+            Some((w, ws.remote.is_some() || tab.container.is_some()))
+        });
+        if place.is_some_and(|(_, elsewhere)| elsewhere) {
+            return "sh".into();
+        }
+        if let Some(program) = terminal.read(cx).foreground() {
+            return program.name().to_owned();
+        }
+        place
+            .and_then(|(w, _)| self.settings_for(w).shell)
+            .unwrap_or_else(|| if cfg!(windows) { "cmd" } else { "sh" }.into())
+    }
+
+    /// Files dropped from the OS file manager on the terminal of tab `id`.
+    fn drop_files(&mut self, id: usize, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() else {
+            return;
+        };
+        self.paste_paths(&terminal, paths, cx);
+        match self.layout().pane_of(id) {
+            Some(pane) if pane != self.layout().focused => self.focus_pane(pane, window, cx),
+            _ => self.focus_active(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Takes files dropped over a terminal and marks it while they are dragged over it.
+    fn file_drop_area(id: usize, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id(("file-drop", id))
+            .absolute()
+            .inset_0()
+            .drag_over::<ExternalPaths>(|style, _, _, _| tab_motion::drop_look(style))
+            // A program that reads the mouse must not see the drag as its own.
+            .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    cx.stop_propagation();
+                }
+            })
+            .on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+                this.drop_files(id, files.paths(), window, cx);
+            }))
+            .into_any_element()
     }
 
     /// 설정에 따라 소리를 내거나 탭을 잠깐 밝힌다.
@@ -7613,6 +7680,7 @@ impl CozzleApp {
                 })
                 .map(|d| self.with_links(d, terminal, cx))
                 .map(|d| self.with_find(d, tab.id, terminal, cx))
+                .child(Self::file_drop_area(tab.id, cx))
                 .into_any_element();
         }
         let message = |text: String| {
@@ -9589,8 +9657,8 @@ enum PasteKind {
     Text,
     /// 여러 줄 글: 먼저 묻는다(글, 줄 수).
     Ask(String, usize),
-    /// 파일: 셸에서 쓸 수 있게 따옴표로 감싼 경로.
-    Paths(String),
+    /// Files: their paths, not quoted yet.
+    Paths(Vec<PathBuf>),
     /// 이미지: Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 한다.
     /// 에이전트가 앞에 있을 때만. 셸에서 Ctrl+V는 다음 키를 그대로 넣으라는 뜻이라 보내지 않는다.
     Image,
@@ -9611,16 +9679,12 @@ fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(_) => image = true,
-                ClipboardEntry::ExternalPaths(list) => paths.extend(
-                    list.paths()
-                        .iter()
-                        .map(|p| shell_quote(&p.to_string_lossy())),
-                ),
+                ClipboardEntry::ExternalPaths(list) => paths.extend_from_slice(list.paths()),
                 ClipboardEntry::String(_) => {}
             }
         }
         return match (paths.is_empty(), image) {
-            (false, _) => PasteKind::Paths(paths.join(" ")),
+            (false, _) => PasteKind::Paths(paths),
             (true, true) if agent => PasteKind::Image,
             (true, _) => PasteKind::Text,
         };
@@ -9633,7 +9697,44 @@ fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
     }
 }
 
-use crate::sessions::shell_quote;
+/// One path as one word for `shell` (a program name or path). File names are untrusted: whatever the
+/// name holds, it must not end the word or reach the line editor as a key.
+fn quoted_path(path: &str, shell: &str) -> String {
+    if path.chars().any(char::is_control) {
+        // Octal keeps the line printable and leaves no quote inside, so a shell without `$'…'` still
+        // reads one word.
+        let octal: String = path
+            .bytes()
+            .map(|b| match b {
+                b'\'' | b'\\' | 0..=0x1f | 0x7f.. => format!("\\{b:03o}"),
+                _ => char::from(b).to_string(),
+            })
+            .collect();
+        return format!("$'{octal}'");
+    }
+    let name = shell.rsplit(['/', '\\']).next().unwrap_or(shell).to_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        // Windows file names cannot hold a double quote.
+        "cmd" => format!("\"{}\"", path.replace('"', "")),
+        "powershell" | "pwsh" => {
+            // PowerShell ends a string at curly single quotes too.
+            let is_quote = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}');
+            let doubled: String = path
+                .chars()
+                .flat_map(|c| std::iter::repeat_n(c, if is_quote(c) { 2 } else { 1 }))
+                .collect();
+            format!("'{doubled}'")
+        }
+        _ => {
+            // Backslashes go outside the quotes: fish reads `\'` inside them as an escape.
+            let parts: Vec<String> = path
+                .split('\\')
+                .map(|part| format!("'{}'", part.replace('\'', r"'\''")))
+                .collect();
+            parts.join(r"\\")
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -9796,7 +9897,37 @@ mod tests {
 
     #[test]
     fn quotes_paths_for_the_shell() {
-        assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");
+        use super::quoted_path as q;
+        assert_eq!(q("/a b/it's.png", "/bin/zsh"), r"'/a b/it'\''s.png'");
+        assert_eq!(q("/a\\", "fish"), r"'/a'\\''");
+        assert_eq!(q("/a\n'\u{1b}\u{85}b", "zsh"), r"$'/a\012\047\033\302\205b'");
+        // Decomposed Korean stays as the file system spells it.
+        assert_eq!(q("/\u{1112}\u{1161}.png", "zsh"), "'/\u{1112}\u{1161}.png'");
+        assert_eq!(q(r"C:\a&b $(x).png", r"C:\Windows\System32\cmd.exe"), r#""C:\a&b $(x).png""#);
+        assert_eq!(q("C:\\it's\u{2019}$(x)", "pwsh.exe"), "'C:\\it''s\u{2019}\u{2019}$(x)'");
+    }
+
+    /// Every installed shell reads a hostile name back as one literal word and runs none of it.
+    #[cfg(unix)]
+    #[test]
+    fn hostile_file_names_stay_one_word_in_real_shells() {
+        let names = [
+            "/-rf", "/a b", "/it's", "/$(echo x)", "/`echo x`", "/a;echo x", "/a\\", "/\\'; echo x; '",
+            "/\"q\"!!*?~#&|<>", "/\u{1112}\u{1161}\u{11ab}.png",
+        ];
+        let controls = ["/a\necho x\n", "/\u{3}echo x\r", "/\u{1b}[201~'"];
+        for shell in ["sh", "bash", "zsh", "fish"] {
+            for name in names.iter().chain(controls.iter().filter(|_| matches!(shell, "bash" | "zsh"))) {
+                let word = super::quoted_path(name, shell);
+                assert!(!word.chars().any(char::is_control), "{word:?}");
+                // `--` is not portable in printf builtins; every name starts with `/`.
+                let line = format!("printf '[%s]' {word} {word}");
+                let Ok(out) = std::process::Command::new(shell).args(["-c", &line]).output() else {
+                    continue;
+                };
+                assert_eq!(String::from_utf8_lossy(&out.stdout), format!("[{name}][{name}]"), "{shell}: {word}");
+            }
+        }
     }
 
     #[test]
@@ -9848,7 +9979,7 @@ mod tests {
         )));
         assert_eq!(
             paste_kind(&files, true, false),
-            PasteKind::Paths("'/a b.png' '/c'".into())
+            PasteKind::Paths(vec!["/a b.png".into(), "/c".into()])
         );
     }
 

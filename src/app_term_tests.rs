@@ -231,6 +231,69 @@ fn a_multi_line_paste_asks_first(cx: &mut TestAppContext) {
     wait_until(cx, app.window, |_| typed(id).contains("rm b"));
 }
 
+/// The middle of the body of the pane that shows tab `id`.
+fn over(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> gpui_kit::Point<gpui_kit::Pixels> {
+    test_ui::settle(cx, app.window);
+    app.read(cx, |a, _| {
+        let layout = a.layout();
+        let pane = layout.pane_of(id).expect("in a pane");
+        let (rects, _) = layout.geometry(a.pane_area());
+        let (_, r) = rects.iter().find(|(p, _)| *p == pane).expect("shown");
+        gpui_kit::point(gpui_kit::px(r.x + r.w / 2.), gpui_kit::px(r.y + r.h / 2.))
+    })
+}
+
+/// Drags `files` in from the OS file manager and drops them at `at`.
+fn drop_files(app: &AppWindow, cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>, files: &[&str]) {
+    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, InputEvent as _};
+    let paths = ExternalPaths(files.iter().map(std::path::PathBuf::from).collect());
+    for event in [
+        FileDropEvent::Entered { position: at, paths },
+        FileDropEvent::Pending { position: at },
+        FileDropEvent::Submit { position: at },
+    ] {
+        cx.update_window(app.window, |_, window, cx| {
+            window.dispatch_event(event.to_platform_input(), cx);
+        })
+        .expect("the window is open");
+        test_ui::settle(cx, app.window);
+    }
+}
+
+#[gpui_kit::test]
+fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop");
+    let (app, left) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    let right = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
+    app.started(cx, right);
+    let typed_before = typed(left);
+
+    // The focused pane.
+    let at = over(&app, cx, right);
+    drop_files(&app, cx, at, &["/tmp/a b.png", "/tmp/$(id)\n'.txt"]);
+    let wanted = r"'/tmp/a b.png' $'/tmp/$(id)\012\047.txt'";
+    wait_until(cx, app.window, |_| typed(right).ends_with(wanted));
+    assert_eq!(typed(left), typed_before, "only the terminal under the pointer");
+
+    // The other pane takes the drop and the focus. Its program reads the mouse and pastes.
+    test_ui::shell_says(left, "\x1b[?1003h\x1b[?1006h\x1b[?2004h");
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(left).expect("open");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).frame().modes.bracketed_paste
+        })
+    });
+    let at = over(&app, cx, left);
+    drop_files(&app, cx, at, &["/tmp/c.png"]);
+    wait_until(cx, app.window, |_| typed(left).ends_with("\x1b[200~'/tmp/c.png'\x1b[201~"));
+    assert!(!typed(left).contains("\x1b[<"), "the drag is not a mouse report: {:?}", typed(left));
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(left));
+    assert!(typed(right).ends_with(wanted));
+    assert!(!cx.update(|cx| cx.has_active_drag()));
+}
+
 /// What the two-second agent poll read for one tab.
 fn report(state: Option<Option<State>>, hooked: bool, finished: Option<Finished>) -> Report {
     Report { state, hooked, exact: false, finished }
