@@ -57,10 +57,14 @@ jobs:
 
           $pkg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter 'teamBuzzle.Cozzle_*')[0].FullName
           Get-ChildItem $pkg, "$env:LOCALAPPDATA\Microsoft\WinGet\Links" -ErrorAction SilentlyContinue | Format-Table FullName, LinkType, Target
-          # The app finds out it was installed this way with this command (src/update/install.rs).
-          function Installed { (winget list --id teamBuzzle.Cozzle --exact --disable-interactivity | Out-String) }
-          $old = Installed; Check 'winget list'
-          Write-Host $old
+          # winget's own record of the install (shown under installed apps).
+          function Installed { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\teamBuzzle.Cozzle_*').DisplayVersion }
+          $old = Installed
+          Write-Host "Installed: $old"
+          # The app finds out it was installed this way with this command (src/update/install.rs). An install
+          # from local files has no source to match, so the result is only shown here.
+          winget list --id teamBuzzle.Cozzle --exact --disable-interactivity
+          Write-Host "winget list --id: exit $LASTEXITCODE"
           if ($old -notmatch [regex]::Escape($prev.TrimStart('v'))) { throw "expected $prev installed" }
           $oldHash = (Get-FileHash "$pkg\cozzle-cli.exe").Hash
           # The CLI starts through winget's link folder, which is on PATH for new shells.
@@ -88,7 +92,7 @@ jobs:
             winget upgrade --manifest out @quiet; Check 'winget upgrade after renaming the running files'
           }
           $now = Installed
-          Write-Host $now
+          Write-Host "Upgraded: $now"
           if ($now -notmatch $want) { throw "expected $tag installed" }
           if ((Get-FileHash "$pkg\cozzle-cli.exe").Hash -eq $oldHash) { throw 'the installed CLI did not change' }
           Get-ChildItem $pkg -Force | Format-Table Name, Length
