@@ -3,6 +3,7 @@
 ## 2026-12-16
 
 * **Note**: no page changed. On Windows, programs cozzle runs in the background (git, language servers, the update check) no longer open a console window, and a folder outside any Git repository no longer starts git every 3 seconds while the Files or Git panel is open. An SSH key passphrase or host key question during a background git command now goes to the program in `SSH_ASKPASS`, or the command fails with ssh's message; use an SSH agent, or connect once in a terminal.
+* **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 
 ## 2026-12-15
 
