@@ -6,7 +6,7 @@
 //! 이름표·입력한 이름 같은 값이 `-`로 시작하면 git이 옵션으로 읽으므로 막는다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::i18n::{tr, tr_args};
@@ -507,7 +507,7 @@ fn rewrite_with(
     let result = (|| {
         let (plan_file, message_file) = (dir.join("plan"), dir.join("message"));
         write_private(&plan_file, &format!("{} {}\n", kind.verb(), plan.hash)).map_err(failed)?;
-        let mut command = Command::new("git");
+        let mut command = crate::background::command("git");
         command
             .arg("-C")
             .arg(root)
@@ -830,6 +830,7 @@ pub fn message(root: &Path, hash: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn args(op: Op) -> Vec<String> {
         op.args().unwrap()

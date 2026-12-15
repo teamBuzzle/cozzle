@@ -255,7 +255,7 @@ fn session_claims() -> Vec<(u32, SystemTime, String)> {
     {
         return claims.clone();
     }
-    let Ok(out) = std::process::Command::new("ps")
+    let Ok(out) = crate::background::command("ps")
         .args(["-A", "-o", "pid=,etime=,args="])
         .output()
     else {
@@ -367,7 +367,7 @@ fn owner(procs: &[(u32, SystemTime)], at: SystemTime) -> Option<u32> {
 
 /// 지금 도는 Claude Code 프로세스들: (pid, 시작 시각, 작업 폴더).
 fn claude_processes() -> Vec<(u32, SystemTime, Option<PathBuf>)> {
-    let Ok(out) = std::process::Command::new("ps")
+    let Ok(out) = crate::background::command("ps")
         .args(["-A", "-o", "pid=,etime=,comm="])
         .output()
     else {
@@ -414,7 +414,7 @@ fn process_cwds(pids: &[u32]) -> Vec<(u32, PathBuf)> {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    std::process::Command::new("lsof")
+    crate::background::command("lsof")
         .args(["-n", "-P", "-a", "-d", "cwd", "-p", &list, "-Fpn"])
         .output()
         .map(|o| parse_lsof_cwds(&String::from_utf8_lossy(&o.stdout)))
@@ -459,7 +459,7 @@ pub fn process_starts(pids: &[u32]) -> HashMap<u32, SystemTime> {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let Ok(out) = std::process::Command::new("ps")
+    let Ok(out) = crate::background::command("ps")
         .args(["-o", "pid=,etime=", "-p", &list])
         .output()
     else {
@@ -710,7 +710,7 @@ fn team_panes(team: &Value, session: &str) -> Vec<Member> {
 
 /// 그 tmux 서버의 창 번호들. 서버가 없으면 `None`.
 fn live_panes(socket: Option<&str>) -> Option<Vec<String>> {
-    let mut command = std::process::Command::new("tmux");
+    let mut command = crate::background::command("tmux");
     if let Some(socket) = socket {
         command.args(["-L", socket]);
     }
