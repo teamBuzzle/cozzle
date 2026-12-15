@@ -445,7 +445,14 @@ impl Render for MediaView {
         .absolute()
         .size_full();
         let body = match &self.state {
-            State::Loading => div().into_any_element(),
+            State::Loading => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_muted())
+                .child(tr("media.loading"))
+                .into_any_element(),
             State::Ready(picture) => self.render_picture(picture, cx).into_any_element(),
             State::Failed(problem) => self.render_problem(problem, cx).into_any_element(),
         };

@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "等待用户时与 cozzle 的连接已断开（{error}）。请用 `cozzle browser tabs` 确认标签页，然后再次运行同一条 `cozzle browser ask`。",
   "browser.session.badge": "独立登录 · {name}",
   "browser.session.tip": "独立会话：{name}。在这里登录不会影响其他标签页。",
+  "media.loading": "正在读取…",
   "media.problem.empty": "文件为空",
   "media.problem.corrupt": "文件已损坏或不是图像",
   "media.problem.unsupported": "此电脑无法解码该格式",

@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "Verbindung zu cozzle beim Warten auf den Nutzer verloren ({error}). Prüfe den Tab mit `cozzle browser tabs` und führe dasselbe `cozzle browser ask` erneut aus.",
   "browser.session.badge": "Eigener Login · {name}",
   "browser.session.tip": "Getrennte Sitzung: {name}. Anmeldungen hier betreffen andere Tabs nicht.",
+  "media.loading": "Wird geladen …",
   "media.problem.empty": "Diese Datei ist leer",
   "media.problem.corrupt": "Diese Datei ist beschädigt oder kein Bild",
   "media.problem.unsupported": "Dieser Computer kann das Format nicht anzeigen",
