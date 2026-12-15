@@ -147,7 +147,7 @@ fn codec_name(code: &[u8]) -> Option<String> {
 
 fn frame_rate((scale, ticks): (u32, u64), stts: &[u8]) -> Option<String> {
     let runs = u32_at(stts, 4)? as usize;
-    let frames: u64 = stts.get(8..)?.chunks_exact(8).take(runs).filter_map(|run| u32_at(run, 0)).map(u64::from).sum();
+    let frames: u64 = stts.get(8..)?.as_chunks::<8>().0.iter().take(runs).filter_map(|run| u32_at(run, 0)).map(u64::from).sum();
     rate(frames as f64 * f64::from(scale) / ticks as f64)
 }
 
