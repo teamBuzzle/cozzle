@@ -60,10 +60,12 @@ pub fn draw(path: &Path) -> Result<Drawing, Problem> {
     }
     let dir = PrivateDir::new().map_err(failed)?;
     let out = dir.0.join("out");
-    let mut command = Command::new(std::env::current_exe().map_err(failed)?);
+    // On Linux an update may have replaced the file of the running app; this link still leads to it.
+    let app = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().map_err(failed)? };
+    let mut command = Command::new(app);
     command.arg(ARG).stdin(std::fs::File::open(path).map_err(failed)?);
     command.stdout(std::fs::File::create(&out).map_err(failed)?).stderr(Stdio::null());
-    match run_for(&mut command, TIMEOUT * 2, &out) {
+    match run_for(&mut command, TIMEOUT * 2, &out).map_err(failed)? {
         Some(0) => Drawing::from_bytes(&std::fs::read(&out).map_err(failed)?).ok_or(Problem::TooComplex),
         Some(EXIT_CORRUPT) => Err(Problem::Corrupt),
         _ => Err(Problem::TooComplex),

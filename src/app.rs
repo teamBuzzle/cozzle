@@ -3472,8 +3472,21 @@ impl CozzleApp {
                     if let Some(parent) = moved.parent() {
                         tab.cwd = parent.to_path_buf();
                     }
-                    if let Some(media) = &tab.media {
-                        media.update(cx, |media, _| media.set_path(&moved));
+                    let is_picture = crate::remote::locate(&moved).is_none() && crate::media::is_svg(&moved);
+                    match tab.media.clone() {
+                        // An SVG that became another kind of text.
+                        Some(_) if tab.editor.is_some() && !is_picture => {
+                            tab.media = None;
+                            tab.markdown_view = false;
+                        }
+                        Some(media) => media.update(cx, |media, cx| {
+                            media.set_path(&moved);
+                            media.reload(cx);
+                        }),
+                        None if tab.editor.is_some() && is_picture => {
+                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, cx)));
+                        }
+                        None => {}
                     }
                     tab.file = Some(moved);
                 }
@@ -4146,7 +4159,8 @@ impl CozzleApp {
             .filter_map(|tab| {
                 let file = tab.file.clone()?;
                 let now = ws_git::modified_time(&file)?;
-                (tab.modified.is_some_and(|seen| seen != now))
+                // A viewer also waits for a file that was missing.
+                (tab.modified.map_or(tab.media.is_some(), |seen| seen != now))
                     .then_some((tab.id, file, now, tab.dirty))
             })
             .collect();
@@ -4244,6 +4258,9 @@ impl CozzleApp {
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
+        if let Some(media) = tab.media.clone() {
+            media.update(cx, |media, cx| media.reload(cx));
+        }
         self.workspaces[w].repos_stale = true;
         Ok(())
     }
@@ -6374,7 +6391,7 @@ fn folder_dot_tip(own: Option<char>) -> &'static str {
 
 /// Whether a text file also has a rendered view, with the "View | Edit" switch.
 fn has_preview(path: &Path) -> bool {
-    code_editor::is_markdown(path) || crate::media::is_svg(path)
+    code_editor::is_markdown(path) || crate::media::is_svg(path) && crate::remote::locate(path).is_none()
 }
 
 /// The viewer an image file's tab shows now, or None while an SVG is edited as text.

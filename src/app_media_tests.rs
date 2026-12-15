@@ -108,6 +108,55 @@ fn an_svg_switches_between_picture_and_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_saved_svg_shows_its_new_picture(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.0.join("a.svg");
+    let text = |width: u32| format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='10'/>");
+    std::fs::write(&file, text(10)).expect("temp dir is writable");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    app.dispatch(cx, ToggleMarkdownView);
+    app.act(cx, move |a, window, cx| {
+        let (w, t) = a.find_tab(id).expect("the tab is open");
+        let editor = a.workspaces[w].tabs[t].editor.clone().expect("its text");
+        editor.update(cx, |e, cx| e.set_value(text(70), window, cx));
+        a.save_tab(id, cx).expect("saves");
+    });
+    assert_eq!(viewer(&app, cx, id, |m| m.detail("dimensions").map(str::to_owned)).as_deref(), Some("70 × 10"));
+}
+
+#[gpui_kit::test]
+fn a_tab_follows_a_file_that_becomes_another_kind(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let (svg, txt) = (dir.0.join("a.svg"), dir.0.join("a.txt"));
+    std::fs::write(&svg, "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>").expect("temp dir is writable");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &svg);
+    let rename = |cx: &mut TestAppContext, from: &Path, to: &Path| {
+        std::fs::rename(from, to).expect("temp dir is writable");
+        let (from, to) = (from.to_path_buf(), to.to_path_buf());
+        app.act(cx, move |a, _, cx| a.follow_move(&from, Some(from.clone()), &to, cx));
+    };
+    rename(cx, &svg, &txt);
+    assert!(tab(&app, cx, id, |t| t.media.is_none() && t.editor.is_some() && !t.markdown_view), "only text is left");
+    rename(cx, &txt, &svg);
+    assert!(viewer(&app, cx, id, |m| m.is_ready()));
+    assert!(tab(&app, cx, id, |t| super::shown_media(t).is_none()), "the text stays in view");
+}
+
+#[gpui_kit::test]
+fn a_viewer_waits_for_a_missing_file(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("a.png", 30, 20);
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab is open").modified = None);
+    dir.picture("a.png", 50, 40);
+    app.act(cx, |a, window, cx| a.check_files(window, cx));
+    assert_eq!(viewer(&app, cx, id, |m| m.detail("dimensions").map(str::to_owned)).as_deref(), Some("50 × 40"));
+}
+
+#[gpui_kit::test]
 fn a_viewer_follows_its_file(cx: &mut TestAppContext) {
     let dir = Folder::new();
     let file = dir.picture("a.png", 30, 20);

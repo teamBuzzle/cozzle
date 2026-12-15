@@ -169,15 +169,23 @@ fn decode(path: &Path, bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, 
         Err(_) if bytes.get(4..8) == Some(b"ftyp") => None,
         Err(_) => return Err(Problem::Corrupt),
     };
-    let Some(format) = format else {
-        return decode(path, system_png(path, &bytes)?, details);
+    // The content decides, so a JPEG named .png says JPEG.
+    let name = match format.map(|f| f.extensions_str().first().copied().unwrap_or_default()) {
+        Some("jpg") => "JPEG".to_owned(),
+        Some(name) => name.to_uppercase(),
+        None if matches!(bytes.get(8..12), Some(b"avif" | b"avis")) => "AVIF".to_owned(),
+        None => "HEIC".to_owned(),
     };
-    if let (Some(name), false) = (format.extensions_str().first(), matches!(extension(path).as_str(), "heic" | "avif")) {
-        // The content decides, so a JPEG named .png says JPEG.
-        let name = if *name == "jpg" { "JPEG" } else { name };
+    let set_name = |details: &mut Fields| {
         details.retain(|(n, _)| *n != "format");
-        details.push(("format", name.to_uppercase()));
-    }
+        details.push(("format", name.clone()));
+    };
+    set_name(details);
+    let Some(format) = format else {
+        let picture = decode(path, system_png(path, &bytes)?, details);
+        set_name(details);
+        return picture;
+    };
     let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     reader.limits(limits());
     let mut decoder = reader.into_decoder()?;
@@ -192,7 +200,7 @@ fn decode(path: &Path, bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, 
     if decoder.total_bytes().max(u64::from(width) * u64::from(height) * 4) > MAX_DECODED {
         return Err(Problem::TooLarge);
     }
-    let frames = match animation(format, &bytes) {
+    let frames = match animation(format, &bytes, MAX_DECODED) {
         Some(frames) if frames.len() > 1 => frames,
         _ => {
             let mut still = DynamicImage::from_decoder(decoder)?;
@@ -219,8 +227,8 @@ fn to_bgra(frame: Frame) -> Frame {
     Frame::from_parts(buffer, 0, 0, delay)
 }
 
-/// The frames of an animated file, as many as fit in memory. A broken frame ends the animation.
-fn animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
+/// The frames of an animated file, as many as fit in `room` bytes. A broken frame ends the animation.
+fn animation(format: ImageFormat, bytes: &[u8], room: u64) -> Option<Vec<Frame>> {
     let data = Cursor::new(bytes);
     let frames = match format {
         ImageFormat::Gif => {
@@ -243,7 +251,7 @@ fn animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
     for frame in frames.map_while(Result::ok) {
         let (width, height) = frame.buffer().dimensions();
         used += u64::from(width) * u64::from(height) * 4 + FRAME_COST;
-        if used > MAX_DECODED || width.max(height) > MAX_TEXTURE {
+        if used > room || width.max(height) > MAX_TEXTURE {
             break;
         }
         kept.push(frame);
@@ -312,7 +320,7 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
         command.args(["-s", &MAX_TEXTURE.to_string()]).arg(&from).arg(&to);
     }
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if run_for(&mut command, CONVERT_TIMEOUT, &to) != Some(0) {
+    if !matches!(run_for(&mut command, CONVERT_TIMEOUT, &to), Ok(Some(0))) {
         return Err(Problem::Unsupported);
     }
     match std::fs::metadata(&to).map(|m| m.len()) {
@@ -365,19 +373,19 @@ fn claimed_pixels(bytes: &[u8]) -> Option<u64> {
 }
 
 /// Runs a converter that writes to `out` and tells its exit code. One that takes too long or writes too
-/// much is stopped.
-pub fn run_for(command: &mut Command, limit: Duration, out: &Path) -> Option<i32> {
-    let mut child = command.spawn().ok()?;
+/// much is stopped and has none. An error means that it did not start.
+pub fn run_for(command: &mut Command, limit: Duration, out: &Path) -> std::io::Result<Option<i32>> {
+    let mut child = command.spawn()?;
     let started = Instant::now();
     let is_too_big = || std::fs::metadata(out).is_ok_and(|m| m.len() > MAX_FILE);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.code(),
+            Ok(Some(status)) => return Ok(status.code()),
             Ok(None) if started.elapsed() < limit && !is_too_big() => std::thread::sleep(Duration::from_millis(15)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Ok(None);
             }
         }
     }
@@ -504,6 +512,19 @@ pub mod tests {
         assert!(loaded.picture.is_ok());
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_photo_the_system_converts_keeps_its_format_name() {
+        let dir = Folder::new();
+        let (from, to) = (dir.0.join("a.png"), dir.0.join("photo.jpg"));
+        std::fs::write(&from, encoded(ImageFormat::Png, 64, 48)).expect("temp dir is writable");
+        let made = Command::new("/usr/bin/sips").args(["-s", "format", "heic"]).arg(&from).arg("--out").arg(&to).output();
+        if made.is_ok_and(|m| m.status.success()) {
+            let loaded = load(&to);
+            assert_eq!((field(&loaded, "format"), field(&loaded, "dimensions")), (Some("HEIC"), Some("64 × 48")));
+        }
+    }
+
     #[test]
     fn an_animation_keeps_its_frames() {
         let mut out = Vec::new();
@@ -587,21 +608,26 @@ pub mod tests {
         }
         gif.push(0x3b);
         let picture = Folder::new().load("a.gif", &gif).picture;
-        assert!(picture.is_ok_and(|p| p.image.frame_count() < 2 || p.image.frame_count() * 8192 * 8192 * 4 <= MAX_DECODED as usize));
+        assert!(picture.is_ok_and(|p| p.image.frame_count() == 1), "two do not fit");
+        // The same on a canvas of 512 x 512: 1 MB a frame.
+        gif[6..10].copy_from_slice(&[0, 2, 0, 2]);
+        assert_eq!(animation(ImageFormat::Gif, &gif, 3_500_000).map(|f| f.len()), Some(3));
+        assert_eq!(animation(ImageFormat::Gif, &gif, MAX_DECODED).map(|f| f.len()), Some(40));
     }
 
     #[test]
     fn a_converter_that_hangs_or_floods_is_stopped() {
         if cfg!(unix) {
             let nowhere = std::env::temp_dir().join("cozzle-no-such-file");
-            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_millis(100), &nowhere), None);
+            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_millis(100), &nowhere).expect("starts"), None);
             let dir = PrivateDir::new().expect("temp dir is writable");
             let big = dir.0.join("out.png");
             let file = std::fs::File::create(&big).expect("temp dir is writable");
             file.set_len(MAX_FILE + 1).expect("a sparse file");
             let started = Instant::now();
-            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_secs(20), &big), None);
+            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_secs(20), &big).expect("starts"), None);
             assert!(started.elapsed() < Duration::from_secs(10));
+            assert!(run_for(&mut Command::new(&nowhere), Duration::from_secs(1), &big).is_err());
         }
     }
 
