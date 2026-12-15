@@ -3,6 +3,7 @@
 ## 2026-12-16
 
 * **Update**: releases carry a `.deb` and an `.rpm` for x86_64 and aarch64. Getting Started (EN and KO) has a section on installing, updating and removing them, with the tested systems. Platform Support, Security and Privacy, Releases and Versioning and Enterprise and Security Review say how such an install updates and how to check a package. The mapped landing pages (`/설치`, the install and update page, supported platforms, security, releases and organizations) need the same facts when the first release with packages is out. The apt and dnf repositories are not mentioned until they are live (`docs/MAINTAINING.md`, Linux package repositories).
+* **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 
 ## 2026-12-15
