@@ -454,12 +454,6 @@ impl CefPage {
         navigation
     }
 
-    pub fn stop(&self) {
-        if let Some(browser) = self.browser() {
-            browser.stop_load();
-        }
-    }
-
     /// The address one step back or forward in the history, or None at its end.
     pub fn history(&self, back: bool) -> Option<String> {
         let entries = Rc::new(RefCell::new((Vec::new(), None)));

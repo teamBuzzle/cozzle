@@ -34,9 +34,10 @@ codesign -dv "$app" 2>/dev/null || fail "sign $app first (scripts/bundle-dev.sh 
 frameworks="$app/Contents/Frameworks"
 rm -rf "$frameworks"
 mkdir -p "$frameworks"
-# -c clones on APFS, so the copy takes no disk space there. -X leaves the quarantine mark behind,
-# with which macOS refuses to load the engine.
-cp -RcX "$framework" "$frameworks/"
+# -c clones on APFS, so the copy takes no disk space there. A clone keeps the quarantine mark, with
+# which macOS refuses to load the engine; the check above is the trust decision here.
+cp -Rc "$framework" "$frameworks/"
+xattr -dr com.apple.quarantine "$frameworks" 2>/dev/null || true
 
 id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist").helper
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")

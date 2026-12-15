@@ -222,6 +222,9 @@ fn main() {
             unsafe { std::env::remove_var(&name) };
         }
     }
+    // Needs a process with one thread and the final environment.
+    #[cfg(chromium)]
+    cef_runtime::preload();
     #[cfg(target_os = "linux")]
     webkit_env::apply(settings::Settings::load().browser_safe_rendering);
     // Before any saved-login secret can be in memory.

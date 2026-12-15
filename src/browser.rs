@@ -3252,7 +3252,7 @@ impl Render for Browser {
         // The system web view is told by its `WebFrame`.
         #[cfg(chromium)]
         if let PageView::Chromium(page) = &self.view {
-            page.set_dark(gpui_cn::ActiveTheme::theme(cx).is_dark());
+            page.set_dark(gpui_cn::ActiveTheme::theme(&**cx).is_dark());
         }
         let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
             #[cfg(target_os = "macos")]

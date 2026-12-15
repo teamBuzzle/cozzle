@@ -36,14 +36,19 @@ if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
 fi
 RC
 
-b() { "$COZZLE_CLI" browser "$@"; }
-# One row: name, exit code, and the answer on one line.
-row() { # name command...
-  name=$1
-  shift
+b() { "$app_cli" browser "$@"; }
+# One row: name, exit code, and the answer on one line. A command that fails ends the script; `refused`
+# is for the ones that must fail.
+answer_row() { # wanted exit (0 or 1) name command...
+  wanted=$1 name=$2
+  shift 2
   answer=$(b "$@" 2>&1) && code=0 || code=$?
-  printf '%s\t%s\t%s\n' "$name" "$code" "$(printf '%s' "$answer" | tr '\n\t' '  ' | cut -c1-600)" >> "$out/rows.tsv"
+  answer=$(printf '%s' "$answer" | tr '\n\t' '  ' | cut -c1-600)
+  printf '%s\t%s\t%s\n' "$name" "$code" "$answer" >> "$out/rows.tsv"
+  [ "$code" = "$wanted" ] || { echo "check-chromium: '$name' ended with $code: $answer" >&2; tail -20 "$out/app.log" >&2; exit 1; }
 }
+row() { name=$1; shift; answer_row 0 "$name" "$@" --tab "$tab"; }
+refused() { name=$1; shift; answer_row 1 "$name" "$@" --tab "$tab"; }
 
 commands() {
   row open open "$site/"
@@ -56,7 +61,7 @@ commands() {
   row eval-undefined eval 'undefined'
   row eval-nan eval 'NaN'
   row eval-throws eval 'throw new Error("x")'
-  row wait-api wait --js 'window.api && window.api.ok'
+  row wait-api wait --network-idle
   row snapshot snapshot
   row fill fill '#text' 'hello 안녕'
   row filled-value eval 'document.querySelector("#text").value'
@@ -88,41 +93,42 @@ commands() {
   row dialog-next dialog accept
   row confirm eval 'confirm("sure?")'
   row dialogs dialog
-  row passkey-frame eval 'addEventListener("message",e=>window.pk=e.data),document.getElementById("other").src+="?again",0'
-  row passkey-frame-wait wait --js 'window.pk'
+  row passkey-frame eval 'addEventListener("message",e=>{window.pk=e.data;document.body.append(Object.assign(document.createElement("i"),{id:"pk",textContent:"frame"}))}),document.getElementById("other").src+="?again",0'
+  row passkey-frame-wait wait '#pk'
   row passkey-frame-result eval 'window.pk'
-  row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>window.pt="allowed",e=>window.pt=e.name),0'
-  row passkey-top-wait wait --js 'window.pt'
+  row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>"allowed",e=>e.name).then(r=>{window.pt=r;document.body.append(Object.assign(document.createElement("i"),{id:"pt",textContent:"top"}))}),0'
+  row passkey-top-wait wait '#pt'
   row passkey-top-result eval 'window.pt'
   row popup click '#popup'
   sleep 1
-  row tabs tabs
-  row download click '#file' --tab "$tab"
+  answer_row 0 tabs tabs
+  row download click '#file'
   sleep 1
-  row downloads downloads
-  row next click '#next' --tab "$tab"
-  row wait-second wait --text 'Second page' --tab "$tab"
-  row back back --tab "$tab"
-  row forward forward --tab "$tab"
-  row reload reload --tab "$tab"
-  row open-slow open "$site/slow" --tab "$tab"
-  row open-refused open "http://127.0.0.1:1/" --tab "$tab"
-  row after-refused eval 'location.pathname' --tab "$tab"
-  row open-404 open "$site/missing" --tab "$tab"
-  row open-data open 'data:text/html,hi' --tab "$tab"
-  row open-internal open 'chrome://version' --tab "$tab"
-  row file-open open "file://$tmp/pages/in/page.html" --tab "$tab"
-  row file-inside eval 'document.querySelector("#a").naturalWidth' --tab "$tab"
-  row file-outside eval 'document.querySelector("#b").naturalWidth' --tab "$tab"
-  row file-escape eval "location.href='file://$tmp/pages/out/page.html',0" --tab "$tab"
+  answer_row 0 downloads downloads
+  row next click '#next'
+  row wait-second wait 'text:Second page'
+  row back back
+  row forward forward
+  row reload reload
+  row open-slow open "$site/slow"
+  refused open-refused open "http://127.0.0.1:1/"
+  row after-refused eval 'location.pathname'
+  row open-404 open "$site/missing"
+  row web-to-internal eval 'location.href="chrome://version",0'
   sleep 1
-  row file-escaped eval 'document.title' --tab "$tab"
-  row web-again open "$site/second" --tab "$tab"
-  row web-to-file eval "location.href='file://$tmp/pages/in/page.html',0" --tab "$tab"
+  row web-to-internal-after eval 'location.protocol'
+  row file-open open "file://$tmp/pages/in/page.html"
+  row file-inside eval 'document.querySelector("#a").naturalWidth'
+  row file-outside eval 'document.querySelector("#b").naturalWidth'
+  row file-escape eval "location.href='file://$tmp/pages/out/page.html',0"
   sleep 1
-  row web-to-file-after eval 'location.protocol' --tab "$tab"
-  row session open "$site/" --session qa
-  row session-cookie eval 'document.cookie' --session qa
+  row file-escaped eval 'document.title'
+  row web-again open "$site/second"
+  row web-to-file eval "location.href='file://$tmp/pages/in/page.html',0"
+  sleep 1
+  row web-to-file-after eval 'location.protocol'
+  answer_row 0 session open "$site/" --session qa
+  answer_row 0 session-cookie eval 'document.cookie' --session qa
 }
 
 # Local pages in a folder of their own, each with one image inside and one outside it.
@@ -138,11 +144,13 @@ run() { # engine
   out=$results/$1
   rm -rf "$out" "$tmp/lock" "$tmp/env"
   mkdir -p "$out" "$tmp/run"
+  : > "$tmp/input"
   [ "$1" = chromium ] && chromium=1 || chromium=0
-  HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_CHROMIUM=$chromium "$bin/cozzle" "$tmp/ws" > "$out/app.log" 2>&1 &
+  HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_CHROMIUM=$chromium COZZLE_TEST_INPUT=$tmp/input "$bin/cozzle" "$tmp/ws" > "$out/app.log" 2>&1 &
   pid=$!
   n=0
   until [ -s "$tmp/env" ]; do
+    kill -0 "$pid" 2>/dev/null || { echo "check-chromium: the app ended while starting" >&2; tail -20 "$out/app.log" >&2; exit 1; }
     n=$((n + 1))
     [ $n -le 90 ] || { echo "check-chromium: the app did not start" >&2; tail -20 "$out/app.log" >&2; exit 1; }
     sleep 1

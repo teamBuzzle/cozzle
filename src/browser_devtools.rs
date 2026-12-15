@@ -308,6 +308,7 @@ pub trait DevTools: Clone + 'static {
 }
 
 /// The events `handle_event` needs.
+#[cfg(any(target_os = "windows", test))]
 pub const EVENTS: [&str; 7] = [
     "Runtime.executionContextCreated",
     "Runtime.executionContextDestroyed",

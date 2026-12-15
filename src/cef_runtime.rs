@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ const HELPER: &str = "cozzle Helper";
 /// Set once the engine is shut down, or about to be. Pumps still queued on the main thread and
 /// pages that outlive it must not call into the engine afterwards.
 static STOPPED: AtomicBool = AtomicBool::new(false);
+/// The result of loading the library, set by `preload`.
+static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
 /// Whether the slow fallback pump is running (`keep_pumping`).
 static TICKING: AtomicBool = AtomicBool::new(false);
 
@@ -46,8 +49,21 @@ thread_local! {
 
 /// Whether new browser tabs use Chromium: a developer switch, read once. There is no setting yet.
 pub fn requested() -> bool {
-    static REQUESTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static REQUESTED: OnceLock<bool> = OnceLock::new();
     *REQUESTED.get_or_init(|| std::env::var("COZZLE_CHROMIUM").is_ok_and(|value| value == "1"))
+}
+
+/// Loads the engine's library when Chromium tabs are on. `main` calls it before any other thread
+/// exists: while it loads, the library replaces the process's memory allocator, and a thread that
+/// frees memory in that moment crashes the app. Nothing of the engine runs until `start`.
+pub fn preload() {
+    if requested() {
+        LOADED.get_or_init(|| {
+            let frameworks = frameworks_dir().ok_or("Chromium tabs need cozzle to run from its app bundle")?;
+            check_runtime(&frameworks)?;
+            load(&frameworks)
+        });
+    }
 }
 
 /// Whether engine objects may still be used.
@@ -70,10 +86,9 @@ pub fn start() -> Result<(), String> {
 
 fn try_start() -> Result<(), String> {
     let frameworks = frameworks_dir().ok_or("Chromium tabs need cozzle to run from its app bundle")?;
-    check_runtime(&frameworks)?;
+    LOADED.get().cloned().unwrap_or_else(|| Err("the Chromium engine was not loaded at startup".into()))?;
     let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
     make_private_dir(&profile)?;
-    load(&frameworks)?;
     add_engine_app_protocol()?;
     let text = |path: &Path| CefString::from(path.to_string_lossy().as_ref());
     let helper = frameworks.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
@@ -114,12 +129,6 @@ fn frameworks_of(exe: &Path) -> Option<PathBuf> {
     let contents = exe.parent()?.parent()?;
     let is_bundle = exe.parent()?.file_name()? == "MacOS" && contents.file_name()? == "Contents";
     is_bundle.then(|| contents.join("Frameworks"))
-}
-
-/// Whether the app bundle at `app` holds the engine. An update replaces the whole bundle, so the
-/// updater asks first (`update::install`).
-pub fn bundled_in(app: &Path) -> bool {
-    app.join("Contents/Frameworks").join(FRAMEWORK).exists()
 }
 
 /// Checks that the engine is there, has the version this build was made for, and may be loaded.
