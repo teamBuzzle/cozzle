@@ -82,7 +82,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <ul>
         <li>Zeichnungen bleiben nach dem Neuladen oder einem Neustart auf der Seite, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
-        <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
+        <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet; ein WebMCP-Badge in der Adressleiste listet sie auf.</li>
         <li>Auch Formulare, die eine Website für Agenten markiert, werden zu Seitenwerkzeugen: Der Agent füllt das Formular aus, und Sie prüfen und senden es selbst ab, außer die Website erlaubt das Absenden. Sind die Seitenwerkzeuge einer Website falsch eingerichtet, meldet cozzle die Probleme dem Agenten und in der Konsole der Seite.</li>
         <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern.</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
