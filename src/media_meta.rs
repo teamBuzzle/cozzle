@@ -1,0 +1,404 @@
+//! Descriptive metadata inside image files: EXIF (a small TIFF structure), XMP (XML) and the name of
+//! a color profile. Everything here parses outside input, so every offset is checked and a broken
+//! block gives fewer fields, never an error.
+
+/// Details in the order people need them. The name is the CLI's field name and the key under
+/// `media.field.` in the locale files.
+pub type Fields = Vec<(&'static str, String)>;
+
+/// An IFD with more entries than this is broken; real files stay far below.
+const MAX_ENTRIES: usize = 4096;
+/// Longer values are maker data, not something to read.
+const MAX_TEXT: usize = 64 * 1024;
+const MAX_XMP: usize = 4 * 1024 * 1024;
+
+const EXIF_IFD: u16 = 0x8769;
+const GPS_IFD: u16 = 0x8825;
+
+struct Entry<'a> {
+    tag: u16,
+    kind: u16,
+    count: usize,
+    value: &'a [u8],
+}
+
+/// A TIFF structure: the body of an EXIF block, or a whole TIFF file.
+#[derive(Clone, Copy)]
+struct Tiff<'a> {
+    data: &'a [u8],
+    little: bool,
+}
+
+impl<'a> Tiff<'a> {
+    fn new(data: &'a [u8]) -> Option<Self> {
+        let little = match data.get(..4)? {
+            b"II*\0" => true,
+            b"MM\0*" => false,
+            _ => return None,
+        };
+        Some(Self { data, little })
+    }
+
+    fn u16(&self, bytes: &[u8], at: usize) -> Option<u16> {
+        let b = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if self.little { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) })
+    }
+
+    fn u32(&self, bytes: &[u8], at: usize) -> Option<u32> {
+        let b = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if self.little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+    }
+
+    fn entries(&self, at: usize) -> Vec<Entry<'a>> {
+        let Some(count) = self.u16(self.data, at).map(usize::from).filter(|n| *n <= MAX_ENTRIES) else {
+            return Vec::new();
+        };
+        (0..count)
+            .map_while(|n| self.data.get(at + 2 + n * 12..at + 14 + n * 12))
+            .filter_map(|raw| self.entry(raw))
+            .collect()
+    }
+
+    fn entry(&self, raw: &'a [u8]) -> Option<Entry<'a>> {
+        let (tag, kind) = (self.u16(raw, 0)?, self.u16(raw, 2)?);
+        let count = self.u32(raw, 4)? as usize;
+        let size = match kind {
+            1 | 2 | 6 | 7 | 129 => 1,
+            3 | 8 => 2,
+            4 | 9 | 11 | 13 => 4,
+            5 | 10 | 12 => 8,
+            _ => return None,
+        };
+        let length = count.checked_mul(size)?;
+        let value = if length <= 4 {
+            raw.get(8..8 + length)?
+        } else {
+            let at = self.u32(raw, 8)? as usize;
+            self.data.get(at..at.checked_add(length)?)?
+        };
+        Some(Entry { tag, kind, count, value })
+    }
+
+    fn number(&self, entry: &Entry) -> Option<u32> {
+        match entry.kind {
+            3 => self.u16(entry.value, 0).map(u32::from),
+            4 | 13 => self.u32(entry.value, 0),
+            _ => None,
+        }
+    }
+
+    fn real(&self, entry: &Entry, index: usize) -> Option<f64> {
+        let at = index.checked_mul(8)?;
+        let (top, bottom) = (self.u32(entry.value, at)?, self.u32(entry.value, at + 4)?);
+        let is_ratio = entry.kind == 5 && index < entry.count && bottom != 0;
+        is_ratio.then(|| f64::from(top) / f64::from(bottom))
+    }
+}
+
+fn find<'b, 'a>(entries: &'b [Entry<'a>], tag: u16) -> Option<&'b Entry<'a>> {
+    entries.iter().find(|e| e.tag == tag)
+}
+
+/// Text on one line without control characters, or None when nothing is left.
+pub fn clean(text: &str) -> Option<String> {
+    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn ascii(entry: &Entry) -> Option<String> {
+    let bytes = entry.value.split(|b| *b == 0).next()?;
+    clean(&String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_TEXT)]))
+}
+
+/// The `XP*` tags some systems write: UTF-16, little endian in either byte order.
+fn utf16(entry: &Entry) -> Option<String> {
+    let units: Vec<u16> = entry
+        .value
+        .chunks_exact(2)
+        .take(MAX_TEXT)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .take_while(|u| *u != 0)
+        .collect();
+    clean(&String::from_utf16_lossy(&units))
+}
+
+/// `2026:12:16 09:30:00` as people write it.
+fn date(text: String) -> String {
+    let b = text.as_bytes();
+    if b.len() >= 10 && b[4] == b':' && b[7] == b':' && text.is_char_boundary(10) {
+        return format!("{}{}", text[..10].replace(':', "-"), &text[10..]);
+    }
+    text
+}
+
+/// A number without a trailing zero.
+fn short(value: f64) -> String {
+    let text = format!("{value:.1}");
+    text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+}
+
+fn exposure(tiff: &Tiff, shot: &[Entry]) -> Option<String> {
+    let real = |tag| find(shot, tag).and_then(|e| tiff.real(e, 0));
+    let mut parts = Vec::new();
+    if let Some(time) = real(0x829a).filter(|t| *t > 0.) {
+        parts.push(if time < 0.4 { format!("1/{} s", (1. / time).round()) } else { format!("{} s", short(time)) });
+    }
+    if let Some(stop) = real(0x829d) {
+        parts.push(format!("f/{}", short(stop)));
+    }
+    if let Some(iso) = find(shot, 0x8827).and_then(|e| tiff.number(e)) {
+        parts.push(format!("ISO {iso}"));
+    }
+    if let Some(length) = real(0x920a) {
+        parts.push(format!("{} mm", short(length)));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn location(tiff: &Tiff, gps: &[Entry]) -> Option<String> {
+    let degrees = |value: u16, side: u16, negative: u8, max: f64| {
+        let entry = find(gps, value)?;
+        let part = |n| tiff.real(entry, n);
+        let angle = part(0)? + part(1).unwrap_or(0.) / 60. + part(2).unwrap_or(0.) / 3600.;
+        let sign = if *find(gps, side)?.value.first()? == negative { -1. } else { 1. };
+        (angle <= max).then_some(angle * sign)
+    };
+    Some(format!("{:.5}, {:.5}", degrees(2, 1, b'S', 90.)?, degrees(4, 3, b'W', 180.)?))
+}
+
+fn present<const N: usize>(fields: [(&'static str, Option<String>); N]) -> Fields {
+    fields.into_iter().filter_map(|(name, value)| Some((name, value?))).collect()
+}
+
+/// What the EXIF block (or TIFF file) says about the picture.
+pub fn exif(data: &[u8]) -> Fields {
+    // JPEG and some WebP files put this marker before the block.
+    let data = data.strip_prefix(b"Exif\0\0").unwrap_or(data);
+    let Some(tiff) = Tiff::new(data) else { return Vec::new() };
+    let Some(start) = tiff.u32(data, 4) else { return Vec::new() };
+    let main = tiff.entries(start as usize);
+    let sub = |tag| {
+        let at = find(&main, tag).and_then(|e| tiff.number(e));
+        at.map_or_else(Vec::new, |at| tiff.entries(at as usize))
+    };
+    let (shot, gps) = (sub(EXIF_IFD), sub(GPS_IFD));
+    let text = |list: &[Entry], tag| find(list, tag).and_then(ascii);
+    let wide = |tag| find(&main, tag).and_then(utf16);
+    let camera = match (text(&main, 0x010f), text(&main, 0x0110)) {
+        // Many models already start with the maker's name.
+        (Some(maker), Some(model)) if !model.to_lowercase().starts_with(&maker.to_lowercase()) => {
+            Some(format!("{maker} {model}"))
+        }
+        (maker, model) => model.or(maker),
+    };
+    present([
+        ("title", wide(0x9c9b)),
+        ("description", text(&main, 0x010e)),
+        ("author", text(&main, 0x013b)),
+        ("copyright", text(&main, 0x8298)),
+        ("keywords", wide(0x9c9e).map(|k| k.split(';').map(str::trim).collect::<Vec<_>>().join(", "))),
+        ("date_taken", text(&shot, 0x9003).map(date)),
+        ("camera", camera),
+        ("lens", text(&shot, 0xa434)),
+        ("exposure", exposure(&tiff, &shot)),
+        ("location", location(&tiff, &gps)),
+    ])
+}
+
+const DC: &str = "http://purl.org/dc/elements/1.1/";
+const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/// The descriptive fields of an XMP packet.
+pub fn xmp(packet: &[u8]) -> Fields {
+    let text = std::str::from_utf8(packet).ok().filter(|t| t.len() <= MAX_XMP);
+    let options = roxmltree::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
+    let Some(doc) = text.and_then(|t| roxmltree::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
+    else {
+        return Vec::new();
+    };
+    // A property is an element or, written short, an attribute of its description.
+    let read = |space: &str, name: &str| -> Vec<String> {
+        let Some(node) = doc.descendants().find(|n| n.has_tag_name((space, name))) else {
+            return doc.descendants().find_map(|n| n.attribute((space, name))).and_then(clean).into_iter().collect();
+        };
+        let list: Vec<_> =
+            node.descendants().filter(|n| n.has_tag_name((RDF, "li"))).filter_map(|n| clean(n.text()?)).collect();
+        if list.is_empty() { node.text().and_then(clean).into_iter().collect() } else { list }
+    };
+    // Titles and the like hold one text per language; the first is the default.
+    let first = |space, name| read(space, name).into_iter().next();
+    let all = |name| Some(read(DC, name).join(", ")).filter(|t| !t.is_empty());
+    present([
+        ("title", first(DC, "title")),
+        ("description", first(DC, "description")),
+        ("author", all("creator")),
+        ("copyright", first(DC, "rights")),
+        ("keywords", all("subject")),
+        ("date_taken", first(XMP_EXIF, "DateTimeOriginal").map(|d| d.replacen('T', " ", 1))),
+    ])
+}
+
+/// Adds the fields of `more` that `fields` does not have yet.
+pub fn merge(fields: &mut Fields, more: Fields) {
+    for (name, value) in more {
+        if fields.iter().all(|(n, _)| *n != name) {
+            fields.push((name, value));
+        }
+    }
+}
+
+/// The name of an ICC color profile, such as "Display P3".
+pub fn profile_name(icc: &[u8]) -> Option<String> {
+    let word = |bytes: &[u8], at: usize| {
+        let b = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(u32::from_be_bytes(b) as usize)
+    };
+    let count = word(icc, 128)?.min(MAX_ENTRIES);
+    let entry = (0..count).map(|n| 132 + n * 12).find(|at| icc.get(*at..at + 4) == Some(b"desc".as_slice()))?;
+    let start = word(icc, entry + 4)?;
+    let tag = icc.get(start..start.checked_add(word(icc, entry + 8)?)?)?;
+    match tag.get(..4)? {
+        b"desc" => clean(std::str::from_utf8(tag.get(12..12usize.checked_add(word(tag, 8)?)?)?).ok()?),
+        b"mluc" => {
+            let (length, at) = (word(tag, 20)?, word(tag, 24)?);
+            let text = tag.get(at..at.checked_add(length)?)?;
+            let units: Vec<u16> = text.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            clean(&String::from_utf16_lossy(&units))
+        }
+        _ => None,
+    }
+}
+
+/// `text` with every reference an `<image>` or `<feImage>` makes outside the file emptied, so drawing
+/// an SVG reads nothing else. Embedded `data:` pictures stay when `keep` accepts them.
+pub fn seal_svg(text: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
+    let options = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: 1_000_000, ..Default::default() };
+    let doc = roxmltree::Document::parse_with_options(text, options).ok()?;
+    let mut cuts: Vec<_> = doc
+        .descendants()
+        .filter(|n| matches!(n.tag_name().name(), "image" | "feImage"))
+        .flat_map(|n| n.attributes())
+        .filter(|a| a.name() == "href" && !a.value().starts_with('#') && !keep(a.value()))
+        .map(|a| a.range_value())
+        .collect();
+    // An entity used twice gives the same place twice.
+    cuts.sort_by_key(|r| (r.start, r.end));
+    cuts.dedup();
+    let mut sealed = text.to_owned();
+    for cut in cuts.into_iter().rev() {
+        sealed.replace_range(cut, "");
+    }
+    Some(sealed)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    fn put(out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend(count.to_le_bytes());
+        out.extend(value.to_le_bytes());
+    }
+
+    fn ratios(list: &[(u32, u32)]) -> Vec<u8> {
+        list.iter().flat_map(|(a, b)| [a.to_le_bytes(), b.to_le_bytes()].concat()).collect()
+    }
+
+    /// An EXIF block with a camera, a date, an exposure and a place (Seoul).
+    pub fn sample_exif() -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut at = |bytes: &[u8]| {
+            data.extend_from_slice(bytes);
+            (300 + data.len() - bytes.len()) as u32
+        };
+        let (maker, model, taken) = (at(b"Example\0"), at(b"Camera One\0"), at(b"2026:12:16 09:30:00\0"));
+        let (time, stop, length) = (at(&ratios(&[(1, 250)])), at(&ratios(&[(28, 10)])), at(&ratios(&[(35, 1)])));
+        let north = at(&ratios(&[(37, 1), (33, 1), (5940, 100)]));
+        let east = at(&ratios(&[(126, 1), (58, 1), (4080, 100)]));
+        let mut out = b"II*\0\x08\0\0\0".to_vec();
+        out.extend(4u16.to_le_bytes());
+        put(&mut out, 0x010f, 2, 8, maker);
+        put(&mut out, 0x0110, 2, 11, model);
+        put(&mut out, EXIF_IFD, 4, 1, 100);
+        put(&mut out, GPS_IFD, 4, 1, 200);
+        out.resize(100, 0);
+        out.extend(5u16.to_le_bytes());
+        put(&mut out, 0x829a, 5, 1, time);
+        put(&mut out, 0x829d, 5, 1, stop);
+        put(&mut out, 0x8827, 3, 1, 100);
+        put(&mut out, 0x9003, 2, 20, taken);
+        put(&mut out, 0x920a, 5, 1, length);
+        out.resize(200, 0);
+        out.extend(4u16.to_le_bytes());
+        put(&mut out, 1, 2, 2, u32::from(b'N'));
+        put(&mut out, 2, 5, 3, north);
+        put(&mut out, 3, 2, 2, u32::from(b'E'));
+        put(&mut out, 4, 5, 3, east);
+        out.resize(300, 0);
+        out.extend(data);
+        out
+    }
+
+    #[test]
+    fn exif_reads_the_fields_people_look_for() {
+        let expected = [
+            ("date_taken", "2026-12-16 09:30:00"),
+            ("camera", "Example Camera One"),
+            ("exposure", "1/250 s, f/2.8, ISO 100, 35 mm"),
+            ("location", "37.56650, 126.97800"),
+        ];
+        assert_eq!(exif(&sample_exif()), expected.map(|(n, v)| (n, v.to_owned())));
+    }
+
+    #[test]
+    fn broken_blocks_never_panic() {
+        let whole = sample_exif();
+        for at in 0..whole.len() {
+            exif(&whole[..at]);
+            let mut bad = whole.clone();
+            bad[at] = 0xff;
+            exif(&bad);
+        }
+        assert!(xmp(b"<x:xmpmeta").is_empty());
+        assert_eq!(profile_name(&[0xff; 200]), None);
+    }
+
+    #[test]
+    fn xmp_reads_elements_and_attributes() {
+        let packet = format!(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><r:RDF xmlns:r='{RDF}'><r:Description xmlns:dc='{DC}' \
+             xmlns:e='{XMP_EXIF}' e:DateTimeOriginal='2026-12-16T09:30:00'><dc:title><r:Alt>\
+             <r:li xml:lang='x-default'>Sky</r:li></r:Alt></dc:title><dc:subject><r:Bag><r:li>a</r:li>\
+             <r:li>b</r:li></r:Bag></dc:subject></r:Description></r:RDF></x:xmpmeta>"
+        );
+        let expected = [("title", "Sky"), ("keywords", "a, b"), ("date_taken", "2026-12-16 09:30:00")];
+        assert_eq!(xmp(packet.as_bytes()), expected.map(|(n, v)| (n, v.to_owned())));
+    }
+
+    #[test]
+    fn an_svg_keeps_only_references_inside_itself() {
+        let svg = "<!DOCTYPE svg [<!ENTITY e '<image href=\"/dev/zero\"/>'>]>\
+                   <svg xmlns='http://www.w3.org/2000/svg' xmlns:x='http://www.w3.org/1999/xlink'>\
+                   <image href='https://a.test/x.png'/><image x:href='data:ok'/><use href='#a'/>\
+                   <filter><feImage x:href='/etc/x.png'/></filter>&e;&e;</svg>";
+        let sealed = seal_svg(svg, |r| r == "data:ok").unwrap();
+        for outside in ["a.test", "/etc/", "/dev/zero"] {
+            assert!(!sealed.contains(outside), "{sealed}");
+        }
+        assert!(sealed.contains("data:ok") && sealed.contains("'#a'"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn any_bytes_are_safe(bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..400)) {
+            exif(&bytes);
+            exif(&[b"II*\0\x08\0\0\0".as_slice(), &bytes].concat());
+            xmp(&bytes);
+            profile_name(&bytes);
+        }
+    }
+}
