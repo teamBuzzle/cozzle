@@ -1,4 +1,5 @@
-//! The viewer of an image file tab: the picture with zoom and pan, and a bar with the file's details.
+//! The viewer of an image or video file tab: the picture with zoom and pan, or a player, and a bar
+//! with the file's details.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -9,9 +10,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{icon, tip};
+use crate::browser::PageKey;
 use crate::i18n::tr;
-use crate::media::{self, Loaded, Picture, Problem};
+use crate::media::{self, Picture, Problem};
 use crate::media_meta::Fields;
+use crate::media_player::Player;
 use crate::theme;
 
 const ZOOM_STEP: f32 = 1.25;
@@ -23,7 +26,7 @@ const CHECKER: f32 = 8.;
 const LINE_HEIGHT: f32 = 20.;
 const DETAILS_MAX_HEIGHT: f32 = 180.;
 /// Details shown in the bar itself.
-const SUMMARY: [&str; 4] = ["format", "dimensions", "size", "modified"];
+const SUMMARY: [&str; 5] = ["format", "dimensions", "duration", "size", "modified"];
 
 /// Whether the details are unfolded, for every viewer until the app closes.
 static DETAILS_OPEN: AtomicBool = AtomicBool::new(true);
@@ -31,6 +34,7 @@ static DETAILS_OPEN: AtomicBool = AtomicBool::new(true);
 enum State {
     Loading,
     Ready(Picture),
+    Playing(Player),
     Failed(Problem),
 }
 
@@ -47,10 +51,15 @@ pub struct MediaView {
     area: Rc<Cell<Bounds<Pixels>>>,
     pub focus: FocusHandle,
     load: Option<Task<()>>,
+    /// Reads what the player's page reports.
+    reports: Option<Task<()>>,
 }
 
+/// Shortcuts pressed while the player's page has the keyboard.
+impl EventEmitter<PageKey> for MediaView {}
+
 impl MediaView {
-    pub fn new(path: &Path, cx: &mut Context<Self>) -> Self {
+    pub fn new(path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Pictures stay on the graphics card until told otherwise. Wait until no window is drawing.
         cx.on_release(|this, cx| {
             if let State::Ready(picture) = &this.state {
@@ -69,8 +78,9 @@ impl MediaView {
             area: Rc::default(),
             focus: cx.focus_handle(),
             load: None,
+            reports: None,
         };
-        view.reload(cx);
+        view.reload(window, cx);
         view
     }
 
@@ -80,25 +90,78 @@ impl MediaView {
     }
 
     /// Reads the file again. The old picture stays until the new one is ready.
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        let work = cx.background_spawn(async move { media::load(&path) });
-        self.load = Some(cx.spawn(async move |this, cx| {
-            let loaded = work.await;
-            let _ = this.update(cx, |this, cx| this.show(loaded, cx));
+        // None is a video, which the player opens by itself.
+        let work = cx.background_spawn(async move {
+            if media::is_video(&path) {
+                let (details, read) = media::load_video(&path);
+                return (details, read.map(|()| None));
+            }
+            let loaded = media::load(&path);
+            (loaded.details, loaded.picture.map(Some))
+        });
+        self.load = Some(cx.spawn_in(window, async move |this, cx| {
+            let (details, picture) = work.await;
+            let _ = this.update_in(cx, |this, window, cx| this.show(details, picture, window, cx));
         }));
     }
 
-    fn show(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
-        let state = match loaded.picture {
-            Ok(picture) => State::Ready(picture),
+    fn show(
+        &mut self,
+        details: Fields,
+        picture: Result<Option<Picture>, Problem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.details = details;
+        cx.notify();
+        let state = match picture {
+            Ok(Some(picture)) => State::Ready(picture),
             Err(problem) => State::Failed(problem),
+            Ok(None) => {
+                if let State::Playing(player) = &self.state {
+                    return player.reload(&self.path, cx);
+                }
+                self.open_player(window, cx).map_or_else(|e| State::Failed(Problem::Read(e.to_string())), State::Playing)
+            }
         };
         if let State::Ready(old) = std::mem::replace(&mut self.state, state) {
             cx.drop_image(old.image, None);
         }
-        self.details = loaded.details;
-        cx.notify();
+    }
+
+    fn open_player(&mut self, window: &mut Window, cx: &mut Context<Self>) -> wry::Result<Player> {
+        let (sender, reports) = smol::channel::unbounded();
+        self.reports = Some(cx.spawn(async move |this, cx| {
+            while let Ok(report) = reports.recv().await {
+                let _ = this.update(cx, |this, cx| this.player_reported(&report, cx));
+            }
+        }));
+        let report = Box::new(move |text| {
+            sender.try_send(text).ok();
+        });
+        Player::open(&self.path, report, window, cx)
+    }
+
+    fn player_reported(&mut self, report: &str, cx: &mut Context<Self>) {
+        if report.starts_with("error:") {
+            // The headers were fine, so what is missing is a decoder.
+            self.state = State::Failed(Problem::Unsupported);
+            return cx.notify();
+        }
+        let key = serde_json::from_str(report).ok().and_then(|value| crate::browser::page_key(&value));
+        // The page is the app's own.
+        if let Some(key) = key {
+            cx.emit(PageKey { trusted: true, ..key });
+        }
+    }
+
+    /// Tells whether the tab is in view. The player is a window part of its own, above everything.
+    pub fn set_shown(&self, is_shown: bool, cx: &App) {
+        if let State::Playing(player) = &self.state {
+            player.set_shown(is_shown, cx);
+        }
     }
 
     fn picture(&self) -> Option<&Picture> {
@@ -155,6 +218,10 @@ impl MediaView {
             return;
         }
         match keys.key_char.as_deref().unwrap_or(&keys.key) {
+            " " => match &self.state {
+                State::Playing(player) => player.play_or_pause(cx),
+                _ => return,
+            },
             "+" | "=" => self.zoom_by(ZOOM_STEP, None, cx),
             "-" => self.zoom_by(1. / ZOOM_STEP, None, cx),
             "0" => self.set_zoom(None, cx),
@@ -374,6 +441,9 @@ fn label(field: &str) -> &'static str {
         "camera" => "media.field.camera",
         "lens" => "media.field.lens",
         "exposure" => "media.field.exposure",
+        "codec" => "media.field.codec",
+        "frame_rate" => "media.field.frame_rate",
+        "bit_rate" => "media.field.bit_rate",
         "color" => "media.field.color",
         _ => "media.field.profile",
     })
@@ -447,6 +517,7 @@ impl Render for MediaView {
         let body = match &self.state {
             State::Loading => div().into_any_element(),
             State::Ready(picture) => self.render_picture(picture, cx).into_any_element(),
+            State::Playing(player) => div().size_full().child(player.view.clone()).into_any_element(),
             State::Failed(problem) => self.render_problem(problem, cx).into_any_element(),
         };
         div()

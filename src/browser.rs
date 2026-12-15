@@ -694,7 +694,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn page_key(value: &serde_json::Value) -> Option<PageKey> {
+pub(crate) fn page_key(value: &serde_json::Value) -> Option<PageKey> {
     let flag = |name: &str| value[name].as_bool().unwrap_or(false);
     Some(PageKey {
         key: (value["kind"] == "key")
@@ -3316,7 +3316,7 @@ impl Render for Browser {
 /// Makes the web view. macOS uses the default store (kept on disk) or the named session's store,
 /// and puts back the last run's session cookies before the store's first tab.
 #[cfg(target_os = "macos")]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -3964,7 +3964,7 @@ pub fn forget_web_context(session: &str) {
 /// or keep no cookies, so default tabs share the cozzle data folder and each named session gets
 /// its own folder.
 #[cfg(not(target_os = "macos"))]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -4281,7 +4281,7 @@ fn percent_encode(text: &str, keep: &[u8]) -> String {
 
 /// 주소 칸에 적은 글을 주소로 바꾼다.
 /// `localhost:3000`·IP는 http, 점이 든 낱말은 https, 나머지는 검색.
-fn address_to_url(text: &str, search: SearchEngine) -> String {
+pub(crate) fn address_to_url(text: &str, search: SearchEngine) -> String {
     let text = text.trim();
     let one_word = !text.contains(char::is_whitespace);
     let host = text.split(['/', '?', '#']).next().unwrap_or_default();

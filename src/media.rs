@@ -18,6 +18,9 @@ use crate::media_meta::{self as meta, Fields};
 const IMAGES: [&str; 12] =
     ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "avif"];
 
+/// What the system's web view may play. It answers for each file.
+const VIDEOS: [&str; 4] = ["mp4", "m4v", "mov", "webm"];
+
 /// Bigger files are not read into memory.
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 /// Memory one decoded picture, or all frames of an animation, may take.
@@ -38,7 +41,11 @@ pub fn extension(path: &Path) -> String {
 
 /// Whether the file opens in a viewer tab.
 pub fn is_media(path: &Path) -> bool {
-    IMAGES.contains(&extension(path).as_str())
+    IMAGES.contains(&extension(path).as_str()) || is_video(path)
+}
+
+pub fn is_video(path: &Path) -> bool {
+    VIDEOS.contains(&extension(path).as_str())
 }
 
 /// Whether the viewer offers the file's text too.
@@ -103,22 +110,41 @@ pub fn load(path: &Path) -> Loaded {
 }
 
 /// Facts first, then what describes the picture, then how it was taken.
-const ORDER: [&str; 16] = [
-    "format", "dimensions", "size", "modified", "title", "description", "author", "copyright", "keywords", "date_taken",
-    "location", "camera", "lens", "exposure", "color", "profile",
+const ORDER: [&str; 20] = [
+    "format", "dimensions", "duration", "size", "modified", "title", "description", "author", "copyright", "keywords", "date_taken",
+    "location", "camera", "lens", "exposure", "codec", "frame_rate", "bit_rate", "color", "profile",
 ];
+
+/// The facts of a video file, and why it cannot be played if its headers already tell.
+pub fn load_video(path: &Path) -> (Fields, Result<(), Problem>) {
+    let mut details: Fields = vec![("format", extension(path).to_uppercase())];
+    let read = stat(path, &mut details).and_then(|length| {
+        let mut file = std::fs::File::open(path).map_err(failed)?;
+        details.extend(crate::media_video::read(&mut file, length).ok_or(Problem::Corrupt)?);
+        Ok(())
+    });
+    sort(&mut details);
+    (details, read)
+}
 
 fn sort(details: &mut Fields) {
     details.sort_by_key(|(name, _)| ORDER.iter().position(|o| o == name));
 }
 
-fn read(path: &Path, details: &mut Fields) -> Result<Vec<u8>, Problem> {
-    let failed = |e: std::io::Error| Problem::Read(crate::workspace::io_reason(&e));
+fn failed(error: std::io::Error) -> Problem {
+    Problem::Read(crate::workspace::io_reason(&error))
+}
+
+/// Adds the facts every file has and tells its length.
+fn stat(path: &Path, details: &mut Fields) -> Result<u64, Problem> {
     let info = std::fs::metadata(path).map_err(failed)?;
     details.push(("size", bytes_text(info.len())));
     details.extend(info.modified().ok().and_then(local_time).map(|t| ("modified", t)));
-    match info.len() {
-        0 => Err(Problem::Empty),
+    if info.len() == 0 { Err(Problem::Empty) } else { Ok(info.len()) }
+}
+
+fn read(path: &Path, details: &mut Fields) -> Result<Vec<u8>, Problem> {
+    match stat(path, details)? {
         n if n > MAX_FILE => Err(Problem::TooLarge),
         _ => std::fs::read(path).map_err(failed),
     }
@@ -270,9 +296,9 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
         _ => return Err(Problem::Unsupported),
     };
     // The converter gets a copy of the bytes checked above, under a name that cannot be an option.
-    let dir = PrivateDir::new().map_err(|e| Problem::Read(crate::workspace::io_reason(&e)))?;
+    let dir = PrivateDir::new().map_err(failed)?;
     let (from, to) = (dir.0.join(format!("in.{}", extension(path))), dir.0.join("out.png"));
-    std::fs::write(&from, bytes).map_err(|e| Problem::Read(crate::workspace::io_reason(&e)))?;
+    std::fs::write(&from, bytes).map_err(failed)?;
     let mut command = Command::new(tool);
     if is_mac {
         command.args(["-s", "format", "png"]).arg(&from).arg("--out").arg(&to);

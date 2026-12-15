@@ -3921,7 +3921,7 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
-                let media = is_media.then(|| cx.new(|cx| MediaView::new(&path, cx)));
+                let media = is_media.then(|| self.make_viewer(&path, window, cx));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
                 let reuse = preview
                     .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
@@ -4030,7 +4030,7 @@ impl CozzleApp {
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
         if crate::remote::locate(&file).is_none() && crate::media::is_media(&file) {
-            let media = cx.new(|cx| MediaView::new(&file, cx));
+            let media = self.make_viewer(&file, window, cx);
             let modified = ws_git::modified_time(&file);
             if let Some(tab) = self.tab_mut(id) {
                 tab.media = Some(media);
@@ -4134,6 +4134,15 @@ impl CozzleApp {
         .detach();
     }
 
+    fn make_viewer(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Entity<MediaView> {
+        let media = cx.new(|cx| MediaView::new(path, window, cx));
+        cx.subscribe_in(&media, window, |this, _, key: &crate::browser::PageKey, window, cx| {
+            this.page_key(key, window, cx)
+        })
+        .detach();
+        media
+    }
+
     fn check_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changed: Vec<(usize, PathBuf, std::time::SystemTime, bool)> = self
             .workspaces
@@ -4157,7 +4166,7 @@ impl CozzleApp {
                     tab.file_notice = Some(ws_git::FileNotice::Changed);
                 }
                 if let Some(media) = tab.media.clone() {
-                    media.update(cx, |media, cx| media.reload(cx));
+                    media.update(cx, |media, cx| media.reload(window, cx));
                 }
                 if tab.editor.is_none() {
                     continue;
@@ -4601,6 +4610,9 @@ impl CozzleApp {
                 if let Some(browser) = &tab.browser {
                     let shown = self.is_shown(w, t) && !covered;
                     browser.update(cx, |b, cx| b.set_shown(shown, cx));
+                }
+                if let Some(media) = &tab.media {
+                    media.read(cx).set_shown(self.is_shown(w, t) && !covered, cx);
                 }
             }
         }
