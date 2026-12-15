@@ -124,13 +124,19 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value, Strin
         return Err(format!("{file} is outside this workspace"));
     }
     if !is_media(&path) {
-        return Err(format!("{file} is not an image file cozzle can show"));
+        return Err(format!("{file} is not an image or video file cozzle can show"));
     }
-    let loaded = load(&path);
+    let (details, problem) = if is_video(&path) {
+        let (details, read) = load_video(&path);
+        (details, read.err())
+    } else {
+        let loaded = load(&path);
+        (loaded.details, loaded.picture.err())
+    };
     let mut out = serde_json::Map::new();
     out.insert("file".into(), path.to_string_lossy().into());
-    out.extend(loaded.details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
-    if let Err(problem) = loaded.picture {
+    out.extend(details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
+    if let Some(problem) = problem {
         out.insert("problem".into(), problem.text().into());
     }
     Ok(out.into())
