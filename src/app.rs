@@ -209,6 +209,9 @@ fn bar_tools(problems: usize, debugging: bool) -> Vec<Panel> {
 /// A right bar button's icon: a running debug session shows the debug icon at play. The Agent
 /// button never shows a working agent: its panel holds configuration and past sessions, and the
 /// agent's own tab row already turns.
+/// From a segment's center to its changes count: half the 14 px icon plus 1 px.
+const CHANGES_COUNT_GAP: f32 = 8.;
+
 fn bar_icon(panel: Panel, debugging: bool) -> &'static str {
     match panel {
         Panel::Debug if debugging => "bug-play",
@@ -4995,13 +4998,15 @@ impl CozzleApp {
         for path in paths {
             let Some(word) = quoted_path(&path.to_string_lossy(), &shell) else {
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                let _ = window.prompt(
+                let answer = window.prompt(
                     PromptLevel::Warning,
                     &tr_args("app.paste.unsafe_name", &[("shell", &program_name(&shell))]),
                     Some(&name.escape_debug().to_string()),
                     &[tr("common.ok")],
                     cx,
                 );
+                // The message stays up until it is answered; OK is the only answer.
+                cx.spawn(async move |_| answer.await).detach();
                 return;
             };
             words.push(word);
@@ -7972,13 +7977,21 @@ impl CozzleApp {
                             }))
                             .child(icon(bar_icon(panel, debugging), 14., color))
                             .when(panel == Panel::SourceControl && changed > 0, |d| {
+                                // A plain count beside the icon box, placed from the segment's
+                                // center: a pill badge is wider than the room next to the icon
+                                // and covered the glyph.
                                 d.child(
-                                    unread_badge(changed)
+                                    div()
                                         .absolute()
-                                        .top(px(-3.))
-                                        .right(px(2.))
-                                        .bg(theme::control_hover())
-                                        .text_color(theme::text_secondary()),
+                                        .left(relative(0.5))
+                                        .ml(px(CHANGES_COUNT_GAP))
+                                        .top(px(3.))
+                                        .text_size(px(10.))
+                                        .line_height(px(10.))
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color)
+                                        .child(alerts::badge_text(changed)),
                                 )
                             })
                     }),
