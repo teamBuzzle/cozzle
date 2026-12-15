@@ -2,10 +2,9 @@
 //! computer's `sqlite3` program. Without one, there are no rows.
 //!
 //! The files are untrusted. A table name can be a view that recurses forever, a value can be huge, and
-//! the file can be a link to something else. So one query runs per file at a time, only on a real
+//! the file can be a link to something else. So one query runs at a time, only on a real
 //! table, with a deadline and a byte limit, in a process that is always killed and reaped.
 
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,28 +18,16 @@ const MAX_OUTPUT: u64 = 2 << 20;
 pub const MAX_ROWS: usize = 500;
 
 /// Rows of `select <columns> from <table> <rest>` on the file `rel` inside `dir`, at most `MAX_ROWS`.
-/// While another read of the same file runs, the rows of the last one that finished.
+/// Reads wait for each other, so one file never has two queries running.
+// ponytail: one lock for all files. A hostile file delays the others by at most two deadlines; use a
+// lock per file if that shows.
 pub fn rows(dir: &Path, rel: &str, table: &str, columns: &str, rest: &str) -> Vec<Value> {
-    static READS: Mutex<Option<HashMap<PathBuf, (bool, Vec<Value>)>>> = Mutex::new(None);
-    let lock = || READS.lock().unwrap_or_else(PoisonError::into_inner);
+    static ONE: Mutex<()> = Mutex::new(());
     let Some(path) = inside(dir, rel) else {
         return Vec::new();
     };
-    {
-        let mut reads = lock();
-        let (busy, last) = reads
-            .get_or_insert_default()
-            .entry(path.clone())
-            .or_default();
-        if std::mem::replace(busy, true) {
-            return last.clone();
-        }
-    }
-    let found = query(&path, table, columns, rest, DEADLINE, MAX_OUTPUT).unwrap_or_default();
-    lock()
-        .get_or_insert_default()
-        .insert(path, (false, found.clone()));
-    found
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    query(&path, table, columns, rest, DEADLINE, MAX_OUTPUT).unwrap_or_default()
 }
 
 /// The real path of `rel` in `dir`, when it is a file there and not a link out of it. Absolute, so it
@@ -74,7 +61,7 @@ fn query(
 fn run(path: &Path, sql: &str, deadline: Duration, max_output: u64) -> Option<Vec<Value>> {
     let mut child = Command::new(program(path)?)
         .args(["-safe", "-readonly", "-init", if cfg!(windows) { "NUL" } else { "/dev/null" }])
-        .args(["-json", "-cmd", ".timeout 500", "-cmd", ".limit length 1000000"])
+        .args(["-json", "-cmd", ".timeout 500", "-cmd", ".limit length 16000000"])
         .args(["-cmd", "pragma trusted_schema=off"])
         .arg(path)
         .arg(sql)
@@ -192,8 +179,8 @@ mod tests {
             return;
         }
         assert_eq!(dir.rows()[0]["title"].as_str().map(str::len), Some(200));
-        // A value over the 1 MB limit fails the query.
-        dir.make("insert into sessions values('b', printf('%.*c', 3000000, 'x'));");
+        // A value over the 16 MB limit fails the query.
+        dir.make("insert into sessions values('b', printf('%.*c', 20000000, 'x'));");
         assert!(dir.rows().is_empty());
     }
 
