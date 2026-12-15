@@ -2,7 +2,7 @@
 
 ## 2026-12-15
 
-* **Fix**: an audit of the wiki against the code at v0.29.0 (EN and KO pages together). The mapped landing pages still need the same facts.
+* **Fix**: an audit of the wiki against the code at v0.29.0 (EN and KO pages together). The mapped landing pages got the same facts in Korean and English the same day: `/설치`, the install and update page, the cozzle commands, settings, organizations, supported platforms and troubleshooting-by-symptom pages, and the three browser and agent how-to pages.
   * Cozzle CLI: the browser command list gained the commands it lacked (`tabs`, `screenshot`, `hover`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `wait --gone|--url|--network-idle`, `dialog`, `downloads`), `snapshot` shows `--max` (`--limit` still works), and popups are described (`popup` in the `click` answer, `opener` in `tabs`). The list of options that take a value is the full one from `src/commands.rs`. `ask` is among the commands allowed after a saved-login fill. `agent config` lists the kinds `output-style`, `workflow` and `agent-memory` and the scopes `managed` and `plugin`. `git status` answers one row per repository and both `git` commands take `--repo`. `checkpoint list` has a `commit` column. The Korean page no longer has two English comment lines.
   * Settings: the Agent table has **Container image** and **Container network** (Advanced › Containers). **Ask before agents use saved logins** is among the settings a project file can only turn on. Extensions run on macOS 15.4 or later and on Windows.
   * Settings, Browser and FAQ: a link that opens a new window opens as a new browser tab in the background; the pages said it opens in the same tab.
