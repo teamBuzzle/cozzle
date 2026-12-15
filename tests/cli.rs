@@ -501,7 +501,12 @@ fn tmux_in_cozzle(root: &Path, args: &[&str], app: Option<&str>, path: &str) -> 
     if !link.exists() {
         std::os::unix::fs::symlink(cli(), &link).unwrap();
     }
-    let env = [("TMUX", "cozzle,1,0"), ("TMUX_PANE", "%3"), ("PATH", path)];
+    let env = [
+        ("TMUX", "cozzle,1,0"),
+        ("TMUX_PANE", "%3"),
+        ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
+        ("PATH", path),
+    ];
     run_as(&link, root, args, app, &env, "")
 }
 
@@ -557,13 +562,13 @@ fn tmux_outside_a_cozzle_pane_runs_the_real_tmux_without_the_mark() {
     let bin = root.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let real = bin.join("tmux");
-    std::fs::write(&real, "#!/bin/sh\necho \"real $* TMUX=${TMUX:-unset}\"\n").unwrap();
+    std::fs::write(&real, "#!/bin/sh\necho \"real $* TMUX=${TMUX:-unset} images=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-unset}\"\n").unwrap();
     std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin.display());
     // Not a team command: passed on, with cozzle's mark removed.
     let out = tmux_in_cozzle(&root.0, &["attach", "-t", "work"], Some(&dead_addr()), &path);
-    assert_eq!(stdout(&out), "real attach -t work TMUX=unset\n", "{out:?}");
+    assert_eq!(stdout(&out), "real attach -t work TMUX=unset images=unset\n", "{out:?}");
     // Without the app, even a team command goes to the real tmux.
     let out = tmux_in_cozzle(&root.0, &["kill-pane", "-t", "%3"], None, &path);
-    assert_eq!(stdout(&out), "real kill-pane -t %3 TMUX=unset\n", "{out:?}");
+    assert_eq!(stdout(&out), "real kill-pane -t %3 TMUX=unset images=unset\n", "{out:?}");
 }

@@ -3,6 +3,7 @@
 ## 2026-12-16
 
 * **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.
+* **Update**: AI Agents and Terminal (EN and KO): Claude Code draws a mod's `Image` in cozzle terminals (`CLAUDE_CODE_FORCE_TERMINAL_IMAGES`), and agent team tabs keep working. New section **Pictures in Claude Code** says when Claude Code draws a picture and when it prints a path. New section **Pictures** on the Terminal page has the limits: only pixels in the output, 10 MB for each terminal, and the last 2 MB of output after a restart. The landing pages `/문서/사용-방법/터미널-쓰기` and `/문서/사용-방법/서브에이전트와-에이전트-구성-보기` still need the same facts.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 
 ## 2026-12-15
