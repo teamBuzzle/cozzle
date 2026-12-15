@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::agent_cli;
 use crate::browser::Device;
 use crate::ipc::{Reply, Request};
 
@@ -359,7 +360,7 @@ fn check_direction(args: &Args) -> Result<(), String> {
 }
 
 fn unknown_agent(id: &str) -> String {
-    let ids: Vec<&str> = crate::agent_cli::ALL.iter().map(|c| c.id).collect();
+    let ids: Vec<&str> = agent_cli::ALL.iter().map(|c| c.id).collect();
     format!("unknown agent {id}: use one of {}", ids.join(", "))
 }
 
@@ -372,7 +373,7 @@ fn agent_json(
 ) -> Result<Value, String> {
     use crate::{agent_config, agent_files};
     if let Some(id) = only
-        && crate::agent_cli::by_id(id).is_none()
+        && agent_cli::by_id(id).is_none()
     {
         return Err(unknown_agent(id));
     }
@@ -664,16 +665,18 @@ impl CozzleApp {
                 Err(error) => Answer::Now(Err(error)),
             },
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
+                Some(Panel::Agent) if args.word(2).is_some_and(|id| agent_cli::by_id(id).is_none()) => {
+                    Err(unknown_agent(args.word(2).unwrap_or_default()))
+                }
                 Some(panel) => {
                     // The old name `sessions` opens the Agent panel's Sessions section.
                     if matches!(args.word(1), Some("sessions" | "세션")) {
                         self.agent_section = AgentSection::Sessions;
                     }
-                    if let (Panel::Agent, Some(id)) = (panel, args.word(2)) {
-                        match crate::agent_cli::by_id(id) {
-                            Some(cli) => self.agent_tool = Some(crate::agent_config::Tool(cli.id)),
-                            None => return reply.send(Err(unknown_agent(id))),
-                        }
+                    if panel == Panel::Agent
+                        && let Some(cli) = args.word(2).and_then(agent_cli::by_id)
+                    {
+                        self.agent_tool = Some(crate::agent_config::Tool(cli.id));
                     }
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))

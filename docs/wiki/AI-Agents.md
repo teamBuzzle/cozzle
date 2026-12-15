@@ -141,7 +141,7 @@ Agents read the same list with `cozzle agents`.
 
 ## View the agent configuration
 
-The [Agent section](Side-Panels.md#agent) of the right panel shows, for Claude Code or Codex, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
+The [Agent section](Side-Panels.md#agent) of the right panel shows, for each agent found on your computer or in the project, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
 
 ## Skip permission prompts
 

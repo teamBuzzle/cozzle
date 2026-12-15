@@ -14,14 +14,17 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 
 use crate::agent_config::{Kind, Tool};
+use crate::session_db;
 use crate::sessions::{self, Session, VersionCache, head_lines, prompt_title};
 
 /// Sessions read per agent, newest first.
 const MAX_SESSIONS: usize = 50;
 /// Folder entries looked at in one session folder.
 const MAX_ENTRIES: usize = 2000;
-/// Bytes read from a small state file (an index, a chat's metadata).
-const MAX_STATE: u64 = 4 << 20;
+/// Bytes read from an index or an old one-document chat.
+const MAX_INDEX: u64 = 4 << 20;
+/// Bytes read from one session's metadata.
+const MAX_META: u64 = 64 << 10;
 
 /// What one documented place holds.
 #[derive(Clone, Copy)]
@@ -246,6 +249,8 @@ pub struct Homes {
     copilot: PathBuf,
     claude: PathBuf,
     codex: PathBuf,
+    /// Whether the user trusts a project folder.
+    trusted: fn(&Path) -> bool,
 }
 
 impl Homes {
@@ -262,6 +267,7 @@ impl Homes {
             copilot: or("COPILOT_HOME", ".copilot"),
             claude: sessions::claude_dir(&home),
             codex: sessions::codex_dir(&home),
+            trusted: crate::lsp::folder_trusted,
             home,
         })
     }
@@ -276,6 +282,7 @@ impl Homes {
             copilot: home.join(".copilot"),
             claude: home.join(".claude"),
             codex: home.join(".codex"),
+            trusted: |_| true,
         }
     }
 
@@ -386,19 +393,23 @@ fn recent(files: impl IntoIterator<Item = PathBuf>) -> Vec<(SystemTime, PathBuf)
     files
 }
 
-fn read_small(path: &Path) -> Option<String> {
+/// The first `max` bytes of a regular file (a pipe or a device would block or never end).
+fn read_small(path: &Path, max: u64) -> Option<String> {
     use std::io::Read;
+    if !path.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
-        .take(MAX_STATE)
+        .take(max)
         .read_to_end(&mut bytes)
         .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn small_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_small(path)?).ok()
+fn small_json(path: &Path, max: u64) -> Option<Value> {
+    serde_json::from_str(&read_small(path, max)?).ok()
 }
 
 fn at_millis(millis: u64) -> SystemTime {
@@ -444,7 +455,7 @@ fn parts_text(content: &Value) -> Option<&str> {
 fn gemini(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
     static READ: VersionCache<Option<(String, String)>> = VersionCache::new();
     let dir = homes.home.join(".gemini");
-    let projects = small_json(&dir.join("projects.json")).unwrap_or_default();
+    let projects = small_json(&dir.join("projects.json"), MAX_INDEX).unwrap_or_default();
     let mut out = Vec::new();
     for (cwd, name) in projects["projects"].as_object().into_iter().flatten() {
         let cwd = PathBuf::from(cwd);
@@ -472,7 +483,7 @@ fn plain_name(name: &str) -> bool {
 
 fn gemini_chat(path: &Path) -> Option<(String, String)> {
     let lines = if path.extension().is_some_and(|e| e == "json") {
-        let mut chat = small_json(path)?;
+        let mut chat = small_json(path, MAX_INDEX)?;
         let messages = chat["messages"].take();
         std::iter::once(chat)
             .chain(messages.as_array().cloned().unwrap_or_default())
@@ -500,7 +511,7 @@ fn qwen(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
         let chats = entries(&sessions::project_dir_in(&projects, root).join("chats"));
         let records = chats
             .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
+            .filter(|p| p.extension().is_some_and(|e| e == "jsonl") && p.is_file());
         for (at, path) in recent(records) {
             let Ok(meta) = fs::metadata(&path) else { continue };
             let found = READ.get(&path, &meta, || {
@@ -513,7 +524,7 @@ fn qwen(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
                 Some((cwd, title))
             });
             let Some((cwd, first)) = found else { continue };
-            let named = small_json(&path.with_extension("title.json"))
+            let named = small_json(&path.with_extension("title.json"), MAX_META)
                 .and_then(|v| prompt_title(v["displayName"].as_str()?));
             let (Some(title), Some(id)) = (named.or(first), path.file_stem()) else {
                 continue;
@@ -531,7 +542,7 @@ fn copilot(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
         .into_iter()
         .filter_map(|dir| {
             let path = dir.join("workspace.yaml");
-            let text = read_small(&path)?;
+            let text = read_small(&path, MAX_META)?;
             let field = |key: &str| {
                 text.lines()
                     .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
@@ -564,7 +575,7 @@ fn cursor(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
         .into_iter()
         .filter_map(|dir| {
             let path = dir.join("meta.json");
-            let meta = small_json(&path)?;
+            let meta = small_json(&path, MAX_META)?;
             if meta["isSubagent"] == true || meta["hasConversation"] != true {
                 return None;
             }
@@ -581,30 +592,14 @@ fn cursor(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
         .collect()
 }
 
-/// Rows of a read-only query on an agent's SQLite file, through the system's `sqlite3`. `-safe` and
-/// `trusted_schema=off` keep a crafted database (Crush keeps its own in the project) from running
-/// anything. No rows when the computer has no `sqlite3`.
-fn query(path: &Path, sql: &str) -> Vec<Value> {
-    if !path.is_file() {
-        return Vec::new();
-    }
-    let out = std::process::Command::new("sqlite3")
-        .args(["-safe", "-readonly", "-init", if cfg!(windows) { "NUL" } else { "/dev/null" }])
-        .args(["-json", "-cmd", ".timeout 500", "-cmd", "pragma trusted_schema=off"])
-        .arg(path)
-        .arg(format!("{sql} limit {MAX_ENTRIES}"))
-        .stdin(std::process::Stdio::null())
-        .output();
-    out.ok()
-        .and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok())
-        .unwrap_or_default()
-}
-
 fn opencode(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
-    query(
-        &homes.data.join("opencode/opencode.db"),
-        "select id, title, directory, time_updated from session \
-         where parent_id is null and time_archived is null order by time_updated desc",
+    session_db::rows(
+        &homes.data.join("opencode"),
+        "opencode.db",
+        "session",
+        "substr(id, 1, 100) as id, substr(title, 1, 200) as title, \
+         substr(directory, 1, 4096) as directory, time_updated",
+        "where parent_id is null and time_archived is null order by time_updated desc",
     )
     .iter()
     .filter_map(|row| {
@@ -621,10 +616,14 @@ fn opencode(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
 }
 
 fn goose(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
-    query(
-        &homes.data.join("goose/sessions/sessions.db"),
-        "select id, name, description, working_dir, updated_at from sessions \
-         where session_type = 'user' order by updated_at desc",
+    session_db::rows(
+        &homes.data.join("goose"),
+        "sessions/sessions.db",
+        "sessions",
+        "substr(id, 1, 100) as id, substr(name, 1, 200) as name, \
+         substr(description, 1, 200) as description, \
+         substr(working_dir, 1, 4096) as working_dir, substr(updated_at, 1, 40) as updated_at",
+        "where session_type = 'user' order by updated_at desc",
     )
     .iter()
     .filter_map(|row| {
@@ -642,13 +641,16 @@ fn goose(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
     .collect()
 }
 
-/// Crush keeps `.crush/crush.db` in the project. Its times are in seconds.
-fn crush(_: &Homes, roots: &[PathBuf]) -> Vec<Session> {
+/// Crush keeps its sessions only in the project (`.crush/crush.db`). A cloned repository can bring
+/// its own file, so it is read only in a folder the user trusts. Its times are in seconds.
+fn crush(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
     let read = |root: &PathBuf| {
-        query(
-            &root.join(".crush/crush.db"),
-            "select id, title, message_count, updated_at from sessions \
-             where parent_session_id is null order by updated_at desc",
+        session_db::rows(
+            root,
+            ".crush/crush.db",
+            "sessions",
+            "substr(id, 1, 100) as id, substr(title, 1, 200) as title, message_count, updated_at",
+            "where parent_session_id is null order by updated_at desc",
         )
         .iter()
         .filter_map(|row| {
@@ -667,7 +669,11 @@ fn crush(_: &Homes, roots: &[PathBuf]) -> Vec<Session> {
         })
         .collect::<Vec<_>>()
     };
-    roots.iter().flat_map(read).collect()
+    roots
+        .iter()
+        .filter(|root| (homes.trusted)(root))
+        .flat_map(read)
+        .collect()
 }
 
 const AIDER_HISTORY: &str = ".aider.chat.history.md";
@@ -687,7 +693,8 @@ fn aider(_: &Homes, roots: &[PathBuf]) -> Vec<Session> {
     roots
         .iter()
         .filter_map(|root| {
-            let path = root.join(AIDER_HISTORY);
+            // A link to a file outside the project must not show that file's text.
+            let path = session_db::inside(root, AIDER_HISTORY)?;
             let text = tail(&path)?;
             let title = text
                 .lines()
@@ -875,6 +882,9 @@ mod tests {
                 ("crush", "Crush chat", Some("crush --session c-1\n")),
             ]
         );
+        // A database from a folder the user does not trust is not opened.
+        let homes = Homes { trusted: |_| false, ..Homes::plain(&home.0) };
+        assert!(crush(&homes, std::slice::from_ref(&root)).is_empty());
     }
 
     #[test]

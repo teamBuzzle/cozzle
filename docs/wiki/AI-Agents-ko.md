@@ -141,7 +141,7 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 ## 에이전트 구성 보기
 
-오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)에서 Claude Code나 Codex가 이 워크스페이스에서 읽는 지침, 규칙, 스킬, 명령, 서브에이전트, MCP 서버, 훅·설정을 항목별로 봐요. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 구역을 열어요.[^agent-config]
+오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)에서 컴퓨터나 프로젝트에서 찾은 에이전트마다 이 워크스페이스에서 읽는 지침, 규칙, 스킬, 명령, 서브에이전트, MCP 서버, 훅·설정을 항목별로 봐요. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 구역을 열어요.[^agent-config]
 
 ## 권한 확인 없이 실행
 

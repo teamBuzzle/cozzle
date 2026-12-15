@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: Side Panels, AI Agents, Cozzle CLI and Security and Privacy (EN and KO), README (8 languages): the Agent panel shows a tab only for agents found on the computer or in the project, and covers all twelve agents cozzle knows, with their configuration and, for ten of them, their sessions. New `cozzle agent list`, `cozzle agent sessions [agent]`, `cozzle agent config <agent>` and `cozzle panel agent <agent>`.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 
 ## 2026-12-15

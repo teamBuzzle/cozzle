@@ -21,8 +21,10 @@ use crate::i18n::tr_args;
 const DETAIL_CHARS: usize = 140;
 /// 앞부분만 읽는다. 머리말(frontmatter)과 첫 줄이면 충분하다.
 const HEAD_BYTES: u64 = 8 * 1024;
-/// Larger settings files are not read.
+/// A settings file is read up to here; a longer one is cut, so it does not parse and is skipped.
 const MAX_JSON: u64 = 32 << 20;
+/// Entries looked at in one folder.
+const MAX_ENTRIES: usize = 2000;
 /// 하위 폴더의 지침 파일을 찾을 깊이와 살펴볼 폴더 수.
 const WALK_DEPTH: usize = 3;
 const WALK_DIRS: usize = 2000;
@@ -714,7 +716,7 @@ impl Out {
 
     /// config.toml은 맨 위 `model`과 `[mcp_servers.이름]`·`[plugins."이름"]`의 이름만 읽는다.
     fn codex_config(&mut self, scope: Scope, path: PathBuf) {
-        let Ok(text) = fs::read_to_string(&path) else {
+        let Some(text) = read_text(&path) else {
             return;
         };
         let config = parse_codex_config(&text);
@@ -1069,6 +1071,7 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
+        .take(MAX_ENTRIES)
         .map(|e| e.path())
         .collect();
     entries.sort();
@@ -1084,11 +1087,16 @@ fn head(path: &Path) -> String {
 }
 
 fn read_text(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_JSON {
+    if !path.is_file() {
         return None;
     }
-    fs::read_to_string(path).ok()
+    let mut text = String::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_JSON)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 /// A JSON file, with comments allowed as several agents do.

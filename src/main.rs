@@ -91,6 +91,7 @@ mod remote_fs;
 mod scm;
 mod search;
 mod session;
+mod session_db;
 mod sessions;
 mod settings;
 mod shortcuts;

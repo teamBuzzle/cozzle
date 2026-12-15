@@ -62,7 +62,7 @@ The bar at the top has three parts:
 | Search | `⇧⌘F` | Text search in the workspace |
 | Problems (**⋯**) | | Problems of open files, by file |
 | Debug (**⋯**) | | See [Debugger](File-Editor.md#debugger) |
-| Agent | `⇧⌘S` | Claude Code and Codex configuration and session history |
+| Agent | `⇧⌘S` | Configuration and session history of the coding agents you use |
 | Notifications (bell button) | `⇧⌘N` | Notification list |
 | Settings (gear button) | `⌘,` | See [Settings](Settings.md) |
 
@@ -235,21 +235,40 @@ Agents read the same list with `cozzle diagnostics` ([Cozzle CLI](Cozzle-CLI.md#
 
 The Agent section is laid out like [Settings](Settings.md): a list of sections on the left, and the chosen section on the right.
 
-1. Pick **Claude Code** or **Codex** at the top.
+1. Pick an agent at the top. [Which agents get a tab](#which-agents-get-a-tab) depends on your computer and the project.
 2. Pick a section on the left. **Sessions** sits apart at the bottom.
 3. Type in the search box to narrow the section you are on.
 
+### Which agents get a tab
+
+cozzle looks for the agents in its [support table](AI-Agents.md#agent-support-levels) and shows a tab for each one it finds.[^agent-files] One of these is enough:
+
+| Evidence | Examples |
+|---|---|
+| The agent runs in a cozzle terminal | |
+| It wrote a session on this computer | `~/.claude/projects/`, `~/.codex/sessions/`, `~/.copilot/session-state/`, `~/.gemini/tmp/`, `opencode.db` |
+| The project has a file of its own | `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `opencode.json`, `.github/copilot-instructions.md` |
+| Your home folder has its settings | `~/.gemini/settings.json`, `~/.cursor/cli-config.json`, `~/.config/goose/config.yaml` |
+
+These are no evidence:
+
+- `AGENTS.md` and `.agents/` in a project, because several agents read them. An agent that has a tab still lists them.
+- Skills in your home folder, because skill installers also fill the folders of agents you do not use.
+- An empty or leftover folder.
+
+Running agents come first, then the one used last. When the panel is narrow, the tabs wrap onto more lines. An agent your administrator does not allow ([policy](For-Organizations.md)) gets no tab. With no agent at all, the panel says **No agents found**.
+
 ### Configuration
 
-The configuration sections show what Claude Code or Codex loads in the workspace.[^agent-config]
+The configuration sections show what the picked agent loads in the workspace.[^agent-config]
 
 | Section | What it lists |
 |---|---|
-| Instructions | `CLAUDE.md` or `AGENTS.md` files |
-| Rules | Files in `rules/` |
+| Instructions | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and the other agents' own files |
+| Rules | Files in `rules/`, `.kiro/steering/` or `.github/instructions/` |
 | Skills | Skills |
 | Commands | Slash commands, Codex prompts and workflows |
-| Subagents | Claude Code subagents |
+| Subagents | Subagent definitions |
 | MCP | MCP servers |
 | Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
@@ -266,13 +285,20 @@ Agents read the full list, including settings summaries and plugins, with `cozzl
 
 ### Sessions
 
-**Sessions** lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Only those of the tool picked at the top show. Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
+**Sessions** lists up to 50 recent sessions of the picked agent that ran in the open workspace folders, newest first.[^sessions] Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
 
-To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
+To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs the agent's own resume command, such as `claude --resume <id>`, `codex resume <id>` or `gemini --resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
 
 cozzle reads:
 - Claude Code: `~/.claude/projects/<folder path>/<session>.jsonl`
 - Codex: `rollout-*.jsonl` under `~/.codex/sessions/`
+- Gemini CLI: `~/.gemini/tmp/<project>/chats/`
+- Qwen Code: `~/.qwen/projects/<folder path>/chats/`
+- GitHub Copilot CLI: `~/.copilot/session-state/<session>/workspace.yaml`
+- Cursor CLI: `~/.cursor/chats/<folder>/<chat>/meta.json`, which only newer versions write
+- OpenCode, Goose and Crush: their SQLite file (`opencode.db`, `sessions.db`, `.crush/crush.db`), read-only through the `sqlite3` command, with a time and size limit. A computer without `sqlite3` shows no sessions for them. Crush keeps its file in the project, where a cloned repository could bring its own, so cozzle reads it only in a folder you trust ([language features](File-Editor.md)).
+- Aider: `.aider.chat.history.md` in the project. Aider has no session IDs, so there is one row that continues the history.
+- Amp and Kiro CLI: no list. Amp keeps its threads on its server, and Kiro CLI does not document its file.
 
 ## Notifications
 
@@ -328,7 +354,8 @@ Unread notifications have an accent bar at the left and a bold title. Read ones 
 [^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
 [^checkpoints]: [src/checkpoints.rs](../../src/checkpoints.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
-[^sessions]: [src/sessions.rs](../../src/sessions.rs)
+[^sessions]: [src/sessions.rs](../../src/sessions.rs), [src/agent_files.rs](../../src/agent_files.rs)
+[^agent-files]: [src/agent_files.rs](../../src/agent_files.rs), `tabs` in [src/agent_config.rs](../../src/agent_config.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [locales/en.json](../../locales/en.json)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)

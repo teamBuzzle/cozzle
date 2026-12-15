@@ -218,7 +218,7 @@ impl CozzleApp {
                 let id = format!("agent-tool-{}", tool.0);
                 let tab = div()
                     .id(SharedString::from(id.clone()))
-                    .flex_grow()
+                    .flex_grow(1.)
                     .px(px(8.))
                     .h(px(theme::CONTROL_H))
                     .whitespace_nowrap()

@@ -153,7 +153,7 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 �
 
 ## 에이전트 구성 목록
 
-에이전트 구역과 `cozzle agent config`는 Claude Code·Codex 구성의 이름·설명·개수만 보여 줘요. 설정의 `env` 값, MCP 서버의 `env`·`headers` 같은 비밀값은 읽어도 내보내지 않아요.[^agent-config]
+에이전트 구역과 `cozzle agent config`는 에이전트 구성의 이름·설명·개수만 보여 줘요. 설정의 `env` 값, MCP 서버의 `env`·`headers` 같은 비밀값은 읽어도 내보내지 않아요.[^agent-config]
 
 ## 에이전트가 읽는 내용
 
