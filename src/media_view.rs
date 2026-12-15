@@ -81,8 +81,8 @@ impl MediaView {
 
     /// Reads the file again. The old picture stays until the new one is ready.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (path, svg) = (self.path.clone(), cx.svg_renderer());
-        let work = cx.background_spawn(async move { media::load(&path, &svg) });
+        let path = self.path.clone();
+        let work = cx.background_spawn(async move { media::load(&path) });
         self.load = Some(cx.spawn(async move |this, cx| {
             let loaded = work.await;
             let _ = this.update(cx, |this, cx| this.show(loaded, cx));

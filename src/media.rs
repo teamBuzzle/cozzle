@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use gpui_kit::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
+use gpui_kit::RenderImage;
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
-use image::{AnimationDecoder as _, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{AnimationDecoder as _, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 use crate::i18n::tr;
 use crate::media_meta::{self as meta, Fields};
@@ -22,20 +22,17 @@ const IMAGES: [&str; 12] =
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 /// Memory one decoded picture, or all frames of an animation, may take.
 const MAX_DECODED: u64 = 512 * 1024 * 1024;
+/// What a frame takes beside its pixels, so a million tiny frames count too.
+const FRAME_COST: u64 = 1024;
 /// Longest side a file may claim.
 const MAX_SIDE: u32 = 65_535;
 /// Longest side handed to the graphics card. Larger pictures are drawn from a reduced copy.
 // ponytail: zooming past this copy looks soft; draw tiles if people inspect pictures over 8192 px.
 const MAX_TEXTURE: u32 = 8192;
-/// An SVG is drawn this much larger than its own size, within the side limits, so zooming in stays sharp.
-const SVG_OVERSAMPLE: f32 = 4.;
-const SVG_SIDES: (f32, f32) = (1024., 4096.);
-/// Text size from which an SVG no longer gets drawn.
-const MAX_SVG: usize = 50 * 1024 * 1024;
 /// How long the system's converter may work on one HEIC or AVIF file.
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn extension(path: &Path) -> String {
+pub fn extension(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
@@ -96,10 +93,10 @@ pub struct Loaded {
     pub picture: Result<Picture, Problem>,
 }
 
-pub fn load(path: &Path, svg: &SvgRenderer) -> Loaded {
+pub fn load(path: &Path) -> Loaded {
     let mut details: Fields = vec![("format", extension(path).to_uppercase())];
     let picture = read(path, &mut details).and_then(|bytes| {
-        if is_svg(path) { draw_svg(&bytes, svg, &mut details) } else { decode(path, bytes, &mut details) }
+        if is_svg(path) { draw_svg(bytes, &mut details) } else { decode(path, bytes, &mut details) }
     });
     sort(&mut details);
     Loaded { details, picture }
@@ -127,7 +124,7 @@ fn read(path: &Path, details: &mut Fields) -> Result<Vec<u8>, Problem> {
     }
 }
 
-fn limits() -> Limits {
+pub fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
@@ -215,7 +212,7 @@ fn animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
     let mut kept = Vec::new();
     for frame in frames.map_while(Result::ok) {
         let (width, height) = frame.buffer().dimensions();
-        used += u64::from(width) * u64::from(height) * 4;
+        used += u64::from(width) * u64::from(height) * 4 + FRAME_COST;
         if used > MAX_DECODED || width.max(height) > MAX_TEXTURE {
             break;
         }
@@ -253,79 +250,97 @@ fn color_text(color: image::ExtendedColorType) -> String {
     format!("{kind}, {bits}-bit")
 }
 
-/// Draws an SVG. The renderer runs no scripts, and references outside the file are removed first.
-fn draw_svg(bytes: &[u8], svg: &SvgRenderer, details: &mut Fields) -> Result<Picture, Problem> {
-    if bytes.len() > MAX_SVG {
-        return Err(Problem::TooLarge);
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| Problem::Corrupt)?;
-    let sealed = meta::seal_svg(text, is_small_embed).ok_or(Problem::Corrupt)?;
-    let tree = svg.parse_svg(sealed.as_bytes()).map_err(|_| Problem::Corrupt)?;
-    // The renderer doubles the factor, so a half is the drawing's own size.
-    let own = svg.render_parsed(&tree, SvgSize::ScaleFactor(0.5)).map_err(|_| Problem::Corrupt)?.size(0);
-    let (width, height) = (i32::from(own.width) as f32, i32::from(own.height) as f32);
-    let longest = width.max(height);
-    let scale = (longest * SVG_OVERSAMPLE).clamp(SVG_SIDES.0, SVG_SIDES.1) / longest;
-    let target = size(DevicePixels((width * scale) as i32), DevicePixels((height * scale) as i32));
-    let image = svg.render_parsed(&tree, SvgSize::Size(target)).map_err(|_| Problem::Corrupt)?;
+fn draw_svg(bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, Problem> {
+    let drawing = crate::media_svg::draw(bytes)?;
+    let (width, height) = (drawing.width, drawing.height);
     details.push(("dimensions", format!("{width} × {height}")));
-    Ok(Picture { image, width, height, is_transparent: true })
-}
-
-/// Whether a reference is a `data:` picture small enough to decode while drawing an SVG.
-fn is_small_embed(reference: &str) -> bool {
-    let Some((head, body)) = reference.strip_prefix("data:").and_then(|r| r.split_once(',')) else {
-        return false;
-    };
-    if !head.ends_with(";base64") {
-        return false;
-    }
-    let body: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-    let Some(bytes) = crate::browser::base64_decode(&body) else { return false };
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format();
-    let sides = reader.ok().and_then(|r| r.into_dimensions().ok());
-    sides.is_some_and(|(w, h)| w.max(h) <= MAX_TEXTURE)
+    Ok(Picture { image: Arc::new(RenderImage::new([drawing.frame])), width, height, is_transparent: true })
 }
 
 /// A HEIC or AVIF file as PNG, made by the system's own converter in its own process. Systems without
 /// one answer `Unsupported`.
 fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
-    if claimed_pixels(bytes) * 4 > MAX_DECODED {
+    let pixels = claimed_pixels(bytes).ok_or(Problem::Corrupt)?;
+    if pixels.saturating_mul(4) > MAX_DECODED {
         return Err(Problem::TooLarge);
     }
-    let out = std::env::temp_dir().join(format!("cozzle-image-{}.png", crate::ipc::token()));
-    let mut command = if cfg!(target_os = "macos") {
-        let mut sips = Command::new("/usr/bin/sips");
-        sips.args(["-s", "format", "png"]).arg(path).arg("--out").arg(&out);
-        sips
-    } else if cfg!(target_os = "linux") {
-        let mut thumbnailer = Command::new("gdk-pixbuf-thumbnailer");
-        thumbnailer.args(["-s", &MAX_TEXTURE.to_string()]).arg(path).arg(&out);
-        thumbnailer
-    } else {
-        return Err(Problem::Unsupported);
+    let (tool, is_mac) = match std::env::consts::OS {
+        "macos" => ("/usr/bin/sips", true),
+        "linux" => ("/usr/bin/gdk-pixbuf-thumbnailer", false),
+        _ => return Err(Problem::Unsupported),
     };
-    let done = run_for(command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()), CONVERT_TIMEOUT);
-    let png = std::fs::read(&out).ok().filter(|png| done && !png.is_empty());
-    let _ = std::fs::remove_file(&out);
-    png.ok_or(Problem::Unsupported)
+    // The converter gets a copy of the bytes checked above, under a name that cannot be an option.
+    let dir = PrivateDir::new().map_err(|e| Problem::Read(crate::workspace::io_reason(&e)))?;
+    let (from, to) = (dir.0.join(format!("in.{}", extension(path))), dir.0.join("out.png"));
+    std::fs::write(&from, bytes).map_err(|e| Problem::Read(crate::workspace::io_reason(&e)))?;
+    let mut command = Command::new(tool);
+    if is_mac {
+        command.args(["-s", "format", "png"]).arg(&from).arg("--out").arg(&to);
+    } else {
+        command.args(["-s", &MAX_TEXTURE.to_string()]).arg(&from).arg(&to);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if !run_for(&mut command, CONVERT_TIMEOUT, &to) {
+        return Err(Problem::Unsupported);
+    }
+    match std::fs::metadata(&to).map(|m| m.len()) {
+        Ok(1..=MAX_FILE) => std::fs::read(&to).map_err(|_| Problem::Unsupported),
+        _ => Err(Problem::Unsupported),
+    }
 }
 
-/// Pixels of the largest picture a HEIC or AVIF file claims (its `ispe` boxes).
-fn claimed_pixels(bytes: &[u8]) -> u64 {
-    let head = &bytes[..bytes.len().min(1024 * 1024)];
-    let side = |b: &[u8]| u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-    let sizes = head.windows(16).filter(|w| w.starts_with(b"ispe")).map(|w| side(&w[8..12]).saturating_mul(side(&w[12..])));
-    sizes.max().unwrap_or(0).min(u64::MAX / 4)
+/// A folder only this user can open, gone when dropped.
+struct PrivateDir(std::path::PathBuf);
+
+impl PrivateDir {
+    fn new() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("cozzle-image-{}", crate::ipc::token()));
+        #[allow(unused_mut)]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
 }
 
-fn run_for(command: &mut Command, limit: Duration) -> bool {
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Pixels of the largest picture a HEIC or AVIF file claims: the `ispe` boxes in its `meta` box. None
+/// when it claims none.
+fn claimed_pixels(bytes: &[u8]) -> Option<u64> {
+    let number = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?));
+    let mut at = 0;
+    let meta = loop {
+        let size = match number(at)? {
+            0 => bytes.len() - at,
+            1 => usize::try_from(u64::from(number(at + 8)?) << 32 | u64::from(number(at + 12)?)).ok()?,
+            size => size as usize,
+        };
+        let end = at.checked_add(size).filter(|end| size >= 8 && *end <= bytes.len())?;
+        if &bytes[at + 4..at + 8] == b"meta" {
+            break at..end;
+        }
+        at = end;
+    };
+    // Found by name, so one in a place this code does not know counts too.
+    let sizes = meta.clone().filter(|at| bytes[*at..meta.end].starts_with(b"ispe"));
+    sizes.filter_map(|at| Some(u64::from(number(at + 8)?) * u64::from(number(at + 12)?))).max().filter(|n| *n > 0)
+}
+
+/// Runs a converter that writes to `out`. One that takes too long or writes too much is stopped.
+fn run_for(command: &mut Command, limit: Duration, out: &Path) -> bool {
     let Ok(mut child) = command.spawn() else { return false };
     let started = Instant::now();
+    let is_too_big = || std::fs::metadata(out).is_ok_and(|m| m.len() > MAX_FILE);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) if started.elapsed() < limit && !is_too_big() => std::thread::sleep(Duration::from_millis(15)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -389,11 +404,7 @@ fn local_time(time: SystemTime) -> Option<String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use image::{ImageEncoder as _, Rgba, RgbaImage};
-
-    fn renderer() -> SvgRenderer {
-        SvgRenderer::new(Arc::new(()))
-    }
+    use image::{ColorType, ImageEncoder as _, Rgba, RgbaImage};
 
     struct Folder(std::path::PathBuf);
 
@@ -407,7 +418,7 @@ pub mod tests {
         fn load(&self, name: &str, bytes: &[u8]) -> Loaded {
             let path = self.0.join(name);
             std::fs::write(&path, bytes).expect("temp dir is writable");
-            load(&path, &renderer())
+            load(&path)
         }
     }
 
@@ -501,9 +512,9 @@ pub mod tests {
         let png = encoded(ImageFormat::Png, 64, 64);
         assert_eq!(dir.load("c.png", &png[..40]).picture.err(), Some(Problem::Corrupt));
         assert_eq!(dir.load("d.svg", b"<svg").picture.err(), Some(Problem::Corrupt));
-        assert!(matches!(load(&dir.0.join("gone.png"), &renderer()).picture, Err(Problem::Read(_))));
+        assert!(matches!(load(&dir.0.join("gone.png")).picture, Err(Problem::Read(_))));
         let broken = dir.load("e.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic");
-        assert_eq!(broken.picture.err(), Some(Problem::Unsupported));
+        assert_eq!(broken.picture.err(), Some(Problem::Corrupt));
     }
 
     #[test]
@@ -515,9 +526,50 @@ pub mod tests {
         bmp[22..26].copy_from_slice(&60_000u32.to_le_bytes());
         let loaded = dir.load("a.bmp", &bmp);
         assert_eq!(loaded.picture.err(), Some(Problem::TooLarge));
-        let mut heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x14ispe\0\0\0\0".to_vec();
-        heic.extend([0xff; 8]);
-        assert_eq!(dir.load("b.heic", &heic).picture.err(), Some(Problem::TooLarge));
+        // The size sits behind more than 1 MB of picture data.
+        let heic = |size: &[u8]| {
+            let mut file = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec();
+            file.extend(2_000_008u32.to_be_bytes());
+            file.extend(b"mdat");
+            file.resize(file.len() + 2_000_000, 0);
+            file.extend((size.len() as u32 + 8).to_be_bytes());
+            file.extend(b"meta");
+            file.extend(size);
+            file
+        };
+        let claim = |side: u32| [&b"\0\0\0\x14ispe\0\0\0\0"[..], &side.to_be_bytes(), &side.to_be_bytes()].concat();
+        assert_eq!(dir.load("b.heic", &heic(&claim(u32::MAX))).picture.err(), Some(Problem::TooLarge));
+        assert_eq!(dir.load("c.heic", &heic(&claim(30_000))).picture.err(), Some(Problem::TooLarge));
+        for silent in [heic(b""), heic(&claim(0)), heic(b"\0\0\0\x14ispe")] {
+            assert_eq!(dir.load("d.heic", &silent).picture.err(), Some(Problem::Corrupt));
+        }
+    }
+
+    #[test]
+    fn animations_stop_at_the_memory_limit() {
+        // Frames of one pixel on a huge canvas, each decoded to the whole canvas.
+        let mut gif = b"GIF89a\0\x20\0\x20\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        for _ in 0..40 {
+            gif.extend(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
+        }
+        gif.push(0x3b);
+        let picture = Folder::new().load("a.gif", &gif).picture;
+        assert!(picture.is_ok_and(|p| p.image.frame_count() < 2 || p.image.frame_count() * 8192 * 8192 * 4 <= MAX_DECODED as usize));
+    }
+
+    #[test]
+    fn a_converter_that_hangs_or_floods_is_stopped() {
+        if cfg!(unix) {
+            let nowhere = std::env::temp_dir().join("cozzle-no-such-file");
+            assert!(!run_for(Command::new("/bin/sleep").arg("30"), Duration::from_millis(100), &nowhere));
+            let dir = PrivateDir::new().expect("temp dir is writable");
+            let big = dir.0.join("out.png");
+            let file = std::fs::File::create(&big).expect("temp dir is writable");
+            file.set_len(MAX_FILE + 1).expect("a sparse file");
+            let started = Instant::now();
+            assert!(!run_for(Command::new("/bin/sleep").arg("30"), Duration::from_secs(20), &big));
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
     }
 
     #[test]

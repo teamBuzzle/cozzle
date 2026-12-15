@@ -2,6 +2,8 @@
 //! a color profile. Everything here parses outside input, so every offset is checked and a broken
 //! block gives fewer fields, never an error.
 
+use resvg::usvg::roxmltree as xml;
+
 /// Details in the order people need them. The name is the CLI's field name and the key under
 /// `media.field.` in the locale files.
 pub type Fields = Vec<(&'static str, String)>;
@@ -213,8 +215,8 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 /// The descriptive fields of an XMP packet.
 pub fn xmp(packet: &[u8]) -> Fields {
     let text = std::str::from_utf8(packet).ok().filter(|t| t.len() <= MAX_XMP);
-    let options = roxmltree::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
-    let Some(doc) = text.and_then(|t| roxmltree::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
+    let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
+    let Some(doc) = text.and_then(|t| xml::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
     else {
         return Vec::new();
     };
@@ -269,28 +271,6 @@ pub fn profile_name(icc: &[u8]) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// `text` with every reference an `<image>` or `<feImage>` makes outside the file emptied, so drawing
-/// an SVG reads nothing else. Embedded `data:` pictures stay when `keep` accepts them.
-pub fn seal_svg(text: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
-    let options = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: 1_000_000, ..Default::default() };
-    let doc = roxmltree::Document::parse_with_options(text, options).ok()?;
-    let mut cuts: Vec<_> = doc
-        .descendants()
-        .filter(|n| matches!(n.tag_name().name(), "image" | "feImage"))
-        .flat_map(|n| n.attributes())
-        .filter(|a| a.name() == "href" && !a.value().starts_with('#') && !keep(a.value()))
-        .map(|a| a.range_value())
-        .collect();
-    // An entity used twice gives the same place twice.
-    cuts.sort_by_key(|r| (r.start, r.end));
-    cuts.dedup();
-    let mut sealed = text.to_owned();
-    for cut in cuts.into_iter().rev() {
-        sealed.replace_range(cut, "");
-    }
-    Some(sealed)
 }
 
 #[cfg(test)]
@@ -377,19 +357,6 @@ pub mod tests {
         );
         let expected = [("title", "Sky"), ("keywords", "a, b"), ("date_taken", "2026-12-16 09:30:00")];
         assert_eq!(xmp(packet.as_bytes()), expected.map(|(n, v)| (n, v.to_owned())));
-    }
-
-    #[test]
-    fn an_svg_keeps_only_references_inside_itself() {
-        let svg = "<!DOCTYPE svg [<!ENTITY e '<image href=\"/dev/zero\"/>'>]>\
-                   <svg xmlns='http://www.w3.org/2000/svg' xmlns:x='http://www.w3.org/1999/xlink'>\
-                   <image href='https://a.test/x.png'/><image x:href='data:ok'/><use href='#a'/>\
-                   <filter><feImage x:href='/etc/x.png'/></filter>&e;&e;</svg>";
-        let sealed = seal_svg(svg, |r| r == "data:ok").unwrap();
-        for outside in ["a.test", "/etc/", "/dev/zero"] {
-            assert!(!sealed.contains(outside), "{sealed}");
-        }
-        assert!(sealed.contains("data:ok") && sealed.contains("'#a'"));
     }
 
     proptest::proptest! {

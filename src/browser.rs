@@ -672,7 +672,7 @@ fn same_origin(url: &str, origin: &str) -> bool {
 }
 
 /// 표준 base64를 푼다. 잘못된 글자가 있으면 None.
-pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut buffer, mut bits) = (0u32, 0);
     for byte in text.bytes().filter(|b| *b != b'=') {

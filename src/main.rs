@@ -69,6 +69,7 @@ mod logins_view;
 mod lsp;
 mod media;
 mod media_meta;
+mod media_svg;
 mod media_view;
 mod menu;
 mod menubar;
