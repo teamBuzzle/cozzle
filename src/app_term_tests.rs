@@ -243,6 +243,18 @@ fn over(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> gpui_kit::Point<
     })
 }
 
+/// Puts `program` in front of tab `id` and waits until the app sees it.
+fn runs(app: &AppWindow, cx: &mut TestAppContext, id: usize, program: &str) {
+    test_ui::shell_runs(id, Some((4301, program)));
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("open");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| p.name() == program)
+        })
+    });
+}
+
 /// Drags `files` in from the OS file manager and drops them at `at`.
 fn drop_files(app: &AppWindow, cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>, files: &[&str]) {
     use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, InputEvent as _};
@@ -267,6 +279,9 @@ fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
     app.dispatch(cx, crate::shortcuts::SplitRight);
     let right = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
     app.started(cx, right);
+    for id in [left, right] {
+        runs(&app, cx, id, "zsh");
+    }
     let typed_before = typed(left);
 
     // The focused pane.
@@ -292,6 +307,28 @@ fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(left));
     assert!(typed(right).ends_with(wanted));
     assert!(!cx.update(|cx| cx.has_active_drag()));
+}
+
+#[gpui_kit::test]
+fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop-unsafe");
+    let (app, id) = open(cx, &dir);
+    for (shell, name) in [("cmd.exe", "C:\\a\u{85}&calc"), ("cmd.exe", "C:\\%CMDCMDLINE%&calc"), ("pwsh", "/a\nb")] {
+        runs(&app, cx, id, shell);
+        let before = typed(id);
+        let at = over(&app, cx, id);
+        // The safe name is not typed either: half a drop would be a different command.
+        drop_files(&app, cx, at, &["/tmp/safe.png", name]);
+        assert!(cx.has_pending_prompt(), "{shell} {name:?}");
+        cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
+        assert_eq!(typed(id), before);
+    }
+    // A program that is not a shell does not change the quoting to another shell's.
+    app.act(cx, |a, _, _| a.user_settings.shell = Some(r"C:\Windows\System32\cmd.exe".into()));
+    runs(&app, cx, id, "node.exe");
+    let at = over(&app, cx, id);
+    drop_files(&app, cx, at, &[r"C:\a&b.png"]);
+    wait_until(cx, app.window, |_| typed(id).ends_with(r#""C:\a&b.png""#));
 }
 
 /// What the two-second agent poll read for one tab.
