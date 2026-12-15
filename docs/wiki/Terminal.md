@@ -35,6 +35,9 @@ sources:
   - id: key-route
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/key_route.rs
     title: "src/key_route.rs"
+  - id: terminal-ime
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/terminal_ime.rs
+    title: "src/terminal_ime.rs"
 ---
 
 English | [한국어](Terminal-ko.md)
@@ -149,7 +152,7 @@ On Windows and Linux, `Ctrl+←` and `Ctrl+→` move by word. Other `Ctrl` combi
 | Top or bottom | `Shift+Home`·`Shift+End` | Same |
 | One line up or down | `Shift+↑`·`Shift+↓` | Same |
 
-Input methods: `⌥1`…`⌥0` switch workspaces even while a Korean or other composing input method is on (but not in the middle of composing). When `⌫` removes the last letter being composed, it does not also delete the character before it.[^key-route]
+Input methods: `⌥1`…`⌥0` switch workspaces even while a Korean or other composing input method is on (but not in the middle of composing). When `⌫` removes the last letter being composed, it does not also delete the character before it.[^key-route][^terminal-ime]
 
 `⌘0` goes to the 10th tab, so it does not reset the text size. A size changed with the keys applies only to that terminal. Set the saved default size in Settings.
 
@@ -221,6 +224,7 @@ When the shell starts, cozzle types these lines and function definitions and cle
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
 [^key-route]: [src/key_route.rs](../../src/key_route.rs)
+[^terminal-ime]: [src/terminal_ime.rs](../../src/terminal_ime.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
 [^term-link]: [src/term_link.rs](../../src/term_link.rs)
 [^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)

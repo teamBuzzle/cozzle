@@ -94,6 +94,8 @@ mod term_find;
 mod term_link;
 #[path = "term_scroll.rs"]
 mod term_scroll;
+#[path = "terminal_ime.rs"]
+mod terminal_ime;
 #[path = "lsp_view.rs"]
 mod lsp_view;
 #[path = "debug_view.rs"]
@@ -4406,17 +4408,7 @@ impl CozzleApp {
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
         cx.subscribe(&terminal, Self::on_terminal_event).detach();
-        // 입력기 조합이 끝난 키 이벤트를 적어 둔다. 같은 키의 ⌫는 조합 글을 지운 것으로 끝낸다(key_route).
-        let mut composing = false;
-        cx.observe(&terminal, move |_, terminal, cx| {
-            let now = terminal.read(cx).marked_text().is_some();
-            if composing && !now {
-                crate::key_route::composition_ended();
-            }
-            composing = now;
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
         tab.terminal = Some(terminal);
         true
     }
@@ -5425,13 +5417,6 @@ impl Render for CozzleApp {
                     return;
                 }
                 let m = k.modifiers;
-                if k.key == "backspace"
-                    && !m.modified()
-                    && crate::key_route::backspace_ended_composition()
-                {
-                    cx.stop_propagation();
-                    return;
-                }
                 if m.alt
                     && !m.platform
                     && !m.control
@@ -7696,7 +7681,7 @@ impl CozzleApp {
                     },
                 ))
                 .child(self.scroll_catcher(terminal))
-                .child(Terminal::new(("terminal", terminal.entity_id()), terminal))
+                .child(terminal_ime::ComposingTerminal::new(terminal))
                 // 밝은 테마에서도 보이게 버즐 블루로 덮는다.
                 .when(self.bell_flash == Some(tab.id), |d| {
                     d.child(
