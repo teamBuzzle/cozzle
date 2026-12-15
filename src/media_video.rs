@@ -275,7 +275,9 @@ fn webm(file: &mut (impl Read + Seek), length: u64) -> Option<Fields> {
     let mut head = Vec::new();
     file.seek(SeekFrom::Start(0)).ok()?;
     file.take(WEBM_HEAD).read_to_end(&mut head).ok()?;
-    let find = |data, id| elements(data).find(|(i, _)| *i == id).map(|(_, body)| body);
+    fn find(data: &[u8], id: u32) -> Option<&[u8]> {
+        elements(data).find(|(i, _)| *i == id).map(|(_, body)| body)
+    }
     let number = |body: &[u8]| body.iter().take(8).fold(0u64, |n, b| n << 8 | u64::from(*b));
     let real = |body: &[u8]| match body.len() {
         4 => u32_at(body, 0).map(|b| f64::from(f32::from_bits(b))),
