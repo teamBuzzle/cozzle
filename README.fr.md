@@ -4,6 +4,18 @@
 
 <h3 align="center">L'ADE des développeurs web</h3>
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
+  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 <p align="center">Quand votre agent corrige une interface web, il vérifie lui-même le résultat dans l'onglet du navigateur que vous avez sous les yeux. Votre terminal, votre navigateur et Git tiennent dans une seule fenêtre. L'agent travaille aussi sur les sites où vous êtes connecté, sans jamais voir vos mots de passe.</p>
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="Un agent signale un bouton qui déborde sur la page, le corrige et vérifie ; plusieurs agents affichent leur état côte à côte ; une demande d'autorisation est acceptée depuis une carte"></p>
@@ -33,24 +45,13 @@ Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/t
 
 Détails et dépannage : [Getting started](docs/wiki/Getting-Started.md#1-install).
 
-<p align="center">
-  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
-  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
-  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
-  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
-
 Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signifie environnement de développement agentique (Agentic Development Environment). L'équipe Buzzle le développe en Rust avec [gpui](https://www.gpui.rs/) et s'en sert chaque jour pour développer Buzzle.
 
 Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agents que vous connectez communiquent avec les API de leurs propres fournisseurs.
 
 ## Points forts
 
+- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez.
 - **Voyez la page pendant que votre agent la construit.** Votre agent écrit le code, puis teste la page dans l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle. Si quelque chose cloche, il corrige et vérifie à nouveau.
 - **Vérifiez ce qui a changé avant de le garder.** cozzle sauvegarde les fichiers avant chaque tour d'agent, liste les fichiers qu'un agent est en train de modifier et vous laisse commenter des lignes de son diff à l'intention de l'agent.
 - **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
@@ -61,6 +62,19 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 ## Fonctionnalités
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Votre agent vous montre ce dont il parle, directement sur la page. Il dessine des cadres, des flèches et des étiquettes dans l'onglet de navigateur que vous regardez : plus besoin de deviner de quel bouton il s'agit.</p>
+      <ul>
+        <li>Pour expliquer un bug, commenter un design ou faire une revue : la marque est posée sur l'élément lui-même, avec une explication d'une ligne.</li>
+        <li>Les marques suivent le défilement de la page et ne bloquent jamais vos clics.</li>
+        <li>Elles restent après un rechargement ou un redémarrage, jusqu'à ce que l'onglet change d'adresse ou que l'agent les efface.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">En savoir plus →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agent signale par un cadre rouge et une étiquette un bouton qui déborde de sa carte, le corrige puis le marque en vert"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Des agents côte à côte</h3>
@@ -93,7 +107,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       </ul>
       <p><a href="docs/wiki/Browser.md">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agent ouvre une page locale dans l'onglet de navigateur, la parcourt en cliquant et entoure d'un cadre un bouton cassé"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"></td>
   </tr>
   <tr>
     <td valign="top">

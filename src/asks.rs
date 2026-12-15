@@ -1692,26 +1692,26 @@ mod ui_tests {
         for detail in ["line\n".repeat(80), "\u{d55c}".repeat(3000), spaces] {
             // The same rule for cozzle's own request and for a hook's.
             for hook in [false, true] {
-            let (seq, rx) = if hook {
-                let mut request = permission("s:claude:Bash:tall");
-                request["detail"] = json!(detail);
-                ask(&app, cx, tab, request)
-            } else {
-                own_request(&app, cx, tab, &detail)
-            };
-            age_card(&app, cx);
-            allow_on_card(&app, cx, seq);
-            assert!(rx.try_recv().is_err(), "the end was not shown yet");
-            app.act(cx, |a, _, cx| {
-                let max = a.ask_scroll.max_offset().y;
-                assert!(max > gpui_kit::px(0.), "the text is taller than the card");
-                a.ask_scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -max));
-                cx.notify();
-            });
-            test_ui::settle(cx, app.window);
-            allow_on_card(&app, cx, seq);
-            assert_eq!(answer(&rx), if hook { "keys" } else { "allow" });
-            app.act(cx, |a, _, _| a.asks_gone.clear());
+                let (seq, rx) = if hook {
+                    let mut request = permission("s:claude:Bash:tall");
+                    request["detail"] = json!(detail);
+                    ask(&app, cx, tab, request)
+                } else {
+                    own_request(&app, cx, tab, &detail)
+                };
+                age_card(&app, cx);
+                allow_on_card(&app, cx, seq);
+                assert!(rx.try_recv().is_err(), "the end was not shown yet");
+                app.act(cx, |a, _, cx| {
+                    let max = a.ask_scroll.max_offset().y;
+                    assert!(max > gpui_kit::px(0.), "the text is taller than the card");
+                    a.ask_scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -max));
+                    cx.notify();
+                });
+                test_ui::settle(cx, app.window);
+                allow_on_card(&app, cx, seq);
+                assert_eq!(answer(&rx), if hook { "keys" } else { "allow" });
+                app.act(cx, |a, _, _| a.asks_gone.clear());
             }
         }
     }

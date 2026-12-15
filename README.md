@@ -4,6 +4,18 @@
 
 <h3 align="center">The ADE for web developers</h3>
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
+  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 <p align="center">When your agent fixes web UI, it checks the result itself in the same browser tab you're looking at. Your terminal, browser and Git are in one window. The agent works on sites you're signed in to, and it never sees your passwords.</p>
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
@@ -32,24 +44,13 @@ You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/c
 
 Details and troubleshooting: [Getting started](docs/wiki/Getting-Started.md#1-install).
 
-<p align="center">
-  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
-  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
-  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
-  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
-
 It works with Claude Code, Codex and other terminal agents. ADE stands for Agentic Development Environment. Team Buzzle builds cozzle in Rust with [gpui](https://www.gpui.rs/) and uses it every day to build Buzzle.
 
 Everything runs on your computer. The cozzle app runs locally, and the agents you connect talk to their own providers' APIs.
 
 ## Highlights
 
+- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at.
 - **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
 - **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
 - **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
@@ -60,6 +61,19 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 ## Features
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Your agent shows you what it means, right on the page. It draws boxes, arrows and labels in the browser tab you are looking at, so you don't have to guess which button it is talking about.</p>
+      <ul>
+        <li>Use it for bug reports, design feedback and reviews: the mark sits on the element itself, with a one-line explanation.</li>
+        <li>Marks follow the page as you scroll and never block your clicks.</li>
+        <li>They stay through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">More →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="An agent marks a button that overflows its card with a red box and a label, fixes it and marks it as fixed in green"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Agents side by side</h3>
@@ -92,7 +106,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       </ul>
       <p><a href="docs/wiki/Browser.md">More →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="An agent opens a local page in the browser tab, clicks through it and draws a box around a broken button"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="An agent works in the terminal and reloads a local page in the browser tab beside it"></td>
   </tr>
   <tr>
     <td valign="top">
