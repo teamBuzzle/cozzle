@@ -197,18 +197,53 @@ fn may_settle(a: &PendingAsk, from: usize) -> bool {
     a.tab == Some(from) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
 }
 
-/// The terminal tab whose prompt belongs to this request, and when the request came.
-fn prompt_of(a: &PendingAsk) -> Option<(usize, std::time::Instant)> {
-    a.tab.filter(|_| !a.ask.background).map(|tab| (tab, a.asked))
+/// The terminal prompt of a request that is answered with keys.
+#[derive(Clone, Copy)]
+pub(super) struct Prompt {
+    /// When the request came.
+    since: std::time::Instant,
+    /// The terminal said it waits, after the request came.
+    seen: bool,
 }
 
-/// Whether a prompt that was up at `since` may still be on tab `tab`: the terminal says it is, or the agent
-/// reports no state and the user has typed nothing there since.
-fn prompt_stays(tab: usize, since: std::time::Instant) -> bool {
-    match tab_status(tab) {
-        Some(state) => state == "blocked",
-        None => crate::term_activity::times(tab).typed.is_none_or(|at| at < since),
-    }
+/// The terminal tab whose prompt belongs to this request.
+fn prompt_of(a: &PendingAsk) -> Option<(usize, Prompt)> {
+    a.tab.filter(|_| !a.ask.background).map(|tab| (tab, Prompt { since: a.asked, seen: a.seen_blocked }))
+}
+
+/// Whether a prompt is gone from a terminal with this OSC 7501 state: it was up and the terminal waits no
+/// more, or the user typed there since. "It does not wait" alone is no sign, as the prompt may not be up yet.
+fn prompt_gone(status: Option<&str>, prompt: Prompt, typed: Option<std::time::Instant>) -> bool {
+    status != Some("blocked") && ((prompt.seen && status.is_some()) || typed.is_some_and(|at| at > prompt.since))
+}
+
+/// Keys this soon after a prompt ended still belong to its answer.
+const SAME_ANSWER: Duration = Duration::from_secs(3);
+
+/// Drops the doubts (oldest first) whose prompt is gone, and returns their tabs. Prompts of one terminal come up one after another,
+/// so one sign ends only the oldest there, a pending request (`waiting`) included. The others start over.
+fn settle_doubts(
+    doubts: &mut Vec<(usize, Prompt)>,
+    waiting: &[(usize, std::time::Instant)],
+    now: std::time::Instant,
+    status: impl Fn(usize) -> Option<String>,
+    typed: impl Fn(usize) -> Option<std::time::Instant>,
+) -> Vec<usize> {
+    let mut ended = Vec::new();
+    doubts.retain_mut(|(tab, prompt)| {
+        let status = status(*tab);
+        prompt.seen |= status.as_deref() == Some("blocked");
+        if !prompt_gone(status.as_deref(), *prompt, typed(*tab)) {
+            return true;
+        }
+        if ended.contains(tab) || waiting.iter().any(|(t, since)| t == tab && *since <= prompt.since) {
+            *prompt = Prompt { since: now + SAME_ANSWER, seen: false };
+            return true;
+        }
+        ended.push(*tab);
+        false
+    });
+    ended
 }
 
 /// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
@@ -308,6 +343,10 @@ impl CozzleApp {
             .retain(|(_, at)| now.duration_since(*at) < GONE_FOR);
         let gone = gone_key(tab, &ask.key);
         if self.asks_gone.iter().any(|(key, _)| *key == gone) {
+            // Whoever sent it, its prompt may come up without a card.
+            if let Some(tab) = tab.filter(|_| !ask.background) {
+                self.doubt_prompts(vec![(tab, Prompt { since: now, seen: false })]);
+            }
             reply.try_send(Ok(json!({ "answer": "done" }))).ok();
             return true;
         }
@@ -396,13 +435,13 @@ impl CozzleApp {
         let before = prompts(&asks);
         let waited: Vec<_> = asks.iter().filter_map(|a| Some((a.seq, prompt_of(a)?))).collect();
         let gone = sweep(&mut asks, now, |id| self.find_tab(id).is_some(), tab_status);
-        let ended = |seq: u64| gone.iter().any(|(s, _)| *s == seq);
-        self.doubt_prompts(waited.into_iter().filter(|(seq, _)| ended(*seq)).map(|(_, prompt)| prompt).collect());
         // A prompt came up in a terminal: its card's buttons turn on.
         if prompts(&asks) != before {
             cx.notify();
         }
         self.asks = asks;
+        let ended = |seq: u64| gone.iter().any(|(s, _)| *s == seq);
+        self.doubt_prompts(waited.into_iter().filter(|(seq, _)| ended(*seq)).map(|(_, prompt)| prompt).collect());
         self.forget_asks(gone, cx);
     }
 
@@ -441,17 +480,29 @@ impl CozzleApp {
 
     /// Requests that ended without an answer from the card. Where the prompt may still be up, the answer keys
     /// of another request would land in it, so that tab is answered only in the terminal until it is gone.
-    fn doubt_prompts(&mut self, ended: Vec<(usize, std::time::Instant)>) {
+    fn doubt_prompts(&mut self, ended: Vec<(usize, Prompt)>) {
+        self.ask_doubt.extend(ended);
+        self.ask_doubt.sort_by_key(|(_, prompt)| prompt.since);
+        self.drop_doubts();
+    }
+
+    fn drop_doubts(&mut self) {
+        let mut doubts = std::mem::take(&mut self.ask_doubt);
+        doubts.retain(|(tab, _)| self.find_tab(*tab).is_some());
+        let waiting: Vec<_> = self.asks.iter().filter_map(prompt_of).map(|(tab, p)| (tab, p.since)).collect();
+        let typed = |tab| crate::term_activity::times(tab).typed;
         let now = std::time::Instant::now();
-        let stays = ended.into_iter().filter(|(tab, asked)| prompt_stays(*tab, *asked));
-        self.ask_doubt.extend(stays.map(|(tab, _)| (tab, now)));
+        let ended = settle_doubts(&mut doubts, &waiting, now, tab_status, typed);
+        self.ask_doubt = doubts;
+        // The same sign says nothing about the requests behind those, so they start over too.
+        for a in self.asks.iter_mut().filter(|a| a.tab.is_some_and(|tab| ended.contains(&tab))) {
+            (a.asked, a.seen_blocked) = (now + SAME_ANSWER, false);
+        }
     }
 
     fn clear_doubts(&mut self, cx: &mut Context<Self>) {
         let before = self.ask_doubt.len();
-        let mut doubts = std::mem::take(&mut self.ask_doubt);
-        doubts.retain(|tab, since| self.find_tab(*tab).is_some() && prompt_stays(*tab, *since));
-        self.ask_doubt = doubts;
+        self.drop_doubts();
         if self.ask_doubt.len() != before {
             cx.notify();
         }
@@ -520,7 +571,7 @@ impl CozzleApp {
     /// would land there. Background requests are answered through the hook and are always ready.
     fn keys_ready(&self, pending: &PendingAsk) -> bool {
         pending.ask.background
-            || (pending.tab.is_none_or(|tab| !self.ask_doubt.contains_key(&tab))
+            || (pending.tab.is_none_or(|tab| !self.ask_doubt.iter().any(|(t, _)| *t == tab))
                 && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
@@ -1325,7 +1376,7 @@ mod tests {
     use super::{
         DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
         hook_answer, inbox_rows, keys_ready, may_send_keys, other_on_tab, option_rows, per_tab,
-        question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
+        question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface, Prompt, prompt_gone, settle_doubts,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
@@ -1654,6 +1705,51 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_is_gone_only_after_it_was_up_or_the_user_typed() {
+        let since = Instant::now();
+        let later = Some(since + Duration::from_secs(1));
+        for (status, seen, typed, gone) in [
+            (Some("working"), false, None, false),
+            (Some("working"), true, None, true),
+            (Some("working"), false, later, true),
+            (Some("working"), false, Some(since), false),
+            (Some("blocked"), true, later, false),
+            (None, false, None, false),
+            (None, true, None, false),
+            (None, false, later, true),
+        ] {
+            assert_eq!(prompt_gone(status, Prompt { since, seen }, typed), gone, "{status:?} {seen} {typed:?}");
+        }
+    }
+
+    #[test]
+    fn one_answer_in_the_terminal_ends_one_prompt() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let prompt = |s: u64| (7, Prompt { since: at(s), seen: true });
+        let working = |_| Some("working".to_owned());
+        let blocked = |_| Some("blocked".to_owned());
+        // Two ended requests: the first answer ends the older, the second one's prompt must come and go.
+        let mut doubts = vec![prompt(1), prompt(2)];
+        settle_doubts(&mut doubts, &[], at(5), working, |_| Some(at(4)));
+        assert_eq!(doubts.len(), 1);
+        settle_doubts(&mut doubts, &[], at(6), working, |_| Some(at(4)));
+        assert_eq!(doubts.len(), 1, "the same answer does not count twice");
+        settle_doubts(&mut doubts, &[], at(7), blocked, |_| Some(at(4)));
+        settle_doubts(&mut doubts, &[], at(8), working, |_| Some(at(4)));
+        assert!(doubts.is_empty());
+        // Without a state, the keys of one answer end one prompt.
+        let mut doubts = vec![prompt(1), prompt(2)];
+        assert_eq!(settle_doubts(&mut doubts, &[], at(5), |_| None, |_| Some(at(4))), [7]);
+        assert!(settle_doubts(&mut doubts, &[], at(6), |_| None, |_| Some(at(6))).is_empty());
+        // The answer went to an older request that still has its card.
+        let mut doubts = vec![prompt(2)];
+        settle_doubts(&mut doubts, &[(7, at(1))], at(5), working, |_| Some(at(4)));
+        settle_doubts(&mut doubts, &[], at(6), working, |_| Some(at(4)));
+        assert_eq!(doubts.len(), 1);
+    }
+
+    #[test]
     fn options_are_rows_only_for_one_answerable_question() {
         let (mut p, _h) = pending(1, 7);
         assert!(!option_rows(&p.ask, true));
@@ -1850,11 +1946,48 @@ mod ui_tests {
         assert!(rx.try_recv().is_err() && typed(tab).is_empty());
         // Typing in the terminal answered the first one.
         app.act(cx, move |a, _, cx| {
-            a.ask_doubt.remove(&tab);
+            a.ask_doubt.clear();
             cx.notify();
         });
         allow_on_card(&app, cx, seq);
         assert_eq!(answer(&rx), "keys");
+    }
+
+    /// The agent ends a request it made up, so that the real one with the same key gets no card.
+    #[gpui_kit::test]
+    fn a_prompt_without_a_card_does_not_take_the_answer_of_another(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-no-card");
+        let (app, tab) = open(cx, &repo);
+        let (_, _made_up) = ask(&app, cx, tab, permission("s:claude:Bash:41"));
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(tab), &["ask-done", &done]).expect("ended");
+        app.act(cx, |a, _, _| a.ask_doubt.clear());
+        let real = app.command(cx, Some(tab), &["ask", &permission("s:claude:Bash:41").to_string()]);
+        assert_eq!(real.expect("answered")["answer"], "done");
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Read:42"));
+        age_card(&app, cx);
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+    }
+
+    /// The terminal leaves its prompt once for the request that ended and once more for the one behind it.
+    #[gpui_kit::test]
+    fn a_request_behind_one_that_ended_waits_for_its_own_prompt(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-behind");
+        let (app, tab) = open(cx, &repo);
+        let (_, _first) = ask(&app, cx, tab, permission("s:claude:Bash:51"));
+        let (second, _rx) = ask(&app, cx, tab, permission("s:claude:Read:52"));
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(tab), &["ask-done", &done]).expect("ended");
+        app.act(cx, move |a, _, cx| {
+            a.ask_doubt[0].1.seen = true;
+            a.asks[0].seen_blocked = true;
+            crate::pty_client::set_test_status(tab, "working");
+            a.tick_asks(cx);
+            assert!(a.ask_doubt.is_empty(), "the first prompt is gone");
+            assert_eq!(a.asks.iter().map(|a| a.seq).collect::<Vec<_>>(), [second], "the second one is to come");
+            assert!(!a.asks[0].seen_blocked);
+        });
     }
 
     #[gpui_kit::test]

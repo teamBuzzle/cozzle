@@ -278,8 +278,8 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
-    /// Terminal tabs where a request ended but its prompt may still be up, and since when (`asks::prompt_stays`).
-    ask_doubt: std::collections::HashMap<usize, std::time::Instant>,
+    /// Terminal tabs where a request ended but its prompt may still be up or come up.
+    ask_doubt: Vec<(usize, asks::Prompt)>,
     /// Requests cozzle raised itself so far, for `own_ask_key`.
     own_asks: u64,
     /// The request card on top and since when (`asks::settled`).

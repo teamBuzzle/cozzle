@@ -186,6 +186,11 @@ fn screen_tail(text: &str, keep: usize) -> String {
     lines[lines.len().saturating_sub(keep)..].join("\n").trim_end().to_owned()
 }
 
+/// Whether a shell with these arguments is interactive: a script's name or `-c` text is no option.
+fn runs_no_script(argv: &[String]) -> bool {
+    argv.iter().skip(1).all(|a| a.starts_with('-'))
+}
+
 impl CozzleApp {
     /// Whether the verified caller `me` may type into tab (w, t), and why. An unverified caller is None.
     pub(super) fn input_gate(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Gate {
@@ -235,7 +240,7 @@ impl CozzleApp {
     fn at_shell(&self, tab: usize, cx: &App) -> bool {
         self.tab_ref(tab)
             .and_then(|t| t.terminal.as_ref()?.read(cx).foreground())
-            .is_some_and(|p| p.is_shell() || matches!(p.name(), "cozzle" | "cozzle-cli" | "cozzle.exe"))
+            .is_some_and(|p| (p.is_shell() && runs_no_script(p.argv())) || matches!(p.name(), "cozzle" | "cozzle-cli" | "cozzle.exe"))
     }
 
     /// Whether the agent in tab `tab` tells its state, by its terminal or by cozzle's hooks.
@@ -988,6 +993,13 @@ mod ui_tests {
         app.act(cx, move |a, _, _| a.hooked_tabs.extend([me, helper]));
         assert_eq!(input(cx, helper), "allowed", "its hooks tell the state");
         assert_eq!(input(cx, me), "ask");
+    }
+
+    #[test]
+    fn a_shell_that_runs_a_script_is_not_the_user_at_the_prompt() {
+        let runs_no_script = |argv: &[&str]| super::runs_no_script(&argv.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert!(runs_no_script(&["-zsh"]) && runs_no_script(&["zsh", "-i", "-l"]) && runs_no_script(&[]));
+        assert!(!runs_no_script(&["/bin/zsh", "./agent"]) && !runs_no_script(&["zsh", "-c", "claude"]));
     }
 
     #[gpui_kit::test]
