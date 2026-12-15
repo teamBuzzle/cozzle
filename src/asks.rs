@@ -63,7 +63,7 @@ fn per_tab(ask: &Ask) -> bool {
 
 /// Whether `tool` is the whole title, because cozzle itself raised the request.
 fn own_title(ask: &Ask) -> bool {
-    per_tab(ask) || ask.key.starts_with(super::cli_access::APPROVE_KEY)
+    ask.key.starts_with(super::approval::OWN_KEYS)
 }
 
 /// Where an answer is given.
@@ -91,11 +91,11 @@ const TITLE_MAX: usize = 100;
 /// Every text of a request as the card shows it: hidden and direction-changing characters would let it
 /// read as something else.
 fn clean(ask: &mut Ask) {
-    ask.tool = super::cli_access::card_text(&ask.tool);
+    ask.tool = super::approval::card_text(&ask.tool);
     ask.detail = shown_lines(&ask.detail);
     ask.brief = shown_lines(&ask.brief);
     ask.rules = shown_lines(&ask.rules);
-    ask.agent = ask.agent.as_deref().map(super::cli_access::card_text);
+    ask.agent = ask.agent.as_deref().map(super::approval::card_text);
     for q in &mut ask.questions {
         q.text = shown_lines(&q.text);
         for (label, note) in &mut q.options {
@@ -188,7 +188,7 @@ fn end_hook(a: &mut PendingAsk) {
 /// older processes resumed on the same session run in other tabs: a turn ending in one must not clear
 /// another's request. cozzle's own requests end only by an answer, by time or with their command.
 fn may_settle(a: &PendingAsk, from: usize) -> bool {
-    a.tab == Some(from) && !a.ask.key.starts_with(super::cli_access::OWN_KEYS)
+    a.tab == Some(from) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
 }
 
 /// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
@@ -203,9 +203,9 @@ fn tab_status(tab: usize) -> Option<String> {
 
 /// 터미널에 답 키를 보내도 되는지. 키는 지금 떠 있는 프롬프트로 들어가므로, 이 요청이 아직 그 프롬프트라고
 /// 믿을 수 있을 때만 보낸다: 훅 연결이 열려 있고(놓아줬거나 끊겼으면 그 사이 답했거나 다른 프롬프트로 바뀌었을 수 있다),
-/// 같은 터미널에 더 오래된 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
-fn may_send_keys(live: bool, older_on_tab: bool, status: Option<&str>) -> bool {
-    live && !older_on_tab && keys_ready(status)
+/// 같은 터미널에 다른 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
+fn may_send_keys(live: bool, other_on_tab: bool, status: Option<&str>) -> bool {
+    live && !other_on_tab && keys_ready(status)
 }
 
 /// Whether a terminal with this OSC 7501 state shows a prompt. Unknown (no state reported) counts as yes.
@@ -219,19 +219,20 @@ fn card_index(ready: &[bool]) -> Option<usize> {
     ready.iter().position(|r| *r).or((!ready.is_empty()).then_some(0))
 }
 
-/// Whether a request is of a kind the app answers. Not while an older prompt waits in the same
+/// Whether a request is of a kind the app answers. Not while another prompt waits in the same
 /// terminal, since keys would land there. Whether the hook is still held is checked apart (`live`).
 fn answerable_kind(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
     if pending.ask.background {
         return !pending.ask.is_question();
     }
-    pending.ask.answerable() && pending.tab.is_some() && !older_on_tab(asks, pending)
+    pending.ask.answerable() && pending.tab.is_some() && !other_on_tab(asks, pending)
 }
 
-/// Whether an older request waits in the same terminal (background requests have no prompt there).
-fn older_on_tab(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
+/// Whether another request waits in the same terminal (background requests have no prompt there). Nobody can
+/// tell which of them the terminal shows, so keys could answer the other one.
+fn other_on_tab(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
     asks.iter()
-        .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
+        .any(|a| a.seq != pending.seq && !a.ask.background && a.tab == pending.tab)
 }
 
 /// The hook output answering a background request.
@@ -300,6 +301,8 @@ impl CozzleApp {
                 pending.expire = None;
                 return true;
             }
+            // The terminal may still show the prompt of the first one, so keys could answer the wrong one.
+            ask.truncated |= !ask.background;
             let old = self.asks.remove(i).seq;
             self.alerts.retain(|alert| alert.ask != Some(old));
         }
@@ -337,7 +340,7 @@ impl CozzleApp {
 
     /// 알림 제목·본문: 권한은 도구와 명령·파일·호스트 한 줄, 질문은 첫 질문 한 줄. 나머지는 카드에만 보인다.
     fn ask_text(&self, ask: &Ask, tab: Option<usize>, cx: &App) -> (String, String) {
-        let place = tab.map(|id| super::cli_access::card_text(&self.alert_source(id, cx))).unwrap_or_default();
+        let place = tab.map(|id| super::approval::card_text(&self.alert_source(id, cx))).unwrap_or_default();
         let who = ask.agent.as_ref().map_or_else(String::new, |a| format!(" ({a})"));
         let agent = self.asker(tab, cx);
         let title = if ask.is_question() {
@@ -351,7 +354,9 @@ impl CozzleApp {
                 &[("agent", &agent), ("tool", &ask.tool), ("who", &who), ("name", &place)],
             )
         };
-        let title = if own_title(ask) {
+        let title = if own_title(ask) && place.is_empty() {
+            ask.tool.clone()
+        } else if own_title(ask) {
             format!("{} · {place}", ask.tool)
         } else {
             title
@@ -453,8 +458,8 @@ impl CozzleApp {
         self.answerable_kind(pending) && live(pending)
     }
 
-    fn older_on_tab(&self, pending: &PendingAsk) -> bool {
-        older_on_tab(&self.asks, pending)
+    fn other_on_tab(&self, pending: &PendingAsk) -> bool {
+        other_on_tab(&self.asks, pending)
     }
 
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
@@ -511,7 +516,7 @@ impl CozzleApp {
                 .tab
                 .and_then(crate::pty_client::program_status)
                 .map(|(state, _)| state);
-            if !may_send_keys(live(pending), self.older_on_tab(pending), status.as_deref()) {
+            if !may_send_keys(live(pending), self.other_on_tab(pending), status.as_deref()) {
                 return;
             }
             let Some(terminal) = pending
@@ -863,7 +868,7 @@ impl CozzleApp {
             .and_then(|id| self.find_tab(id))
             .map(|(w, t)| {
                 let ws = &self.workspaces[w];
-                super::cli_access::card_text(&format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx)))
+                super::approval::card_text(&format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx)))
             })
             .unwrap_or_default();
         let header = div()
@@ -1198,9 +1203,9 @@ fn shown_lines(text: &str) -> String {
         let rest = l.trim_start_matches(' ');
         let indent = l.len() - rest.len();
         if rest.is_empty() || indent > INDENT {
-            return super::cli_access::card_text(&l);
+            return super::approval::card_text(&l);
         }
-        format!("{}{}", &l[..indent], super::cli_access::card_text(rest))
+        format!("{}{}", &l[..indent], super::approval::card_text(rest))
     };
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
@@ -1261,7 +1266,7 @@ mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
         DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
-        hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
+        hook_answer, inbox_rows, keys_ready, may_send_keys, other_on_tab, option_rows, per_tab,
         question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
     };
     use crate::agent_ask::{Ask, Choice, Question};
@@ -1554,10 +1559,10 @@ mod tests {
         let (new, _h2) = pending(2, 7);
         let (other, _h3) = pending(3, 8);
         let asks = vec![old, new, other];
-        assert!(!older_on_tab(&asks, &asks[0]));
-        assert!(older_on_tab(&asks, &asks[1]));
-        assert!(!older_on_tab(&asks, &asks[2]));
-        assert!(answerable_kind(&asks, &asks[0]));
+        assert!(other_on_tab(&asks, &asks[0]));
+        assert!(other_on_tab(&asks, &asks[1]));
+        assert!(!other_on_tab(&asks, &asks[2]));
+        assert!(!answerable_kind(&asks, &asks[0]));
         assert!(!answerable_kind(&asks, &asks[1]));
         assert!(answerable_kind(&asks, &asks[2]));
     }
@@ -1569,7 +1574,7 @@ mod tests {
         bg.tab = None;
         let (later, _h2) = pending(2, 7);
         let asks = vec![bg, later];
-        assert!(!older_on_tab(&asks, &asks[1]));
+        assert!(!other_on_tab(&asks, &asks[1]));
         assert!(answerable_kind(&asks, &asks[0]));
         // A background question is answered in its own agent, not here.
         let mut q = asks;
@@ -1698,7 +1703,7 @@ mod ui_tests {
         let repo = test_ui::Repo::new("asks-tall");
         let (app, tab) = open(cx, &repo);
         // Many lines, one line of wide characters, one line of written-out spaces: only the drawn size counts.
-        let spaces = crate::app::cli_access::card_text(&format!("ls{}; rm x", " ".repeat(4000)));
+        let spaces = crate::app::approval::card_text(&format!("ls{}; rm x", " ".repeat(4000)));
         for detail in ["line\n".repeat(80), "\u{d55c}".repeat(3000), spaces] {
             // The same rule for cozzle's own request and for a hook's.
             for hook in [false, true] {
@@ -1747,6 +1752,40 @@ mod ui_tests {
             app.keys(cx, if multi { "enter" } else { keys });
             assert_eq!(answer(&rx), "keys");
         }
+    }
+
+    /// A click meant for a card must not land on the one that takes its place.
+    #[gpui_kit::test]
+    fn a_card_that_takes_anothers_place_starts_over(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-place");
+        let (app, tab) = open(cx, &repo);
+        let (first, one) = own_request(&app, cx, tab, "first");
+        let mut hook = permission("s:claude:Bash:20");
+        hook["background"] = json!(true);
+        let (second, two) = ask(&app, cx, tab, hook);
+        age_card(&app, cx);
+        app.act(cx, move |a, window, cx| a.answer_on_card(first, Choice::Deny, window, cx));
+        assert_eq!(answer(&one), "deny");
+        // At once, before and after the second card is drawn.
+        for choice in [Choice::Allow, Choice::AllowSession] {
+            app.act(cx, move |a, window, cx| a.answer_on_card(second, choice, window, cx));
+            test_ui::settle(cx, app.window);
+        }
+        assert!(two.try_recv().is_err());
+        age_card(&app, cx);
+        allow_on_card(&app, cx, second);
+        assert_eq!(answer(&two), "allow");
+    }
+
+    #[gpui_kit::test]
+    fn two_prompts_in_one_terminal_are_answered_there(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-two");
+        let (app, tab) = open(cx, &repo);
+        let (first, one) = ask(&app, cx, tab, permission("s:claude:Bash:21"));
+        age_card(&app, cx);
+        let (_, two) = ask(&app, cx, tab, permission("s:claude:Bash:22"));
+        allow_on_card(&app, cx, first);
+        assert!(one.try_recv().is_err() && two.try_recv().is_err() && typed(tab).is_empty());
     }
 
     #[gpui_kit::test]
@@ -1925,6 +1964,9 @@ mod ui_tests {
         allow_on_card(&app, cx, seq);
         allow_on_card(&app, cx, shown);
         assert!(rx.try_recv().is_err(), "the new card starts over");
+        age_card(&app, cx);
+        allow_on_card(&app, cx, shown);
+        assert!(rx.try_recv().is_err(), "the terminal may still show the first prompt");
         assert_eq!(app.read(cx, |a, _| a.asks.iter().map(|p| p.ask.detail.clone()).collect::<Vec<_>>()), ["rm -rf build"]);
     }
 

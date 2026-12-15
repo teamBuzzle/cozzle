@@ -1303,6 +1303,8 @@
   "debug.console": "Debugkonsole",
   "debug.start_hint": "F9 setzt einen Haltepunkt, F5 startet",
   "app.ask.card_debug_eval": "{agent} möchte im Debugger auswerten",
+  "app.ask.card_restore": "{agent} möchte einen Prüfpunkt wiederherstellen",
+  "app.agent.answer_first": "Der Agent wartet auf Ihre Antwort. Antworten Sie zuerst",
   "app.ask.card_setting": "{agent} möchte eine Einstellung ändern",
   "app.ask.new_value": "Neu: {value}",
   "app.ask.old_value": "Jetzt: {value}",

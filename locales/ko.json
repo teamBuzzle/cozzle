@@ -1303,6 +1303,8 @@
   "debug.console": "디버그 콘솔",
   "debug.start_hint": "F9로 중단점, F5로 시작",
   "app.ask.card_debug_eval": "{agent}가 디버거에서 식을 실행하려 해요",
+  "app.ask.card_restore": "{agent}이(가) 체크포인트를 되돌리려 해요",
+  "app.agent.answer_first": "에이전트가 답을 기다려요. 먼저 답해 주세요",
   "app.ask.card_setting": "{agent}가 설정을 바꾸려 해요",
   "app.ask.new_value": "새 값: {value}",
   "app.ask.old_value": "지금 값: {value}",

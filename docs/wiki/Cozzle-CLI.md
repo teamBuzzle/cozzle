@@ -99,7 +99,7 @@ cozzle tab rename <id> <name>          # an empty name restores the default
 Terminal tabs:
 - `--keys` names: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a` to `ctrl-z` (`ctrl+c` works too). An unknown name fails and nothing is sent.
 - `tab read` prints the last `--lines` lines of the screen. `--scrollback` also reads lines above the screen (the tab scrolls up and back). `--until <regex>` waits until the screen matches (checked every 0.2 s, up to `--timeout` ms, default 10000, at most 600000) and then prints; on timeout it fails with the screen in the message. Use `(?m)^…$` to match a whole line.
-- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask` or `blocked`. A finished program closes its tab, so there is no exit code to read.
+- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). A finished program closes its tab, so there is no exit code to read.
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
 - `tab close` never asks you, even when the tab runs a program; the close confirmation is only for tabs you close yourself.
@@ -107,7 +107,7 @@ Terminal tabs:
 ### Typing into other tabs
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
-- An agent types without asking into its own tab and into tabs it created with `tab new` in the same workspace.
+- An agent types without asking into tabs it created with `tab new` in the same workspace. If another agent runs in that tab and does not tell cozzle its state, you are asked. Typing into its own tab also asks you, because an agent could use it to answer its own prompt; a shell you use there yourself does not ask.
 - Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.

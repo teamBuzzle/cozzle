@@ -1303,6 +1303,8 @@
   "debug.console": "Consola de depuración",
   "debug.start_hint": "F9 pone un punto de interrupción, F5 inicia",
   "app.ask.card_debug_eval": "{agent} quiere evaluar en el depurador",
+  "app.ask.card_restore": "{agent} quiere restaurar un punto de control",
+  "app.agent.answer_first": "El agente espera tu respuesta. Respóndele primero",
   "app.ask.card_setting": "{agent} quiere cambiar un ajuste",
   "app.ask.new_value": "Nuevo: {value}",
   "app.ask.old_value": "Ahora: {value}",

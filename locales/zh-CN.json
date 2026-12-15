@@ -1303,6 +1303,8 @@
   "debug.console": "调试控制台",
   "debug.start_hint": "F9 设置断点,F5 开始",
   "app.ask.card_debug_eval": "{agent} 想在调试器中求值",
+  "app.ask.card_restore": "{agent} 想恢复一个检查点",
+  "app.agent.answer_first": "智能体正在等待你的回答，请先回答",
   "app.ask.card_setting": "{agent} 想更改设置",
   "app.ask.new_value": "新值：{value}",
   "app.ask.old_value": "当前值：{value}",

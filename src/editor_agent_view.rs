@@ -73,6 +73,9 @@ impl CozzleApp {
         let Some((tab, agent)) = self.agent_sessions(w, cx).into_iter().next() else {
             return self.alert_at(target, tr("browser.design.no_agent"), String::new(), false);
         };
+        if self.user_first(tab, cx) {
+            return;
+        }
         // Page data stays out of the log.
         crate::audit::event(
             self.workspaces.get(w).map(|ws| ws.root.as_path()),
@@ -123,6 +126,16 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// Says so and returns true when the agent in `tab` waits for the user's answer: the Enter after a pasted
+    /// text would take the choice that is highlighted there.
+    pub(super) fn user_first(&mut self, tab: usize, cx: &App) -> bool {
+        let waits = self.awaits_user(tab, cx);
+        if waits {
+            self.alert_at(Some(crate::notify::Target::Tab(tab)), tr("app.agent.answer_first"), String::new(), false);
+        }
+        waits
+    }
+
     /// Pastes `prompt` into the agent session of terminal tab `tab` and submits it.
     pub(super) fn type_into_session(&self, tab: usize, prompt: String, cx: &mut App) {
         if let Some(terminal) = self.tab_ref(tab).and_then(|t| t.terminal.clone()) {
@@ -161,6 +174,9 @@ impl CozzleApp {
             self.alert(tr("app.git.no_agent"), String::new(), false);
             return false;
         };
+        if self.user_first(tab, cx) {
+            return false;
+        }
         // Like the editor requests: what was sent where, not the code or the comments.
         crate::audit::event(
             self.workspaces.get(self.active_workspace).map(|ws| ws.root.as_path()),
@@ -243,6 +259,11 @@ impl CozzleApp {
     }
 
     fn agent_send(&mut self, route: Route, request: Request, _: &mut Window, cx: &mut Context<Self>) {
+        if let Route::Session { tab, .. } = route
+            && self.user_first(tab, cx)
+        {
+            return;
+        }
         let Some(card) = self.agent_card.as_mut() else { return };
         let one_shot = matches!(route, Route::OneShot(_));
         let prompt = ea::prompt(&request, &card.file, &card.region, one_shot);
@@ -497,7 +518,7 @@ impl CozzleApp {
         self.tab_ref(id).map(|t| tab_label(t, cx).to_string()).unwrap_or_default()
     }
 
-    fn tab_ref(&self, id: usize) -> Option<&crate::workspace::Tab> {
+    pub(super) fn tab_ref(&self, id: usize) -> Option<&crate::workspace::Tab> {
         let (w, t) = self.find_tab(id)?;
         self.workspaces.get(w)?.tabs.get(t)
     }

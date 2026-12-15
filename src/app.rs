@@ -41,6 +41,8 @@ mod agent_view;
 mod ai_edits_view;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "approval.rs"]
+mod approval;
 #[path = "asks.rs"]
 mod asks;
 #[path = "browser_ask_view.rs"]

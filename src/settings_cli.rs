@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::cli_access::Approval;
 use super::commands::{Answer, Args};
 use super::*;
 use crate::settings::{self as st, Choices, SaveTarget, Settings};
@@ -307,12 +306,10 @@ impl CozzleApp {
         if !change.asks {
             return Answer::Now(self.save_setting(&root, &change, &agent, cx));
         }
-        let approval = Approval {
-            what: format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key),
-            title: tr_args("app.ask.card_setting", &[("agent", &agent)]),
-            lines: change.lines(&root),
-        };
-        self.ask_first(approval, caller, reply.clone(), window, cx, move |this, _, _, cx| {
+        let what = format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key);
+        let title = tr_args("app.ask.card_setting", &[("agent", &agent)]);
+        let lines = change.lines(&root);
+        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, _, cx| {
             this.reload_settings(cx);
             Answer::Now(match this.plan_setting(&root, &key, value.as_deref(), project) {
                 // The card showed another old value, or the policy changed meanwhile.
@@ -360,7 +357,7 @@ impl CozzleApp {
         if change.old != change.new {
             let title = tr_args("app.alert.agent_setting", &[("agent", &agent)]);
             let target = crate::notify::Target::Settings(root.to_path_buf());
-            self.alert_at(Some(target), title, super::cli_access::card_text(&change.lines(root).join(" · ")), false);
+            self.alert_at(Some(target), title, super::approval::card_text(&change.lines(root).join(" · ")), false);
         }
         let in_use = st::flat(&self.settings_for(w).to_json())[change.key].clone();
         let mut out = json!({

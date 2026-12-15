@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::approval::{Approval, Decision};
 use super::asks::TAB_INPUT_KEY;
 use super::commands::{Answer, Args, kind_name};
 use super::*;
@@ -175,7 +176,7 @@ pub(super) fn run_reuse(idle: bool, may_type: bool) -> Option<&'static str> {
     }
 }
 
-pub(super) fn waits(tab: usize) -> String {
+fn waits(tab: usize) -> String {
     format!("tab {tab} waits for the user's answer; only the user can type there now")
 }
 
@@ -187,36 +188,73 @@ fn screen_tail(text: &str, keep: usize) -> String {
 
 impl CozzleApp {
     /// Whether the verified caller `me` may type into tab (w, t), and why. An unverified caller is None.
-    pub(super) fn input_gate(&self, me: Option<(usize, usize)>, w: usize, t: usize) -> Gate {
+    pub(super) fn input_gate(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Gate {
         let tab = &self.workspaces[w].tabs[t];
         let me_id = self.caller_id(me);
         let granted = me_id.is_some_and(|c| self.tab_grants.contains(&(c, tab.id)));
-        gate(
-            me.zip(me_id).map(|((cw, _), id)| (cw, id)),
-            (w, tab.id),
-            tab.spawned_by,
-            granted,
-            crate::policy::current().agent_tab_input(),
-        )
+        let policy_allows = crate::policy::current().agent_tab_input();
+        let gate = gate(me.zip(me_id).map(|((cw, _), id)| (cw, id)), (w, tab.id), tab.spawned_by, granted, policy_allows);
+        let sure = match gate {
+            // An agent can clear its own tab's state, so it never vouches for itself.
+            Gate::Own => self.agent_in(tab.id, cx).is_none(),
+            Gate::Spawned | Gate::Granted => self.agent_in(tab.id, cx).is_none() || self.agent_state_known(tab.id),
+            Gate::Ask | Gate::Policy => true,
+        };
+        match gate {
+            _ if sure => gate,
+            _ if policy_allows => Gate::Ask,
+            _ => Gate::Policy,
+        }
     }
 
-    pub(super) fn may_type(&self, me: Option<(usize, usize)>, w: usize, t: usize) -> bool {
-        matches!(self.input_gate(me, w, t), Gate::Own | Gate::Spawned | Gate::Granted)
-            && !self.awaits_user(self.workspaces[w].tabs[t].id)
+    pub(super) fn may_type(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> bool {
+        matches!(self.input_gate(me, w, t, cx), Gate::Own | Gate::Spawned | Gate::Granted)
+            && !self.awaits_user(self.workspaces[w].tabs[t].id, cx)
     }
 
-    /// Whether the agent in tab `tab` waits for the user's answer. Keys typed there now could answer for
-    /// the user, so no command may type, not even into the caller's own tab.
-    pub(super) fn awaits_user(&self, tab: usize) -> bool {
-        self.asks.iter().any(|a| a.tab == Some(tab) && !a.ask.background)
-            || crate::pty_client::program_status(tab).is_some_and(|(state, _)| state == "blocked")
+    /// Whether something in tab `tab` waits for the user's answer, by any sign: a request the app holds, or
+    /// the state its agent last reported. Keys typed there now could answer for the user, so no command may
+    /// type, not even into the caller's own tab.
+    pub(super) fn awaits_user(&self, tab: usize, cx: &App) -> bool {
+        let asked = |a: &super::asks::PendingAsk| {
+            a.tab == Some(tab) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
+        };
+        // An agent that was killed while it waited leaves its state behind.
+        let at_shell = || {
+            self.tab_ref(tab)
+                .and_then(|t| t.terminal.as_ref()?.read(cx).foreground())
+                .is_some_and(|p| p.is_shell())
+        };
+        let waiting = || {
+            crate::pty_client::program_status(tab).is_some_and(|(state, _)| state == "blocked")
+                || self
+                    .agent_states
+                    .get(&tab)
+                    .is_some_and(|a| matches!(a.state, crate::agent_state::State::Waiting { .. }))
+        };
+        self.asks.iter().any(asked) || (waiting() && !at_shell())
+    }
+
+    /// Whether the agent in tab `tab` tells its state, by its terminal or by cozzle's hooks.
+    fn agent_state_known(&self, tab: usize) -> bool {
+        crate::pty_client::program_status(tab).is_some() || self.hooked_tabs.contains(&tab)
+    }
+
+    /// Why a command may not type into teammate tab `tab` now: it waits for the user, or its agent does not
+    /// say whether it does.
+    pub(super) fn no_team_keys(&self, tab: usize, cx: &App) -> Option<String> {
+        let unknown = self.agent_in(tab, cx).is_some() && !self.agent_state_known(tab);
+        (unknown || self.awaits_user(tab, cx)).then(|| waits(tab))
     }
 
     /// The agent running in tab `tab`, by id.
     fn agent_in(&self, tab: usize, cx: &App) -> Option<&'static str> {
-        let (w, t) = self.find_tab(tab)?;
-        let terminal = self.workspaces[w].tabs[t].terminal.as_ref()?;
-        Self::terminal_cli(terminal, cx).map(|c| c.id)
+        Self::terminal_cli(self.tab_ref(tab)?.terminal.as_ref()?, cx).map(|c| c.id)
+    }
+
+    /// The program in front in tab `tab`.
+    fn front(&self, tab: usize, cx: &App) -> Option<String> {
+        self.tab_ref(tab)?.terminal.as_ref()?.read(cx).foreground().map(|p| p.name().to_owned())
     }
 
     /// `tab run|send|clear|read|status|cwd|save|reload|move`. `caller` names the calling tab (for `self`
@@ -303,7 +341,7 @@ impl CozzleApp {
                 kind_name(tab.kind)
             )));
         }
-        if self.awaits_user(target) {
+        if self.awaits_user(target, cx) {
             return Answer::Now(Err(waits(target)));
         }
         // Grants, the card's agent name and the audit tab come only from a verified caller.
@@ -312,8 +350,8 @@ impl CozzleApp {
         let alive: std::collections::HashSet<usize> =
             self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
         self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
-        let gate = self.input_gate(me, w, t);
-        let actor = super::cli_access::proved_actor(caller_id);
+        let gate = self.input_gate(me, w, t, cx);
+        let actor = super::approval::proved_actor(caller_id);
         let root = self.workspaces[me.map_or(w, |(mw, _)| mw)].root.clone();
         // Typed text stays out of the log, like the `cli` event's redacted arguments.
         let audit = move |decision: &str| {
@@ -339,7 +377,7 @@ impl CozzleApp {
     }
 
     fn send_input(&mut self, target: usize, text: String, cx: &mut Context<Self>) -> Result<Value, String> {
-        if self.awaits_user(target) {
+        if self.awaits_user(target, cx) {
             return Err(waits(target));
         }
         let terminal = self
@@ -368,69 +406,38 @@ impl CozzleApp {
             .unwrap_or_default();
         let title = tr_args(
             "app.ask.card_type",
-            &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &super::cli_access::card_text(&label))],
+            &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &super::approval::card_text(&label))],
         );
-        let ask = json!({
-            "key": self.own_ask_key(TAB_INPUT_KEY),
-            "tool": title,
-            "detail": super::cli_access::card_text(&shown),
-            "questions": [],
-            "rule": false,
-            // Answered through the reply channel, not by typing into a terminal.
-            "background": true,
-            "truncated": false,
-        })
-        .to_string();
-        let agent = self.agent_in(target, cx);
-        let (tx, rx) = smol::channel::unbounded();
-        self.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
+        let front = (self.agent_in(target, cx), self.front(target, cx));
+        let approval = Approval { kind: TAB_INPUT_KEY, title, lines: vec![shown] };
+        let asking = reply.clone();
+        let decision = self.ask_user(approval, caller_id, move || !asking.is_closed(), cx);
         cx.spawn(async move |this, cx| {
-            loop {
-                let answer = rx.recv().await.ok().and_then(Result::ok);
-                let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
-                let go_on = this
-                    .update(cx, |this, cx| match answer {
-                        // The agent gave up (its command was stopped): type nothing.
-                        Some("allow" | "allow_tab") if reply.is_closed() => false,
-                        // What the user saw on the card no longer holds.
-                        Some("allow" | "allow_tab")
-                            if !crate::policy::current().agent_tab_input() || this.agent_in(target, cx) != agent =>
-                        {
-                            audit("changed");
-                            let error = format!("tab {target} changed while the request waited; nothing was typed");
-                            reply.try_send(Err(error)).ok();
-                            false
-                        }
-                        Some(choice @ ("allow" | "allow_tab")) => {
-                            if choice == "allow_tab"
-                                && let Some(caller) = caller_id
-                            {
-                                this.tab_grants.insert((caller, target));
-                            }
-                            audit(if choice == "allow_tab" { "allowed_tab" } else { "allowed_once" });
-                            reply.try_send(this.send_input(target, text.clone(), cx)).ok();
-                            false
-                        }
-                        // The card's hold ended: hold it again while the agent still waits.
-                        Some("wait") if !reply.is_closed() => {
-                            this.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
-                            true
-                        }
-                        Some("deny") => {
-                            audit("denied");
-                            let error = format!("the user declined typing into tab {target}");
-                            reply.try_send(Err(error)).ok();
-                            false
-                        }
-                        _ => {
-                            reply.try_send(Err("not answered".into())).ok();
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !go_on {
-                    break;
+            let decision = decision.await;
+            let result = this.update(cx, |this, cx| match decision {
+                // What the user saw on the card no longer holds.
+                Decision::Allowed | Decision::AllowedForTab
+                    if !crate::policy::current().agent_tab_input() || (this.agent_in(target, cx), this.front(target, cx)) != front =>
+                {
+                    audit("changed");
+                    Err(format!("tab {target} changed while the request waited; nothing was typed"))
                 }
+                Decision::Allowed | Decision::AllowedForTab => {
+                    let for_tab = decision == Decision::AllowedForTab;
+                    if let Some(caller) = caller_id.filter(|_| for_tab) {
+                        this.tab_grants.insert((caller, target));
+                    }
+                    audit(if for_tab { "allowed_tab" } else { "allowed_once" });
+                    this.send_input(target, text, cx)
+                }
+                Decision::Denied => {
+                    audit("denied");
+                    Err(format!("the user declined typing into tab {target}"))
+                }
+                Decision::Unanswered => Err("not answered".into()),
+            });
+            if let Ok(result) = result {
+                reply.try_send(result).ok();
             }
         })
         .detach();
@@ -525,7 +532,8 @@ impl CozzleApp {
             value["agent"] = json!(Self::terminal_cli(terminal, cx).map(|c| c.id));
             value["agent_state"] =
                 json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
-            value["input"] = json!(match self.input_gate(me, w, t) {
+            value["input"] = json!(match self.input_gate(me, w, t, cx) {
+                _ if self.awaits_user(tab.id, cx) => "waiting",
                 Gate::Own | Gate::Spawned | Gate::Granted => "allowed",
                 Gate::Ask => "ask",
                 Gate::Policy => "blocked",
@@ -914,6 +922,69 @@ mod ui_tests {
             assert!(!field.contains('"'), "{text:?}");
             assert!(field.chars().count() <= super::PLACE_MAX + 1, "{text:?}");
         }
+    }
+
+    /// Keys sent to a tab that waits for the user could answer for the user, whichever sign says it waits.
+    #[gpui_kit::test]
+    fn no_command_types_where_the_user_is_asked(cx: &mut TestAppContext) {
+        use crate::agent_state::{State, step};
+        let repo = test_ui::Repo::new("tabctl-waits");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = ids(&app, cx)[0];
+        app.started(cx, me);
+        let new = app.command(cx, Some(me), &["tab", "new", "--name", "helper"]).expect("opened");
+        let helper = new["id"].as_u64().expect("an id") as usize;
+        app.started(cx, helper);
+        let to = helper.to_string();
+        let commands = [vec!["run", &to, "1"], vec!["send", &to, "1"], vec!["send", &to, "--keys", "enter"], vec!["clear", &to]];
+        let refused = |cx: &mut TestAppContext| {
+            for words in &commands {
+                let args: Vec<&str> = ["tab"].iter().chain(words).copied().collect();
+                let error = app.command(cx, Some(me), &args).expect_err("the tab waits for the user");
+                assert!(error.contains("waits for the user"), "{error}");
+            }
+            let status = app.command(cx, Some(me), &["tab", "status", &to]).expect("a status");
+            assert_eq!(status["input"], "waiting");
+        };
+        // A subagent's request, answered through its hook, not in the terminal.
+        let ask = json!({"key": "s:claude:Bash:1", "tool": "Bash", "detail": "ls", "questions": [], "background": true});
+        let held = app.command_later(cx, Some(helper), &["ask", &ask.to_string()]);
+        refused(cx);
+        app.act(cx, |a, _, _| a.asks.clear());
+        drop(held);
+        // Only cozzle's own record says so, as with an agent whose terminal reports nothing.
+        let state = State::Waiting { what: None, asks: true };
+        let (tracked, _) = step(None, Some(state), None, std::time::Instant::now());
+        app.act(cx, move |a, _, _| a.agent_states.insert(helper, tracked.expect("a state")));
+        refused(cx);
+        app.act(cx, move |a, _, _| a.agent_states.remove(&helper));
+        assert_eq!(app.command(cx, Some(me), &["tab", "status", &to]).expect("a status")["input"], "allowed");
+        assert!(test_ui::typed(helper).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_that_does_not_tell_its_state_is_typed_to_only_with_the_users_answer(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tabctl-unsure");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = ids(&app, cx)[0];
+        app.started(cx, me);
+        let new = app.command(cx, Some(me), &["tab", "new", "--name", "helper"]).expect("opened");
+        let helper = new["id"].as_u64().expect("an id") as usize;
+        app.started(cx, helper);
+        for tab in [me, helper] {
+            test_ui::shell_runs(tab, Some((42, "claude")));
+            test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| a.agent_in(tab, cx).is_some()));
+        }
+        let input = |cx: &mut TestAppContext, tab: usize| {
+            app.command(cx, Some(me), &["tab", "status", &tab.to_string()]).expect("a status")["input"].clone()
+        };
+        assert_eq!(input(cx, helper), "ask");
+        assert_eq!(input(cx, me), "ask", "an agent does not vouch for itself");
+        let rx = app.command_later(cx, Some(me), &["tab", "send", "self", "1"]);
+        assert!(rx.try_recv().is_err() && test_ui::typed(me).is_empty(), "the card waits");
+        app.act(cx, move |a, _, _| a.hooked_tabs.extend([me, helper]));
+        assert_eq!(input(cx, helper), "allowed", "its hooks tell the state");
+        assert_eq!(input(cx, me), "ask");
     }
 
     #[gpui_kit::test]

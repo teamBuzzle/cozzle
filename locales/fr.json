@@ -1303,6 +1303,8 @@
   "debug.console": "Console de débogage",
   "debug.start_hint": "F9 place un point d’arrêt, F5 démarre",
   "app.ask.card_debug_eval": "{agent} veut évaluer dans le débogueur",
+  "app.ask.card_restore": "{agent} veut restaurer un point de contrôle",
+  "app.agent.answer_first": "L’agent attend votre réponse. Répondez-lui d’abord",
   "app.ask.card_setting": "{agent} veut modifier un réglage",
   "app.ask.new_value": "Nouveau : {value}",
   "app.ask.old_value": "Actuel : {value}",
