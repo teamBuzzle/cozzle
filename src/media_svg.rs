@@ -1,13 +1,13 @@
 //! Draws an SVG file nobody vouches for, in a short-lived process of its own (`cozzle draw-svg`). A
-//! small file can ask the renderer for endless work or memory, so that process stops itself at a
-//! memory limit and is stopped at a time limit; a crash stays in it too. The renderer gets no way to
-//! load anything outside the file, so no path, share or address is ever opened.
+//! small file can ask the renderer for endless work or memory, so that process ends itself at a memory
+//! and a time limit, and a crash stays in it. The renderer gets no way to load anything outside the
+//! file, so no path, share or address is ever opened.
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::{Frame, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -19,8 +19,8 @@ use crate::media::{PrivateDir, Problem, failed, run_for};
 pub const ARG: &str = "draw-svg";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Far above what exported drawings take.
-const MAX_MEMORY: usize = 768 * 1024 * 1024;
-const MEMORY_CHECK: Duration = Duration::from_millis(5);
+const MAX_MEMORY: usize = 512 * 1024 * 1024;
+const LIMIT_CHECK: Duration = Duration::from_millis(5);
 /// How the drawing process says the file is no SVG. Any other failure means it gave up.
 const EXIT_CORRUPT: i32 = 1;
 const EXIT_GAVE_UP: i32 = 2;
@@ -63,7 +63,7 @@ pub fn draw(path: &Path) -> Result<Drawing, Problem> {
     let mut command = Command::new(std::env::current_exe().map_err(failed)?);
     command.arg(ARG).stdin(std::fs::File::open(path).map_err(failed)?);
     command.stdout(std::fs::File::create(&out).map_err(failed)?).stderr(Stdio::null());
-    match run_for(&mut command, TIMEOUT, &out) {
+    match run_for(&mut command, TIMEOUT * 2, &out) {
         Some(0) => Drawing::from_bytes(&std::fs::read(&out).map_err(failed)?).ok_or(Problem::TooComplex),
         Some(EXIT_CORRUPT) => Err(Problem::Corrupt),
         _ => Err(Problem::TooComplex),
@@ -74,11 +74,12 @@ pub fn draw(path: &Path) -> Result<Drawing, Problem> {
 pub fn run() -> ! {
     end_quietly_on_crash();
     std::thread::spawn(|| {
+        let started = Instant::now();
         loop {
-            if memory_in_use() > MAX_MEMORY {
+            if memory_in_use() > MAX_MEMORY || started.elapsed() > TIMEOUT {
                 std::process::exit(EXIT_GAVE_UP);
             }
-            std::thread::sleep(MEMORY_CHECK);
+            std::thread::sleep(LIMIT_CHECK);
         }
     });
     let mut bytes = Vec::new();
