@@ -212,6 +212,38 @@ pub fn exif(data: &[u8]) -> Fields {
     ])
 }
 
+/// Whether the TIFF structure at the start of `data` has a place in any of its directories.
+pub fn has_place(data: &[u8]) -> bool {
+    const MAX_DIRS: usize = 32;
+    const SUB_IFDS: u16 = 0x014a;
+    let Some(tiff) = Tiff::new(data) else { return false };
+    let mut dirs: Vec<u32> = tiff.u32(data, 4).into_iter().collect();
+    let mut at = 0;
+    while let Some(dir) = dirs.get(at).copied().filter(|_| at < MAX_DIRS) {
+        at += 1;
+        let dir = dir as usize;
+        for entry in tiff.entries(dir) {
+            match entry.tag {
+                // Entry 0 is only the version of the place's format.
+                GPS_IFD => {
+                    let place = tiff.number(&entry).map(|at| tiff.entries(at as usize)).unwrap_or_default();
+                    if place.iter().any(|e| e.tag != 0) {
+                        return true;
+                    }
+                }
+                EXIF_IFD | SUB_IFDS => {
+                    let count = entry.count.min(MAX_DIRS);
+                    dirs.extend((0..count).filter_map(|n| tiff.u32(entry.value, n * 4)));
+                }
+                _ => {}
+            }
+        }
+        let count = tiff.u16(data, dir).map_or(0, usize::from);
+        dirs.extend(tiff.u32(data, dir.saturating_add(2 + count * 12)).filter(|next| *next != 0));
+    }
+    false
+}
+
 pub const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 pub const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";

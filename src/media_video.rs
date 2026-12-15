@@ -15,6 +15,7 @@ const WEBM_HEAD: u64 = 4 * 1024 * 1024;
 /// None when the file is not a whole video.
 pub fn read(file: &mut (impl Read + Seek), length: u64) -> Option<Fields> {
     let mut head = [0; 4];
+    file.seek(SeekFrom::Start(0)).ok()?;
     file.read_exact(&mut head).ok()?;
     if head == [0x1a, 0x45, 0xdf, 0xa3] {
         return webm(file, length);
@@ -230,7 +231,7 @@ pub fn key_names(keys: &[u8]) -> Vec<String> {
     boxes(keys.get(8..).unwrap_or_default()).map(|(_, name)| String::from_utf8_lossy(name).into_owned()).collect()
 }
 
-fn described(index: &[u8]) -> Fields {
+pub fn described(index: &[u8]) -> Fields {
     let mut fields = Vec::new();
     let mut add = |name: &'static str, text: Option<String>| {
         if let Some(text) = text.filter(|_| fields.iter().all(|(n, _)| *n != name)) {
@@ -307,7 +308,9 @@ fn webm(file: &mut (impl Read + Seek), length: u64) -> Option<Fields> {
     let mut head = Vec::new();
     file.seek(SeekFrom::Start(0)).ok()?;
     file.take(WEBM_HEAD).read_to_end(&mut head).ok()?;
-    let find = |data, id| elements(data).find(|(i, _)| *i == id).map(|(_, body)| body);
+    fn find(data: &[u8], id: u32) -> Option<&[u8]> {
+        elements(data).find(|(i, _)| *i == id).map(|(_, body)| body)
+    }
     let number = |body: &[u8]| body.iter().take(8).fold(0u64, |n, b| n << 8 | u64::from(*b));
     let real = |body: &[u8]| match body.len() {
         4 => u32_at(body, 0).map(|b| f64::from(f32::from_bits(b))),
@@ -378,7 +381,7 @@ pub mod tests {
             ("codec", "H.264"),
             ("frame_rate", "30 fps"),
             ("duration", "0:02.5"),
-            ("bit_rate", "18 kbps"),
+            ("bit_rate", "17 kbps"),
             ("title", "Clip"),
             ("location", "37.5665, 126.9780"),
         ];

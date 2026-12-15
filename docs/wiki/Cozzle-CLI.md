@@ -375,7 +375,9 @@ cozzle media remove photo.jpg all
 - The new file replaces the old one in one step, so an error leaves the original as it was. There is no undo.
 - `remove all` keeps the rotation and the color profile, because they decide how the picture looks.
 - A file outside the workspace is refused.
-- A video that records the place over time, and a video whose streams can't be moved to make room, are refused with the reason.
+- Removing the location also drops blocks that only a camera maker can read, such as maker notes, because they may name the place. cozzle then reads the new file again. If a place may be left, it reports an error and keeps the original.
+- Removing the location or everything is refused when a data track, an attached clip or a second picture may hold the place. cozzle doesn't look inside the pictures and the sound themselves.
+- A video whose streams can't be moved to make room is refused with the reason.
 
 ## Other commands
 

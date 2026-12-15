@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 
-use crate::media_edit::{DAMAGED, Edit, Result, damaged, text};
+use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, names_coordinates, text, xmp};
 use crate::media_video::{self as video, Top, ITEMS, KEYS, KEY_PREFIX, boxes, child, key_names, meta_children, u32_at, u64_at};
 
 /// The id of a top-level box that holds XMP.
@@ -22,8 +22,8 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
     let place = damaged(tops.iter().position(|t| &t.kind == b"moov"))?;
     let old = &tops[place];
     let body = damaged(video::body(original, old))?;
-    if edit.drops_place() && (contains(&body, b"gpmd") || has_place_track(&body)) {
-        return Err("a track of this video records the place over time; nothing was changed".into());
+    if edit.drops_place() {
+        check_tracks(&body)?;
     }
     let mut index = index(&body, edit)?;
 
@@ -53,11 +53,15 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
         std::io::copy(original, copy).map_err(text)?;
         copy.set_len((length as i64 + shift) as u64).map_err(text)?;
     }
-    if edit.drops_place() {
-        blank_xmp(&tops, copy, old.start, shift)?;
-    }
     let length = copy.metadata().map_err(text)?.len();
     let after = damaged(video::top_boxes(copy, length))?;
+    for top in &after {
+        clean_top(copy, top, edit)?;
+    }
+    let after = damaged(video::top_boxes(copy, length))?;
+    if edit.drops_place() && holds_place(copy, &after)? {
+        return Err(PLACE_LEFT.into());
+    }
     let streams = |tops: &[Top]| tops.iter().filter(|t| &t.kind == b"mdat").map(|t| t.size).collect::<Vec<_>>();
     if streams(&tops) != streams(&after) || video::read(copy, length).is_none() {
         return Err(DAMAGED.into());
@@ -69,27 +73,69 @@ fn contains(data: &[u8], part: &[u8]) -> bool {
     data.windows(part.len()).any(|w| w == part)
 }
 
-/// Whether a metadata track names a place among what it records.
-fn has_place_track(index: &[u8]) -> bool {
-    let tracks = boxes(index).filter(|(kind, _)| *kind == b"trak").map(|(_, body)| body);
-    tracks.filter_map(|t| child(t, &[b"mdia", b"minf", b"stbl", b"stsd"])).any(|d| contains(d, b"location"))
-}
-
-/// XMP in a box of its own becomes empty space of the same size.
-fn blank_xmp(tops: &[Top], copy: &mut File, index: u64, shift: i64) -> Result<()> {
-    for top in tops.iter().filter(|t| &t.kind == b"uuid") {
-        let start = if top.start > index { (top.start as i64 + shift) as u64 } else { top.start };
-        let mut id = [0; 16];
-        copy.seek(SeekFrom::Start(start + top.header)).map_err(text)?;
-        if copy.read_exact(&mut id).is_err() || id != XMP_ID {
-            continue;
+/// Other kinds of tracks are data, and cameras write the place of every second there in many forms.
+fn check_tracks(index: &[u8]) -> Result<()> {
+    const KNOWN: [&[u8]; 7] = [b"vide", b"soun", b"tmcd", b"text", b"sbtl", b"subt", b"clcp"];
+    for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
+        let kind = child(track, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12)).unwrap_or(b"none");
+        if !KNOWN.contains(&kind) {
+            let kind = String::from_utf8_lossy(kind);
+            return Err(format!("this video has a data track ({kind}) that may record the place; nothing was changed"));
         }
-        copy.seek(SeekFrom::Start(start + 4)).map_err(text)?;
-        copy.write_all(b"free").map_err(text)?;
-        copy.seek(SeekFrom::Start(start + top.header)).map_err(text)?;
-        std::io::copy(&mut std::io::repeat(0).take(top.size - top.header), copy).map_err(text)?;
     }
     Ok(())
+}
+
+/// Empties what may hold an old value in the boxes around the index and the streams. Sizes stay.
+fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
+    if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin" | b"styp" | b"sidx" | b"moof" | b"mfra") {
+        return Ok(());
+    }
+    let start = top.start + top.header;
+    let mut id = [0; 16];
+    file.seek(SeekFrom::Start(start)).map_err(text)?;
+    let is_xmp = &top.kind == b"uuid" && file.read_exact(&mut id).is_ok() && id == XMP_ID;
+    if !edit.drops_place() {
+        if is_xmp {
+            let body = damaged(video::body(file, top))?;
+            let mut packet = xmp(Some(&body[id.len()..]), &edit.removals())?.unwrap_or_default();
+            packet.resize(body.len() - id.len(), b' ');
+            file.seek(SeekFrom::Start(start + id.len() as u64)).map_err(text)?;
+            file.write_all(&packet).map_err(text)?;
+        }
+        return Ok(());
+    }
+    file.seek(SeekFrom::Start(top.start + 4)).map_err(text)?;
+    file.write_all(b"free").map_err(text)?;
+    file.seek(SeekFrom::Start(start)).map_err(text)?;
+    std::io::copy(&mut std::io::repeat(0).take(top.size - top.header), file).map_err(text)?;
+    Ok(())
+}
+
+/// Reads the edited file again and looks for a place by other means than the editing above.
+fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
+    const NAMES: [&[u8]; 5] = [b"\xa9xyz", b"loci", b"gps ", b"GPMF", b"XMP_"];
+    const PART: usize = 4 * 1024 * 1024;
+    /// Longer than any word looked for.
+    const OVERLAP: usize = 32;
+    let is_known = |t: &Top| &t.kind != b"uuid" && &t.kind != b"meta";
+    let index = damaged(tops.iter().find(|t| &t.kind == b"moov").and_then(|t| video::body(file, t)))?;
+    let has_field = video::described(&index).iter().any(|(name, _)| *name == "location");
+    if has_field || !tops.iter().all(is_known) || NAMES.iter().any(|name| contains(&index, name)) {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::Start(0)).map_err(text)?;
+    let mut part = Vec::new();
+    loop {
+        let read = (&*file).take(PART as u64).read_to_end(&mut part).map_err(text)?;
+        if names_coordinates(&part) {
+            return Ok(true);
+        }
+        if read == 0 {
+            return Ok(false);
+        }
+        part.drain(..part.len().saturating_sub(OVERLAP));
+    }
 }
 
 /// The boxes of `data`, or an error when they do not fill it. Zeros at the end are a habit of some writers.
@@ -100,10 +146,14 @@ fn all_boxes(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
 }
 
 fn index(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+    /// What else is in an index belongs to one camera maker.
+    const KNOWN: [&[u8]; 7] = [b"mvhd", b"trak", b"udta", b"meta", b"iods", b"mvex", b"ctab"];
+    damaged(child(old, &[b"mvhd"]))?;
     let mut new = Vec::new();
     let mut details = None;
     for (kind, body) in all_boxes(old)? {
         match kind {
+            _ if edit.drops_place() && !KNOWN.contains(&kind) => {}
             b"udta" => details = Some(body),
             b"meta" => new.extend(named_items(body, edit)?),
             b"trak" => new.extend(boxed(kind, &track(body, edit)?)),
@@ -119,9 +169,11 @@ fn index(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 }
 
 fn track(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+    const KNOWN: [&[u8]; 9] = [b"tkhd", b"mdia", b"edts", b"tref", b"udta", b"meta", b"tapt", b"load", b"clip"];
     let mut new = Vec::new();
     for (kind, body) in all_boxes(old)? {
         match kind {
+            _ if edit.drops_place() && !KNOWN.contains(&kind) => {}
             b"udta" => {
                 let details = user_data(body, edit, false)?;
                 if !details.is_empty() {
@@ -161,6 +213,11 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
     if edit.is_all {
         return Ok(Vec::new());
     }
+    /// Texts in files of phones, beside those whose names start with the copyright sign.
+    const TEXTS: [&[u8]; 8] = [b"name", b"titl", b"auth", b"dscp", b"perf", b"albm", b"gnre", b"yrrc"];
+    let may_hold_place = |kind: &[u8]| {
+        edit.drops_place() && kind[0] != 0xa9 && !TEXTS.contains(&kind) && !ITEMS.iter().any(|(code, _)| *code == kind)
+    };
     let mut items = if is_film { items(edit) } else { Vec::new() };
     let mut new = Vec::new();
     for (kind, body) in all_boxes(old)? {
@@ -174,7 +231,9 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
                     continue;
                 }
                 has_list = true;
-                let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_changed(code, edit));
+                // `----` items carry names of their own.
+                let is_own = |code: &[u8]| code == b"----" && edit.drops_place();
+                let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_changed(code, edit) && !is_own(code));
                 let mut list: Vec<u8> = kept.flat_map(|(code, body)| boxed(code, body)).collect();
                 list.append(&mut items);
                 inner.extend(boxed(kind, &list));
@@ -183,7 +242,10 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
                 inner.extend(boxed(b"ilst", &std::mem::take(&mut items)));
             }
             new.extend(boxed(kind, &inner));
-        } else if !is_changed(kind, edit) {
+        } else if kind == b"XMP_" && !edit.drops_place() {
+            let packet = xmp(Some(body), &edit.removals())?.unwrap_or_default();
+            new.extend(boxed(kind, &packet));
+        } else if !is_changed(kind, edit) && !may_hold_place(kind) {
             new.extend(boxed(kind, body));
         }
     }
@@ -214,19 +276,27 @@ fn named_items(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     }
     let children = meta_children(old);
     let names = child(children, &[b"keys"]).map(key_names).unwrap_or_default();
+    let names_place = |name: &str| name.to_lowercase().contains("location") || name.to_lowercase().contains("gps");
     let is_dropped = |code: &[u8]| {
         let number = u32_at(code, 0).unwrap_or(0) as usize;
-        let name = number.checked_sub(1).and_then(|n| names.get(n)).and_then(|n| n.strip_prefix(KEY_PREFIX));
-        let Some(name) = name else { return false };
-        let field = if name.starts_with("location") { Some("location") } else { KEYS.iter().find(|(k, _)| *k == name).map(|(_, f)| *f) };
-        field.is_some_and(|f| edit.get(f).is_some())
+        let Some(name) = number.checked_sub(1).and_then(|n| names.get(n)) else { return edit.drops_place() };
+        let field = KEYS.iter().find(|(k, _)| name.strip_prefix(KEY_PREFIX) == Some(k)).map(|(_, field)| *field);
+        names_place(name) && edit.drops_place() || field.is_some_and(|f| edit.get(f).is_some())
     };
     let mut new = old[..old.len() - children.len()].to_vec();
     for (kind, body) in all_boxes(children)? {
         if kind == b"ilst" {
             let kept = all_boxes(body)?.into_iter().filter(|(code, _)| !is_dropped(code));
             new.extend(boxed(kind, &kept.flat_map(|(code, body)| boxed(code, body)).collect::<Vec<u8>>()));
-        } else {
+        } else if kind == b"keys" && edit.drops_place() {
+            // Items count on the order of the names, so a name is overwritten.
+            let mut list = damaged(body.get(..8))?.to_vec();
+            for (kind, name) in all_boxes(&body[8..])? {
+                let is_place = names_place(&String::from_utf8_lossy(name));
+                list.extend(boxed(kind, &if is_place { vec![b'x'; name.len()] } else { name.to_vec() }));
+            }
+            new.extend(boxed(kind, &list));
+        } else if matches!(kind, b"hdlr" | b"keys") || !edit.drops_place() {
             new.extend(boxed(kind, body));
         }
     }
@@ -281,7 +351,9 @@ mod tests {
         let kind = boxed(b"ftyp", b"isom\0\0\0\0");
         let index = |start: u32| {
             let places = boxed(b"stco", &words(&[0, 2, start, start + 26]));
-            let track = boxed(b"trak", &boxed(b"mdia", &boxed(b"minf", &boxed(b"stbl", &places))));
+            let sound = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 13]].concat());
+            let table = boxed(b"minf", &boxed(b"stbl", &places));
+            let track = boxed(b"trak", &boxed(b"mdia", &[sound, table].concat()));
             let free = if spare > 0 { boxed(b"free", &vec![0; spare]) } else { Vec::new() };
             [boxed(b"moov", &[sample_index(), track].concat()), free].concat()
         };
@@ -322,10 +394,9 @@ mod tests {
     /// What the index points at.
     fn parts(bytes: &[u8]) -> Vec<Vec<u8>> {
         let (_, index) = boxes(bytes).find(|(kind, _)| *kind == b"moov").expect("an index");
-        let tracks = boxes(index).filter(|(kind, _)| *kind == b"trak").map(|(_, body)| body);
-        let path: [&[u8; 4]; 4] = [b"mdia", b"minf", b"stbl", b"stco"];
-        let places = tracks.filter_map(|t| child(t, &path)).next_back().expect("places");
-        let at = |n| u32_at(places, 8 + n * 4).expect("a place") as usize;
+        let mut tracks = boxes(index).filter(|(kind, _)| *kind == b"trak").map(|(_, body)| body);
+        let places = tracks.find_map(|t| child(t, &[b"mdia", b"minf", b"stbl", b"stco"])).expect("places");
+        let at = |n: usize| u32_at(places, 8 + n * 4).expect("a place") as usize;
         vec![bytes[at(0)..at(0) + 26].to_vec(), bytes[at(1)..at(1) + 11].to_vec()]
     }
 
@@ -354,6 +425,55 @@ mod tests {
             assert!(["title", "author", "date_taken", "keywords"].iter().all(|f| fact(&new, f).is_none()));
             assert_eq!(parts(&new), [&STREAMS[..26], &STREAMS[26..]]);
         }
+    }
+
+    /// `bytes` with more boxes at the end of its index. Only for files whose index is last.
+    fn with_boxes(more: &[u8]) -> Vec<u8> {
+        let bytes = video(false, 0);
+        let at = bytes.windows(4).position(|w| w == b"moov").expect("an index") - 4;
+        [&bytes[..at], &boxed(b"moov", &[&bytes[at + 8..], more].concat())].concat()
+    }
+
+    #[test]
+    fn a_place_in_any_other_part_is_removed_or_refused() {
+        let packet = |inside: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x='adobe:ns:meta/'><r:RDF xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>\
+                 <r:Description xmlns:e='http://ns.adobe.com/exif/1.0/' xmlns:d='http://purl.org/dc/elements/1.1/' \
+                 e:GPSLatitude='37,33N' e:Flash='1'><d:title>Old</d:title>{inside}</r:Description></r:RDF></x:xmpmeta>"
+            )
+            .into_bytes()
+        };
+        let has = |bytes: &[u8], part: &[u8]| super::contains(bytes, part);
+        let place = change(&["location="]);
+        let in_index = with_boxes(&boxed(b"udta", &boxed(b"XMP_", &packet(""))));
+        let in_file = [video(false, 0), boxed(b"uuid", &[&super::XMP_ID[..], &packet("")].concat())].concat();
+        for bytes in [&in_index, &in_file] {
+            assert!(has(bytes, b"37,33N"));
+            for edit in [&place, &Edit::remove(&["all".to_owned()]).expect("a valid edit")] {
+                let new = edited(bytes, edit).expect("edits");
+                assert!(!has(&new, b"37,33N") && !has(&new, b"GPS"));
+                assert_eq!(parts(&new), [&STREAMS[..26], &STREAMS[26..]]);
+            }
+        }
+        // Another field changes in that block too, and the rest of it stays.
+        let new = edited(&in_file, &change(&["title=New"])).expect("edits");
+        assert!(!has(&new, b"Old") && has(&new, b"Flash"));
+
+        let maker = [boxed(b"gps ", b"126.9"), boxed(b"uuid", b"maker's own id..126.9"), boxed(b"free", b"126.9")].concat();
+        let around = [with_boxes(&maker), boxed(b"free", b"126.9"), boxed(b"skip", b"126.9"), boxed(b"meta", b"126.9")].concat();
+        assert!(!has(&edited(&around, &place).expect("edits"), b"126.9"));
+
+        for kind in [b"meta", b"camm", b"rtmd", b"djmd"] {
+            let handler = boxed(b"hdlr", &[&[0; 8][..], kind, &[0; 13]].concat());
+            let bytes = with_boxes(&boxed(b"trak", &boxed(b"mdia", &handler)));
+            let error = edited(&bytes, &place).unwrap_err();
+            assert!(error.contains("data track") && error.contains("nothing was changed"), "{error}");
+            assert!(edited(&bytes, &change(&["title=a"])).is_ok(), "other fields can still change");
+        }
+        // Subtitles of a camera that flies.
+        let spoken = [video(false, 0), boxed(b"mdat", b"[latitude: 37.5] [longtitude: 126.9]")].concat();
+        assert_eq!(edited(&spoken, &place).unwrap_err(), crate::media_edit::PLACE_LEFT);
     }
 
     #[test]

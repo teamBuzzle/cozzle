@@ -135,7 +135,7 @@ impl MediaView {
     }
 
     fn open_player(&mut self, window: &mut Window, cx: &mut Context<Self>) -> wry::Result<Player> {
-        let (sender, reports) = smol::channel::unbounded();
+        let (sender, reports) = smol::channel::unbounded::<String>();
         self.reports = Some(cx.spawn(async move |this, cx| {
             while let Ok(report) = reports.recv().await {
                 let _ = this.update(cx, |this, cx| this.player_reported(&report, cx));

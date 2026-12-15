@@ -10,6 +10,8 @@ use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 
+use resvg::usvg::roxmltree as xml;
+
 use crate::media_meta::{self as meta, DC, EXIF_IFD, GPS_IFD, PHOTOSHOP, RDF, XMP_EXIF, kind_size};
 
 /// Fields a file can be asked to change. A place can only be removed.
@@ -24,6 +26,10 @@ const MAX_VALUE: usize = 4000;
 const MAX_IMAGE: u64 = 256 * 1024 * 1024;
 
 pub const DAMAGED: &str = "the file or its metadata is damaged; nothing was changed";
+
+pub const PLACE_LEFT: &str = "the place may still be in this file; nothing was changed";
+/// Parts of the names that metadata formats give a place.
+const PLACE_WORDS: [&str; 4] = ["gps", "latitude", "longitude", "location"];
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -71,6 +77,11 @@ impl Edit {
 
     pub fn get(&self, name: &str) -> Option<Option<&str>> {
         self.changes.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_deref())
+    }
+
+    /// The same fields, only removed.
+    pub fn removals(&self) -> Self {
+        Self { changes: self.changes.iter().map(|(name, _)| (*name, None)).collect(), is_all: self.is_all }
     }
 
     pub fn drops_place(&self) -> bool {
@@ -198,7 +209,43 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     if pixels(old, format)? != pixels(&new, format)? {
         return Err("the change would alter the picture; nothing was changed".into());
     }
+    if edit.drops_place() && holds_place(&new) {
+        return Err(PLACE_LEFT.into());
+    }
     Ok(new)
+}
+
+/// Whether a place can still be found anywhere in an edited file. Looks at the raw bytes, so a place in
+/// a part the editor does not know, such as a thumbnail's own EXIF, counts too.
+fn holds_place(bytes: &[u8]) -> bool {
+    const MAX_HEADERS: usize = 1000;
+    if names_coordinates(bytes) {
+        return true;
+    }
+    let headers = (0..bytes.len().saturating_sub(8)).filter(|at| matches!(&bytes[*at..at + 4], b"II*\0" | b"MM\0*"));
+    let mut seen = 0;
+    headers.into_iter().any(|at| {
+        seen += 1;
+        seen > MAX_HEADERS || meta::has_place(&bytes[at..])
+    })
+}
+
+/// Whether bytes spell out coordinates, as XMP, comments and subtitles of cameras do.
+pub fn names_coordinates(bytes: &[u8]) -> bool {
+    // The third one is how some cameras write it.
+    const WORDS: [&[u8]; 5] = [b"latitude", b"longitude", b"longtitude", b"freegps ", b"location.iso6709"];
+    let starts = |at: usize, word: &[u8]| bytes.get(at..at + word.len()).is_some_and(|b| b.eq_ignore_ascii_case(word));
+    let is_pair = |at: usize| {
+        // `GPS (126.9, 37.5)`
+        let rest = &bytes[at + 3..];
+        let rest = rest.strip_prefix(b" ").unwrap_or(rest);
+        rest.strip_prefix(b"(").and_then(|r| r.first()).is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+'))
+    };
+    bytes.iter().enumerate().any(|(at, byte)| match byte.to_ascii_lowercase() {
+        b'l' | b'f' => WORDS.iter().any(|word| starts(at, word)),
+        b'g' => starts(at, b"gps") && is_pair(at),
+        _ => false,
+    })
 }
 
 /// The decoded picture with the facts that decide how it looks.
@@ -238,7 +285,7 @@ const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 
 /// The packet after `edit`, or None when the file needs none.
-fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
+pub fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
     if edit.is_all {
         return Ok(None);
     }
@@ -249,8 +296,7 @@ fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
     let old = damaged(std::str::from_utf8(old).ok())?.trim_end_matches('\0');
     let doc = damaged(meta::xmp_document(old))?;
     let is_dropped = |space: Option<&str>, name: &str| {
-        let is_place = edit.drops_place() && space == Some(XMP_EXIF) && name.starts_with("GPS");
-        is_place || edit.changes.iter().any(|(field, _)| properties(field).iter().any(|(s, n)| space == Some(s) && name == *n))
+        edit.drops_place() && names_place(name) || edit.changes.iter().any(|(field, _)| properties(field).iter().any(|(s, n)| space == Some(s) && name == *n))
     };
     let mut cuts = Vec::new();
     let mut subject = "";
@@ -273,8 +319,18 @@ fn xmp(old: Option<&[u8]>, edit: &Edit) -> Result<Option<Vec<u8>>> {
     for cut in cuts.into_iter().rev() {
         new.replace_range(cut, "");
     }
-    damaged(meta::xmp_document(&new))?;
+    let after = damaged(meta::xmp_document(&new))?;
+    let mut names = after.descendants().filter(|n| n.is_element());
+    let is_left = |n: xml::Node| names_place(n.tag_name().name()) || n.attributes().any(|a| names_place(a.name()));
+    if edit.drops_place() && names.any(is_left) {
+        return Err(PLACE_LEFT.into());
+    }
     Ok(Some(new.into_bytes()))
+}
+
+fn names_place(name: &str) -> bool {
+    let name = name.to_lowercase();
+    PLACE_WORDS.iter().any(|word| name.contains(word))
 }
 
 fn described(edit: &Edit) -> String {
@@ -328,6 +384,11 @@ const DESCRIBING: [u16; 18] = [
     0x010d, 0x010e, 0x010f, 0x0110, 0x0131, 0x0132, 0x013b, 0x013c, XMP_TAG, 0x8298, IPTC_TAG, IRB_TAG, 0x9c9b, 0x9c9c,
     0x9c9d, 0x9c9e, 0x9c9f, 0xa005,
 ];
+
+/// Where a map picture lies on the ground, and the settings cameras keep in a form only they know. Some
+/// of those hold the name of the place.
+const GROUND: [u16; 7] = [0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, 0xa480];
+const MAKER_NOTE: u16 = 0x927c;
 
 type TagChange = (u16, Option<(u16, Vec<u8>)>);
 
@@ -486,7 +547,11 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
                 // The fraction and the time zone belong to the old date.
                 shot.extend([(0x9003, ascii(value.as_deref())), (0x9291, None), (0x9011, None)]);
             }
-            _ => main.push((GPS_IFD, None)),
+            _ => {
+                main.push((GPS_IFD, None));
+                main.extend(GROUND.map(|tag| (tag, None)));
+                shot.push((MAKER_NOTE, None));
+            }
         }
     }
     (main, shot)
@@ -495,7 +560,7 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
 fn edit_dirs(dirs: &mut Dirs, edit: &Edit, more: Vec<TagChange>) -> Option<()> {
     let (mut main, shot) = tag_changes(edit);
     if edit.is_all {
-        main = DESCRIBING.iter().chain(&[EXIF_IFD, GPS_IFD]).map(|t| (*t, None)).collect();
+        main = DESCRIBING.iter().chain(&GROUND).chain(&[EXIF_IFD, GPS_IFD]).map(|t| (*t, None)).collect();
     } else if let Some((_, at)) = dirs.entries(dirs.u32(4)?)?.into_iter().find(|(t, _)| *t == EXIF_IFD)
         && !shot.is_empty()
     {
@@ -610,7 +675,8 @@ fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
                 new.extend_from_slice(&body);
                 new.resize(new.len().next_multiple_of(2), 0);
             }
-            0x0425 => {}
+            // The checksum, and copies of EXIF and XMP.
+            0x0425 | 0x0422..=0x0424 => {}
             _ => new.extend_from_slice(item.get(..next).unwrap_or(item)),
         }
         at += next;
@@ -632,7 +698,9 @@ fn contains(data: &[u8], part: &[u8]) -> bool {
 fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     const APP0: u8 = 0xe0;
     const APP1: u8 = 0xe1;
+    const APP2: u8 = 0xe2;
     const APP13: u8 = 0xed;
+    const APP14: u8 = 0xee;
     const COMMENT: u8 = 0xfe;
     const SCAN: u8 = 0xda;
     let mut segments: Vec<(u8, Vec<u8>)> = Vec::new();
@@ -652,13 +720,21 @@ fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     };
     let end = streams.windows(2).position(|w| w == [0xff, 0xd9]).map_or(streams.len(), |n| n + 2);
     let tail = &streams[end..];
-    if edit.drops_place() && (contains(tail, EXIF_HEAD) || contains(tail, XMP_HEAD) || contains(tail, b"ftyp")) {
-        return Err("a second picture or a clip inside this file holds its own metadata; nothing was changed".into());
+    if edit.drops_place() && tail.iter().any(|b| *b != 0) {
+        return Err("a second picture or a clip is attached to this file and may hold the place; nothing was changed".into());
     }
-    let more = || segments.iter().filter(|(_, body)| body.starts_with(XMP_MORE_HEAD));
-    if !edit.is_all && edit.drops_place() && more().any(|(_, body)| contains(body, b"GPS")) {
-        return Err("the place is in an extended block cozzle cannot edit; use `all`; nothing was changed".into());
+    if !edit.is_all && edit.drops_place() && segments.iter().any(|(_, body)| body.starts_with(XMP_MORE_HEAD)) {
+        return Err("an extended block cozzle cannot edit may hold the place; use `all`; nothing was changed".into());
     }
+    // Blocks of camera makers, and others that only their writer understands.
+    let is_known = |marker: u8, body: &[u8]| match marker {
+        APP0 | APP14 | COMMENT => true,
+        APP1 => body.starts_with(EXIF_HEAD) || body.starts_with(XMP_HEAD),
+        APP2 => body.starts_with(b"ICC_PROFILE\0") || body.starts_with(b"MPF\0"),
+        APP13 => body.starts_with(IRB_HEAD),
+        0xe3..=0xef => false,
+        _ => true,
+    };
     let packet = segments.iter().find_map(|(m, body)| body.strip_prefix(XMP_HEAD).filter(|_| *m == APP1));
     let mut packet = xmp(packet, edit)?;
     let mut new: Vec<(u8, Vec<u8>)> = Vec::new();
@@ -674,6 +750,7 @@ fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
             }
             APP1 if body.starts_with(XMP_HEAD) => packet.take().map(|p| [XMP_HEAD, &p].concat()),
             APP1 | COMMENT if edit.is_all => None,
+            marker if edit.drops_place() && !is_known(marker, body) => None,
             APP13 if edit.is_all => None,
             APP13 if body.starts_with(IRB_HEAD) => {
                 let list = resources(&body[IRB_HEAD.len()..], edit)?;
@@ -715,6 +792,11 @@ fn crc(data: &[u8]) -> u32 {
     })
 }
 
+/// Chunks about how the picture looks or moves.
+const PNG_KNOWN: [&[u8]; 18] = [
+    b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI", b"sBIT", b"bKGD", b"hIST", b"pHYs", b"sPLT",
+    b"oFFs", b"acTL", b"fcTL", b"fdAT", b"tIME",
+];
 const PNG_XMP: &[u8] = b"XML:com.adobe.xmp\0";
 
 fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
@@ -753,7 +835,9 @@ fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
                 let is_changed = edit.changes.iter().any(|(field, _)| name == keyword(field).as_bytes());
                 // Some programs keep whole EXIF, IPTC and XMP blocks as text.
                 let is_block = name.starts_with(b"Raw profile type ") && name != b"Raw profile type icc";
-                if !(edit.is_all || is_changed || is_block && edit.drops_place()) {
+                // Two bytes after the name of an iTXt tell whether the text is compressed.
+                let is_hidden = kind == b"zTXt" || kind == b"iTXt" && body.get(name.len() + 1) != Some(&0);
+                if !(edit.is_all || is_changed || (is_block || is_hidden) && edit.drops_place()) {
                     write(kind, body);
                 }
             }
@@ -763,6 +847,8 @@ fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
                 }
             }
             b"tIME" if edit.is_all => {}
+            // Small letters first mean that a picture can do without the chunk.
+            _ if edit.drops_place() && kind[0].is_ascii_lowercase() && !PNG_KNOWN.contains(&kind) => {}
             _ => write(kind, body),
         }
         if kind == b"IHDR"
@@ -791,6 +877,10 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
         let length = u32::from_le_bytes(damaged(old[at + 4..at + 8].try_into().ok())?) as usize;
         chunks.push((kind, damaged(old.get(at + 8..(at + 8).saturating_add(length)))?.to_vec()));
         at += 8 + length.next_multiple_of(2);
+    }
+    if edit.drops_place() {
+        let known: [&[u8; 4]; 9] = [b"VP8X", b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF", b"ICCP", b"EXIF", b"XMP "];
+        chunks.retain(|(k, _)| known.contains(&k));
     }
     let packet = chunks.iter().find(|(k, _)| k == b"XMP ").map(|(_, body)| body.as_slice());
     let packet = xmp(packet, edit)?;
@@ -1000,6 +1090,45 @@ mod tests {
             assert!(contains(&new, kept), "{:?}", String::from_utf8_lossy(kept));
         }
         assert_eq!(new.windows(XMP_HEAD.len()).filter(|w| *w == XMP_HEAD).count(), 1);
+    }
+
+    #[test]
+    fn a_place_in_an_unusual_part_is_removed_or_refused() {
+        let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
+        let jpeg = samples().remove(1).1;
+        let with = |part: &[u8]| [&jpeg[..2], part, &jpeg[2..]].concat();
+        let place = remove(&["location"]);
+        let maker = image(&with(&segment(0xe6, b"GoPro\0GPS5 126.9")), &place).expect("drops the maker's block");
+        assert!(!contains(&maker, b"GPS5"));
+        let packet = format!(
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><r:RDF xmlns:r='{RDF}'><r:Description xmlns:m='http://maker/' \
+             m:GpsLatitude='37.5'>INSIDE<m:Longitude>126.9</m:Longitude></r:Description></r:RDF></x:xmpmeta>"
+        );
+        let vendor = |packet: &str| with(&segment(0xe1, &[XMP_HEAD, packet.as_bytes()].concat()));
+        let new = image(&vendor(&packet.replace("INSIDE", "")), &place).expect("drops a maker's own names");
+        assert!(!contains(&new, b"37.5") && !contains(&new, b"126.9"));
+        // Deeper names, text, attached files and other blocks of EXIF are not edited, so nothing is claimed.
+        let deep = packet.replace("INSIDE", "<m:From><r:Description m:GPSPlace='here'/></m:From>");
+        let comment = segment(0xfe, b"[latitude: 37.5]");
+        let thumbnail = segment(0xfe, &meta::tests::sample_exif());
+        let clip = [&jpeg[..], b"\0\0\0\x10ftypmp42\0\0\0\0"].concat();
+        let more = with(&segment(0xe1, &[XMP_MORE_HEAD, b"anything"].concat()));
+        for left in [vendor(&deep), with(&comment), with(&thumbnail), clip, more] {
+            assert!(image(&left, &place).unwrap_err().contains("nothing was changed"));
+        }
+        for (name, bytes) in samples() {
+            assert!(!holds_place(&image(&bytes, &place).unwrap_or_else(|e| panic!("{name}: {e}"))), "{name}");
+        }
+        let png = samples().remove(0).1;
+        let chunk = |kind: &[u8], body: &[u8]| {
+            let all = [kind, body].concat();
+            [&(body.len() as u32).to_be_bytes()[..], &all, &crc(&all).to_be_bytes()].concat()
+        };
+        // After the header chunk: compressed text, and a chunk of some other program.
+        let hidden = [chunk(b"zTXt", b"Where\0\0packed"), chunk(b"caBX", b"Seoul"), chunk(b"tEXt", b"Comment\0kept")].concat();
+        let new = image(&[&png[..33], &hidden, &png[33..], b"after"].concat(), &place).expect("edits");
+        assert!(!contains(&new, b"packed") && !contains(&new, b"Seoul") && !contains(&new, b"after"));
+        assert!(contains(&new, b"kept"));
     }
 
     #[test]
