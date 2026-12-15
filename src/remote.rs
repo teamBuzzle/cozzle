@@ -297,7 +297,7 @@ pub fn exec_command(target: &Target, script: &str) -> Vec<String> {
 
 /// Asks the local ssh whether it accepts the destination (config aliases included). No network.
 pub fn check(target: &Target) -> Result<(), &'static str> {
-    let status = std::process::Command::new("ssh")
+    let status = crate::background::command("ssh")
         .args(["-G", "--", &target.destination()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

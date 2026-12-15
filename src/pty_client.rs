@@ -326,6 +326,7 @@ fn connect() -> io::Result<UnixStream> {
 fn start_host() -> io::Result<()> {
     // 호스트는 앱 실행 파일 옆의 `cozzle-cli`가 띄운다.
     let cli = crate::git_ops::cli_path().ok_or(io::ErrorKind::NotFound)?;
+    #[allow(clippy::disallowed_methods, reason = "the terminal host gets no console at all (spawn_detached)")]
     let mut command = std::process::Command::new(cli);
     command
         .arg("pty-host")

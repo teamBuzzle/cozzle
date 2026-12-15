@@ -7,7 +7,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use super::servers;
@@ -154,7 +154,7 @@ fn locate(formatter: Formatter, file: &Path, workspace: &Path, store: &Store) ->
 pub fn run(formatter: Formatter, file: &Path, text: &str, workspace: &Path, store: &Store) -> Result<String, String> {
     let name = formatter.program();
     let program = locate(formatter, file, workspace, store).ok_or_else(|| format!("{name}: not found"))?;
-    let mut child = Command::new(&program)
+    let mut child = crate::background::command(&program)
         .args(formatter.args(file))
         .current_dir(file.parent().unwrap_or(workspace))
         .env("PATH", servers::path_env(Some(workspace), store))
