@@ -24,6 +24,8 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<!-- Browser tabs may open http:// pages. Only web content is exempt; the app's own requests still need https. -->
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 	<key>NSDesktopFolderUsageDescription</key><string>cozzle 터미널에서 실행한 프로그램이 데스크탑 폴더에 접근하려고 합니다.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>cozzle 터미널에서 실행한 프로그램이 문서 폴더에 접근하려고 합니다.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>cozzle 터미널에서 실행한 프로그램이 다운로드 폴더에 접근하려고 합니다.</string>
