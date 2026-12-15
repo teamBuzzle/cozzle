@@ -4,6 +4,18 @@
 
 <h3 align="center">Web 開発者のための ADE</h3>
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
+  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 <p align="center">エージェントが Web の画面を直すと、あなたが見ているそのブラウザタブで結果を自分で確かめます。ターミナル、ブラウザ、Git はひとつのウィンドウにあります。エージェントはログイン済みのサイトでも作業でき、パスワードは見えません。</p>
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
@@ -32,18 +44,6 @@ brew install --cask teambuzzle/cozzle/cozzle
 **Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-v<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 
 詳しい手順とトラブルシューティングは [Getting started](docs/wiki/Getting-Started.md#1-install) にあります。
-
-<p align="center">
-  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
-  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
-  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
-  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
 
 Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、Buzzle の開発に毎日使っています。
 
