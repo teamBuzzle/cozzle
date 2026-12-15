@@ -51,6 +51,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 
 ## Points forts
 
+- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez.
 - **Voyez la page pendant que votre agent la construit.** Votre agent écrit le code, puis teste la page dans l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle. Si quelque chose cloche, il corrige et vérifie à nouveau.
 - **Vérifiez ce qui a changé avant de le garder.** cozzle sauvegarde les fichiers avant chaque tour d'agent, liste les fichiers qu'un agent est en train de modifier et vous laisse commenter des lignes de son diff à l'intention de l'agent.
 - **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
@@ -61,6 +62,19 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 ## Fonctionnalités
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Votre agent vous montre ce dont il parle, directement sur la page. Il dessine des cadres, des flèches et des étiquettes dans l'onglet de navigateur que vous regardez : plus besoin de deviner de quel bouton il s'agit.</p>
+      <ul>
+        <li>Pour expliquer un bug, commenter un design ou faire une revue : la marque est posée sur l'élément lui-même, avec une explication d'une ligne.</li>
+        <li>Les marques suivent le défilement de la page et ne bloquent jamais vos clics.</li>
+        <li>Elles restent après un rechargement ou un redémarrage, jusqu'à ce que l'onglet change d'adresse ou que l'agent les efface.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">En savoir plus →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agent signale par un cadre rouge et une étiquette un bouton qui déborde de sa carte, le corrige puis le marque en vert"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Des agents côte à côte</h3>
@@ -93,7 +107,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       </ul>
       <p><a href="docs/wiki/Browser.md">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agent ouvre une page locale dans l'onglet de navigateur, la parcourt en cliquant et entoure d'un cadre un bouton cassé"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"></td>
   </tr>
   <tr>
     <td valign="top">

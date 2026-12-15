@@ -50,6 +50,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 
 ## Highlights
 
+- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at.
 - **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
 - **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
 - **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
@@ -60,6 +61,19 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 ## Features
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Your agent shows you what it means, right on the page. It draws boxes, arrows and labels in the browser tab you are looking at, so you don't have to guess which button it is talking about.</p>
+      <ul>
+        <li>Use it for bug reports, design feedback and reviews: the mark sits on the element itself, with a one-line explanation.</li>
+        <li>Marks follow the page as you scroll and never block your clicks.</li>
+        <li>They stay through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">More →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="An agent marks a button that overflows its card with a red box and a label, fixes it and marks it as fixed in green"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Agents side by side</h3>
@@ -92,7 +106,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       </ul>
       <p><a href="docs/wiki/Browser.md">More →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="An agent opens a local page in the browser tab, clicks through it and draws a box around a broken button"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="An agent works in the terminal and reloads a local page in the browser tab beside it"></td>
   </tr>
   <tr>
     <td valign="top">

@@ -51,6 +51,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 ## 亮点
 
+- **Agent Browser Point: 智能体直接在页面上指给你看。** 它不只用文字描述问题，而是在你正在看的浏览器标签页中，在准确的位置画出方框、箭头和标签。
 - **代理边写，你边看页面。** 代理写完代码，就在你眼前的浏览器标签页里测试页面。每一次点击你都看得到，代理还能把它说的东西用方框圈出来。哪里不对，它就改好再检查一遍。
 - **先看改了什么，再决定留不留。** 每个代理回合开始前，cozzle 都会保存文件；它列出代理此刻正在编辑的文件，你还可以在它的差异上留行评论给代理。
 - **一眼看出哪个代理在等你。** 等你回应的标签页在侧边栏里会变成黄色；权限请求以卡片形式出现，不用去翻终端就能回答。
@@ -61,6 +62,19 @@ brew install --cask teambuzzle/cozzle/cozzle
 ## 功能
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>智能体直接在页面上说明它指的是什么。它在你正在看的浏览器标签页中画出方框、箭头和标签，你不用猜它说的是哪个按钮。</p>
+      <ul>
+        <li>适合说明 bug、提出设计意见和进行审查：标记就在元素上，并附有一行说明。</li>
+        <li>标记会随页面滚动，也不会挡住点击。</li>
+        <li>重新加载或重启后标记仍在，直到标签页转到其他地址或智能体将其清除。</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">更多 →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="智能体用红框和标签标出超出卡片的按钮，修复后再用绿框标出"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>代理并排工作</h3>
@@ -93,7 +107,7 @@ brew install --cask teambuzzle/cozzle/cozzle
       </ul>
       <p><a href="docs/wiki/Browser.md">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="代理在浏览器标签页中打开本地页面，逐个点击，并用方框圈出一个坏掉的按钮"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="智能体在终端中工作，并重新加载旁边浏览器标签页中的本地页面"></td>
   </tr>
   <tr>
     <td valign="top">

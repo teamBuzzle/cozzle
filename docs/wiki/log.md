@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-16
+
+* **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.
+
 ## 2026-12-15
 
 * **Fix**: Getting Started, Platform Support and Security and Privacy no longer mention winget, because the winget package is not published; the wording comes back when the manifest in `packaging/winget` is submitted. The landing pages dropped it too.

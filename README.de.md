@@ -51,6 +51,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 
 ## Auf einen Blick
 
+- **Agent Browser Point: Dein Agent zeigt direkt auf die Seite.** Statt ein Problem nur in Worten zu beschreiben, zeichnet er einen Rahmen, einen Pfeil und eine Beschriftung genau an die richtige Stelle in dem Browser-Tab, den du gerade ansiehst.
 - **Sieh die Seite, während dein Agent sie baut.** Dein Agent schreibt den Code und testet die Seite im Browser-Tab vor deinen Augen. Du siehst jeden Klick, und der Agent kann einen Rahmen um das zeichnen, was er meint. Stimmt etwas nicht, behebt er es und prüft noch einmal.
 - **Prüfe, was sich geändert hat, bevor du es behältst.** cozzle sichert die Dateien vor jedem Agent-Durchlauf, listet die Dateien, die ein Agent gerade bearbeitet, und lässt dich Zeilenkommentare für den Agenten in seinem Diff hinterlassen.
 - **Wisse, welcher Agent dich braucht.** Ein Tab, der auf dich wartet, wird in der Seitenleiste gelb, und Berechtigungsanfragen kommen als Karte, die du beantwortest, ohne das Terminal suchen zu müssen.
@@ -61,6 +62,19 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 ## Funktionen
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Dein Agent zeigt dir direkt auf der Seite, was er meint. Er zeichnet Rahmen, Pfeile und Beschriftungen in den Browser-Tab, den du gerade ansiehst. So musst du nicht raten, um welchen Button es geht.</p>
+      <ul>
+        <li>Für Fehlerbeschreibungen, Design-Feedback und Reviews: Die Markierung sitzt auf dem Element selbst, mit einer einzeiligen Erklärung.</li>
+        <li>Markierungen scrollen mit der Seite mit und blockieren nie deine Klicks.</li>
+        <li>Sie bleiben nach einem Neuladen oder Neustart erhalten, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">Mehr →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Ein Agent markiert einen Button, der über seine Karte hinausragt, mit rotem Rahmen und Beschriftung, behebt den Fehler und markiert ihn grün"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Agenten nebeneinander</h3>
@@ -93,7 +107,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       </ul>
       <p><a href="docs/wiki/Browser.md">Mehr →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Ein Agent öffnet eine lokale Seite im Browser-Tab, klickt sich hindurch und zeichnet einen Rahmen um einen kaputten Button"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Ein Agent arbeitet im Terminal und lädt eine lokale Seite im Browser-Tab daneben neu"></td>
   </tr>
   <tr>
     <td valign="top">

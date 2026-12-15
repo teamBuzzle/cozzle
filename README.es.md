@@ -51,6 +51,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 
 ## Lo más destacado
 
+- **Agent Browser Point: Tu agente señala en la página.** En lugar de describir un problema con palabras, dibuja un recuadro, una flecha y una etiqueta en el punto exacto de la pestaña del navegador que estás mirando.
 - **Mira la página mientras tu agente la construye.** Tu agente escribe el código y prueba la página en la pestaña del navegador que tienes delante. Ves cada clic, y el agente puede dibujar un recuadro alrededor de lo que quiere señalar. Si algo falla, lo arregla y vuelve a comprobarlo.
 - **Revisa los cambios antes de quedártelos.** cozzle guarda los archivos antes de cada turno del agente, lista los que un agente está editando en ese momento y te deja comentar líneas de su diff para el agente.
 - **Sabes qué agente te necesita.** La pestaña que te espera se pone amarilla en la barra lateral, y las solicitudes de permiso llegan como una tarjeta que respondes sin ir a buscar la terminal.
@@ -61,6 +62,19 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 ## Funciones
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Agent Browser Point</h3>
+      <p>Tu agente te muestra a qué se refiere, directamente en la página. Dibuja recuadros, flechas y etiquetas en la pestaña del navegador que estás mirando, así no tienes que adivinar de qué botón habla.</p>
+      <ul>
+        <li>Sirve para explicar errores, comentar el diseño y hacer revisiones: la marca está sobre el propio elemento, con una explicación de una línea.</li>
+        <li>Las marcas siguen el desplazamiento de la página y nunca bloquean tus clics.</li>
+        <li>Se mantienen al recargar o reiniciar, hasta que la pestaña va a otra dirección o el agente las borra.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser.md#agent-browser-point">Más →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agente marca con un recuadro rojo y una etiqueta un botón que se sale de su tarjeta, lo corrige y lo marca en verde"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Agentes lado a lado</h3>
@@ -93,7 +107,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       </ul>
       <p><a href="docs/wiki/Browser.md">Más →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="Un agente abre una página local en la pestaña del navegador, la recorre a clics y dibuja un recuadro alrededor de un botón roto"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agente trabaja en la terminal y recarga una página local en la pestaña del navegador de al lado"></td>
   </tr>
   <tr>
     <td valign="top">
