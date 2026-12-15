@@ -64,6 +64,8 @@ fn all_pages() -> Vec<CefPage> {
 /// What the engine's I/O thread may touch.
 struct Shared {
     id: usize,
+    /// The session whose store the page uses.
+    session: Option<String>,
     notices: smol::channel::Sender<Notice>,
     file_root: Arc<std::sync::Mutex<Option<String>>>,
     external_links: Arc<std::sync::atomic::AtomicBool>,
@@ -200,6 +202,7 @@ impl CefPage {
         let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
         let shared = Arc::new(Shared {
             id: next_page_id(),
+            session: session.map(str::to_owned),
             notices: options.notices,
             file_root: options.file_root,
             external_links: options.external_links,
@@ -560,14 +563,13 @@ impl CefPage {
                 eprintln!("cozzle: Chromium could not clear its site data: {error}");
             }
         };
-        // `*` means every origin of the store.
-        let sent = self.call("Network.clearBrowserCookies", &json!({}), log)
-            && self.call("Network.clearBrowserCache", &json!({}), log)
-            && self.call(
-                "Storage.clearDataForOrigin",
-                &json!({ "origin": "*", "storageTypes": "all" }),
-                log,
-            );
+        let mut sent = self.call("Network.clearBrowserCookies", &json!({}), log)
+            && self.call("Network.clearBrowserCache", &json!({}), log);
+        // The engine clears other site data only one origin at a time and has no list of them.
+        for origin in cef_runtime::known_origins(self.0.shared.session.as_deref()) {
+            let params = json!({ "origin": origin, "storageTypes": "all" });
+            sent &= self.call("Storage.clearDataForOrigin", &params, log);
+        }
         sent.then_some(()).ok_or_else(|| "the page did not take the request".into())
     }
 
@@ -1153,8 +1155,12 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            let (Some(page), true) = (page(self.shared.id), is_main(&frame)) else { return };
+            let main = is_main(&frame);
             let url = frame.map(|frame| owned(&frame.url())).unwrap_or_default();
+            if let Some(origin) = super::origin_of(&url) {
+                cef_runtime::note_origin(self.shared.session.as_deref(), &origin);
+            }
+            let (Some(page), true) = (page(self.shared.id), main) else { return };
             let is_web_page = super::is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank");
             if is_web_page {
                 // A web page must not go on to local files an earlier document was allowed.

@@ -31,6 +31,8 @@ const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
 const HELPER: &str = "cozzle Helper";
 /// The profile subfolder of the default session.
 const DEFAULT_STORE: &str = "Default";
+/// The list of sites in a store's folder (`note_origin`).
+const ORIGINS: &str = "cozzle-origins.txt";
 
 /// Set once the engine is shut down, or about to be. Pumps still queued on the main thread and
 /// pages that outlive it must not call into the engine afterwards.
@@ -296,6 +298,39 @@ pub fn delete_default_store() -> Result<(), String> {
         return Ok(());
     };
     std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))
+}
+
+/// The folder of the default or a named session's store.
+fn store_dir(session: Option<&str>) -> Option<PathBuf> {
+    let profile = profile_dir()?;
+    Some(match session {
+        None => profile.join(DEFAULT_STORE),
+        Some(name) => RETIRED.with_borrow(|retired| session_dir(&profile, name, retired)),
+    })
+}
+
+/// Every origin that had a document in this store, as far as `note_origin` was told.
+pub fn known_origins(session: Option<&str>) -> Vec<String> {
+    let text = store_dir(session).and_then(|dir| std::fs::read_to_string(dir.join(ORIGINS)).ok());
+    text.unwrap_or_default().lines().map(str::to_owned).collect()
+}
+
+/// Remembers that a site had a document in this store, so clearing the store reaches its data.
+pub fn note_origin(session: Option<&str>, origin: &str) {
+    use std::io::Write as _;
+    // ponytail: reads the short list on each document; keep it in memory if it ever grows long.
+    if origin.contains('\n') || known_origins(session).iter().any(|known| known == origin) {
+        return;
+    }
+    let Some(file) = store_dir(session).map(|dir| dir.join(ORIGINS)) else { return };
+    let added = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut file| writeln!(file, "{origin}"));
+    if let Err(error) = added {
+        eprintln!("cozzle: could not note a site for clearing its data: {error}");
+    }
 }
 
 /// The session a profile subfolder belongs to and its number (`session-<name>.<number>`).
