@@ -1324,6 +1324,7 @@
   "media.problem.corrupt": "Diese Datei ist beschädigt oder kein Bild",
   "media.problem.unsupported": "Dieser Computer kann das Format nicht anzeigen",
   "media.problem.too_large": "Dieses Bild ist zu groß für die Anzeige",
+  "media.problem.too_complex": "Diese SVG ist zu komplex für die Vorschau",
   "media.color.gray": "Graustufen",
   "media.color.gray_alpha": "Graustufen mit Alpha",
   "media.fit": "Einpassen",

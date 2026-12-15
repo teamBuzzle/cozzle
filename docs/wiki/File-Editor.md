@@ -72,7 +72,7 @@ Animated GIF, WebP and PNG files play.
 
 The bar under the image shows the file name, format, dimensions, size and date changed. Click it to fold the details below it: title, description, author, copyright, keywords, date taken, location, camera, lens, exposure, color depth and color profile. Only details the file has are listed.
 
-- An SVG opens as a picture. Choose **Edit** at the top right, or press `⇧⌘V` (`Ctrl+Shift+V`), to change its text. cozzle doesn't run scripts in an SVG or load files it points to. Another SVG embedded in it isn't drawn either.
+- An SVG opens as a picture. Choose **Edit** at the top right, or press `⇧⌘V` (`Ctrl+Shift+V`), to change its text. cozzle doesn't run scripts in an SVG or load files it points to. An SVG that takes too much memory or time isn't previewed; use **Edit** for it.
 - When another program changes the file, the picture updates.
 - cozzle draws an image over 8192 pixels on a side from a reduced copy, and doesn't show one that needs more than 512 MB of memory.
 - An empty, damaged or unsupported file says so, with **Open in Default App**. Images in a [remote folder](Workspaces-and-Tabs.md) don't open yet.

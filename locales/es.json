@@ -1324,6 +1324,7 @@
   "media.problem.corrupt": "El archivo está dañado o no es una imagen",
   "media.problem.unsupported": "Este equipo no puede leer este formato",
   "media.problem.too_large": "La imagen es demasiado grande para mostrarla aquí",
+  "media.problem.too_complex": "Este SVG es demasiado complejo para la vista previa",
   "media.color.gray": "Escala de grises",
   "media.color.gray_alpha": "Escala de grises con alfa",
   "media.fit": "Ajustar",

@@ -1324,6 +1324,7 @@
   "media.problem.corrupt": "ファイルが破損しているか、画像ではありません",
   "media.problem.unsupported": "このコンピュータでは開けない形式です",
   "media.problem.too_large": "画像が大きすぎて表示できません",
+  "media.problem.too_complex": "このSVGは複雑すぎてプレビューできません",
   "media.color.gray": "グレースケール",
   "media.color.gray_alpha": "グレースケール + アルファ",
   "media.fit": "合わせる",

@@ -61,6 +61,8 @@ pub enum Problem {
     /// This computer has no decoder for the format.
     Unsupported,
     TooLarge,
+    /// An SVG that takes too much time or memory.
+    TooComplex,
     Read(String),
 }
 
@@ -71,6 +73,7 @@ impl Problem {
             Self::Corrupt => tr("media.problem.corrupt").into(),
             Self::Unsupported => tr("media.problem.unsupported").into(),
             Self::TooLarge => tr("media.problem.too_large").into(),
+            Self::TooComplex => tr("media.problem.too_complex").into(),
             Self::Read(reason) => reason.clone(),
         }
     }
@@ -103,7 +106,7 @@ pub struct Loaded {
 pub fn load(path: &Path) -> Loaded {
     let mut details: Fields = vec![("format", extension(path).to_uppercase())];
     let picture = read(path, &mut details).and_then(|bytes| {
-        if is_svg(path) { draw_svg(bytes, &mut details) } else { decode(path, bytes, &mut details) }
+        if is_svg(path) { draw_svg(path, &mut details) } else { decode(path, bytes, &mut details) }
     });
     sort(&mut details);
     Loaded { details, picture }
@@ -131,7 +134,7 @@ fn sort(details: &mut Fields) {
     details.sort_by_key(|(name, _)| ORDER.iter().position(|o| o == name));
 }
 
-fn failed(error: std::io::Error) -> Problem {
+pub fn failed(error: std::io::Error) -> Problem {
     Problem::Read(crate::workspace::io_reason(&error))
 }
 
@@ -276,8 +279,8 @@ fn color_text(color: image::ExtendedColorType) -> String {
     format!("{kind}, {bits}-bit")
 }
 
-fn draw_svg(bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, Problem> {
-    let drawing = crate::media_svg::draw(bytes)?;
+fn draw_svg(path: &Path, details: &mut Fields) -> Result<Picture, Problem> {
+    let drawing = crate::media_svg::draw(path)?;
     let (width, height) = (drawing.width, drawing.height);
     details.push(("dimensions", format!("{width} × {height}")));
     Ok(Picture { image: Arc::new(RenderImage::new([drawing.frame])), width, height, is_transparent: true })
@@ -306,7 +309,7 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
         command.args(["-s", &MAX_TEXTURE.to_string()]).arg(&from).arg(&to);
     }
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if !run_for(&mut command, CONVERT_TIMEOUT, &to) {
+    if run_for(&mut command, CONVERT_TIMEOUT, &to) != Some(0) {
         return Err(Problem::Unsupported);
     }
     match std::fs::metadata(&to).map(|m| m.len()) {
@@ -316,10 +319,10 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
 }
 
 /// A folder only this user can open, gone when dropped.
-struct PrivateDir(std::path::PathBuf);
+pub struct PrivateDir(pub std::path::PathBuf);
 
 impl PrivateDir {
-    fn new() -> std::io::Result<Self> {
+    pub fn new() -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!("cozzle-image-{}", crate::ipc::token()));
         #[allow(unused_mut)]
         let mut builder = std::fs::DirBuilder::new();
@@ -358,19 +361,20 @@ fn claimed_pixels(bytes: &[u8]) -> Option<u64> {
     sizes.filter_map(|at| Some(u64::from(number(at + 8)?) * u64::from(number(at + 12)?))).max().filter(|n| *n > 0)
 }
 
-/// Runs a converter that writes to `out`. One that takes too long or writes too much is stopped.
-fn run_for(command: &mut Command, limit: Duration, out: &Path) -> bool {
-    let Ok(mut child) = command.spawn() else { return false };
+/// Runs a converter that writes to `out` and tells its exit code. One that takes too long or writes too
+/// much is stopped.
+pub fn run_for(command: &mut Command, limit: Duration, out: &Path) -> Option<i32> {
+    let mut child = command.spawn().ok()?;
     let started = Instant::now();
     let is_too_big = || std::fs::metadata(out).is_ok_and(|m| m.len() > MAX_FILE);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => return status.code(),
             Ok(None) if started.elapsed() < limit && !is_too_big() => std::thread::sleep(Duration::from_millis(15)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return false;
+                return None;
             }
         }
     }
@@ -587,13 +591,13 @@ pub mod tests {
     fn a_converter_that_hangs_or_floods_is_stopped() {
         if cfg!(unix) {
             let nowhere = std::env::temp_dir().join("cozzle-no-such-file");
-            assert!(!run_for(Command::new("/bin/sleep").arg("30"), Duration::from_millis(100), &nowhere));
+            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_millis(100), &nowhere), None);
             let dir = PrivateDir::new().expect("temp dir is writable");
             let big = dir.0.join("out.png");
             let file = std::fs::File::create(&big).expect("temp dir is writable");
             file.set_len(MAX_FILE + 1).expect("a sparse file");
             let started = Instant::now();
-            assert!(!run_for(Command::new("/bin/sleep").arg("30"), Duration::from_secs(20), &big));
+            assert_eq!(run_for(Command::new("/bin/sleep").arg("30"), Duration::from_secs(20), &big), None);
             assert!(started.elapsed() < Duration::from_secs(10));
         }
     }
