@@ -26,8 +26,13 @@ fn main() {
         println!("cargo::rustc-cfg=script_world");
         println!("cargo::rustc-cfg=page_dialogs");
     }
+    // The optional Chromium engine (`cef_runtime`).
+    println!("cargo::rustc-check-cfg=cfg(chromium)");
     if os != "macos" {
         return;
+    }
+    if std::env::var_os("CARGO_FEATURE_CHROMIUM_ENGINE").is_some() {
+        println!("cargo::rustc-cfg=chromium");
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let plist: String = std::fs::read_to_string(template)

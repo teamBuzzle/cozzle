@@ -1,0 +1,185 @@
+#!/bin/sh
+# Runs the same `cozzle browser` commands in a tab of the system web view and in a Chromium tab, and
+# prints where the answers differ (macOS, no screen capture). Build the app with the engine first
+# (scripts/chromium-runtime.sh).
+#
+#   scripts/check-chromium.sh <cozzle.app> [results-folder]
+#     Starts the app twice in the background with a temp HOME, once per engine, on a site served on
+#     127.0.0.1 (tests/fixtures/engines). Fails when a Chromium helper process outlives its app.
+#     CHECK_HOLD=<seconds> keeps each app open after the commands, to look at it from outside.
+#     Stops only what it started.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -ge 1 ] || { echo "usage: $0 <cozzle.app> [results-folder]" >&2; exit 2; }
+app=$(cd "$1" && pwd)
+tmp=$(mktemp -d)
+. "$root/scripts/check-lib.sh"
+bin=$app/Contents/MacOS
+results=${2:-$tmp/results}
+mkdir -p "$tmp/ws" "$results"
+check_settings '{"systemNotifications": false, "language": "en"}'
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+port=$(free_port)
+other=$(free_port)
+python3 "$root/tests/fixtures/engines/server.py" "$port" "$other" &
+server=$!
+# A child of this shell, so check_cleanup's trap is extended to stop it too.
+python3 "$root/tests/fixtures/engines/server.py" "$other" "$port" &
+other_server=$!
+trap 'kill "$other_server" 2>/dev/null || true; check_cleanup' EXIT
+site="http://127.0.0.1:$port"
+cat > "$tmp/zdot/.zshrc" <<RC
+if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  mv "$tmp/env.tmp" "$tmp/env"
+fi
+RC
+
+b() { "$COZZLE_CLI" browser "$@"; }
+# One row: name, exit code, and the answer on one line.
+row() { # name command...
+  name=$1
+  shift
+  answer=$(b "$@" 2>&1) && code=0 || code=$?
+  printf '%s\t%s\t%s\n' "$name" "$code" "$(printf '%s' "$answer" | tr '\n\t' '  ' | cut -c1-600)" >> "$out/rows.tsv"
+}
+
+commands() {
+  row open open "$site/"
+  row info info
+  row title eval 'document.title'
+  row runtime-world eval 'typeof window.__cozzle'
+  row private-hidden eval '[typeof window.cozzle, typeof window.cozzleLogin, typeof window.cozzlePage, typeof window.ipc].join()'
+  row eval-number eval '1+1'
+  row eval-object eval '({a:[1,"b"],c:null})'
+  row eval-undefined eval 'undefined'
+  row eval-nan eval 'NaN'
+  row eval-throws eval 'throw new Error("x")'
+  row wait-api wait --js 'window.api && window.api.ok'
+  row snapshot snapshot
+  row fill fill '#text' 'hello 안녕'
+  row filled-value eval 'document.querySelector("#text").value'
+  row type type '#area' 'typed'
+  row area-value eval 'document.querySelector("#area").value'
+  row press press a '#text'
+  row last-key eval 'window.lastKey'
+  row click click '#count'
+  row clicked eval 'document.querySelector("#count").textContent'
+  row select select '#pick' two
+  row hover hover '#count'
+  row text text '#top'
+  row html html '#top'
+  row console console
+  row network network
+  row cookies cookies
+  row storage storage
+  row scroll scroll down
+  row scrolled eval 'scrollY > 0'
+  row screenshot screenshot
+  row shot-element screenshot --selector '#count'
+  row shot-full screenshot --full
+  row device-mobile device mobile
+  row mobile-width eval 'innerWidth'
+  row mobile-click click '#count'
+  row mobile-clicked eval 'document.querySelector("#count").textContent'
+  row shot-mobile screenshot
+  row device-fit device fit
+  row dialog-next dialog accept
+  row confirm eval 'confirm("sure?")'
+  row dialogs dialog
+  row passkey-frame eval 'addEventListener("message",e=>window.pk=e.data),document.getElementById("other").src+="?again",0'
+  row passkey-frame-wait wait --js 'window.pk'
+  row passkey-frame-result eval 'window.pk'
+  row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>window.pt="allowed",e=>window.pt=e.name),0'
+  row passkey-top-wait wait --js 'window.pt'
+  row passkey-top-result eval 'window.pt'
+  row popup click '#popup'
+  sleep 1
+  row tabs tabs
+  row download click '#file' --tab "$tab"
+  sleep 1
+  row downloads downloads
+  row next click '#next' --tab "$tab"
+  row wait-second wait --text 'Second page' --tab "$tab"
+  row back back --tab "$tab"
+  row forward forward --tab "$tab"
+  row reload reload --tab "$tab"
+  row open-slow open "$site/slow" --tab "$tab"
+  row open-refused open "http://127.0.0.1:1/" --tab "$tab"
+  row after-refused eval 'location.pathname' --tab "$tab"
+  row open-404 open "$site/missing" --tab "$tab"
+  row open-data open 'data:text/html,hi' --tab "$tab"
+  row open-internal open 'chrome://version' --tab "$tab"
+  row file-open open "file://$tmp/pages/in/page.html" --tab "$tab"
+  row file-inside eval 'document.querySelector("#a").naturalWidth' --tab "$tab"
+  row file-outside eval 'document.querySelector("#b").naturalWidth' --tab "$tab"
+  row file-escape eval "location.href='file://$tmp/pages/out/page.html',0" --tab "$tab"
+  sleep 1
+  row file-escaped eval 'document.title' --tab "$tab"
+  row web-again open "$site/second" --tab "$tab"
+  row web-to-file eval "location.href='file://$tmp/pages/in/page.html',0" --tab "$tab"
+  sleep 1
+  row web-to-file-after eval 'location.protocol' --tab "$tab"
+  row session open "$site/" --session qa
+  row session-cookie eval 'document.cookie' --session qa
+}
+
+# Local pages in a folder of their own, each with one image inside and one outside it.
+mkdir -p "$tmp/pages/in" "$tmp/pages/out"
+pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+for d in in out; do
+  printf '%s' "$pixel" | base64 -D > "$tmp/pages/$d/i.png"
+done
+echo '<title>in</title><img id=a src=i.png><img id=b src=../out/i.png>' > "$tmp/pages/in/page.html"
+echo '<title>out</title>' > "$tmp/pages/out/page.html"
+
+run() { # engine
+  out=$results/$1
+  rm -rf "$out" "$tmp/lock" "$tmp/env"
+  mkdir -p "$out" "$tmp/run"
+  [ "$1" = chromium ] && chromium=1 || chromium=0
+  HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_CHROMIUM=$chromium "$bin/cozzle" "$tmp/ws" > "$out/app.log" 2>&1 &
+  pid=$!
+  n=0
+  until [ -s "$tmp/env" ]; do
+    n=$((n + 1))
+    [ $n -le 90 ] || { echo "check-chromium: the app did not start" >&2; tail -20 "$out/app.log" >&2; exit 1; }
+    sleep 1
+  done
+  . "$tmp/env"
+  : > "$out/rows.tsv"
+  first=$(b open "$site/second" --new 2>&1) || { echo "check-chromium: no $1 tab: $first" >&2; exit 1; }
+  tab=$(printf '%s\n' "$first" | sed -n 's/^tab: //p' | head -1)
+  commands
+  ps -axo pid,ppid,rss,command | awk -v p="$pid" '$1 == p || $2 == p' | cut -c1-200 > "$out/processes.txt"
+  [ -z "${CHECK_HOLD:-}" ] || { echo "holding pid $pid"; sleep "$CHECK_HOLD"; }
+  kill "$pid"
+  wait "$pid" 2>/dev/null || true
+  for h in $(host); do kill "$h" 2>/dev/null || true; done
+  sleep 1
+  ps -axo pid,command | grep -F "$app/Contents/Frameworks" | grep -v grep > "$out/left.txt" || true
+}
+run system
+run chromium
+
+python3 - "$results" "$tmp" <<'PY'
+import re, sys
+results, tmp = sys.argv[1:]
+def rows(engine):
+    with open(f"{results}/{engine}/rows.tsv", encoding="utf-8") as f:
+        parts = (line.rstrip("\n").split("\t") for line in f)
+        return {p[0]: (p[1], p[2]) for p in parts if len(p) == 3}
+def plain(text):
+    text = re.sub(r"/[^\s\"]+\.png", "PNG", text.replace(tmp, "TMP"))
+    return re.sub(r"\d+(\.\d+)? ?ms|\d{10,}", "N", text)
+system, chromium = rows("system"), rows("chromium")
+for name, left in system.items():
+    right = chromium.get(name, ("-", "no answer"))
+    same = left[0] == right[0] and plain(left[1]) == plain(right[1])
+    print(("same " if same else "DIFF ") + name)
+    if not same:
+        print(f"     system   [{left[0]}] {plain(left[1])[:400]}")
+        print(f"     chromium [{right[0]}] {plain(right[1])[:400]}")
+PY
+[ ! -s "$results/chromium/left.txt" ] || { echo "check-chromium: helpers left:" >&2; cat "$results/chromium/left.txt" >&2; exit 1; }

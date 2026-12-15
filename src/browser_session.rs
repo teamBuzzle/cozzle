@@ -93,6 +93,10 @@ pub fn supported() -> Result<(), String> {
 /// removed. `done` gets the result on the main thread (macOS) or right away.
 pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static) {
     crate::browser_data::forget_session_cookies(Some(name));
+    #[cfg(chromium)]
+    if let Err(error) = crate::cef_runtime::delete_sessions(Some(name)) {
+        return done(Err(error));
+    }
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
@@ -126,6 +130,8 @@ fn delete_folder(name: &str) -> Result<(), String> {
 /// folder in use cannot be deleted.
 pub fn clear_all(open: &[String]) -> Result<(), String> {
     crate::browser_data::forget_all_session_cookies();
+    #[cfg(chromium)]
+    crate::cef_runtime::delete_sessions(None)?;
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;

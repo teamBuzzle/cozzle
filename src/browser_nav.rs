@@ -146,12 +146,37 @@ unsafe extern "C-unwind" fn failed(
 ) {
     // SAFETY: WebKit이 넘긴 NSError를 메인 스레드에서 읽기만 한다.
     let text = unsafe { error.as_ref() }.map_or_else(String::new, |e| unsafe { describe(e) });
+    note_failure(navigation as usize, text);
+}
+
+fn note_failure(navigation: usize, text: String) {
     FAILED.with_borrow_mut(|list| {
-        list.retain(|(n, _)| *n != navigation as usize);
-        list.push((navigation as usize, text));
+        list.retain(|(n, _)| *n != navigation);
+        list.push((navigation, text));
         let extra = list.len().saturating_sub(64);
         list.drain(..extra);
     });
+}
+
+/// A handle for a navigation of an engine that has no object for one (`browser_cef`).
+#[cfg(chromium)]
+pub fn token() -> Retained<AnyObject> {
+    let handle: Retained<AnyObject> = objc2_foundation::NSObject::new().into();
+    track(Some(handle.clone()));
+    handle
+}
+
+/// Notes why the navigation of a `token` failed.
+#[cfg(chromium)]
+pub fn fail(handle: &Retained<AnyObject>, reason: String) {
+    note_failure(Retained::as_ptr(handle) as usize, reason);
+}
+
+/// `url` the way the system spells it (spaces encoded and so on), or None when it is no address.
+#[cfg(chromium)]
+pub fn spelled(url: &str) -> Option<String> {
+    let url = NSURL::URLWithString(&NSString::from_str(url))?;
+    url.absoluteString().map(|s| s.to_string())
 }
 
 /// "설명 (도메인 코드, 주소)". 취소는 NSURLErrorDomain -999다.

@@ -1602,7 +1602,16 @@ impl CozzleApp {
                 browser.read(cx).open_devtools(cx);
                 Answer::Now(Ok(Value::Null))
             }
-            "cookies" => Answer::Now(Ok(browser.read(cx).cookies(cx))),
+            "cookies" => {
+                let cookies = browser.read(cx).cookies(cx);
+                let reply = reply.clone();
+                cx.spawn(async move |_, _| {
+                    let answer = cookies.recv().await;
+                    reply.try_send(answer.map_err(|_| "the page did not answer".into())).ok();
+                })
+                .detach();
+                Answer::Later
+            }
             "hover" => match args.word(2) {
                 Some(target) => eval(call("hover", &[json!(target)]), self, cx),
                 None => Answer::Now(Err("hover <ref|css|text:글자>".into())),

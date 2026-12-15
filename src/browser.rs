@@ -19,6 +19,12 @@ use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
+#[cfg(chromium)]
+#[path = "browser_cef.rs"]
+mod browser_cef;
+#[cfg(chromium)]
+pub use browser_cef::{close_all as close_chromium_pages, open_pages as chromium_pages};
+
 const BAR_HEIGHT: f32 = 32.;
 
 /// cozzle's private page script (`browser_private.js`) with `post`, a JS expression for the function
@@ -342,6 +348,13 @@ struct Download {
 }
 
 static DOWNLOADS: std::sync::Mutex<Vec<Download>> = std::sync::Mutex::new(Vec::new());
+
+/// Notes a started download; the oldest drop off.
+fn add_download(list: &mut Vec<Download>, download: Download) {
+    list.push(download);
+    let extra = list.len().saturating_sub(100);
+    list.drain(..extra);
+}
 
 /// 최근 내려받기(오래된 것부터 최대 30건). `browser downloads`가 쓴다.
 pub fn downloads_json() -> serde_json::Value {
@@ -819,6 +832,9 @@ fn viewport_width(device: Device, area_width: f32, zoom: f64) -> Option<f32> {
 enum PageView {
     /// The operating system's web view.
     System(Entity<WebView>),
+    /// The optional Chromium engine (`cef_runtime`).
+    #[cfg(chromium)]
+    Chromium(browser_cef::CefPage),
 }
 
 pub struct Browser {
@@ -900,6 +916,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> wry::Result<Entity<Self>> {
+        #[cfg(chromium)]
+        if crate::cef_runtime::requested() {
+            return Self::open_chromium(settings, session, window, cx);
+        }
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
         // The web view's own message channel: everything without script worlds, the page world's
@@ -1027,13 +1047,11 @@ impl Browser {
                             std::fs::create_dir_all(dir).ok();
                         }
                         let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
-                        list.push(Download {
+                        add_download(&mut list, Download {
                             url,
                             path: path.clone(),
                             ok: None,
                         });
-                        let extra = list.len().saturating_sub(100);
-                        list.drain(..extra);
                         true
                     })
                     .with_download_completed_handler(|url, _, ok| {
@@ -1117,11 +1135,7 @@ impl Browser {
             dialogs.try_send(Notice::Dialog).ok();
         });
         browser.update(cx, |b, cx| {
-            b.external_links = external_links;
-            b.file_root = files;
-            b.search = settings.search;
-            b.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
-            b.base_zoom = settings.zoom;
+            b.configure(settings, external_links, files);
             #[cfg(not(script_world))]
             {
                 b.marks = marks;
@@ -1129,6 +1143,60 @@ impl Browser {
             cx.notify();
         });
         Ok(browser)
+    }
+
+    /// `open` with the Chromium engine.
+    #[cfg(chromium)]
+    fn open_chromium(
+        settings: &BrowserSettings,
+        session: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wry::Result<Entity<Self>> {
+        let (notices, inbox) = unbounded();
+        let dialogs = notices.clone();
+        let external_links = Arc::new(AtomicBool::new(settings.external_links));
+        let files = Arc::new(Mutex::new(None::<String>));
+        let size = window.viewport_size();
+        let options = browser_cef::Options {
+            notices,
+            file_root: files.clone(),
+            external_links: external_links.clone(),
+            size: park_size(None, (f64::from(size.width), f64::from(size.height)), (0., 0.), None),
+        };
+        let page = keep_focus(None, || browser_cef::CefPage::open(options, session, window, cx))
+            .map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+        crate::js_dialogs::watch(page.key(), move || {
+            dialogs.try_send(Notice::Dialog).ok();
+        });
+        let view = PageView::Chromium(page);
+        let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
+        browser.update(cx, |b, cx| {
+            b.configure(settings, external_links, files);
+            // After `create`'s own release steps, so an open dialog is answered first.
+            cx.on_release(|this: &mut Self, _| {
+                if let PageView::Chromium(page) = &this.view {
+                    page.close();
+                }
+            })
+            .detach();
+            cx.notify();
+        });
+        Ok(browser)
+    }
+
+    /// What a new tab takes from the settings, and what it shares with its page's callbacks.
+    fn configure(
+        &mut self,
+        settings: &BrowserSettings,
+        external_links: Arc<AtomicBool>,
+        file_root: Arc<Mutex<Option<String>>>,
+    ) {
+        self.external_links = external_links;
+        self.file_root = file_root;
+        self.search = settings.search;
+        self.device = Device::parse(&settings.device).unwrap_or(Device::Fit);
+        self.base_zoom = settings.zoom;
     }
 
     /// 바뀐 설정을 이미 연 탭에 반영한다. 화면 크기와 시작 페이지는 새 탭부터다.
@@ -1152,6 +1220,11 @@ impl Browser {
     fn focus_app(&self, cx: &App) {
         match &self.view {
             PageView::System(view) => view.read(cx).raw().focus_parent().ok(),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => {
+                page.focus_app();
+                Some(())
+            }
         };
     }
 
@@ -1168,9 +1241,15 @@ impl Browser {
     /// Clears all site data (cookies, localStorage, IndexedDB, cache) of this tab's store, which
     /// every tab of the same `session` shares (None: the default store).
     pub fn clear_site_data(&self, session: Option<&str>, cx: &App) -> wry::Result<()> {
-        crate::browser_data::forget_session_cookies(session);
         match &self.view {
-            PageView::System(view) => view.read(cx).raw().clear_all_browsing_data(),
+            PageView::System(view) => {
+                crate::browser_data::forget_session_cookies(session);
+                view.read(cx).raw().clear_all_browsing_data()
+            }
+            #[cfg(chromium)]
+            PageView::Chromium(page) => {
+                page.clear_site_data().map_err(|e| wry::Error::Io(std::io::Error::other(e)))
+            }
         }
     }
 
@@ -1428,7 +1507,11 @@ impl Browser {
             return self.load(&self.last_url, cx);
         }
         #[cfg(target_os = "macos")]
-        return crate::browser_nav::reload(&self.webview(cx));
+        return match &self.view {
+            PageView::System(view) => crate::browser_nav::reload(&webview(view, cx)),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => page.reload(),
+        };
         #[cfg(not(target_os = "macos"))]
         {
             match &self.view {
@@ -1445,6 +1528,11 @@ impl Browser {
     fn run_script(&self, js: &str, cx: &App) {
         match &self.view {
             PageView::System(view) => view.read(cx).raw().evaluate_script(js).ok(),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => {
+                page.run(js);
+                Some(())
+            }
         };
     }
 
@@ -1455,9 +1543,10 @@ impl Browser {
         // macOS에서는 결과를 직접 받아 어떤 값이든 안전하게 JSON 글로 바꾼다.
         #[cfg(target_os = "macos")]
         {
-            use wry::WebViewExtMacOS as _;
             let webview = match &self.view {
-                PageView::System(view) => view.read(cx).raw().webview(),
+                PageView::System(view) => webview(view, cx),
+                #[cfg(chromium)]
+                PageView::Chromium(page) => return page.eval(js),
             };
             let block = block2::RcBlock::new(
                 move |result: *mut objc2::runtime::AnyObject,
@@ -1477,36 +1566,37 @@ impl Browser {
                     completionHandler: &*block
                 ];
             }
-            return receiver;
+            receiver
         }
-        #[allow(unreachable_code)]
-        let sent = match &self.view {
-            PageView::System(view) => {
-                view.read(cx)
-                    .raw()
-                    .evaluate_script_with_callback(js, move |result| {
-                        sender.try_send(result).ok();
-                    })
+        #[cfg(not(target_os = "macos"))]
+        {
+            let sent = match &self.view {
+                PageView::System(view) => {
+                    view.read(cx)
+                        .raw()
+                        .evaluate_script_with_callback(js, move |result| {
+                            sender.try_send(result).ok();
+                        })
+                }
+            };
+            if let Err(error) = sent {
+                let (sender, failed) = smol::channel::bounded(1);
+                sender
+                    .try_send(serde_json::json!({ "error": error.to_string() }).to_string())
+                    .ok();
+                return failed;
             }
-        };
-        if let Err(error) = sent {
-            let (sender, failed) = smol::channel::bounded(1);
-            sender
-                .try_send(serde_json::json!({ "error": error.to_string() }).to_string())
-                .ok();
-            return failed;
+            receiver
         }
-        receiver
     }
 
     /// 운영체제 웹뷰(WKWebView) 객체 주소. 대화상자 자동 답처럼 웹뷰마다 따로 두는 것의 열쇠다.
     #[cfg(target_os = "macos")]
     pub fn webview_ptr(&self, cx: &App) -> usize {
-        use wry::WebViewExtMacOS as _;
         match &self.view {
-            PageView::System(view) => {
-                objc2::rc::Retained::as_ptr(&view.read(cx).raw().webview()) as usize
-            }
+            PageView::System(view) => objc2::rc::Retained::as_ptr(&webview(view, cx)) as usize,
+            #[cfg(chromium)]
+            PageView::Chromium(page) => page.key(),
         }
     }
 
@@ -1602,14 +1692,15 @@ impl Browser {
         cx: &App,
     ) {
         use objc2_foundation::{NSPoint, NSRect, NSSize};
-        use wry::WebViewExtMacOS as _;
+        let webview = match &self.view {
+            PageView::System(view) => webview(view, cx),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => return save_shot(page.screenshot(rect), done, cx),
+        };
         // CSS 픽셀에 페이지 배율을 곱하면 웹뷰 포인트다.
         let z = self.zoom;
         let rect = rect
             .map(|(x, y, w, h)| NSRect::new(NSPoint::new(x * z, y * z), NSSize::new(w * z, h * z)));
-        let webview = match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
-        };
         crate::page_shot::take(&webview, rect, done);
     }
 
@@ -1622,12 +1713,13 @@ impl Browser {
         cx: &App,
     ) {
         use objc2_foundation::{NSPoint, NSRect, NSSize};
-        use wry::WebViewExtMacOS as _;
+        let webview = match &self.view {
+            PageView::System(view) => webview(view, cx),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => return save_shot(page.full_shot((w, h)), done, cx),
+        };
         let z = self.zoom;
         let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(w * z, h * z));
-        let webview = match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
-        };
         crate::page_shot::full_page(&webview, rect, done);
     }
 
@@ -1638,9 +1730,13 @@ impl Browser {
         done: impl FnOnce(Result<objc2::rc::Retained<objc2::runtime::AnyObject>, String>) + 'static,
         cx: &App,
     ) {
-        use wry::WebViewExtMacOS as _;
         let webview = match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
+            PageView::System(view) => webview(view, cx),
+            // Its `full_shot` takes the whole page at once, so nothing is stitched from pieces.
+            #[cfg(chromium)]
+            PageView::Chromium(_) => {
+                return done(Err("Chromium could not capture the whole page".into()));
+            }
         };
         crate::page_shot::capture(&webview, None, done);
     }
@@ -1655,9 +1751,10 @@ impl Browser {
     pub fn loading(&self, cx: &App) -> bool {
         #[cfg(target_os = "macos")]
         {
-            use wry::WebViewExtMacOS as _;
             let webview = match &self.view {
-                PageView::System(view) => view.read(cx).raw().webview(),
+                PageView::System(view) => webview(view, cx),
+                #[cfg(chromium)]
+                PageView::Chromium(page) => return page.loading(),
             };
             // SAFETY: WKWebView의 isLoading 속성이다.
             let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
@@ -1825,7 +1922,11 @@ impl Browser {
         use objc2::rc::Retained;
         use objc2::runtime::{AnyClass, AnyObject};
         use objc2_foundation::NSString;
-        use wry::WebViewExtMacOS as _;
+        let webview = match &self.view {
+            PageView::System(view) => webview(view, cx),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => return page.eval_in_world(js, name),
+        };
         let (sender, receiver) = smol::channel::bounded(1);
         let fail = |e: &str| serde_json::json!({ "ok": false, "error": e }).to_string();
         let Some(class) = AnyClass::get(c"WKContentWorld") else {
@@ -1835,9 +1936,6 @@ impl Browser {
                 ))
                 .ok();
             return receiver;
-        };
-        let webview = match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
         };
         // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
         unsafe {
@@ -2207,7 +2305,16 @@ impl Browser {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
-            let nav = crate::browser_nav::load(&self.webview(cx), &url, root.as_deref());
+            let nav = match &self.view {
+                PageView::System(view) => {
+                    crate::browser_nav::load(&webview(view, cx), &url, root.as_deref())
+                }
+                #[cfg(chromium)]
+                PageView::Chromium(page) => crate::browser_nav::spelled(&url).map(|url| {
+                    self.allow_files(file_root(&url));
+                    page.load(&url)
+                }),
+            };
             // 운영체제가 고쳐 쓴 주소(공백 등)로 허락 범위를 다시 맞춘다.
             if let Some(expect) = nav.as_ref().and_then(|n| n.expect.as_deref()) {
                 self.allow_files(file_root(expect));
@@ -2237,11 +2344,18 @@ impl Browser {
         }
     }
 
+    /// The page's own AppKit view, whichever engine draws it. None once a Chromium page closed.
     #[cfg(target_os = "macos")]
-    fn webview(&self, cx: &App) -> objc2::rc::Retained<wry::WryWebView> {
-        use wry::WebViewExtMacOS as _;
+    fn native_view(&self, cx: &App) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
+        use objc2::Message as _;
         match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
+            PageView::System(view) => {
+                let webview = webview(view, cx);
+                let view: &objc2_app_kit::NSView = &webview;
+                Some(view.retain())
+            }
+            #[cfg(chromium)]
+            PageView::Chromium(page) => page.view(),
         }
     }
 
@@ -2268,14 +2382,18 @@ impl Browser {
 
     /// The address the web view reports, empty when it has none.
     fn page_url(&self, cx: &App) -> String {
-        #[cfg(target_os = "macos")]
-        if let Some(url) = crate::browser_nav::committed_url(&self.webview(cx)) {
-            return url;
-        }
-        // 아직 주소가 없는 웹뷰에서 macOS 웹뷰 라이브러리가 unwrap으로 멈춘다(앱 전체가 죽음). 빈 주소로 본다.
         let raw = match &self.view {
-            PageView::System(view) => view.read(cx).raw(),
+            PageView::System(view) => {
+                #[cfg(target_os = "macos")]
+                if let Some(url) = crate::browser_nav::committed_url(&webview(view, cx)) {
+                    return url;
+                }
+                view.read(cx).raw()
+            }
+            #[cfg(chromium)]
+            PageView::Chromium(page) => return page.url(),
         };
+        // 아직 주소가 없는 웹뷰에서 macOS 웹뷰 라이브러리가 unwrap으로 멈춘다(앱 전체가 죽음). 빈 주소로 본다.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| raw.url()))
             .ok()
             .and_then(Result::ok)
@@ -2289,16 +2407,20 @@ impl Browser {
     pub fn open_devtools(&self, cx: &App) {
         match &self.view {
             PageView::System(view) => view.read(cx).raw().open_devtools(),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => page.open_devtools(),
         }
     }
 
-    /// 지금 페이지 주소에 붙는 쿠키. HttpOnly 쿠키도 포함한다.
-    pub fn cookies(&self, cx: &App) -> serde_json::Value {
+    /// The cookies a request to the page's address would carry, HttpOnly ones included.
+    pub fn cookies(&self, cx: &App) -> smol::channel::Receiver<serde_json::Value> {
         let url = self.url(cx);
         let cookies = match &self.view {
             PageView::System(view) => view.read(cx).raw().cookies_for_url(&url).unwrap_or_default(),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => return page.cookies(&url),
         };
-        serde_json::Value::Array(
+        let cookies = serde_json::Value::Array(
             cookies
                 .iter()
                 .map(|c| {
@@ -2312,16 +2434,36 @@ impl Browser {
                     })
                 })
                 .collect(),
-        )
+        );
+        let (sender, receiver) = smol::channel::bounded(1);
+        sender.try_send(cookies).ok();
+        receiver
+    }
+
+    /// Goes one step back or forward in the history; `started` is false at its end.
+    #[cfg(target_os = "macos")]
+    fn go(&self, back: bool, cx: &App) -> Navigation {
+        match &self.view {
+            PageView::System(view) => {
+                let nav = crate::browser_nav::go(&webview(view, cx), back);
+                self.allow_files(nav.expect.as_deref().and_then(file_root));
+                nav
+            }
+            #[cfg(chromium)]
+            PageView::Chromium(page) => match page.history(back) {
+                Some(expect) => {
+                    // Before the step: the engine may ask about it at once.
+                    self.allow_files(file_root(&expect));
+                    page.go(back, expect)
+                }
+                None => Navigation { started: false, expect: None, handle: None },
+            },
+        }
     }
 
     pub fn back(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
-        {
-            let nav = crate::browser_nav::go(&self.webview(cx), true);
-            self.allow_files(nav.expect.as_deref().and_then(file_root));
-            nav
-        }
+        return self.go(true, cx);
         #[cfg(not(target_os = "macos"))]
         {
             #[cfg(not(script_world))]
@@ -2338,11 +2480,7 @@ impl Browser {
 
     pub fn forward(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
-        {
-            let nav = crate::browser_nav::go(&self.webview(cx), false);
-            self.allow_files(nav.expect.as_deref().and_then(file_root));
-            nav
-        }
+        return self.go(false, cx);
         #[cfg(not(target_os = "macos"))]
         {
             #[cfg(not(script_world))]
@@ -2385,6 +2523,15 @@ impl Browser {
         }
         let view = match &self.view {
             PageView::System(view) => view.read(cx),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => {
+                let area = self.area.get();
+                let area = (f64::from(area.0), f64::from(area.1));
+                let (width, height) = park_size(device, page.size(), area, None);
+                page.focus_app();
+                page.park(width, height);
+                return Ok(());
+            }
         };
         let page = view.raw().webview();
         keep_focus(Some(&page), || park(view, &page, self.area.get(), device))
@@ -2442,12 +2589,14 @@ impl Browser {
             self.shown = shown;
             #[cfg(target_os = "macos")]
             if shown {
-                use wry::WebViewExtMacOS as _;
-                let view = match &self.view {
-                    PageView::System(view) => view.read(cx),
-                };
-                let page = view.raw().webview();
-                let _ = keep_focus(Some(&page), || view.set_visible(true));
+                match &self.view {
+                    PageView::System(view) => {
+                        let page = webview(view, cx);
+                        let _ = keep_focus(Some(&page), || view.read(cx).set_visible(true));
+                    }
+                    #[cfg(chromium)]
+                    PageView::Chromium(page) => page.unpark(),
+                }
             }
             #[cfg(not(target_os = "macos"))]
             match &self.view {
@@ -2470,14 +2619,16 @@ impl Browser {
     /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
     #[cfg(debug_assertions)]
     pub(crate) fn page_state(&self, window: &Window, cx: &App) -> serde_json::Value {
-        let view = match &self.view {
-            PageView::System(view) => view.read(cx),
+        let (visible, b) = match &self.view {
+            PageView::System(view) => (view.read(cx).visible(), view.read(cx).bounds()),
+            // Its place is only in `native`.
+            #[cfg(chromium)]
+            PageView::Chromium(_) => (true, Bounds::default()),
         };
-        let b = view.bounds();
         serde_json::json!({
             "shown": self.shown,
             // gpui는 창 밖에 치운 웹뷰도 보이는 것으로 안다. 창에서 보이는지를 적는다.
-            "visible": view.visible() && self.shown,
+            "visible": visible && self.shown,
             "bounds": [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)],
             "focused": self.focus.is_focused(window)
                 || self.address.read(cx).focus_handle(cx).is_focused(window),
@@ -2492,12 +2643,9 @@ impl Browser {
     /// 운영체제 웹뷰의 실제 자리(창 왼쪽 위 원점, [x, y, 너비, 높이])와 숨김. gpui가 아는 자리와 어긋나는지 본다.
     #[cfg(all(debug_assertions, target_os = "macos"))]
     fn native_frame(&self, cx: &App) -> serde_json::Value {
-        use objc2_app_kit::NSView;
-        use wry::WebViewExtMacOS as _;
-        let webview = match &self.view {
-            PageView::System(view) => view.read(cx).raw().webview(),
+        let Some(view) = self.native_view(cx) else {
+            return serde_json::Value::Null;
         };
-        let view: &NSView = &webview;
         let Some(window) = view.window() else {
             return serde_json::Value::Null;
         };
@@ -2508,7 +2656,7 @@ impl Browser {
         let h = content.frame().size.height;
         serde_json::json!({
             "frame": [f.origin.x, h - f.origin.y - f.size.height, f.size.width, f.size.height],
-            "hidden": out_of_view(view),
+            "hidden": out_of_view(&view),
         })
     }
 
@@ -2521,6 +2669,8 @@ impl Browser {
     fn page_frame(&self) -> WebFrame {
         match &self.view {
             PageView::System(view) => WebFrame::new("browser-page").webview(view.clone()),
+            #[cfg(chromium)]
+            PageView::Chromium(page) => WebFrame::new("browser-page").child(page.element()),
         }
     }
 
@@ -2530,6 +2680,11 @@ impl Browser {
             self.zoom = zoom;
             match &self.view {
                 PageView::System(view) => view.read(cx).set_zoom(zoom).ok(),
+                #[cfg(chromium)]
+                PageView::Chromium(page) => {
+                    page.set_zoom(zoom);
+                    Some(())
+                }
             };
         }
     }
@@ -3093,15 +3248,15 @@ impl Render for Browser {
         // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
         let cursor = self.cursor;
         #[cfg(target_os = "macos")]
-        let page = {
-            use wry::WebViewExtMacOS as _;
-            match &self.view {
-                PageView::System(view) => view.read(cx).raw().webview(),
-            }
-        };
+        let page = self.native_view(cx);
+        // The system web view is told by its `WebFrame`.
+        #[cfg(chromium)]
+        if let PageView::Chromium(page) = &self.view {
+            page.set_dark(gpui_cn::ActiveTheme::theme(cx).is_dark());
+        }
         let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
             #[cfg(target_os = "macos")]
-            let page_on_top = page_on_top(&page);
+            let page_on_top = page.as_deref().is_some_and(|page| page_on_top(page));
             #[cfg(not(target_os = "macos"))]
             let page_on_top = true;
             mouse_on_page(bounds, at, page_on_top)
@@ -3404,6 +3559,12 @@ impl Render for Browser {
                     .child(frame),
             )
     }
+}
+
+#[cfg(target_os = "macos")]
+fn webview(view: &Entity<WebView>, cx: &App) -> objc2::rc::Retained<wry::WryWebView> {
+    use wry::WebViewExtMacOS as _;
+    view.read(cx).raw().webview()
 }
 
 /// Makes the web view. macOS uses the default store (kept on disk) or the named session's store,
@@ -3784,10 +3945,11 @@ fn page_of(
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use objc2::Message as _;
     use objc2_foundation::NSObjectProtocol as _;
-    let webview = objc2::runtime::AnyClass::get(c"WKWebView")?;
+    // The Chromium engine's class exists only once it is loaded.
+    let pages = [c"WKWebView", c"CefBrowserHostView"].map(objc2::runtime::AnyClass::get);
     let mut view = responder.downcast_ref::<objc2_app_kit::NSView>()?.retain();
     loop {
-        if view.isKindOfClass(webview) {
+        if pages.iter().flatten().any(|page| view.isKindOfClass(page)) {
             return Some(view);
         }
         // SAFETY: 메인 스레드에서 AppKit 뷰 계층을 읽기만 한다.
@@ -4021,8 +4183,9 @@ fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Noti
     }
 }
 
-/// Writes a screenshot from WebView2 (base64 PNG) to the shot folder and passes on its path.
-#[cfg(target_os = "windows")]
+/// Writes a screenshot from the DevTools protocol (base64 PNG) to the shot folder and passes on its
+/// path.
+#[cfg(any(target_os = "windows", chromium))]
 fn save_shot(
     shot: smol::channel::Receiver<Result<String, String>>,
     done: impl FnOnce(Result<std::path::PathBuf, String>) + 'static,
@@ -4030,9 +4193,9 @@ fn save_shot(
 ) {
     cx.spawn(async move |_| {
         let png = match shot.recv().await {
-            Ok(Ok(data)) => base64_decode(&data).ok_or_else(|| "WebView2 sent a broken PNG".to_owned()),
+            Ok(Ok(data)) => base64_decode(&data).ok_or_else(|| "the browser engine sent a broken PNG".to_owned()),
             Ok(Err(error)) => Err(error),
-            Err(_) => Err("WebView2 did not take the screenshot".to_owned()),
+            Err(_) => Err("the browser engine did not take the screenshot".to_owned()),
         };
         done(png.and_then(|png| crate::page_shot::write(&png)));
     })

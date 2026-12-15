@@ -897,6 +897,9 @@ impl CozzleApp {
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::pty_client::shutdown();
             }
+            // Last, and before the run loop ends: the engine needs it to close its pages.
+            #[cfg(chromium)]
+            crate::cef_runtime::shut_down();
             async {}
         })
         .detach();

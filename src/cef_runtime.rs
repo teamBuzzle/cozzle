@@ -1,0 +1,484 @@
+//! The optional Chromium engine (cargo feature `chromium-engine`, macOS only, off in releases).
+//!
+//! This file loads the engine from the app bundle, starts it on the app's own run loop, keeps one
+//! request context per browser session and stops it again. A tab's page is in `browser_cef.rs`.
+//!
+//! The framework and its helper apps sit in `Contents/Frameworks` of the running bundle
+//! (`scripts/chromium-runtime.sh` puts them there). The helpers' sandbox only lets them read below
+//! the main bundle, so no other place works with the sandbox on.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use cef::*;
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::{msg_send, sel};
+use objc2_foundation::NSString;
+
+/// The engine version this build speaks to. The C interface changes between versions, so another
+/// one is refused before anything is loaded. `the_engine_version_matches_the_crate` ties it to
+/// the crate in Cargo.lock; `scripts/chromium-runtime.sh` reads it from here.
+pub const VERSION: &str = "158.0.7";
+const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
+const HELPER: &str = "cozzle Helper";
+
+/// Set once the engine is shut down, or about to be. Pumps still queued on the main thread and
+/// pages that outlive it must not call into the engine afterwards.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+/// Whether the slow fallback pump is running (`keep_pumping`).
+static TICKING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The result of the one start attempt; the engine cannot be started twice in a process.
+    static STARTED: RefCell<Option<Result<(), String>>> = const { RefCell::new(None) };
+    static CONTEXTS: RefCell<HashMap<Option<String>, RequestContext>> = RefCell::new(HashMap::new());
+    /// Session folders deleted in this run. The engine may still hold them open, so a session with
+    /// the same name gets a new folder.
+    static RETIRED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    static HANDLING_EVENT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether new browser tabs use Chromium: a developer switch, read once. There is no setting yet.
+pub fn requested() -> bool {
+    static REQUESTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REQUESTED.get_or_init(|| std::env::var("COZZLE_CHROMIUM").is_ok_and(|value| value == "1"))
+}
+
+/// Whether engine objects may still be used.
+pub fn running() -> bool {
+    !STOPPED.load(Ordering::Relaxed) && STARTED.with_borrow(|s| matches!(s, Some(Ok(()))))
+}
+
+/// Starts the engine on first use. A failure stays for the rest of the run.
+pub fn start() -> Result<(), String> {
+    if STOPPED.load(Ordering::Relaxed) {
+        return Err("the Chromium engine is already stopped".into());
+    }
+    if let Some(result) = STARTED.with_borrow(Clone::clone) {
+        return result;
+    }
+    let result = try_start();
+    STARTED.with_borrow_mut(|s| *s = Some(result.clone()));
+    result
+}
+
+fn try_start() -> Result<(), String> {
+    let frameworks = frameworks_dir().ok_or("Chromium tabs need cozzle to run from its app bundle")?;
+    check_runtime(&frameworks)?;
+    let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
+    make_private_dir(&profile)?;
+    load(&frameworks)?;
+    add_engine_app_protocol()?;
+    let text = |path: &Path| CefString::from(path.to_string_lossy().as_ref());
+    let helper = frameworks.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
+    let settings = Settings {
+        // Helpers run in the engine's sandbox; there is no switch to turn it off.
+        no_sandbox: 0,
+        external_message_pump: 1,
+        // The app's own arguments and any debugging port among them never reach the engine.
+        command_line_args_disabled: 1,
+        remote_debugging_port: 0,
+        persist_session_cookies: 1,
+        framework_dir_path: text(&frameworks.join(FRAMEWORK)),
+        browser_subprocess_path: text(&helper),
+        root_cache_path: text(&profile),
+        cache_path: text(&profile.join("Default")),
+        log_file: text(&profile.join("engine.log")),
+        log_severity: LogSeverity::ERROR,
+        // cozzle has its own crash reports (`crash.rs`).
+        disable_signal_handlers: 1,
+        ..Default::default()
+    };
+    let args = cef::args::Args::new();
+    let mut app = EngineApp::new();
+    let started =
+        initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut());
+    if started != 1 {
+        return Err("the Chromium engine did not start; another cozzle may be using its profile".into());
+    }
+    Ok(())
+}
+
+/// `Contents/Frameworks` of the running app bundle.
+fn frameworks_dir() -> Option<PathBuf> {
+    frameworks_of(&std::env::current_exe().ok()?.canonicalize().ok()?)
+}
+
+fn frameworks_of(exe: &Path) -> Option<PathBuf> {
+    let contents = exe.parent()?.parent()?;
+    let is_bundle = exe.parent()?.file_name()? == "MacOS" && contents.file_name()? == "Contents";
+    is_bundle.then(|| contents.join("Frameworks"))
+}
+
+/// Whether the app bundle at `app` holds the engine. An update replaces the whole bundle, so the
+/// updater asks first (`update::install`).
+pub fn bundled_in(app: &Path) -> bool {
+    app.join("Contents/Frameworks").join(FRAMEWORK).exists()
+}
+
+/// Checks that the engine is there, has the version this build was made for, and may be loaded.
+fn check_runtime(frameworks: &Path) -> Result<(), String> {
+    let framework = frameworks.join(FRAMEWORK);
+    let Some(found) = framework_version(&framework) else {
+        return Err("this cozzle has no Chromium engine; run scripts/chromium-runtime.sh on the app bundle".into());
+    };
+    if !version_matches(&found) {
+        return Err(format!("the Chromium engine in the app is {found}, but this cozzle needs {VERSION}"));
+    }
+    // macOS refuses to load a quarantined library, with an error that does not say why.
+    if is_quarantined(&framework.join(FRAMEWORK_BINARY)) {
+        return Err("the Chromium engine is quarantined by macOS; install it with scripts/chromium-runtime.sh".into());
+    }
+    Ok(())
+}
+
+/// The framework's version is `<VERSION>.<build>`.
+fn version_matches(found: &str) -> bool {
+    found.strip_prefix(VERSION).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+fn framework_version(framework: &Path) -> Option<String> {
+    let plist = framework.join("Resources/Info.plist");
+    // SAFETY: Foundation public API; a missing or broken file gives nil.
+    unsafe {
+        let path = NSString::from_str(plist.to_str()?);
+        let info: Option<objc2::rc::Retained<AnyObject>> =
+            msg_send![objc2::class!(NSDictionary), dictionaryWithContentsOfFile: &*path];
+        let version: Option<objc2::rc::Retained<AnyObject>> =
+            msg_send![&*info?, objectForKey: &*NSString::from_str("CFBundleShortVersionString")];
+        Some(version?.downcast::<NSString>().ok()?.to_string())
+    }
+}
+
+fn is_quarantined(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: asks only for the attribute's size; both strings are NUL terminated.
+    unsafe {
+        libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0) >= 0
+    }
+}
+
+fn load(frameworks: &Path) -> Result<(), String> {
+    let binary = frameworks.join(FRAMEWORK).join(FRAMEWORK_BINARY);
+    let path = CString::new(binary.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: a NUL-terminated path to the library inside our own bundle, checked above.
+    let loaded = unsafe { load_library(Some(&*path.as_ptr().cast())) };
+    if loaded != 1 {
+        return Err("the Chromium engine could not be loaded".into());
+    }
+    // Picks the interface version for every later call.
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    Ok(())
+}
+
+/// The profile folder, apart from the system web view's data. Nothing is copied between them.
+fn profile_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+    Some(PathBuf::from(home).join("Library/Application Support/cozzle/chromium"))
+}
+
+/// Cookies and site data are private: nobody else may read the folder.
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    const OWNER_ONLY: u32 = 0o700;
+    let failed = |e: std::io::Error| format!("could not make {}: {e}", dir.display());
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(OWNER_ONLY)).map_err(failed)
+}
+
+/// The store of the default session (None) or of a named one. Tabs of a session share it.
+pub fn context(session: Option<&str>) -> Result<RequestContext, String> {
+    let key = session.map(str::to_owned);
+    if let Some(context) = CONTEXTS.with_borrow(|c| c.get(&key).cloned()) {
+        return Ok(context);
+    }
+    let context = match session {
+        None => request_context_get_global_context(),
+        Some(name) => {
+            crate::browser_session::check_name(name)?;
+            let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
+            let dir = RETIRED.with_borrow(|retired| session_dir(&profile, name, retired));
+            make_private_dir(&dir)?;
+            let settings = RequestContextSettings {
+                cache_path: CefString::from(dir.to_string_lossy().as_ref()),
+                persist_session_cookies: 1,
+                ..Default::default()
+            };
+            request_context_create_context(Some(&settings), None)
+        }
+    };
+    let context = context.ok_or("the Chromium engine made no store for this session")?;
+    CONTEXTS.with_borrow_mut(|c| c.insert(key, context.clone()));
+    Ok(context)
+}
+
+/// The folder of a named session: the first of `session-<name>.0`, `.1`, … not deleted in this run.
+fn session_dir(profile: &Path, name: &str, retired: &[PathBuf]) -> PathBuf {
+    let number = (0..).find(|n| !retired.contains(&profile.join(format!("session-{name}.{n}"))));
+    profile.join(format!("session-{name}.{}", number.unwrap_or(0)))
+}
+
+/// Deletes a closed session's data, or every session's with None. The default store stays; a tab
+/// clears it (`browser_cef::CefPage::clear_site_data`).
+pub fn delete_sessions(name: Option<&str>) -> Result<(), String> {
+    let Some(entries) = profile_dir().and_then(|profile| std::fs::read_dir(profile).ok()) else {
+        return Ok(()); // No profile yet, so no sessions.
+    };
+    let is_deleted = |session: &str| name.is_none_or(|name| name == session);
+    CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !key.as_deref().is_some_and(is_deleted)));
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().and_then(session_of_dir).is_some_and(is_deleted) {
+            continue;
+        }
+        let dir = entry.path();
+        RETIRED.with_borrow_mut(|retired| retired.push(dir.clone()));
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// The session a profile subfolder belongs to (`session-<name>.<number>`).
+fn session_of_dir(file: &str) -> Option<&str> {
+    let (session, number) = file.strip_prefix("session-")?.rsplit_once('.')?;
+    number.parse::<u32>().is_ok().then_some(session)
+}
+
+/// Stops the engine: closes every page, waits until the engine let go of them, then shuts it down.
+/// Runs while the app quits, on the main thread, before the run loop ends.
+pub fn shut_down() {
+    if !running() {
+        return;
+    }
+    const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+    let deadline = Instant::now() + CLOSE_TIMEOUT;
+    crate::browser::close_chromium_pages();
+    while crate::browser::chromium_pages() > 0 && Instant::now() < deadline {
+        do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    STOPPED.store(true, Ordering::Relaxed);
+    CONTEXTS.with_borrow_mut(HashMap::clear);
+    if crate::browser::chromium_pages() > 0 {
+        // Shutting down under a live page crashes; the process ends anyway and the helpers with it.
+        eprintln!("cozzle: a Chromium page did not close in time; the engine was left running");
+        return;
+    }
+    shutdown();
+}
+
+/// Switches for the engine's main process (name, value).
+const SWITCHES: &[(&str, &str)] = &[
+    // No Keychain item: an ad-hoc signed build would ask for it again after every update. Cookies
+    // on disk are then protected by folder permissions, as the system web view's are.
+    ("use-mock-keychain", ""),
+    ("no-first-run", ""),
+    ("disable-background-networking", ""),
+    ("disable-component-update", ""),
+    ("disable-domain-reliability", ""),
+    ("disable-sync", ""),
+    // Agents work in tabs the user does not see, so covered and parked pages keep running
+    // (the system web view does the same, see `keep_visible_when_covered` in browser.rs).
+    ("disable-backgrounding-occluded-windows", ""),
+    ("disable-renderer-backgrounding", ""),
+    ("disable-background-timer-throttling", ""),
+    ("disable-features", "MacWebContentsOcclusion"),
+    // Passkeys are refused in the page too (`browser_passkeys.js`).
+    ("disable-blink-features", "WebAuth"),
+];
+
+wrap_app! {
+    struct EngineApp;
+
+    impl App {
+        fn on_before_command_line_processing(
+            &self,
+            process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            let is_browser_process = process_type.is_none_or(|kind| kind.to_string().is_empty());
+            let Some(line) = command_line.filter(|_| is_browser_process) else { return };
+            for (name, value) in SWITCHES {
+                let name = CefString::from(*name);
+                if value.is_empty() {
+                    line.append_switch(Some(&name));
+                } else {
+                    line.append_switch_with_value(Some(&name), Some(&CefString::from(*value)));
+                }
+            }
+        }
+
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(PumpHandler::new())
+        }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct PumpHandler;
+
+    impl BrowserProcessHandler {
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            // May arrive on any thread; the work itself must run on the main thread.
+            on_main_after(Duration::from_millis(delay_ms.max(0) as u64), pump);
+        }
+
+        fn on_already_running_app_relaunch(
+            &self,
+            _command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            // Another cozzle tried to use this profile. The default would open a window of its own.
+            1
+        }
+    }
+}
+
+/// Runs `work` on the main thread after the current event.
+pub fn on_main(work: impl FnOnce() + Send + 'static) {
+    on_main_after(Duration::ZERO, work);
+}
+
+fn on_main_after(delay: Duration, work: impl FnOnce() + Send + 'static) {
+    let when = dispatch2::DispatchTime::try_from(delay).unwrap_or(dispatch2::DispatchTime::NOW);
+    dispatch2::DispatchQueue::main().after(when, work).ok();
+}
+
+fn pump() {
+    if !STOPPED.load(Ordering::Relaxed) {
+        do_message_loop_work();
+    }
+}
+
+/// The engine does not always ask for the next pump (answers stalled without this), so it is also
+/// pumped on a slow fixed tick while any page is open, as its own sample apps do.
+pub fn keep_pumping() {
+    if !TICKING.swap(true, Ordering::Relaxed) {
+        tick();
+    }
+}
+
+fn tick() {
+    const INTERVAL: Duration = Duration::from_millis(30);
+    if STOPPED.load(Ordering::Relaxed) || crate::browser::chromium_pages() == 0 {
+        TICKING.store(false, Ordering::Relaxed);
+        return;
+    }
+    on_main_after(INTERVAL, || {
+        pump();
+        tick();
+    });
+}
+
+extern "C-unwind" fn is_handling_send_event(_: *mut AnyObject, _: Sel) -> Bool {
+    Bool::new(HANDLING_EVENT.get())
+}
+
+extern "C-unwind" fn set_handling_send_event(_: *mut AnyObject, _: Sel, value: Bool) {
+    HANDLING_EVENT.set(value.as_bool());
+}
+
+extern "C-unwind" fn send_event(this: *mut AnyObject, _: Sel, event: *mut AnyObject) {
+    let was_handling = HANDLING_EVENT.replace(true);
+    // SAFETY: AppKit calls this on the live application object; the superclass has the method.
+    unsafe {
+        let _: () = msg_send![super(&*this, objc2::class!(NSApplication)), sendEvent: event];
+    }
+    HANDLING_EVENT.set(was_handling);
+}
+
+/// The engine asks the application object whether it is handling an event. gpui registers its own
+/// application class without those methods, so they are added to it.
+fn add_engine_app_protocol() -> Result<(), String> {
+    type Asks = extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool;
+    type Sets = extern "C-unwind" fn(*mut AnyObject, Sel, Bool);
+    type Sends = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+    let class = AnyClass::get(c"GPUIApplication").ok_or("the application object is not gpui's")?;
+    let class = class as *const AnyClass as *mut AnyClass;
+    // SAFETY: main thread; each function has the shape its type string says.
+    unsafe {
+        let add = |name: Sel, imp: Imp, types: &std::ffi::CStr| {
+            objc2::ffi::class_addMethod(class, name, imp, types.as_ptr()).as_bool()
+        };
+        let asks = std::mem::transmute::<Asks, Imp>(is_handling_send_event);
+        let sets = std::mem::transmute::<Sets, Imp>(set_handling_send_event);
+        let sends = std::mem::transmute::<Sends, Imp>(send_event);
+        let added = add(sel!(isHandlingSendEvent), asks, c"B@:")
+            && add(sel!(setHandlingSendEvent:), sets, c"v@:B")
+            && add(sel!(sendEvent:), sends, c"v@:@");
+        if !added {
+            return Err("gpui's application class already handles events its own way".into());
+        }
+        for name in [c"CrAppProtocol", c"CrAppControlProtocol", c"CefAppProtocol"] {
+            let protocol = objc2::ffi::objc_getProtocol(name.as_ptr());
+            if !protocol.is_null() {
+                objc2::ffi::class_addProtocol(class, protocol);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_version_matches_the_crate() {
+        let lock = include_str!("../Cargo.lock");
+        let entry = lock.split("[[package]]").find(|p| p.contains("name = \"cef\"\n")).unwrap();
+        assert!(entry.contains(&format!("+{VERSION}\"")), "{entry}");
+    }
+
+    #[test]
+    fn only_the_wanted_engine_version_is_loaded() {
+        assert!(version_matches("158.0.7"));
+        assert!(version_matches("158.0.7.0"));
+        assert!(!version_matches("158.0.70"));
+        assert!(!version_matches("157.0.7"));
+        assert!(!version_matches(""));
+    }
+
+    #[test]
+    fn the_engine_is_looked_for_only_inside_the_bundle() {
+        let bundled = Path::new("/A/cozzle.app/Contents/MacOS/cozzle");
+        assert_eq!(frameworks_of(bundled).as_deref(), Some(Path::new("/A/cozzle.app/Contents/Frameworks")));
+        assert_eq!(frameworks_of(Path::new("/A/target/debug/cozzle")), None);
+    }
+
+    #[test]
+    fn a_missing_engine_is_a_clear_error() {
+        let error = check_runtime(Path::new("/nonexistent")).unwrap_err();
+        assert!(error.contains("no Chromium engine"), "{error}");
+    }
+
+    #[test]
+    fn a_deleted_session_gets_a_new_folder() {
+        let profile = Path::new("/p");
+        let first = session_dir(profile, "qa", &[]);
+        assert_eq!(first, Path::new("/p/session-qa.0"));
+        assert_eq!(session_dir(profile, "qa", &[first]), Path::new("/p/session-qa.1"));
+    }
+
+    #[test]
+    fn session_folders_are_told_apart() {
+        assert_eq!(session_of_dir("session-qa.0"), Some("qa"));
+        assert_eq!(session_of_dir("session-qa-2.12"), Some("qa-2"));
+        assert_eq!(session_of_dir("session-qa"), None);
+        assert_eq!(session_of_dir("Default"), None);
+    }
+
+    #[test]
+    fn no_switch_weakens_the_sandbox_or_opens_a_port() {
+        for (name, _) in SWITCHES {
+            assert!(!name.contains("sandbox") && !name.contains("remote-debugging"), "{name}");
+        }
+    }
+}
