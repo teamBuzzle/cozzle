@@ -75,7 +75,8 @@ jobs:
     if: needs.version.outputs.fresh == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Only a tag is pushed, which the main ruleset does not cover, so GITHUB_TOKEN is enough. A tag pushed
-    # with GITHUB_TOKEN starts no other workflow; none listens for tags or releases.
+    # with GITHUB_TOKEN starts no other workflow; none listens for tags or releases (the winget jobs at the
+    # end of this file are called directly for that reason).
     permissions:
       contents: write
     env:
@@ -374,7 +375,8 @@ jobs:
       - name: Build
         run: cargo build --release --locked
       - name: Package
-        # 실행 파일을 zip 맨 위에 둔다(packaging/winget의 NestedInstallerFiles가 그 자리를 본다).
+        # Both executables sit at the top of the zip: packaging/winget (NestedInstallerFiles) and the app's
+        # own update expect them there.
         run: |
           mkdir -p dist
           cd target/release
@@ -537,3 +539,34 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
           fi
           gh release edit "$TAG" --draft=false --latest
+
+  # Windows package repository (microsoft/winget-pkgs). First the manifests of this release are checked
+  # on a Windows machine, then a pull request with them is opened upstream. Its review is upstream's.
+  winget-check:
+    needs: [version, build-windows, finalize]
+    if: ${{ !cancelled() && needs.finalize.result == 'success' && needs.build-windows.result == 'success' }}
+    uses: ./.github/workflows/winget.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+
+  winget:
+    needs: [version, winget-check]
+    if: ${{ !cancelled() && needs.winget-check.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      # A classic token (public_repo) of the account that owns the winget-pkgs fork and signed
+      # Microsoft's CLA. Without it this job only says so. See docs/MAINTAINING.md.
+      WINGET_PKGS_TOKEN: ${{ secrets.WINGET_PKGS_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open the pull request upstream
+        run: |
+          if [ -z "$WINGET_PKGS_TOKEN" ]; then
+            echo "::notice::WINGET_PKGS_TOKEN is not set; no pull request was opened for $TAG."
+            exit 0
+          fi
+          GH_TOKEN="$WINGET_PKGS_TOKEN" WINGET_VALIDATED=true WINGET_CLA_SIGNED=true scripts/winget-submit.sh submit "$TAG"

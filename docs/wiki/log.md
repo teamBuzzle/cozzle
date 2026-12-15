@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-16
+
+* **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
+
 ## 2026-12-15
 
 * **Fix**: Getting Started, Platform Support and Security and Privacy no longer mention winget, because the winget package is not published; the wording comes back when the manifest in `packaging/winget` is submitted. The landing pages dropped it too.
