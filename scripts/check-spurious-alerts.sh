@@ -47,14 +47,14 @@ wait_file() {
   done
 }
 dump() { rm -f "$tmp/out/$1.json"; send 'wait 300' 'draw' 'wait 300' 'draw' "dump $tmp/out/$1.json"; wait_file "$tmp/out/$1.json"; }
-cli() { "$COZZLE_CLI" "$@"; }
+cli() { "$app_cli" "$@"; }
 fail=0
 check() { # name jq file
   if jq -e "$2" "$tmp/out/$3.json" >/dev/null; then echo "ok   $1"; else echo "FAIL $1 ($2)" >&2; fail=1; fi
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$COZZLE_CLI" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 ev() { printf '{"hook_event_name":"%s","session_id":"s9"%s}' "$1" "${2:-}"; }
 

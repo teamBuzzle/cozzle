@@ -110,11 +110,11 @@ wait_for b0
   { echo "FAIL 위 칸에 마우스를 쓰는 프로그램이 없습니다" >&2; jq -c '.terminals' "$tmp/out/b0.json" >&2; exit 1; }
 both_ways b0 "아래로 나눔"
 
-# 앱 제어 명령(cozzle-cli). 이 시험 앱이 임시 XDG_RUNTIME_DIR에 적은 주소·토큰으로만 부른다.
+# App control commands, with the address and token this test's app wrote.
 cli() {
   ep=$tmp/run/cozzle/app-$pid.json
   COZZLE_ADDR=$(jq -r .addr "$ep") COZZLE_TOKEN=$(jq -r .token "$ep") COZZLE_PID=$pid \
-    "$bin/cozzle-cli" "$@" > /dev/null
+    "$app_cli" "$@" > /dev/null
 }
 state() { dump "$1"; wait_for "$1"; }
 browsers() { jq -c '[.tabs[] | select(.kind == "browser") | .id]' "$tmp/out/$1.json"; }

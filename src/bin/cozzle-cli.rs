@@ -6,12 +6,17 @@
 // Code behind macOS-only features (the tmux shim and unix terminal host) is unused on
 // Linux and Windows; CI runs Clippy with -D warnings on all three.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Tests start their helper programs directly (see clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
+
+#[path = "../background.rs"]
+mod background;
 
 #[path = "../crash.rs"]
 #[allow(dead_code)]
@@ -425,7 +430,8 @@ fn tmux(args: &[String]) -> ExitCode {
 }
 
 /// PATH에서 이 실행 파일이 아닌 진짜 tmux를 찾아 그것으로 바뀐다.
-/// cozzle 표시가 있던 셸이면 `TMUX`를 지워, 진짜 tmux가 자기 안이라고 여기지 않게 한다.
+/// From a shell with the cozzle mark, `TMUX` is removed so that the real tmux does not think it is
+/// nested.
 #[cfg(unix)]
 fn real_tmux(args: &[String], ours: bool) -> ExitCode {
     use std::os::unix::process::CommandExt as _;
@@ -439,11 +445,14 @@ fn real_tmux(args: &[String], ours: bool) -> ExitCode {
         eprintln!("cozzle: tmux: command not found");
         return ExitCode::from(127);
     };
+    #[allow(clippy::disallowed_methods, reason = "the user's tmux takes over this terminal")]
     let mut command = std::process::Command::new(real);
     command.args(args);
     if ours {
         command.env_remove("TMUX").env_remove("TMUX_PANE");
     }
+    // A real tmux may drop images, so Claude Code inside it has to check for itself.
+    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
     let error = command.exec();
     eprintln!("cozzle: tmux: {error}");
     ExitCode::FAILURE
@@ -1000,6 +1009,7 @@ const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 /// What `<agent> --version` prints, from the same program `agent-args` launches. None when it is not
 /// found, fails or takes longer than `VERSION_TIMEOUT`.
 fn agent_version(agent: &str) -> Option<String> {
+    #[allow(clippy::disallowed_methods, reason = "shares the console of the user's terminal")]
     let mut child = std::process::Command::new(agent_bin::find(agent)?)
         .arg("--version")
         .stdin(std::process::Stdio::null())
@@ -1237,6 +1247,7 @@ fn remote_git(args: &[String]) -> ExitCode {
         Ok(script) => script,
         Err(error) => return fail(&error),
     };
+    #[allow(clippy::disallowed_methods, reason = "shares the console this command was started with")]
     let mut ssh = std::process::Command::new("ssh");
     ssh.args(remote::exec_command(&target, &script));
     #[cfg(unix)]
@@ -1505,6 +1516,7 @@ fn prune_old(dir: &std::path::Path) {
 /// 사용자 상태 줄 명령을 Claude Code처럼 셸로 돌린다. 시간을 넘기거나 실패하면 `None`.
 fn run_status_command(command: &str, cwd: &std::path::Path, input: &[u8]) -> Option<Vec<u8>> {
     use std::process::{Command, Stdio};
+    #[allow(clippy::disallowed_methods, reason = "shares the console of the agent's terminal")]
     let mut cmd = Command::new("sh");
     cmd
         .args(["-c", command])

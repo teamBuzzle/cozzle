@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::git_ops::{self, NameKind, Op};
 use crate::i18n::{tr, tr_args};
@@ -67,7 +67,7 @@ fn ask(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// 사용자의 git. 그래프 동작과 같은 방식이다.
 fn user_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = crate::background::command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -452,6 +452,7 @@ pub fn merge_and_close_others(worktree: &Path, discard: bool) -> Result<(Merged,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn finds_origin_and_names() {
