@@ -9151,7 +9151,7 @@ impl CozzleApp {
         }
         let pid = std::process::id().to_string();
         let command = if cfg!(target_os = "macos") {
-            std::process::Command::new("caffeinate")
+            crate::background::command("caffeinate")
                 .args(["-dims", "-w", &pid])
                 .spawn()
         } else if cfg!(target_os = "linux") {

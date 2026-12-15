@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
@@ -354,7 +354,7 @@ pub fn adapter_command(adapter: Adapter, workspace: Option<&Path>) -> Option<Vec
             // `-I` leaves out the current folder and PYTHON* variables; `-P -E` keeps user site packages.
             for python in found(&["python3"]) {
                 for flags in [&["-I"][..], &["-P", "-E"][..]] {
-                    let has = Command::new(&python)
+                    let has = crate::background::command(&python)
                         .args(flags)
                         .args(["-c", "import debugpy"])
                         .current_dir(neutral_dir())
@@ -380,7 +380,7 @@ pub fn adapter_command(adapter: Adapter, workspace: Option<&Path>) -> Option<Vec
             if !cfg!(target_os = "macos") {
                 return None;
             }
-            let out = Command::new("/usr/bin/xcrun")
+            let out = crate::background::command("/usr/bin/xcrun")
                 .args(["-f", "lldb-dap"])
                 .current_dir(neutral_dir())
                 .stdin(Stdio::null())
