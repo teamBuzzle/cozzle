@@ -57,6 +57,25 @@ cozzle browser call order_code '{"code":"abc"}' --name webmcp-test > fvalid.txt 
 cozzle browser call search_site '{"q":"pasta"}' --name webmcp-test > fsearch.txt 2>&1; echo \$? > fsearch.code
 cozzle browser eval 'JSON.stringify({ guest: document.querySelector("[name=guest]").value, seat: document.querySelector("[name=seat]").value, focused: document.activeElement.textContent, checks })' --name webmcp-test > fchecks.txt 2>&1
 cozzle browser console --name webmcp-test > fconsole.txt 2>&1
+# The tool count behind the address bar badge follows the page without anyone asking for the tools.
+count() { sleep 1; echo "\$1 \$(cozzle browser info --name webmcp-test | sed -n 's/^tools: //p')" >> counts.txt; }
+page() { cozzle browser "\$@" --name webmcp-test > /dev/null 2>&1; }
+badge=http://127.0.0.1:$port/badge.html
+count forms
+page open "\$badge"; count none
+page open "\$badge?n=3"; count three
+page eval 'add("late")'; count registered
+page eval 'remove("late")'; count removed
+page eval 'addForm()'; count form
+page eval 'document.querySelector("form").remove()'; count form-gone
+page eval 'addFrame()'; count frame
+page eval 'document.querySelector("iframe").remove()'; count frame-gone
+page eval 'history.pushState(0, "", "/route")'; count route
+page open "\$badge?n=0"; count next-page
+page back; count back
+page reload; count reload
+page forward; count forward
+page open "\$badge?n=150"; count many
 # A file page has no tools (only https and localhost pages do).
 cozzle browser open "file://$root/tests/fixtures/webmcp/forms.html" --name webmcp-test > ffile-open.txt 2>&1
 cozzle browser tools --name webmcp-test > ffile.txt 2>&1; echo \$? > ffile.code
@@ -74,7 +93,7 @@ pid=$!
 n=0
 until [ -e "$tmp/out/done" ]; do
   n=$((n + 1))
-  [ $n -le 120 ] || { echo "check-webmcp: 결과를 받지 못했습니다" >&2; cat "$tmp/app.log" >&2; exit 1; }
+  [ $n -le 300 ] || { echo "check-webmcp: 결과를 받지 못했습니다" >&2; cat "$tmp/app.log" >&2; exit 1; }
   sleep 1
 done
 
@@ -115,6 +134,9 @@ done
 grep -q '"guest":"Kim"' fchecks.txt && grep -q '"seat":"out"' fchecks.txt && grep -q '"focused":"Book"' fchecks.txt || fail "filled fields"
 grep -q '"agentInvoked":true' fchecks.txt && grep -q '"activated":"search_site"' fchecks.txt && grep -q '"broken":"TypeError"' fchecks.txt || fail "page events"
 grep -q 'WebMCP: Form level `toolname`' fconsole.txt && grep -q 'WebMCP: invalid input schema' fconsole.txt || fail "console warnings"
+counts=$(tr '\n' ' ' < counts.txt)
+[ "$counts" = "forms 3 none 0 three 3 registered 4 removed 3 form 4 form-gone 3 frame 4 frame-gone 3 route 3 next-page 0 back 3 reload 3 forward 0 many 100 " ] \
+  || fail "badge tool count"
 [ "$(cat ffile.code)" = 1 ] || fail "tools on a file page"
 ! grep -q 'webmcp-test\|forms.html' ftabs.txt || fail "webmcp-test tab closed"
 echo "check-webmcp: ok"
