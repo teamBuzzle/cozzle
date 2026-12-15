@@ -113,7 +113,8 @@ expect nocontent /page/e e
 [ -n "${CHECK_CHROMIUM:-}" ] || expect refuse /page/e e
 [ "$(cat hash.code)" = 0 ] || fail "# 이동"
 expect hash '/page/e#x' e
-expect back /page/c c
+# The failed address is in Chromium's history, so one step back is the page before it.
+if [ -n "${CHECK_CHROMIUM:-}" ]; then expect back /page/e e; else expect back /page/c c; fi
 [ -n "${CHECK_CHROMIUM:-}" ] || expect forward /page/e e
 [ "$(cat bg2.code)" = 0 ] || fail "뒤 탭 open"
 expect bg /page/g g

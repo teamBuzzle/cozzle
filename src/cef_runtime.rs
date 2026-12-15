@@ -278,27 +278,61 @@ fn session_of_dir(file: &str) -> Option<&str> {
     number.parse::<u32>().is_ok().then_some(session)
 }
 
-/// Stops the engine: closes every page, waits until the engine let go of them, then shuts it down.
-/// Runs while the app quits, on the main thread, before the run loop ends.
+/// Ends the engine's work: closes every page, waits until the engine let go of them, then saves the
+/// cookies. Runs while the app quits, on the main thread, right before the process ends.
+///
+/// The engine's own `shutdown()` is not called. With this version it waits ten seconds for its
+/// network process, which does not end, and then its watchdog kills the app. The helpers end with
+/// the app either way.
 pub fn shut_down() {
     if !running() {
         return;
     }
     const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
-    let deadline = Instant::now() + CLOSE_TIMEOUT;
-    crate::browser::close_chromium_pages();
-    while crate::browser::chromium_pages() > 0 && Instant::now() < deadline {
-        do_message_loop_work();
-        std::thread::sleep(Duration::from_millis(5));
+    // A page ends when its view is freed. Without pools of their own, references AppKit made on the
+    // way would live until the event that quits the app is over, so never.
+    objc2::rc::autoreleasepool(|_| crate::browser::close_chromium_pages());
+    if !pump_until(CLOSE_TIMEOUT, || crate::browser::chromium_pages() == 0) {
+        eprintln!("cozzle: a Chromium page did not close in time");
+    }
+    // Other site data is written by the helpers when its page closes; cookies wait up to 30 seconds.
+    const SAVE_TIMEOUT: Duration = Duration::from_secs(1);
+    let unsaved = Rc::new(Cell::new(0));
+    for context in CONTEXTS.take().into_values() {
+        let mut saved = CookiesSaved::new(unsaved.clone());
+        if context.cookie_manager(None).is_some_and(|cookies| cookies.flush_store(Some(&mut saved)) == 1) {
+            unsaved.set(unsaved.get() + 1);
+        }
+    }
+    if !pump_until(SAVE_TIMEOUT, || unsaved.get() == 0) {
+        eprintln!("cozzle: Chromium did not save its cookies in time");
     }
     STOPPED.store(true, Ordering::Relaxed);
-    CONTEXTS.with_borrow_mut(HashMap::clear);
-    if crate::browser::chromium_pages() > 0 {
-        // Shutting down under a live page crashes; the process ends anyway and the helpers with it.
-        eprintln!("cozzle: a Chromium page did not close in time; the engine was left running");
-        return;
+}
+
+/// Lets the engine work until `is_done`, or until the time is up (false).
+fn pump_until(timeout: Duration, is_done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !is_done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        objc2::rc::autoreleasepool(|_| do_message_loop_work());
+        std::thread::sleep(Duration::from_millis(5));
     }
-    shutdown();
+    true
+}
+
+wrap_completion_callback! {
+    struct CookiesSaved {
+        unsaved: Rc<Cell<usize>>,
+    }
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            self.unsaved.set(self.unsaved.get().saturating_sub(1));
+        }
+    }
 }
 
 /// Switches for the engine's main process (name, value).
