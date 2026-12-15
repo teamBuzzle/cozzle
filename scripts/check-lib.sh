@@ -41,6 +41,9 @@ for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"
+# When its app has ended, `cozzle-cli` looks for another running app below this folder. Without this it
+# finds the user's real app, and the rest of the test drives that one.
+export XDG_RUNTIME_DIR="$tmp/run"
 export ZDOTDIR="$tmp/zdot" HISTFILE="$tmp/zsh_history" SHELL=/bin/zsh
 
 # check_settings '<json object>': writes the isolated user settings, always with the explicit shell.
@@ -51,6 +54,37 @@ s["terminalShell"] = "/bin/zsh"
 print(json.dumps(s))' > "$tmp/home/.config/cozzle/settings.json"
 }
 check_settings '{}'
+
+# $app_cli: the only way a script may send commands to the app. It runs `cozzle-cli` only when the address
+# and the secret token it would use are the ones a live app wrote into this test's own runtime folder.
+# Otherwise it sends nothing and ends the whole script, also from a subshell or behind `|| true`.
+app_cli=$tmp/app-cli
+cat > "$app_cli" <<CLI
+#!/bin/sh
+tmp='$tmp' script=$$ cli=\${COZZLE_CLI:-'$bin/cozzle-cli'}
+CLI
+cat >> "$app_cli" <<'CLI'
+refuse() {
+  echo "app-cli: $1; nothing was sent" >&2
+  kill -TERM "$script" 2>/dev/null
+  exit 99
+}
+export XDG_RUNTIME_DIR="$tmp/run"
+[ -n "${COZZLE_ADDR:-}" ] && [ -n "${COZZLE_TOKEN:-}" ] || refuse "no test app address"
+target=
+for file in "$tmp"/run/cozzle/app-*.json; do
+  [ -f "$file" ] || continue
+  [ "$(jq -r '.addr + " " + .token' "$file")" = "$COZZLE_ADDR $COZZLE_TOKEN" ] && target=$(jq -r .pid "$file")
+done
+[ -n "$target" ] || refuse "the address is not this test's app"
+# An ended app stays a zombie until the script waits for it, so `kill -0` is not enough.
+case $(ps -o stat= -p "$target" 2>/dev/null) in
+  '' | *Z*) refuse "the test app has ended" ;;
+esac
+export COZZLE_PID="$target"
+exec "$cli" "$@"
+CLI
+chmod +x "$app_cli"
 
 trap check_cleanup EXIT
 # 신호로 끝나도 EXIT 정리가 돌도록 exit로 바꾼다.

@@ -8,7 +8,7 @@
 //! 쓰기는 사용자가 누른 동작이라 보통 git(훅이 돈다), 읽기는 `quiet_git`이다.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::git_ops::{self, Op, PullMode};
 use crate::i18n::tr;
@@ -299,7 +299,7 @@ fn finish_step(root: &Path, args: &[String]) -> (Result<String, String>, After) 
 /// 그 수는 git 안내 글에서 세므로 메시지를 영어로 고정한다.
 // ponytail: 안내 글을 센다. git이 이 문구를 바꾸면 0으로 보인다(해결 자체는 그대로 된다).
 fn user_git(root: &Path, args: &[String]) -> (Result<String, String>, usize) {
-    let output = Command::new("git")
+    let output = crate::background::command("git")
         .arg("-C")
         .arg(root)
         .args(MERGE_CONFIG)
@@ -322,7 +322,7 @@ fn user_git(root: &Path, args: &[String]) -> (Result<String, String>, usize) {
 
 /// 경로를 받는 보통 git. 경로는 `--` 뒤에 글자 그대로 넘긴다.
 fn path_git(root: &Path, args: &[&str], path: &str) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = crate::background::command("git")
         .arg("-C")
         .arg(root)
         .args(args)
@@ -825,7 +825,7 @@ pub fn syntax_merge(root: &Path, rel: &str) -> Result<String, String> {
         for (name, bytes) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
             std::fs::write(path(name), bytes).map_err(|e| e.to_string())?;
         }
-        let status = Command::new(tool)
+        let status = crate::background::command(tool)
             .current_dir(&dir)
             .arg("merge")
             .args([path("base"), path("ours"), path("theirs")])
@@ -866,6 +866,7 @@ pub fn count_in(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn res(base: &str, ours: &str, theirs: &str) -> Option<String> {
         auto_resolve(Some(base), ours, theirs)

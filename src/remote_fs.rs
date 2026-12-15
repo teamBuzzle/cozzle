@@ -33,7 +33,7 @@ pub fn run(target: &Target, script: &str, input: Option<&[u8]>) -> Result<Output
     let ssh = crate::app::test_ui::fake_program("ssh").unwrap_or_else(|| PathBuf::from("ssh"));
     #[cfg(not(test))]
     let ssh = PathBuf::from("ssh");
-    let mut command = Command::new(ssh);
+    let mut command = crate::background::command(ssh);
     command.args(remote::exec_command(target, script));
     finish(command, input)
 }

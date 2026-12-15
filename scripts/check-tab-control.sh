@@ -66,7 +66,6 @@ send 'wait 2500'
 wait_file "$tmp/env"
 . "$tmp/env"
 unset COZZLE_TERM
-export XDG_RUNTIME_DIR=$tmp/run
 a=$COZZLE_TAB
 akey=$COZZLE_TAB_KEY
 bkey=
@@ -76,7 +75,7 @@ as() {
   key=
   [ "$t" = "$a" ] && key=$akey
   [ "$t" = "${b-}" ] && key=$bkey
-  COZZLE_TAB=$t COZZLE_TAB_KEY=$key "$COZZLE_CLI" "$@" 2>&1
+  COZZLE_TAB=$t COZZLE_TAB_KEY=$key "$app_cli" "$@" 2>&1
 }
 id_of() { sed -n 's/^id: //p' | head -1; }
 
@@ -123,7 +122,7 @@ sleep 1
 as "$a" tab read "$c" | grep -q '42xc' && no "d: typed after Deny" || ok "d: nothing typed"
 
 # (f) Naming A without A's key is an unknown caller.
-COZZLE_TAB=$a COZZLE_TAB_KEY= "$COZZLE_CLI" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 &
+COZZLE_TAB=$a COZZLE_TAB_KEY= "$app_cli" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 &
 typing=$!
 sleep 2
 dump f0

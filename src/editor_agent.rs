@@ -7,7 +7,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::sessions::Agent;
@@ -407,7 +407,7 @@ pub fn run_one_shot(
         Agent::Codex => "codex",
     };
     let program: PathBuf = crate::agent_bin::find(name).ok_or(Failure::NotInstalled)?;
-    let mut child = Command::new(program)
+    let mut child = crate::background::command(program)
         .args(one_shot_args(agent))
         .current_dir(cwd)
         .stdin(Stdio::piped())

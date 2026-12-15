@@ -7,7 +7,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -59,7 +59,7 @@ fn query(
 }
 
 fn run(path: &Path, sql: &str, deadline: Duration, max_output: u64) -> Option<Vec<Value>> {
-    let mut child = Command::new(program(path)?)
+    let mut child = crate::background::command(program(path)?)
         .args(["-safe", "-readonly", "-init", if cfg!(windows) { "NUL" } else { "/dev/null" }])
         .args(["-json", "-cmd", ".timeout 500", "-cmd", ".limit length 16000000"])
         .args(["-cmd", "pragma trusted_schema=off"])
@@ -114,6 +114,7 @@ fn program_in(dir: &Path, name: &str, file: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
     use std::time::Instant;
 
     use super::*;
