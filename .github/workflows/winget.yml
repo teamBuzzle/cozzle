@@ -25,7 +25,7 @@ permissions:
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     env:
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
@@ -72,13 +72,19 @@ jobs:
           Write-Host "cozzle-cli help: exit $LASTEXITCODE"
 
           # Keep the installed programs running, as they are when the app updates itself.
-          $held = @(
-            Start-Process "$pkg\cozzle-cli.exe" -ArgumentList 'pty-host' -PassThru -WindowStyle Hidden
-            Start-Process "$pkg\cozzle.exe" -PassThru -WindowStyle Hidden
-          )
+          # Started directly, with their own pipes: a shell launch can stop at a prompt nobody answers here,
+          # and a child holding this step's output would keep the step open.
+          $held = foreach ($start in @('cozzle-cli.exe', 'pty-host'), @('cozzle.exe')) {
+            $info = [System.Diagnostics.ProcessStartInfo]::new("$pkg\$($start[0])")
+            $start | Select-Object -Skip 1 | ForEach-Object { $info.ArgumentList.Add($_) }
+            $info.UseShellExecute = $false
+            $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+            [System.Diagnostics.Process]::Start($info)
+          }
           Start-Sleep 5
+          Write-Host "Download mark on the app: $([bool](Get-Item "$pkg\cozzle.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue))"
           $running = @($held | Where-Object { -not $_.HasExited })
-          Write-Host "Still running: $($running.Name -join ', ')"
+          Write-Host "Still running: $($running.ProcessName -join ', ')"
           if ($running.Count -eq 0) { Write-Host '::warning::No installed program stayed running; the upgrade ran without one.' }
 
           winget upgrade --manifest out @quiet
