@@ -11,6 +11,10 @@ const ABOUT_MAX: usize = 200;
 /// Changes within this time after a read share the next read, so a page cannot keep the app busy.
 const READ_GAP: Duration = Duration::from_millis(200);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest answer the page may hand over, in UTF-16 units, and longest one parsed, in bytes (the web
+/// view quotes and escapes the text). A page over it gets no badge.
+const MAX_ANSWER: usize = 512 * 1024;
+const MAX_PARSED: usize = 4 * MAX_ANSWER;
 /// Panes narrower than this show the badge as an icon only.
 const FULL_BADGE_MIN: f32 = 480.;
 const LIST_WIDTH: f32 = 320.;
@@ -34,9 +38,8 @@ pub(super) struct PageTools {
     list: Vec<PageTool>,
     /// Origin the list was read from.
     origin: String,
-    /// Counts documents, so an answer from the page before is dropped.
-    document: u64,
-    reading: bool,
+    /// The read under way and the pause after it. Dropping it drops the answer.
+    read: Option<Task<()>>,
     /// Something changed during a read: read once more.
     stale: bool,
     open: bool,
@@ -53,8 +56,7 @@ impl PageTools {
         Self {
             list: Vec::new(),
             origin: String::new(),
-            document: 0,
-            reading: false,
+            read: None,
             stale: false,
             open: false,
             open_at_press: false,
@@ -63,9 +65,11 @@ impl PageTools {
         }
     }
 
-    /// Another document is shown: it has no tools until it says so.
+    /// Another document is shown: it has no tools until it says so, and an answer of the one before
+    /// is dropped.
     pub(super) fn new_document(&mut self) {
-        self.document += 1;
+        self.read = None;
+        self.stale = false;
         self.set(Vec::new());
     }
 
@@ -93,9 +97,24 @@ impl PageTools {
     }
 }
 
-/// The runtime's answer as rows to show.
+/// Script that answers the page's list as JSON text. The page can replace every function used here,
+/// but not `typeof` or the length of a string, so nothing over `MAX_ANSWER` reaches the app.
+fn read_script() -> String {
+    format!(
+        "(() => {{ const t = window.__cozzle ? JSON.stringify(window.__cozzle.tools(), \
+         (k, v) => (k === 'inputSchema' ? undefined : v)) : ''; \
+         return typeof t === 'string' && t.length <= {MAX_ANSWER} ? t : ''; }})()"
+    )
+}
+
+/// The page's answer (JSON text inside a JSON string) as rows to show. Everything in it is page
+/// data: a page can answer anything at all.
 fn rows(answer: &str, origin: &str) -> Vec<PageTool> {
-    let listed = serde_json::from_str(answer).unwrap_or_default();
+    if answer.len() > MAX_PARSED {
+        return Vec::new();
+    }
+    let text: String = serde_json::from_str(answer).unwrap_or_default();
+    let listed = serde_json::from_str(&text).unwrap_or_default();
     let (tools, _) = crate::webmcp::tools(&listed, origin);
     tools
         .iter()
@@ -149,7 +168,7 @@ impl Browser {
     /// Reads the page's tools. The read runs cozzle's own runtime, so like `browser tools` it does
     /// not mark the document as scripted or used by an agent.
     pub(super) fn read_page_tools(&mut self, cx: &mut Context<Self>) {
-        if self.page_tools.reading {
+        if self.page_tools.read.is_some() {
             self.page_tools.stale = true;
             return;
         }
@@ -157,10 +176,8 @@ impl Browser {
             self.page_tools.set(Vec::new());
             return;
         };
-        self.page_tools.reading = true;
-        let document = self.page_tools.document;
-        let answer = self.eval("window.__cozzle ? window.__cozzle.tools() : null", cx);
-        cx.spawn(async move |this, cx| {
+        let answer = self.eval(&read_script(), cx);
+        self.page_tools.read = Some(cx.spawn(async move |this, cx| {
             let timeout = cx.background_executor().timer(READ_TIMEOUT);
             let answer = smol::future::or(async { answer.recv().await.ok() }, async {
                 timeout.await;
@@ -168,9 +185,15 @@ impl Browser {
             })
             .await
             .unwrap_or_default();
+            // The page chooses the answer's size and shape, so it is read off the UI thread.
+            let (list, origin) = cx
+                .background_executor()
+                .spawn(async move { (rows(&answer, &origin), origin) })
+                .await;
             this.update(cx, |this, cx| {
-                if this.page_tools.document == document {
-                    this.page_tools.set(rows(&answer, &origin));
+                let is_same_site = crate::logins::origin_of(&this.url(cx)).as_ref() == Some(&origin);
+                if is_same_site && this.page_tools.list != list {
+                    this.page_tools.set(list);
                     this.page_tools.origin = origin;
                     cx.notify();
                 }
@@ -178,14 +201,13 @@ impl Browser {
             .ok();
             cx.background_executor().timer(READ_GAP).await;
             this.update(cx, |this, cx| {
-                this.page_tools.reading = false;
+                this.page_tools.read = None;
                 if std::mem::take(&mut this.page_tools.stale) {
                     this.read_page_tools(cx);
                 }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// The badge at the start of the address field, or nothing when the page offers no tools.
@@ -311,6 +333,11 @@ impl Browser {
 }
 
 fn tool_row((i, tool): (usize, &PageTool)) -> Stateful<Div> {
+    // Quoted, because these are the page's words and not cozzle's.
+    let quoted = match tool.about.as_str() {
+        "" => String::new(),
+        about => format!("\u{201c}{about}\u{201d}"),
+    };
     let claim = tool.claim.map(|claim| match claim {
         Claim::ReadOnly => tr("browser.tools.read_only"),
         Claim::Consequential => tr("browser.tools.consequential"),
@@ -318,7 +345,7 @@ fn tool_row((i, tool): (usize, &PageTool)) -> Stateful<Div> {
     div()
         .id(("webmcp-tool", i))
         .role(Role::ListItem)
-        .aria_label(format!("{}. {}. {}", tool.name, tool.about, claim.unwrap_or_default()))
+        .aria_label(format!("{}. {}. {}", tool.name, quoted, claim.unwrap_or_default()))
         .px(px(10.))
         .py(px(5.))
         .flex()
@@ -347,14 +374,16 @@ fn tool_row((i, tool): (usize, &PageTool)) -> Stateful<Div> {
                         .child(claim)
                 })),
         )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme::text_secondary())
-                .line_clamp(2)
-                .text_ellipsis()
-                .child(tool.about.clone()),
-        )
+        .when(!quoted.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::text_secondary())
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(quoted),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -364,8 +393,13 @@ mod tests {
 
     const SITE: &str = "https://shop.test";
 
+    /// As the web view hands it over: the page's JSON text as a JSON string.
+    fn wrapped(listed: &serde_json::Value) -> String {
+        json!(listed.to_string()).to_string()
+    }
+
     fn answer(tools: serde_json::Value) -> String {
-        json!({ "ready": true, "tools": tools, "forms": [], "issues": [] }).to_string()
+        wrapped(&json!({ "ready": true, "tools": tools, "forms": [], "issues": [] }))
     }
 
     #[test]
@@ -409,10 +443,54 @@ mod tests {
         // A title with nothing visible falls back to the description.
         assert_eq!(list[0].about, "Pay now");
         assert_eq!(list[1].about.chars().count(), ABOUT_MAX + 1);
-        // No runtime on the page, or an answer that is not a list.
-        for broken in ["", "null", "[]", "\"x\"", "{\"tools\":5}"] {
+    }
+
+    #[test]
+    fn a_page_cannot_flood_or_confuse_the_app() {
+        // An answer over the limit is not parsed, though it holds a fine tool.
+        let mut listed = json!({ "tools": [{ "name": "a", "description": "d", "origin": SITE }], "pad": "" });
+        assert_eq!(rows(&wrapped(&listed), SITE).len(), 1);
+        listed["pad"] = json!("x".repeat(super::MAX_PARSED));
+        assert!(rows(&wrapped(&listed), SITE).is_empty());
+        // Form tools count towards the same cap.
+        let form = |i| json!({ "name": format!("f{i}"), "description": "d", "origin": SITE, "controls": [] });
+        let forms: Vec<_> = (0..5000).map(form).collect();
+        assert!(rows(&wrapped(&json!({ "forms": forms })), SITE).len() <= crate::webmcp::MAX_TOOLS);
+        // No runtime on the page, or an answer of any other shape.
+        for broken in ["", "null", "5", "[]", "{\"tools\":[]}", "\"\"", "\"x\"", "\"{\\\"tools\\\":5}\"", "\"[[[[\""] {
             assert!(rows(broken, SITE).is_empty(), "{broken}");
         }
+        let odd = json!([null, 5, "x", [], {}, { "name": 5 }, { "name": "a", "origin": 5 },
+            { "name": "b", "title": {}, "description": [], "annotations": "yes", "origin": SITE }]);
+        let list = rows(&answer(odd), SITE);
+        assert_eq!(list, [PageTool { name: "b".into(), about: String::new(), claim: None }]);
+        // A list nested deeper than the parser allows is refused, not followed.
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(rows(&json!(deep).to_string(), SITE).is_empty());
+    }
+
+    /// The limit holds when the page has replaced everything it can.
+    #[test]
+    fn the_read_script_never_answers_more_than_the_limit() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let script = format!(
+            "const vm = require('vm');
+             const run = (setup) => {{ const w = vm.createContext({{}}); vm.runInContext('var window = globalThis;' + setup, w); return vm.runInContext({js}, w); }};
+             const ok = run('window.__cozzle = {{ tools: () => ({{ tools: [{{ name: \"a\", inputSchema: \"big\" }}] }}) }}');
+             if (ok !== '{{\"tools\":[{{\"name\":\"a\"}}]}}') throw ok;
+             if (run('') !== '') throw 'no runtime';
+             if (run('window.__cozzle = {{ tools: () => \"x\".repeat(9e6) }}') !== '') throw 'long text';
+             if (run('window.__cozzle = {{ tools: () => 1 }}; JSON.stringify = () => \"x\".repeat(9e6)') !== '') throw 'replaced stringify';
+             if (run('window.__cozzle = {{ tools: () => 1 }}; JSON.stringify = () => ({{ length: 1 }})') !== '') throw 'not a string';",
+            js = json!(super::read_script()),
+        );
+        let out = std::process::Command::new("node").args(["-e", &script]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[gpui_kit::test]
@@ -424,9 +502,10 @@ mod tests {
             tools.open = true;
         };
         show(&mut tools);
-        let before = tools.document;
+        tools.read = Some(gpui_kit::Task::ready(()));
+        tools.stale = true;
         tools.new_document();
-        assert!(tools.list.is_empty() && !tools.open && tools.document != before);
+        assert!(tools.list.is_empty() && !tools.open && tools.read.is_none() && !tools.stale);
         // A route change inside the site keeps the tools; another site drops them.
         show(&mut tools);
         tools.keep_for("https://shop.test/cart#x");

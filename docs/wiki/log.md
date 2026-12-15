@@ -3,6 +3,7 @@
 ## 2026-12-16
 
 * **Update**: Browser and Cozzle CLI (EN and KO), README (8 languages): the address bar shows a **WebMCP** badge when the page offers tools to agents, and a click lists them. `cozzle browser info` and `tabs` answer the number of page tools as `tools`. The mapped landing pages (`/문서/사용-방법/브라우저로-화면-확인하기`, `/문서/사용-방법/에이전트에게-브라우저-맡기기`, `/문서/참조/cozzle-명령`) do not have this yet.
+* **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 
 ## 2026-12-15
 

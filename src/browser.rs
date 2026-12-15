@@ -1209,6 +1209,8 @@ impl Browser {
                         Notice::Committed => {
                             crate::browser_data::save_soon(cx);
                             this.page_tools.new_document();
+                            // The page's own notice may have come before this one.
+                            this.read_page_tools(cx);
                             this.page_moved(true, cx);
                         }
                         Notice::PageEnded => {

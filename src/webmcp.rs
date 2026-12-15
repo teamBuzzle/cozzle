@@ -11,6 +11,8 @@ pub const UNTRUSTED: &str =
 
 /// Most tools listed; a page with more shows this many.
 pub const MAX_TOOLS: usize = 100;
+/// Most form tools looked at (browser_runtime.js sends at most this many and one frame's 50 more).
+const MAX_FORMS: usize = 250;
 const MAX_TITLE: usize = 200;
 const MAX_DESCRIPTION: usize = 2000;
 const MAX_WARNINGS: usize = 50;
@@ -65,7 +67,10 @@ fn same_origin(entry: &Value, tab_origin: &str) -> bool {
 pub fn tools(listed: &Value, tab_origin: &str) -> (Vec<Value>, Vec<Value>) {
     let mut out = registered_tools(listed, tab_origin);
     let mut found = Vec::new();
-    for form in listed["forms"].as_array().into_iter().flatten() {
+    for form in listed["forms"].as_array().into_iter().flatten().take(MAX_FORMS) {
+        if out.len() >= MAX_TOOLS {
+            break;
+        }
         if !same_origin(form, tab_origin) {
             continue;
         }
@@ -88,7 +93,6 @@ pub fn tools(listed: &Value, tab_origin: &str) -> (Vec<Value>, Vec<Value>) {
         tool["origin"] = json!(tab_origin);
         out.push(tool);
     }
-    out.truncate(MAX_TOOLS);
     let page_issues = listed["issues"].as_array().into_iter().flatten();
     let page_issues = page_issues.filter(|i| same_origin(i, tab_origin)).cloned();
     (out, warnings(page_issues.chain(found)))
