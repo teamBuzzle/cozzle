@@ -16,6 +16,7 @@
 //! with `sh -c`, the way a server's login shell would (like `scripts/fake-ssh`).
 //!
 //! Run as a test (any other name) it exits at once.
+#![allow(clippy::disallowed_methods)] // see clippy.toml
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

@@ -64,14 +64,12 @@ send 'wait 2500'
 wait_file "$tmp/env"
 . "$tmp/env"
 unset COZZLE_TERM
-# A CLI that falls back to finding the app must find only this test app, never the one running this script.
-export XDG_RUNTIME_DIR=$tmp/run
-cli() { "$COZZLE_CLI" "$@"; }
+cli() { "$app_cli" "$@"; }
 
 # (a) The hook takes a checkpoint before the turn.
 user_state > "$tmp/before"
 printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"Rename the entry point\nand update the docs"}' \
-  | COZZLE_TAB=$COZZLE_TAB "$COZZLE_CLI" agent-hook > /dev/null 2>&1
+  | COZZLE_TAB=$COZZLE_TAB "$app_cli" agent-hook > /dev/null 2>&1
 cli checkpoint list > "$tmp/out/list.txt"
 grep -q "Rename the entry point" "$tmp/out/list.txt" && ok "a: listed with the prompt's first line" || no "a: not listed ($(cat "$tmp/out/list.txt"))"
 user_state > "$tmp/after"

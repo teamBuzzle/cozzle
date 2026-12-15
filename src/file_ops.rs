@@ -148,7 +148,7 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 fn move_to_trash(path: &Path) -> Result<(), String> {
     let mut command = if cfg!(windows) {
-        let mut c = std::process::Command::new("powershell");
+        let mut c = crate::background::command("powershell");
         c.args([
             "-NoProfile",
             "-NonInteractive",
@@ -164,13 +164,10 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
         .env("COZZLE_TRASH_PATH", path);
         c
     } else {
-        let mut c = std::process::Command::new("gio");
+        let mut c = crate::background::command("gio");
         c.args(["trash", "--"]).arg(path);
         c
     };
-    // CREATE_NO_WINDOW: no console window flashes up from the windowed app.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let done = command.status().is_ok_and(|s| s.success());
     done.then_some(())
         .ok_or_else(|| tr("app.files.trash_unsupported").into())

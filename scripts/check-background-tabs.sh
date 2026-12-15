@@ -54,7 +54,7 @@ cli() {
   shift
   printf '%s\n' "$@" > "$tmp/out/$name.args"
   # `sh`는 앱 화면 줄에서 돌아 끝날 때까지 앱이 멈추므로 CLI는 뒤에서 돌린다.
-  send "sh . $tmp/env; ( tr '\n' '\0' < $tmp/out/$name.args | xargs -0 \"\$COZZLE_CLI\" > $tmp/out/$name.txt 2>&1; touch $tmp/out/$name.done ) &"
+  send "sh . $tmp/env; ( tr '\n' '\0' < $tmp/out/$name.args | xargs -0 \"$app_cli\" > $tmp/out/$name.txt 2>&1; touch $tmp/out/$name.done ) &"
   n=0
   until [ -e "$tmp/out/$name.done" ]; do
     n=$((n + 1))

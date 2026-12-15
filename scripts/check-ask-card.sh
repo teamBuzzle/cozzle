@@ -83,7 +83,7 @@ shot() {
     | map(. * $s | floor) | "\(.[1]) \(.[0]) \(.[3] - .[1]) \(.[2] - .[0])"' "$tmp/out/$2.json")
   sips -c "$4" "$5" --cropOffset "$2" "$3" "$tmp/out/$1.png" --out "$shots/$1.png" > /dev/null
 }
-cli() { "$COZZLE_CLI" "$@"; }
+cli() { "$app_cli" "$@"; }
 fail=0
 check() { # name jq file
   if jq -e "$2" "$tmp/out/$3.json" >/dev/null; then echo "ok   $1"; else echo "FAIL $1 ($2)" >&2; fail=1; fi
@@ -91,7 +91,7 @@ check() { # name jq file
 # hook <name> <tab id> <json>: runs the stub hook in the background as if Claude Code in that tab asked.
 hook() {
   printf '%s' "$3" > "$tmp/$1.json"
-  ( COZZLE_TAB=$2 CLAUDE_CODE_ENTRYPOINT=cli "$COZZLE_CLI" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
+  ( COZZLE_TAB=$2 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
     touch "$tmp/$1.done" ) &
   echo $! > "$tmp/$1.pid"
   sleep 1
@@ -107,7 +107,7 @@ click() { # probe name in a dump: clicks its center
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$COZZLE_CLI" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 question='{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which layout should the settings page use?","multiSelect":false,"options":[{"label":"Sidebar","description":"Sections listed on the left"},{"label":"Tabs","description":"One tab per section"},{"label":"Single page","description":""}]}]}}'
 multi='{"hook_event_name":"PermissionRequest","session_id":"s2","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which checks should run before each release?","multiSelect":true,"options":[{"label":"Unit tests","description":"cargo test"},{"label":"Lint","description":"cargo clippy"},{"label":"Format","description":"cargo fmt --check"},{"label":"Smoke test","description":"Start the app once"}]}]}}'

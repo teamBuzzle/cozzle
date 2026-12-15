@@ -53,7 +53,7 @@ ep=$tmp/run/cozzle/app-$pid.json
 wait_file "$ep"
 cli() {
   COZZLE_ADDR=$(jq -r .addr "$ep") COZZLE_TOKEN=$(jq -r .token "$ep") COZZLE_PID=$pid \
-    "$bin/cozzle-cli" "$@"
+    "$app_cli" "$@"
 }
 fail=0
 check() { # name, condition

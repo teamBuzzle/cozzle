@@ -22,7 +22,7 @@ pub fn curl_args() -> &'static [String] {
 
 #[cfg(target_os = "macos")]
 fn system_proxy() -> Option<String> {
-    let out = std::process::Command::new("/usr/sbin/scutil")
+    let out = crate::background::command("/usr/sbin/scutil")
         .arg("--proxy")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

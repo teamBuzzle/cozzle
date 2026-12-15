@@ -256,7 +256,7 @@ mod linux {
     }
 
     pub fn command(title: &str, body: &str, ask: Option<u64>) -> std::process::Command {
-        let mut command = std::process::Command::new("notify-send");
+        let mut command = crate::background::command("notify-send");
         command.args(["--app-name=cozzle", "--wait", "--action=default=cozzle"]);
         if ask.is_some() {
             command.arg(format!("--action=deny={}", crate::i18n::tr("app.ask.deny")));
@@ -373,7 +373,7 @@ fn fallback(title: &str, body: &str) {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn fallback_command(title: &str, body: &str) -> Option<std::process::Command> {
     if cfg!(target_os = "linux") {
-        let mut command = std::process::Command::new("notify-send");
+        let mut command = crate::background::command("notify-send");
         command.args(["--app-name=cozzle", "--", title, body]);
         Some(command)
     } else if cfg!(windows) {
@@ -394,13 +394,10 @@ fn toast_command(xml: &str) -> std::process::Command {
         "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';",
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))",
     );
-    let mut command = std::process::Command::new("powershell");
+    let mut command = crate::background::command("powershell");
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("COZZLE_TOAST_XML", xml);
-    // CREATE_NO_WINDOW: no console window flashes up from the windowed app.
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     command
 }
 

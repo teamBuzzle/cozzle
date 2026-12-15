@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -54,7 +54,7 @@ impl Client {
         settings: Value,
         diagnostics: DiagnosticsSink,
     ) -> Result<Arc<Client>, String> {
-        let mut child = Command::new(program)
+        let mut child = crate::background::command(program)
             .args(args)
             .current_dir(root)
             .env("PATH", path_env)
