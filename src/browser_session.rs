@@ -94,7 +94,7 @@ pub fn supported() -> Result<(), String> {
 pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static) {
     crate::browser_data::forget_session_cookies(Some(name));
     #[cfg(chromium)]
-    if let Err(error) = crate::cef_runtime::delete_sessions(Some(name)) {
+    if let Err(error) = crate::cef_runtime::delete_sessions(|session| session == name) {
         return done(Err(error));
     }
     #[cfg(target_os = "macos")]
@@ -130,15 +130,19 @@ fn delete_folder(name: &str) -> Result<(), String> {
 /// folder in use cannot be deleted.
 pub fn clear_all(open: &[String]) -> Result<(), String> {
     crate::browser_data::forget_all_session_cookies();
+    // A failure is told at the end, so it does not keep the other engine's sessions.
     #[cfg(chromium)]
-    crate::cef_runtime::delete_sessions(None)?;
+    let chromium =
+        crate::cef_runtime::delete_sessions(|session| !open.iter().any(|name| name == session));
+    #[cfg(not(chromium))]
+    let chromium = Ok(());
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
         let _ = open;
         // Before macOS 14 there are no separate stores to clear.
         if supported().is_err() {
-            return Ok(());
+            return chromium;
         }
         // WebKit lists the stores itself, so one whose name is no longer known is cleared too.
         wry::WebView::fetch_data_store_identifiers(|ids| {
@@ -150,13 +154,14 @@ pub fn clear_all(open: &[String]) -> Result<(), String> {
             }
         })
         .map_err(|e| e.to_string())
+        .and(chromium)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let Some(dir) = sessions_dir() else {
-            return Ok(());
+            return chromium;
         };
-        let mut result = Ok(());
+        let mut result = chromium;
         // One folder that cannot be deleted does not keep the others.
         for name in closed_sessions(&dir, open) {
             if let Err(error) = delete_folder(&name) {

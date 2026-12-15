@@ -23,7 +23,7 @@ use gpui_kit::{
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSView;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::{Value, json};
 
 use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, route, world_notice};
@@ -102,7 +102,31 @@ fn new_window(url: String, external: bool) -> Option<Notice> {
 /// files are limited here; navigations are checked in `on_before_browse`.
 fn may_load_resource(url: &str, root: Option<&str>) -> bool {
     let is_file = url.trim().get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
-    !is_file || may_navigate(url, root, &super::Frame { main: false, source: None })
+    !is_file
+        || (may_navigate(url, root, &super::Frame { main: false, source: None })
+            && !leaves_folder(url, root))
+}
+
+/// Whether a local file is really somewhere else than its address says, through a link in the
+/// opened folder. The system engine's read scope stops that itself; this engine has none.
+fn leaves_folder(url: &str, root: Option<&str>) -> bool {
+    let file = |url: &str| -> Option<PathBuf> {
+        let url = NSString::from_str(url);
+        // SAFETY: Foundation public API; nil for text that is no address, checked by the options.
+        let path: Option<Retained<NSString>> = unsafe {
+            let url: Option<Retained<AnyObject>> =
+                objc2::msg_send![objc2::class!(NSURL), URLWithString: &*url];
+            objc2::msg_send![&*url?, path]
+        };
+        Some(PathBuf::from(path?.to_string()))
+    };
+    let Some((path, root)) = file(url).zip(root.and_then(file)) else { return true };
+    match path.canonicalize() {
+        // Nothing to show, so the page gets the engine's own "not found".
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(path) => !root.canonicalize().is_ok_and(|root| path.starts_with(root)),
+    }
 }
 
 struct State {
@@ -418,7 +442,7 @@ impl CefPage {
     }
 
     pub fn eval_in_world(&self, js: &str, world: &'static str) -> smol::channel::Receiver<String> {
-        crate::browser_devtools::eval_in_world(self, js, world)
+        crate::browser_devtools::eval_in_world(self, Some(&self.0.contexts), js, world)
     }
 
     pub fn screenshot(&self, rect: Option<(f64, f64, f64, f64)>) -> Shot {
@@ -531,13 +555,18 @@ impl CefPage {
 
     /// Clears all site data of this page's store.
     pub fn clear_site_data(&self) -> Result<(), String> {
+        let log = |answer: Result<String, String>| {
+            if let Err(error) = answer {
+                eprintln!("cozzle: Chromium could not clear its site data: {error}");
+            }
+        };
         // `*` means every origin of the store.
-        let sent = self.call("Network.clearBrowserCookies", &json!({}), |_| {})
-            && self.call("Network.clearBrowserCache", &json!({}), |_| {})
+        let sent = self.call("Network.clearBrowserCookies", &json!({}), log)
+            && self.call("Network.clearBrowserCache", &json!({}), log)
             && self.call(
                 "Storage.clearDataForOrigin",
                 &json!({ "origin": "*", "storageTypes": "all" }),
-                |_| {},
+                log,
             );
         sent.then_some(()).ok_or_else(|| "the page did not take the request".into())
     }
@@ -968,7 +997,37 @@ wrap_client! {
 wrap_client! {
     struct DevToolsClient;
 
-    impl Client {}
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(DevToolsLifeSpan::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct DevToolsLifeSpan;
+
+    impl LifeSpanHandler {
+        /// A window opened from here would follow none of the rules of a tab.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            _target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+    }
 }
 
 wrap_dev_tools_message_observer! {
@@ -1361,7 +1420,10 @@ wrap_request_handler! {
             // The engine does not say which document started the navigation, so a `blob:` address
             // never opens in the top frame.
             let target = super::Frame { main: is_main(&frame), source: None };
-            if may_navigate(&url, self.shared.root().as_deref(), &target) {
+            let root = self.shared.root();
+            // A frame's file is checked as a resource too, on the I/O thread.
+            let leaves = url.starts_with("file:") && leaves_folder(&url, root.as_deref());
+            if may_navigate(&url, root.as_deref(), &target) && !leaves {
                 self.shared.send(Notice::Moved);
                 return 0;
             }
@@ -1380,6 +1442,22 @@ wrap_request_handler! {
             _user_gesture: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             self.shared.open_window(text(target_url));
+            1
+        }
+
+        fn on_select_client_certificate(
+            &self,
+            _browser: Option<&mut Browser>,
+            _is_proxy: ::std::os::raw::c_int,
+            _host: Option<&CefString>,
+            _port: ::std::os::raw::c_int,
+            _certificates: Option<&[Option<X509Certificate>]>,
+            callback: Option<&mut SelectClientCertificateCallback>,
+        ) -> ::std::os::raw::c_int {
+            // Goes on without one, as the system engine does. The engine would open its own window.
+            if let Some(callback) = callback {
+                callback.select(None);
+            }
             1
         }
 
@@ -1465,6 +1543,21 @@ mod tests {
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
             assert!(new_window(url.into(), false).is_none(), "{url}");
         }
+    }
+
+    #[test]
+    fn a_link_does_not_lead_out_of_the_opened_folder() {
+        let dir = crate::test_ui::Folder::new("cef-links");
+        let site = dir.0.join("my site");
+        std::fs::create_dir(&site).unwrap();
+        std::fs::write(dir.0.join("secret"), "").unwrap();
+        std::fs::write(site.join("a.css"), "").unwrap();
+        std::os::unix::fs::symlink("../secret", site.join("out.css")).unwrap();
+        std::os::unix::fs::symlink("a.css", site.join("in.css")).unwrap();
+        let root = format!("file://{}/my%20site/", dir.0.display());
+        let may = |name: &str| may_load_resource(&format!("{root}{name}"), Some(&root));
+        assert!(may("a.css") && may("in.css") && may("missing.css"));
+        assert!(!may("out.css"));
     }
 
     #[test]

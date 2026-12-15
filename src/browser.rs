@@ -1246,10 +1246,15 @@ impl Browser {
         match &self.view {
             PageView::System(view) => {
                 crate::browser_data::forget_session_cookies(session);
+                #[cfg(chromium)]
+                crate::cef_runtime::delete_default_store().map_err(std::io::Error::other)?;
                 view.read(cx).raw().clear_all_browsing_data()
             }
             #[cfg(chromium)]
             PageView::Chromium(page) => {
+                // The system engine's store has data too, from runs without Chromium tabs.
+                crate::browser_data::forget_session_cookies(session);
+                crate::browser_data::clear_store(session, || {});
                 page.clear_site_data().map_err(|e| wry::Error::Io(std::io::Error::other(e)))
             }
         }

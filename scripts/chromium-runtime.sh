@@ -27,6 +27,11 @@ case $found in
   "$wanted" | "$wanted".*) ;;
   *) fail "the engine is $found, but cozzle needs $wanted" ;;
 esac
+# The two libraries that run unsandboxed code. From the official arm64 "minimal" archive of $wanted.
+(cd "$framework" && shasum -a 256 -c - >/dev/null) <<EOF || fail "the engine in $3 is not the official one"
+0c76c801e971a114e70e2aad43f545c7ed0eddf34edd0b9a6f8761e22368404c  Chromium Embedded Framework
+e950cfd30c3988a3ec15c726ba1a719f61cf59735657c44d32973e864996a2b9  Libraries/libcef_sandbox.dylib
+EOF
 [ -x "$helper" ] || fail "no helper program at $helper"
 [ -f "$app/Contents/Info.plist" ] || fail "no app at $app"
 codesign -dv "$app" 2>/dev/null || fail "sign $app first (scripts/bundle-dev.sh does)"

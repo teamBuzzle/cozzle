@@ -29,6 +29,8 @@ pub const VERSION: &str = "158.0.7";
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
 const HELPER: &str = "cozzle Helper";
+/// The profile subfolder of the default session.
+const DEFAULT_STORE: &str = "Default";
 
 /// Set once the engine is shut down, or about to be. Pumps still queued on the main thread and
 /// pages that outlive it must not call into the engine afterwards.
@@ -107,7 +109,7 @@ fn try_start() -> Result<(), String> {
         framework_dir_path: text(&frameworks.join(FRAMEWORK)),
         browser_subprocess_path: text(&helper),
         root_cache_path: text(&profile),
-        cache_path: text(&profile.join("Default")),
+        cache_path: text(&profile.join(DEFAULT_STORE)),
         log_file: text(&profile.join("engine.log")),
         log_severity: LogSeverity::ERROR,
         // cozzle has its own crash reports (`crash.rs`).
@@ -247,35 +249,59 @@ pub fn context(session: Option<&str>) -> Result<RequestContext, String> {
     Ok(context)
 }
 
-/// The folder of a named session: the first of `session-<name>.0`, `.1`, … not deleted in this run.
+/// The folder of a named session, `session-<name>.<number>`: the newest one that was not deleted in
+/// this run, or else the next number.
 fn session_dir(profile: &Path, name: &str, retired: &[PathBuf]) -> PathBuf {
-    let number = (0..).find(|n| !retired.contains(&profile.join(format!("session-{name}.{n}"))));
-    profile.join(format!("session-{name}.{}", number.unwrap_or(0)))
+    let numbers = |files: &mut dyn Iterator<Item = PathBuf>| -> Vec<u32> {
+        let number = |path: PathBuf| {
+            let (session, number) = session_of_dir(path.file_name()?.to_str()?)?;
+            (session == name).then_some(number)
+        };
+        files.filter_map(number).collect()
+    };
+    let gone = numbers(&mut retired.iter().cloned());
+    let entries = std::fs::read_dir(profile).into_iter().flatten().flatten();
+    let kept = numbers(&mut entries.map(|entry| entry.path()));
+    let newest = kept.into_iter().filter(|n| !gone.contains(n)).max();
+    let number = newest.unwrap_or_else(|| gone.iter().max().map_or(0, |n| n + 1));
+    profile.join(format!("session-{name}.{number}"))
 }
 
-/// Deletes a closed session's data, or every session's with None. The default store stays; a tab
-/// clears it (`browser_cef::CefPage::clear_site_data`).
-pub fn delete_sessions(name: Option<&str>) -> Result<(), String> {
+/// Deletes the data of the named sessions `is_deleted` picks. Their tabs must be closed. One folder
+/// that cannot be deleted does not keep the others.
+pub fn delete_sessions(is_deleted: impl Fn(&str) -> bool) -> Result<(), String> {
     let Some(entries) = profile_dir().and_then(|profile| std::fs::read_dir(profile).ok()) else {
         return Ok(()); // No profile yet, so no sessions.
     };
-    let is_deleted = |session: &str| name.is_none_or(|name| name == session);
-    CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !key.as_deref().is_some_and(is_deleted)));
-    for entry in entries.flatten() {
-        if !entry.file_name().to_str().and_then(session_of_dir).is_some_and(is_deleted) {
+    CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !key.as_deref().is_some_and(&is_deleted)));
+    let mut result = Ok(());
+    for dir in entries.flatten().map(|entry| entry.path()) {
+        let session = dir.file_name().and_then(|name| session_of_dir(name.to_str()?));
+        if !session.is_some_and(|(session, _)| is_deleted(session)) {
             continue;
         }
-        let dir = entry.path();
         RETIRED.with_borrow_mut(|retired| retired.push(dir.clone()));
-        std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            result = Err(format!("could not delete {}: {e}", dir.display()));
+        }
     }
-    Ok(())
+    result
 }
 
-/// The session a profile subfolder belongs to (`session-<name>.<number>`).
-fn session_of_dir(file: &str) -> Option<&str> {
+/// Deletes the default store, left by runs with Chromium tabs. While the engine runs, a tab clears
+/// it instead (`browser_cef::CefPage::clear_site_data`).
+pub fn delete_default_store() -> Result<(), String> {
+    let Some(dir) = profile_dir().map(|profile| profile.join(DEFAULT_STORE)).filter(|d| !running() && d.exists())
+    else {
+        return Ok(());
+    };
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))
+}
+
+/// The session a profile subfolder belongs to and its number (`session-<name>.<number>`).
+fn session_of_dir(file: &str) -> Option<(&str, u32)> {
     let (session, number) = file.strip_prefix("session-")?.rsplit_once('.')?;
-    number.parse::<u32>().is_ok().then_some(session)
+    Some((session, number.parse().ok()?))
 }
 
 /// Ends the engine's work: closes every page, waits until the engine let go of them, then saves the
@@ -354,6 +380,9 @@ const SWITCHES: &[(&str, &str)] = &[
     // Every new window becomes a tab or is dropped (`browser_cef::new_window`). An agent's click is no
     // user gesture to the engine, so its blocker would drop those windows without a word.
     ("disable-popup-blocking", ""),
+    // A page that comes back from this cache may have lost its script worlds, and with them the mark
+    // that a saved login was filled, which is what refuses `browser eval` there.
+    ("disable-back-forward-cache", ""),
     // Passkeys are refused in the page too (`browser_passkeys.js`).
     ("disable-blink-features", "WebAuth"),
 ];
@@ -541,16 +570,22 @@ mod tests {
 
     #[test]
     fn a_deleted_session_gets_a_new_folder() {
-        let profile = Path::new("/p");
+        let profile = crate::test_ui::Folder::new("cef-sessions");
+        let profile = profile.0.as_path();
         let first = session_dir(profile, "qa", &[]);
-        assert_eq!(first, Path::new("/p/session-qa.0"));
-        assert_eq!(session_dir(profile, "qa", &[first]), Path::new("/p/session-qa.1"));
+        assert_eq!(first, profile.join("session-qa.0"));
+        let second = session_dir(profile, "qa", &[first]);
+        assert_eq!(second, profile.join("session-qa.1"));
+        // The next run knows nothing of the deleted one and still finds the newest.
+        std::fs::create_dir(&second).unwrap();
+        std::fs::create_dir(profile.join("session-qa-2.7")).unwrap();
+        assert_eq!(session_dir(profile, "qa", &[]), second);
     }
 
     #[test]
     fn session_folders_are_told_apart() {
-        assert_eq!(session_of_dir("session-qa.0"), Some("qa"));
-        assert_eq!(session_of_dir("session-qa-2.12"), Some("qa-2"));
+        assert_eq!(session_of_dir("session-qa.0"), Some(("qa", 0)));
+        assert_eq!(session_of_dir("session-qa-2.12"), Some(("qa-2", 12)));
         assert_eq!(session_of_dir("session-qa"), None);
         assert_eq!(session_of_dir("Default"), None);
     }
