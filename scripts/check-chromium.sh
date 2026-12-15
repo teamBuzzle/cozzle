@@ -162,8 +162,17 @@ run() { # engine
   commands
   ps -axo pid,ppid,rss,command | awk -v p="$pid" '$1 == p || $2 == p' | cut -c1-200 > "$out/processes.txt"
   [ -z "${CHECK_HOLD:-}" ] || { echo "holding pid $pid"; sleep "$CHECK_HOLD"; }
-  kill "$pid"
-  wait "$pid" 2>/dev/null || true
+  # Quits like a user, with pages open: the engine must shut down cleanly.
+  echo 'key cmd-q' >> "$tmp/input"
+  n=0
+  while ps -o stat= -p "$pid" | grep -qv Z; do
+    n=$((n + 1))
+    [ $n -le 20 ] || { echo "check-chromium: the $1 app did not quit" >&2; exit 1; }
+    sleep 1
+  done
+  wait "$pid" && code=0 || code=$?
+  [ $code = 0 ] || { echo "check-chromium: the $1 app ended with $code" >&2; tail -20 "$out/app.log" >&2; exit 1; }
+  echo "$1: quit after ${n}s"
   for h in $(host); do kill "$h" 2>/dev/null || true; done
   sleep 1
   ps -axo pid,command | grep -F "$app/Contents/Frameworks" | grep -v grep > "$out/left.txt" || true

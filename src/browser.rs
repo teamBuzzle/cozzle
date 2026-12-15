@@ -1169,6 +1169,8 @@ impl Browser {
         crate::js_dialogs::watch(page.key(), move || {
             dialogs.try_send(Notice::Dialog).ok();
         });
+        // A new tab counts as shown until it is hidden (`set_shown`).
+        page.unpark();
         let view = PageView::Chromium(page);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         browser.update(cx, |b, cx| {
@@ -2621,9 +2623,8 @@ impl Browser {
     pub(crate) fn page_state(&self, window: &Window, cx: &App) -> serde_json::Value {
         let (visible, b) = match &self.view {
             PageView::System(view) => (view.read(cx).visible(), view.read(cx).bounds()),
-            // Its place is only in `native`.
             #[cfg(chromium)]
-            PageView::Chromium(_) => (true, Bounds::default()),
+            PageView::Chromium(page) => (true, page.bounds()),
         };
         serde_json::json!({
             "shown": self.shown,

@@ -132,6 +132,8 @@ struct State {
     metrics: Cell<Metrics>,
     zoom: Cell<f64>,
     dark: Cell<Option<bool>>,
+    #[cfg(debug_assertions)]
+    bounds: Cell<Bounds<Pixels>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -203,6 +205,8 @@ impl CefPage {
             metrics: Cell::new(Metrics { width: 0, height: 0, zoom: 1. }),
             zoom: Cell::new(1.),
             dark: Cell::new(None),
+            #[cfg(debug_assertions)]
+            bounds: Cell::default(),
         }));
         PAGES.with_borrow_mut(|pages| pages.insert(shared.id, page.clone()));
         let browser = browser_host_create_browser_sync(
@@ -581,6 +585,12 @@ impl CefPage {
         self.apply_metrics(width, height);
     }
 
+    /// Where the page was last laid out.
+    #[cfg(debug_assertions)]
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.0.bounds.get()
+    }
+
     /// Lets drawing place the page again.
     pub fn unpark(&self) {
         self.0.parked.set(false);
@@ -640,6 +650,8 @@ impl CefPage {
         if self.0.parked.get() {
             return None;
         }
+        #[cfg(debug_assertions)]
+        self.0.bounds.set(bounds);
         let visible = bounds.intersect(&window.content_mask().bounds);
         let view = self.view()?;
         {
@@ -1105,14 +1117,21 @@ wrap_load_handler! {
         ) {
             let (Some(page), true) = (page(self.shared.id), is_main(&frame)) else { return };
             let (reason, url) = (text(error_text), text(failed_url));
+            if reason != ABORTED {
+                // The engine's error page took the document's place, under the address that failed.
+                url.clone_into(&mut page.0.url.borrow_mut());
+                self.shared.send(Notice::Moved);
+            }
             page.fail_navigation(Some(&url), &load_error(&reason, &url));
         }
     }
 }
 
+const ABORTED: &str = "ERR_ABORTED";
+
 fn load_error(reason: &str, url: &str) -> String {
     let what = match reason {
-        "ERR_ABORTED" => "cancelled: another navigation came first, it was stopped, or it became a download",
+        ABORTED => "cancelled: another navigation came first, it was stopped, or it became a download",
         _ => "the page could not be loaded",
     };
     format!("{what} ({reason}, {url})")
