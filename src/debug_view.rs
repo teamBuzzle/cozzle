@@ -758,7 +758,6 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         me: Option<(usize, usize)>,
-        caller: Option<(usize, usize)>,
         reply: &crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) -> Answer {

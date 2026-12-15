@@ -236,7 +236,7 @@ impl CozzleApp {
                     }
                 };
                 return match input {
-                    Ok((text, shown, kind)) => self.type_into(w, t, caller, me, text, shown, kind, reply, cx),
+                    Ok((text, shown, kind)) => self.type_into(w, t, me, text, shown, kind, reply, cx),
                     Err(error) => Answer::Now(Err(error)),
                 };
             }
@@ -267,7 +267,6 @@ impl CozzleApp {
         &mut self,
         w: usize,
         t: usize,
-        caller: Option<(usize, usize)>,
         me: Option<(usize, usize)>,
         text: String,
         shown: String,

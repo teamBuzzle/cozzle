@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: AI Agents, Side Panels, Platform Support (EN and KO), README (8 languages): every permission request follows one rule. The card shows all of it and takes **Allow** only after its end was in view, system notifications have only **Deny**, and a request over 16,000 characters is answered in the terminal.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 * **Update**: Cozzle CLI, Settings, For Organizations and Security and Privacy (EN and KO), README (8 languages): agents change settings with `cozzle settings set` and `unset`, and `describe` lists what each setting takes. Changes that weaken a safeguard or decide what runs wait for the user on the request card. The audit log has the new event `cli.approval`. The mapped landing pages `/문서/참조/설정-항목`, `/문서/참조/cozzle-명령` and `/문서/참조/보안과-개인정보` still need the same facts.
 

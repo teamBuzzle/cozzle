@@ -540,9 +540,7 @@ impl CozzleApp {
             // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
             Some("settings") => self.settings_command(&args, me, &reply, window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
-            Some("debug") => {
-                self.debug_command(&args, me, caller, &reply, cx)
-            }
+            Some("debug") => self.debug_command(&args, me, &reply, cx),
             Some("browser") => {
                 self.browser_command(&args, caller, reply.clone(), None, window, cx)
             }
