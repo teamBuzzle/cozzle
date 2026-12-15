@@ -138,7 +138,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Teclas de Vim opcionales y un depurador para Python y para C, C++, Rust y Swift.</li>
         <li>Quién cambió la línea del cursor, cuándo y en qué commit.</li>
         <li>Se editan archivos de hasta 20 MB y se abren en solo lectura hasta 50 MB; el ajuste de líneas largas y los servidores de lenguaje se apagan donde ralentizarían la escritura.</li>
-        <li>Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar. Un SVG alterna entre imagen y texto. Los vídeos (MP4, MOV, WebM) se reproducen en el mismo visor, con duración, códec, fotogramas por segundo y tasa de bits.</li>
+        <li>Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar. Un SVG alterna entre imagen y texto. Los vídeos (MP4, MOV, WebM) se reproducen en el mismo visor, con duración, códec, fotogramas por segundo y tasa de bits. <code>cozzle media</code> cambia el título, el autor, las palabras clave y la fecha, o elimina la ubicación.</li>
         <li>Los errores llegan en lenguaje llano y con una salida: <b>Recargar del disco</b> o <b>Conservar mis cambios</b> si un archivo cambió en el disco, <b>Reintentar</b> si falla un guardado. Las pestañas sin guardar quedan marcadas y preguntan antes de cerrarse.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Más →</a></p>

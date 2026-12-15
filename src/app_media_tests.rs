@@ -127,6 +127,24 @@ fn a_viewer_follows_its_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("a.png", 30, 20);
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    let file = file.to_str().expect("utf-8 temp path");
+    let answer = app.command(cx, None, &["media", "set", file, "title=Hill"]).expect("changes the file");
+    assert_eq!(answer["title"], "Hill");
+    let later = SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(later)).expect("own file");
+    app.act(cx, |a, window, cx| a.check_files(window, cx));
+    assert_eq!(viewer(&app, cx, id, |m| m.detail("title").map(str::to_owned)).as_deref(), Some("Hill"));
+    let outside = std::env::temp_dir().join("a.png");
+    let refused = app.command(cx, None, &["media", "remove", outside.to_str().expect("utf-8"), "all"]);
+    assert!(refused.is_err());
+}
+
+#[gpui_kit::test]
 fn a_restored_image_tab_loads_when_shown(cx: &mut TestAppContext) {
     let dir = Folder::new();
     let file = dir.picture("a.png", 30, 20);

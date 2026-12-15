@@ -70,6 +70,8 @@ mod login_vault;
 mod logins_view;
 mod lsp;
 mod media;
+mod media_edit;
+mod media_edit_video;
 mod media_meta;
 mod media_player;
 mod media_svg;

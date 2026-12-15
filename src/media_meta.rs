@@ -14,14 +14,25 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_XMP: usize = 4 * 1024 * 1024;
 
-const EXIF_IFD: u16 = 0x8769;
-const GPS_IFD: u16 = 0x8825;
+pub const EXIF_IFD: u16 = 0x8769;
+pub const GPS_IFD: u16 = 0x8825;
 
 struct Entry<'a> {
     tag: u16,
     kind: u16,
     count: usize,
     value: &'a [u8],
+}
+
+/// Bytes one value of a TIFF type takes.
+pub fn kind_size(kind: u16) -> Option<usize> {
+    Some(match kind {
+        1 | 2 | 6 | 7 | 129 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 | 13 => 4,
+        5 | 10 | 12 => 8,
+        _ => return None,
+    })
 }
 
 /// A TIFF structure: the body of an EXIF block, or a whole TIFF file.
@@ -64,14 +75,7 @@ impl<'a> Tiff<'a> {
     fn entry(&self, raw: &'a [u8]) -> Option<Entry<'a>> {
         let (tag, kind) = (self.u16(raw, 0)?, self.u16(raw, 2)?);
         let count = self.u32(raw, 4)? as usize;
-        let size = match kind {
-            1 | 2 | 6 | 7 | 129 => 1,
-            3 | 8 => 2,
-            4 | 9 | 11 | 13 => 4,
-            5 | 10 | 12 => 8,
-            _ => return None,
-        };
-        let length = count.checked_mul(size)?;
+        let length = count.checked_mul(kind_size(kind)?)?;
         let value = if length <= 4 {
             raw.get(8..8 + length)?
         } else {
@@ -208,22 +212,33 @@ pub fn exif(data: &[u8]) -> Fields {
     ])
 }
 
-const DC: &str = "http://purl.org/dc/elements/1.1/";
-const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub const DC: &str = "http://purl.org/dc/elements/1.1/";
+pub const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+pub const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+pub const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/// An XMP packet, unless it is broken or too large.
+pub fn xmp_document(text: &str) -> Option<xml::Document<'_>> {
+    let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
+    let text = Some(text).filter(|t| t.len() <= MAX_XMP)?;
+    xml::Document::parse_with_options(text.trim_end_matches('\0'), options).ok()
+}
+
+/// The blocks that describe the file itself. Others, deeper down, describe files it was made from.
+pub fn descriptions<'a, 'b>(doc: &'a xml::Document<'b>) -> impl Iterator<Item = xml::Node<'a, 'b>> {
+    let root = doc.descendants().find(|n| n.has_tag_name((RDF, "RDF")));
+    root.into_iter().flat_map(|root| root.children()).filter(|n| n.has_tag_name((RDF, "Description")))
+}
 
 /// The descriptive fields of an XMP packet.
 pub fn xmp(packet: &[u8]) -> Fields {
-    let text = std::str::from_utf8(packet).ok().filter(|t| t.len() <= MAX_XMP);
-    let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
-    let Some(doc) = text.and_then(|t| xml::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
-    else {
-        return Vec::new();
-    };
+    let Some(doc) = std::str::from_utf8(packet).ok().and_then(xmp_document) else { return Vec::new() };
     // A property is an element or, written short, an attribute of its description.
     let read = |space: &str, name: &str| -> Vec<String> {
-        let Some(node) = doc.descendants().find(|n| n.has_tag_name((space, name))) else {
-            return doc.descendants().find_map(|n| n.attribute((space, name))).and_then(clean).into_iter().collect();
+        let mut properties = descriptions(&doc).flat_map(|block| block.children());
+        let Some(node) = properties.find(|n| n.has_tag_name((space, name))) else {
+            let short = descriptions(&doc).find_map(|block| block.attribute((space, name)));
+            return short.and_then(clean).into_iter().collect();
         };
         let list: Vec<_> =
             node.descendants().filter(|n| n.has_tag_name((RDF, "li"))).filter_map(|n| clean(n.text()?)).collect();

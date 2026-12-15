@@ -25,43 +25,75 @@ pub fn read(file: &mut (impl Read + Seek), length: u64) -> Option<Fields> {
 
 /// The body of the first top-level box named `kind`.
 fn find_box(file: &mut (impl Read + Seek), length: u64, kind: &[u8; 4]) -> Option<Vec<u8>> {
-    let mut at = 0u64;
+    let mut at = 0;
     for _ in 0..MAX_BOXES {
-        file.seek(SeekFrom::Start(at)).ok()?;
-        let mut head = [0; 16];
-        file.read_exact(&mut head[..8]).ok()?;
-        let (size, header) = match u64::from(u32_at(&head, 0)?) {
-            0 => (length - at, 8),
-            1 => {
-                file.read_exact(&mut head[8..]).ok()?;
-                (u64_at(&head, 8)?, 16)
-            }
-            size => (size, 8),
-        };
-        let end = at.checked_add(size).filter(|end| size >= header && *end <= length)?;
-        if &head[4..8] == kind {
-            if size > MAX_INDEX {
-                return None;
-            }
-            let mut body = vec![0; (size - header) as usize];
-            file.read_exact(&mut body).ok()?;
-            return Some(body);
+        let top = top_box(file, at, length)?;
+        if &top.kind == kind {
+            return body(file, &top);
         }
-        at = end;
+        at = top.start + top.size;
     }
     None
 }
 
-fn u32_at(data: &[u8], at: usize) -> Option<u32> {
+/// A box that is not inside another one.
+pub struct Top {
+    pub kind: [u8; 4],
+    pub start: u64,
+    /// Bytes in front of the body.
+    pub header: u64,
+    /// With the header.
+    pub size: u64,
+}
+
+fn top_box(file: &mut (impl Read + Seek), at: u64, length: u64) -> Option<Top> {
+    file.seek(SeekFrom::Start(at)).ok()?;
+    let mut head = [0; 16];
+    file.read_exact(&mut head[..8]).ok()?;
+    let (size, header) = match u64::from(u32_at(&head, 0)?) {
+        0 => (length.checked_sub(at)?, 8),
+        1 => {
+            file.read_exact(&mut head[8..]).ok()?;
+            (u64_at(&head, 8)?, 16)
+        }
+        size => (size, 8),
+    };
+    at.checked_add(size).filter(|end| size >= header && *end <= length)?;
+    Some(Top { kind: head[4..8].try_into().ok()?, start: at, header, size })
+}
+
+/// Every top box, or None when they do not fill the file.
+pub fn top_boxes(file: &mut (impl Read + Seek), length: u64) -> Option<Vec<Top>> {
+    let mut list: Vec<Top> = Vec::new();
+    let mut at = 0;
+    while at < length {
+        let top = top_box(file, at, length).filter(|_| list.len() < MAX_BOXES)?;
+        at = top.start + top.size;
+        list.push(top);
+    }
+    Some(list)
+}
+
+pub fn body(file: &mut (impl Read + Seek), top: &Top) -> Option<Vec<u8>> {
+    if top.size > MAX_INDEX {
+        return None;
+    }
+    file.seek(SeekFrom::Start(top.start + top.header)).ok()?;
+    let mut body = vec![0; (top.size - top.header) as usize];
+    file.read_exact(&mut body).ok()?;
+    Some(body)
+}
+
+pub fn u32_at(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-fn u64_at(data: &[u8], at: usize) -> Option<u64> {
+pub fn u64_at(data: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
 /// The boxes inside a box's body. A broken size ends the list.
-fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || {
         let size = u32_at(data, 0)? as usize;
         let item = (data.get(4..8)?, data.get(8..size)?);
@@ -70,7 +102,7 @@ fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
-fn child<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub fn child<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
     path.iter().try_fold(data, |data, kind| boxes(data).find(|(k, _)| k == kind).map(|(_, body)| body))
 }
 
@@ -160,13 +192,13 @@ fn rate(per_second: f64) -> Option<String> {
 }
 
 /// The item list some files carry in `udta/meta` and others, with named keys, in `meta`.
-fn meta_children(meta: &[u8]) -> &[u8] {
+pub fn meta_children(meta: &[u8]) -> &[u8] {
     // MP4 puts four bytes in front of the children, MOV does not.
     if meta.get(4..8) == Some(b"hdlr") { meta } else { meta.get(4..).unwrap_or_default() }
 }
 
 /// Field names by the box names that hold them, in order of preference.
-const ITEMS: [(&[u8; 4], &str); 12] = [
+pub const ITEMS: [(&[u8; 4], &str); 12] = [
     (b"\xa9nam", "title"),
     (b"desc", "description"),
     (b"\xa9des", "description"),
@@ -182,7 +214,7 @@ const ITEMS: [(&[u8; 4], &str); 12] = [
 ];
 
 /// Field names by the last part of a `com.apple.quicktime.*` key.
-const KEYS: [(&str, &str); 7] = [
+pub const KEYS: [(&str, &str); 7] = [
     ("title", "title"),
     ("description", "description"),
     ("author", "author"),
@@ -191,10 +223,10 @@ const KEYS: [(&str, &str); 7] = [
     ("creationdate", "date_taken"),
     ("location.ISO6709", "location"),
 ];
-const KEY_PREFIX: &str = "com.apple.quicktime.";
+pub const KEY_PREFIX: &str = "com.apple.quicktime.";
 
 /// The names in a `keys` box; an item's box name is its place in this list, from 1.
-fn key_names(keys: &[u8]) -> Vec<String> {
+pub fn key_names(keys: &[u8]) -> Vec<String> {
     boxes(keys.get(8..).unwrap_or_default()).map(|(_, name)| String::from_utf8_lossy(name).into_owned()).collect()
 }
 
@@ -304,20 +336,20 @@ fn webm(file: &mut (impl Read + Seek), length: u64) -> Option<Fields> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::Cursor;
 
-    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    pub fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
     }
 
-    fn words(list: &[u32]) -> Vec<u8> {
+    pub fn words(list: &[u32]) -> Vec<u8> {
         list.iter().flat_map(|n| n.to_be_bytes()).collect()
     }
 
     /// An MP4 index: 2.5 s of 1280 x 720 H.264 at 30 fps, with a title and a place.
-    fn sample_index() -> Vec<u8> {
+    pub fn sample_index() -> Vec<u8> {
         let mvhd = boxed(b"mvhd", &words(&[0, 0, 0, 1000, 2500]));
         let mut tkhd = vec![0; 40];
         tkhd.extend(words(&[0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000, 1280 << 16, 720 << 16]));

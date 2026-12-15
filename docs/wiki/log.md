@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: Cozzle CLI has a new section, **Image and video details**: `cozzle media info`, `set` and `remove`, with a table of fields per format. The mapped landing pages still need the same facts.
 * **Update**: File editor has a new section, **Play a video**: MP4, M4V, MOV and WebM files play in the viewer tab, with duration, codec, frame rate and bit rate. The mapped landing page still needs the same facts.
 * **Update**: File editor has a new section, **View an image**: image files open in a viewer with zoom and details, with a table of formats per system. The mapped landing page (`docs/landing-map.md`) still needs the same facts.
 * **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.

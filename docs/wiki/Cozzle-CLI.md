@@ -351,10 +351,39 @@ cozzle settings --scope workspace
 
 The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#your-settings-and-project-overrides).
 
+## Image and video details
+
+`cozzle media` reads and changes the details stored in an image or video file of the workspace. An open [viewer](File-Editor.md#view-an-image) shows the change.
+
+```sh
+cozzle media info photo.jpg
+cozzle media set photo.jpg title="First snow" author="Kim" keywords="snow, hill"
+cozzle media set clip.mp4 date_taken="2026-12-16 09:30:00"
+cozzle media set photo.jpg title=
+cozzle media remove photo.jpg location
+cozzle media remove photo.jpg all
+```
+
+| Field | JPEG, PNG, WebP, TIFF | MP4, M4V, MOV | Other formats |
+|---|---|---|---|
+| `title`, `description`, `author`, `copyright`, `keywords`, `date_taken` | Set and remove | Set and remove | Read only |
+| `location` | Remove | Remove | Read only |
+| `all` (the fields above, plus camera, lens and exposure) | Remove | Remove | Read only |
+| Dimensions, duration, codec and other facts of the content | Read only | Read only | Read only |
+
+- The picture and the streams are copied as they are, without compressing them again. cozzle decodes an image before and after the change and refuses a change that would alter it.
+- The new file replaces the old one in one step, so an error leaves the original as it was. There is no undo.
+- `remove all` keeps the rotation and the color profile, because they decide how the picture looks.
+- A file outside the workspace is refused.
+- A video that records the place over time, and a video whose streams can't be moved to make room, are refused with the reason.
+
 ## Other commands
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
+cozzle media info <file>               # details of an image or video
+cozzle media set <file> <field>=<value>...     # change its details; an empty value removes one
+cozzle media remove <file> <field>...|all      # remove details, such as the location
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)

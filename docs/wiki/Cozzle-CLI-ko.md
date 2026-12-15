@@ -349,10 +349,39 @@ cozzle settings --scope workspace
 
 에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있어요. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
 
+## 이미지와 동영상 세부사항
+
+`cozzle media`는 워크스페이스에 있는 이미지나 동영상 파일의 세부사항을 읽고 바꿔요. 열려 있는 [뷰어](File-Editor-ko.md#이미지-보기)에도 바뀐 내용이 보여요.
+
+```sh
+cozzle media info photo.jpg
+cozzle media set photo.jpg title="첫눈" author="Kim" keywords="눈, 언덕"
+cozzle media set clip.mp4 date_taken="2026-12-16 09:30:00"
+cozzle media set photo.jpg title=
+cozzle media remove photo.jpg location
+cozzle media remove photo.jpg all
+```
+
+| 필드 | JPEG, PNG, WebP, TIFF | MP4, M4V, MOV | 그 밖의 형식 |
+|---|---|---|---|
+| `title`, `description`, `author`, `copyright`, `keywords`, `date_taken` | 바꾸기, 지우기 | 바꾸기, 지우기 | 읽기만 |
+| `location` | 지우기 | 지우기 | 읽기만 |
+| `all`(위 필드와 카메라, 렌즈, 노출) | 지우기 | 지우기 | 읽기만 |
+| 크기, 길이, 코덱처럼 내용에서 나오는 값 | 읽기만 | 읽기만 | 읽기만 |
+
+- 그림과 동영상 스트림은 다시 압축하지 않고 그대로 옮겨요. 이미지는 바꾸기 전과 후를 디코딩해 비교하고, 그림이 달라지면 바꾸지 않아요.
+- 새 파일이 옛 파일을 한 번에 대신해요. 오류가 나면 원본이 그대로 남아요. 되돌리기는 없어요.
+- `remove all`은 회전과 색상 프로파일을 남겨요. 그림이 보이는 모습을 정하는 값이에요.
+- 워크스페이스 밖의 파일은 거절해요.
+- 위치를 시간에 따라 기록한 동영상과, 자리를 만들려고 스트림을 옮길 수 없는 동영상은 이유와 함께 거절해요.
+
 ## 그 밖
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
+cozzle media info <파일>               # 이미지나 동영상의 세부사항
+cozzle media set <파일> <필드>=<값>...     # 세부사항 바꾸기. 값을 비우면 지움
+cozzle media remove <파일> <필드>...|all   # 위치 같은 세부사항 지우기
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
