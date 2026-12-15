@@ -246,7 +246,18 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
         }
         Method::Winget { exe } => {
             let (program, args) = winget_command();
-            run_logged(&program, &args, tx)?;
+            // winget deletes the installed files before it places the new ones, and Windows cannot
+            // delete a running .exe. Renamed aside they are out of its way; a failed upgrade puts
+            // them back.
+            let aside = exe.parent().map(set_aside).unwrap_or_default();
+            if let Err(e) = run_logged(&program, &args, tx) {
+                put_back(&aside);
+                return Err(e);
+            }
+            // The CLI between commands goes now; the running app goes at the next update.
+            for (old, _) in &aside {
+                let _ = std::fs::remove_file(old);
+            }
             Ok(Installed {
                 app: exe.clone(),
                 moved: false,
@@ -572,13 +583,7 @@ fn unpacked_dir(root: &Path) -> Option<PathBuf> {
 /// `.<name>.old-<pid>` (removed by a later update) and puts it back if the new one cannot be placed.
 fn swap_binaries(from: &Path, dir: &Path, aside: bool) -> Result<Installed, String> {
     let pid = std::process::id();
-    // Leftovers of an earlier update. One still in use stays until the next time.
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if EXES.iter().any(|exe| name.starts_with(&format!(".{exe}.old-"))) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    remove_leftovers(dir);
     let staged: Vec<PathBuf> = EXES
         .iter()
         .map(|name| dir.join(format!(".{name}.new-{pid}")))
@@ -620,6 +625,40 @@ fn swap_binaries(from: &Path, dir: &Path, aside: bool) -> Result<Installed, Stri
         app: dir.join(EXES[0]),
         moved: false,
     })
+}
+
+/// Deletes the `.<name>.old-<pid>` files an earlier update left in `dir`. One still in use stays
+/// until the next time.
+fn remove_leftovers(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if EXES.iter().any(|exe| name.starts_with(&format!(".{exe}.old-"))) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Renames the app and CLI in `dir` to `.<name>.old-<pid>` so a package manager can place new ones
+/// while these run. Returns (where it went, where it was) for each file moved.
+fn set_aside(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    remove_leftovers(dir);
+    let pid = std::process::id();
+    EXES.iter()
+        .filter_map(|name| {
+            let target = dir.join(name);
+            let old = dir.join(format!(".{name}.old-{pid}"));
+            std::fs::rename(&target, &old).ok().map(|()| (old, target))
+        })
+        .collect()
+}
+
+/// Undoes `set_aside` for every file that got no replacement.
+fn put_back(aside: &[(PathBuf, PathBuf)]) {
+    for (old, target) in aside {
+        if !target.exists() {
+            let _ = std::fs::rename(old, target);
+        }
+    }
 }
 
 /// 설치 스크립트 표식에 새 위치를 적는다.
@@ -1058,6 +1097,31 @@ mod tests {
         assert_ne!(without.as_deref(), Some(app.as_path()));
         std::fs::write(app.join("Contents/Info.plist"), "").unwrap();
         assert_eq!(super::installed_copy(), Some(app));
+    }
+
+    /// The running pair moves out of the package manager's way, and comes back only where no new
+    /// file took its place.
+    #[test]
+    fn set_aside_moves_both_and_put_back_restores_the_missing() {
+        let dir = std::env::temp_dir().join(format!("cozzle-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let [app, cli] = super::EXES.map(|name| dir.join(name));
+        std::fs::write(&app, "old app").unwrap();
+        std::fs::write(&cli, "old cli").unwrap();
+        let leftover = dir.join(format!(".{}.old-1", super::EXES[0]));
+        std::fs::write(&leftover, "older").unwrap();
+
+        let aside = super::set_aside(&dir);
+        assert_eq!(aside.len(), 2);
+        assert!(!app.exists() && !cli.exists() && !leftover.exists());
+
+        // The upgrade placed a new app and then failed.
+        std::fs::write(&app, "new app").unwrap();
+        super::put_back(&aside);
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&cli).unwrap(), "old cli");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
