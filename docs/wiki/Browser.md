@@ -197,9 +197,9 @@ cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 - Tool calls follow the same rules as clicks: after an agent call, passkey requests on that page are blocked until you click or type yourself, and after cozzle fills a saved login, `tools` and `call` are blocked on that page.
 - Tool names, descriptions and results come from the website. cozzle marks them as untrusted data for the agent.
 
-## Draw on the page
+## Agent Browser Point
 
-Agents use drawing to point at a problem on screen. Drawings do not block clicks and follow scrolling. Labels show their full text, wrapping when long, and stay on screen without covering each other. A drawing on a tab you are not looking at appears when you open that tab. Drawings stay through a reload and a restart of cozzle, and go away when the tab moves to another address.
+With Agent Browser Point, an agent draws on the page to point at what it means. Drawings do not block clicks and follow scrolling. Labels show their full text, wrapping when long, and stay on screen without covering each other. A drawing on a tab you are not looking at appears when you open that tab. Drawings stay through a reload and a restart of cozzle, and go away when the tab moves to another address.
 
 ```sh
 cozzle browser snapshot                       # elements with refs (e1, e2 ...)
