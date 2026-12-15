@@ -21,6 +21,7 @@ jobs:
     permissions:
       actions: write # rerun the failed jobs
       checks: read # the annotation that says why a job was cancelled
+      contents: read # whether the branch moved on
     steps:
       # Runs no code from the pull request: it only reads job results through the API.
       - name: Rerun the jobs that got no runner
@@ -29,11 +30,14 @@ jobs:
           REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          # The `test (<os>)` jobs only repeat the result of the others.
+          # The `ci` job only repeats the result of the others.
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name | startswith("test (") | not) | "\(.id) \(.conclusion)"')
+            --jq '.jobs[] | select(.name != "ci") | "\(.id) \(.conclusion)"')
           if grep -qE ' (failure|timed_out)$' <<< "$jobs"; then
             echo "A job really failed; nothing to retry."
             exit 0
@@ -47,4 +51,10 @@ jobs:
           echo "$waiting jobs got no runner."
           if [ "$waiting" = 0 ]; then exit 0; fi
           sleep 600 # give the runner shortage time to pass
+          # A rerun of an outdated commit would cancel the run of the newer one.
+          head=$(gh api "repos/$HEAD_REPO/commits/$HEAD_BRANCH" --jq .sha || true)
+          if [ "$head" != "$HEAD_SHA" ] && [ "$HEAD_BRANCH" != main ]; then
+            echo "The branch moved on; nothing to retry."
+            exit 0
+          fi
           gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"

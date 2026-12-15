@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: Reliability and Supply Chain (EN and KO): one check, `ci`, sums up the others; macOS starts after Linux passed; a job without a runner starts again; coverage and the full checks run daily.
 * **Update**: Reliability and Supply Chain (EN and KO): the reproducible-build job runs weekly and by hand, no longer on every push to `main`, because hosted macOS runners are scarce.
 * **Note**: no page changed. On Windows, programs cozzle runs in the background (git, language servers, the update check) no longer open a console window, and a folder outside any Git repository no longer starts git every 3 seconds while the Files or Git panel is open. An SSH key passphrase or host key question during a background git command now goes to the program in `SSH_ASKPASS`, or the command fails with ssh's message; use an SSH agent, or connect once in a terminal.
 * **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.

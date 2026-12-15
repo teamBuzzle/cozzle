@@ -45,14 +45,14 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 ## On every change
 
-Every push to `main` and every pull request runs these checks. A new push to a pull request cancels its older run; runs on `main` always finish, so every `main` commit has its own result.[^ci]
+Every push to `main` and every pull request runs these checks. A new push to a pull request cancels its older run; every `main` commit has a run of its own that is never cancelled. One check, `ci`, sums up the others and is the one a merge needs. macOS starts after Linux and cargo-deny passed, because hosted macOS runners are scarce. A job that got no hosted runner is started again on its own.[^ci]
 
 | Check | What it does |
 |---|---|
-| Build and test | `cargo check` of the shipped programs and every test with `cargo nextest` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. On Linux and Windows the tests are built once and run split over parallel jobs; macOS runs the build, Clippy and the tests in one job, because hosted macOS runners are scarce. A pull request that changes only top-level Markdown files or `docs/` passes these checks without running them. |
+| Build and test | `cargo check` of the shipped programs and every test with `cargo nextest` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. On Linux and Windows the tests are built once and run split over parallel jobs; macOS runs the build, Clippy and the tests in one job. A pull request that changes nothing the build uses (`scripts/code-changed.sh`: docs, top-level Markdown, unrelated workflows) passes these checks without running them. |
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
-| Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It is a report, not a required check. |
+| Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It runs daily on `main` and is a report, not a required check. |
 | REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
 | Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and run continuously (see [Every week](#every-week)). |
@@ -63,7 +63,7 @@ main is protected: every change arrives through a pull request that a team membe
 
 ## Every week
 
-- The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
+- The CI checks run again every day, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
 - The project holds the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) passing badge, a self-assessment against the Linux Foundation's open source security checklist.
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
