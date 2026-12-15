@@ -1308,6 +1308,7 @@
   "app.ask.old_value": "Now: {value}",
   "app.ask.scroll_to_allow": "Scroll to the end to allow",
   "app.ask.too_long": "Too long to show in full. Answer in the terminal",
+  "app.ask.session_rules": "Allow for Session also covers: {rules}",
   "app.alert.agent_setting": "{agent} changed a setting",
   "app.editor_tools": "Editor Tools",
   "browser.ask.title": "Request from {name}",

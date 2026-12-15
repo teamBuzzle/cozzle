@@ -103,7 +103,7 @@ unhook() { pkill -P "$(cat "$tmp/$1.pid")" 2>/dev/null || true; }
 click() { # probe name in a dump: clicks its center
   x=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .x + .w / 2 | floor' "$tmp/out/$1.json")
   y=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .y + .h / 2 | floor' "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
@@ -150,14 +150,14 @@ dump b0
 check "b: × hides the card" '.asks.pending | length == 1 and .[0].hidden and (.[0].card | not)' b0
 ended q && { echo "FAIL b: hook ended after ×" >&2; fail=1; } || echo "ok   b: hook still waits after ×"
 unhook q
-# A long command: the card shows six lines, then fades.
+# A long command: the card shows all of it.
 hook p1 "$a" "$(bash_ask 'rm -rf target/release &&\n  cargo build --release --features shot &&\n  scripts/bundle-dev.sh release &&\n  cp -R target/release/bundle/cozzle.app dist/ &&\n  codesign --force --deep -s - dist/cozzle.app &&\n  ditto -c -k --keepParent dist/cozzle.app dist/cozzle.zip &&\n  shasum -a 256 dist/cozzle.zip &&\n  ls -la dist')"
 dump b1
 shot permission b1
 # Click the card body (focus), then Esc.
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .x + 40 | floor' "$tmp/out/b1.json")
 y=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .y + 40 | floor' "$tmp/out/b1.json")
-send "down $x $y" "up $x $y"
+send 'wait 800' "down $x $y" "up $x $y"
 dump b2
 check "b: clicking the card focuses it" '.asks.focused' b2
 send 'key escape'
@@ -224,7 +224,7 @@ dump e0
 check "e: multiple-choice card with option rows" '([.asks.pending[] | select(.card)] | length == 1) and ([.asks.corner[].name] | index("ask-option-1") != null)' e0
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .x + 40 | floor' "$tmp/out/e0.json")
 y=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .y + 20 | floor' "$tmp/out/e0.json")
-send "down $x $y" "up $x $y" 'key 1' 'key 3'
+send 'wait 800' "down $x $y" "up $x $y" 'key 1' 'key 3'
 dump e1
 check "e: 1 and 3 check the first and third options" '.asks.pending[0].picked == [0, 2]' e1
 send 'key 3'

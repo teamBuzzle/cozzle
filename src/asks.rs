@@ -93,6 +93,8 @@ const TITLE_MAX: usize = 100;
 fn clean(ask: &mut Ask) {
     ask.tool = super::cli_access::card_text(&ask.tool);
     ask.detail = shown_lines(&ask.detail);
+    ask.brief = shown_lines(&ask.brief);
+    ask.rules = shown_lines(&ask.rules);
     ask.agent = ask.agent.as_deref().map(super::cli_access::card_text);
     for q in &mut ask.questions {
         q.text = shown_lines(&q.text);
@@ -320,7 +322,7 @@ impl CozzleApp {
             .map_or_else(|| tr("app.ask.the_agent").to_owned(), |c| c.label.to_owned())
     }
 
-    /// 알림 제목·본문: 권한은 도구와 명령·파일의 앞부분, 질문은 문항마다 질문과 선택지.
+    /// 알림 제목·본문: 권한은 도구와 명령·파일·호스트 한 줄, 질문은 첫 질문 한 줄. 나머지는 카드에만 보인다.
     fn ask_text(&self, ask: &Ask, tab: Option<usize>, cx: &App) -> (String, String) {
         let place = tab.map(|id| super::cli_access::card_text(&self.alert_source(id, cx))).unwrap_or_default();
         let who = ask.agent.as_ref().map_or_else(String::new, |a| format!(" ({a})"));
@@ -341,13 +343,7 @@ impl CozzleApp {
         } else {
             title
         };
-        let body = if ask.is_question() {
-            question_text(ask)
-        } else {
-            ask.detail.clone()
-        };
-        let body = agent_ask::clip_block(&body);
-        (title, body)
+        (title, ask.brief.clone())
     }
 
     /// Every 0.25 s: drops requests that are no longer pending and releases long-held ones (`sweep`).
@@ -623,6 +619,14 @@ impl CozzleApp {
             }
         } else if !ask.detail.is_empty() {
             body = body.child(detail_block(&ask.detail));
+        }
+        if ask.rule && !ask.background {
+            body = body.child(
+                div()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text_secondary())
+                    .child(tr_args("app.ask.session_rules", &[("rules", &ask.rules)])),
+            );
         }
         if rows {
             let rows_el = ask.questions[0]
@@ -1238,30 +1242,13 @@ fn step_cursor(cursor: Option<usize>, count: usize, down: bool) -> usize {
     }
 }
 
-/// 질문 본문: 문항마다 질문과 `1. 선택지  2. 선택지`.
-fn question_text(ask: &Ask) -> String {
-    ask.questions
-        .iter()
-        .map(|q| {
-            let options: Vec<String> = q
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, (label, _))| format!("{}. {label}", i + 1))
-                .collect();
-            format!("{}\n{}", q.text, options.join("  "))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
         DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
         hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
-        question_parts, question_text, same_process, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
+        question_parts, same_process, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
@@ -1332,8 +1319,9 @@ mod tests {
             release: false,
             agent: None,
             truncated: false,
+            brief: String::new(),
+            rules: String::new(),
         };
-        assert_eq!(question_text(&ask), "Which?\n1. A  2. B");
         // With option buttons the card body keeps only the question, so each option shows once.
         assert_eq!(question_parts(&ask, true), [("Which?".to_owned(), None)]);
         assert_eq!(
@@ -1368,6 +1356,8 @@ mod tests {
             release: false,
             agent: None,
             truncated: false,
+            brief: String::new(),
+            rules: String::new(),
         };
         let now = Instant::now();
         let p = PendingAsk {
@@ -1643,11 +1633,13 @@ mod ui_tests {
     }
 
     fn permission(key: &str) -> Value {
-        json!({"key": key, "tool": "Bash", "detail": "cargo build", "rule": true})
+        json!({"key": key, "tool": "Bash", "detail": "cargo build", "brief": "cargo build", "questions": [],
+            "rule": true, "rules": "Bash(cargo build)", "background": false, "truncated": false})
     }
 
     fn question(key: &str, multi: bool) -> Value {
-        json!({"key": key, "tool": "AskUserQuestion", "questions": [
+        json!({"key": key, "tool": "AskUserQuestion", "detail": "", "rule": false, "background": false,
+            "truncated": false, "questions": [
             {"text": "Which?", "multi": multi, "options": [["One", "first"], ["Two", "second"], ["Three", ""]]}
         ]})
     }
@@ -1673,7 +1665,8 @@ mod ui_tests {
     /// A request cozzle raises itself, with `detail` as the card's text.
     fn own_request(app: &AppWindow, cx: &mut TestAppContext, tab: usize, detail: &str) -> (u64, Answer) {
         let (tx, rx) = smol::channel::unbounded();
-        let ask = json!({"key": "cozzle-approve:test", "tool": "Change it?", "detail": detail, "background": true});
+        let ask = json!({"key": "cozzle-approve:test", "tool": "Change it?", "detail": detail, "questions": [],
+            "rule": false, "background": true, "truncated": false});
         app.act(cx, move |a, _, cx| a.receive_ask(Some(&ask.to_string()), Some(tab), tx, cx));
         test_ui::settle(cx, app.window);
         (app.read(cx, |a, _| a.asks.last().expect("held").seq), rx)
@@ -1743,7 +1736,8 @@ mod ui_tests {
     fn a_notification_can_only_refuse(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("asks-notice");
         let (app, tab) = open(cx, &repo);
-        let (own, rx) = own_request(&app, cx, tab, "short");
+        let (own, rx) = own_request(&app, cx, tab, "a secret value");
+        assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| !al.body.contains("secret"))), "it stays on the card");
         app.act(cx, move |a, _, cx| a.answer(own, Choice::Allow, super::Surface::Notification, cx));
         assert!(rx.try_recv().is_err());
         app.act(cx, move |a, _, cx| a.deny_from_notification(own, cx));

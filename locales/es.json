@@ -1308,6 +1308,7 @@
   "app.ask.old_value": "Ahora: {value}",
   "app.ask.scroll_to_allow": "Desplázate hasta el final para permitir",
   "app.ask.too_long": "Demasiado largo para mostrarlo entero. Responde en el terminal",
+  "app.ask.session_rules": "Permitir en la sesión también incluye: {rules}",
   "app.alert.agent_setting": "{agent} cambió un ajuste",
   "app.editor_tools": "Herramientas del editor",
   "browser.ask.title": "Solicitud de {name}",

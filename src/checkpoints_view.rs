@@ -311,6 +311,7 @@ impl CozzleApp {
             "rule": false,
             // Answered through the reply channel, not by typing into the terminal.
             "background": true,
+            "truncated": false,
         })
         .to_string();
         let (tx, rx) = smol::channel::unbounded();

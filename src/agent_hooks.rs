@@ -234,13 +234,12 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
         ),
         // Only when the plugin can pass the answer on (`opencode_plugin`).
         "opencode" if input["type"] == "permission.asked" && input["reply"] == true => {
-            let id = input["id"].as_str().filter(|id| safe_id(id))?;
+            input["id"].as_str().filter(|id| safe_id(id))?;
             let pattern = input["pattern"].as_str().unwrap_or_default();
             (
                 input["session_id"].as_str()?,
                 input["permission"].as_str()?,
-                // The request id keeps two asks with the same pattern apart.
-                json!({ "pattern": pattern, crate::agent_ask::REQUEST_ID: id }),
+                json!({ "pattern": pattern }),
             )
         }
         _ => return None,
@@ -259,7 +258,9 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     {
         return None;
     }
-    if let Some(map) = tool_input.as_object_mut() {
+    if tool_input["requestSandboxBypass"] == false
+        && let Some(map) = tool_input.as_object_mut()
+    {
         map.remove("requestSandboxBypass");
     }
     let mut out = json!({
@@ -270,6 +271,10 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     });
     if let Some(id) = input["agent_id"].as_str().filter(|id| safe_id(id)) {
         out["agent_id"] = id.into();
+    }
+    // The request id keeps two asks with the same pattern apart.
+    if agent == "opencode" {
+        out["request_id"] = input["id"].clone();
     }
     Some(out)
 }

@@ -1308,6 +1308,7 @@
   "app.ask.old_value": "Actuel : {value}",
   "app.ask.scroll_to_allow": "Faites défiler jusqu’à la fin pour autoriser",
   "app.ask.too_long": "Trop long pour être affiché en entier. Répondez dans le terminal",
+  "app.ask.session_rules": "« Autoriser pour la session » couvre aussi : {rules}",
   "app.alert.agent_setting": "{agent} a modifié un réglage",
   "app.editor_tools": "Outils de l'éditeur",
   "browser.ask.title": "Demande de {name}",

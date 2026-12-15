@@ -99,7 +99,7 @@ jq -e '[.asks.pending[] | select(.tool == "Restore Files to Here")] | length == 
 grep -q 'fn start' "$ws/main.rs" && ok "c: nothing restored before the answer" || no "c: restored before the answer"
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-allow")][0] | .x + .w / 2 | floor' "$tmp/out/c0.json")
 y=$(jq -r '[.asks.corner[] | select(.name == "ask-allow")][0] | .y + .h / 2 | floor' "$tmp/out/c0.json")
-send "down $x $y" "up $x $y"
+send 'wait 800' "down $x $y" "up $x $y"
 n=0
 while kill -0 "$restore" 2>/dev/null; do
   n=$((n + 1)); [ $n -le 30 ] || { no "c: restore did not finish"; kill "$restore"; break; }

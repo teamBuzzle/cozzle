@@ -270,6 +270,7 @@ impl CozzleApp {
             "rule": false,
             // Answered through the reply channel, not by typing into a terminal.
             "background": true,
+            "truncated": false,
         })
         .to_string();
         let actor = proved_actor(caller);
