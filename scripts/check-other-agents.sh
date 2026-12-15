@@ -132,7 +132,7 @@ active='(.tabs[] | select(.active))'
 click() { # <dump> <probe>: clicks the center of a bottom-right element in that dump
   x=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .x + .w / 2 | floor' "$tmp/out/$1.json")
   y=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .y + .h / 2 | floor' "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # card <name> <tool> <dump>: a live card for that tool's request is up.
 card() { until_true "$1: a card for its permission request" "[.asks.pending[] | select(.tool == \"$2\" and .card and .live)] | length == 1" "$3"; }

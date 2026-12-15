@@ -1,0 +1,208 @@
+//! Requests cozzle raises itself: something an agent or a connection wants that only the user may decide.
+//!
+//! `ask_user` is the one way to ask. It shows the same card as an agent's permission request (`asks`), so the
+//! same rule applies: "Allow" works only on the card, after all of it was in view, and a notification can
+//! only refuse. Nothing else can answer or end the request: outside requests may not use cozzle's own keys
+//! (`receive_outside_ask`), and no hook event settles one.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::*;
+
+/// Keys of requests cozzle raises itself. Hooks may not use them: a hook that took a card's key first
+/// could show its own text above cozzle's action.
+pub(super) const OWN_KEYS: &str = "cozzle-";
+/// How long a request waits for the user.
+const ASK_FOR: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(600) };
+
+/// What the user decides.
+pub(super) struct Approval {
+    /// Key prefix of this kind of request, starting with `OWN_KEYS`. With `asks::TAB_INPUT_KEY` and
+    /// `asks::DEBUG_EVAL_KEY` the card also offers "Allow for This Tab".
+    pub kind: &'static str,
+    /// The whole sentence at the top. Escape untrusted parts with `card_text`.
+    pub title: String,
+    /// The exact effect, one card line each. `ask_user` escapes them.
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Decision {
+    Allowed,
+    /// From now on for this tab too.
+    AllowedForTab,
+    Denied,
+    /// No answer in time, or whoever asked is gone.
+    Unanswered,
+}
+
+/// Untrusted text as one line of a request card: hidden characters and line breaks are written out, and
+/// a long run of spaces is visible, so a value can neither imitate cozzle's own lines nor push its end
+/// out of sight.
+pub(super) fn card_text(text: &str) -> String {
+    /// Spaces in a row that still read as a gap between words.
+    const PLAIN_SPACES: usize = 2;
+    /// Letters and symbols that draw nothing.
+    const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    let mut out = String::new();
+    let mut spaces = 0;
+    let end = |out: &mut String, spaces: usize| {
+        out.extend(std::iter::repeat_n(if spaces > PLAIN_SPACES { '\u{2423}' } else { ' ' }, spaces));
+    };
+    for c in crate::dap::config::shown(text).chars() {
+        if c == ' ' {
+            spaces += 1;
+            continue;
+        }
+        end(&mut out, std::mem::take(&mut spaces));
+        if c.is_whitespace() || BLANKS.contains(&c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    end(&mut out, spaces);
+    out
+}
+
+/// Who the audit log names for a request from proved tab `caller`. A command that did not prove its tab
+/// is nobody's, not the user's and not the tab's it names.
+pub(super) fn proved_actor(caller: Option<usize>) -> Value {
+    match caller {
+        Some(_) => crate::audit::caller().0,
+        None => json!({ "kind": "unknown" }),
+    }
+}
+
+impl CozzleApp {
+    /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from.
+    pub(super) fn receive_outside_ask(
+        &mut self,
+        text: Option<&str>,
+        tab: Option<usize>,
+        reply: crate::ipc::Reply,
+        cx: &App,
+    ) -> bool {
+        let refused = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).is_none_or(|v| {
+            v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
+        });
+        !refused && self.receive_ask(text, tab, reply, cx)
+    }
+
+    /// A key no other request has, so a later command never takes over a card that shows an earlier one.
+    fn own_ask_key(&mut self, prefix: &str) -> String {
+        self.own_asks += 1;
+        format!("{prefix}{}:{}", self.own_asks, &crate::ipc::token()[..8])
+    }
+
+    /// Shows `approval` on the request card and waits for the user. `tab` is the tab that asks, only when it
+    /// proved itself (`proves_tab`). `wanted` says whether whoever asked still waits: an answer after that
+    /// counts as none. The subject can change while the card waits, so check it again before acting.
+    /// Dropping the task ends the request.
+    pub(super) fn ask_user(
+        &mut self,
+        approval: Approval,
+        tab: Option<usize>,
+        wanted: impl Fn() -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Decision> {
+        let detail: Vec<String> = approval.lines.iter().map(|l| card_text(l)).collect();
+        let ask = json!({
+            "key": self.own_ask_key(approval.kind),
+            "tool": approval.title,
+            "detail": detail.join("\n"),
+            "questions": [],
+            "rule": false,
+            // Answered through the reply channel, not by typing into a terminal.
+            "background": true,
+            "truncated": false,
+        })
+        .to_string();
+        let (tx, rx) = smol::channel::unbounded();
+        self.receive_ask(Some(&ask), tab, tx.clone(), cx);
+        cx.notify();
+        let asked = Instant::now();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let answer = rx.recv().await.ok().and_then(Result::ok);
+                if !wanted() {
+                    return Decision::Unanswered;
+                }
+                match answer.as_ref().and_then(|v| v["answer"].as_str()) {
+                    Some("allow") => return Decision::Allowed,
+                    Some("allow_tab") => return Decision::AllowedForTab,
+                    Some("deny") => return Decision::Denied,
+                    // The card's hold ended: hold it again.
+                    Some("wait") if asked.elapsed() < ASK_FOR => {
+                        let held = this.update(cx, |this, cx| this.receive_ask(Some(&ask), tab, tx.clone(), cx));
+                        if held.is_err() {
+                            return Decision::Unanswered;
+                        }
+                    }
+                    _ => return Decision::Unanswered,
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob: it would bring in the UI library's own `test`.
+    use super::card_text;
+
+    #[test]
+    fn a_value_cannot_add_hide_or_reorder_card_text() {
+        assert_eq!(card_text("-l\n\n-c /tmp/x"), r"-l\u{a}\u{a}-c /tmp/x");
+        assert_eq!(card_text("a\u{2028}b\u{202e}c\u{a0}d\u{3164}"), r"a\u{2028}b\u{202e}c\u{a0}d\u{3164}");
+        assert_eq!(card_text("a b  c    d"), "a b  c␣␣␣␣d");
+        assert_eq!(card_text("/usr/bin/한글 'x'"), "/usr/bin/한글 'x'");
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui;
+    use super::{Approval, Decision};
+    use crate::agent_ask::Choice;
+
+    /// Asks, lets `then` act on the request, and returns the decision.
+    fn decide(
+        cx: &mut TestAppContext,
+        wanted: bool,
+        then: impl FnOnce(&mut super::CozzleApp, u64, &mut gpui_kit::Context<super::CozzleApp>) + 'static,
+    ) -> Option<Decision> {
+        let repo = test_ui::Repo::new("approval");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let got = Rc::new(Cell::new(None));
+        let out = got.clone();
+        app.act(cx, move |a, _, cx| {
+            let lines = vec!["one".to_owned(), "two\nthree".to_owned()];
+            let approval = Approval { kind: "cozzle-test:", title: "Do it?".to_owned(), lines };
+            let decision = a.ask_user(approval, None, move || wanted, cx);
+            cx.spawn(async move |_, _| out.set(Some(decision.await))).detach();
+        });
+        test_ui::settle(cx, app.window);
+        assert_eq!(got.get(), None, "waits for the user");
+        assert_eq!(app.read(cx, |a, _| a.asks[0].ask.detail.clone()), "one\ntwo\\u{a}three");
+        app.act(cx, move |a, _, cx| then(a, a.asks[0].seq, cx));
+        test_ui::settle(cx, app.window);
+        got.get()
+    }
+
+    #[gpui_kit::test]
+    fn the_decision_is_the_users_and_no_answer_allows_nothing(cx: &mut TestAppContext) {
+        assert_eq!(decide(cx, true, |a, seq, cx| a.answer_ask(seq, Choice::Allow, cx)), Some(Decision::Allowed));
+        assert_eq!(decide(cx, true, |a, seq, cx| a.answer_ask(seq, Choice::Deny, cx)), Some(Decision::Denied));
+        assert_eq!(decide(cx, true, |a, seq, cx| a.deny_from_notification(seq, cx)), Some(Decision::Denied));
+        // Whoever asked is gone, and the time is over.
+        assert_eq!(decide(cx, false, |a, seq, cx| a.answer_ask(seq, Choice::Allow, cx)), Some(Decision::Unanswered));
+        assert_eq!(decide(cx, true, |a, _, _| a.release_asks()), Some(Decision::Unanswered));
+    }
+}

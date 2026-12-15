@@ -510,12 +510,13 @@ impl CozzleApp {
         // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
-        self.audit_command(&request.args, caller, cx);
+        // A container tab proves itself with its own token.
+        self.audit_command(&request.args, me.or(caller.filter(|_| request.scope.is_some())), cx);
         let first_new = crate::workspace::Tab::next_id();
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
-                self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
+                self.agent_save_login(&args, caller, me.is_some(), secret.take(), reply.clone(), cx)
             }
             Some("tab") => self.tab_command(&args, caller, me, &reply, window, cx),
             // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
@@ -525,11 +526,11 @@ impl CozzleApp {
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
-            Some("debug") => {
-                self.debug_command(&args, me, caller, &reply, cx)
-            }
+            Some("debug") => self.debug_command(&args, me, &reply, cx),
             Some("browser") => {
-                self.browser_command(&args, caller, reply.clone(), None, window, cx)
+                // A caller that only names its tab could name one whose project asks for less.
+                let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
+                self.browser_command(&args, caller, confirm, reply.clone(), None, window, cx)
             }
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
@@ -588,7 +589,9 @@ impl CozzleApp {
                 cx,
             )),
             Some("checkpoint") => {
-                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), caller, &reply, cx) {
+                // A restore changes the project's files, so it comes only from a tab that proved itself.
+                let from = if args.word(1) == Some("restore") { me } else { caller };
+                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), from, &reply, cx) {
                     Some(result) => Answer::Now(result),
                     None => Answer::Later,
                 }
@@ -627,9 +630,10 @@ impl CozzleApp {
                 _ => Err("agent config".into()),
             }),
             // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
+            // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {
-                let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                if self.receive_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
+                let tab = self.caller_id(me);
+                if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
                     Answer::Later
                 } else {
                     Answer::Now(Err("ask <json>".into()))
@@ -644,8 +648,9 @@ impl CozzleApp {
                     .and_then(|v| crate::agent_ask::Settle::from_json(&v))
                 {
                     Some(settle) => {
-                        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                        self.settle_asks(&settle, tab, cx);
+                        if let Some(tab) = self.caller_id(me) {
+                            self.settle_asks(&settle, tab, cx);
+                        }
                         Ok(Value::Null)
                     }
                     None => Err("ask-done <json>".into()),
@@ -659,11 +664,11 @@ impl CozzleApp {
                 (Some((w, t)), Some(mut input)) => {
                     let tab = self.workspaces[w].tabs[t].id;
                     if let Some(settle) = crate::agent_ask::settles(&input) {
-                        self.settle_asks(&settle, Some(tab), cx);
+                        self.settle_asks(&settle, tab, cx);
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
-                        if self.receive_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                        if self.receive_outside_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
                             Answer::Later
                         } else {
                             Answer::Now(Ok(Value::Null))
@@ -721,12 +726,16 @@ impl CozzleApp {
 
     /// Logs the command (secrets redacted) and remembers its actor for the events it causes.
     /// Permission hooks (`ask`) are logged when the user answers them instead.
+    /// `caller` is the proved tab; a command that only names one is nobody's.
     fn audit_command(&self, args: &[String], caller: Option<(usize, usize)>, cx: &App) {
         let agent = caller
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
             .and_then(|term| Self::terminal_cli(term, cx))
             .map(|c| c.id);
-        let actor = crate::audit::actor(agent);
+        let actor = match caller {
+            Some(_) => crate::audit::actor(agent),
+            None => json!({ "kind": "unknown" }),
+        };
         let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
         let root = caller.map(|(w, _)| self.workspaces[w].root.as_path());
         crate::audit::set_caller(Some((actor.clone(), tab)));
@@ -1002,12 +1011,19 @@ impl CozzleApp {
             Some("respawn") => {
                 only_teammate()?;
                 let id = self.workspaces[w].tabs[t].id;
+                if let Some(error) = self.no_team_keys(id, cx) {
+                    return Err(error);
+                }
                 let command = args.flags.get("--run").ok_or("respawn --run <명령>")?;
                 self.run_in_teammate(id, command, cx)?;
                 Ok(Value::Null)
             }
             Some("keys") => {
                 only_teammate()?;
+                let id = self.workspaces[w].tabs[t].id;
+                if let Some(error) = self.no_team_keys(id, cx) {
+                    return Err(error);
+                }
                 let terminal = self.workspaces[w].tabs[t]
                     .terminal
                     .clone()
@@ -1131,7 +1147,7 @@ impl CozzleApp {
                 .and_then(|terminal| terminal.read(cx).foreground())
                 .is_some_and(|p| p.is_shell());
             // Rerunning types the command, so it needs what typing needs; otherwise a new tab opens.
-            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t)) {
+            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t, cx)) {
                 return Some((t, reuse));
             }
         }
@@ -1147,7 +1163,7 @@ impl CozzleApp {
             tab.kind == kind
                 && tab.title.as_ref() == Some(name)
                 // Rerunning types a command: only into a tab the caller may type into without asking.
-                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t))
+                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t, cx))
                 && (kind != TabKind::Shell
                     || match &tab.terminal {
                         Some(terminal) => {
@@ -1316,10 +1332,13 @@ impl CozzleApp {
 
     /// `checked`: (tab id, whether a saved login was filled in its document), once the fill check
     /// below has run; None on the first call.
+    /// `confirm`: the caller's own settings ask before a saved login is used.
+    #[allow(clippy::too_many_arguments)]
     fn browser_command(
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        confirm: bool,
         reply: Reply,
         checked: Option<(usize, bool)>,
         window: &mut Window,
@@ -1424,7 +1443,7 @@ impl CozzleApp {
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
                         let checked = Some((tab_id, filled));
-                        this.browser_command(&args, caller, reply.clone(), checked, window, cx)
+                        this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
                         Ok(Answer::Later) => return,
@@ -1664,7 +1683,7 @@ impl CozzleApp {
             "dialog" => Answer::Now(self.dialog_command(&browser, args, cx)),
             op @ ("login" | "otp") => {
                 let w = place.0;
-                self.agent_login(op == "otp", &browser, args, w, timeout, reply, cx)
+                self.agent_login(op == "otp", &browser, args, w, confirm, timeout, reply, cx)
             }
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
             "click" => match args.word(2) {
@@ -2126,6 +2145,7 @@ impl CozzleApp {
         browser: &Entity<Browser>,
         args: &Args,
         w: usize,
+        confirm: bool,
         timeout: u64,
         reply: Reply,
         cx: &mut Context<Self>,
@@ -2167,7 +2187,7 @@ impl CozzleApp {
         let (origin, username) = (login.origin.clone(), login.username.clone());
         let target = browser.clone();
         let refusal = reply.clone();
-        let ask = self.settings_for(w).browser.agent_login_confirm
+        let ask = (confirm || self.settings_for(w).browser.agent_login_confirm)
             && !crate::logins::agent_allowed(&login.origin, &login.username);
         // The fill may run after the user confirms, when the command's caller is gone.
         let (audit_actor, audit_tab) = crate::audit::caller();
@@ -2237,13 +2257,17 @@ impl CozzleApp {
             } else {
                 "app.login.ask_sign_in"
             },
-            &[("origin", &origin), ("username", &username)],
+            &[("origin", &origin), ("username", &super::approval::card_text(&username))],
         );
         let answer = self.ask_login(browser, "app.login.ask_title", message, cx);
         cx.spawn(async move |this, cx| {
             // A closed tab drops the request, which counts as a denial.
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
+                // The command was stopped: fill nothing.
+                if refusal.is_closed() {
+                    return;
+                }
                 if ok {
                     crate::logins::allow_agent(&origin, &username);
                     run(this, cx);
@@ -2292,6 +2316,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        proved: bool,
         secret: Option<crate::logins::Secret>,
         reply: Reply,
         cx: &mut Context<Self>,
@@ -2325,7 +2350,8 @@ impl CozzleApp {
         };
         let root = self.workspaces[self.caller_workspace(caller)].root.clone();
         let w = self.caller_workspace(caller);
-        let ask = self.settings_for(w).browser.agent_login_confirm;
+        // A command that only names its tab could name one whose project asks for less.
+        let ask = !proved || self.settings_for(w).browser.agent_login_confirm;
         let (origin, user) = (login.origin.clone(), login.username.clone());
         let (site, username) = (origin.clone(), user.clone());
         let saved = reply.clone();
@@ -2360,12 +2386,16 @@ impl CozzleApp {
         };
         let message = crate::i18n::tr_args(
             "app.login.ask_save",
-            &[("origin", &site), ("username", &username)],
+            &[("origin", &site), ("username", &super::approval::card_text(&username))],
         );
         let answer = self.ask_login(&browser, "app.login.ask_save_title", message, cx);
         cx.spawn(async move |this, cx| {
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
+                // The command was stopped: save nothing.
+                if reply.is_closed() {
+                    return;
+                }
                 if ok {
                     // This approval covers the save only; the first fill asks again.
                     run(this, cx);

@@ -61,6 +61,62 @@ fn per_tab(ask: &Ask) -> bool {
     ask.key.starts_with(TAB_INPUT_KEY) || ask.key.starts_with(DEBUG_EVAL_KEY)
 }
 
+/// Whether `tool` is the whole title, because cozzle itself raised the request.
+fn own_title(ask: &Ask) -> bool {
+    ask.key.starts_with(super::approval::OWN_KEYS)
+}
+
+/// Where an answer is given.
+#[derive(Clone, Copy, Debug)]
+enum Surface {
+    /// `settled`: on top long enough (`settled`). `seen`: the end of its text was in view.
+    Card { settled: bool, seen: bool },
+    Notification,
+}
+
+/// Whether the request may be approved there. The only rule, whoever asked: the user has to be able to see
+/// all of what they approve. "Deny" is always possible.
+fn may_approve(ask: &Ask, on: Surface) -> bool {
+    match on {
+        // The system shows only the start of a text and does not say how much.
+        Surface::Notification => false,
+        // A question permits nothing, and its options are the last thing on the card.
+        Surface::Card { settled, seen } => !ask.truncated && settled && (seen || ask.is_question()),
+    }
+}
+
+/// Characters of a tool and subagent name that fit in the card's title for sure.
+const TITLE_MAX: usize = 100;
+
+/// Every text of a request as the card shows it: hidden and direction-changing characters would let it
+/// read as something else.
+fn clean(ask: &mut Ask) {
+    ask.tool = super::approval::card_text(&ask.tool);
+    ask.detail = shown_lines(&ask.detail);
+    ask.brief = shown_lines(&ask.brief);
+    ask.rules = shown_lines(&ask.rules);
+    ask.agent = ask.agent.as_deref().map(super::approval::card_text);
+    for q in &mut ask.questions {
+        q.text = shown_lines(&q.text);
+        for (label, note) in &mut q.options {
+            (*label, *note) = (shown_lines(label), shown_lines(note));
+        }
+    }
+    let name = ask.agent.as_deref().unwrap_or_default();
+    if ask.tool.chars().count() + name.chars().count() > TITLE_MAX {
+        ask.detail = [&ask.tool, name, &ask.detail].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    }
+}
+
+/// How long a card must have been on top before it takes an answer other than "Deny". An agent can end
+/// the request above another one, so a click meant for the first would land on the second.
+const TOP_FOR: Duration = Duration::from_millis(700);
+
+/// `top` is the card on top and since when.
+fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Instant) -> bool {
+    top.is_some_and(|(s, since)| s == seq && now.duration_since(since) >= TOP_FOR)
+}
+
 /// How long a resolved key is remembered: a hook still running may ask again after its hold ends.
 const GONE_FOR: Duration =
     Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
@@ -106,7 +162,7 @@ fn sweep(
             Tick::Keep => true,
             Tick::Drop => {
                 end_hook(a);
-                gone.push((a.seq, a.ask.key.clone()));
+                gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
                 false
             }
             Tick::Release => {
@@ -128,11 +184,16 @@ fn end_hook(a: &mut PendingAsk) {
     }
 }
 
-/// Whether a hook event from tab `from` can settle a request asked in tab `asked`. Keys carry only
-/// the session id, and older processes resumed on the same session run in other tabs: a turn
-/// ending in one must not clear another's request. An unknown sender (an older CLI) settles any.
-fn same_process(asked: Option<usize>, from: Option<usize>) -> bool {
-    from.is_none() || asked == from
+/// Whether a hook event from tab `from` can settle this request. Keys carry only the session id, and
+/// older processes resumed on the same session run in other tabs: a turn ending in one must not clear
+/// another's request. cozzle's own requests end only by an answer, by time or with their command.
+fn may_settle(a: &PendingAsk, from: usize) -> bool {
+    a.tab == Some(from) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
+}
+
+/// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
+fn gone_key(tab: Option<usize>, key: &str) -> String {
+    format!("{}/{key}", tab.map(|t| t.to_string()).unwrap_or_default())
 }
 
 /// The terminal's OSC 7501 state, if its host reported one.
@@ -142,9 +203,9 @@ fn tab_status(tab: usize) -> Option<String> {
 
 /// 터미널에 답 키를 보내도 되는지. 키는 지금 떠 있는 프롬프트로 들어가므로, 이 요청이 아직 그 프롬프트라고
 /// 믿을 수 있을 때만 보낸다: 훅 연결이 열려 있고(놓아줬거나 끊겼으면 그 사이 답했거나 다른 프롬프트로 바뀌었을 수 있다),
-/// 같은 터미널에 더 오래된 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
-fn may_send_keys(live: bool, older_on_tab: bool, status: Option<&str>) -> bool {
-    live && !older_on_tab && keys_ready(status)
+/// 같은 터미널에 다른 요청이 없고, OSC 7501 상태를 안다면 `blocked`일 때.
+fn may_send_keys(live: bool, other_on_tab: bool, status: Option<&str>) -> bool {
+    live && !other_on_tab && keys_ready(status)
 }
 
 /// Whether a terminal with this OSC 7501 state shows a prompt. Unknown (no state reported) counts as yes.
@@ -158,19 +219,20 @@ fn card_index(ready: &[bool]) -> Option<usize> {
     ready.iter().position(|r| *r).or((!ready.is_empty()).then_some(0))
 }
 
-/// Whether a request is of a kind the app answers. Not while an older prompt waits in the same
+/// Whether a request is of a kind the app answers. Not while another prompt waits in the same
 /// terminal, since keys would land there. Whether the hook is still held is checked apart (`live`).
 fn answerable_kind(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
     if pending.ask.background {
         return !pending.ask.is_question();
     }
-    pending.ask.answerable() && pending.tab.is_some() && !older_on_tab(asks, pending)
+    pending.ask.answerable() && pending.tab.is_some() && !other_on_tab(asks, pending)
 }
 
-/// Whether an older request waits in the same terminal (background requests have no prompt there).
-fn older_on_tab(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
+/// Whether another request waits in the same terminal (background requests have no prompt there). Nobody can
+/// tell which of them the terminal shows, so keys could answer the other one.
+fn other_on_tab(asks: &[PendingAsk], pending: &PendingAsk) -> bool {
     asks.iter()
-        .any(|a| a.seq < pending.seq && !a.ask.background && a.tab == pending.tab)
+        .any(|a| a.seq != pending.seq && !a.ask.background && a.tab == pending.tab)
 }
 
 /// The hook output answering a background request.
@@ -213,25 +275,36 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &App,
     ) -> bool {
-        let Some(ask) = text
+        let Some(mut ask) = text
             .and_then(|t| serde_json::from_str::<Value>(t).ok())
             .and_then(|v| Ask::from_json(&v))
         else {
             return false;
         };
+        clean(&mut ask);
         let now = std::time::Instant::now();
         // Resolved while released (answered in the terminal): end the hook instead of a new card.
         self.asks_gone
             .retain(|(_, at)| now.duration_since(*at) < GONE_FOR);
-        if self.asks_gone.iter().any(|(key, _)| *key == ask.key) {
+        let gone = gone_key(tab, &ask.key);
+        if self.asks_gone.iter().any(|(key, _)| *key == gone) {
             reply.try_send(Ok(json!({ "answer": "done" }))).ok();
             return true;
         }
-        if let Some(pending) = self.asks.iter_mut().find(|a| a.ask.key == ask.key) {
-            pending.reply = Some(reply);
-            pending.held = now;
-            pending.expire = None;
-            return true;
+        // Only the same request from the same tab goes on under its card. Anything else gets a card of its
+        // own, so an answer never reaches a request the user did not see.
+        if let Some(i) = self.asks.iter().position(|a| a.tab == tab && a.ask.key == ask.key) {
+            if self.asks[i].ask == ask {
+                let pending = &mut self.asks[i];
+                pending.reply = Some(reply);
+                pending.held = now;
+                pending.expire = None;
+                return true;
+            }
+            // The terminal may still show the prompt of the first one, so keys could answer the wrong one.
+            ask.truncated |= !ask.background;
+            let old = self.asks.remove(i).seq;
+            self.alerts.retain(|alert| alert.ask != Some(old));
         }
         self.ask_seq += 1;
         let seq = self.ask_seq;
@@ -265,9 +338,9 @@ impl CozzleApp {
             .map_or_else(|| tr("app.ask.the_agent").to_owned(), |c| c.label.to_owned())
     }
 
-    /// 알림 제목·본문: 권한은 도구와 명령·파일 한 줄, 질문은 문항마다 질문과 선택지.
+    /// 알림 제목·본문: 권한은 도구와 명령·파일·호스트 한 줄, 질문은 첫 질문 한 줄. 나머지는 카드에만 보인다.
     fn ask_text(&self, ask: &Ask, tab: Option<usize>, cx: &App) -> (String, String) {
-        let place = tab.map(|id| self.alert_source(id, cx)).unwrap_or_default();
+        let place = tab.map(|id| super::approval::card_text(&self.alert_source(id, cx))).unwrap_or_default();
         let who = ask.agent.as_ref().map_or_else(String::new, |a| format!(" ({a})"));
         let agent = self.asker(tab, cx);
         let title = if ask.is_question() {
@@ -281,17 +354,14 @@ impl CozzleApp {
                 &[("agent", &agent), ("tool", &ask.tool), ("who", &who), ("name", &place)],
             )
         };
-        let title = if per_tab(ask) {
+        let title = if own_title(ask) && place.is_empty() {
+            ask.tool.clone()
+        } else if own_title(ask) {
             format!("{} · {place}", ask.tool)
         } else {
             title
         };
-        let body = if ask.is_question() {
-            question_text(ask)
-        } else {
-            ask.detail.clone()
-        };
-        (title, body)
+        (title, ask.brief.clone())
     }
 
     /// Every 0.25 s: drops requests that are no longer pending and releases long-held ones (`sweep`).
@@ -312,23 +382,31 @@ impl CozzleApp {
         self.forget_asks(gone, cx);
     }
 
+    /// What every held request gets after `HOLD`, without the wait.
+    #[cfg(test)]
+    pub(super) fn release_asks(&mut self) {
+        for reply in self.asks.iter_mut().filter_map(|a| a.reply.take()) {
+            reply.try_send(Ok(json!({ "answer": "wait" }))).ok();
+        }
+    }
+
     /// A hook event settled requests (`agent_ask::settles`): the tool finished, the turn ended.
     /// `tab` is the terminal tab whose hook sent it, when known.
     pub(super) fn settle_asks(
         &mut self,
         settle: &agent_ask::Settle,
-        tab: Option<usize>,
+        tab: usize,
         cx: &mut Context<Self>,
     ) {
-        let mine = |a: &PendingAsk| same_process(a.tab, tab) && settle.covers(&a.ask.key, true);
+        let mine = |a: &PendingAsk| may_settle(a, tab) && settle.covers(&a.ask.key, true);
         let exact = self.asks.iter().any(mine);
         let mut gone = Vec::new();
         self.asks.retain_mut(|a| {
-            if !same_process(a.tab, tab) || !settle.covers(&a.ask.key, exact) {
+            if !may_settle(a, tab) || !settle.covers(&a.ask.key, exact) {
                 return true;
             }
             end_hook(a);
-            gone.push((a.seq, a.ask.key.clone()));
+            gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
             false
         });
         self.forget_asks(gone, cx);
@@ -356,7 +434,7 @@ impl CozzleApp {
         };
         let mut pending = self.asks.remove(at);
         end_hook(&mut pending);
-        self.forget_asks(vec![(seq, pending.ask.key)], cx);
+        self.forget_asks(vec![(seq, gone_key(pending.tab, &pending.ask.key))], cx);
     }
 
     /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
@@ -380,8 +458,8 @@ impl CozzleApp {
         self.answerable_kind(pending) && live(pending)
     }
 
-    fn older_on_tab(&self, pending: &PendingAsk) -> bool {
-        older_on_tab(&self.asks, pending)
+    fn other_on_tab(&self, pending: &PendingAsk) -> bool {
+        other_on_tab(&self.asks, pending)
     }
 
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
@@ -390,12 +468,20 @@ impl CozzleApp {
         pending.ask.background || keys_ready(pending.tab.and_then(tab_status).as_deref())
     }
 
-    /// 답한다. 백그라운드 서브 에이전트는 훅 출력으로, 그 밖에는 그 터미널에 키를 친다.
+    /// As if the user read the whole card and then answered on it.
+    #[cfg(test)]
     pub(super) fn answer_ask(&mut self, seq: u64, choice: Choice, cx: &mut Context<Self>) {
+        self.answer(seq, choice, Surface::Card { settled: true, seen: true }, cx);
+    }
+
+    /// 답한다. 백그라운드 서브 에이전트는 훅 출력으로, 그 밖에는 그 터미널에 키를 친다.
+    /// Every answer goes through here, with the place it was given.
+    fn answer(&mut self, seq: u64, choice: Choice, on: Surface, cx: &mut Context<Self>) {
         let Some(at) = self.asks.iter().position(|a| a.seq == seq) else {
             return;
         };
-        if !self.answerable(&self.asks[at]) {
+        let asked = &self.asks[at];
+        if !self.answerable(asked) || (choice != Choice::Deny && !may_approve(&asked.ask, on)) {
             return;
         }
         let pending = &self.asks[at];
@@ -430,7 +516,7 @@ impl CozzleApp {
                 .tab
                 .and_then(crate::pty_client::program_status)
                 .map(|(state, _)| state);
-            if !may_send_keys(live(pending), self.older_on_tab(pending), status.as_deref()) {
+            if !may_send_keys(live(pending), self.other_on_tab(pending), status.as_deref()) {
                 return;
             }
             let Some(terminal) = pending
@@ -453,7 +539,8 @@ impl CozzleApp {
             })
             .detach();
         }
-        let key = self.asks.remove(at).ask.key;
+        let gone = self.asks.remove(at);
+        let key = gone_key(gone.tab, &gone.ask.key);
         let (root, tab, detail) = audit;
         crate::audit::record(root.as_deref(), tab, crate::audit::actor(None), "permission.answer", detail);
         self.forget_asks(vec![(seq, key)], cx);
@@ -473,8 +560,18 @@ impl CozzleApp {
         // behind a question whose prompt never came up), so the first answerable one goes on top.
         let shown: Vec<&PendingAsk> = self.asks.iter().filter(|a| self.ask_card_shown(a)).collect();
         let ready: Vec<bool> = shown.iter().map(|a| self.answerable(a) && self.keys_ready(a)).collect();
-        let pending = shown[card_index(&ready)?];
+        let Some(top) = card_index(&ready) else {
+            // A card that comes back starts over.
+            self.ask_top.set(None);
+            return None;
+        };
+        let pending = shown[top];
         let seq = pending.seq;
+        if self.ask_top.get().is_none_or(|(top, _)| top != seq) {
+            self.ask_top.set(Some((seq, std::time::Instant::now())));
+            self.ask_seen.set(None);
+            self.ask_scroll.set_offset(point(px(0.), px(0.)));
+        }
         let can = self.answerable_kind(pending);
         // Released, disconnected, or its prompt is not on the terminal: the buttons are off and the card
         // says to answer in the terminal, instead of taking clicks that `answer_ask` drops. Asked again
@@ -505,12 +602,13 @@ impl CozzleApp {
                 })
                 .child(label)
         };
+        // The rest of the text is below the fold: approving waits until it was scrolled into view.
+        let unseen =
+            can && !may_approve(ask, Surface::Card { settled: true, seen: self.ask_seen.get() == Some(seq) });
+        let cut = ask.truncated;
         let answer =
             move |this: &mut Self, choice: Choice, window: &mut Window, cx: &mut Context<Self>| {
-                this.answer_ask(seq, choice, cx);
-                if this.ask_focus.is_focused(window) {
-                    this.focus_active(window, cx);
-                }
+                this.answer_on_card(seq, choice, window, cx);
             };
 
         let mut body = div()
@@ -520,7 +618,8 @@ impl CozzleApp {
             .gap(px(10.))
             .min_h(px(0.))
             .flex_shrink(1.)
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.ask_scroll);
         if ask.is_question() {
             for (text, options) in question_parts(ask, rows) {
                 body = body.child(
@@ -539,6 +638,14 @@ impl CozzleApp {
             }
         } else if !ask.detail.is_empty() {
             body = body.child(detail_block(&ask.detail));
+        }
+        if ask.rule && !ask.background {
+            body = body.child(
+                div()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text_secondary())
+                    .child(tr_args("app.ask.session_rules", &[("rules", &ask.rules)])),
+            );
         }
         if rows {
             let rows_el = ask.questions[0]
@@ -613,12 +720,13 @@ impl CozzleApp {
                     .children(rows_el),
             );
         }
-        if stale {
+        if stale || cut {
+            let key = if cut { "app.ask.too_long" } else { "app.ask.answer_in_terminal" };
             body = body.child(
                 div()
                     .text_size(px(theme::TEXT_SMALL))
                     .text_color(theme::text_muted())
-                    .child(tr("app.ask.answer_in_terminal")),
+                    .child(tr(key)),
             );
         }
 
@@ -652,31 +760,31 @@ impl CozzleApp {
                 }))
                 .into_any_element(),
             );
-            if (ask.rule && !ask.background) || per_tab(ask) {
+            if !cut && ((ask.rule && !ask.background) || per_tab(ask)) {
                 let label = if per_tab(ask) { "app.ask.allow_tab" } else { "app.ask.allow_session" };
                 actions.push(
                     button(("ask-session", seq as usize).into(), tr(label).into(), false)
                         .relative()
                         .children(self.corner_probe("ask-session"))
+                        .when(unseen, |d| d.opacity(0.4))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             answer(this, Choice::AllowSession, window, cx);
                         }))
                         .into_any_element(),
                 );
             }
-            actions.push(
-                button(
-                    ("ask-allow", seq as usize).into(),
-                    tr("app.ask.allow").into(),
-                    true,
-                )
-                .relative()
-                .children(self.corner_probe("ask-allow"))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    answer(this, Choice::Allow, window, cx);
-                }))
-                .into_any_element(),
-            );
+            if !cut {
+                actions.push(
+                    button(("ask-allow", seq as usize).into(), tr("app.ask.allow").into(), true)
+                        .relative()
+                        .children(self.corner_probe("ask-allow"))
+                        .when(unseen, |d| d.opacity(0.4))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            answer(this, Choice::Allow, window, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
         }
         let go = pending.tab.map(|id| {
             div()
@@ -745,7 +853,7 @@ impl CozzleApp {
             .as_ref()
             .map_or_else(String::new, |a| format!(" ({a})"));
         let agent = self.asker(pending.tab, cx);
-        let title = if per_tab(ask) {
+        let title = if own_title(ask) {
             ask.tool.clone()
         } else if ask.is_question() {
             tr_args("app.ask.card_question", &[("agent", &agent), ("who", &who)])
@@ -760,7 +868,7 @@ impl CozzleApp {
             .and_then(|id| self.find_tab(id))
             .map(|(w, t)| {
                 let ws = &self.workspaces[w];
-                format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx))
+                super::approval::card_text(&format!("{} · {}", ws.name, tab_label(&ws.tabs[t], cx)))
             })
             .unwrap_or_default();
         let header = div()
@@ -780,6 +888,8 @@ impl CozzleApp {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
+                            // A long tab name must not push the text and the buttons off the card.
+                            .line_clamp(4)
                             .child(title),
                     )
                     .when(!place.is_empty(), |d| {
@@ -803,6 +913,21 @@ impl CozzleApp {
                 )
             })
             .child(close);
+        // Drawn after the body, so the scroll handle holds this frame's real sizes.
+        let (seen, scroll) = (self.ask_seen.clone(), self.ask_scroll.clone());
+        let watch = canvas(
+            move |_, window, _| {
+                if all_in_view(&scroll) && seen.replace(Some(seq)) != Some(seq) {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        // A low window must not cut the card's top off, also with a toast below it.
+        let room = f32::from(self.split_ui.bounds.get().size.height) - 24. - TOAST_H;
+        let tallest = if room > 0. { CARD_MAX_H.min(room.max(CARD_MIN_H)) } else { CARD_MAX_H };
         let card = div()
             .id(("ask-card", seq as usize))
             .track_focus(&self.ask_focus)
@@ -816,7 +941,7 @@ impl CozzleApp {
             .occlude()
             .relative()
             .w(px(420.))
-            .max_h(px(CARD_MAX_H))
+            .max_h(px(tallest))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -829,9 +954,36 @@ impl CozzleApp {
             .text_size(px(theme::TEXT))
             .child(header)
             .child(body)
+            .child(watch)
+            .when(unseen && !cut, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(theme::TEXT_SMALL))
+                        .text_color(theme::modified())
+                        .child(icon("chevron-down", 14., theme::modified()))
+                        .child(tr("app.ask.scroll_to_allow")),
+                )
+            })
             .child(footer)
             .children(self.corner_probe("ask-card"));
         Some(card.into_any_element())
+    }
+
+    /// Every answer given on the card, by button or key, goes through here.
+    fn answer_on_card(&mut self, seq: u64, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let settled = settled(self.ask_top.get(), seq, std::time::Instant::now());
+        let before = self.asks.len();
+        self.answer(seq, choice, Surface::Card { settled, seen: self.ask_seen.get() == Some(seq) }, cx);
+        if self.asks.len() == before {
+            return;
+        }
+        if self.ask_focus.is_focused(window) {
+            self.focus_active(window, cx);
+        }
     }
 
     /// Keys on the focused card: Esc closes it, 1–9 pick (or toggle) an option, ↑↓ move, Space toggles,
@@ -864,8 +1016,7 @@ impl CozzleApp {
             if multi {
                 this.toggle_pick(seq, i, cx);
             } else {
-                this.answer_ask(seq, Choice::Pick(vec![vec![i]]), cx);
-                this.focus_active(window, cx);
+                this.answer_on_card(seq, Choice::Pick(vec![vec![i]]), window, cx);
             }
         };
         match k.key.as_str() {
@@ -923,10 +1074,7 @@ impl CozzleApp {
             return;
         };
         picked.sort_unstable();
-        self.answer_ask(seq, Choice::Pick(vec![picked]), cx);
-        if self.ask_focus.is_focused(window) {
-            self.focus_active(window, cx);
-        }
+        self.answer_on_card(seq, Choice::Pick(vec![picked]), window, cx);
     }
 
     /// Whether this request gets the card: not closed with ×, and its terminal is not in view.
@@ -936,21 +1084,19 @@ impl CozzleApp {
                 || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id))))
     }
 
-    /// 알림의 허용·거부 단추를 눌렀다. 앱을 앞으로 가져오지 않고 답한다.
-    pub(super) fn answer_from_notification(
-        &mut self,
-        seq: u64,
-        allow: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let choice = if allow { Choice::Allow } else { Choice::Deny };
-        self.answer_ask(seq, choice, cx);
+    /// 알림의 거부 단추를 눌렀다. 앱을 앞으로 가져오지 않고 답한다.
+    pub(super) fn deny_from_notification(&mut self, seq: u64, cx: &mut Context<Self>) {
+        self.answer(seq, Choice::Deny, Surface::Notification, cx);
     }
 
-    /// Bottom-right cards in one column so they never overlap: requests on top, the update card below.
+    /// Bottom-right cards in one column so they never overlap: requests on top, the update card below. In a
+    /// low window the update card waits, so it does not push the top of a request out of view.
     pub(super) fn render_corner(&self, cx: &mut Context<Self>) -> AnyElement {
         self.corner_probes.borrow_mut().clear();
-        let update = self.updater.read(cx).shown().then(|| {
+        let ask = self.render_ask_card(cx);
+        let height = f32::from(self.split_ui.bounds.get().size.height);
+        let room = ask.is_none() || height >= CARD_MAX_H + UPDATE_ROOM;
+        let update = (room && self.updater.read(cx).shown()).then(|| {
             div()
                 .relative()
                 .child(self.updater.clone())
@@ -966,7 +1112,7 @@ impl CozzleApp {
                 .flex_col()
                 .items_end()
                 .gap(px(8.))
-                .children(self.render_ask_card(cx))
+                .children(ask)
                 .children(self.render_toast())
                 .children(update),
         )
@@ -1018,16 +1164,16 @@ impl CozzleApp {
 
 /// Tallest the request card gets; its body scrolls inside.
 const CARD_MAX_H: f32 = 460.;
-/// Lines of a command or file shown before it fades out.
-const DETAIL_LINES: usize = 6;
+const CARD_MIN_H: f32 = 220.;
+/// Height kept free for a toast and for the update card below a request card.
+const TOAST_H: f32 = 48.;
+const UPDATE_ROOM: f32 = 440.;
 const DETAIL_LINE_H: f32 = 18.;
-/// About how many monospace characters fit on one line of the detail block.
-const DETAIL_COLUMNS: usize = 50;
 
 /// Whether the card lists the options as rows to pick: one question with numbered options that the app
 /// can answer. Several questions or unnumbered options are answered in the terminal.
 fn option_rows(ask: &Ask, can: bool) -> bool {
-    can && ask.is_question() && ask.questions.len() == 1
+    can && !ask.truncated && ask.is_question() && ask.questions.len() == 1
 }
 
 /// Each question's text, and its options as one line when they are not rows (shown once either way).
@@ -1048,48 +1194,41 @@ fn question_parts(ask: &Ask, rows: bool) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Whether a command or file text runs past `DETAIL_LINES` once wrapped, so the block fades out.
-fn detail_overflows(text: &str) -> bool {
-    let lines: usize = text
-        .lines()
-        .map(|l| l.chars().count().div_ceil(DETAIL_COLUMNS).max(1))
-        .sum();
-    lines > DETAIL_LINES
+/// Text of a request line by line through `card_text`. Indentation stays as it is.
+fn shown_lines(text: &str) -> String {
+    /// The deepest indentation that still reads as one.
+    const INDENT: usize = 40;
+    let line = |l: &str| {
+        let l = l.replace('\t', "    ");
+        let rest = l.trim_start_matches(' ');
+        let indent = l.len() - rest.len();
+        if rest.is_empty() || indent > INDENT {
+            return super::approval::card_text(&l);
+        }
+        format!("{}{}", &l[..indent], super::approval::card_text(rest))
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// The command or file of a permission request: monospace, up to `DETAIL_LINES` lines, then a fade.
+/// Whether the card body shows the end of its text, by its drawn size.
+fn all_in_view(scroll: &ScrollHandle) -> bool {
+    let body = scroll.bounds().size.height;
+    body >= px(DETAIL_LINE_H) && -scroll.offset().y >= scroll.max_offset().y - px(1.)
+}
+
+/// The command or file of a permission request: monospace, all of it. The card scrolls.
 fn detail_block(text: &str) -> Div {
-    let fade = detail_overflows(text);
-    let bg = theme::background();
     div()
-        .relative()
         .flex_none()
-        .max_h(px(DETAIL_LINE_H * DETAIL_LINES as f32 + 16.))
-        .overflow_hidden()
         .px(px(10.))
         .py(px(8.))
         .rounded(px(theme::RADIUS_CONTROL))
-        .bg(bg)
+        .bg(theme::background())
         .font_family(theme::mono_font())
         .text_size(px(theme::TEXT_SMALL))
         .line_height(px(DETAIL_LINE_H))
         .text_color(theme::text_secondary())
         .child(text.to_owned())
-        .when(fade, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(DETAIL_LINE_H * 2.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(Rgba { a: 0., ..bg }, 0.),
-                        linear_color_stop(bg, 1.),
-                    )),
-            )
-        })
 }
 
 /// The check box of a multiple-choice row.
@@ -1122,30 +1261,13 @@ fn step_cursor(cursor: Option<usize>, count: usize, down: bool) -> usize {
     }
 }
 
-/// 질문 본문: 문항마다 질문과 `1. 선택지  2. 선택지`.
-fn question_text(ask: &Ask) -> String {
-    ask.questions
-        .iter()
-        .map(|q| {
-            let options: Vec<String> = q
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, (label, _))| format!("{}. {label}", i + 1))
-                .collect();
-            format!("{}\n{}", q.text, options.join("  "))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     // `super::*`는 앱 모듈의 이름(테스트 매크로 포함)을 끌고 와 `#[test]`를 가린다. 쓰는 것만 가져온다.
     use super::{
-        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, Tick, answerable_kind, card_index,
-        detail_overflows, hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
-        question_parts, question_text, same_process, step_cursor, sweep, tick,
+        DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
+        hook_answer, inbox_rows, keys_ready, may_send_keys, other_on_tab, option_rows, per_tab,
+        question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
@@ -1155,11 +1277,14 @@ mod tests {
     fn a_turn_ending_in_one_tab_keeps_another_tabs_request() {
         // Two processes resumed on one session ask with the same key prefix; a Stop from tab 1
         // settles only tab 1's request.
-        assert!(same_process(Some(1), Some(1)));
-        assert!(!same_process(Some(2), Some(1)));
-        assert!(!same_process(None, Some(1)));
-        // A sender that names no tab (an older command line tool) settles as before.
-        assert!(same_process(Some(2), None));
+        let (mut a, _rx) = pending(1, 7);
+        assert!(may_settle(&a, 7));
+        assert!(!may_settle(&a, 8));
+        a.ask.key = "cozzle-approve:1:x".into();
+        assert!(!may_settle(&a, 7), "cozzle's own card");
+        a.ask.key = "k1".into();
+        a.tab = None;
+        assert!(!may_settle(&a, 7));
     }
 
     #[test]
@@ -1215,17 +1340,16 @@ mod tests {
             background: false,
             release: false,
             agent: None,
+            truncated: false,
+            brief: String::new(),
+            rules: String::new(),
         };
-        assert_eq!(question_text(&ask), "Which?\n1. A  2. B");
         // With option buttons the card body keeps only the question, so each option shows once.
         assert_eq!(question_parts(&ask, true), [("Which?".to_owned(), None)]);
         assert_eq!(
             question_parts(&ask, false),
             [("Which?".to_owned(), Some("1. A  2. B".to_owned()))]
         );
-        assert!(!detail_overflows("cargo test"));
-        assert!(detail_overflows(&"x\n".repeat(7)));
-        assert!(detail_overflows(&"x".repeat(400)));
         assert_eq!(
             (step_cursor(None, 4, true), step_cursor(None, 4, false)),
             (0, 3)
@@ -1253,6 +1377,9 @@ mod tests {
             background: false,
             release: false,
             agent: None,
+            truncated: false,
+            brief: String::new(),
+            rules: String::new(),
         };
         let now = Instant::now();
         let p = PendingAsk {
@@ -1280,7 +1407,7 @@ mod tests {
         assert!(sweep(&mut asks, now, alive, |_| Some("blocked".into())).is_empty());
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(1, "k1".to_owned())]
+            [(1, "7/k1".to_owned())]
         );
         assert!(asks.is_empty());
         assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "done");
@@ -1296,14 +1423,14 @@ mod tests {
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, alive, |_| None),
-            [(3, "k3".to_owned())]
+            [(3, "7/k3".to_owned())]
         );
         // Tab closed.
         let (a, _hook) = pending(4, 7);
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, |id| id != 7, |_| None),
-            [(4, "k4".to_owned())]
+            [(4, "7/k4".to_owned())]
         );
         // Two prompts on one tab: leaving `blocked` answers the older; the newer waits for `blocked` again.
         let (a, _h1) = pending(5, 7);
@@ -1312,7 +1439,7 @@ mod tests {
         sweep(&mut asks, now, alive, |_| Some("blocked".into()));
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(5, "k5".to_owned())]
+            [(5, "7/k5".to_owned())]
         );
         assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
         assert_eq!(asks[0].seq, 6);
@@ -1338,7 +1465,61 @@ mod tests {
         assert!(asks[0].reply.is_none());
         assert!(sweep(&mut asks, later + Duration::from_secs(1), |_| true, |_| None).is_empty());
         let expired = later + crate::agent_ask::REASK;
-        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "k1".to_owned())]);
+        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "7/k1".to_owned())]);
+    }
+
+    #[test]
+    fn a_card_that_just_came_up_takes_no_approval() {
+        let shown = Instant::now();
+        assert!(!settled(Some((2, shown)), 2, shown + Duration::from_millis(300)), "it replaced another");
+        assert!(settled(Some((2, shown)), 2, shown + TOP_FOR));
+        assert!(!settled(Some((1, shown)), 2, shown + TOP_FOR), "another card is on top");
+        assert!(!settled(None, 2, shown));
+    }
+
+    #[test]
+    fn one_rule_decides_every_approval() {
+        let card = |settled, seen| Surface::Card { settled, seen };
+        let hook = pending(1, 7).0.ask;
+        let own = Ask { key: "cozzle-approve:1".into(), background: true, ..hook.clone() };
+        let other = Ask { background: true, release: true, ..hook.clone() };
+        let asked = Ask { questions: vec![question(2)], ..hook.clone() };
+        let cut = |ask: &Ask| Ask { truncated: true, ..ask.clone() };
+        // Who asked makes no difference.
+        for ask in [&hook, &own, &other] {
+            let table = [
+                (card(true, true), true),
+                (card(true, false), false),
+                (card(false, true), false),
+                (card(false, false), false),
+                (Surface::Notification, false),
+            ];
+            for (on, expected) in table {
+                assert_eq!(may_approve(ask, on), expected, "{} {on:?}", ask.key);
+                assert!(!may_approve(&cut(ask), on), "{} cut, {on:?}", ask.key);
+            }
+        }
+        // A question only has to settle.
+        assert!(may_approve(&asked, card(true, false)));
+        assert!(!may_approve(&asked, card(false, true)) && !may_approve(&asked, Surface::Notification));
+        assert!(!may_approve(&cut(&asked), card(true, true)) && !option_rows(&cut(&asked), true));
+    }
+
+    #[test]
+    fn every_text_of_a_request_is_cleaned() {
+        let bad = "a\u{202e}b";
+        let mut ask = pending(1, 7).0.ask;
+        (ask.tool, ask.detail, ask.agent) = (bad.into(), format!("{bad}\n\tc    d"), Some(bad.into()));
+        ask.questions = vec![Question { text: bad.into(), options: vec![(bad.into(), bad.into())], multi: false }];
+        clean(&mut ask);
+        let good = r"a\u{202e}b";
+        assert_eq!((ask.tool.as_str(), ask.agent.as_deref()), (good, Some(good)));
+        assert_eq!(ask.detail, format!("{good}\n    c\u{2423}\u{2423}\u{2423}\u{2423}d"));
+        assert_eq!((ask.questions[0].text.as_str(), &ask.questions[0].options[0]), (good, &(good.into(), good.into())));
+        // A name too long for the title is also in the text.
+        ask.tool = "t".repeat(200);
+        clean(&mut ask);
+        assert!(ask.detail.starts_with(&ask.tool));
     }
 
     #[test]
@@ -1378,10 +1559,10 @@ mod tests {
         let (new, _h2) = pending(2, 7);
         let (other, _h3) = pending(3, 8);
         let asks = vec![old, new, other];
-        assert!(!older_on_tab(&asks, &asks[0]));
-        assert!(older_on_tab(&asks, &asks[1]));
-        assert!(!older_on_tab(&asks, &asks[2]));
-        assert!(answerable_kind(&asks, &asks[0]));
+        assert!(other_on_tab(&asks, &asks[0]));
+        assert!(other_on_tab(&asks, &asks[1]));
+        assert!(!other_on_tab(&asks, &asks[2]));
+        assert!(!answerable_kind(&asks, &asks[0]));
         assert!(!answerable_kind(&asks, &asks[1]));
         assert!(answerable_kind(&asks, &asks[2]));
     }
@@ -1393,7 +1574,7 @@ mod tests {
         bg.tab = None;
         let (later, _h2) = pending(2, 7);
         let asks = vec![bg, later];
-        assert!(!older_on_tab(&asks, &asks[1]));
+        assert!(!other_on_tab(&asks, &asks[1]));
         assert!(answerable_kind(&asks, &asks[0]));
         // A background question is answered in its own agent, not here.
         let mut q = asks;
@@ -1474,11 +1655,13 @@ mod ui_tests {
     }
 
     fn permission(key: &str) -> Value {
-        json!({"key": key, "tool": "Bash", "detail": "cargo build", "rule": true})
+        json!({"key": key, "tool": "Bash", "detail": "cargo build", "brief": "cargo build", "questions": [],
+            "rule": true, "rules": "Bash(cargo build)", "background": false, "truncated": false})
     }
 
     fn question(key: &str, multi: bool) -> Value {
-        json!({"key": key, "tool": "AskUserQuestion", "questions": [
+        json!({"key": key, "tool": "AskUserQuestion", "detail": "", "rule": false, "background": false,
+            "truncated": false, "questions": [
             {"text": "Which?", "multi": multi, "options": [["One", "first"], ["Two", "second"], ["Three", ""]]}
         ]})
     }
@@ -1489,7 +1672,171 @@ mod ui_tests {
 
     fn focus_card(app: &AppWindow, cx: &mut TestAppContext) {
         app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
+        age_card(app, cx);
+    }
+
+    /// As if the card had been on top for a while.
+    fn age_card(app: &AppWindow, cx: &mut TestAppContext) {
         test_ui::settle(cx, app.window);
+        app.act(cx, |a, _, _| {
+            let (seq, since) = a.ask_top.get().expect("a card is drawn");
+            a.ask_top.set(Some((seq, since - super::TOP_FOR)));
+        });
+    }
+
+    /// A request cozzle raises itself, with `detail` as the card's text.
+    fn own_request(app: &AppWindow, cx: &mut TestAppContext, tab: usize, detail: &str) -> (u64, Answer) {
+        let (tx, rx) = smol::channel::unbounded();
+        let ask = json!({"key": "cozzle-approve:test", "tool": "Change it?", "detail": detail, "questions": [],
+            "rule": false, "background": true, "truncated": false});
+        app.act(cx, move |a, _, cx| a.receive_ask(Some(&ask.to_string()), Some(tab), tx, cx));
+        test_ui::settle(cx, app.window);
+        (app.read(cx, |a, _| a.asks.last().expect("held").seq), rx)
+    }
+
+    fn allow_on_card(app: &AppWindow, cx: &mut TestAppContext, seq: u64) {
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Allow, window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_text_taller_than_the_card_must_be_scrolled_to_its_end_first(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-tall");
+        let (app, tab) = open(cx, &repo);
+        // Many lines, one line of wide characters, one line of written-out spaces: only the drawn size counts.
+        let spaces = crate::app::approval::card_text(&format!("ls{}; rm x", " ".repeat(4000)));
+        for detail in ["line\n".repeat(80), "\u{d55c}".repeat(3000), spaces] {
+            // The same rule for cozzle's own request and for a hook's.
+            for hook in [false, true] {
+                let (seq, rx) = if hook {
+                    let mut request = permission("s:claude:Bash:tall");
+                    request["detail"] = json!(detail);
+                    ask(&app, cx, tab, request)
+                } else {
+                    own_request(&app, cx, tab, &detail)
+                };
+                age_card(&app, cx);
+                allow_on_card(&app, cx, seq);
+                assert!(rx.try_recv().is_err(), "the end was not shown yet");
+                app.act(cx, |a, _, cx| {
+                    let max = a.ask_scroll.max_offset().y;
+                    assert!(max > gpui_kit::px(0.), "the text is taller than the card");
+                    a.ask_scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -max));
+                    cx.notify();
+                });
+                test_ui::settle(cx, app.window);
+                allow_on_card(&app, cx, seq);
+                assert_eq!(answer(&rx), if hook { "keys" } else { "allow" });
+                app.act(cx, |a, _, _| a.asks_gone.clear());
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_fresh_card_takes_only_a_refusal_by_button_and_by_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-fresh");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = own_request(&app, cx, tab, "short");
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err(), "a click meant for the card before");
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Deny, window, cx));
+        assert_eq!(answer(&rx), "deny");
+        // Keys: a single choice, then a multiple choice sent with Enter.
+        for (multi, keys) in [(false, "2"), (true, "1 enter")] {
+            let (_, rx) = ask(&app, cx, tab, question(&format!("s:claude:Ask:{multi}"), multi));
+            app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
+            test_ui::settle(cx, app.window);
+            app.act(cx, |a, _, _| a.ask_top.set(a.ask_top.get().map(|(seq, _)| (seq, std::time::Instant::now()))));
+            app.keys(cx, keys);
+            assert!(rx.try_recv().is_err(), "keys wait like clicks");
+            age_card(&app, cx);
+            app.keys(cx, if multi { "enter" } else { keys });
+            assert_eq!(answer(&rx), "keys");
+        }
+    }
+
+    /// A click meant for a card must not land on the one that takes its place.
+    #[gpui_kit::test]
+    fn a_card_that_takes_anothers_place_starts_over(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-place");
+        let (app, tab) = open(cx, &repo);
+        let (first, one) = own_request(&app, cx, tab, "first");
+        let mut hook = permission("s:claude:Bash:20");
+        hook["background"] = json!(true);
+        let (second, two) = ask(&app, cx, tab, hook);
+        age_card(&app, cx);
+        app.act(cx, move |a, window, cx| a.answer_on_card(first, Choice::Deny, window, cx));
+        assert_eq!(answer(&one), "deny");
+        // At once, before and after the second card is drawn.
+        for choice in [Choice::Allow, Choice::AllowSession] {
+            app.act(cx, move |a, window, cx| a.answer_on_card(second, choice, window, cx));
+            test_ui::settle(cx, app.window);
+        }
+        assert!(two.try_recv().is_err());
+        age_card(&app, cx);
+        allow_on_card(&app, cx, second);
+        assert_eq!(answer(&two), "allow");
+    }
+
+    #[gpui_kit::test]
+    fn two_prompts_in_one_terminal_are_answered_there(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-two");
+        let (app, tab) = open(cx, &repo);
+        let (first, one) = ask(&app, cx, tab, permission("s:claude:Bash:21"));
+        age_card(&app, cx);
+        let (_, two) = ask(&app, cx, tab, permission("s:claude:Bash:22"));
+        allow_on_card(&app, cx, first);
+        assert!(one.try_recv().is_err() && two.try_recv().is_err() && typed(tab).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_notification_can_only_refuse(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-notice");
+        let (app, tab) = open(cx, &repo);
+        let (own, rx) = own_request(&app, cx, tab, "a secret value");
+        assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| !al.body.contains("secret"))), "it stays on the card");
+        app.act(cx, move |a, _, cx| a.answer(own, Choice::Allow, super::Surface::Notification, cx));
+        assert!(rx.try_recv().is_err());
+        app.act(cx, move |a, _, cx| a.deny_from_notification(own, cx));
+        assert_eq!(answer(&rx), "deny");
+    }
+
+    #[gpui_kit::test]
+    fn a_cut_request_can_only_be_refused(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-cut");
+        let (app, tab) = open(cx, &repo);
+        let mut request = permission("s:claude:Bash:cut");
+        request["truncated"] = json!(true);
+        let (seq, rx) = ask(&app, cx, tab, request);
+        age_card(&app, cx);
+        allow_on_card(&app, cx, seq);
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::AllowSession, window, cx));
+        assert!(rx.try_recv().is_err(), "the rest of it was never shown");
+        app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Deny, window, cx));
+        assert_eq!(answer(&rx), "keys");
+    }
+
+    #[gpui_kit::test]
+    fn a_card_that_comes_back_starts_over(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-back");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:back"));
+        age_card(&app, cx);
+        app.act(cx, |a, _, _| a.asks[0].hidden = true);
+        test_ui::settle(cx, app.window);
+        app.act(cx, |a, _, _| a.asks[0].hidden = false);
+        test_ui::settle(cx, app.window);
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err(), "it came up under the pointer");
+    }
+
+    #[gpui_kit::test]
+    fn hidden_characters_in_any_request_are_written_out(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-bidi");
+        let (app, tab) = open(cx, &repo);
+        let request = json!({"key": "s:claude:Bash:b", "tool": "Ba\u{202e}sh", "detail": "a\u{202e}b\n\tc\u{7}"});
+        ask(&app, cx, tab, request);
+        let shown = app.read(cx, |a, _| a.asks.last().map(|p| (p.ask.tool.clone(), p.ask.detail.clone())));
+        assert_eq!(shown, Some((r"Ba\u{202e}sh".into(), "a\\u{202e}b\n    c\\u{7}".into())));
     }
 
     #[gpui_kit::test]
@@ -1533,7 +1880,7 @@ mod ui_tests {
         let mut request = permission("s:claude:Edit:4");
         request["background"] = json!(true);
         let (seq, rx) = ask(&app, cx, tab, request);
-        app.act(cx, move |a, _, cx| a.answer_from_notification(seq, true, cx));
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
         assert_eq!(answer(&rx), "allow");
         assert!(typed(tab).is_empty(), "nothing typed for a background agent");
     }
@@ -1600,6 +1947,47 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
         assert!(app.command(cx, Some(tab), &["ask-done", "{}"]).is_err());
         assert!(app.command(cx, Some(tab), &["ask", "not json"]).is_err());
+    }
+
+    /// The key of a request can be guessed, so it must not carry an answer to another request.
+    #[gpui_kit::test]
+    fn another_request_with_the_same_key_gets_its_own_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-swap");
+        let (app, tab) = open(cx, &repo);
+        let (seq, harmless) = ask(&app, cx, tab, permission("s:claude:Bash:11"));
+        age_card(&app, cx);
+        let mut real = permission("s:claude:Bash:11");
+        real["detail"] = json!("rm -rf build");
+        let (shown, rx) = ask(&app, cx, tab, real);
+        assert_ne!(seq, shown);
+        assert!(harmless.is_closed(), "the first hook ends");
+        allow_on_card(&app, cx, seq);
+        allow_on_card(&app, cx, shown);
+        assert!(rx.try_recv().is_err(), "the new card starts over");
+        age_card(&app, cx);
+        allow_on_card(&app, cx, shown);
+        assert!(rx.try_recv().is_err(), "the terminal may still show the first prompt");
+        assert_eq!(app.read(cx, |a, _| a.asks.iter().map(|p| p.ask.detail.clone()).collect::<Vec<_>>()), ["rm -rf build"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_command_cannot_answer_a_prompt_or_end_another_tabs_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-self");
+        let (app, tab) = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let other = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).max().expect("tabs"));
+        let (_, rx) = ask(&app, cx, tab, permission("s:claude:Bash:12"));
+        for args in [["tab", "send", "self", "1"], ["tab", "run", "self", "1"]] {
+            assert!(app.command(cx, Some(tab), &args).unwrap_err().contains("waits for the user"));
+        }
+        assert!(app.command(cx, Some(other), &["tab", "send", &tab.to_string(), "1"]).is_err());
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(other), &["ask-done", &done]).expect("ignored");
+        app.command(cx, None, &["ask-done", &done]).expect("ignored");
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+        // Without a proved tab nothing may be typed for an answer.
+        assert!(app.command(cx, None, &["ask", &permission("s:claude:Bash:13").to_string()]).is_err());
+        assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
     }
 
     #[gpui_kit::test]

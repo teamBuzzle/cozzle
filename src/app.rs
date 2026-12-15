@@ -41,6 +41,8 @@ mod agent_view;
 mod ai_edits_view;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "approval.rs"]
+mod approval;
 #[path = "asks.rs"]
 mod asks;
 #[path = "browser_ask_view.rs"]
@@ -274,6 +276,13 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
+    /// Requests cozzle raised itself so far, for `own_ask_key`.
+    own_asks: u64,
+    /// The request card on top and since when (`asks::settled`).
+    ask_top: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+    /// The request whose text was visible to its end on the card, and the card body's scroll.
+    ask_seen: std::rc::Rc<std::cell::Cell<Option<u64>>>,
+    ask_scroll: gpui_kit::ScrollHandle,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -758,6 +767,10 @@ impl CozzleApp {
             window_active: false,
             asks: Vec::new(),
             ask_seq: 0,
+            own_asks: 0,
+            ask_top: Default::default(),
+            ask_seen: Default::default(),
+            ask_scroll: Default::default(),
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),
@@ -1057,10 +1070,10 @@ impl CozzleApp {
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(click) = clicks.recv().await {
-                // 알림의 허용·거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
-                if let Some((seq, allow)) = click.answer {
+                // 알림의 거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
+                if let Some(seq) = click.deny {
                     if this
-                        .update(cx, |this, cx| this.answer_from_notification(seq, allow, cx))
+                        .update(cx, |this, cx| this.deny_from_notification(seq, cx))
                         .is_err()
                     {
                         break;

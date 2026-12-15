@@ -147,6 +147,20 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 - Because you chose the extension, cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
 - A user script runs only on pages that match its `@match` and none of its `@exclude` or `@exclude-match` lines, and only while the tab is still on the site that asked for it.
 
+## Permission requests
+
+Every request for your answer follows the same rules: an agent's permission, typing into a terminal tab, running code in a debugged program, restoring a checkpoint.
+
+- Only the buttons and keys of the card in the cozzle window can allow it. System notifications have only **Deny**. They name the command, file or host, never file contents or other arguments.
+- The card shows all of the request. When it is taller than the card, **Allow** works only after you scroll to its end. A request that was cut or could not be read in full has no **Allow**: answer it in the terminal.
+- Line breaks inside a value, hidden characters and characters that change the reading direction are written out, so a request cannot read as something else.
+- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
+- An agent cannot answer. No command types into a tab that waits for you, a request can be raised or ended only from the tab it belongs to, and a hook cannot raise one under cozzle's own name.
+- When two requests wait in one terminal, neither can be allowed from the card: cozzle cannot tell which one the terminal shows.
+- If what a request is about changes while the card waits, cozzle does nothing or asks again.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
+
 ## Workspace settings file
 
 A `.cozzle/settings.json` in a repository can be written by someone else. cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only in your own settings (`~/.config/cozzle/settings.json`). cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#your-settings-and-project-overrides).
