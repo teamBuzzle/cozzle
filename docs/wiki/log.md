@@ -4,6 +4,7 @@
 
 * **Update**: the feature behind `cozzle browser draw` is named Agent Browser Point (Korean: 에이전트 브라우저 포인트). README (8 languages): it is the first highlight and the first feature, and the badges moved under the tagline. Browser (EN and KO): the section has the new name.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
+* **Fix**: Terminal (EN and KO): composed text (Korean, Japanese, Chinese, dead keys) is drawn by cozzle's own layer over the terminal, `src/terminal_ime.rs`, which the page now cites for the `⌫` rule. Composed text has its full width and covers what is under it, shows in programs that hide the cursor, and stays until the program prints it. The text of the page did not change, so the landing page needs no edit.
 
 ## 2026-12-15
 
