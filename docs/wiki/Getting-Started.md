@@ -89,7 +89,7 @@ To update, run the command again or click **Update Now** on the update card. coz
 
 Download `cozzle-v<version>-windows-x86_64.zip` (for example `cozzle-v0.29.0-windows-x86_64.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest), unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
 
-**Update Now** downloads the new zip, checks it against `SHA256SUMS.txt` and its signature, swaps `cozzle.exe` and `cozzle-cli.exe` in their folder and restarts. Windows cannot overwrite a running program, so cozzle renames the old files aside first and deletes them at a later update. A cozzle installed with winget updates through winget.[^update]
+**Update Now** downloads the new zip, checks it against `SHA256SUMS.txt` and its signature, swaps `cozzle.exe` and `cozzle-cli.exe` in their folder and restarts. Windows cannot overwrite a running program, so cozzle renames the old files aside first and deletes them at a later update.[^update]
 
 Every push to `main`, every pull request and a weekly run build and test cozzle on macOS, Linux and Windows. cozzle is used daily on macOS, and some features are macOS-only; see [Platform support](Platform-Support.md).
 

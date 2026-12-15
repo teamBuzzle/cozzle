@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`(예: `cozzle-v0.29.0-windows-x86_64.zip`)을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행해요. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있어요. **추가 정보 → 실행**을 누르세요.[^release]
 
-**지금 업데이트**는 새 zip을 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 원래 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 바꾼 뒤 다시 켜요. Windows는 돌고 있는 프로그램을 덮어쓸 수 없어서 옛 파일을 먼저 다른 이름으로 옮기고, 다음 업데이트 때 지워요. winget으로 설치했으면 winget으로 업데이트해요.[^update]
+**지금 업데이트**는 새 zip을 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 원래 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 바꾼 뒤 다시 켜요. Windows는 돌고 있는 프로그램을 덮어쓸 수 없어서 옛 파일을 먼저 다른 이름으로 옮기고, 다음 업데이트 때 지워요.[^update]
 
 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS·Linux·Windows에서 빌드하고 테스트해요. 매일 쓰는 곳은 macOS이고, macOS에서만 되는 기능이 있어요. [지원 플랫폼](Platform-Support-ko.md)을 보세요.
 
