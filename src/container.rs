@@ -413,7 +413,7 @@ pub fn prepare_git(mounts: &GitMounts) -> Result<(), &'static str> {
 
 /// `rm -f` stops and removes the container; the config volume stays.
 pub fn remove(program: &Path, name: &str) {
-    let child = std::process::Command::new(program)
+    let child = crate::background::command(program)
         .args(["rm", "-f", "--", name])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

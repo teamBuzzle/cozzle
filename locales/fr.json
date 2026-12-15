@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "Connexion à cozzle perdue pendant l'attente de l'utilisateur ({error}). Vérifiez l'onglet avec `cozzle browser tabs`, puis relancez le même `cozzle browser ask`.",
   "browser.session.badge": "Connexion à part · {name}",
   "browser.session.tip": "Session séparée : {name}. Ses connexions n'affectent pas les autres onglets.",
+  "media.loading": "Chargement…",
   "media.problem.empty": "Ce fichier est vide",
   "media.problem.corrupt": "Ce fichier est endommagé ou ne correspond pas à son extension",
   "media.problem.unsupported": "Cet ordinateur ne peut pas lire ce format",

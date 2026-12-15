@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -64,7 +64,7 @@ fn find_cli(cli: &str) -> Option<std::path::PathBuf> {
 pub(crate) fn run(cli: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
     let missing = || tr_args("github.no_cli", &[("cli", &cli)]);
     let program = find_cli(cli).ok_or_else(missing)?;
-    let mut child = Command::new(program)
+    let mut child = crate::background::command(program)
         .args(args)
         .current_dir(std::env::temp_dir())
         .env("GH_PROMPT_DISABLED", "1")
@@ -933,6 +933,7 @@ pub const START_GRACE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     const STATUS: &str = include_str!("../tests/fixtures/github/status.json");
     const STATUS_NONE: &str = include_str!("../tests/fixtures/github/status_none.json");

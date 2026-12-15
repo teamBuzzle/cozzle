@@ -13,6 +13,12 @@ const MAX_ENTRIES: usize = 4096;
 /// Longer values are maker data, not something to read.
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_XMP: usize = 4 * 1024 * 1024;
+/// The XML parser's work grows with the square of the attributes and the cube of the namespaces, so a
+/// small packet could keep it busy for hours. Real ones stay far below.
+const MAX_NAMESPACES: usize = 256;
+const MAX_ATTRIBUTES: usize = 10_000;
+/// Characters of one field that are shown.
+const MAX_FIELD: usize = 4000;
 
 const EXIF_IFD: u16 = 0x8769;
 const GPS_IFD: u16 = 0x8825;
@@ -103,7 +109,7 @@ fn find<'b, 'a>(entries: &'b [Entry<'a>], tag: u16) -> Option<&'b Entry<'a>> {
 
 /// Text on one line without control characters, or None when nothing is left.
 pub fn clean(text: &str) -> Option<String> {
-    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text: String = text.trim().chars().take(MAX_FIELD).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -117,9 +123,11 @@ fn ascii(entry: &Entry) -> Option<String> {
 fn utf16(entry: &Entry) -> Option<String> {
     let units: Vec<u16> = entry
         .value
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take(MAX_TEXT)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .map(|b| u16::from_le_bytes(*b))
         .take_while(|u| *u != 0)
         .collect();
     clean(&String::from_utf16_lossy(&units))
@@ -170,7 +178,14 @@ fn location(tiff: &Tiff, gps: &[Entry]) -> Option<String> {
 }
 
 fn present<const N: usize>(fields: [(&'static str, Option<String>); N]) -> Fields {
-    fields.into_iter().filter_map(|(name, value)| Some((name, value?))).collect()
+    let short = |text: String| text.chars().take(MAX_FIELD).collect();
+    fields.into_iter().filter_map(|(name, value)| Some((name, short(value?)))).collect()
+}
+
+/// What a tag of a TIFF file's first picture holds.
+pub fn tiff_tag(data: &[u8], tag: u16) -> Option<&[u8]> {
+    let tiff = Tiff::new(data)?;
+    tiff.entries(tiff.u32(data, 4)? as usize).into_iter().find(|e| e.tag == tag).map(|e| e.value)
 }
 
 /// What the EXIF block (or TIFF file) says about the picture.
@@ -214,7 +229,9 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// The descriptive fields of an XMP packet.
 pub fn xmp(packet: &[u8]) -> Fields {
-    let text = std::str::from_utf8(packet).ok().filter(|t| t.len() <= MAX_XMP);
+    let text = std::str::from_utf8(packet).ok().filter(|t| {
+        t.len() <= MAX_XMP && t.matches("xmlns").count() <= MAX_NAMESPACES && t.matches('=').count() <= MAX_ATTRIBUTES
+    });
     let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
     let Some(doc) = text.and_then(|t| xml::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
     else {
@@ -266,7 +283,7 @@ pub fn profile_name(icc: &[u8]) -> Option<String> {
         b"mluc" => {
             let (length, at) = (word(tag, 20)?, word(tag, 24)?);
             let text = tag.get(at..at.checked_add(length)?)?;
-            let units: Vec<u16> = text.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            let units: Vec<u16> = text.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect();
             clean(&String::from_utf16_lossy(&units))
         }
         _ => None,
@@ -345,6 +362,28 @@ pub mod tests {
         }
         assert!(xmp(b"<x:xmpmeta").is_empty());
         assert_eq!(profile_name(&[0xff; 200]), None);
+    }
+
+    #[test]
+    fn a_small_packet_cannot_keep_the_parser_busy() {
+        let started = std::time::Instant::now();
+        let nested: String = (0..5000).map(|n| format!("<a xmlns:b{n}=''>")).collect();
+        let flat: String = (0..100_000).map(|n| format!(" a{n}=''")).collect();
+        for packet in [nested + &"</a>".repeat(5000), format!("<a{flat}/>")] {
+            assert!(xmp(packet.as_bytes()).is_empty());
+        }
+        // As much as is still parsed.
+        let nested: String = (0..MAX_NAMESPACES).map(|n| format!("<a xmlns:b{n}=''>")).collect();
+        let flat: String = (0..MAX_ATTRIBUTES).map(|n| format!(" a{n}=''")).collect();
+        xmp((nested + &"</a>".repeat(MAX_NAMESPACES)).as_bytes());
+        xmp(format!("<a{flat}/>").as_bytes());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn long_values_are_cut() {
+        let packet = format!("<r:RDF xmlns:r='{RDF}' xmlns:d='{DC}'><r:Description><d:title>{}</d:title></r:Description></r:RDF>", "a".repeat(1_000_000));
+        assert_eq!(xmp(packet.as_bytes())[0].1.len(), MAX_FIELD);
     }
 
     #[test]

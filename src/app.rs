@@ -3333,8 +3333,8 @@ impl CozzleApp {
         }
         if self.file_clip.is_some() {
             let into = dir.clone();
-            entries.push(item(tr("common.paste"), move |this: &mut Self, _, cx| {
-                this.paste_file(into.clone(), cx)
+            entries.push(item(tr("common.paste"), move |this: &mut Self, window, cx| {
+                this.paste_file(into.clone(), window, cx)
             }));
         }
         let from = path.clone();
@@ -3444,7 +3444,7 @@ impl CozzleApp {
                 }
                 let real = dunce::canonicalize(&path).ok();
                 crate::file_ops::rename(&root, &path, &name)
-                    .map(|to| self.follow_move(&path, real, &to, cx))
+                    .map(|to| self.follow_move(&path, real, &to, window, cx))
             }
             FileEdit::Create { dir, is_dir } => crate::file_ops::create(&root, &dir, &name, is_dir)
                 .map(|made| {
@@ -3458,7 +3458,14 @@ impl CozzleApp {
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
-    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path, cx: &mut Context<Self>) {
+    fn follow_move(
+        &mut self,
+        from: &Path,
+        from_real: Option<PathBuf>,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::file_ops::repath;
         let to_real = dunce::canonicalize(to).ok();
         for ws in &mut self.workspaces {
@@ -3472,8 +3479,21 @@ impl CozzleApp {
                     if let Some(parent) = moved.parent() {
                         tab.cwd = parent.to_path_buf();
                     }
-                    if let Some(media) = &tab.media {
-                        media.update(cx, |media, _| media.set_path(&moved));
+                    let is_picture = crate::remote::locate(&moved).is_none() && crate::media::is_svg(&moved);
+                    match tab.media.clone() {
+                        // An SVG that became another kind of text.
+                        Some(_) if tab.editor.is_some() && !is_picture => {
+                            tab.media = None;
+                            tab.markdown_view = false;
+                        }
+                        Some(media) => media.update(cx, |media, cx| {
+                            media.set_path(&moved);
+                            media.reload(cx);
+                        }),
+                        None if tab.editor.is_some() && is_picture => {
+                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, window, cx)));
+                        }
+                        None => {}
                     }
                     tab.file = Some(moved);
                 }
@@ -3485,7 +3505,7 @@ impl CozzleApp {
     }
 
     /// 잘라내거나 복사해 둔 항목을 `dir` 안에 붙여 넣는다. 잘라낸 것은 한 번만 붙는다.
-    fn paste_file(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    fn paste_file(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some((from, cut)) = self.file_clip.clone() else {
             return;
         };
@@ -3494,7 +3514,7 @@ impl CozzleApp {
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
                 self.file_clip = None;
-                self.follow_move(&from, real, &to, cx);
+                self.follow_move(&from, real, &to, window, cx);
             }
             if dir != root {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
@@ -4155,7 +4175,8 @@ impl CozzleApp {
             .filter_map(|tab| {
                 let file = tab.file.clone()?;
                 let now = ws_git::modified_time(&file)?;
-                (tab.modified.is_some_and(|seen| seen != now))
+                // A viewer also waits for a file that was missing.
+                (tab.modified.map_or(tab.media.is_some(), |seen| seen != now))
                     .then_some((tab.id, file, now, tab.dirty))
             })
             .collect();
@@ -4169,7 +4190,7 @@ impl CozzleApp {
                     tab.file_notice = Some(ws_git::FileNotice::Changed);
                 }
                 if let Some(media) = tab.media.clone() {
-                    media.update(cx, |media, cx| media.reload(window, cx));
+                    media.update(cx, |media, cx| media.reload(cx));
                 }
                 if tab.editor.is_none() {
                     continue;
@@ -4253,6 +4274,9 @@ impl CozzleApp {
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
+        if let Some(media) = tab.media.clone() {
+            media.update(cx, |media, cx| media.reload(cx));
+        }
         self.workspaces[w].repos_stale = true;
         Ok(())
     }
@@ -6386,7 +6410,7 @@ fn folder_dot_tip(own: Option<char>) -> &'static str {
 
 /// Whether a text file also has a rendered view, with the "View | Edit" switch.
 fn has_preview(path: &Path) -> bool {
-    code_editor::is_markdown(path) || crate::media::is_svg(path)
+    code_editor::is_markdown(path) || crate::media::is_svg(path) && crate::remote::locate(path).is_none()
 }
 
 /// The viewer an image file's tab shows now, or None while an SVG is edited as text.
@@ -9223,7 +9247,7 @@ impl CozzleApp {
         }
         let pid = std::process::id().to_string();
         let command = if cfg!(target_os = "macos") {
-            std::process::Command::new("caffeinate")
+            crate::background::command("caffeinate")
                 .args(["-dims", "-w", &pid])
                 .spawn()
         } else if cfg!(target_os = "linux") {

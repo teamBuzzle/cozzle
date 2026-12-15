@@ -1,5 +1,6 @@
 //! 터미널 호스트(`cozzle-cli pty-host`)를 실제로 띄워 본다: 띄우기, 떨어졌다 다시 붙기(쌓인 출력 다시 받기),
 //! 입력, 토큰 없는 연결 거절, 마지막 터미널이 닫히면 호스트가 끝나는지.
+#![allow(clippy::disallowed_methods)] // see clippy.toml
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

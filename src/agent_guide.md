@@ -245,6 +245,7 @@ cozzle agents [id|self]                   # subagents of that tab's Claude Code 
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
+cozzle media info <file>                  # image in this workspace: format, dimensions, size, color, title, camera, location, ...; `problem` when it cannot be shown
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems the language servers and linters report for files open in editor tabs: file, line, column (1-based), severity, source, message; --severity: least severe level listed; --file errors when that file is not open
 cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab (a key, not a tab id), this_tab (taken in your tab), at_ms, prompt, files_changed_since, commit
 cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root

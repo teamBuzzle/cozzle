@@ -2,6 +2,7 @@
 //! Every run gets an empty HOME, runtime, state and cache folder, so it never finds the user's
 //! running app or settings; the app is a fake on a loopback port that answers scripted replies.
 #![cfg(unix)]
+#![allow(clippy::disallowed_methods)] // see clippy.toml
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

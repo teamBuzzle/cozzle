@@ -65,7 +65,7 @@ shot() {
   send 'wait 300' 'draw' "shot $shots/$1.png"
   wait_file "$shots/$1.png"
 }
-cli() { "$COZZLE_CLI" "$@"; }
+cli() { "$app_cli" "$@"; }
 fail=0
 expect() { # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'" >&2; fail=1; fi
@@ -124,7 +124,7 @@ sleep 2
 cli browser ask --tab "$qa" --done > /dev/null
 wait "$asker" && grep -q "result: done" "$tmp/out/ask2.txt" && echo "ok   ask --done ends the ask" || { echo "FAIL ask2: $(cat "$tmp/out/ask2.txt")" >&2; fail=1; }
 # Stopping the shell that ran an ask (its child keeps running) removes the ask.
-sh -c "\"$COZZLE_CLI\" browser ask --tab $qa 'Check the page'; true" > /dev/null 2>&1 &
+sh -c "\"$app_cli\" browser ask --tab $qa 'Check the page'; true" > /dev/null 2>&1 &
 shell=$!
 sleep 2
 kill -TERM "$shell"

@@ -1320,6 +1320,7 @@
   "cli.ask_lost": "사용자를 기다리는 동안 cozzle 연결이 끊겼습니다({error}). `cozzle browser tabs`로 탭을 확인하고 같은 `cozzle browser ask`를 다시 실행하세요.",
   "browser.session.badge": "로그인 따로 · {name}",
   "browser.session.tip": "별도 세션: {name}. 여기서 로그인해도 다른 탭에는 영향이 없어요.",
+  "media.loading": "읽는 중…",
   "media.problem.empty": "빈 파일이에요",
   "media.problem.corrupt": "파일이 손상됐거나 확장자와 다른 파일이에요",
   "media.problem.unsupported": "이 컴퓨터에서 열 수 없는 형식이에요",

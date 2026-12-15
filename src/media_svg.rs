@@ -5,7 +5,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -56,14 +56,16 @@ impl Drawing {
 pub fn draw(path: &Path) -> Result<Drawing, Problem> {
     // The test program has no `draw-svg`; `tests/draw_svg.rs` covers the process.
     if cfg!(test) {
-        return draw_here(&std::fs::read(path).map_err(failed)?).ok_or(Problem::Corrupt);
+        return draw_here(&std::fs::read(path).map_err(failed)?);
     }
     let dir = PrivateDir::new().map_err(failed)?;
     let out = dir.0.join("out");
-    let mut command = Command::new(std::env::current_exe().map_err(failed)?);
+    // On Linux an update may have replaced the file of the running app; this link still leads to it.
+    let app: std::path::PathBuf = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().map_err(failed)? };
+    let mut command = crate::background::command(app);
     command.arg(ARG).stdin(std::fs::File::open(path).map_err(failed)?);
     command.stdout(std::fs::File::create(&out).map_err(failed)?).stderr(Stdio::null());
-    match run_for(&mut command, TIMEOUT * 2, &out) {
+    match run_for(&mut command, TIMEOUT * 2, &out).map_err(failed)? {
         Some(0) => Drawing::from_bytes(&std::fs::read(&out).map_err(failed)?).ok_or(Problem::TooComplex),
         Some(EXIT_CORRUPT) => Err(Problem::Corrupt),
         _ => Err(Problem::TooComplex),
@@ -87,8 +89,8 @@ pub fn run() -> ! {
     // Its own thread for the larger stack.
     let work = std::thread::Builder::new().stack_size(STACK).spawn(move || draw_here(&bytes));
     let code = match work.map(|work| work.join()) {
-        Ok(Ok(Some(drawing))) if is_read && std::io::stdout().write_all(&drawing.to_bytes()).is_ok() => 0,
-        Ok(Ok(None)) => EXIT_CORRUPT,
+        Ok(Ok(Ok(drawing))) if is_read && std::io::stdout().write_all(&drawing.to_bytes()).is_ok() => 0,
+        Ok(Ok(Err(Problem::Corrupt))) => EXIT_CORRUPT,
         _ => EXIT_GAVE_UP,
     };
     std::process::exit(code);
@@ -154,21 +156,24 @@ fn memory_in_use() -> usize {
     }
 }
 
-/// None for a file that is no SVG.
-fn draw_here(bytes: &[u8]) -> Option<Drawing> {
-    let tree = Tree::from_data(bytes, &sealed_options()).ok()?;
+fn draw_here(bytes: &[u8]) -> Result<Drawing, Problem> {
+    use resvg::usvg::{Error, roxmltree::Error::NodesLimitReached};
+    let tree = Tree::from_data(bytes, &sealed_options()).map_err(|e| match e {
+        Error::ElementsLimitReached | Error::ParsingFailed(NodesLimitReached) => Problem::TooComplex,
+        _ => Problem::Corrupt,
+    })?;
     let (width, height) = (tree.size().width(), tree.size().height());
     let longest = width.max(height);
     let scale = (longest * OVERSAMPLE).clamp(SIDES.0, SIDES.1) / longest;
     let side = |length: f32| (length * scale).round().max(1.) as u32;
-    let mut pixmap = Pixmap::new(side(width), side(height))?;
+    let mut pixmap = Pixmap::new(side(width), side(height)).ok_or(Problem::TooComplex)?;
     resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let mut image = RgbaImage::new(pixmap.width(), pixmap.height());
     for (to, from) in image.pixels_mut().zip(pixmap.pixels()) {
         let color = from.demultiply();
         to.0 = [color.blue(), color.green(), color.red(), color.alpha()];
     }
-    Some(Drawing { frame: Frame::new(image), width: width.round(), height: height.round() })
+    Ok(Drawing { frame: Frame::new(image), width: width.round(), height: height.round() })
 }
 
 /// Only what is embedded in the file gets loaded. Drawings embedded in it get the same rule.
@@ -213,7 +218,7 @@ mod tests {
     }
 
     fn drawn(text: &str) -> Drawing {
-        draw_here(text.as_bytes()).unwrap_or_else(|| panic!("{text:.300}"))
+        draw_here(text.as_bytes()).unwrap_or_else(|problem| panic!("{problem:?}: {text:.300}"))
     }
 
     fn is_blank(drawing: &Drawing) -> bool {
@@ -299,7 +304,7 @@ mod tests {
                 std::thread::spawn(move || done.send(draw_here(text.as_bytes())));
                 let result = result.recv_timeout(std::time::Duration::from_secs(60)).expect("opened the pipe");
                 let is_red = |d: Drawing| d.frame.buffer().pixels().any(|p| p[2] > 0);
-                assert!(!result.is_some_and(is_red), "{body}");
+                assert!(!result.is_ok_and(is_red), "{body}");
             }
         }
         assert!(listener.accept().is_err(), "connected");
