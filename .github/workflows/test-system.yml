@@ -153,3 +153,8 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --release --locked --all-targets -- -D warnings
+      # The optional Chromium tabs are off in the build above. `cef/dox` skips the engine's download,
+      # so this compiles and lints them without linking the engine.
+      - name: Clippy with Chromium tabs
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo clippy --release --locked --all-targets --features chromium-engine,cef/dox -- -D warnings
