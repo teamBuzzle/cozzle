@@ -1,5 +1,19 @@
 # Bundle history
 
+## 2026-12-15
+
+* **Fix**: Getting Started, Platform Support and Security and Privacy no longer mention winget, because the winget package is not published; the wording comes back when the manifest in `packaging/winget` is submitted. The landing pages dropped it too.
+* **Fix**: an audit of the wiki against the code at v0.29.0 (EN and KO pages together). The mapped landing pages got the same facts in Korean and English the same day: `/설치`, the install and update page, the cozzle commands, settings, organizations, supported platforms and troubleshooting-by-symptom pages, and the three browser and agent how-to pages.
+  * Cozzle CLI: the browser command list gained the commands it lacked (`tabs`, `screenshot`, `hover`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `wait --gone|--url|--network-idle`, `dialog`, `downloads`), `snapshot` shows `--max` (`--limit` still works), and popups are described (`popup` in the `click` answer, `opener` in `tabs`). The list of options that take a value is the full one from `src/commands.rs`. `ask` is among the commands allowed after a saved-login fill. `agent config` lists the kinds `output-style`, `workflow` and `agent-memory` and the scopes `managed` and `plugin`. `git status` answers one row per repository and both `git` commands take `--repo`. `checkpoint list` has a `commit` column. The Korean page no longer has two English comment lines.
+  * Settings: the Agent table has **Container image** and **Container network** (Advanced › Containers). **Ask before agents use saved logins** is among the settings a project file can only turn on. Extensions run on macOS 15.4 or later and on Windows.
+  * Settings, Browser and FAQ: a link that opens a new window opens as a new browser tab in the background; the pages said it opens in the same tab.
+  * For Organizations: the order of precedence is policy, then project settings, then user settings; the page had user and project the wrong way round.
+  * AI Agents and FAQ: on Windows the terminal host keeps terminals through a restart and keeps the computer awake for a working agent; both pages still said Windows has no terminal host.
+  * FAQ: `alert`, `confirm` and `prompt` are cozzle cards on every system, and the browser also opens local files.
+  * Getting Started and Home: release file names have a `v` (`cozzle-v0.29.0-macos-arm64.zip`); the macOS section lists the per-CPU zips and says the install script picks one; the script's signature check is described; `curl` is used for avatars and the update check, not for Claude usage. New section **Troubleshoot the install** (`#troubleshoot-the-install`, Korean `#설치-문제-해결하기`) lists each message of `scripts/install.sh` with its cause and fix.
+  * Platform Support: Requirements names the macOS versions (12; 14 for separate browser sessions; 15.4 for extensions).
+  * File Editor, Side Panels, Workspaces and Tabs: the frontmatter `sources` lists gained the entries their footnotes cite (`lsp`, `blame`, `checkpoints`, `remote-fs`), so the validator reports only the two layout files. No text changed.
+
 ## 2026-12-14
 
 * **Update**: Settings, For Organizations and Enterprise and Security Review (EN and KO), README (8 languages): the automatic update check can run at a chosen hour. Settings → General → **Time of the automatic check** (`updateHour`, `0` to `23`, default any time) makes cozzle check once a day in that hour while it is open, instead of at launch and every 6 hours. The new policy key `updateHour` fixes the hour and locks the row; `updateCheck` still turns every check off. The landing pages `/문서/참조/설정-항목` and `/문서/참조/조직에서-쓰기` carry the same facts in Korean and English since 2026-12-15: the **Time of the automatic check** row and the "All projects only" list on the settings page, and the `updateHour` policy key, its registry type and the note that it is not a switch on the organizations page.

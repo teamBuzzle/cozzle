@@ -155,7 +155,7 @@ When it is on, the agent does not ask before each file change or command. For Co
 
 While Claude Code or Codex is working in a cozzle terminal, the screen does not turn off and the computer does not sleep. An agent that waits for your answer is not working. It ends 30 seconds after the last agent stops working, or right away when you turn the setting off.
 
-If you quit with **Keep Running in Background** (see [Terminal](Terminal.md#terminals-survive-restarts)), the terminal host takes over: while no cozzle app is attached and an agent is working, it runs `caffeinate -i -w <host pid>` on macOS or `systemd-inhibit --what=sleep` on Linux (the system stays awake, the screen may turn off). Windows has no terminal host.
+If you quit with **Keep Running in Background** (see [Terminal](Terminal.md#terminals-survive-restarts)), the terminal host takes over: while no cozzle app is attached and an agent is working, it runs `caffeinate -i -w <host pid>` on macOS `systemd-inhibit --what=sleep` on Linux, or the PowerShell helper below on Windows (the system stays awake, the screen may turn off).
 
 | Operating system | Method |
 |---|---|

@@ -8,6 +8,30 @@
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="An agent marks an overflowing button on the page, fixes it and checks it; several agents show their state side by side; a permission request is answered from a card"></p>
 
+## Install
+
+**macOS** (Apple silicon and Intel). Run this in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+The script downloads the latest release, checks it against `SHA256SUMS.txt` and puts `cozzle.app` in `/Applications` (or `~/Applications`). When a new version is out, cozzle shows **Update Now** and updates itself the same way.
+
+Or with Homebrew:
+
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
+You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and since macOS 15 right-click → Open no longer gets past it. The install command and Homebrew avoid this because they clear the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
+
+**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place.
+
+**Windows** (x86_64). Download `cozzle-v<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
+
+Details and troubleshooting: [Getting started](docs/wiki/Getting-Started.md#1-install).
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -23,8 +47,6 @@
 It works with Claude Code, Codex and other terminal agents. ADE stands for Agentic Development Environment. Team Buzzle builds cozzle in Rust with [gpui](https://www.gpui.rs/) and uses it every day to build Buzzle.
 
 Everything runs on your computer. The cozzle app runs locally, and the agents you connect talk to their own providers' APIs.
-
-<p align="center"><b>Download:</b> macOS, Linux and Windows builds are on <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>. On macOS and Linux, one command installs it (see <a href="#install">Install</a>).</p>
 
 ## Highlights
 
@@ -57,13 +79,14 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <h3>Built-in browser</h3>
       <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart.</p>
       <ul>
+        <li>Drawings stay on the page through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
         <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents.</li>
         <li>Page tools also come from forms a site marks for agents: the agent fills the form, and you check it and press submit yourself unless the site lets it submit. When a site's page tools are set up wrong, cozzle lists the problems for the agent and in the page console.</li>
         <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password.</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>When an agent needs you to sign in, enter a code or solve a captcha, the browser tab says so in a bar above the page, with Not now and I've done it buttons, the tab's icon turning into a hand, and a notification with sound.</li>
-        <li>An agent that tests with another account opens the site in a separate session (`browser open --session qa`), with its own cookies and storage, so your own sign-ins stay put. The tab shows a cookie icon, and the sidebar adds **Separate login** and the session name.</li>
+        <li>An agent that tests with another account opens the site in a separate session (<code>browser open --session qa</code>), with its own cookies and storage, so your own sign-ins stay put. The tab shows a cookie icon, and the sidebar adds <b>Separate login</b> and the session name.</li>
         <li>The address bar opens addresses and local files and searches with the engine you choose. Downloads go to your Downloads folder.</li>
         <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable.</li>
       </ul>
@@ -143,6 +166,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Run `claude` or `codex` in a cozzle terminal as usual. cozzle tells the agent how to use the browser, terminals and editor; there is nothing to set up.
 - Each agent's tab shows its branch and a **Working**, **Needs Input** or **Done** badge. Tabs count unread notifications, and **Needs You** collects every open request at the top of Notifications.
 - Permission requests, questions and plan approvals show as a card with **Allow**, **Allow for Session**, **Deny** or the options, and **Go to Terminal** jumps to the tab that asked. The system notification has the buttons too, on macOS, Linux and Windows ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- While the agent's prompt isn't up in its terminal, the card's buttons are off and it says **Answer in the terminal**. They turn on again when the prompt comes up.
 - System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
 - Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
@@ -167,6 +191,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - The interface comes in 8 languages and follows the system language. Motion turns off when the system's reduce motion setting is on.
 - **Permissions** shows what cozzle may use on macOS; **Camera** and **Microphone** ask macOS first, for websites that need them.
 - **Update Now** downloads the new version, checks its signature and checksum, and restarts where you were, with terminals still running ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
+- cozzle checks for a new version after launch and every 6 hours. In Settings → General, **Time of the automatic check** moves the check to one hour of the day, and **Check for updates automatically** turns it off.
 - If cozzle crashes or hangs, it saves a report on your computer, sends nothing, and offers the file at the next launch so you can attach it to an issue ([details](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)).
 
 Every network request cozzle makes is listed under [Security and release verification](#security).
@@ -197,28 +222,6 @@ Subagents in the sidebar are shown for Claude Code and Codex. cozzle hands its h
 `cozzle` is a command that controls the app from inside a cozzle terminal: tabs, the browser, files, worktrees and notifications. Agents get it and its guide automatically when you start `claude` or `codex` in a cozzle terminal. For example, `cozzle browser open http://localhost:3000` opens a page in the browser tab you see.
 
 Every command is in the [cozzle CLI](docs/wiki/Cozzle-CLI.md) wiki page.
-
-## Install
-
-**macOS** (Apple silicon and Intel). Run this in a terminal:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-```
-
-The script downloads the latest release, checks it against `SHA256SUMS.txt` and puts `cozzle.app` in `/Applications` (or `~/Applications`). When a new version is out, cozzle shows **Update Now** and updates itself the same way.
-
-Or with Homebrew:
-
-```sh
-brew install --cask teambuzzle/cozzle/cozzle
-```
-
-You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and since macOS 15 right-click → Open no longer gets past it. The install command avoids this because it clears the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
-
-**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place.
-
-**Windows** (x86_64). Download `cozzle-<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
 
 ## Keyboard shortcuts
 
@@ -290,7 +293,7 @@ Details: [Reliability and supply chain](docs/wiki/Reliability-and-Supply-Chain.m
 
 ## For organizations
 
-- **Settings your IT team fixes.** A macOS configuration profile pushed by your MDM, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. Those rows show **Managed by your organization**, and users cannot change them.
+- **Settings your IT team fixes.** A macOS configuration profile pushed by your MDM, a Windows registry key or a Linux file can turn off skipping permission prompts, extensions, user scripts, saved logins, update checks, Fix with Agent / Ask Agent, remote folders and Design Mode, keep **Ask before agents use saved logins** on, and limit which agents cozzle works with and how many start at once. It can also stop agents from typing into other tabs, make agents run only in containers or turn agent containers off, and set the hour of the automatic update check. Those rows show **Managed by your organization**, and users cannot change them.
 - **Verifiable downloads.** Every release file carries GitHub build provenance (`gh attestation verify <file> -R teamBuzzle/cozzle`) and a signed checksum, so a security team can approve cozzle before it has platform code signing ([details](docs/wiki/Security-and-Privacy.md#update-signatures)).
 - **A local audit log.** One line per agent action (commands, pages opened, permission answers, login fills, worktree merges) in a file that stays on this computer. Passwords and typed text are never written. A policy can force it on and set where it's written.
 - **Works behind a company proxy.** Terminals keep your proxy and certificate settings, and cozzle's own update check follows the system proxy.

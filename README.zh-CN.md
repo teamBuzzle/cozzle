@@ -8,6 +8,31 @@
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="代理在页面上标出溢出的按钮，修好后再检查一遍；几个代理的状态并排显示；在卡片上回答权限请求"></p>
 
+<a id="install"></a>
+## 安装
+
+**macOS**（Apple 芯片和 Intel）。在终端中运行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+脚本下载最新版本，用 `SHA256SUMS.txt` 校验，然后把 `cozzle.app` 放进 `/Applications`（或 `~/Applications`）。有新版本时，cozzle 会显示 **立即更新**，并用同样的方式自行更新。
+
+也可以用 Homebrew：
+
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
+还可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名，所以 macOS 会阻止首次启动，而且从 macOS 15 起，右键点按 → 打开 也绕不过去。安装命令和 Homebrew 都会清除下载的隔离标记，因此不会遇到这个问题。使用 `.dmg` 时，先尝试打开一次 cozzle，再前往 系统设置 → 隐私与安全性 点按 **仍要打开**，或者运行 `xattr -dr com.apple.quarantine /Applications/cozzle.app`。
+
+**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。
+
+**Windows**（x86_64）。从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-v<version>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
+
+详细步骤和问题排查见 [Getting started](docs/wiki/Getting-Started.md#1-install)。
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -23,8 +48,6 @@
 它支持 Claude Code、Codex 和其他终端代理。ADE 指代理开发环境（Agentic Development Environment）。cozzle 由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发，团队每天都用它来开发 Buzzle。
 
 一切都在你的电脑上运行。cozzle 应用在本地运行，你接入的代理则与各自提供商的 API 通信。
-
-<p align="center"><b>下载：</b>macOS、Linux 和 Windows 版本都在 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>。在 macOS 和 Linux 上，一条命令即可安装（见<a href="#install">安装</a>）。</p>
 
 ## 亮点
 
@@ -57,13 +80,14 @@
       <h3>内置浏览器</h3>
       <p>浏览器标签页使用系统 WebView，代理操作的就是你正在看的那个标签页。它们打开页面、点击、输入、读取控制台和网络，并画出方框、箭头和标签来说明自己指的是什么。登录一次，所有标签页都保持登录，重启后也一样。</p>
       <ul>
+        <li>画出的标记在重新加载或重启后仍然保留，直到标签页转到其他地址或代理将其清除。</li>
         <li><b>设计模式</b>：点击一个元素并描述要改什么，代理会收到它的选择器、样式和截图。</li>
         <li>手机、平板、PC 和 TV 的设备尺寸；网站向代理提供页面工具（WebMCP）时也能用上。</li>
         <li>网站为代理标记的表单也会成为页面工具：代理填写表单，由你检查后自己提交；只有网站允许的表单才由代理直接提交。网站的页面工具配置有误时，cozzle 会把问题告诉代理，并写到页面控制台。</li>
         <li>已保存的登录信息在 macOS 上存于钥匙串，在 Linux 和 Windows 上存于加密保险库。代理可以在完全匹配的网站上填入，但永远看不到内容；你手动登录后，会出现询问是否保存密码的提示条。</li>
         <li>通行密钥请求只能由你发起，代理不行。在 macOS 上这需要带有 Apple 通行密钥权限的版本，目前的发行版没有。</li>
         <li>当代理需要你登录、输入验证码或完成人机验证时，浏览器标签页的页面上方会显示要做的事和“稍后”“我已完成”按钮，标签页图标会变成手形，并发出带声音的通知。</li>
-        <li>需要用其他账号测试的代理会在独立会话（`browser open --session qa`）中打开网站，Cookie 和存储彼此分开，你自己的登录保持不变。这类标签页会显示 Cookie 图标，侧边栏还会显示**独立登录**和会话名称。</li>
+        <li>需要用其他账号测试的代理会在独立会话（<code>browser open --session qa</code>）中打开网站，Cookie 和存储彼此分开，你自己的登录保持不变。这类标签页会显示 Cookie 图标，侧边栏还会显示<b>独立登录</b>和会话名称。</li>
         <li>地址栏可以打开网址和本地文件，并用你选的搜索引擎搜索。下载的文件放在“下载”文件夹。</li>
         <li>只运行你自己安装的扩展（macOS 15.4 或更高版本、Windows）和用户脚本，Web 检查器、缩放、起始页、macOS 上的打印；页面对话框以卡片形式显示在所属标签页里，其他标签页照常可用。</li>
       </ul>
@@ -143,6 +167,7 @@
 - 照常在 cozzle 终端里运行 `claude` 或 `codex`。cozzle 会告诉代理如何使用浏览器、终端和编辑器，无需任何设置。
 - 每个代理的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
 - 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。在 macOS、Linux 和 Windows 上，系统通知里也有这些按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
+- 代理的提示尚未出现在终端时，卡片上的按钮不可用，并显示 **请在终端中回答**。提示出现后按钮恢复可用。
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
 - 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
@@ -167,6 +192,7 @@
 - 界面提供 8 种语言，跟随系统语言。系统开启“减少动态效果”时，动画会关闭。
 - **权限** 显示 cozzle 在 macOS 上可以使用哪些项目；**摄像头** 和 **麦克风** 会先向 macOS 申请，供需要它们的网站使用。
 - **立即更新** 下载新版本，校验签名和校验和，然后回到原来的状态重启，终端继续运行（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
+- cozzle 在启动后以及每 6 小时检查一次新版本。在 设置 → 通用 中，**自动检查的时间** 把检查固定到一天中的某个小时，关闭 **自动检查更新** 则不再检查。
 - cozzle 崩溃或卡住时，会在你的电脑上保存一份报告，不发送任何内容，并在下次启动时提供这个文件，方便你附到议题上（[详情](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
 cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中。
@@ -197,29 +223,6 @@ cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中
 `cozzle` 是一个在 cozzle 终端内控制应用的命令，可以操作标签页、浏览器、文件、worktree 和通知。在 cozzle 终端里启动 `claude` 或 `codex` 时，代理会自动拿到这个命令和它的指南。例如，`cozzle browser open http://localhost:3000` 会在你看到的浏览器标签页里打开页面。
 
 全部命令见 wiki 的 [cozzle CLI](docs/wiki/Cozzle-CLI.md) 页面。
-
-<a id="install"></a>
-## 安装
-
-**macOS**（Apple 芯片和 Intel）。在终端中运行：
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-```
-
-脚本下载最新版本，用 `SHA256SUMS.txt` 校验，然后把 `cozzle.app` 放进 `/Applications`（或 `~/Applications`）。有新版本时，cozzle 会显示 **立即更新**，并用同样的方式自行更新。
-
-也可以用 Homebrew：
-
-```sh
-brew install --cask teambuzzle/cozzle/cozzle
-```
-
-还可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名，所以 macOS 会阻止首次启动，而且从 macOS 15 起，右键点按 → 打开 也绕不过去。安装命令会清除下载的隔离标记，因此不会遇到这个问题。使用 `.dmg` 时，先尝试打开一次 cozzle，再前往 系统设置 → 隐私与安全性 点按 **仍要打开**，或者运行 `xattr -dr com.apple.quarantine /Applications/cozzle.app`。
-
-**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。
-
-**Windows**（x86_64）。从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-<version>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
 
 ## 键盘快捷键
 
@@ -291,7 +294,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 ## 面向组织
 
-- **由 IT 团队固定的设置。** 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表项或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、用智能体修复 / 询问智能体、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 配合哪些代理、一次最多启动几个。这些设置行会显示 **由你的组织管理**，用户无法更改。
+- **由 IT 团队固定的设置。** 通过 MDM 下发的 macOS 配置描述文件、Windows 注册表项或 Linux 文件，可以关闭跳过权限确认、扩展、用户脚本、已保存的登录、更新检查、用智能体修复 / 询问智能体、远程文件夹和设计模式，让 **代理使用存储的登录信息前询问** 保持开启，并限定 cozzle 配合哪些代理、一次最多启动几个。还可以禁止代理向其他标签页输入，让代理只在容器中运行或关闭代理容器，并指定自动检查更新的时间。这些设置行会显示 **由你的组织管理**，用户无法更改。
 - **可验证的下载。** 每个发布文件都带有 GitHub 构建来源证明（`gh attestation verify <file> -R teamBuzzle/cozzle`）和签名的校验和，因此即使还没有平台代码签名，安全团队也能批准使用 cozzle（[详情](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - **本地审计日志。** 代理的每个操作（命令、打开的页面、权限回答、登录填充、worktree 合并）记一行，写入只留在本机的文件。密码和输入的文字从不写入。可以用策略强制开启并指定写入位置。
 - **在公司代理服务器后面也能用。** 终端保留你的代理服务器和证书设置，cozzle 自己的更新检查遵循系统的代理服务器设置。

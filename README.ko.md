@@ -8,6 +8,31 @@
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
 
+<a id="install"></a>
+## 설치
+
+**macOS**(Apple 실리콘, Intel). 터미널에서 이 명령을 실행하세요.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+스크립트가 최신 릴리스를 받아 `SHA256SUMS.txt`로 확인하고, `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣어요. 새 버전이 나오면 cozzle이 **지금 업데이트**를 보여 주고 같은 방식으로 스스로 업데이트해요.
+
+Homebrew로도 설치할 수 있어요.
+
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
+[Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않아요. 위 설치 명령과 Homebrew는 내려받은 파일의 격리 표시를 지우니 이 단계가 필요 없어요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
+
+**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요.
+
+**Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
+
+자세한 설치 방법과 문제 해결은 [시작하기](docs/wiki/Getting-Started-ko.md#1-설치하기)에 있어요.
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -23,8 +48,6 @@
 Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들고, 버즐을 만드는 데 매일 써요.
 
 모든 게 내 컴퓨터에서 돌아가요. cozzle 앱은 내 컴퓨터에서만 돌고, 연결한 에이전트는 각자 제공자의 API와 통신해요.
-
-<p align="center"><b>내려받기:</b> macOS·Linux·Windows용 파일은 <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a>에 있어요. macOS와 Linux는 명령 한 줄로 설치할 수 있어요(<a href="#install">설치</a> 참고).</p>
 
 ## 한눈에 보기
 
@@ -57,13 +80,14 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       <h3>내장 브라우저</h3>
       <p>브라우저 탭은 운영체제 웹뷰를 쓰고, 에이전트는 사용자가 보고 있는 바로 그 탭을 다뤄요. 페이지를 열고, 클릭하고, 입력하고, 콘솔과 네트워크를 읽고, 상자·화살표·이름표를 그려 무엇을 말하는지 보여 줘요. 한 번 로그인하면 다시 켠 뒤에도 모든 탭에서 로그인이 유지돼요.</p>
       <ul>
+        <li>그린 표시는 페이지를 새로 고치거나 cozzle을 다시 켜도 남아요. 탭이 다른 주소로 가거나 에이전트가 지우면 사라져요.</li>
         <li><b>디자인 모드</b>: 요소를 누르고 바꿀 내용을 적으면 에이전트가 그 요소의 선택자·스타일·스크린샷을 받아요.</li>
         <li>모바일·태블릿·PC·TV 화면 크기, 그리고 사이트가 에이전트용 도구를 내놓으면 쓰는 페이지 도구(WebMCP).</li>
         <li>사이트가 에이전트용으로 표시한 폼도 페이지 도구가 돼요. 에이전트가 폼을 채우면 내가 확인하고 제출해요. 사이트가 허락한 폼만 에이전트가 바로 제출해요. 사이트의 페이지 도구 설정이 잘못되면 cozzle이 그 문제를 에이전트와 페이지 콘솔에 알려 줘요.</li>
         <li>저장한 로그인은 macOS에서는 키체인에, Linux와 Windows에서는 암호화한 보관함에 있어요. 에이전트는 정확히 그 사이트에서 채우기만 하고 비밀번호를 보지 못해요. 직접 로그인하면 비밀번호를 저장할지 묻는 막대가 떠요.</li>
         <li>패스키 요청은 사용자만 시작할 수 있고 에이전트는 못 해요. macOS에서는 Apple의 패스키 권한이 든 빌드가 필요한데, 지금 릴리스에는 없어요.</li>
         <li>에이전트가 로그인, 인증 코드, 캡차처럼 사용자가 직접 할 일을 부탁하면 브라우저 탭 위에 할 일과 나중에·다 했어요 단추가 뜨고, 탭 아이콘이 손 모양으로 바뀌고, 소리 나는 알림이 와요.</li>
-        <li>에이전트가 다른 계정으로 확인할 때는 쿠키·저장소를 따로 쓰는 별도 세션(`browser open --session qa`)으로 사이트를 열어서, 내 로그인은 그대로 남아요. 그 탭에는 쿠키 아이콘이 붙고, 사이드바에는 **로그인 따로**와 세션 이름도 보여요.</li>
+        <li>에이전트가 다른 계정으로 확인할 때는 쿠키·저장소를 따로 쓰는 별도 세션(<code>browser open --session qa</code>)으로 사이트를 열어서, 내 로그인은 그대로 남아요. 그 탭에는 쿠키 아이콘이 붙고, 사이드바에는 <b>로그인 따로</b>와 세션 이름도 보여요.</li>
         <li>주소 칸은 웹 주소와 로컬 파일을 열고, 고른 검색 엔진으로 검색해요. 내려받은 파일은 다운로드 폴더로 가요.</li>
         <li>사용자가 직접 설치한 확장(macOS 15.4 이상, Windows)과 사용자 스크립트, 웹 인스펙터, 확대·축소, 시작 페이지, macOS에서 인쇄, 그리고 다른 탭을 막지 않도록 그 탭 안의 카드로 뜨는 페이지 대화상자.</li>
       </ul>
@@ -143,6 +167,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 - cozzle 터미널에서 평소처럼 `claude`나 `codex`를 실행하세요. 브라우저·터미널·편집기 쓰는 법은 cozzle이 에이전트에게 알려 주니 따로 설정할 것이 없어요.
 - 에이전트 탭에 브랜치와 **작업 중**, **입력 대기**, **마침** 표시가 붙어요. 탭마다 읽지 않은 알림 수가 붙고, 알림 맨 위 **확인할 것**에 답을 기다리는 요청이 모두 모여요.
 - 권한 요청, 질문, 계획 승인은 **허용**, **세션 동안 허용**, **거부**나 선택지가 있는 카드로 뜨고, **터미널로 이동**을 누르면 물어 온 탭으로 가요. macOS, Linux, Windows 모두 시스템 알림에도 단추가 있어요([자세히](docs/wiki/AI-Agents-ko.md#권한과-질문에-앱에서-답하기)).
+- 터미널에 에이전트의 물음이 떠 있지 않은 동안에는 카드 단추가 꺼지고 **터미널에서 답하세요**가 보여요. 물음이 뜨면 단추가 다시 켜져요.
 - 차례를 마쳤을 때, 요청이 왔을 때, 실패했을 때 시스템 알림이 오고, 종류별로 알림과 소리를 끌 수 있어요([자세히](docs/wiki/Settings-ko.md#일반)). 여러 탭이 같은 Claude Code 세션을 이어 받으면 가장 나중 탭만 알려요.
 - 서브에이전트는 자신을 띄운 탭 아래에 상태와 함께 보이고, 누르면 읽기 전용 실시간 기록이 리드 옆에 열려요([자세히](docs/wiki/AI-Agents-ko.md#서브에이전트)). 에이전트 팀의 팀원은 리드 옆 탭으로 열려요.
 - 에이전트는 ID로 어느 탭이든 다뤄요. 입력하고, Ctrl+C 같은 키를 보내고, 출력을 기다리고, 편집 탭의 저장하지 않은 글을 읽고, 탭을 저장·다시 읽기·옮기기 해요. 자기가 열지 않은 터미널에 입력하기 전에는 **허용**, **이 탭에서 허용**, **거부** 중에 고르게 해요([자세히](docs/wiki/Cozzle-CLI-ko.md#다른-탭에-입력하기)).
@@ -167,6 +192,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 - 화면 언어는 8개이고 기본은 시스템 언어를 따라요. 시스템의 "동작 줄이기"가 켜져 있으면 화면 움직임을 꺼요.
 - **권한**에서 macOS가 cozzle에 허락한 것을 봐요. **카메라**와 **마이크**는 그것이 필요한 웹사이트를 위해 macOS에 먼저 허락을 구해요.
 - **지금 업데이트**는 새 버전을 받아 서명과 체크섬을 확인하고, 터미널을 살려 둔 채 하던 자리에서 다시 켜요([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
+- cozzle은 켠 뒤와 6시간마다 새 버전을 확인해요. 설정 → 일반의 **자동 확인 시각**에서 하루 중 확인할 시각을 고를 수 있고, **업데이트 자동 확인**을 끄면 확인하지 않아요.
 - cozzle이 비정상 종료되거나 멈추면 보고서를 이 컴퓨터에만 남기고(보내지 않아요) 다음 실행 때 알려 줘요. 이슈에 그 파일을 첨부하면 돼요([자세히](docs/wiki/Feedback-and-Issues-ko.md#충돌과-멈춤-보고서)).
 
 cozzle이 보내는 네트워크 요청은 [보안과 릴리스 검증](#security)에 전부 적었어요.
@@ -197,29 +223,6 @@ cozzle 터미널에서 아래 에이전트를 실행하면 cozzle이 알아봐�
 `cozzle`은 cozzle 터미널 안에서 탭, 브라우저, 파일, worktree, 알림 같은 앱 기능을 다루는 명령이에요. cozzle 터미널에서 `claude`나 `codex`를 시작하면 에이전트가 이 명령과 안내서를 자동으로 받아요. 예를 들어 `cozzle browser open http://localhost:3000`은 사용자가 보는 브라우저 탭에서 페이지를 열어요.
 
 모든 명령은 위키의 [Cozzle 명령](docs/wiki/Cozzle-CLI-ko.md) 문서에 있어요.
-
-<a id="install"></a>
-## 설치
-
-**macOS**(Apple 실리콘, Intel). 터미널에서 이 명령을 실행하세요.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-```
-
-스크립트가 최신 릴리스를 받아 `SHA256SUMS.txt`로 확인하고, `cozzle.app`을 `/Applications`(또는 `~/Applications`)에 넣어요. 새 버전이 나오면 cozzle이 **지금 업데이트**를 보여 주고 같은 방식으로 스스로 업데이트해요.
-
-Homebrew로도 설치할 수 있어요.
-
-```sh
-brew install --cask teambuzzle/cozzle/cozzle
-```
-
-[Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않아요. 위 설치 명령은 내려받은 파일의 격리 표시를 지우니 이 단계가 필요 없어요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
-
-**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요.
-
-**Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
 ## 단축키
 
@@ -291,7 +294,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 ## 조직에서 쓰기
 
-- **IT가 정하는 설정.** MDM으로 배포하는 macOS 구성 프로필, Windows 레지스트리, Linux 파일로 권한 확인 생략, 확장, 사용자 스크립트, 저장된 로그인, 업데이트 확인, 에이전트로 고치기·에이전트에게 묻기, 원격 폴더, 디자인 모드를 끌 수 있어요. **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 연동할 에이전트와 한 번에 띄울 수도 정할 수 있어요. 그 줄에는 **조직에서 관리함**이 붙고 사용자는 바꿀 수 없어요.
+- **IT가 정하는 설정.** MDM으로 배포하는 macOS 구성 프로필, Windows 레지스트리, Linux 파일로 권한 확인 생략, 확장, 사용자 스크립트, 저장된 로그인, 업데이트 확인, 에이전트로 고치기·에이전트에게 묻기, 원격 폴더, 디자인 모드를 끌 수 있어요. **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 연동할 에이전트와 한 번에 띄울 수도 정할 수 있어요. 에이전트가 다른 탭에 입력하지 못하게 하고, 에이전트를 컨테이너에서만 돌리거나 에이전트 컨테이너를 끄고, 업데이트를 자동으로 확인할 시각도 정할 수 있어요. 그 줄에는 **조직에서 관리함**이 붙고 사용자는 바꿀 수 없어요.
 - **확인할 수 있는 다운로드.** 모든 릴리스 파일에 GitHub 빌드 증명(`gh attestation verify <파일> -R teamBuzzle/cozzle`)과 서명된 체크섬이 붙어서, 운영체제 코드 서명이 없어도 보안팀이 승인할 근거가 돼요([자세히](docs/wiki/Security-and-Privacy-ko.md#업데이트-서명)).
 - **로컬 감사 기록.** 에이전트가 한 일(명령, 연 페이지, 권한 답, 로그인 채우기, worktree 병합)을 이 컴퓨터의 파일에 한 줄씩 남겨요. 비밀번호와 입력한 글은 남기지 않아요. 정책으로 늘 켜 두고 파일 위치를 정할 수 있어요.
 - **회사 프록시 뒤에서도 동작.** 터미널은 프록시와 인증서 설정을 그대로 받고, cozzle의 업데이트 확인은 시스템 프록시를 따라요.

@@ -8,6 +8,31 @@
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="エージェントがページ上のはみ出したボタンに印を付け、直して確かめる。複数のエージェントの状態が並んで見え、権限リクエストにはカードから答える"></p>
 
+<a id="install"></a>
+## インストール
+
+**macOS**（Apple シリコン、Intel）。ターミナルで次を実行します。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
+```
+
+スクリプトが最新リリースをダウンロードし、`SHA256SUMS.txt` と照合してから、`cozzle.app` を `/Applications`（または `~/Applications`）に入れます。新しいバージョンが出ると cozzle が **今すぐアップデート** を表示し、同じ方法で自分を更新します。
+
+Homebrew でも入れられます。
+
+```sh
+brew install --cask teambuzzle/cozzle/cozzle
+```
+
+[Releases](https://github.com/teamBuzzle/cozzle/releases) から `.dmg` をダウンロードしてもかまいません。アプリは Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも通りません。インストールコマンドと Homebrew はダウンロードの隔離フラグを消すので、この問題は起きません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
+
+**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。
+
+**Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-v<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
+
+詳しい手順とトラブルシューティングは [Getting started](docs/wiki/Getting-Started.md#1-install) にあります。
+
 <p align="center">
   <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
@@ -23,8 +48,6 @@
 Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、Buzzle の開発に毎日使っています。
 
 すべてあなたのコンピュータの上で動きます。cozzle アプリはローカルで動き、つないだエージェントはそれぞれの提供元の API と通信します。
-
-<p align="center"><b>ダウンロード:</b> macOS・Linux・Windows 版は <a href="https://github.com/teamBuzzle/cozzle/releases/latest">Releases</a> にあります。macOS と Linux ならコマンド 1 つでインストールできます（<a href="#install">インストール</a>を参照）。</p>
 
 ## 特長
 
@@ -57,13 +80,14 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
       <h3>内蔵ブラウザ</h3>
       <p>ブラウザタブは OS の Web ビューを使い、エージェントはあなたが見ているのと同じタブを操作します。ページを開き、クリックし、入力し、コンソールとネットワークを読み、ボックスや矢印、ラベルを描いて何を指しているかを示します。一度サインインすれば、再起動後もすべてのタブでサインインしたままです。</p>
       <ul>
+        <li>描いた印は、再読み込みや再起動のあとも残ります。タブが別のアドレスに移るか、エージェントが消すとなくなります。</li>
         <li><b>デザインモード</b>: 要素をクリックして変えたい内容を書くと、エージェントにセレクタ・スタイル・スクリーンショットが届きます。</li>
         <li>モバイル・タブレット・PC・TV のデバイスサイズ。サイトがエージェント向けにページツール（WebMCP）を用意していれば、それも使えます。</li>
         <li>サイトがエージェント向けに印を付けたフォームもページツールになります。エージェントがフォームに入力し、送信は内容を確認してあなたが行います。サイトが許可したフォームだけはエージェントがそのまま送信します。サイトのページツールの設定に誤りがあれば、cozzle がエージェントとページのコンソールに知らせます。</li>
         <li>保存したログインは macOS ではキーチェーンに、Linux と Windows では暗号化された保管庫に入ります。エージェントは完全に一致するサイトで入力できますが、中身は見られません。手でサインインすると、パスワードを保存するかを尋ねるバーが出ます。</li>
         <li>パスキーのリクエストを始められるのはあなただけで、エージェントにはできません。macOS では Apple のパスキー権限を持つビルドが必要で、現在のリリースにはありません。</li>
         <li>ログイン、認証コード、CAPTCHA など、エージェントがあなたの操作を必要とするときは、ブラウザタブのページ上に依頼内容と「あとで」「完了しました」ボタンが表示され、タブのアイコンが手の形に変わり、音付きの通知が届きます。</li>
-        <li>別のアカウントで確認するエージェントは、Cookie とストレージが分かれた別セッション（`browser open --session qa`）でサイトを開くので、あなた自身のログインはそのまま残ります。そのタブには Cookie のアイコンが付き、サイドバーには**別ログイン**とセッション名も表示されます。</li>
+        <li>別のアカウントで確認するエージェントは、Cookie とストレージが分かれた別セッション（<code>browser open --session qa</code>）でサイトを開くので、あなた自身のログインはそのまま残ります。そのタブには Cookie のアイコンが付き、サイドバーには<b>別ログイン</b>とセッション名も表示されます。</li>
         <li>アドレスバーはアドレスとローカルファイルを開き、選んだ検索エンジンで検索します。ダウンロードは「ダウンロード」フォルダに入ります。</li>
         <li>あなたがインストールしたものだけが動く機能拡張（macOS 15.4 以降、Windows）とユーザースクリプト、Web インスペクタ、ズーム、開始ページ、macOS での印刷。ページのダイアログはそのタブ内のカードで出るので、他のタブは使い続けられます。</li>
       </ul>
@@ -143,6 +167,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
 - cozzle のターミナルでいつもどおり `claude` や `codex` を実行してください。ブラウザ・ターミナル・エディタの使い方は cozzle がエージェントに伝えるので、設定は要りません。
 - エージェントのタブにはブランチと、**作業中**・**入力待ち**・**完了** のバッジが出ます。タブには未読の通知数が付き、未回答のリクエストは通知の一番上の **確認待ち** にまとまります。
 - 権限リクエスト、質問、プランの承認はカードで届き、**許可**、**セッション中は許可**、**拒否** か選択肢で答えます。**ターミナルへ移動** で尋ねてきたタブに移れます。macOS・Linux・Windows ではシステム通知にもボタンがあります（[詳細](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
+- エージェントのプロンプトがターミナルに出ていない間は、カードのボタンがオフになり、**ターミナルで回答してください** と表示されます。プロンプトが出るとボタンは元に戻ります。
 - ターンの完了、リクエスト、失敗をシステム通知で知らせます。種類ごとにも、音だけでもオフにできます（[詳細](docs/wiki/Settings.md#general)）。複数のタブが同じ Claude Code セッションを再開したときは、いちばん新しいタブだけが知らせます。
 - サブエージェントは起動元のタブの下に状態付きで並び、クリックするとリードの隣に読み取り専用のライブログが開きます（[詳細](docs/wiki/AI-Agents.md#subagents)）。エージェントチームのメンバーはリードの隣にタブで開きます。
 - エージェントは ID でどのタブも操作できます。入力、Ctrl+C などのキー送信、出力の待機、エディタの未保存テキストの読み取り、保存・再読み込み・タブの移動。自分が開いていないターミナルに入力する前には、あなたが **許可**、**このタブで許可**、**拒否** を選びます（[詳細](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
@@ -167,6 +192,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
 - インターフェースは 8 言語に対応し、システムの言語に従います。システムで「視差効果を減らす」をオンにしていると、アニメーションを止めます。
 - **権限** で、macOS で cozzle が使えるものを確認できます。**カメラ** と **マイク** は、必要とするサイトのために先に macOS に許可を求めます。
 - **今すぐアップデート** は新しいバージョンをダウンロードし、署名とチェックサムを確かめてから、ターミナルを動かしたまま元の状態で再起動します（[詳細](docs/wiki/Security-and-Privacy.md#update-signatures)）。
+- cozzle は起動後と 6 時間ごとに新しいバージョンを確認します。設定 → 一般 の **自動確認の時刻** で確認する時刻を 1 つ選べ、**アップデートを自動的に確認** をオフにすると確認しません。
 - cozzle が異常終了したり応答しなくなったりすると、レポートをこのコンピュータに保存します。どこにも送らず、次の起動時にファイルを示すので、Issue に添付できます（[詳細](docs/wiki/Feedback-and-Issues.md#crash-and-hang-reports)）。
 
 cozzle が行うネットワークリクエストは、すべて[セキュリティとリリースの検証](#security)に載せています。
@@ -197,29 +223,6 @@ cozzle のターミナルで次のエージェントを実行すると、cozzle 
 `cozzle` は、cozzle のターミナルの中からアプリを操作するコマンドです。タブ、ブラウザ、ファイル、worktree、通知を扱えます。cozzle のターミナルで `claude` や `codex` を起動すると、エージェントはこのコマンドとガイドを自動で受け取ります。たとえば `cozzle browser open http://localhost:3000` は、あなたが見ているブラウザタブでページを開きます。
 
 すべてのコマンドは wiki の [cozzle CLI](docs/wiki/Cozzle-CLI.md) ページにあります。
-
-<a id="install"></a>
-## インストール
-
-**macOS**（Apple シリコン、Intel）。ターミナルで次を実行します。
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
-```
-
-スクリプトが最新リリースをダウンロードし、`SHA256SUMS.txt` と照合してから、`cozzle.app` を `/Applications`（または `~/Applications`）に入れます。新しいバージョンが出ると cozzle が **今すぐアップデート** を表示し、同じ方法で自分を更新します。
-
-Homebrew でも入れられます。
-
-```sh
-brew install --cask teambuzzle/cozzle/cozzle
-```
-
-[Releases](https://github.com/teamBuzzle/cozzle/releases) から `.dmg` をダウンロードしてもかまいません。アプリは Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも通りません。インストールコマンドはダウンロードの隔離フラグを消すので、この問題は起きません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
-
-**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。
-
-**Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 
 ## キーボードショートカット
 
@@ -291,7 +294,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 ## 組織での利用
 
-- **IT 部門が固定できる設定。** MDM で配布する macOS 構成プロファイル、Windows のレジストリキー、Linux のファイルで、権限確認のスキップ、機能拡張、ユーザースクリプト、保存したログイン、アップデート確認、エージェントで修正 / エージェントに質問、リモートフォルダ、デザインモードをオフにできます。**エージェントが保存済みログインを使う前に確認** をオンのまま固定し、cozzle で使えるエージェントと同時に起動できる数も絞れます。こうした行には **組織によって管理されています** と出て、ユーザーは変えられません。
+- **IT 部門が固定できる設定。** MDM で配布する macOS 構成プロファイル、Windows のレジストリキー、Linux のファイルで、権限確認のスキップ、機能拡張、ユーザースクリプト、保存したログイン、アップデート確認、エージェントで修正 / エージェントに質問、リモートフォルダ、デザインモードをオフにできます。**エージェントが保存済みログインを使う前に確認** をオンのまま固定し、cozzle で使えるエージェントと同時に起動できる数も絞れます。エージェントが他のタブへ入力するのを止める、エージェントをコンテナの中だけで動かすかエージェントコンテナをオフにする、アップデートを自動確認する時刻を決める、といった設定もできます。こうした行には **組織によって管理されています** と出て、ユーザーは変えられません。
 - **検証できるダウンロード。** すべてのリリースファイルに GitHub のビルド来歴（`gh attestation verify <file> -R teamBuzzle/cozzle`）と署名付きチェックサムが付きます。プラットフォームのコード署名がまだなくても、セキュリティチームは cozzle を承認できます（[詳細](docs/wiki/Security-and-Privacy.md#update-signatures)）。
 - **ローカルの監査ログ。** エージェントの操作（コマンド、開いたページ、権限への回答、ログインの入力、worktree のマージ）を 1 件 1 行で、このコンピュータに残るファイルに記録します。パスワードと入力したテキストは書きません。ポリシーで常にオンにし、保存先を決められます。
 - **社内プロキシの内側でも動きます。** ターミナルはプロキシと証明書の設定をそのまま引き継ぎ、cozzle 自身のアップデート確認はシステムのプロキシに従います。
