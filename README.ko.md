@@ -4,6 +4,18 @@
 
 <h3 align="center">웹 개발자를 위한 ADE, cozzle</h3>
 
+<p align="center">
+  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
+  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
+  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
+  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
 <p align="center">에이전트가 웹 화면을 고치면, 내가 보고 있는 바로 그 브라우저 탭에서 결과를 스스로 확인해요. 터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 로그인한 사이트에서도 일하지만 비밀번호는 보지 못해요.</p>
 
 <p align="center"><img src="assets/screenshots/agent-demo-v2.gif" alt="에이전트가 페이지에서 넘친 버튼을 표시하고 고친 뒤 다시 확인하는 장면, 여러 에이전트의 상태가 나란히 보이는 장면, 권한 요청을 카드에서 허용하는 장면"></p>
@@ -33,24 +45,13 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 자세한 설치 방법과 문제 해결은 [시작하기](docs/wiki/Getting-Started-ko.md#1-설치하기)에 있어요.
 
-<p align="center">
-  <a href="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml"><img src="https://github.com/teamBuzzle/cozzle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17648"><img src="https://www.bestpractices.dev/projects/17648/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://codecov.io/gh/teamBuzzle/cozzle"><img src="https://codecov.io/gh/teamBuzzle/cozzle/graph/badge.svg" alt="Test coverage"></a>
-  <a href="https://api.reuse.software/info/github.com/teamBuzzle/cozzle"><img src="https://api.reuse.software/badge/github.com/teamBuzzle/cozzle" alt="REUSE compliant"></a>
-  <a href="https://slsa.dev"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA Build Level 3"></a>
-  <a href="https://github.com/teamBuzzle/cozzle/releases"><img src="https://raw.githubusercontent.com/teamBuzzle/cozzle/badges/downloads.svg" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms: macOS, Windows and Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
-
 Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들고, 버즐을 만드는 데 매일 써요.
 
 모든 게 내 컴퓨터에서 돌아가요. cozzle 앱은 내 컴퓨터에서만 돌고, 연결한 에이전트는 각자 제공자의 API와 통신해요.
 
 ## 한눈에 보기
 
+- **에이전트 브라우저 포인트: 에이전트가 페이지를 직접 짚어 줘요.** 문제를 말로만 설명하지 않고, 내가 보고 있는 브라우저 탭의 바로 그 자리에 상자, 화살표, 이름표를 그려요.
 - **에이전트가 만드는 페이지를 바로 봐요.** 에이전트는 코드를 쓰고, 내 앞에 열린 브라우저 탭에서 페이지를 시험해요. 클릭 하나하나가 보이고, 에이전트는 말하려는 곳에 상자를 그려 보여 줘요. 이상한 곳이 있으면 고치고 다시 확인해요.
 - **남기기 전에 무엇이 바뀌었는지 확인해요.** 에이전트 차례마다 파일을 따로 저장해 둬요. 지금 에이전트가 고치는 파일을 보여 주고, 변경 줄에 댓글을 달아 에이전트에게 돌려보낼 수 있어요.
 - **어느 에이전트가 나를 기다리는지 바로 알아요.** 기다리는 탭은 사이드바에서 노랗게 표시돼요. 권한 요청은 카드로 떠서 터미널을 찾아다니지 않고 바로 답할 수 있어요.
@@ -61,6 +62,19 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 ## 기능
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>에이전트 브라우저 포인트</h3>
+      <p>에이전트가 무엇을 말하는지 페이지 위에서 바로 보여 줘요. 내가 보고 있는 브라우저 탭에 상자, 화살표, 이름표를 그려서, 어느 버튼 이야기인지 짐작하지 않아도 돼요.</p>
+      <ul>
+        <li>버그 설명, 디자인 의견, 검토에 써요. 해당 요소에 바로 표시하고 한 줄 설명을 붙여요.</li>
+        <li>스크롤하면 표시도 같이 움직이고, 클릭을 막지 않아요.</li>
+        <li>새로고침하거나 다시 켜도 남아 있어요. 탭이 다른 주소로 가거나 에이전트가 지우면 사라져요.</li>
+      </ul>
+      <p><a href="docs/wiki/Browser-ko.md#에이전트-브라우저-포인트">더 보기 →</a></p>
+    </td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="에이전트가 카드 밖으로 넘친 버튼에 빨간 상자와 이름표를 그리고, 고친 뒤 초록색으로 다시 표시하는 장면"></td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>에이전트 여럿을 나란히</h3>
@@ -93,7 +107,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       </ul>
       <p><a href="docs/wiki/Browser-ko.md">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="에이전트가 브라우저 탭에서 로컬 페이지를 열어 눌러 보고, 깨진 버튼에 상자를 그리는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="에이전트가 터미널에서 일하며 옆 브라우저 탭의 로컬 페이지를 새로 고치는 장면"></td>
   </tr>
   <tr>
     <td valign="top">
