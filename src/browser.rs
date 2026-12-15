@@ -822,8 +822,15 @@ fn viewport_width(device: Device, area_width: f32, zoom: f64) -> Option<f32> {
     }
 }
 
+/// The engine that draws a tab's page. Every place that touches the page matches it, so an engine
+/// cannot be added without saying what each of them does.
+enum PageView {
+    /// The operating system's web view.
+    System(Entity<WebView>),
+}
+
 pub struct Browser {
-    view: Entity<WebView>,
+    view: PageView,
     address: Entity<InputState>,
     focus: FocusHandle,
     title: Option<String>,
@@ -1113,7 +1120,7 @@ impl Browser {
             }
             crate::js_dialogs::attach(&webview);
         }
-        let view = cx.new(|_| view);
+        let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
         crate::js_dialogs::watch(browser.read(cx).webview_ptr(cx), move || {
@@ -1151,10 +1158,17 @@ impl Browser {
         self.focus.focus(window, cx);
     }
 
+    /// Takes the system keyboard focus from the page back to the app's view.
+    fn focus_app(&self, cx: &App) {
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().focus_parent().ok(),
+        };
+    }
+
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A restored tab gets focus while its page still loads; show the address it is opening.
         self.sync_address(window, cx);
-        self.view.read(cx).raw().focus_parent().ok();
+        self.focus_app(cx);
         self.address.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
@@ -1165,11 +1179,13 @@ impl Browser {
     /// every tab of the same `session` shares (None: the default store).
     pub fn clear_site_data(&self, session: Option<&str>, cx: &App) -> wry::Result<()> {
         crate::browser_data::forget_session_cookies(session);
-        self.view.read(cx).raw().clear_all_browsing_data()
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().clear_all_browsing_data(),
+        }
     }
 
     fn create(
-        view: Entity<WebView>,
+        view: PageView,
         inbox: smol::channel::Receiver<Notice>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1278,7 +1294,7 @@ impl Browser {
                                 && let Some(js) = crate::extensions::user_script_code(&now)
                             {
                                 let guarded = format!("if ({guard}) {{\n{js}\n}}");
-                                this.view.read(cx).raw().evaluate_script(&guarded).ok();
+                                this.run_script(&guarded, cx);
                             }
                         }
                         Notice::External(url) => cx.open_url(&url),
@@ -1433,7 +1449,9 @@ impl Browser {
         return crate::browser_nav::reload(&self.webview(cx));
         #[cfg(not(target_os = "macos"))]
         {
-            self.view.read(cx).raw().reload().ok();
+            match &self.view {
+                PageView::System(view) => view.read(cx).raw().reload().ok(),
+            };
             Navigation {
                 started: true,
                 expect: None,
@@ -1441,7 +1459,14 @@ impl Browser {
         }
     }
 
-    /// 페이지에서 JavaScript를 돌리고 결과(JSON 글)를 받는다.
+    /// Runs JavaScript in the page without waiting for a result.
+    fn run_script(&self, js: &str, cx: &App) {
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().evaluate_script(js).ok(),
+        };
+    }
+
+    /// Runs JavaScript in the page and answers with its result as JSON text.
     pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
         let (sender, receiver) = smol::channel::bounded(1);
         // 웹뷰 라이브러리의 콜백은 결과를 JSON으로 못 바꾸면(NaN·날짜·순환 객체 등) 패닉해 앱을 끈다.
@@ -1449,7 +1474,9 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS as _;
-            let webview = self.view.read(cx).raw().webview();
+            let webview = match &self.view {
+                PageView::System(view) => view.read(cx).raw().webview(),
+            };
             let block = block2::RcBlock::new(
                 move |result: *mut objc2::runtime::AnyObject,
                       _error: *mut objc2::runtime::AnyObject| {
@@ -1471,13 +1498,15 @@ impl Browser {
             return receiver;
         }
         #[allow(unreachable_code)]
-        let sent = self
-            .view
-            .read(cx)
-            .raw()
-            .evaluate_script_with_callback(js, move |result| {
-                sender.try_send(result).ok();
-            });
+        let sent = match &self.view {
+            PageView::System(view) => {
+                view.read(cx)
+                    .raw()
+                    .evaluate_script_with_callback(js, move |result| {
+                        sender.try_send(result).ok();
+                    })
+            }
+        };
         if let Err(error) = sent {
             let (sender, failed) = smol::channel::bounded(1);
             sender
@@ -1492,7 +1521,11 @@ impl Browser {
     #[cfg(target_os = "macos")]
     pub fn webview_ptr(&self, cx: &App) -> usize {
         use wry::WebViewExtMacOS as _;
-        objc2::rc::Retained::as_ptr(&self.view.read(cx).raw().webview()) as usize
+        match &self.view {
+            PageView::System(view) => {
+                objc2::rc::Retained::as_ptr(&view.read(cx).raw().webview()) as usize
+            }
+        }
     }
 
     /// The WebView2 object's address, the key of this tab's page dialogs (`install_windows_hooks`).
@@ -1500,7 +1533,9 @@ impl Browser {
     pub fn webview_ptr(&self, cx: &App) -> usize {
         use windows::core::Interface as _;
         use wry::WebViewExtWindows as _;
-        self.view.read(cx).raw().webview().as_raw() as usize
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview().as_raw() as usize,
+        }
     }
 
     /// The WebKitGTK web view's address, the key of this tab's page dialogs (`js_dialogs::attach`).
@@ -1508,7 +1543,9 @@ impl Browser {
     pub fn webview_ptr(&self, cx: &App) -> usize {
         use webkit2gtk::glib::object::ObjectType as _;
         use wry::WebViewExtUnix as _;
-        self.view.read(cx).raw().webview().as_ptr() as usize
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview().as_ptr() as usize,
+        }
     }
 
     /// A PNG of `rect` (CSS pixels on the visible page, x, y, width, height), or of the visible page.
@@ -1522,7 +1559,10 @@ impl Browser {
         use wry::WebViewExtUnix as _;
         let z = self.zoom;
         let rect = rect.map(|(x, y, w, h)| (x * z, y * z, w * z, h * z));
-        crate::page_shot::take(&self.view.read(cx).raw().webview(), rect, done);
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        crate::page_shot::take(&webview, rect, done);
     }
 
     /// The visible page as an image, a piece of a stitched whole-page capture.
@@ -1533,7 +1573,10 @@ impl Browser {
         cx: &App,
     ) {
         use wry::WebViewExtUnix as _;
-        crate::page_shot::capture(&self.view.read(cx).raw().webview(), done);
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        crate::page_shot::capture(&webview, done);
     }
 
     /// A PNG of `rect` (CSS pixels on the visible page, x, y, width, height), or of the visible page.
@@ -1545,7 +1588,10 @@ impl Browser {
         cx: &App,
     ) {
         use wry::WebViewExtWindows as _;
-        let shot = world::screenshot(&self.view.read(cx).raw().webview(), rect);
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let shot = world::screenshot(&webview, rect);
         save_shot(shot, done, cx);
     }
 
@@ -1558,7 +1604,10 @@ impl Browser {
         cx: &App,
     ) {
         use wry::WebViewExtWindows as _;
-        let shot = world::full_page(&self.view.read(cx).raw().webview(), size);
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let shot = world::full_page(&webview, size);
         save_shot(shot, done, cx);
     }
 
@@ -1576,7 +1625,9 @@ impl Browser {
         let z = self.zoom;
         let rect = rect
             .map(|(x, y, w, h)| NSRect::new(NSPoint::new(x * z, y * z), NSSize::new(w * z, h * z)));
-        let webview = self.view.read(cx).raw().webview();
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
         crate::page_shot::take(&webview, rect, done);
     }
 
@@ -1592,7 +1643,9 @@ impl Browser {
         use wry::WebViewExtMacOS as _;
         let z = self.zoom;
         let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(w * z, h * z));
-        let webview = self.view.read(cx).raw().webview();
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
         crate::page_shot::full_page(&webview, rect, done);
     }
 
@@ -1604,7 +1657,9 @@ impl Browser {
         cx: &App,
     ) {
         use wry::WebViewExtMacOS as _;
-        let webview = self.view.read(cx).raw().webview();
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
         crate::page_shot::capture(&webview, None, done);
     }
 
@@ -1619,7 +1674,9 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS as _;
-            let webview = self.view.read(cx).raw().webview();
+            let webview = match &self.view {
+                PageView::System(view) => view.read(cx).raw().webview(),
+            };
             // SAFETY: WKWebView의 isLoading 속성이다.
             let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
             loading.as_bool()
@@ -1686,9 +1743,10 @@ impl Browser {
             let marks = self.marks.clone();
             let token = marks.fill_started();
             let (sender, receiver) = smol::channel::bounded(1);
-            self.view
-                .read(cx)
-                .raw()
+            let view = match &self.view {
+                PageView::System(view) => view.read(cx),
+            };
+            view.raw()
                 .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
                     // wry hands back the JSON of the returned string.
                     let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
@@ -1721,7 +1779,10 @@ impl Browser {
             let args = serde_json::json!({ "origin": origin, "mode": "probe" });
             let js = include_str!("login_fill.js").replace("__ARGS__", &args.to_string());
             let (sender, receiver) = smol::channel::bounded(1);
-            let sent = self.view.read(cx).raw().evaluate_script_with_callback(&js, move |answer| {
+            let view = match &self.view {
+                PageView::System(view) => view.read(cx),
+            };
+            let sent = view.raw().evaluate_script_with_callback(&js, move |answer| {
                 let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
                 sender.try_send(text).ok();
             });
@@ -1750,7 +1811,10 @@ impl Browser {
         cx: &App,
     ) -> smol::channel::Receiver<String> {
         use wry::WebViewExtUnix as _;
-        world::eval_in_world(&self.view.read(cx).raw().webview(), js, name)
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        world::eval_in_world(&webview, js, name)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -1762,7 +1826,10 @@ impl Browser {
         cx: &App,
     ) -> smol::channel::Receiver<String> {
         use wry::WebViewExtWindows as _;
-        world::eval_in_world(&self.view.read(cx).raw().webview(), js, name)
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        world::eval_in_world(&webview, js, name)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -1787,7 +1854,9 @@ impl Browser {
                 .ok();
             return receiver;
         };
-        let webview = self.view.read(cx).raw().webview();
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
         // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
         unsafe {
             // 세계를 놓으면 WebKit이 그 세계의 전역(채움·eval 표시)을 버리므로 앱이 끝날 때까지 붙잡아 둔다.
@@ -1886,11 +1955,7 @@ impl Browser {
     /// 에이전트 명령이 이 탭을 다루기 직전에 부른다. 같은 웹뷰의 스크립트는 차례대로 돌아서
     /// 뒤따르는 에이전트 스크립트보다 먼저 페이지에 닿는다.
     pub fn mark_agent(&self, script: bool, cx: &App) {
-        self.view
-            .read(cx)
-            .raw()
-            .evaluate_script(&agent_mark_script(script))
-            .ok();
+        self.run_script(&agent_mark_script(script), cx);
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
         #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
@@ -2173,7 +2238,9 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            self.view.read(cx).raw().load_url(&url).ok();
+            match &self.view {
+                PageView::System(view) => view.read(cx).raw().load_url(&url).ok(),
+            };
             Navigation {
                 started: true,
                 expect: Some(url),
@@ -2191,7 +2258,9 @@ impl Browser {
     #[cfg(target_os = "macos")]
     fn webview(&self, cx: &App) -> objc2::rc::Retained<wry::WryWebView> {
         use wry::WebViewExtMacOS as _;
-        self.view.read(cx).raw().webview()
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        }
     }
 
     /// 이 이동이 실패했거나 취소됐으면 그 까닭(운영체제 웹뷰의 오류 설명).
@@ -2222,7 +2291,9 @@ impl Browser {
             return url;
         }
         // 아직 주소가 없는 웹뷰에서 macOS 웹뷰 라이브러리가 unwrap으로 멈춘다(앱 전체가 죽음). 빈 주소로 본다.
-        let raw = self.view.read(cx).raw();
+        let raw = match &self.view {
+            PageView::System(view) => view.read(cx).raw(),
+        };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| raw.url()))
             .ok()
             .and_then(Result::ok)
@@ -2234,18 +2305,17 @@ impl Browser {
     }
 
     pub fn open_devtools(&self, cx: &App) {
-        self.view.read(cx).raw().open_devtools();
+        match &self.view {
+            PageView::System(view) => view.read(cx).raw().open_devtools(),
+        }
     }
 
     /// 지금 페이지 주소에 붙는 쿠키. HttpOnly 쿠키도 포함한다.
     pub fn cookies(&self, cx: &App) -> serde_json::Value {
         let url = self.url(cx);
-        let cookies = self
-            .view
-            .read(cx)
-            .raw()
-            .cookies_for_url(&url)
-            .unwrap_or_default();
+        let cookies = match &self.view {
+            PageView::System(view) => view.read(cx).raw().cookies_for_url(&url).unwrap_or_default(),
+        };
         serde_json::Value::Array(
             cookies
                 .iter()
@@ -2274,7 +2344,9 @@ impl Browser {
         {
             #[cfg(not(script_world))]
             self.marks.navigating();
-            self.view.update(cx, |view, _| view.back().ok());
+            match &self.view {
+                PageView::System(view) => view.update(cx, |view, _| view.back().ok()),
+            };
             Navigation {
                 started: true,
                 expect: None,
@@ -2293,7 +2365,9 @@ impl Browser {
         {
             #[cfg(not(script_world))]
             self.marks.navigating();
-            self.view.update(cx, |view, _| view.forward().ok());
+            match &self.view {
+                PageView::System(view) => view.update(cx, |view, _| view.forward().ok()),
+            };
             Navigation {
                 started: true,
                 expect: None,
@@ -2327,7 +2401,9 @@ impl Browser {
         if device.is_some() {
             self.apply_zoom(self.base_zoom, cx);
         }
-        let view = self.view.read(cx);
+        let view = match &self.view {
+            PageView::System(view) => view.read(cx),
+        };
         let page = view.raw().webview();
         keep_focus(Some(&page), || park(view, &page, self.area.get(), device))
     }
@@ -2340,7 +2416,10 @@ impl Browser {
             return Ok(());
         };
         self.apply_zoom(self.base_zoom, cx);
-        self.view.read(cx).set_bounds(wry::Rect {
+        let view = match &self.view {
+            PageView::System(view) => view.read(cx),
+        };
+        view.set_bounds(wry::Rect {
             position: wry::dpi::LogicalPosition::new(0., 0.).into(),
             size: wry::dpi::LogicalSize::new(width, height).into(),
         })
@@ -2382,12 +2461,16 @@ impl Browser {
             #[cfg(target_os = "macos")]
             if shown {
                 use wry::WebViewExtMacOS as _;
-                let view = self.view.read(cx);
+                let view = match &self.view {
+                    PageView::System(view) => view.read(cx),
+                };
                 let page = view.raw().webview();
                 let _ = keep_focus(Some(&page), || view.set_visible(true));
             }
             #[cfg(not(target_os = "macos"))]
-            self.view.read(cx).set_visible(shown).ok();
+            match &self.view {
+                PageView::System(view) => view.read(cx).set_visible(shown).ok(),
+            };
             if !shown {
                 self.size_hidden_page(false, cx).ok();
             }
@@ -2405,7 +2488,9 @@ impl Browser {
     /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
     #[cfg(debug_assertions)]
     pub(crate) fn page_state(&self, window: &Window, cx: &App) -> serde_json::Value {
-        let view = self.view.read(cx);
+        let view = match &self.view {
+            PageView::System(view) => view.read(cx),
+        };
         let b = view.bounds();
         serde_json::json!({
             "shown": self.shown,
@@ -2428,7 +2513,9 @@ impl Browser {
     fn native_frame(&self, cx: &App) -> serde_json::Value {
         use objc2_app_kit::NSView;
         use wry::WebViewExtMacOS as _;
-        let webview = self.view.read(cx).raw().webview();
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
         let view: &NSView = &webview;
         let Some(window) = view.window() else {
             return serde_json::Value::Null;
@@ -2449,11 +2536,20 @@ impl Browser {
         serde_json::Value::Null
     }
 
+    /// The element that places the page in the tab.
+    fn page_frame(&self) -> WebFrame {
+        match &self.view {
+            PageView::System(view) => WebFrame::new("browser-page").webview(view.clone()),
+        }
+    }
+
     /// 기기 크기에 맞춰 페이지 배율을 바꾼다. CSS 너비가 기기 너비가 되도록 줄인다.
     fn apply_zoom(&mut self, zoom: f64, cx: &App) {
         if (self.zoom - zoom).abs() > 0.001 {
             self.zoom = zoom;
-            self.view.read(cx).set_zoom(zoom).ok();
+            match &self.view {
+                PageView::System(view) => view.read(cx).set_zoom(zoom).ok(),
+            };
         }
     }
 }
@@ -2524,7 +2620,7 @@ impl Browser {
         };
         if had_focus {
             // 페이지(운영체제 웹뷰)가 쥔 키 입력을 앱 화면으로 돌린다.
-            self.view.read(cx).raw().focus_parent().ok();
+            self.focus_app(cx);
             match &input {
                 Some(input) => input.update(cx, |i, cx| {
                     i.focus(window, cx);
@@ -2878,7 +2974,7 @@ impl Browser {
             },
         );
         // Take the keyboard from the page so the instruction goes into the field.
-        self.view.read(cx).raw().focus_parent().ok();
+        self.focus_app(cx);
         input.update(cx, |i, cx| i.focus(window, cx));
         self.design_card = Some(DesignCard {
             pick,
@@ -3004,16 +3100,11 @@ impl Render for Browser {
             Some(device) if area_w > 0. => {
                 let (scale, w, h) = fit(device, (area_w, area_h));
                 self.apply_zoom(scale as f64 * self.base_zoom, cx);
-                WebFrame::new("browser-page")
-                    .webview(self.view.clone())
-                    .w(px(w))
-                    .h(px(h))
+                self.page_frame().w(px(w)).h(px(h))
             }
             _ => {
                 self.apply_zoom(self.base_zoom, cx);
-                WebFrame::new("browser-page")
-                    .webview(self.view.clone())
-                    .size_full()
+                self.page_frame().size_full()
             }
         };
         // A hitbox cursor never shows here: GPUI's window composition hides every hitbox under
@@ -3023,7 +3114,9 @@ impl Render for Browser {
         #[cfg(target_os = "macos")]
         let page = {
             use wry::WebViewExtMacOS as _;
-            self.view.read(cx).raw().webview()
+            match &self.view {
+                PageView::System(view) => view.read(cx).raw().webview(),
+            }
         };
         let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
             #[cfg(target_os = "macos")]
@@ -3190,7 +3283,7 @@ impl Render for Browser {
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
                                         // 페이지가 키보드를 쥐고 있으면 글자가 주소 칸으로 오지 않는다.
-                                        this.view.read(cx).raw().focus_parent().ok();
+                                        this.focus_app(cx);
                                     }),
                                 )
                                 .on_mouse_up(

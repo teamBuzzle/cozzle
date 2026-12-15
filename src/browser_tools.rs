@@ -270,7 +270,7 @@ impl Browser {
                     let closed_by_press = pointer_click(event) && this.page_tools.open_at_press;
                     this.page_tools.open = !this.page_tools.open && !closed_by_press;
                     // Esc must reach the app, not the page.
-                    this.view.read(cx).raw().focus_parent().ok();
+                    this.focus_app(cx);
                     this.page_tools.focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
