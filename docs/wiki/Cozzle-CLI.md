@@ -109,6 +109,8 @@ Terminal tabs:
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
 - An agent types without asking into its own tab and into tabs it created with `tab new` in the same workspace.
 - Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
+- While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
+- The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.
 - An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A call without the matching key counts as an unknown agent and always gets the card. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so its terminals still get the card until the host restarts (it stops when its last terminal closes).
 - `tab new --run` reruns the command in an idle terminal only when the agent may type there without asking (see above); otherwise it opens a new tab, so it never types into your tab with the same name or command.
 - Organizations can forbid typing into tabs an agent did not create with the policy key `agentTabInput` ([For organizations](For-Organizations.md)).
@@ -387,7 +389,7 @@ cozzle search <query>                  # git grep in this workspace (path, line,
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)
-cozzle checkpoint restore <id>         # asks you on the request card first; returns files, committed_since, undo
+cozzle checkpoint restore <id>         # asks you on the request card first (with the id and the changed files); returns files, committed_since, undo
 cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change)
 cozzle git log [--limit 20] [--repo <path>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>

@@ -29,6 +29,9 @@ pub(super) struct Checkpoints {
     asked: u64,
 }
 
+/// Changed files a restore card names; the rest are counted.
+const CARD_FILES: usize = 300;
+
 impl CozzleApp {
     fn tab_root(&self, tab: usize) -> Option<PathBuf> {
         let (w, _) = self.find_tab(tab)?;
@@ -281,7 +284,19 @@ impl CozzleApp {
                 else {
                     return Some(Err(format!("no checkpoint {id}")));
                 };
-                self.ask_restore(root, found, tab, reply.clone(), cx);
+                let reply = reply.clone();
+                cx.spawn(async move |this, cx| {
+                    let (dir, id) = (root.clone(), found.id.clone());
+                    match cx.background_spawn(async move { cp::changes(&dir, &id) }).await {
+                        Ok(files) => {
+                            this.update(cx, |this, cx| this.ask_restore(root, found, files, tab, reply, cx)).ok();
+                        }
+                        Err(error) => {
+                            reply.try_send(Err(error)).ok();
+                        }
+                    }
+                })
+                .detach();
                 None
             }
             _ => Some(Err(USAGE.into())),
@@ -293,16 +308,25 @@ impl CozzleApp {
         &mut self,
         root: PathBuf,
         checkpoint: Checkpoint,
+        files: Vec<cp::Change>,
         tab: usize,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
         self.checkpoints.asked += 1;
-        let detail = format!(
-            "{} · {}",
+        // The agent wrote the prompt in the title, so the id and the files say what would really change.
+        let mut detail = format!(
+            "{} · {}\n{}",
             super::cli_access::card_text(&checkpoint_title(&checkpoint)),
-            crate::sessions::time_ago(at_time(checkpoint.at_ms))
+            crate::sessions::time_ago(at_time(checkpoint.at_ms)),
+            checkpoint.id
         );
+        for file in files.iter().take(CARD_FILES) {
+            detail.push_str(&format!("\n{} {}", file.status, super::cli_access::card_text(&file.path)));
+        }
+        if files.len() > CARD_FILES {
+            detail.push_str(&format!("\n+{}", files.len() - CARD_FILES));
+        }
         let ask = json!({
             "key": format!("cozzle-checkpoint:{}:{}", checkpoint.id, self.checkpoints.asked),
             "tool": tr("app.checkpoints.restore"),
@@ -768,6 +792,7 @@ mod ui_tests {
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "agent broke it\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
         assert!(rx.try_recv().is_err(), "nothing changes before the user answers");
         let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
         app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
@@ -784,6 +809,7 @@ mod ui_tests {
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "keep me\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
         let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
         app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
         assert!(rx.try_recv().expect("answered").is_err());
@@ -903,22 +929,25 @@ mod ui_tests {
         assert_eq!(title, Some(crate::i18n::tr_args("app.checkpoints.restored_commits", &[("n", &"1")])));
     }
 
-    /// The agent's hook ended before the user answered: the restore is not run.
     #[gpui_kit::test]
-    fn a_settled_restore_question_is_not_answered(cx: &mut TestAppContext) {
+    fn a_hook_event_does_not_end_a_restore_question(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-settled");
         let (app, tab) = open(cx, &repo);
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "keep\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
+        test_ui::settle(cx, app.window);
+        let detail = app.read(cx, |a, _| a.asks.last().map(|a| a.ask.detail.clone())).expect("a card");
+        assert!(detail.contains(&id) && detail.ends_with("M a.txt"), "{detail}");
         let settle = crate::agent_ask::settles(&serde_json::json!({
             "session_id": "cozzle-checkpoint",
             "hook_event_name": "SessionEnd",
         }))
         .expect("a session end settles");
-        app.act(cx, |a, _, cx| a.settle_asks(&settle, None, cx));
+        app.act(cx, |a, _, cx| a.settle_asks(&settle, tab, cx));
         test_ui::settle(cx, app.window);
-        assert_eq!(rx.try_recv().expect("answered"), Err("not answered".into()));
+        assert!(rx.try_recv().is_err(), "a hook event ends no card of cozzle's own");
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "keep\n");
     }
 

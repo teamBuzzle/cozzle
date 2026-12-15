@@ -227,7 +227,7 @@ pub(super) struct Approval {
 }
 
 impl CozzleApp {
-    /// `receive_ask` for a request from a hook.
+    /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from.
     pub(super) fn receive_outside_ask(
         &mut self,
         text: Option<&str>,
@@ -235,10 +235,10 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &App,
     ) -> bool {
-        let own = text
-            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-            .is_some_and(|v| v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)));
-        !own && self.receive_ask(text, tab, reply, cx)
+        let refused = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).is_none_or(|v| {
+            v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
+        });
+        !refused && self.receive_ask(text, tab, reply, cx)
     }
 
     /// A key no other request has, so a later command never takes over a card that shows an earlier one.

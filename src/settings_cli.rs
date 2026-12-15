@@ -561,18 +561,18 @@ mod ui_tests {
         // The same command again gets its own card.
         let again = app.command_later(cx, Some(tab), &["settings", "set", "terminalPasteWarning", "false"]);
         assert_eq!(app.read(cx, |a, _| a.asks.len()), 2);
-        // Settling the request ends the command without the change.
+        // No hook event can end a card of cozzle's own.
         let mut parts = key.splitn(4, ':');
         let settle = json!({"session": parts.next(), "agent": null, "tool": null, "key": key}).to_string();
         app.command(cx, Some(tab), &["ask-done", &settle]).ok();
         test_ui::settle(cx, app.window);
-        assert!(rx.try_recv().expect("ended").is_err());
-        assert!(again.try_recv().is_err(), "the other card still waits");
+        assert!(rx.try_recv().is_err() && again.try_recv().is_err(), "both cards still wait");
+        assert_eq!(app.read(cx, |a, _| a.asks.len()), 2);
         assert!(app.read(cx, |a, _| a.settings.paste_warning));
     }
 
     #[gpui_kit::test]
-    fn the_card_holds_the_longest_value_and_its_notification_takes_no_answer(cx: &mut TestAppContext) {
+    fn the_card_holds_the_longest_value_and_its_notification_does_not(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("set-long");
         let (app, tab) = open(cx, &repo);
         let value = format!("{}-c /tmp/ab", "-l ".repeat(163));
@@ -580,7 +580,7 @@ mod ui_tests {
         let _rx = app.command_later(cx, Some(tab), &["settings", "set", "terminalShellArgs", &value]);
         app.read(cx, |a, _| {
             assert!(a.asks.last().expect("a card").ask.detail.contains(&value));
-            assert_eq!(a.alerts[0].ask, None, "a notification would show only its start");
+            assert_eq!(a.alerts[0].body, "", "the value stays on the card");
         });
     }
 

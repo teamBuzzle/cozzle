@@ -162,7 +162,7 @@ fn sweep(
             Tick::Keep => true,
             Tick::Drop => {
                 end_hook(a);
-                gone.push((a.seq, a.ask.key.clone()));
+                gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
                 false
             }
             Tick::Release => {
@@ -184,11 +184,16 @@ fn end_hook(a: &mut PendingAsk) {
     }
 }
 
-/// Whether a hook event from tab `from` can settle a request asked in tab `asked`. Keys carry only
-/// the session id, and older processes resumed on the same session run in other tabs: a turn
-/// ending in one must not clear another's request. An unknown sender (an older CLI) settles any.
-fn same_process(asked: Option<usize>, from: Option<usize>) -> bool {
-    from.is_none() || asked == from
+/// Whether a hook event from tab `from` can settle this request. Keys carry only the session id, and
+/// older processes resumed on the same session run in other tabs: a turn ending in one must not clear
+/// another's request. cozzle's own requests end only by an answer, by time or with their command.
+fn may_settle(a: &PendingAsk, from: usize) -> bool {
+    a.tab == Some(from) && !a.ask.key.starts_with(super::cli_access::OWN_KEYS)
+}
+
+/// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
+fn gone_key(tab: Option<usize>, key: &str) -> String {
+    format!("{}/{key}", tab.map(|t| t.to_string()).unwrap_or_default())
 }
 
 /// The terminal's OSC 7501 state, if its host reported one.
@@ -280,15 +285,23 @@ impl CozzleApp {
         // Resolved while released (answered in the terminal): end the hook instead of a new card.
         self.asks_gone
             .retain(|(_, at)| now.duration_since(*at) < GONE_FOR);
-        if self.asks_gone.iter().any(|(key, _)| *key == ask.key) {
+        let gone = gone_key(tab, &ask.key);
+        if self.asks_gone.iter().any(|(key, _)| *key == gone) {
             reply.try_send(Ok(json!({ "answer": "done" }))).ok();
             return true;
         }
-        if let Some(pending) = self.asks.iter_mut().find(|a| a.ask.key == ask.key) {
-            pending.reply = Some(reply);
-            pending.held = now;
-            pending.expire = None;
-            return true;
+        // Only the same request from the same tab goes on under its card. Anything else gets a card of its
+        // own, so an answer never reaches a request the user did not see.
+        if let Some(i) = self.asks.iter().position(|a| a.tab == tab && a.ask.key == ask.key) {
+            if self.asks[i].ask == ask {
+                let pending = &mut self.asks[i];
+                pending.reply = Some(reply);
+                pending.held = now;
+                pending.expire = None;
+                return true;
+            }
+            let old = self.asks.remove(i).seq;
+            self.alerts.retain(|alert| alert.ask != Some(old));
         }
         self.ask_seq += 1;
         let seq = self.ask_seq;
@@ -377,18 +390,18 @@ impl CozzleApp {
     pub(super) fn settle_asks(
         &mut self,
         settle: &agent_ask::Settle,
-        tab: Option<usize>,
+        tab: usize,
         cx: &mut Context<Self>,
     ) {
-        let mine = |a: &PendingAsk| same_process(a.tab, tab) && settle.covers(&a.ask.key, true);
+        let mine = |a: &PendingAsk| may_settle(a, tab) && settle.covers(&a.ask.key, true);
         let exact = self.asks.iter().any(mine);
         let mut gone = Vec::new();
         self.asks.retain_mut(|a| {
-            if !same_process(a.tab, tab) || !settle.covers(&a.ask.key, exact) {
+            if !may_settle(a, tab) || !settle.covers(&a.ask.key, exact) {
                 return true;
             }
             end_hook(a);
-            gone.push((a.seq, a.ask.key.clone()));
+            gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
             false
         });
         self.forget_asks(gone, cx);
@@ -416,7 +429,7 @@ impl CozzleApp {
         };
         let mut pending = self.asks.remove(at);
         end_hook(&mut pending);
-        self.forget_asks(vec![(seq, pending.ask.key)], cx);
+        self.forget_asks(vec![(seq, gone_key(pending.tab, &pending.ask.key))], cx);
     }
 
     /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox.
@@ -521,7 +534,8 @@ impl CozzleApp {
             })
             .detach();
         }
-        let key = self.asks.remove(at).ask.key;
+        let gone = self.asks.remove(at);
+        let key = gone_key(gone.tab, &gone.ask.key);
         let (root, tab, detail) = audit;
         crate::audit::record(root.as_deref(), tab, crate::audit::actor(None), "permission.answer", detail);
         self.forget_asks(vec![(seq, key)], cx);
@@ -1248,7 +1262,7 @@ mod tests {
     use super::{
         DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
         hook_answer, inbox_rows, keys_ready, may_send_keys, older_on_tab, option_rows, per_tab,
-        question_parts, same_process, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
+        question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
@@ -1258,11 +1272,14 @@ mod tests {
     fn a_turn_ending_in_one_tab_keeps_another_tabs_request() {
         // Two processes resumed on one session ask with the same key prefix; a Stop from tab 1
         // settles only tab 1's request.
-        assert!(same_process(Some(1), Some(1)));
-        assert!(!same_process(Some(2), Some(1)));
-        assert!(!same_process(None, Some(1)));
-        // A sender that names no tab (an older command line tool) settles as before.
-        assert!(same_process(Some(2), None));
+        let (mut a, _rx) = pending(1, 7);
+        assert!(may_settle(&a, 7));
+        assert!(!may_settle(&a, 8));
+        a.ask.key = "cozzle-approve:1:x".into();
+        assert!(!may_settle(&a, 7), "cozzle's own card");
+        a.ask.key = "k1".into();
+        a.tab = None;
+        assert!(!may_settle(&a, 7));
     }
 
     #[test]
@@ -1385,7 +1402,7 @@ mod tests {
         assert!(sweep(&mut asks, now, alive, |_| Some("blocked".into())).is_empty());
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(1, "k1".to_owned())]
+            [(1, "7/k1".to_owned())]
         );
         assert!(asks.is_empty());
         assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "done");
@@ -1401,14 +1418,14 @@ mod tests {
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, alive, |_| None),
-            [(3, "k3".to_owned())]
+            [(3, "7/k3".to_owned())]
         );
         // Tab closed.
         let (a, _hook) = pending(4, 7);
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, |id| id != 7, |_| None),
-            [(4, "k4".to_owned())]
+            [(4, "7/k4".to_owned())]
         );
         // Two prompts on one tab: leaving `blocked` answers the older; the newer waits for `blocked` again.
         let (a, _h1) = pending(5, 7);
@@ -1417,7 +1434,7 @@ mod tests {
         sweep(&mut asks, now, alive, |_| Some("blocked".into()));
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(5, "k5".to_owned())]
+            [(5, "7/k5".to_owned())]
         );
         assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
         assert_eq!(asks[0].seq, 6);
@@ -1443,7 +1460,7 @@ mod tests {
         assert!(asks[0].reply.is_none());
         assert!(sweep(&mut asks, later + Duration::from_secs(1), |_| true, |_| None).is_empty());
         let expired = later + crate::agent_ask::REASK;
-        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "k1".to_owned())]);
+        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "7/k1".to_owned())]);
     }
 
     #[test]
@@ -1891,6 +1908,44 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
         assert!(app.command(cx, Some(tab), &["ask-done", "{}"]).is_err());
         assert!(app.command(cx, Some(tab), &["ask", "not json"]).is_err());
+    }
+
+    /// The key of a request can be guessed, so it must not carry an answer to another request.
+    #[gpui_kit::test]
+    fn another_request_with_the_same_key_gets_its_own_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-swap");
+        let (app, tab) = open(cx, &repo);
+        let (seq, harmless) = ask(&app, cx, tab, permission("s:claude:Bash:11"));
+        age_card(&app, cx);
+        let mut real = permission("s:claude:Bash:11");
+        real["detail"] = json!("rm -rf build");
+        let (shown, rx) = ask(&app, cx, tab, real);
+        assert_ne!(seq, shown);
+        assert!(harmless.is_closed(), "the first hook ends");
+        allow_on_card(&app, cx, seq);
+        allow_on_card(&app, cx, shown);
+        assert!(rx.try_recv().is_err(), "the new card starts over");
+        assert_eq!(app.read(cx, |a, _| a.asks.iter().map(|p| p.ask.detail.clone()).collect::<Vec<_>>()), ["rm -rf build"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_command_cannot_answer_a_prompt_or_end_another_tabs_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-self");
+        let (app, tab) = open(cx, &repo);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let other = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).max().expect("tabs"));
+        let (_, rx) = ask(&app, cx, tab, permission("s:claude:Bash:12"));
+        for args in [["tab", "send", "self", "1"], ["tab", "run", "self", "1"]] {
+            assert!(app.command(cx, Some(tab), &args).unwrap_err().contains("waits for the user"));
+        }
+        assert!(app.command(cx, Some(other), &["tab", "send", &tab.to_string(), "1"]).is_err());
+        let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
+        app.command(cx, Some(other), &["ask-done", &done]).expect("ignored");
+        app.command(cx, None, &["ask-done", &done]).expect("ignored");
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+        // Without a proved tab nothing may be typed for an answer.
+        assert!(app.command(cx, None, &["ask", &permission("s:claude:Bash:13").to_string()]).is_err());
+        assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
     }
 
     #[gpui_kit::test]

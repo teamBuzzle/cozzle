@@ -511,7 +511,7 @@ impl CozzleApp {
         // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
-        self.audit_command(&request.args, caller, cx);
+        self.audit_command(&request.args, me, cx);
         // Only commands with a class run (`cli_access`).
         let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
         if !words.is_empty()
@@ -528,7 +528,7 @@ impl CozzleApp {
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
-                self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
+                self.agent_save_login(&args, caller, me.is_some(), secret.take(), reply.clone(), cx)
             }
             Some("tab") => self.tab_command(&args, caller, me, &reply, window, cx),
             // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
@@ -642,8 +642,9 @@ impl CozzleApp {
                 _ => Err("agent config".into()),
             }),
             // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
+            // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {
-                let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
+                let tab = self.caller_id(me);
                 if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
                     Answer::Later
                 } else {
@@ -659,8 +660,9 @@ impl CozzleApp {
                     .and_then(|v| crate::agent_ask::Settle::from_json(&v))
                 {
                     Some(settle) => {
-                        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                        self.settle_asks(&settle, tab, cx);
+                        if let Some(tab) = self.caller_id(me) {
+                            self.settle_asks(&settle, tab, cx);
+                        }
                         Ok(Value::Null)
                     }
                     None => Err("ask-done <json>".into()),
@@ -674,7 +676,7 @@ impl CozzleApp {
                 (Some((w, t)), Some(mut input)) => {
                     let tab = self.workspaces[w].tabs[t].id;
                     if let Some(settle) = crate::agent_ask::settles(&input) {
-                        self.settle_asks(&settle, Some(tab), cx);
+                        self.settle_asks(&settle, tab, cx);
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
@@ -736,12 +738,16 @@ impl CozzleApp {
 
     /// Logs the command (secrets redacted) and remembers its actor for the events it causes.
     /// Permission hooks (`ask`) are logged when the user answers them instead.
+    /// `caller` is the proved tab; a command that only names one is nobody's.
     fn audit_command(&self, args: &[String], caller: Option<(usize, usize)>, cx: &App) {
         let agent = caller
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
             .and_then(|term| Self::terminal_cli(term, cx))
             .map(|c| c.id);
-        let actor = crate::audit::actor(agent);
+        let actor = match caller {
+            Some(_) => crate::audit::actor(agent),
+            None => json!({ "kind": "unknown" }),
+        };
         let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
         let root = caller.map(|(w, _)| self.workspaces[w].root.as_path());
         crate::audit::set_caller(Some((actor.clone(), tab)));
@@ -1017,12 +1023,19 @@ impl CozzleApp {
             Some("respawn") => {
                 only_teammate()?;
                 let id = self.workspaces[w].tabs[t].id;
+                if self.awaits_user(id) {
+                    return Err(super::tab_control::waits(id));
+                }
                 let command = args.flags.get("--run").ok_or("respawn --run <명령>")?;
                 self.run_in_teammate(id, command, cx)?;
                 Ok(Value::Null)
             }
             Some("keys") => {
                 only_teammate()?;
+                let id = self.workspaces[w].tabs[t].id;
+                if self.awaits_user(id) {
+                    return Err(super::tab_control::waits(id));
+                }
                 let terminal = self.workspaces[w].tabs[t]
                     .terminal
                     .clone()
@@ -2252,13 +2265,17 @@ impl CozzleApp {
             } else {
                 "app.login.ask_sign_in"
             },
-            &[("origin", &origin), ("username", &username)],
+            &[("origin", &origin), ("username", &cli_access::card_text(&username))],
         );
         let answer = self.ask_login(browser, "app.login.ask_title", message, cx);
         cx.spawn(async move |this, cx| {
             // A closed tab drops the request, which counts as a denial.
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
+                // The command was stopped: fill nothing.
+                if refusal.is_closed() {
+                    return;
+                }
                 if ok {
                     crate::logins::allow_agent(&origin, &username);
                     run(this, cx);
@@ -2307,6 +2324,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        proved: bool,
         secret: Option<crate::logins::Secret>,
         reply: Reply,
         cx: &mut Context<Self>,
@@ -2340,7 +2358,8 @@ impl CozzleApp {
         };
         let root = self.workspaces[self.caller_workspace(caller)].root.clone();
         let w = self.caller_workspace(caller);
-        let ask = self.settings_for(w).browser.agent_login_confirm;
+        // A command that only names its tab could name one whose project asks for less.
+        let ask = !proved || self.settings_for(w).browser.agent_login_confirm;
         let (origin, user) = (login.origin.clone(), login.username.clone());
         let (site, username) = (origin.clone(), user.clone());
         let saved = reply.clone();
@@ -2375,12 +2394,16 @@ impl CozzleApp {
         };
         let message = crate::i18n::tr_args(
             "app.login.ask_save",
-            &[("origin", &site), ("username", &username)],
+            &[("origin", &site), ("username", &cli_access::card_text(&username))],
         );
         let answer = self.ask_login(&browser, "app.login.ask_save_title", message, cx);
         cx.spawn(async move |this, cx| {
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
+                // The command was stopped: save nothing.
+                if reply.is_closed() {
+                    return;
+                }
                 if ok {
                     // This approval covers the save only; the first fill asks again.
                     run(this, cx);

@@ -327,7 +327,8 @@ impl Ask {
             agent,
             truncated: v["truncated"].as_bool().unwrap_or(true),
         };
-        ask.truncated |= bad.get();
+        // Picking an option skips the approval checks, so only the question tool has options.
+        ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");
         Some(ask)
     }
 
@@ -605,6 +606,9 @@ mod tests {
         let mut wrong = sent.clone();
         wrong["questions"] = json!([{"text": "Which?", "options": [["a"]], "multi": false}]);
         assert!(Ask::from_json(&wrong).unwrap().truncated);
+        let mut wrong = sent.clone();
+        wrong["questions"] = json!([{"text": "Which?", "options": [["a", ""]], "multi": false}]);
+        assert!(Ask::from_json(&wrong).unwrap().truncated, "only the question tool asks questions");
         // Without its rules, "Allow for Session" is not offered.
         let mut wrong = sent;
         wrong["rules"] = Value::Null;

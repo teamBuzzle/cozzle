@@ -107,6 +107,8 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봐요(`tab run`, `tab send`, `tab clear`).
 - 에이전트는 자기 탭과, 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력해요.
 - 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 명령은 답을 기다려요.
+- 탭이 사용자의 답(에이전트의 권한 요청이나 질문)을 기다리는 동안에는 그 탭 자신을 포함해 어떤 명령도 입력하지 못해요. 에이전트가 사용자 대신 답할 수 없어요.
+- 카드는 키를 대괄호로 적고, 글이 바로 실행되면 `[enter]`를 붙여요. 카드가 기다리는 동안 탭의 프로그램이 바뀌면 아무것도 입력하지 않아요.
 - 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄워요. cozzle을 다시 켜도 계속 도는 터미널은 키도 그대로예요. 터미널 호스트가 키를 기억했다가 cozzle에 돌려주므로, 다시 켠 뒤에도 그 에이전트는 자기 탭과 자기가 만든 탭에 카드 없이 입력하고, cozzle도 어느 탭을 만들었는지 기억해요. 옛 cozzle 때부터 계속 돈 터미널 호스트는 키를 기억하지 않아서, 호스트가 다시 켜질 때까지(마지막 터미널을 닫으면 끝나요) 그 터미널에서는 여전히 카드가 떠요.
 - `tab new --run`은 에이전트가 묻지 않고 입력할 수 있는 놀고 있는 터미널에서만 명령을 다시 쳐요(위 참고). 아니면 새 탭을 열어, 이름이나 명령이 같은 사용자 탭에는 치지 않아요.
 - 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있어요([조직에서 쓰기](For-Organizations-ko.md)).
@@ -385,7 +387,7 @@ cozzle search <검색어>                 # 이 워크스페이스에서 git gre
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
-cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
+cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔 파일을 보이고 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>

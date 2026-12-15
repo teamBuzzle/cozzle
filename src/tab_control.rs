@@ -175,6 +175,10 @@ pub(super) fn run_reuse(idle: bool, may_type: bool) -> Option<&'static str> {
     }
 }
 
+pub(super) fn waits(tab: usize) -> String {
+    format!("tab {tab} waits for the user's answer; only the user can type there now")
+}
+
 /// The last `keep` lines of a terminal screen, without the blank rows below the prompt.
 fn screen_tail(text: &str, keep: usize) -> String {
     let lines: Vec<&str> = text.trim_end().lines().collect();
@@ -198,6 +202,21 @@ impl CozzleApp {
 
     pub(super) fn may_type(&self, me: Option<(usize, usize)>, w: usize, t: usize) -> bool {
         matches!(self.input_gate(me, w, t), Gate::Own | Gate::Spawned | Gate::Granted)
+            && !self.awaits_user(self.workspaces[w].tabs[t].id)
+    }
+
+    /// Whether the agent in tab `tab` waits for the user's answer. Keys typed there now could answer for
+    /// the user, so no command may type, not even into the caller's own tab.
+    pub(super) fn awaits_user(&self, tab: usize) -> bool {
+        self.asks.iter().any(|a| a.tab == Some(tab) && !a.ask.background)
+            || crate::pty_client::program_status(tab).is_some_and(|(state, _)| state == "blocked")
+    }
+
+    /// The agent running in tab `tab`, by id.
+    fn agent_in(&self, tab: usize, cx: &App) -> Option<&'static str> {
+        let (w, t) = self.find_tab(tab)?;
+        let terminal = self.workspaces[w].tabs[t].terminal.as_ref()?;
+        Self::terminal_cli(terminal, cx).map(|c| c.id)
     }
 
     /// `tab run|send|clear|read|status|cwd|save|reload|move`. `caller` names the calling tab (for `self`
@@ -224,15 +243,17 @@ impl CozzleApp {
                     "clear" => Ok(("\u{c}".to_owned(), "clear".to_owned(), "clear")),
                     _ if args.has("--keys") => {
                         let names: Vec<&str> = words.split_whitespace().collect();
-                        key_bytes(&names).map(|bytes| (bytes, names.join(" "), "keys"))
+                        let shown = names.iter().map(|n| format!("[{n}]")).collect::<Vec<_>>().join(" ");
+                        key_bytes(&names).map(|bytes| (bytes, shown, "keys"))
                     }
                     _ if words.is_empty() => Err(format!("tab {op} <id|self> <text>")),
                     _ => {
-                        let mut text = words.clone();
+                        // The card says whether the text also runs.
                         if op == "run" || args.has("--enter") {
-                            text.push('\r');
+                            Ok((format!("{words}\r"), format!("{words} [enter]"), "text"))
+                        } else {
+                            Ok((words.clone(), words, "text"))
                         }
-                        Ok((text, words, "text"))
                     }
                 };
                 return match input {
@@ -282,6 +303,9 @@ impl CozzleApp {
                 kind_name(tab.kind)
             )));
         }
+        if self.awaits_user(target) {
+            return Answer::Now(Err(waits(target)));
+        }
         // Grants, the card's agent name and the audit tab come only from a verified caller.
         let caller_id = self.caller_id(me);
         // "Allow for This Tab" ends when the tab closes; ids are not reused while the app runs.
@@ -315,6 +339,9 @@ impl CozzleApp {
     }
 
     fn send_input(&mut self, target: usize, text: String, cx: &mut Context<Self>) -> Result<Value, String> {
+        if self.awaits_user(target) {
+            return Err(waits(target));
+        }
         let terminal = self
             .find_tab(target)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
@@ -354,6 +381,7 @@ impl CozzleApp {
             "truncated": false,
         })
         .to_string();
+        let agent = self.agent_in(target, cx);
         let (tx, rx) = smol::channel::unbounded();
         self.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
         cx.spawn(async move |this, cx| {
@@ -364,6 +392,15 @@ impl CozzleApp {
                     .update(cx, |this, cx| match answer {
                         // The agent gave up (its command was stopped): type nothing.
                         Some("allow" | "allow_tab") if reply.is_closed() => false,
+                        // What the user saw on the card no longer holds.
+                        Some("allow" | "allow_tab")
+                            if !crate::policy::current().agent_tab_input() || this.agent_in(target, cx) != agent =>
+                        {
+                            audit("changed");
+                            let error = format!("tab {target} changed while the request waited; nothing was typed");
+                            reply.try_send(Err(error)).ok();
+                            false
+                        }
                         Some(choice @ ("allow" | "allow_tab")) => {
                             if choice == "allow_tab"
                                 && let Some(caller) = caller_id
