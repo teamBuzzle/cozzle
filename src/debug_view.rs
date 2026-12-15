@@ -779,7 +779,7 @@ impl CozzleApp {
                 let alive: HashSet<usize> =
                     self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
                 self.debug.eval_grants.retain(|c| alive.contains(c));
-                let root = self.workspaces[caller.map_or(self.active_workspace, |(w, _)| w)].root.clone();
+                let root = self.workspaces[me.map_or(self.active_workspace, |(w, _)| w)].root.clone();
                 let actor = super::cli_access::proved_actor(me_id);
                 // The expression stays out of the log, like typed text for `tab.input`.
                 let audit = move |decision: &str| {

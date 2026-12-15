@@ -1307,6 +1307,7 @@
   "app.ask.new_value": "新しい値: {value}",
   "app.ask.old_value": "現在の値: {value}",
   "app.ask.scroll_to_allow": "最後までスクロールすると許可できます",
+  "app.ask.too_long": "長すぎて全体を表示できません。ターミナルで回答してください",
   "app.alert.agent_setting": "{agent} が設定を変更しました",
   "app.editor_tools": "エディタツール",
   "browser.ask.title": "{name}からの依頼",

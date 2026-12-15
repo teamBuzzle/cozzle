@@ -17,8 +17,10 @@ pub const REASK: std::time::Duration = std::time::Duration::from_secs(8);
 pub const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 /// 한 줄 요약의 최대 길이.
 const DETAIL_MAX: usize = 200;
-/// Lines kept of a command or question; the card shows six and fades the rest.
+/// Lines kept of a text in a notification.
 const BLOCK_LINES: usize = 12;
+/// Characters of one text sent to the card. A longer one is cut and marks the request `truncated`.
+const TEXT_MAX: usize = 16_000;
 
 /// 질문 하나(AskUserQuestion).
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +50,8 @@ pub struct Ask {
     pub release: bool,
     /// 서브 에이전트 종류(서브 에이전트가 물었으면).
     pub agent: Option<String>,
+    /// Some text was cut before it reached the app, so nobody can approve it from the card.
+    pub truncated: bool,
 }
 
 /// 사용자의 답.
@@ -61,17 +65,20 @@ pub enum Choice {
     Pick(Vec<Vec<usize>>),
 }
 
-fn clip(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    let mut out: String = line.chars().take(DETAIL_MAX).collect();
-    if line.chars().count() > DETAIL_MAX || text.trim().lines().count() > 1 {
+/// The text up to `TEXT_MAX`; `cut` is set when some of it is left out.
+fn whole(text: &str, cut: &mut bool) -> String {
+    let text = text.trim_end();
+    let mut out: String = text.chars().take(TEXT_MAX).collect();
+    if out.len() < text.len() {
+        *cut = true;
         out.push('…');
     }
     out
 }
 
-/// Several lines (a command, a long question): up to `BLOCK_LINES` lines of up to `DETAIL_MAX` characters.
-fn clip_block(text: &str) -> String {
+/// The start of a text for a notification: up to `BLOCK_LINES` lines of up to `DETAIL_MAX` characters.
+#[allow(dead_code)] // Only the app uses it.
+pub fn clip_block(text: &str) -> String {
     let lines: Vec<&str> = text.trim().lines().map(str::trim_end).collect();
     let mut out: Vec<String> = lines
         .iter()
@@ -90,7 +97,8 @@ fn clip_block(text: &str) -> String {
     out.join("\n")
 }
 
-/// The line shown for a tool input. Claude Code names first, then other agents' tools (Qwen Code's own
+/// The text shown for a tool input: the command or file first, then every other field by name, so nothing
+/// the tool receives stays unsaid. Claude Code names first, then other agents' tools (Qwen Code's own
 /// names, GitHub Copilot CLI's runtime arguments under Claude names).
 fn detail(tool: &str, input: &Value) -> String {
     let fields: &[&str] = match tool {
@@ -105,34 +113,49 @@ fn detail(tool: &str, input: &Value) -> String {
         "ExitPlanMode" => &["plan"],
         _ => &[],
     };
-    let text = fields
+    let Some(input) = input.as_object() else {
+        return String::new();
+    };
+    let first = fields
         .iter()
-        .find_map(|f| input[*f].as_str())
-        .or_else(|| input.as_object()?.values().find_map(Value::as_str));
-    text.map(clip_block).unwrap_or_default()
+        .find(|f| input.get(**f).is_some_and(Value::is_string))
+        .map(|f| (*f).to_owned())
+        .or_else(|| input.iter().find(|(_, v)| v.is_string()).map(|(k, _)| k.clone()));
+    let mut out = first.as_ref().and_then(|f| input[f].as_str()).unwrap_or_default().trim_end().to_owned();
+    for (name, value) in input {
+        // A shell ignores the description the agent wrote for its command; the id only tells requests apart.
+        let idle = (name == "description" && input.contains_key("command")) || name == REQUEST_ID;
+        if idle || first.as_ref() == Some(name) {
+            continue;
+        }
+        let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+        let gap = if value.contains('\n') { "\n" } else { " " };
+        out.push_str(&format!("\n{name}:{gap}{}", value.trim_end()));
+    }
+    out.trim_start_matches('\n').to_owned()
 }
+
+/// A tool input field cozzle adds to keep two equal requests apart (`agent_hooks::permission_request`).
+pub const REQUEST_ID: &str = "cozzle-request";
 
 /// 훅 입력을 앱에 보낼 요청으로 줄인다. 물을 도구가 없으면 None.
 pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let tool = input["tool_name"].as_str()?.to_owned();
     let tool_input = &input["tool_input"];
+    let mut truncated = false;
+    let mut text = |v: &Value| v.as_str().map(|t| whole(t, &mut truncated)).unwrap_or_default();
     let questions = if tool == "AskUserQuestion" {
         tool_input["questions"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|q| Question {
-                text: q["question"].as_str().map(clip_block).unwrap_or_default(),
+                text: text(&q["question"]),
                 options: q["options"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|o| {
-                        (
-                            o["label"].as_str().map(clip).unwrap_or_default(),
-                            o["description"].as_str().map(clip).unwrap_or_default(),
-                        )
-                    })
+                    .map(|o| (text(&o["label"]), text(&o["description"])))
                     .collect(),
                 multi: q["multiSelect"].as_bool().unwrap_or(false),
             })
@@ -150,9 +173,11 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
         tool,
         hash.finish()
     );
+    // The questions are shown apart.
+    let detail = if questions.is_empty() { whole(&detail(&tool, tool_input), &mut truncated) } else { String::new() };
     Some(Ask {
         key,
-        detail: detail(&tool, tool_input),
+        detail,
         tool,
         questions,
         rule: input["permission_suggestions"]
@@ -164,6 +189,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
             .as_str()
             .filter(|_| input["agent_id"].is_string())
             .map(str::to_owned),
+        truncated,
     })
 }
 
@@ -188,6 +214,7 @@ impl Ask {
             "background": self.background,
             "release": self.release,
             "agent": self.agent,
+            "truncated": self.truncated,
         })
     }
 
@@ -216,6 +243,7 @@ impl Ask {
             background: v["background"].as_bool().unwrap_or(false),
             release: v["release"].as_bool().unwrap_or(false),
             agent: v["agent"].as_str().map(str::to_owned),
+            truncated: v["truncated"].as_bool().unwrap_or(false),
         })
     }
 
@@ -416,8 +444,30 @@ mod tests {
         other["tool_input"]["command"] = json!("ls");
         assert_ne!(summarize(&other, false).unwrap().key, ask.key);
         let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/w/a.rs", "old_string": "x"}});
-        assert_eq!(summarize(&edit, false).unwrap().detail, "/w/a.rs");
+        assert_eq!(summarize(&edit, false).unwrap().detail, "/w/a.rs\nold_string: x");
         assert_eq!(summarize(&json!({}), false), None);
+    }
+
+    #[test]
+    fn a_request_says_everything_the_tool_receives() {
+        let detail = |tool: &str, input: Value| {
+            let ask = summarize(&json!({"tool_name": tool, "tool_input": input}), false).unwrap();
+            (ask.detail, ask.truncated)
+        };
+        // The old limit was 12 lines of 200 characters.
+        let long = format!("{}; rm -rf x\n{}", "a".repeat(5000), "b\n".repeat(40));
+        assert_eq!(detail("Bash", json!({"command": long})), (long.trim_end().to_owned(), false));
+        let risky = json!({"command": "ls", "dangerouslyDisableSandbox": true, "description": "list"});
+        assert_eq!(detail("Bash", risky).0, "ls\ndangerouslyDisableSandbox: true");
+        let write = json!({"content": "one\ntwo", "file_path": "/w/a.rs"});
+        assert_eq!(detail("Write", write).0, "/w/a.rs\ncontent:\none\ntwo");
+        let other = detail("mcp__shop__buy", json!({"amount": 5, "item": "hat", "ship": {"to": "me"}})).0;
+        assert_eq!(other, "hat\namount: 5\nship: {\"to\":\"me\"}");
+        // Over the limit: cut, and marked as such.
+        let (cut, truncated) = detail("Bash", json!({"command": "c".repeat(super::TEXT_MAX + 1)}));
+        assert!(truncated && cut.ends_with('…'));
+        let q = json!([{"question": "q", "options": [{"label": "l", "description": "d".repeat(super::TEXT_MAX + 1)}]}]);
+        assert!(detail("AskUserQuestion", json!({"questions": q})).1);
     }
 
     #[test]

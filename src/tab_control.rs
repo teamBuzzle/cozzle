@@ -291,7 +291,7 @@ impl CozzleApp {
         self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
         let gate = self.input_gate(me, w, t);
         let actor = super::cli_access::proved_actor(caller_id);
-        let root = self.workspaces[caller.map_or(w, |(cw, _)| cw)].root.clone();
+        let root = self.workspaces[me.map_or(w, |(mw, _)| mw)].root.clone();
         // Typed text stays out of the log, like the `cli` event's redacted arguments.
         let audit = move |decision: &str| {
             let detail = json!({ "target": target, "kind": kind, "decision": decision });

@@ -240,7 +240,7 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
                 input["session_id"].as_str()?,
                 input["permission"].as_str()?,
                 // The request id keeps two asks with the same pattern apart.
-                json!({ "pattern": pattern, "request": id }),
+                json!({ "pattern": pattern, crate::agent_ask::REQUEST_ID: id }),
             )
         }
         _ => return None,

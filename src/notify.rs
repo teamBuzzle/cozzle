@@ -43,8 +43,8 @@ pub enum Target {
 pub struct Click {
     pub alert: Option<u64>,
     pub target: Option<Target>,
-    /// 권한 알림의 단추를 눌렀으면 (요청 번호, 허용인지). 앱을 앞으로 가져오지 않고 답한다.
-    pub answer: Option<(u64, bool)>,
+    /// The request whose Deny button was pressed. Answered without bringing the app to the front.
+    pub deny: Option<u64>,
 }
 
 static CLICKS: OnceLock<(smol::channel::Sender<Click>, smol::channel::Receiver<Click>)> =
@@ -127,7 +127,7 @@ fn decode(text: &str, launch: &str) -> Click {
     Click {
         alert: same.then(|| alert.parse().ok()).flatten(),
         target,
-        answer: None,
+        deny: None,
     }
 }
 
@@ -232,7 +232,7 @@ pub fn request() {
 }
 
 /// Linux: `notify-send --wait` with actions. Clicking the notification goes where it points, like
-/// on macOS, and a permission notification gets Allow and Deny buttons. The chosen action comes
+/// on macOS, and a permission notification gets a Deny button. The chosen action comes
 /// back on stdout. A notify-send too old for actions fails, and the plain notification is shown.
 #[cfg(target_os = "linux")]
 mod linux {
@@ -259,7 +259,6 @@ mod linux {
         let mut command = std::process::Command::new("notify-send");
         command.args(["--app-name=cozzle", "--wait", "--action=default=cozzle"]);
         if ask.is_some() {
-            command.arg(format!("--action=allow={}", crate::i18n::tr("app.ask.allow")));
             command.arg(format!("--action=deny={}", crate::i18n::tr("app.ask.deny")));
         }
         command.args(["--", title, body]);
@@ -274,9 +273,7 @@ fn action_click(chosen: &str, click: &str, ask: Option<u64>) -> Option<Click> {
     let mut out = decode(click, launch());
     match chosen.trim() {
         "default" => {}
-        "allow" | "deny" if ask.is_some() => {
-            out.answer = ask.map(|seq| (seq, chosen.trim() == "allow"));
-        }
+        "deny" if ask.is_some() => out.deny = ask,
         _ => return None,
     }
     Some(out)
@@ -284,7 +281,7 @@ fn action_click(chosen: &str, click: &str, ask: Option<u64>) -> Option<Click> {
 
 const LINK_SCHEME: &str = "cozzle:";
 
-/// The link a Windows toast opens for `chosen` (`default`, `allow` or `deny`): this run's secret, the
+/// The link a Windows toast opens for `chosen` (`default` or `deny`): this run's secret, the
 /// permission request number and the click (`encode`) in hex, so Windows passes it on unchanged.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn link(chosen: &str, secret: &str, ask: Option<u64>, click: &str) -> String {
@@ -318,25 +315,18 @@ fn unhex(hex: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// A Windows toast: title and body, the link a click opens, and the links of the Allow and Deny buttons.
+/// A Windows toast: title and body, the link a click opens, and the link of the Deny button.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn toast_xml(title: &str, body: &str, open: Option<&str>, answers: Option<(&str, &str)>) -> String {
+fn toast_xml(title: &str, body: &str, open: Option<&str>, deny: Option<&str>) -> String {
     let launch = open
         .map(|link| format!(r#" activationType="protocol" launch="{}""#, xml_text(link)))
         .unwrap_or_default();
-    let actions = answers
-        .map(|(allow, deny)| {
-            let button = |label: &str, link: &str| {
-                format!(
-                    r#"<action activationType="protocol" content="{}" arguments="{}"/>"#,
-                    xml_text(label),
-                    xml_text(link)
-                )
-            };
+    let actions = deny
+        .map(|link| {
             format!(
-                "<actions>{}{}</actions>",
-                button(crate::i18n::tr("app.ask.allow"), allow),
-                button(crate::i18n::tr("app.ask.deny"), deny)
+                r#"<actions><action activationType="protocol" content="{}" arguments="{}"/></actions>"#,
+                xml_text(crate::i18n::tr("app.ask.deny")),
+                xml_text(link)
             )
         })
         .unwrap_or_default();
@@ -445,9 +435,8 @@ pub mod windows {
         let secret = secret();
         let xml = if REGISTERED.load(Ordering::Relaxed) && !secret.is_empty() {
             let link = |chosen| super::link(chosen, secret, ask, click);
-            let answers = ask.map(|_| (link("allow"), link("deny")));
-            let answers = answers.as_ref().map(|(a, d)| (a.as_str(), d.as_str()));
-            super::toast_xml(title, body, Some(&link("default")), answers)
+            let deny = ask.map(|_| link("deny"));
+            super::toast_xml(title, body, Some(&link("default")), deny.as_deref())
         } else {
             super::toast_xml(title, body, None, None)
         };
@@ -577,9 +566,8 @@ mod macos {
     const CLICK_KEY: &str = "cozzle.click";
     /// 권한 알림의 요청 번호(`super::decode_ask`)를 넣는 키.
     const ASK_KEY: &str = "cozzle.ask";
-    /// 허용·거부 단추를 단 알림 종류와 단추 이름.
+    /// 거부 단추를 단 알림 종류와 단추 이름.
     const PERMISSION: &str = "permission";
-    const ALLOW: &str = "cozzle.allow";
     const DENY: &str = "cozzle.deny";
 
     /// 권한 알림 종류. 단추는 앱을 앞으로 가져오지 않는다(Foreground 없음). 거부는 위험 표시.
@@ -591,11 +579,10 @@ mod macos {
                 options,
             )
         };
-        let allow = action(ALLOW, crate::i18n::tr("app.ask.allow"), UNNotificationActionOptions::empty());
         let deny = action(DENY, crate::i18n::tr("app.ask.deny"), UNNotificationActionOptions::Destructive);
         let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
             &NSString::from_str(PERMISSION),
-            &NSArray::from_retained_slice(&[allow, deny]),
+            &NSArray::from_retained_slice(&[deny]),
             &NSArray::new(),
             UNNotificationCategoryOptions::empty(),
         );
@@ -692,12 +679,11 @@ mod macos {
                     unsafe { Retained::cast_unchecked(info) };
                 let mut click = click_of(&info);
                 let action = response.actionIdentifier().to_string();
-                if action == ALLOW || action == DENY {
-                    click.answer = info
+                if action == DENY {
+                    click.deny = info
                         .objectForKey(&NSString::from_str(ASK_KEY))
                         .and_then(|v| v.downcast::<NSString>().ok())
-                        .and_then(|v| super::decode_ask(&v.to_string(), super::launch()))
-                        .map(|seq| (seq, action == ALLOW));
+                        .and_then(|v| super::decode_ask(&v.to_string(), super::launch()));
                 }
                 super::clicks_channel().0.try_send(click).ok();
                 handler.call(());
@@ -944,7 +930,7 @@ mod tests {
                 Click {
                     alert: Some(9),
                     target,
-                    answer: None,
+                    deny: None,
                 }
             );
         }
@@ -958,7 +944,7 @@ mod tests {
             Click {
                 alert: None,
                 target: Some(Target::Tab(3)),
-                answer: None,
+                deny: None,
             }
         );
         let file = Target::File(PathBuf::from("/ws/a.rs"));
@@ -967,7 +953,7 @@ mod tests {
             Click {
                 alert: None,
                 target: Some(file),
-                answer: None,
+                deny: None,
             }
         );
     }
@@ -1044,12 +1030,13 @@ mod tests {
     fn notification_actions_become_clicks() {
         let click = encode(launch(), 7, Some(&Target::Tab(3)));
         let open = action_click("default\n", &click, None).unwrap();
-        assert_eq!((open.alert, open.target, open.answer), (Some(7), Some(Target::Tab(3)), None));
-        assert_eq!(action_click("allow\n", &click, Some(9)).unwrap().answer, Some((9, true)));
-        assert_eq!(action_click("deny", &click, Some(9)).unwrap().answer, Some((9, false)));
+        assert_eq!((open.alert, open.target, open.deny), (Some(7), Some(Target::Tab(3)), None));
+        assert_eq!(action_click("deny\n", &click, Some(9)).unwrap().deny, Some(9));
+        // No notification approves anything, not even one an older version left behind.
+        assert_eq!(action_click("allow", &click, Some(9)), None);
         // Dismissed, timed out, or an answer without a pending request: nothing happens.
         assert_eq!(action_click("", &click, Some(9)), None);
-        assert_eq!(action_click("allow", &click, None), None);
+        assert_eq!(action_click("deny", &click, None), None);
     }
 
     #[test]
@@ -1060,21 +1047,21 @@ mod tests {
         assert!(open.bytes().all(|b| b.is_ascii_alphanumeric() || b":/".contains(&b)));
         let got = super::click_from_link(&open, "s3cret").unwrap();
         assert_eq!((got.alert, got.target), (Some(7), Some(Target::File(PathBuf::from("C:\\a b\\x.rs")))));
-        let allow = super::link("allow", "s3cret", Some(4), &click);
-        assert_eq!(super::click_from_link(&allow, "s3cret").unwrap().answer, Some((4, true)));
+        let deny = super::link("deny", "s3cret", Some(4), &click);
+        assert_eq!(super::click_from_link(&deny, "s3cret").unwrap().deny, Some(4));
         // A link without the secret, or with another, does nothing; nor does a run without a secret.
-        assert_eq!(super::click_from_link(&allow, "other"), None);
-        assert_eq!(super::click_from_link(&allow.replace("s3cret", ""), ""), None);
-        assert_eq!(super::click_from_link("cozzle:allow/s3cret/4/zz", "s3cret"), None);
-        assert_eq!(super::click_from_link("https://x/allow/s3cret/4/", "s3cret"), None);
+        assert_eq!(super::click_from_link(&deny, "other"), None);
+        assert_eq!(super::click_from_link(&deny.replace("s3cret", ""), ""), None);
+        assert_eq!(super::click_from_link("cozzle:deny/s3cret/4/zz", "s3cret"), None);
+        assert_eq!(super::click_from_link("https://x/deny/s3cret/4/", "s3cret"), None);
     }
 
     #[test]
     fn toast_text_cannot_change_the_toast() {
-        let xml = super::toast_xml("<a href=\"x\">&", "'\u{1b}[31mred", Some("cozzle:o&k"), Some(("cozzle:a", "cozzle:d")));
+        let xml = super::toast_xml("<a href=\"x\">&", "'\u{1b}[31mred", Some("cozzle:o&k"), Some("cozzle:d"));
         assert!(xml.contains("<text>&lt;a href=&quot;x&quot;&gt;&amp;</text><text>&apos;[31mred</text>"), "{xml}");
         assert!(xml.contains(r#"launch="cozzle:o&amp;k""#));
-        assert_eq!(xml.matches("<action ").count(), 2);
+        assert_eq!(xml.matches("<action ").count(), 1);
         let plain = super::toast_xml("t", "b", None, None);
         assert!(!plain.contains("launch") && !plain.contains("<actions>"));
     }
@@ -1087,7 +1074,8 @@ mod tests {
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let dash = args.iter().position(|a| a == "--").unwrap();
         assert_eq!(args[dash + 1..], [title.to_owned(), "body".to_owned()]);
-        assert!(args.iter().any(|a| a.starts_with("--action=allow=")));
+        assert!(args.iter().any(|a| a.starts_with("--action=deny=")));
+        assert!(!args.iter().any(|a| a.starts_with("--action=allow=")));
     }
 
     #[test]

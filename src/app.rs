@@ -1069,10 +1069,10 @@ impl CozzleApp {
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(click) = clicks.recv().await {
-                // 알림의 허용·거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
-                if let Some((seq, allow)) = click.answer {
+                // 알림의 거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
+                if let Some(seq) = click.deny {
                     if this
-                        .update(cx, |this, cx| this.answer_from_notification(seq, allow, cx))
+                        .update(cx, |this, cx| this.deny_from_notification(seq, cx))
                         .is_err()
                     {
                         break;

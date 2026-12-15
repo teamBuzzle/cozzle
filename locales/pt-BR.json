@@ -1307,6 +1307,7 @@
   "app.ask.new_value": "Novo: {value}",
   "app.ask.old_value": "Agora: {value}",
   "app.ask.scroll_to_allow": "Role até o fim para permitir",
+  "app.ask.too_long": "Longo demais para mostrar inteiro. Responda no terminal",
   "app.alert.agent_setting": "{agent} alterou um ajuste",
   "app.editor_tools": "Ferramentas do editor",
   "browser.ask.title": "Pedido de {name}",
