@@ -1,0 +1,15 @@
+# rpmlint settings for the cozzle .rpm (scripts/check-linux-packages.sh). The package holds the
+# files of the release tar.gz unchanged; each filter says why its finding does not apply.
+Filters = [
+    # The hook forwarder is mounted into agent containers of any image (glibc or musl), so it is
+    # a static, non-PIE executable.
+    'statically-linked-binary /usr/bin/cozzle-hook-linux-',
+    'position-independent-executable-suggested /usr/bin/cozzle-hook-linux-',
+    # Release builds keep their symbol table so that a crash report has function names.
+    'unstripped-binary-or-object /usr/bin/cozzle',
+    # The documentation is the wiki and `cozzle-cli --help`; the package ships only the license.
+    'no-manual-page-for-binary',
+    'no-documentation',
+    # "Agentic" is the intended word.
+    "spelling-error \\('Agentic'",
+]

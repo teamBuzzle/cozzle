@@ -343,11 +343,17 @@ jobs:
           # Same bytes for the same files: sorted entries, fixed owner, commit time, no gzip name or time.
           tar -C dist --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
             --format=gnu -cf - "$name" | gzip -n -9 > "dist/$name.tar.gz"
+          # The .deb and .rpm hold these same files, so nothing is compiled twice. They are not
+          # signed here: the package repositories sign their indexes (scripts/package-repo.sh).
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-linux.sh "dist/$name" "$TAG" "$ARCH" dist
           rm -rf "dist/$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
 
   # Windows(x86_64 MSVC). libghostty-vt는 미리 빌드한 Windows 라이브러리(GNU ABI)를 쓴다.
   # link.exe는 그 라이브러리를 받지 못해(LNK1143) rust-lld로 링크하고, lld가 MSVC·Windows SDK 라이브러리를 찾도록 개발자 환경을 연다.
@@ -564,9 +570,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Open the pull request upstream
+        env:
+          # The pull request text ticks "Signed the CLA" only when the owner has confirmed it by
+          # setting the repository variable WINGET_CLA_SIGNED to `true`.
+          WINGET_CLA_SIGNED: ${{ vars.WINGET_CLA_SIGNED }}
         run: |
           if [ -z "$WINGET_PKGS_TOKEN" ]; then
             echo "::notice::WINGET_PKGS_TOKEN is not set; no pull request was opened for $TAG."
             exit 0
           fi
-          GH_TOKEN="$WINGET_PKGS_TOKEN" WINGET_VALIDATED=true WINGET_CLA_SIGNED=true scripts/winget-submit.sh submit "$TAG"
+          GH_TOKEN="$WINGET_PKGS_TOKEN" WINGET_VALIDATED=true scripts/winget-submit.sh submit "$TAG"

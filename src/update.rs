@@ -525,6 +525,8 @@ enum Stage {
     Confirm(Vec<Interrupted>),
     /// 소스에서 빌드한 cozzle이라 자동으로 바꾸지 않는다.
     Source,
+    /// A Linux system package: its package manager updates it, from a terminal tab.
+    Package(install::Package),
     Failed(String),
     /// 메뉴에서 확인했는데 새 버전이 없다.
     UpToDate,
@@ -781,7 +783,8 @@ impl Updater {
         }
     }
 
-    /// 설치 방식대로 새 버전을 설치하고 다시 켠다. 자동으로 바꿀 수 없는 방식이면 안내하거나 릴리스 페이지를 연다.
+    /// Installs the new version the way this copy was installed. A copy that cannot be replaced
+    /// here gets a card saying how to update it, or the release page.
     fn install(&mut self, cx: &mut Context<Self>) {
         let Some(release) = self.release.clone() else {
             return;
@@ -792,6 +795,9 @@ impl Updater {
             install::Method::Source => {
                 self.installed_copy = install::installed_copy();
                 return self.set_stage(Stage::Source, cx);
+            }
+            install::Method::Package(package) => {
+                return self.set_stage(Stage::Package(package), cx);
             }
             // Outside macOS, a folder we cannot write to: open this system's release file to download.
             install::Method::Unknown if !cfg!(target_os = "macos") => {
@@ -919,10 +925,20 @@ impl Updater {
         self.set_stage(Stage::Hidden, cx);
     }
 
-    /// 소스 빌드에서: 설치 스크립트를 보이는 터미널 탭에서 돌린다.
+    /// From a source build: runs the install script in a visible terminal tab.
     fn install_in_terminal(&mut self, cx: &mut Context<Self>) {
         cx.emit(UpdateEvent::RunInTerminal(format!(
             "curl -fsSL {INSTALL_SCRIPT} | sh\n"
+        )));
+        self.set_stage(Stage::Hidden, cx);
+    }
+
+    /// From a system package: types the upgrade command into a visible terminal tab, where the
+    /// user sees it and answers the sudo prompt.
+    fn upgrade_in_terminal(&mut self, package: install::Package, cx: &mut Context<Self>) {
+        cx.emit(UpdateEvent::RunInTerminal(format!(
+            "{}\n",
+            package.upgrade_command()
         )));
         self.set_stage(Stage::Hidden, cx);
     }
@@ -1140,6 +1156,7 @@ fn stage_detail(stage: &Stage, new: &str, installed_copy: bool) -> Option<(Strin
             .into(),
             false,
         )),
+        Stage::Package(_) => Some((tr("update.detail.package").into(), false)),
         _ => None,
     }
 }
@@ -1260,6 +1277,23 @@ impl Render for Updater {
                         .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
                 ),
             ],
+            Stage::Package(package) => {
+                let package = *package;
+                vec![
+                    (
+                        true,
+                        button("update-in-terminal", tr("update.button.in_terminal"), true)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.upgrade_in_terminal(package, cx);
+                            })),
+                    ),
+                    (
+                        false,
+                        button("update-page", tr("update.button.view_release"), false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_page(cx))),
+                    ),
+                ]
+            }
             _ => vec![(
                 false,
                 button("update-ok", tr("common.ok"), false)
@@ -1668,6 +1702,16 @@ mod tests {
         assert_eq!(
             stage_detail(&Stage::Source, "1.1.0", false).unwrap().0,
             tr("update.detail.source")
+        );
+        // A system package keeps the "available" title and says who updates it.
+        let package = Stage::Package(super::install::Package::Apt);
+        assert_eq!(
+            stage_title(&package, "1.0.0", "1.1.0"),
+            stage_title(&Stage::Available, "1.0.0", "1.1.0")
+        );
+        assert_eq!(
+            stage_detail(&package, "1.1.0", false),
+            Some((tr("update.detail.package").into(), false))
         );
     }
 
@@ -2443,6 +2487,26 @@ mod card_tests {
     }
 
     #[gpui_kit::test]
+    fn system_package_upgrades_in_a_visible_terminal(cx: &mut TestAppContext) {
+        use super::install::Package;
+        let (window, view, log) = open(cx);
+        for package in [Package::Apt, Package::Rpm] {
+            test_ui::act(cx, window, &view, |u, _, cx| {
+                u.set_stage(Stage::Package(package), cx);
+                u.upgrade_in_terminal(package, cx);
+            });
+            assert_eq!(stage(cx, &view), Stage::Hidden);
+        }
+        assert_eq!(
+            *log.borrow(),
+            [
+                "run sudo apt update && sudo apt install --only-upgrade cozzle\n",
+                "run sudo dnf upgrade --refresh cozzle\n"
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
     fn install_without_a_release_does_nothing(cx: &mut TestAppContext) {
         let (window, view, _) = open(cx);
         test_ui::act(cx, window, &view, |u, _, cx| u.install(cx));
@@ -2458,6 +2522,7 @@ mod card_tests {
             Stage::Ready,
             Stage::Confirm(vec![interrupted(1, Some("make")), interrupted(2, None)]),
             Stage::Source,
+            Stage::Package(super::install::Package::Apt),
             Stage::Failed("x".into()),
             Stage::UpToDate,
             Stage::CheckFailed("y".into()),
@@ -2471,6 +2536,6 @@ mod card_tests {
             assert_eq!(stage(cx, &view), s);
         }
         let generation = cx.update(|cx| view.read(cx).generation);
-        assert_eq!(generation, 8);
+        assert_eq!(generation, 9);
     }
 }
