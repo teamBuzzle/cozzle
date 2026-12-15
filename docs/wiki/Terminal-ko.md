@@ -35,6 +35,9 @@ sources:
   - id: key-route
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/key_route.rs
     title: "src/key_route.rs"
+  - id: terminal-ime
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/terminal_ime.rs
+    title: "src/terminal_ime.rs"
 ---
 
 [English](Terminal.md) | 한국어
@@ -136,7 +139,7 @@ Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동이에요. 그 �
 | 맨 위·맨 아래로 | `Shift+Home`·`Shift+End` | 같음 |
 | 한 줄 위·아래로 | `Shift+↑`·`Shift+↓` | 같음 |
 
-입력기: 한글처럼 글자를 조합하는 입력기를 켜 두어도 `⌥1`…`⌥0`으로 워크스페이스를 골라요(조합하는 중에는 입력기 몫). 조합 중인 마지막 자모를 `⌫`로 지울 때 그 앞 글자까지 지우지 않아요.[^key-route]
+입력기: 한글처럼 글자를 조합하는 입력기를 켜 두어도 `⌥1`…`⌥0`으로 워크스페이스를 골라요(조합하는 중에는 입력기 몫). 조합 중인 마지막 자모를 `⌫`로 지울 때 그 앞 글자까지 지우지 않아요.[^key-route][^terminal-ime]
 
 `⌘0`은 10번째 탭으로 가는 키라서 글자 크기 되돌리기에 쓰지 않아요. 키로 바꾼 글자 크기는 그 자리에서만 바뀌어요. 저장되는 기본 크기는 설정에서 정해요.
 
@@ -208,6 +211,7 @@ cozzle 터미널 안에서만 아래가 준비돼요.
 [^workspace]: [src/workspace.rs](../../src/workspace.rs)
 [^ghostty]: [src/ghostty.rs](../../src/ghostty.rs)
 [^key-route]: [src/key_route.rs](../../src/key_route.rs)
+[^terminal-ime]: [src/terminal_ime.rs](../../src/terminal_ime.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
 [^term-link]: [src/term_link.rs](../../src/term_link.rs)
 [^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)
