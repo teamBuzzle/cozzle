@@ -1321,7 +1321,7 @@
   "browser.session.badge": "Connexion à part · {name}",
   "browser.session.tip": "Session séparée : {name}. Ses connexions n'affectent pas les autres onglets.",
   "media.problem.empty": "Ce fichier est vide",
-  "media.problem.corrupt": "Ce fichier est endommagé ou n'est pas une image",
+  "media.problem.corrupt": "Ce fichier est endommagé ou ne correspond pas à son extension",
   "media.problem.unsupported": "Cet ordinateur ne peut pas lire ce format",
   "media.problem.too_large": "Cette image est trop grande pour être affichée ici",
   "media.problem.too_complex": "Ce SVG est trop complexe pour l'aperçu",
@@ -1342,6 +1342,10 @@
   "media.field.camera": "Appareil",
   "media.field.lens": "Objectif",
   "media.field.exposure": "Exposition",
+  "media.field.duration": "Durée",
+  "media.field.codec": "Codec",
+  "media.field.frame_rate": "Fréquence d'images",
+  "media.field.bit_rate": "Débit",
   "media.field.color": "Couleur",
   "media.field.profile": "Profil de couleur"
 }

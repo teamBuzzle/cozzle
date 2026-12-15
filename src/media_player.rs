@@ -49,10 +49,15 @@ impl Player {
 
     /// Shows the file again, from `path` when it moved.
     pub fn reload(&self, path: &Path, cx: &App) {
+        self.set_file(path);
+        self.load(cx);
+    }
+
+    /// Follows a moved file without starting over.
+    pub fn set_file(&self, path: &Path) {
         if let Ok(mut file) = self.file.lock() {
             *file = path.to_path_buf();
         }
-        self.load(cx);
     }
 
     #[cfg(not(target_os = "linux"))]

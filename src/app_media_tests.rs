@@ -1,4 +1,4 @@
-//! Image files in tabs: opening from the CLI and the file list, SVG text, reload, rename, restore.
+//! Image and video files in tabs: opening from the CLI and the file list, SVG text, reload, rename, restore.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -77,6 +77,17 @@ fn a_damaged_image_says_so_in_its_tab(cx: &mut TestAppContext) {
     let app = test_ui::open_app(cx, &[&dir.0]);
     let id = open(&app, cx, &file);
     assert_eq!(viewer(&app, cx, id, |m| m.problem().cloned()), Some(Problem::Corrupt));
+}
+
+#[gpui_kit::test]
+fn a_damaged_video_says_so_in_its_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.0.join("bad.mp4");
+    std::fs::write(&file, b"\0\0\0\x10ftypisom\0\0\0\0").expect("temp dir is writable");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    assert_eq!(viewer(&app, cx, id, |m| m.problem().cloned()), Some(Problem::Corrupt));
+    assert!(viewer(&app, cx, id, |m| m.detail("size").is_some()));
 }
 
 #[gpui_kit::test]

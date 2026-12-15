@@ -1321,7 +1321,7 @@
   "browser.session.badge": "Sesión aparte · {name}",
   "browser.session.tip": "Sesión aparte: {name}. Sus inicios de sesión no afectan a otras pestañas.",
   "media.problem.empty": "Este archivo está vacío",
-  "media.problem.corrupt": "El archivo está dañado o no es una imagen",
+  "media.problem.corrupt": "El archivo está dañado o no corresponde a su extensión",
   "media.problem.unsupported": "Este equipo no puede leer este formato",
   "media.problem.too_large": "La imagen es demasiado grande para mostrarla aquí",
   "media.problem.too_complex": "Este SVG es demasiado complejo para la vista previa",
@@ -1342,6 +1342,10 @@
   "media.field.camera": "Cámara",
   "media.field.lens": "Objetivo",
   "media.field.exposure": "Exposición",
+  "media.field.duration": "Duración",
+  "media.field.codec": "Códec",
+  "media.field.frame_rate": "Fotogramas por segundo",
+  "media.field.bit_rate": "Tasa de bits",
   "media.field.color": "Color",
   "media.field.profile": "Perfil de color"
 }

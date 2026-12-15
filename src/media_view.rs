@@ -87,6 +87,9 @@ impl MediaView {
     /// Follows a file that was moved or renamed.
     pub fn set_path(&mut self, path: &Path) {
         self.path = path.to_path_buf();
+        if let State::Playing(player) = &self.state {
+            player.set_file(path);
+        }
     }
 
     /// Reads the file again. The old picture stays until the new one is ready.
