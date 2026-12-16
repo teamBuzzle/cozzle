@@ -302,19 +302,19 @@ fn check(value: &str) -> Result<(), String> {
 /// 사용자의 git으로 돌린다. 성공하면 git이 남긴 첫 줄, 실패하면 오류(인증 문제면 안내를 붙인다).
 /// 편집기는 띄우지 않는다(`GIT_EDITOR=true`): 리베이스를 이어 갈 때 등은 git이 쓴 메시지를 그대로 쓴다.
 pub fn run(root: &Path, op: &Op) -> Result<String, String> {
-    crate::git_guard::check(root, op)?;
     if let Op::Rewrite {
         kind,
         hash,
         message,
     } = op
     {
+        crate::git_guard::check(root, op)?;
         return rewrite(root, *kind, hash, message.as_deref());
     }
     if matches!(op, Op::RebaseContinue | Op::RebaseAbort) {
         refresh_index(root);
     }
-    let args = op.args()?;
+    let args = crate::git_guard::prepare(root, op)?;
     let output = ws_git::git_at(root)
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")

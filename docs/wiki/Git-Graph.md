@@ -151,7 +151,7 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
 - **Drop Commit…**, and **Drop Stash…**
 
-Git replaces files that `.gitignore` hides, such as a local `.env`, when another commit holds the same path. cozzle stops before that and names the files. Move or rename them, then try again. This covers checkout, merge, rebase, pull, cherry-pick, revert, **Reset … Hard** and applying a stash.
+Git replaces files that `.gitignore` hides, such as a local `.env`, when another commit holds the same path. cozzle stops before that and names the files. Move or rename them, then try again. This covers checkout, merge, rebase, pull, cherry-pick, revert, **Reset … Hard**, stashing and applying a stash, and continuing, skipping or aborting one that stopped.
 
 ## Conflicts
 
