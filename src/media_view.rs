@@ -74,7 +74,11 @@ impl MediaView {
             if this.has_widened {
                 let window = this.window;
                 cx.defer(move |cx| {
-                    let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
+                    let _ = window.update(cx, |_, window, _| {
+                        if window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        }
+                    });
                 });
             }
         })
@@ -194,10 +198,12 @@ impl MediaView {
     fn set_full(&mut self, is_full: bool, window: &mut Window) {
         self.is_full = is_full;
         // A window that was full screen before stays so.
-        if is_full != self.has_widened && is_full != window.is_fullscreen() {
+        let is_ours = is_full || self.has_widened;
+        let must_switch = is_ours && is_full != window.is_fullscreen();
+        if must_switch {
             window.toggle_fullscreen();
         }
-        self.has_widened = is_full && (self.has_widened || !window.is_fullscreen());
+        self.has_widened = is_full && (self.has_widened || must_switch);
     }
 
     /// The player is a window part of its own, above everything.
