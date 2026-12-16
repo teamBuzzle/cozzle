@@ -93,7 +93,6 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <h3>Built-in browser</h3>
       <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart.</p>
       <ul>
-        <li>Drawings stay on the page through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
         <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents, with a WebMCP badge in the address bar that lists them.</li>
         <li>Page tools also come from forms a site marks for agents: the agent fills the form, and you check it and press submit yourself unless the site lets it submit. When a site's page tools are set up wrong, cozzle lists the problems for the agent and in the page console.</li>
@@ -106,7 +105,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       </ul>
       <p><a href="docs/wiki/Browser.md">More →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="An agent works in the terminal and reloads a local page in the browser tab beside it"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="An agent works in the terminal and reloads a local page in the browser tab beside it"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="The WebMCP badge in the address bar, open on a list of two tools the page offers: search_flights and book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -137,13 +136,24 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Optional Vim keys, and a debugger for Python and for C, C++, Rust and Swift.</li>
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>
-        <li>Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place. An SVG switches between picture and text.</li>
-        <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>Errors come in plain words with a fix: <b>Reload from Disk</b> or <b>Keep My Changes</b> when a file changed on disk, <b>Retry</b> when a save fails. Unsaved tabs are marked and ask before closing.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">More →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="The file editor shows a problem inline, and Fix with Agent sends it to the agent"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Images</h3>
+      <p>Check a picture without leaving cozzle. Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place.</p>
+      <ul>
+        <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
+        <li>An SVG switches between picture and text.</li>
+        <li>Pictures that Claude Code mods draw show up in the terminal too.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">More →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="In the terminal, a preview of a checkout page shows under its file path; next to the terminal, the image viewer shows a photo of mountains at sunset with its details"></td>
   </tr>
   <tr>
     <td valign="top">
