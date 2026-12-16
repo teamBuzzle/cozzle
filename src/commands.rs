@@ -54,7 +54,7 @@ const MAX_SHOT_HEIGHT: f64 = 16_000.;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_SHOT_PIECES: usize = 100;
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -1044,7 +1044,7 @@ impl CozzleApp {
                     .clone()
                     .ok_or("터미널 탭이 아닙니다")?;
                 let text = args.flags.get("--text").cloned().unwrap_or_default();
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
                 Ok(Value::Null)
             }
             Some("title") => {
@@ -1126,7 +1126,7 @@ impl CozzleApp {
             return Err("팀원 명령 파일을 쓰지 못했습니다".into());
         }
         let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
-        terminal.update(cx, |state, cx| state.send_text(format!(" /bin/sh {quoted}\r"), cx));
+        terminal.update(cx, |state, cx| crate::term_activity::send_text(state, format!(" /bin/sh {quoted}\r"), cx));
         Ok(())
     }
 
@@ -1213,7 +1213,7 @@ impl CozzleApp {
             self.make_terminal(w, t, window, cx);
             if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
                 let text = format!("{command}\r");
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
             }
         }
         let mut listed = false;

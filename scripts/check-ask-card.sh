@@ -47,8 +47,10 @@ mkdir -p "$ws/bin/quiet"
 printf 'echo $$ > "%s/quiet.pid"\nsleep 120\n' "$tmp" > "$ws/bin/quiet/claude"
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
+# Each tab's key, to speak as that tab.
+[ -z "\${COZZLE_TAB_KEY:-}" ] || print -r -- "\$COZZLE_TAB_KEY" > "$tmp/key-\$COZZLE_TAB"
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -91,7 +93,7 @@ check() { # name jq file
 # hook <name> <tab id> <json>: runs the stub hook in the background as if Claude Code in that tab asked.
 hook() {
   printf '%s' "$3" > "$tmp/$1.json"
-  ( COZZLE_TAB=$2 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
+  ( COZZLE_TAB=$2 COZZLE_TAB_KEY=$(cat "$tmp/key-$2" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
     touch "$tmp/$1.done" ) &
   echo $! > "$tmp/$1.pid"
   sleep 1
@@ -107,7 +109,7 @@ click() { # probe name in a dump: clicks its center
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 COZZLE_TAB_KEY=$(cat "$tmp/key-$1" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 question='{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which layout should the settings page use?","multiSelect":false,"options":[{"label":"Sidebar","description":"Sections listed on the left"},{"label":"Tabs","description":"One tab per section"},{"label":"Single page","description":""}]}]}}'
 multi='{"hook_event_name":"PermissionRequest","session_id":"s2","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which checks should run before each release?","multiSelect":true,"options":[{"label":"Unit tests","description":"cargo test"},{"label":"Lint","description":"cargo clippy"},{"label":"Format","description":"cargo fmt --check"},{"label":"Smoke test","description":"Start the app once"}]}]}}'
@@ -200,13 +202,22 @@ check "d2: closing the tab drops the request" '.asks.pending | length == 0' d3
 ended t && echo "ok   d2: hook ended" || { echo "FAIL d2: hook still running" >&2; fail=1; }
 
 # (d3) Answered in the terminal: the fake claude goes blocked, then working.
+# q, p1 and p2 ended without an answer, so their prompts could still be up in the first tab. Each takes an answer
+# typed there, and keys within 3 s are one answer.
+cli tab select "$a" > /dev/null
+sleep 1
+for _ in q p1 p2; do send 'key enter'; sleep 5; done
+cli tab select "$b" > /dev/null
+sleep 1
 cli tab run "$a" sh bin/claude > /dev/null
 sleep 2
 hook s "$a" "$(bash_ask 'git push')"
 dump d4
 check "d3: card while the prompt is blocked" '.asks.pending | length == 1' d4
+# A tick must see `blocked` before it ends; a busy machine needs more than a second.
+sleep 2
 touch "$tmp/go"
-sleep 1
+sleep 3
 dump d5
 check "d3: prompt answered in the terminal drops the request" '.asks.pending | length == 0' d5
 sleep 1

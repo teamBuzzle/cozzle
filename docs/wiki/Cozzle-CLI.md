@@ -107,7 +107,7 @@ Terminal tabs:
 ### Typing into other tabs
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
-- An agent types without asking into tabs it created with `tab new` in the same workspace. If another agent runs in that tab and does not tell cozzle its state, you are asked. Typing into its own tab also asks you, because an agent could use it to answer its own prompt; a shell you use there yourself does not ask.
+- An agent types without asking into tabs it created with `tab new` in the same workspace. If another agent runs in that tab and does not tell cozzle its state, you are asked. Typing into its own tab also asks you, because an agent could use it to answer its own prompt. A command you type at the shell yourself does not ask, except on Windows, where cozzle cannot tell that shell from another program.
 - Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.

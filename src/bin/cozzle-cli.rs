@@ -49,6 +49,10 @@ mod pty_proto;
 #[path = "../pty_host.rs"]
 mod pty_host;
 
+#[path = "../process_info.rs"]
+#[allow(dead_code)]
+mod process_info;
+
 #[path = "../program_status.rs"]
 mod program_status;
 
@@ -431,7 +435,8 @@ fn tmux(args: &[String]) -> ExitCode {
 }
 
 /// PATH에서 이 실행 파일이 아닌 진짜 tmux를 찾아 그것으로 바뀐다.
-/// cozzle 표시가 있던 셸이면 `TMUX`를 지워, 진짜 tmux가 자기 안이라고 여기지 않게 한다.
+/// From a shell with the cozzle mark, `TMUX` is removed so that the real tmux does not think it is
+/// nested.
 #[cfg(unix)]
 fn real_tmux(args: &[String], ours: bool) -> ExitCode {
     use std::os::unix::process::CommandExt as _;
@@ -451,6 +456,8 @@ fn real_tmux(args: &[String], ours: bool) -> ExitCode {
     if ours {
         command.env_remove("TMUX").env_remove("TMUX_PANE");
     }
+    // A real tmux may drop images, so Claude Code inside it has to check for itself.
+    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
     let error = command.exec();
     eprintln!("cozzle: tmux: {error}");
     ExitCode::FAILURE

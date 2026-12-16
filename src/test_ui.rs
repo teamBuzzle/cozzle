@@ -388,6 +388,15 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     shell_says(tab, " ");
 }
 
+/// The shell tab `tab` started with waits at its prompt. The test process stands in for it.
+pub(crate) fn shell_waits(tab: usize) {
+    let pid = std::process::id();
+    crate::shell_front::set_root(tab, Some(pid));
+    let shell = gpui_cn::terminal::ForegroundProcess::new(pid, "zsh").with_shell(true).with_argv(["-zsh"]);
+    fake(tab, |io| io.foreground = Some(shell));
+    shell_says(tab, " ");
+}
+
 /// Everything the app typed into the fake shell of tab `tab`.
 pub(crate) fn typed(tab: usize) -> String {
     fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())

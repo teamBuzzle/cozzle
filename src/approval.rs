@@ -45,7 +45,10 @@ pub(super) fn card_text(text: &str) -> String {
     /// Spaces in a row that still read as a gap between words.
     const PLAIN_SPACES: usize = 2;
     /// Letters and symbols that draw nothing.
-    const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    const BLANKS: [char; 8] =
+        ['\u{034F}', '\u{115F}', '\u{1160}', '\u{17B4}', '\u{17B5}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+    // Choose a variant of the character before them; mostly they change nothing.
+    let selector = |c| matches!(c, '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E0FFF}');
     let mut out = String::new();
     let mut spaces = 0;
     let end = |out: &mut String, spaces: usize| {
@@ -57,7 +60,7 @@ pub(super) fn card_text(text: &str) -> String {
             continue;
         }
         end(&mut out, std::mem::take(&mut spaces));
-        if c.is_whitespace() || BLANKS.contains(&c) {
+        if c.is_whitespace() || BLANKS.contains(&c) || selector(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -157,7 +160,53 @@ mod tests {
     fn a_value_cannot_add_hide_or_reorder_card_text() {
         assert_eq!(card_text("-l\n\n-c /tmp/x"), r"-l\u{a}\u{a}-c /tmp/x");
         assert_eq!(card_text("a\u{2028}b\u{202e}c\u{a0}d\u{3164}"), r"a\u{2028}b\u{202e}c\u{a0}d\u{3164}");
+        assert_eq!(card_text("a\u{fe00}b\u{e0101}c\u{34f}"), r"a\u{fe00}b\u{e0101}c\u{34f}");
         assert_eq!(card_text("a b  c    d"), "a b  c␣␣␣␣d");
         assert_eq!(card_text("/usr/bin/한글 'x'"), "/usr/bin/한글 'x'");
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui;
+    use super::{Approval, Decision};
+    use crate::agent_ask::Choice;
+
+    /// Asks, lets `then` act on the request, and returns the decision.
+    fn decide(
+        cx: &mut TestAppContext,
+        wanted: bool,
+        then: impl FnOnce(&mut super::CozzleApp, u64, &mut gpui_kit::Context<super::CozzleApp>) + 'static,
+    ) -> Option<Decision> {
+        let repo = test_ui::Repo::new("approval");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let got = Rc::new(Cell::new(None));
+        let out = got.clone();
+        app.act(cx, move |a, _, cx| {
+            let lines = vec!["one".to_owned(), "two\nthree".to_owned()];
+            let approval = Approval { kind: "cozzle-test:", title: "Do it?".to_owned(), lines };
+            let decision = a.ask_user(approval, None, move || wanted, cx);
+            cx.spawn(async move |_, _| out.set(Some(decision.await))).detach();
+        });
+        test_ui::settle(cx, app.window);
+        assert_eq!(got.get(), None, "waits for the user");
+        assert_eq!(app.read(cx, |a, _| a.asks[0].ask.detail.clone()), "one\ntwo\\u{a}three");
+        app.act(cx, move |a, _, cx| then(a, a.asks[0].seq, cx));
+        test_ui::settle(cx, app.window);
+        got.get()
+    }
+
+    #[gpui_kit::test]
+    fn the_decision_is_the_users_and_no_answer_allows_nothing(cx: &mut TestAppContext) {
+        assert_eq!(decide(cx, true, |a, seq, cx| a.answer_ask(seq, Choice::Allow, cx)), Some(Decision::Allowed));
+        assert_eq!(decide(cx, true, |a, seq, cx| a.answer_ask(seq, Choice::Deny, cx)), Some(Decision::Denied));
+        assert_eq!(decide(cx, true, |a, seq, cx| a.deny_from_notification(seq, cx)), Some(Decision::Denied));
+        // Whoever asked is gone, and the time is over.
+        assert_eq!(decide(cx, false, |a, seq, cx| a.answer_ask(seq, Choice::Allow, cx)), Some(Decision::Unanswered));
+        assert_eq!(decide(cx, true, |a, _, _| a.release_asks()), Some(Decision::Unanswered));
     }
 }

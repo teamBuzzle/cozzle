@@ -2437,6 +2437,8 @@ impl Browser {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
             if shown {
+                // A login card that comes into view with the tab starts over.
+                self.login_asks.shown_at = Some(Instant::now());
                 self.restore_lost_page(cx);
             }
             self.shown = shown;

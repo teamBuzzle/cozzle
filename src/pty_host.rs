@@ -388,7 +388,7 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
         let mut all = a.to_vec();
         all.extend_from_slice(b);
         if replay {
-            send(conn, &Frame::Data(replayable(&all)));
+            send(conn, &Frame::Data(replayable(&all, all.len() == RING)));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
@@ -541,14 +541,40 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
 }
 
 /// Kept output as replayed to an app that attaches again. A cursor position query (ConPTY sends one
-/// as it starts) is left out: answered again, the answer would reach the shell as typed text.
-fn replayable(data: &[u8]) -> Vec<u8> {
+/// as it starts) is left out: answered again, the answer would reach the shell as typed text. Image
+/// commands get `q=2` (no answers) for the same reason. `cut` says older output was dropped: the rest
+/// may start inside an image's data, which would show as text, so it begins at the next escape or line.
+fn replayable(data: &[u8], cut: bool) -> Vec<u8> {
     const QUERY: &[u8] = b"\x1b[6n";
-    let mut kept = Vec::with_capacity(data.len());
-    let mut rest = data;
-    while let Some(at) = rest.windows(QUERY.len()).position(|w| w == QUERY) {
+    const IMAGE: &[u8] = b"\x1b_G";
+    let start = if cut {
+        data.iter().position(|b| matches!(b, 0x1b | b'\n')).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut rest = &data[start..];
+    let mut kept = Vec::with_capacity(rest.len());
+    while let Some(at) = rest.iter().position(|b| *b == 0x1b) {
         kept.extend_from_slice(&rest[..at]);
-        rest = &rest[at + QUERY.len()..];
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix(QUERY) {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix(IMAGE) {
+            // Still being written: the program sends the rest of it.
+            let Some(end) = after.iter().position(|b| matches!(b, b';' | 0x1b)) else {
+                break;
+            };
+            kept.extend_from_slice(IMAGE);
+            for key in after[..end].split(|b| *b == b',').filter(|k| !k.is_empty() && !k.starts_with(b"q=")) {
+                kept.extend_from_slice(key);
+                kept.push(b',');
+            }
+            kept.extend_from_slice(b"q=2");
+            rest = &after[end..];
+        } else {
+            kept.push(0x1b);
+            rest = &rest[1..];
+        }
     }
     kept.extend_from_slice(rest);
     kept
@@ -680,7 +706,7 @@ type Front = (u32, String, Vec<String>, Option<String>);
 #[cfg(unix)]
 fn front(s: &Session) -> Option<Front> {
     let pgid = lock(&s.master).as_ref()?.process_group_leader()?;
-    let (name, argv, cwd) = describe(pgid)?;
+    let (name, argv, cwd) = crate::process_info::describe(pgid)?;
     Some((u32::try_from(pgid).ok()?, name, argv, cwd))
 }
 
@@ -748,99 +774,6 @@ fn newest_descendant(root: u32, table: &[(u32, u32, String)]) -> Option<(u32, St
         }
     }
     Some((last.0, last.2.clone()))
-}
-
-/// 프로세스의 (이름, 인자, 작업 폴더).
-#[cfg(target_os = "linux")]
-fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
-    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-    let name = std::fs::read_to_string(proc.join("comm"))
-        .ok()?
-        .trim()
-        .to_owned();
-    let argv = std::fs::read(proc.join("cmdline"))
-        .unwrap_or_default()
-        .split(|b| *b == 0)
-        .filter(|a| !a.is_empty())
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect();
-    let cwd = std::fs::read_link(proc.join("cwd"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
-    Some((name, argv, cwd))
-}
-
-/// 프로세스의 (이름, 인자, 작업 폴더).
-#[cfg(target_os = "macos")]
-fn describe(pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
-    use std::ffi::CStr;
-    // SAFETY: 크기를 맞춘 버퍼만 넘기고 돌려받은 길이 안에서만 읽는다.
-    unsafe {
-        let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-        let n = libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32);
-        if n <= 0 {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&path[..n as usize]).into_owned();
-        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-        let mut len: libc::size_t = 0;
-        let mut argv = Vec::new();
-        if libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            std::ptr::null_mut(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        ) == 0
-        {
-            let mut buf = vec![0u8; len];
-            if libc::sysctl(
-                mib.as_mut_ptr(),
-                3,
-                buf.as_mut_ptr().cast(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            ) == 0
-                && len >= 4
-            {
-                buf.truncate(len);
-                let argc = i32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]).max(0) as usize;
-                let rest = &buf[4..];
-                // 실행 경로, 채움 0들, 그다음 인자들.
-                let start = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
-                let rest = &rest[start..];
-                let start = rest.iter().position(|b| *b != 0).unwrap_or(rest.len());
-                argv = rest[start..]
-                    .split(|b| *b == 0)
-                    .take(argc)
-                    .map(|a| String::from_utf8_lossy(a).into_owned())
-                    .collect();
-            }
-        }
-        let mut info: libc::proc_vnodepathinfo = std::mem::zeroed();
-        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
-        let got = libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDVNODEPATHINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        );
-        let cwd = (got == size).then(|| {
-            CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast())
-                .to_string_lossy()
-                .into_owned()
-        });
-        Some((name, argv, cwd))
-    }
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn describe(_pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
-    None
 }
 
 #[cfg(test)]
@@ -966,8 +899,23 @@ mod tests {
 
     #[test]
     fn replay_leaves_out_cursor_position_queries() {
-        assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n"), b"hi\x1b[6;1Hok");
-        assert_eq!(replayable(b"plain"), b"plain");
+        assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n", false), b"hi\x1b[6;1Hok");
+        assert_eq!(replayable(b"plain", false), b"plain");
+    }
+
+    #[test]
+    fn replayed_images_ask_for_no_answer() {
+        let kept = replayable(b"a\x1b_Gi=31,a=q,q=1,t=d;AAAA\x1b\\b\x1b_Gm=0;AA\x1b\\", false);
+        assert_eq!(kept, b"a\x1b_Gi=31,a=q,t=d,q=2;AAAA\x1b\\b\x1b_Gm=0,q=2;AA\x1b\\");
+        // One that is still being written stays as it is.
+        assert_eq!(replayable(b"\x1b_Ga=", false), b"\x1b_Ga=");
+    }
+
+    #[test]
+    fn a_cut_replay_does_not_start_inside_image_data() {
+        assert_eq!(replayable(b"AAAA\x1b\\next", true), b"\x1b\\next");
+        assert_eq!(replayable(b"AAAA\x1b\\next", false), b"AAAA\x1b\\next");
+        assert_eq!(replayable(b"half a line\nnext", true), b"\nnext");
     }
 
     #[test]
@@ -984,21 +932,6 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn describes_a_running_process() {
-        let me = i32::try_from(std::process::id()).unwrap();
-        let (name, argv, cwd) = describe(me).unwrap();
-        let exe = std::env::current_exe().unwrap();
-        let file = exe.file_name().unwrap().to_string_lossy();
-        // Linux keeps 15 bytes of the name.
-        assert!(file.starts_with(&name), "{name} / {file}");
-        assert!(!argv.is_empty());
-        let cwd = std::fs::canonicalize(cwd.unwrap()).unwrap();
-        assert_eq!(cwd, std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap());
-        assert_eq!(describe(-1), None);
     }
 
     #[test]

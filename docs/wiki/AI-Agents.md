@@ -76,7 +76,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 - Do not keep adding tabs. Reuse a tab for the same purpose with the same `--name`.
 - Show what the user needs to see now in the next pane with `--split`. For things the user does not need to watch, such as logs and builds, only create the tab.
 - Start dev servers and builds in their own terminal with `cozzle tab new terminal --name <name> --run <command>`, and read the log with `tab read`.
-- To point at a problem, draw a box and a label on the page and send `cozzle notify`.
+- When the answer is about something visible on a page, point at it with a box and a label without being asked.
 - Show file locations by opening them with `cozzle open <file> --line N` instead of writing the path.
 - When a page needs a sign-in, do not ask for the password. Ask the user to sign in in the cozzle browser.
 - Do not close the browser tab the user is looking at or move it to another address.
@@ -121,7 +121,20 @@ A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMU
 
 - A teammate tab opens in a pane beside its lead's pane, and later teammates of the same lead stack below it. The pane you type in stays focused. Click the tab to type in it.
 - Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
-- Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`). Claude Code does not show inline images in these terminals.
+- Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`).
+
+### Pictures in Claude Code
+
+Claude Code (checked with 2.1.347) draws a picture in the terminal in one case: a mod, a plugin that adds to Claude Code's own screen, shows an `Image`. cozzle terminals show it, together with teammates in tabs.
+
+| What Claude Code has | What you see |
+|---|---|
+| An `Image` from a mod | The picture |
+| An image file it read | `Read 1 file` |
+| An image or a path in its answer | The path as text |
+
+- Claude Code draws only in terminals it knows by name, so cozzle sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`. A value you set in your shell startup files stays. cozzle removes the variable when you start the real tmux from a cozzle terminal. Unset it before you start Claude Code inside GNU screen.
+- A mod's picture has thin lines between its rows.
 
 ### Teammates in tmux panes
 

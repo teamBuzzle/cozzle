@@ -195,8 +195,9 @@ impl CozzleApp {
         let policy_allows = crate::policy::current().agent_tab_input();
         let gate = gate(me.zip(me_id).map(|((cw, _), id)| (cw, id)), (w, tab.id), tab.spawned_by, granted, policy_allows);
         let sure = match gate {
-            // An agent can clear its own tab's state, so it never vouches for itself.
-            Gate::Own => self.agent_in(tab.id, cx).is_none(),
+            // An agent can clear its own tab's state, and cozzle does not see one inside tmux or a script, so
+            // only a command typed at the shell needs no answer.
+            Gate::Own => self.at_shell(tab.id, cx),
             Gate::Spawned | Gate::Granted => self.agent_in(tab.id, cx).is_none() || self.agent_state_known(tab.id),
             Gate::Ask | Gate::Policy => true,
         };
@@ -219,12 +220,6 @@ impl CozzleApp {
         let asked = |a: &super::asks::PendingAsk| {
             a.tab == Some(tab) && !a.ask.key.starts_with(super::approval::OWN_KEYS)
         };
-        // An agent that was killed while it waited leaves its state behind.
-        let at_shell = || {
-            self.tab_ref(tab)
-                .and_then(|t| t.terminal.as_ref()?.read(cx).foreground())
-                .is_some_and(|p| p.is_shell())
-        };
         let waiting = || {
             crate::pty_client::program_status(tab).is_some_and(|(state, _)| state == "blocked")
                 || self
@@ -232,7 +227,15 @@ impl CozzleApp {
                     .get(&tab)
                     .is_some_and(|a| matches!(a.state, crate::agent_state::State::Waiting { .. }))
         };
-        self.asks.iter().any(asked) || (waiting() && !at_shell())
+        self.asks.iter().any(asked) || (waiting() && !self.at_shell(tab, cx))
+    }
+
+    /// Whether the shell of tab `tab` is in front, or a `cozzle` command run from it. An agent that was killed
+    /// while it waited leaves its state behind, but no prompt.
+    fn at_shell(&self, tab: usize, cx: &App) -> bool {
+        self.tab_ref(tab)
+            .and_then(|t| t.terminal.as_ref()?.read(cx).foreground())
+            .is_some_and(|p| crate::shell_front::at_shell(tab, p))
     }
 
     /// Whether the agent in tab `tab` tells its state, by its terminal or by cozzle's hooks.
@@ -384,7 +387,7 @@ impl CozzleApp {
             .find_tab(target)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
             .ok_or_else(|| format!("tab {target} is closed"))?;
-        terminal.update(cx, |state, cx| state.send_text(text, cx));
+        terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
         Ok(Value::Null)
     }
 

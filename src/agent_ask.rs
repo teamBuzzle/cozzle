@@ -19,6 +19,9 @@ pub const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 const BRIEF_MAX: usize = 200;
 /// Characters of one text sent to the card. A longer one is cut and marks the request `truncated`.
 const TEXT_MAX: usize = 16_000;
+/// The same for a background request. It has no prompt in a terminal, so the card is the only place that can
+/// allow it.
+const BACKGROUND_MAX: usize = 400_000;
 
 /// 질문 하나(AskUserQuestion).
 #[derive(Clone, Debug, PartialEq)]
@@ -67,10 +70,10 @@ pub enum Choice {
     Pick(Vec<Vec<usize>>),
 }
 
-/// The text up to `TEXT_MAX`; `cut` is set when some of it is left out.
-fn whole(text: &str, cut: &mut bool) -> String {
+/// The text up to `max` characters; `cut` is set when some of it is left out.
+fn whole(text: &str, max: usize, cut: &mut bool) -> String {
     let text = text.trim_end();
-    let mut out: String = text.chars().take(TEXT_MAX).collect();
+    let mut out: String = text.chars().take(max).collect();
     if out.len() < text.len() {
         *cut = true;
         out.push('…');
@@ -123,8 +126,9 @@ fn detail(tool: &str, input: &Value) -> String {
             continue;
         }
         let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-        let gap = if value.contains('\n') { "\n" } else { " " };
-        parts.push(format!("{name}:{gap}{value}"));
+        // Indented, so a line of a value cannot pass for another field.
+        let value = if value.contains('\n') { format!("\n{value}").replace('\n', "\n  ") } else { format!(" {value}") };
+        parts.push(format!("{name}:{value}"));
     }
     parts.join("\n")
 }
@@ -185,10 +189,11 @@ fn rules(suggestions: &Value) -> String {
 pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let tool = input["tool_name"].as_str()?.to_owned();
     let tool_input = &input["tool_input"];
+    let max = if background { BACKGROUND_MAX } else { TEXT_MAX };
     let mut truncated = false;
     let mut text = |v: &Value| match v {
         Value::Null => String::new(),
-        v => whole(&v.as_str().map_or_else(|| v.to_string(), str::to_owned), &mut truncated),
+        v => whole(&v.as_str().map_or_else(|| v.to_string(), str::to_owned), max, &mut truncated),
     };
     let questions = if tool == "AskUserQuestion" {
         tool_input["questions"]
@@ -226,9 +231,9 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     // The questions are shown apart.
     let (detail, brief) = match questions.first() {
         Some(q) => (String::new(), clip(&q.text)),
-        None => (whole(&detail(&tool, tool_input), &mut truncated), brief(&tool, tool_input)),
+        None => (whole(&detail(&tool, tool_input), max, &mut truncated), brief(&tool, tool_input)),
     };
-    let rules = whole(&rules(&input["permission_suggestions"]), &mut truncated);
+    let rules = whole(&rules(&input["permission_suggestions"]), max, &mut truncated);
     // Without its input nobody knows what the tool would do.
     truncated |= tool_input.is_null();
     Some(Ask {
@@ -550,7 +555,7 @@ mod tests {
         let risky = json!({"command": "ls", "dangerouslyDisableSandbox": true, "description": "list"});
         assert_eq!(detail("Bash", risky).0, "ls\ndangerouslyDisableSandbox: true");
         let write = json!({"content": "one\ntwo", "file_path": "/w/a.rs"});
-        assert_eq!(detail("Write", write).0, "/w/a.rs\ncontent:\none\ntwo");
+        assert_eq!(detail("Write", write).0, "/w/a.rs\ncontent:\n  one\n  two");
         let other = detail("mcp__shop__buy", json!({"amount": 5, "item": "hat", "ship": {"to": "me"}})).0;
         assert_eq!(other, "amount: 5\nitem: hat\nship: {\"to\":\"me\"}");
         // Only a shell ignores a description, and no field name hides a value.

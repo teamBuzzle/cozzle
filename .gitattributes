@@ -1,0 +1,2 @@
+# Every branch adds lines at the top, so keep both sides instead of a conflict.
+docs/wiki/log.md merge=union

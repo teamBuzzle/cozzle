@@ -45,14 +45,14 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 ## On every change
 
-Every push to `main` and every pull request runs these checks. A new push to a pull request cancels its older run; runs on `main` always finish, so every `main` commit has its own result.[^ci]
+Every push to `main` and every pull request runs these checks. A new push to a pull request cancels its older run; every `main` commit has a run of its own that is never cancelled. One check, `ci`, sums up the others and is the one a merge needs. macOS starts after Linux and cargo-deny passed, because hosted macOS runners are scarce. A job that got no hosted runner is started again on its own.[^ci]
 
 | Check | What it does |
 |---|---|
-| Build and test | `cargo check` of the shipped programs and every test with `cargo nextest` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. On Linux and Windows the tests are built once and run split over parallel jobs; macOS runs the build, Clippy and the tests in one job, because hosted macOS runners are scarce. A pull request that changes only top-level Markdown files or `docs/` passes these checks without running them. |
+| Build and test | `cargo check` of the shipped programs and every test with `cargo nextest` (release profile, locked dependencies) on macOS, Linux (Ubuntu 24.04) and Windows. On Linux and Windows the tests are built once and run split over parallel jobs; macOS runs the build, Clippy and the tests in one job. A pull request that changes nothing the build uses (`scripts/code-changed.sh`: docs, top-level Markdown, unrelated workflows) passes these checks without running them. |
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
-| Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It is a report, not a required check. |
+| Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It runs daily on `main` and is a report, not a required check. |
 | REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
 | Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and run continuously (see [Every week](#every-week)). |
@@ -63,7 +63,7 @@ main is protected: every change arrives through a pull request that a team membe
 
 ## Every week
 
-- The CI checks run again every Monday, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
+- The CI checks run again every day, so a new RustSec advisory or a toolchain change shows up even when nothing was pushed.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) scores the repository's security practices (pinned actions, token permissions, signed releases, dependency updates and more) and publishes the score shown by the README badge.[^scorecard]
 - The project holds the [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) passing badge, a self-assessment against the Linux Foundation's open source security checklist.
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
@@ -109,7 +109,7 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
 
 A release can be rebuilt from its tagged source to the same bytes. The release workflow builds with [`scripts/build-release.sh`](../../scripts/build-release.sh), which rewrites the absolute paths that would otherwise end up in the binaries (the checkout, the cargo home and the target directory become `/cozzle`, `/cargo` and `/target`, both for Rust and for the C code that build scripts compile), writes the version of the release tag on the checked-out commit into `Cargo.toml` and `Cargo.lock` ([`scripts/set-version.sh`](../../scripts/set-version.sh); main keeps an older placeholder version), sets `SOURCE_DATE_EPOCH` to the commit time and, on macOS, links without debug notes so the binary's UUID does not depend on where the libraries were built. It also fixes the seed (`CONST_RANDOM_SEED`) that `const-random` uses for the hash keys ahash draws at compile time on Linux, and on Linux it runs Zig, which builds the Ghostty terminal library there, on one CPU ([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)): Zig numbers anonymous constants in the order its threads create them, so with several CPUs the symbol names changed from build to build. The release profile has no debug information, and the archives are packed the same way every time: the Linux `.tar.gz` with sorted entries, owner 0, the commit time and no gzip name or time; the macOS `.zip` files with sorted entries, no extra fields and every file dated at the commit time.[^release]
 
-CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice from a clean target directory and fails if any SHA-256 differs. On macOS the two builds run from copies of the checkout in two different directories with separate cargo homes. On Linux the two builds use the same checkout path and cargo home, which is how the release builds; a local check from another checkout path gave the same bytes too. Two cold release builds take long, so the job runs on every push to `main`, weekly and by hand, not on every pull request.[^ci]
+CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice from a clean target directory and fails if any SHA-256 differs. On macOS the two builds run from copies of the checkout in two different directories with separate cargo homes. On Linux the two builds use the same checkout path and cargo home, which is how the release builds; a local check from another checkout path gave the same bytes too. Two cold release builds take long, so the job runs weekly and by hand, not on every push or pull request.[^ci]
 
 To rebuild a Linux release and compare it, use Ubuntu 24.04 with the packages and Zig version from `release.yml`, check out into the release's path (`/home/runner/work/cozzle/cozzle`, cargo home `/home/runner/.cargo`), and the Rust version the release was built with (`readelf -p .comment cozzle` prints it):
 

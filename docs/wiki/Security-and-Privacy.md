@@ -147,12 +147,23 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 - Because you chose the extension, cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
 - A user script runs only on pages that match its `@match` and none of its `@exclude` or `@exclude-match` lines, and only while the tab is still on the site that asked for it.
 
+## Permission requests
+
+Every request for your answer follows the same rules: an agent's permission, typing into a terminal tab, running code in a debugged program, restoring a checkpoint.
+
+- Only the buttons and keys of the card in the cozzle window can allow it. System notifications have only **Deny**. They name the command, file or host, never file contents or other arguments.
+- The card shows all of the request. When it is taller than the card, **Allow** works only after you scroll to its end. A request that was cut or could not be read in full has no **Allow**: answer it in the terminal.
+- Line breaks inside a value, hidden characters and characters that change the reading direction are written out, so a request cannot read as something else.
+- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
+- An agent cannot answer. No command types into a tab that waits for you, a request can be raised or ended only from the tab it belongs to, and a hook cannot raise one under cozzle's own name.
+- When two requests wait in one terminal, neither can be allowed from the card: cozzle cannot tell which one the terminal shows.
+- If what a request is about changes while the card waits, cozzle does nothing or asks again.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
+
 ## Settings changed by agents
 
 - `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
-- Only the buttons on the card answer it. Its notification only offers **Deny** and opens the card. Each request has its own card, so a later command cannot take over an answer, and a hook cannot raise a request under cozzle's own name.
-- The card shows the whole value. Line breaks and hidden characters in a value are refused, and a long run of spaces is drawn. When the text is taller than the card, **Allow** works only after you scroll to its end.
-- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
 - If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
 - With the audit log on, each answer is recorded as `cli.approval`.
 

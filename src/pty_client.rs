@@ -47,6 +47,12 @@ pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
 }
 
+/// The state a program in tab `tab` would report.
+#[cfg(test)]
+pub fn set_test_status(tab: usize, state: &str) {
+    set_status(tab, Some(&serde_json::json!({ "state": state })));
+}
+
 fn set_status(tab: usize, v: Option<&Value>) {
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -61,6 +67,12 @@ fn set_status(tab: usize, v: Option<&Value>) {
     }
 }
 
+/// Remembers the process the host started for tab `tab`, from its answer.
+fn set_root(tab: usize, v: &Value) {
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p != 0);
+    crate::shell_front::set_root(tab, pid);
+}
+
 fn set_session(tab: usize, id: Option<u64>) {
     let mut map = lock(&SESSIONS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -68,6 +80,7 @@ fn set_session(tab: usize, id: Option<u64>) {
         Some(id) => map.insert(tab, id),
         None => {
             set_shell_key(tab, None);
+            crate::shell_front::set_root(tab, None);
             map.remove(&tab)
         }
     };
@@ -475,9 +488,13 @@ impl ByteSource for HostPty {
                             let _ = std::fs::remove_file(file);
                         }
                         set_shell_key(self.tab, v["key"].as_str());
+                        set_root(self.tab, &v);
                         break self.attach;
                     }
-                    Some("spawned") => break v["id"].as_u64(),
+                    Some("spawned") => {
+                        set_root(self.tab, &v);
+                        break v["id"].as_u64();
+                    }
                     Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
                     Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
                     Some("status") => set_status(self.tab, Some(&v)),
