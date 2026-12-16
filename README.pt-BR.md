@@ -53,7 +53,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 
 - **Agent Browser Point: Seu agente aponta na página.** Em vez de descrever um problema com palavras, ele desenha uma caixa, uma seta e um rótulo no ponto exato da aba do navegador que você está vendo. Você não precisa pedir.
 - **Veja a página enquanto o agente a constrói.** O agente escreve o código e testa a página na aba do navegador que está na sua frente. Você vê cada clique, e o agente pode desenhar uma caixa em volta do que quer mostrar. Se algo estiver errado, ele corrige e confere de novo.
-- **Confira o que mudou antes de aceitar.** O cozzle salva os arquivos antes de cada turno do agente, lista os arquivos que um agente está editando agora e deixa você comentar linhas do diff para o agente.
+- **Confira o que mudou antes de aceitar.** O cozzle salva os arquivos antes de cada turno do Claude Code, lista os arquivos que um agente está editando agora e deixa você comentar linhas do diff para o agente.
 - **Saiba qual agente precisa de você.** A aba que espera por você fica amarela na barra lateral, e os pedidos de permissão chegam num cartão que você responde sem caçar o terminal.
 - **Dê uma tarefa para vários agentes e fique com o melhor resultado.** Cada agente ganha o próprio git worktree, então as tentativas nunca se atropelam. Compare lado a lado, faça o merge da que você gostou e feche o resto.
 - **Continue de onde parou.** Os terminais continuam rodando quando o cozzle reinicia ou se atualiza. Workspaces, abas e páginas do navegador voltam, e os agentes retomam a sessão.

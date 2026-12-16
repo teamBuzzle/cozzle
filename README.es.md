@@ -53,7 +53,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 
 - **Agent Browser Point: Tu agente señala en la página.** En lugar de describir un problema con palabras, dibuja un recuadro, una flecha y una etiqueta en el punto exacto de la pestaña del navegador que estás mirando. No hace falta que se lo pidas.
 - **Mira la página mientras tu agente la construye.** Tu agente escribe el código y prueba la página en la pestaña del navegador que tienes delante. Ves cada clic, y el agente puede dibujar un recuadro alrededor de lo que quiere señalar. Si algo falla, lo arregla y vuelve a comprobarlo.
-- **Revisa los cambios antes de quedártelos.** cozzle guarda los archivos antes de cada turno del agente, lista los que un agente está editando en ese momento y te deja comentar líneas de su diff para el agente.
+- **Revisa los cambios antes de quedártelos.** cozzle guarda los archivos antes de cada turno de Claude Code, lista los que un agente está editando en ese momento y te deja comentar líneas de su diff para el agente.
 - **Sabes qué agente te necesita.** La pestaña que te espera se pone amarilla en la barra lateral, y las solicitudes de permiso llegan como una tarjeta que respondes sin ir a buscar la terminal.
 - **Da una tarea a varios agentes y quédate con el mejor resultado.** Cada agente tiene su propio git worktree, así que los intentos no chocan. Compáralos lado a lado, fusiona el que te guste y cierra el resto.
 - **Sigue donde lo dejaste.** Las terminales siguen en marcha cuando cozzle se reinicia o se actualiza. Vuelven los espacios de trabajo, las pestañas y las páginas del navegador, y los agentes continúan su sesión.
