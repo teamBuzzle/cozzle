@@ -7,7 +7,9 @@
 //! 페이지 문서가 다 읽히면(DOMContentLoaded) `@match`가 맞는 것을 넣는다.
 //! 꺼 둔 것은 `~/.config/cozzle/extensions.json`에 적는다.
 
-use std::cell::{Cell, RefCell};
+#[cfg(any(not(target_os = "linux"), test))]
+use std::cell::Cell;
+use std::cell::RefCell;
 #[cfg(any(target_os = "windows", test))]
 use std::collections::HashMap;
 use std::fs;

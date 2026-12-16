@@ -361,7 +361,7 @@ impl Submitted {
     /// next page when the save bar is due. `now` is the tab's address, which follows in-page moves that
     /// the frame's own address may lag behind. `gone`: see `extensions::gone`.
     fn judge(&mut self, now: String, gone: u32, injects: impl Fn(&str) -> bool) {
-        self.agent |= self.epoch < gone.into() || injects(&self.url) || injects(&now);
+        self.agent |= self.epoch < u64::from(gone) || injects(&self.url) || injects(&now);
         self.url = now;
     }
 }
