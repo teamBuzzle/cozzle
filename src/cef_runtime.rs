@@ -71,12 +71,13 @@ fn forced() -> Option<bool> {
     }
 }
 
-/// Whether new tabs open in Chromium. When it is on but could not be loaded (not downloaded yet, or
-/// too old), they open in the system web view and the settings say why. Once it is loaded there is no
-/// way back: a tab that cannot start the engine fails instead of changing the engine.
+/// Whether new tabs open in Chromium. When it is on but could not be loaded (not downloaded yet), or
+/// got too old, they open in the system web view and the settings say why. Otherwise there is no way
+/// back once it is loaded: a tab that cannot start the engine fails instead of changing the engine.
 pub fn is_usable() -> bool {
     let is_forced = forced() == Some(true);
-    is_forced || (matches!(loaded(), Some(Ok(()))) && crate::policy::current().chromium_engine())
+    let is_allowed = || crate::policy::current().chromium_engine();
+    is_forced || (matches!(loaded(), Some(Ok(()))) && !crate::cef_store::is_refused() && is_allowed())
 }
 
 /// Whether the engine was loaded at startup, or why not. None when Chromium tabs were off then.
@@ -117,6 +118,9 @@ pub fn start() -> Result<(), String> {
     }
     if !crate::policy::current().chromium_engine() {
         return Err(crate::i18n::tr("chromium.error.policy").into());
+    }
+    if crate::cef_store::is_refused() {
+        return Err(crate::i18n::tr("chromium.refused").into());
     }
     if let Some(result) = STARTED.with_borrow(Clone::clone) {
         return result;

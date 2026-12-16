@@ -63,7 +63,7 @@ cozzle settings --scope policy
 | `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 꺼요. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능이에요**가 나와요. |
 | `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 꺼요. 정책이 오기 전에 고른 요소도 보내지 않아요. |
 | `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못해요(`cozzle tab run`, `send`, `clear`). 요청 카드도 띄우지 않고 명령이 실패해요. 자기가 만든 탭은 그대로 써요. 에이전트가 도는 자기 탭에는 입력하지 못해요. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
-| `chromiumEngine` | `false` | 브라우저 탭이 시스템 웹뷰만 써요. [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 고르거나 내려받거나 켤 수 없고, 설정의 그 줄을 잠가요. |
+| `chromiumEngine` | `false` | 브라우저 탭이 시스템 웹뷰만 써요. [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 고르거나 내려받거나 쓸 수 없고, 설정의 그 줄을 잠가요. 정책이 오기 전에 켜 둔 사람은 다음에 켤 때 꺼지고, 그다음 켤 때 앱에서 빠져요. |
 | `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령은 막지 않아요. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠가요. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
@@ -71,7 +71,7 @@ cozzle settings --scope policy
 
 스위치는 더 엄격한 값만 받아요. 정책의 `"updateCheck": true`와 `"agentLoginConfirm": false`는 무시해요. `updateHour`는 스위치가 아니에요. 자동 확인 시각만 옮겨요.
 
-업데이트 채널이나 버전 고정은 정책 키가 아니에요. 버전을 관리하려면 `updateCheck`를 `false`로 두고 원하는 버전을 소프트웨어 배포 도구로 까세요.
+업데이트 채널이나 버전 고정은 정책 키가 아니에요. 버전을 관리하려면 `updateCheck`를 `false`로 두고 원하는 버전을 소프트웨어 배포 도구로 까세요. 선택형 Chromium 엔진 내려받기는 `updateCheck`가 아니라 `chromiumEngine`으로 막아요.
 
 ### macOS 구성 프로필
 
@@ -216,7 +216,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 
 ### 앱이 직접 보내는 요청
 
-cozzle이 스스로 보내는 요청은 업데이트 확인과 아바타뿐이고 둘 다 `curl`을 써요([보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청) 참고).[^proxy]
+cozzle이 스스로 보내는 요청은 업데이트 확인과 아바타, 그리고 사용자가 켠 경우의 선택형 Chromium 엔진 내려받기뿐이고 모두 `curl`을 써요([보안과 개인정보](Security-and-Privacy-ko.md#밖으로-나가는-네트워크-요청) 참고).[^proxy]
 
 - `HTTPS_PROXY`나 `ALL_PROXY`가 있으면 `curl`이 그것(과 `NO_PROXY`)을 써요.
 - 이 값 없이 Dock에서 앱을 열었으면, 실행마다 한 번 macOS 시스템 프록시(`scutil --proxy`)를 읽어 HTTPS 프록시(없으면 SOCKS 프록시)를 `--proxy`로, 예외 목록을 `--noproxy`로 넘겨요. 프록시 자동 구성(PAC) 파일은 해석하지 않으니 HTTPS 프록시도 함께 정하세요.

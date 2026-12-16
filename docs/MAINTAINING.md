@@ -19,7 +19,7 @@ The watch runs every day and compares the registries with `tests/fixtures/agents
 
 ## Upgrading the Chromium engine
 
-The optional Chromium tabs (Apple silicon) use one pinned engine version, and people get Chromium's security fixes only through a cozzle release. The watch runs every day for this reason. cozzle warns when its engine is 35 days old and stops using it at 60 days, so a known hole never stays in use for longer than the project allows.
+The optional Chromium tabs (Apple silicon) use one pinned engine version, and people get Chromium's security fixes only through a cozzle release. The watch runs every day for this reason. cozzle warns when its engine is 35 days old and opens no new tabs with it from 60 days on.
 
 When "Upstream updates to verify" lists `chromium-engine`:
 

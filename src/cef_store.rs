@@ -75,6 +75,11 @@ pub fn age() -> Age {
     age_at(now.as_secs())
 }
 
+/// Too old to open pages with. Also asked while the app runs, since it may run for weeks.
+pub fn is_refused() -> bool {
+    age() == Age::Refused
+}
+
 fn age_at(now: u64) -> Age {
     const DAY: u64 = 24 * 60 * 60;
     match now.saturating_sub(PUBLISHED) / DAY {
@@ -105,7 +110,19 @@ pub fn is_installed() -> bool {
 
 /// Whether the user downloaded an engine before, perhaps the one of an older cozzle.
 pub fn had_engine() -> bool {
-    store().is_some_and(|store| std::fs::read_dir(store).is_ok_and(|mut entries| entries.next().is_some()))
+    store().is_some_and(|store| folders(&store).is_ok_and(|folders| !folders.is_empty()))
+}
+
+/// The engines in the store. Other files there (the Finder leaves some) do not count.
+fn folders(store: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(store)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            folders.push(entry.path());
+        }
+    }
+    Ok(folders)
 }
 
 /// The engine's license notices, once it is downloaded.
@@ -163,10 +180,14 @@ fn unpack(archive: &Path, archive_sha256: &str, tree_sha256: &str, store: &Path)
     if crate::update::sha256(archive)? != archive_sha256 {
         return Err(tr("chromium.error.checksum").into());
     }
+    // Everything in the store is deleted below, so it must not lead to another folder.
+    if store.symlink_metadata().is_ok_and(|found| found.is_symlink()) {
+        return Err(format!("{} is a link", store.display()));
+    }
     crate::cef_runtime::make_private_dir(store)?;
     // What an interrupted run left, and the engines of older cozzle versions.
-    for entry in std::fs::read_dir(store).map_err(text)?.flatten() {
-        std::fs::remove_dir_all(entry.path()).map_err(text)?;
+    for old in folders(store).map_err(text)? {
+        std::fs::remove_dir_all(old).map_err(text)?;
     }
     let staging = store.join(".new");
     std::fs::create_dir(&staging).map_err(text)?;
@@ -243,7 +264,8 @@ fn tree_digest(root: &Path) -> Result<String, String> {
 /// Puts the engine into the running bundle if it is not there, and checks it. Nothing may be loaded
 /// after an error. Runs at startup, before any other thread exists.
 pub fn prepare() -> Result<(), String> {
-    if age() == Age::Refused {
+    if is_refused() {
+        clear_bundle()?;
         return Err(tr("chromium.refused").into());
     }
     let frameworks = frameworks_dir().ok_or(tr("chromium.error.no_bundle"))?;
@@ -383,6 +405,14 @@ mod tests {
         let names = std::fs::read_dir(&store).unwrap().map(|entry| entry.unwrap().file_name());
         assert_eq!(names.collect::<Vec<_>>(), [VERSION]);
         assert!(store.join(VERSION).join(CREDITS).exists());
+        // A stray file is no engine and stays; a store that is a link is not touched.
+        std::fs::write(store.join(".DS_Store"), "").unwrap();
+        unpack(&archive, &sum, &digest, &store).unwrap();
+        assert_eq!(folders(&store).unwrap(), [store.join(VERSION)]);
+        let link = folder.0.join("link");
+        std::os::unix::fs::symlink(&store, &link).unwrap();
+        assert!(unpack(&archive, &sum, &digest, &link).is_err());
+        assert!(store.join(VERSION).exists());
     }
 
     #[test]

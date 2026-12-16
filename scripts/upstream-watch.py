@@ -60,6 +60,9 @@ def main():
     for name, entry in entries.items():
         try:
             found = latest(entry["registry"], entry["package"])
+            # It goes into an issue, so it must be nothing but a version.
+            if not re.fullmatch(r"[0-9A-Za-z.+_-]{1,64}", found):
+                raise ValueError("not a version")
         except Exception as error:  # One unreachable registry must not hide the others.
             print(f"::warning::{name}: {error}", file=sys.stderr)
             continue

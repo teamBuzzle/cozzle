@@ -71,7 +71,7 @@ cozzle runs locally. It has no account, no server and no telemetry (usage data c
 
 ## Outbound network requests
 
-cozzle makes only two kinds of requests on its own: avatar images and the update check. Both use `curl`. Avatar requests use HTTPS only (redirects too), skip `~/.curlrc`, and cap each answer (1 MB per image).[^avatar][^update]
+cozzle makes only two kinds of requests on its own: avatar images and the update check. If you turned on the optional [Chromium engine](Browser.md#chromium-tabs-optional), there is a third: after a cozzle update it downloads the engine version that release needs. All use `curl`. Avatar requests use HTTPS only (redirects too), skip `~/.curlrc`, and cap each answer (1 MB per image).[^avatar][^update]
 
 | When | Where | What is sent |
 |---|---|---|

@@ -59,6 +59,7 @@ impl State {
             cef_store::Work::Idle | cef_store::Work::Done => {}
         }
         match loaded {
+            Some(Ok(())) if is_on && is_refused => State::Refused,
             Some(Ok(())) if is_on && is_installed => State::InUse,
             Some(Ok(())) => State::Restart,
             _ if is_refused => State::Refused,
@@ -73,8 +74,8 @@ impl State {
 
 #[cfg(chromium)]
 pub fn state(is_on: bool) -> State {
-    let is_refused = cef_store::age() == cef_store::Age::Refused;
-    State::of(is_on, cef_store::work(), cef_runtime::loaded(), cef_store::is_installed(), is_refused)
+    let (is_installed, is_refused) = (cef_store::is_installed(), cef_store::is_refused());
+    State::of(is_on, cef_store::work(), cef_runtime::loaded(), is_installed, is_refused)
 }
 
 #[cfg(chromium)]
@@ -124,7 +125,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         match (verb, value) {
-            (None | Some("status"), _) => {}
+            (None | Some("status"), _) => return Ok(self.chromium_json()),
             (Some("use"), Some("system")) => self.use_engine("system", cx),
             (Some("use"), Some("chromium")) => {
                 Self::chromium_refusal().map_or(Ok(()), Err)?;
@@ -134,11 +135,20 @@ impl CozzleApp {
             (Some("remove"), _) => self.remove_chromium(cx)?,
             _ => return Err("browser engine [status|use <system|chromium>|install|remove]".into()),
         }
+        // An agent may have done this, so the user sees it.
+        #[cfg(chromium)]
+        {
+            let now = describe(&state(self.user_settings.browser.engine == "chromium"));
+            self.alert_at(None, tr("chromium.title"), now, false);
+        }
         Ok(self.chromium_json())
     }
 
+    /// Writes the user file itself: a key the policy locks would be dropped on the usual way, and then
+    /// the engine could not be turned off any more.
     fn use_engine(&mut self, engine: &'static str, cx: &mut Context<Self>) {
-        self.change_settings(cx, |settings| settings.browser.engine = engine);
+        self.user_settings.browser.engine = engine;
+        self.settings_error = self.user_settings.save().err();
         cx.notify();
     }
 
@@ -225,12 +235,17 @@ impl CozzleApp {
         Ok(())
     }
 
-    /// After a start with Chromium tabs on: says why they are not there, warns about an old engine,
+    /// After a start with Chromium tabs on, and when the engine's age changes later: says why they are not there, warns about an old engine,
     /// and gets the version this cozzle needs when the user had an older one.
     #[cfg(chromium)]
     pub(crate) fn check_chromium(&mut self, cx: &mut Context<Self>) {
         let is_on = self.user_settings.browser.engine == "chromium";
-        if !is_on || Self::chromium_refusal().is_some() {
+        if !is_on {
+            return;
+        }
+        if Self::chromium_refusal().is_some() {
+            // The start could not know the policy yet. The next one takes the engine out of the app.
+            self.use_engine("system", cx);
             return;
         }
         match state(true) {
@@ -246,6 +261,17 @@ impl CozzleApp {
                 self.alert_at(None, tr("chromium.title"), tr("chromium.old"), false);
             }
             _ => {}
+        }
+        let age = cef_store::age();
+        if age != cef_store::Age::Refused {
+            const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+            cx.spawn(async move |this, cx| {
+                while cef_store::age() == age {
+                    cx.background_executor().timer(DAY).await;
+                }
+                let _ = this.update(cx, |this, cx| this.check_chromium(cx));
+            })
+            .detach();
         }
     }
 }
@@ -266,6 +292,8 @@ mod tests {
         assert_eq!(State::of(true, Work::Idle, ok(), true, false), State::InUse);
         assert_eq!(State::of(true, Work::Idle, failed(), true, false), State::Failed("why".into()));
         assert_eq!(State::of(true, Work::Idle, None, true, true), State::Refused);
+        // It got too old while cozzle was running.
+        assert_eq!(State::of(true, Work::Idle, ok(), true, true), State::Refused);
         // Turned off or removed while tabs still use it.
         assert_eq!(State::of(false, Work::Idle, ok(), true, false), State::Restart);
         assert_eq!(State::of(true, Work::Idle, ok(), false, false), State::Restart);

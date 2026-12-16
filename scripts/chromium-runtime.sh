@@ -6,6 +6,9 @@
 #     unpacks it into the new <folder>. Building the feature needs that folder as CEF_PATH, and cmake
 #     and ninja.
 #
+#   scripts/chromium-runtime.sh ninja <folder>
+#     Puts a pinned, checked ninja into <folder>, for build machines that have none.
+#
 #   scripts/chromium-runtime.sh helpers <cozzle.app> <cozzle-chromium-helper>
 #     Makes the engine's five helper apps in Contents/Frameworks. They are part of cozzle and are
 #     signed with it, so this comes before signing.
@@ -39,6 +42,16 @@ sdk() {
   # The layout the engine crate's build script expects.
   mv "$out/Release/$framework" "$out/"
   printf '{"type":"minimal","name":"%s.tar.bz2","sha1":"%s"}' "$archive" "$sha1" > "$out/archive.json"
+}
+
+ninja() {
+  mkdir -p "$1"
+  curl -fsSL --proto =https --retry 3 -o "$1/ninja.zip" \
+    https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip
+  echo "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b  $1/ninja.zip" \
+    | shasum -a 256 -c - >/dev/null || { rm "$1/ninja.zip"; fail "the downloaded ninja is not the expected one"; }
+  unzip -q "$1/ninja.zip" ninja -d "$1"
+  rm "$1/ninja.zip"
 }
 
 helpers() {
@@ -81,9 +94,10 @@ place() {
   xattr -dr com.apple.quarantine "$app/Contents/Frameworks/$framework" 2>/dev/null || true
 }
 
-usage="usage: $0 sdk <folder> | helpers <cozzle.app> <helper> | place <cozzle.app> <sdk folder>"
+usage="usage: $0 sdk <folder> | ninja <folder> | helpers <cozzle.app> <helper> | place <cozzle.app> <sdk folder>"
 case "${1:-} $#" in
   "sdk 2") sdk "$2" ;;
+  "ninja 2") ninja "$2" ;;
   "helpers 3") helpers "$2" "$3" ;;
   "place 3") place "$2" "$3" ;;
   *) fail "$usage" ;;

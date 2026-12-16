@@ -347,7 +347,7 @@ pub struct CozzleApp {
     ghostty: Option<std::sync::Arc<crate::ghostty::Ghostty>>,
     /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
     ghostty_dark: bool,
-    settings_error: Option<String>,
+    pub(crate) settings_error: Option<String>,
     /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
     settings_notice: Option<SettingsNotice>,
     /// `settings_notice`마다 다른 번호. 늦게 온 지우기가 새 한마디를 지우지 않게 한다.

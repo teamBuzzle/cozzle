@@ -63,7 +63,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
 | `agentTabInput` | `false` | Agents cannot type into terminal tabs they did not create (`cozzle tab run`, `send`, `clear`); the request card is not offered and the command fails. Tabs they created stay usable. An agent cannot type into the tab it runs in. See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). |
-| `chromiumEngine` | `false` | Browser tabs use the system web view only: the [Chromium engine](Browser.md#chromium-tabs-optional) cannot be chosen, downloaded or started, and the Settings row is locked. |
+| `chromiumEngine` | `false` | Browser tabs use the system web view only: the [Chromium engine](Browser.md#chromium-tabs-optional) cannot be chosen, downloaded or used, and the Settings row is locked. If someone had turned it on before the policy arrived, the next start switches it off and the one after that takes it out of the app. |
 | `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals) refuse to run on the host. A command run another way, such as `command claude`, is not stopped. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
@@ -71,7 +71,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 
 Only the stricter value of a switch is accepted: `"updateCheck": true` and `"agentLoginConfirm": false` in a policy are ignored. `updateHour` is not a switch: it only moves the automatic check to one hour.
 
-An update channel or a pinned version is not a policy key. To control versions, set `updateCheck` to `false` and deploy the version you want with your software distribution tool.
+An update channel or a pinned version is not a policy key. To control versions, set `updateCheck` to `false` and deploy the version you want with your software distribution tool. `updateCheck` does not stop the download of the optional Chromium engine; `chromiumEngine` does.
 
 ### macOS configuration profile
 
@@ -216,7 +216,7 @@ Terminals get the app's environment unchanged, including `HTTPS_PROXY`, `HTTP_PR
 
 ### The app's own requests
 
-cozzle itself sends only the update check and avatar requests, both with `curl` (see [Security and privacy](Security-and-Privacy.md#outbound-network-requests)).[^proxy]
+cozzle itself sends only the update check, avatar requests and, where a user turned on the optional Chromium engine, its download, all with `curl` (see [Security and privacy](Security-and-Privacy.md#outbound-network-requests)).[^proxy]
 
 - When `HTTPS_PROXY` or `ALL_PROXY` is set, `curl` uses it (and `NO_PROXY`).
 - When the app was opened from the Dock without them, cozzle reads the macOS system proxy (`scutil --proxy`) once per run and passes the HTTPS proxy, or else the SOCKS proxy, with `--proxy`, and the bypass list with `--noproxy`. A proxy auto-configuration (PAC) file is not evaluated; set an explicit HTTPS proxy too.
