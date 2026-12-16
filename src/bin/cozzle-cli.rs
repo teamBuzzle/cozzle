@@ -1080,7 +1080,11 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
     match cli.hooks {
         agent_cli::Hooks::SystemDefaults { var, own } => {
             let own = if cfg!(target_os = "macos") { own.0 } else { own.1 };
-            if std::path::Path::new(own).exists() {
+            let in_extension = cli.id == "gemini"
+                && sessions::home_dir().is_some_and(|home| {
+                    agent_skill::gemini_extension_state(&home) == agent_skill::CodexSkill::Current
+                });
+            if std::path::Path::new(own).exists() || (in_extension && !cfg!(windows)) {
                 return None;
             }
             let mut settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));

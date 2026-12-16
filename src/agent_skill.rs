@@ -237,7 +237,8 @@ fn gemini_files() -> Vec<(&'static str, String)> {
         "version": env!("CARGO_PKG_VERSION"),
         "contextFileName": "GEMINI.md",
     });
-    vec![
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut files = vec![
         (
             "gemini-extension.json",
             serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n",
@@ -245,7 +246,18 @@ fn gemini_files() -> Vec<(&'static str, String)> {
         ("GEMINI.md", outside_note()),
         // Extensions carry skills in `skills/<name>/SKILL.md` (docs/extensions/reference.md).
         ("skills/cozzle/SKILL.md", skill_md(false)),
-    ]
+    ];
+    // State hooks (docs/hooks/reference.md). Gemini CLI 0.73 skips a system defaults file in a folder
+    // root does not own, so the one cozzle passes at launch is not read there. Outside a cozzle tab
+    // the command does nothing. Unix shells only: Gemini CLI runs hooks with PowerShell on Windows.
+    #[cfg(not(windows))]
+    {
+        let run = crate::agent_hooks::command("\"$COZZLE_CLI\"", "gemini");
+        let command = format!("[ -z \"$COZZLE_CLI\" ] || {run}");
+        let hooks = crate::agent_hooks::settings_file("gemini", &command);
+        files.push(("hooks/hooks.json", format!("{hooks:#}\n")));
+    }
+    files
 }
 
 /// `BRIEF` for a file the agent reads in every terminal: it applies only when `COZZLE_ADDR` is set.
@@ -368,6 +380,15 @@ mod tests {
         assert!(!note.contains("You are running in a cozzle terminal tab."));
         // The extension carries the cozzle skill in a nested folder, removed with it.
         assert!(ext.join("skills/cozzle/SKILL.md").is_file());
+        #[cfg(not(windows))]
+        {
+            let hooks: Value =
+                serde_json::from_slice(&std::fs::read(ext.join("hooks/hooks.json")).unwrap()).unwrap();
+            assert_eq!(
+                hooks["hooks"]["AfterAgent"][0]["hooks"][0]["command"],
+                "[ -z \"$COZZLE_CLI\" ] || \"$COZZLE_CLI\" agent-hook --agent gemini \"$PPID\""
+            );
+        }
         remove_gemini_extension(&home).unwrap();
         assert!(!ext.exists());
         // A file the user added keeps the folder; a folder without the mark is not touched.

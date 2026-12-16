@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: AI Agents (EN and KO): the Gemini CLI extension also carries the state hooks, because newer Gemini CLI versions skip the settings file cozzle passes at launch.
 * **Update**: Side Panels, AI Agents, Cozzle CLI and Security and Privacy (EN and KO), README (8 languages): the Agent panel shows a tab only for agents found on the computer or in the project, and covers all twelve agents cozzle knows, with their configuration and, for ten of them, their sessions. New `cozzle agent list`, `cozzle agent sessions [agent]`, `cozzle agent config <agent>` and `cozzle panel agent <agent>`.
 * **Update**: Reliability and Supply Chain (EN and KO): one check, `ci`, sums up the others; macOS starts after Linux passed; a job without a runner starts again; coverage and the full checks run daily.
 * **Update**: Reliability and Supply Chain (EN and KO): the reproducible-build job runs weekly and by hand, no longer on every push to `main`, because hosted macOS runners are scarce.

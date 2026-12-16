@@ -341,7 +341,7 @@
   "app.settings.codex_skill_done": "Codex スキルをインストールしました",
   "app.settings.codex_skill_failed": "Codex スキルをインストールできませんでした",
   "app.settings.gemini_extension": "Gemini CLI 拡張",
-  "app.settings.gemini_extension_detail": "cozzle の案内を ~/.gemini/extensions に置き、cozzle ターミナルの Gemini CLI が読むようにします",
+  "app.settings.gemini_extension_detail": "cozzle の案内と状態フックを ~/.gemini/extensions に置きます。cozzle ターミナルでのみ動作します",
   "app.settings.gemini_extension_remove": "削除",
   "app.settings.gemini_extension_done": "Gemini CLI 拡張をインストールしました",
   "app.settings.gemini_extension_removed": "Gemini CLI 拡張を削除しました",
