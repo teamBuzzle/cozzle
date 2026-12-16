@@ -163,6 +163,7 @@ A page's `alert`, `confirm` and `prompt` appear as a card under the address bar 
 - Closing the tab answers an open dialog with the default answer.
 - Dialogs from a tab you are not viewing are not shown. They get the default answer: `alert` is ignored, `confirm` returns `false` and `prompt` returns `null`.
 - On Windows, cozzle turns off WebView2's own dialogs and shows the same card. `beforeunload` prompts are accepted at once.
+- On Windows, short notices, the update card and tooltips can be hidden where they lie over a web page or a video. Request cards and menus show in full.
 - On Linux WebKitGTK does not say which frame or document opened the dialog. The card names the site of the page that has finished loading, and says "this page" when that page has frames. A dialog that opens while the tab is moving to another page gets the default answer without a card, and the history records it. The leave-page question (`beforeunload`) is the engine's own dialog.
 
 ## Extensions and user scripts
