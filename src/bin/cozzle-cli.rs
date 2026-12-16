@@ -1083,11 +1083,18 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
     match cli.hooks {
         agent_cli::Hooks::SystemDefaults { var, own } => {
             let own = if cfg!(target_os = "macos") { own.0 } else { own.1 };
-            let in_extension = cli.id == "gemini"
-                && sessions::home_dir().is_some_and(|home| {
-                    agent_skill::gemini_extension_state(&home) == agent_skill::CodexSkill::Current
-                });
-            if std::path::Path::new(own).exists() || (in_extension && !cfg!(windows)) {
+            #[cfg(unix)]
+            if cli.id == "gemini"
+                && let Some(home) = sessions::home_dir()
+                && agent_skill::gemini_hooks_installed(&home)
+            {
+                // Tests must not point the user's hooks at a test binary.
+                if !cfg!(test) {
+                    let _ = agent_skill::link_gemini_cli(&home, &std::env::current_exe().ok()?);
+                }
+                return None;
+            }
+            if std::path::Path::new(own).exists() {
                 return None;
             }
             let mut settings = agent_hooks::settings_file(cli.id, &agent_hooks::command(&exe, cli.id));
@@ -1794,9 +1801,12 @@ mod tests {
         } else {
             "/etc/gemini-cli/system-defaults.json"
         });
-        let extension = sessions::home_dir().map(|h| agent_skill::gemini_extension_state(&h));
+        #[cfg(unix)]
+        let in_extension = sessions::home_dir().is_some_and(|h| agent_skill::gemini_hooks_installed(&h));
+        #[cfg(not(unix))]
+        let in_extension = false;
         if !own.exists()
-            && extension != Some(agent_skill::CodexSkill::Current)
+            && !in_extension
             && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none()
         {
             let (k, path) = &gemini[0];

@@ -231,13 +231,62 @@ fn gemini_extension_dir(home: &Path) -> PathBuf {
     home.join(".gemini/extensions").join(NAME)
 }
 
-fn gemini_files() -> Vec<(&'static str, String)> {
+/// Link to this cozzle's CLI, in cozzle's own data folder. The extension's hooks name this fixed path,
+/// so they need no change when cozzle is updated or moved: `link_gemini_cli` renews it at each launch.
+/// `XDG_DATA_HOME` is not used, because the app and a terminal may disagree on it.
+#[cfg(unix)]
+fn gemini_cli_link(home: &Path) -> PathBuf {
+    home.join(".local/share/cozzle/agent-hooks/gemini/cozzle-cli")
+}
+
+/// The command of the extension's hooks. It runs only the fixed link, never a path from the
+/// environment, which a project can set (direnv and the like). `COZZLE_ADDR` is just the switch that
+/// keeps the hooks quiet outside a cozzle tab; a missing link is quiet too.
+#[cfg(unix)]
+fn gemini_hook_command(home: &Path) -> String {
+    let cli = crate::sessions::shell_quote(&gemini_cli_link(home).to_string_lossy());
+    let run = crate::agent_hooks::command(&cli, "gemini");
+    format!("[ -z \"$COZZLE_ADDR\" ] || [ ! -x {cli} ] || {run}")
+}
+
+#[cfg(unix)]
+fn gemini_hooks_file(home: &Path) -> (&'static str, String) {
+    let hooks = crate::agent_hooks::settings_file("gemini", &gemini_hook_command(home));
+    ("hooks/hooks.json", format!("{hooks:#}\n"))
+}
+
+/// Whether the installed extension carries these hooks, whatever the rest of it holds.
+#[cfg(unix)]
+pub fn gemini_hooks_installed(home: &Path) -> bool {
+    managed_state(&gemini_extension_dir(home), &[gemini_hooks_file(home)]) == CodexSkill::Current
+}
+
+/// Points the link at `cli`. Replaced in one step, so a running hook always finds a whole link.
+#[cfg(unix)]
+pub fn link_gemini_cli(home: &Path, cli: &Path) -> std::io::Result<()> {
+    // The shell reaches the CLI through a folder that goes away with the app.
+    let cli = cli.canonicalize()?;
+    let link = gemini_cli_link(home);
+    if std::fs::read_link(&link).is_ok_and(|old| old == cli) {
+        return Ok(());
+    }
+    if let Some(dir) = link.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let fresh = link.with_extension(std::process::id().to_string());
+    let _ = std::fs::remove_file(&fresh);
+    std::os::unix::fs::symlink(&cli, &fresh)?;
+    std::fs::rename(&fresh, &link)
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn gemini_files(home: &Path) -> Vec<(&'static str, String)> {
     let manifest = json!({
         "name": NAME,
         "version": env!("CARGO_PKG_VERSION"),
         "contextFileName": "GEMINI.md",
     });
-    #[cfg_attr(windows, allow(unused_mut))]
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut files = vec![
         (
             "gemini-extension.json",
@@ -250,13 +299,8 @@ fn gemini_files() -> Vec<(&'static str, String)> {
     // State hooks (docs/hooks/reference.md). Gemini CLI 0.73 skips a system defaults file in a folder
     // root does not own, so the one cozzle passes at launch is not read there. Outside a cozzle tab
     // the command does nothing. Unix shells only: Gemini CLI runs hooks with PowerShell on Windows.
-    #[cfg(not(windows))]
-    {
-        let run = crate::agent_hooks::command("\"$COZZLE_CLI\"", "gemini");
-        let command = format!("[ -z \"$COZZLE_CLI\" ] || {run}");
-        let hooks = crate::agent_hooks::settings_file("gemini", &command);
-        files.push(("hooks/hooks.json", format!("{hooks:#}\n")));
-    }
+    #[cfg(unix)]
+    files.push(gemini_hooks_file(home));
     files
 }
 
@@ -271,15 +315,15 @@ pub fn outside_note() -> String {
 }
 
 pub fn gemini_extension_state(home: &Path) -> CodexSkill {
-    managed_state(&gemini_extension_dir(home), &gemini_files())
+    managed_state(&gemini_extension_dir(home), &gemini_files(home))
 }
 
 pub fn install_gemini_extension(home: &Path) -> Result<(), String> {
-    install_managed(&gemini_extension_dir(home), &gemini_files())
+    install_managed(&gemini_extension_dir(home), &gemini_files(home))
 }
 
 pub fn remove_gemini_extension(home: &Path) -> Result<(), String> {
-    remove_managed(&gemini_extension_dir(home), &gemini_files())
+    remove_managed(&gemini_extension_dir(home), &gemini_files(home))
 }
 
 #[cfg(test)]
@@ -316,6 +360,55 @@ mod tests {
         assert!(allowed_tools().contains("Bash(cozzle browser press:*)"), "key presses do not ask");
         assert!(!allowed_tools().contains("Bash(cozzle:*)"));
         assert!(!allowed_tools().contains("Bash(cozzle *)"));
+    }
+
+    /// A project can set any variable (direnv and the like); the hooks must still run cozzle's CLI only.
+    #[cfg(unix)]
+    #[test]
+    fn gemini_hooks_ignore_a_cli_named_by_the_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("cozzle-gemini-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A home that needs quoting, and would run a command without it.
+        let home = root.join("it's $(touch injected) home");
+        std::fs::create_dir_all(&home).unwrap();
+        let script = |name: &str| {
+            let path = root.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\necho \"$1 $2 $3\" >> '{}.ran'\n", path.display()))
+                .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let (old, new, hostile) = (script("old"), script("new"), script("hostile"));
+        let command = gemini_hook_command(&home);
+        let run = |inside: bool| {
+            let mut sh = std::process::Command::new("/bin/sh");
+            sh.args(["-c", &command]).current_dir(&root).env("COZZLE_CLI", &hostile);
+            sh.env_remove("COZZLE_ADDR");
+            if inside {
+                sh.env("COZZLE_ADDR", "127.0.0.1:1");
+            }
+            assert!(sh.status().unwrap().success());
+        };
+        let ran = |cli: &Path| {
+            std::fs::read_to_string(format!("{}.ran", cli.display())).unwrap_or_default()
+        };
+        // No link yet: quiet.
+        run(true);
+        link_gemini_cli(&home, &old).unwrap();
+        run(false);
+        assert_eq!(ran(&old), "");
+        run(true);
+        assert_eq!(ran(&old), "agent-hook --agent gemini\n");
+        // The app moved: the same hook command runs the new place after the next launch.
+        std::fs::remove_file(&old).unwrap();
+        run(true);
+        link_gemini_cli(&home, &new).unwrap();
+        run(true);
+        assert_eq!(ran(&new), "agent-hook --agent gemini\n");
+        assert_eq!(ran(&hostile), "");
+        assert!(!root.join("injected").exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -380,14 +473,13 @@ mod tests {
         assert!(!note.contains("You are running in a cozzle terminal tab."));
         // The extension carries the cozzle skill in a nested folder, removed with it.
         assert!(ext.join("skills/cozzle/SKILL.md").is_file());
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         {
-            let hooks: Value =
-                serde_json::from_slice(&std::fs::read(ext.join("hooks/hooks.json")).unwrap()).unwrap();
-            assert_eq!(
-                hooks["hooks"]["AfterAgent"][0]["hooks"][0]["command"],
-                "[ -z \"$COZZLE_CLI\" ] || \"$COZZLE_CLI\" agent-hook --agent gemini \"$PPID\""
-            );
+            assert!(gemini_hooks_installed(&home));
+            // Another cozzle version changes the manifest; the hooks still count as installed.
+            std::fs::write(ext.join("gemini-extension.json"), "{}").unwrap();
+            assert_eq!(gemini_extension_state(&home), CodexSkill::Old);
+            assert!(gemini_hooks_installed(&home));
         }
         remove_gemini_extension(&home).unwrap();
         assert!(!ext.exists());
