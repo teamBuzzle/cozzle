@@ -211,6 +211,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa. No macOS, elas são agrupadas por espaço de trabalho, por aba ou todas juntas.
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder.
 - Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir nesta aba** continua valendo depois que o cozzle reinicia.
+- Os agentes fazem commit, push e abrem pull requests com `cozzle git` e `cozzle pr`; cada mudança espera antes a sua permissão ([detalhes](docs/wiki/Cozzle-CLI.md)).
 - Os agentes reaproveitam uma aba que deixaram parada antes de abrir outra. As abas que você abriu, está vendo ou usou continuam suas ([detalhes](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Os agentes alteram ajustes com `cozzle settings set`. Uma alteração que enfraquece uma proteção, como o aviso ao colar, espera você escolher **Permitir** ([detalhes](docs/wiki/Cozzle-CLI.md#change-settings)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
@@ -222,6 +223,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - O GitLab (gitlab.com e auto-hospedado) funciona do mesmo jeito com `glab`, e o Gitea e o Forgejo com `tea`, sem comentários de revisão e logs. O Bitbucket tem só links. Um servidor auto-hospedado é definido na configuração `gitHosts`; qualquer outro remoto é git comum.
 
 **Pastas remotas e contêineres**
+- Arraste os workspaces na barra lateral para reordená-los; os worktrees acompanham o repositório.
 - **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema. Terminais e agentes rodam nesse host e se reconectam depois de reiniciar, e os painéis Arquivos, Busca e Controle de Código-Fonte, o editor de arquivos e o grafo do Git trabalham no servidor pela mesma conexão ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Novo agente em contêiner** roda o Claude Code ou o Codex em `docker` ou `podman` com só a pasta do workspace montada: sem pasta pessoal, chaves SSH ou outros repositórios, com todas as capabilities removidas, e o login guardado em um volume ([detalhes](docs/wiki/Agent-Containers.md)).
 

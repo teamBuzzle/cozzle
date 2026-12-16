@@ -211,6 +211,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - Systembenachrichtigungen für fertige Durchläufe, Anfragen und Fehler; jede Art und ihr Ton lassen sich einzeln abschalten ([Details](docs/wiki/Settings.md#general)). Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, meldet sich nur der neueste. Unter macOS werden sie pro Workspace, pro Tab oder alle zusammen gruppiert.
 - Subagenten erscheinen mit ihrem Zustand unter dem Tab, der sie gestartet hat, und ein Klick zeigt ihr Live-Protokoll, nur lesbar, neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)). Mitglieder eines Agenten-Teams öffnen sich als Tabs neben ihrem Lead.
 - Agenten steuern jeden Tab über seine ID: Sie tippen, senden Tasten wie Strg+C, warten auf Ausgaben, lesen den ungespeicherten Text eines Editors und speichern, laden neu oder verschieben Tabs. Bevor ein Agent in ein Terminal tippt, das er nicht selbst geöffnet hat, wählst du **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Für diesen Tab erlauben** gilt auch nach einem Neustart von cozzle.
+- Agenten committen, pushen und öffnen Pull Requests mit `cozzle git` und `cozzle pr`; jede Änderung wartet zuerst auf deine Erlaubnis ([Details](docs/wiki/Cozzle-CLI.md)).
 - Agenten nutzen einen Tab weiter, den sie nicht mehr brauchen, bevor sie einen neuen öffnen. Tabs, die du geöffnet hast, ansiehst oder benutzt hast, bleiben unberührt ([Details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agenten ändern Einstellungen mit `cozzle settings set`. Eine Änderung, die einen Schutz schwächt, etwa die Warnung beim Einfügen, wartet auf dein **Erlauben** ([Details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - Die Statusleiste zeigt für jeden laufenden Agenten Modell, verbleibenden Kontext und Plan-Limits: 5 Stunden, Woche, Woche pro Modell und Zusatznutzung.
@@ -222,6 +223,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - GitLab (gitlab.com und selbst gehostet) funktioniert genauso über `glab`, Gitea und Forgejo über `tea`, jeweils ohne Review-Kommentare und Logs. Bitbucket bekommt nur Links. Einen selbst gehosteten Server trägst du in der Einstellung `gitHosts` ein; jedes andere Remote ist einfaches git.
 
 **Remote-Ordner und Container**
+- Ziehe Workspaces in der Seitenleiste, um sie neu zu ordnen; Worktrees bleiben bei ihrem Repository.
 - **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` deines Systems. Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder, und die Panels Dateien, Suche und Versionskontrolle, der Dateieditor und der Git-Graph arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Neuer Agent im Container** führt Claude Code oder Codex in `docker` oder `podman` aus, nur mit dem Workspace-Ordner eingebunden: kein Home-Ordner, keine SSH-Schlüssel, keine anderen Repositorys, alle Capabilities entzogen, und die Anmeldung bleibt in einem Volume ([Details](docs/wiki/Agent-Containers.md)).
 

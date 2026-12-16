@@ -2,6 +2,16 @@
 
 ## 2026-12-16
 
+* **Update**: Workspaces and Tabs, Cozzle CLI (EN and KO): reorder workspaces by dragging, with **Move Up**/**Move Down**, or with `cozzle workspace move`.
+* **Update**: Cozzle CLI, Git Graph, Side Panels and For Organizations (EN and KO): agents run Git and pull request actions with `cozzle git` and `cozzle pr`, and every change asks first.
+* **Update**: Cozzle CLI, Browser, Security and Privacy and For Organizations (EN and KO): commands for files, notifications, extensions, saved logins, language servers, updates and app actions.
+* **Update**: Cozzle CLI and File Editor (EN and KO): `cozzle media` reads and changes the details of images and videos, or removes the location.
+* **Update**: AI Agents and Cozzle CLI (EN and KO): the sidebar lists the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode.
+* **Update**: Workspaces and Tabs, AI Agents and Cozzle CLI (EN and KO): any installed agent starts in a new worktree, and those that take a task at start join **Try with Several Agents…**.
+* **Fix**: AI Agents (EN and KO): a background or nested subagent, or a Codex sub-agent, no longer shows **Working** only because the tab's turn is active. It has to have written its log in the last 10 minutes, or wait on a command or background job of its own, however long that takes. Otherwise it is **Unknown**: its time stops at its last record and it leaves the sidebar 5 minutes after that record.
+* **Update**: File Editor (EN and KO) says what the palette shows when the language server cannot answer, and that Go to Symbol in Workspace asks again while the project loads.
+* **Update**: Settings, Terminal, Workspaces and Tabs, Cozzle CLI and Security and Privacy (EN and KO): saved SSH logins for terminals and `sftp`, and how their secrets are kept.
+* **Update**: Browser, Settings, Cozzle CLI, Platform Support and Security and Privacy (EN and KO): optional Chromium tabs on Macs with Apple silicon.
 * **Update**: Browser, FAQ and Platform Support (EN and KO): on Windows, notices, the update card and tooltips can be hidden over a web page or a video; a browser tab that stays white needs an update.
 * **Update**: Browser, Cozzle CLI, FAQ and Platform Support (EN and KO): known problem on Windows, where cozzle can refuse to fill a saved login or not offer to save one.
 * **Update**: README (8 languages) has a row for the Agent panel with a picture, names videos next to images, and says which agents get checkpoints. Platform Support (EN and KO) lists the video player and notification grouping.
