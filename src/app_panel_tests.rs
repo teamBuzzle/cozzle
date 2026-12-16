@@ -1112,6 +1112,15 @@ fn the_agent_panel_search_finds_rows_of_every_section() {
 }
 
 #[test]
+fn a_query_searches_every_section_except_from_sessions() {
+    use super::agent_view::searches_sections;
+    let config = AgentSection::Config(Section::Mcp);
+    assert!(searches_sections(config, "review"));
+    assert!(!searches_sections(config, ""));
+    assert!(!searches_sections(AgentSection::Sessions, "review"));
+}
+
+#[test]
 fn a_card_shows_five_rows_until_show_all() {
     use super::agent_view::rows_shown;
     assert_eq!(rows_shown(5, false), 5, "five fit, so there is no Show all");

@@ -106,7 +106,7 @@ The bar under the video adds the duration. The details add codec, frame rate and
 ## Save
 
 - Press `⌘S` (`Ctrl+Shift+S` outside macOS) to save.
-- A tab with unsaved changes has `●` before its name.
+- A tab with unsaved changes has `●` before its name, and its tooltip says **Unsaved**.
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
 - Saving refreshes the change list in the Changes panel.
 - In a trusted folder, when the project has a formatter config, saving formats the file first (**Format on save** in [Settings](Settings.md#general), on by default), as one undo step that keeps the cursor and scroll. Without a config the file is saved as written, so projects that do not format their code get no noisy diffs:

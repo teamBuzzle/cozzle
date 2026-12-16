@@ -1054,7 +1054,7 @@
   "ws.tab.subagent": "サブエージェント",
   "term.menu.find": "検索…",
   "term.menu.new_tab_here": "ここで新しいターミナルタブ",
-  "files.status.modified": "変更",
+  "files.status.modified": "変更済み",
   "files.status.added": "インデックスに追加",
   "files.status.untracked": "未追跡(新しいファイル)",
   "files.status.deleted": "削除",
