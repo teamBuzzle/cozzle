@@ -204,7 +204,8 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(later)).expect("own file");
     app.act(cx, |a, window, cx| a.check_files(window, cx));
     assert_eq!(viewer(&app, cx, id, |m| m.detail("title").map(str::to_owned)).as_deref(), Some("Hill"));
-    let outside = std::env::temp_dir().join("a.png");
+    let other = Folder::new();
+    let outside = other.picture("a.png", 30, 20);
     let refused = app.command_later(cx, Some(id), &["media", "remove", outside.to_str().expect("utf-8"), "all"]);
     test_ui::settle(cx, app.window);
     assert!(refused.try_recv().expect("answered").unwrap_err().contains("outside this workspace"));

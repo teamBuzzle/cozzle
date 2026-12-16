@@ -368,6 +368,13 @@ fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
 
 const UNREADABLE: &str = "cozzle cannot read this kind of picture, so it cannot check the result; nothing was changed";
 
+fn unread(error: image::ImageError) -> &'static str {
+    match error {
+        image::ImageError::Unsupported(_) => UNREADABLE,
+        _ => DAMAGED,
+    }
+}
+
 fn bare_profile(old: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
     const TABLES: &str = "this file has a color profile that cozzle cannot check for a location; nothing was changed";
     old.map(|old| crate::media_profile::bare(&old).ok_or_else(|| TABLES.to_owned())).transpose()
@@ -379,7 +386,7 @@ type Parts = (meta::Fields, Option<Vec<u8>>, Option<Vec<u8>>);
 fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<Parts> {
     let mut reader = ImageReader::with_format(Cursor::new(old), format);
     reader.limits(crate::media::limits());
-    let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
+    let mut decoder = reader.into_decoder().map_err(unread)?;
     let mut fields = meta::Fields::new();
     crate::media::describe(&mut decoder, format, old, &mut fields);
     let block = decoder.exif_metadata().ok().flatten();
@@ -425,13 +432,10 @@ fn profile_names_place(bytes: &[u8], format: ImageFormat) -> Result<bool> {
 fn pixels(bytes: &[u8], format: ImageFormat) -> Result<(DynamicImage, Option<Vec<u8>>, u8)> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(crate::media::limits());
-    let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
+    let mut decoder = reader.into_decoder().map_err(unread)?;
     let profile = decoder.icc_profile().ok().flatten();
     let turn = decoder.orientation().map_or(1, |o| o.to_exif());
-    let picture = DynamicImage::from_decoder(decoder).map_err(|error| match error {
-        image::ImageError::Unsupported(_) => UNREADABLE,
-        _ => DAMAGED,
-    })?;
+    let picture = DynamicImage::from_decoder(decoder).map_err(unread)?;
     Ok((picture, profile, turn))
 }
 
@@ -1896,7 +1900,7 @@ pub mod tests {
         let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
         // A list of pictures, then IPTC with a checksum that goes, and the second picture behind the first.
         let item = |id: u8, body: &[u8]| [&b"8BIM\x04"[..], &[id, 0, 0], &(body.len() as u32).to_be_bytes(), body].concat();
-        let notes = [IRB_HEAD, &item(4, b"\x1c\x02\x05\0\x03Old\0"), &item(0x25, &[7; 16])].concat();
+        let notes = [IRB_HEAD, &item(4, b"\x1c\x02\x05\0\x03Old"), &item(0x25, &[7; 16])].concat();
         let extra = [&segment(0xe2, b"MPF\0list")[..], &segment(0xed, &notes)].concat();
         let photo = [&jpeg[..2], &extra, &jpeg[2..], jpeg, b"SEFH\0Seoul SEFT"].concat();
         let place_of_second = |file: &[u8]| {
@@ -2152,7 +2156,7 @@ pub mod tests {
             assert!(refused(&[&format!("date_taken={bad}")]).contains("must look like"), "{bad}");
         }
         assert_eq!(date("2024-02-29T10:05").as_deref(), Some("2024-02-29 10:05:00"));
-        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text"), ("a.heic", "still there")] {
+        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text"), ("a.heic", "copy as JPEG")] {
             assert!(apply(Path::new(name), &set(&["title=a"])).unwrap_err().contains(hint), "{name}");
         }
     }
