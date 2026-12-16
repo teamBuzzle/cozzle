@@ -14,6 +14,15 @@ updates:
         exclude-patterns: [gpui*, ghostty*, wry, lb-wry]
       ui-engine:
         patterns: [gpui*, ghostty*, wry, lb-wry]
+    ignore:
+      # The web view crate (lb-wry) and gtk 0.18 take these types in their API, so a newer version
+      # cannot compile until they move. Update them together with lb-wry.
+      - dependency-name: windows
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: webview2-com
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: cairo-rs
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
