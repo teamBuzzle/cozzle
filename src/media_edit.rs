@@ -1476,6 +1476,7 @@ pub fn command(
                          picture or stream itself";
     const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
                         values in also_removed and set the harmless ones again";
+    const STILL_THERE: &str = "the file is as it was, and a place in it is still there";
     const KEPT: &str = "the original in the Trash still has everything, also the place";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all [--drop-hdr]; \
                          [--replace-for-good] for set and remove";
@@ -1505,7 +1506,8 @@ pub fn command(
         return Err(format!("{name} is {LONG}"));
     }
     if let Some(edit) = &edit {
-        apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)))?;
+        let done = apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)));
+        done.map_err(|why| if edit.drops_place() { format!("{why}; {STILL_THERE}") } else { why })?;
     }
     let (details, problem) = if crate::media::is_video(&path) {
         let (details, read) = crate::media::load_video(&path);
@@ -1867,12 +1869,14 @@ pub mod tests {
             String::from_utf8_lossy(&done.stdout).into_owned()
         };
         attributes(&["-w", "com.apple.assetsd.customLocation", "Seoul"]);
+        attributes(&["-w", "com.apple.metadata:kMDItemFinderComment", "Seoul"]);
         attributes(&["-w", "com.apple.quarantine", "0081;0;x;"]);
         apply(&path, &set(&["title=New"])).expect("edits");
-        assert!(attributes(&[]).contains("customLocation"), "only a removal drops them");
+        let kept = attributes(&[]);
+        assert!(kept.contains("customLocation") && kept.contains("FinderComment"), "only a removal drops them: {kept}");
         apply(&path, &remove(&["location"])).expect("edits");
         let left = attributes(&[]);
-        assert!(left.contains("quarantine") && !left.contains("customLocation"), "{left}");
+        assert!(left.contains("quarantine") && !left.contains("customLocation") && !left.contains("FinderComment"), "{left}");
         std::fs::remove_dir_all(&dir).expect("own folder");
     }
 
