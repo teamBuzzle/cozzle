@@ -75,6 +75,7 @@ mod logins_view;
 mod lsp;
 mod media;
 mod media_edit;
+mod media_edit_heif;
 mod media_edit_video;
 mod media_meta;
 mod media_player;

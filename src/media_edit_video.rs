@@ -15,7 +15,7 @@ const XMP_ID: [u8; 16] = [0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 
 /// A larger `free` box stays where it is, because the space kept is written from memory.
 const MAX_SPARE: u64 = 1024 * 1024;
 
-fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+pub fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
 }
 
@@ -327,7 +327,7 @@ fn blank(old: &[u8], parts: &[(usize, usize)]) -> Vec<u8> {
 
 /// A part of a picture or sound format, checked for the size its kind has. An error for other kinds:
 /// without them the video may not play, or play in another way.
-fn format_part(kind: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+pub fn format_part(kind: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     /// Setup of a decoder, which no one but the decoder reads.
     const MAX_SETUP: usize = 64 * 1024;
     let length = match kind {
@@ -608,7 +608,7 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
 }
 
 /// The boxes of `data`, or an error when they do not fill it. Zeros at the end are a habit of some writers.
-fn all_boxes(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
+pub fn all_boxes(data: &[u8]) -> Result<Vec<(&[u8], &[u8])>> {
     let list: Vec<_> = boxes(data).collect();
     let used: usize = list.iter().map(|(_, body)| body.len() + 8).sum();
     damaged(data[used..].iter().all(|b| *b == 0).then_some(list))

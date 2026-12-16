@@ -30,6 +30,9 @@ pub const DAMAGED: &str = "the file or its metadata is damaged; nothing was chan
 
 pub const PLACE_LEFT: &str = "the place may still be in this file; nothing was changed";
 
+/// A motion photo.
+pub const MOTION: &str = "a clip (motion photo) is attached to this picture and may hold the place; nothing was changed";
+
 pub type Result<T> = std::result::Result<T, String>;
 
 pub fn damaged<T>(value: Option<T>) -> Result<T> {
@@ -167,7 +170,7 @@ fn zoned_date(text: &str) -> Option<String> {
 /// The fields that can be changed in a file like this one. Empty when its format is read only here.
 fn editable(path: &Path) -> &'static [&'static str] {
     match crate::media::extension(path).as_str() {
-        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "mp4" | "m4v" | "mov" => &FIELDS,
+        "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff" | "heic" | "avif" | "mp4" | "m4v" | "mov" => &FIELDS,
         _ => &[],
     }
 }
@@ -179,10 +182,9 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
         let kind = crate::media::extension(path).to_uppercase();
         let hint = match kind.as_str() {
             "SVG" => "; edit its <title> and <desc> as text",
-            "HEIC" | "AVIF" => "; a place in this file is still there: save a copy as JPEG and change that copy",
             _ => "",
         };
-        return Err(format!("cozzle cannot change metadata in {kind} files (only JPEG, PNG, WebP, TIFF, MP4, MOV){hint}"));
+        return Err(format!("cozzle cannot change metadata in {kind} files (only JPEG, PNG, WebP, TIFF, HEIC, AVIF, MP4, MOV){hint}"));
     }
     if edit.drops_place() && names(path).is_some_and(|n| n > 1) {
         return Err("this file has other names (hard links, maybe in the Trash) that would keep the place; nothing was changed".into());
@@ -200,7 +202,8 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
             return Err("the file is too large to edit".into());
         }
         temp.read_to_end(&mut old).map_err(text)?;
-        let new = image(&old, edit)?;
+        let is_heif = matches!(crate::media::extension(path).as_str(), "heic" | "avif");
+        let new = if is_heif { crate::media_edit_heif::edit(&old, edit)? } else { image(&old, edit)? };
         temp.seek(SeekFrom::Start(0)).map_err(text)?;
         temp.set_len(0).map_err(text)?;
         temp.write_all(&new).map_err(text)
@@ -363,7 +366,7 @@ fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>, profile: Option
 
 /// Whether a place is left anywhere in an edited file. Looks at all its bytes, not at the parts the code
 /// above knows, so that a mistake there is found.
-fn holds_place(bytes: &[u8]) -> bool {
+pub fn holds_place(bytes: &[u8]) -> bool {
     const MAX_HEADERS: usize = 1000;
     let is_head = |at: &usize| matches!(&bytes[*at..at + 4], b"II*\0" | b"MM\0*");
     let mut heads = (0..bytes.len().saturating_sub(8)).filter(is_head).enumerate();
@@ -474,7 +477,7 @@ fn description(subject: &str, properties: &str) -> String {
     )
 }
 
-fn packet(block: &str) -> Vec<u8> {
+pub fn packet(block: &str) -> Vec<u8> {
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
          <rdf:RDF xmlns:rdf=\"{RDF}\">{block}</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
@@ -645,7 +648,7 @@ fn edit_dirs(dirs: &mut Dirs, edit: &Edit, more: Vec<TagChange>) -> Option<()> {
 }
 
 /// An EXIF block after `edit`, without the marker some formats put in front.
-fn exif(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+pub fn exif(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut dirs = damaged(Dirs::new(old))?;
     damaged(edit_dirs(&mut dirs, edit, Vec::new()))?;
     Ok(dirs.data)
@@ -805,7 +808,7 @@ fn tiff(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 // IPTC
 
 /// An IPTC block without the datasets of the changed fields. XMP holds their new values.
-fn iptc(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+pub fn iptc(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let sets = |name: &str| -> &[u8] {
         match name {
             "title" => &[5],
@@ -863,7 +866,7 @@ fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 // JPEG
 
-const EXIF_HEAD: &[u8] = b"Exif\0\0";
+pub const EXIF_HEAD: &[u8] = b"Exif\0\0";
 const XMP_HEAD: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 const IRB_HEAD: &[u8] = b"Photoshop 3.0\0";
 
@@ -1003,7 +1006,7 @@ fn scans(streams: &[u8]) -> Option<(usize, Vec<(u8, &[u8])>)> {
     }
 }
 
-fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>, drops_hdr: bool) -> Result<Vec<u8>> {
+pub fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>, drops_hdr: bool) -> Result<Vec<u8>> {
     const UNKNOWN: &str = "this JPEG file has parts cozzle does not know; nothing was changed";
     const PROFILE: &[u8] = b"ICC_PROFILE\0";
     const PIECE: usize = 65_000;
@@ -1031,7 +1034,7 @@ fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>, drops
     tables.retain(|(marker, table)| used.has(*marker, table));
     // Phones put their own notes behind the picture. Those go, but a clip or a picture is more than a detail.
     if crate::media_edit_video::contains(&streams[end..], b"ftyp") {
-        return Err("a clip (motion photo) is attached to this picture and may hold the place; nothing was changed".into());
+        return Err(MOTION.into());
     }
     if !drops_hdr && crate::media_edit_video::contains(&streams[end..], &[0xff, 0xd8, 0xff]) {
         return Err(format!(
@@ -2030,7 +2033,7 @@ pub mod tests {
             assert!(refused(&[&format!("date_taken={bad}")]).contains("must look like"), "{bad}");
         }
         assert_eq!(date("2024-02-29T10:05").as_deref(), Some("2024-02-29 10:05:00"));
-        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text"), ("a.heic", "still there")] {
+        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text")] {
             assert!(apply(Path::new(name), &set(&["title=a"])).unwrap_err().contains(hint), "{name}");
         }
     }

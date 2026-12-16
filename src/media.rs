@@ -181,6 +181,8 @@ fn decode(path: &Path, mut bytes: Vec<u8>, details: &mut Fields) -> Result<Pictu
     };
     set_name(details);
     let Some(format) = format else {
+        // The converted picture lacks some of them, and not every system can convert.
+        meta::merge(details, crate::media_edit_heif::fields(&bytes));
         let picture = decode(path, system_png(path, &bytes)?, details);
         set_name(details);
         return picture;

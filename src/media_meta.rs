@@ -239,7 +239,29 @@ const PLACE_WORDS: [&[u8]; 8] =
 
 /// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
 /// makers, which often repeat the place in a form of their own.
-const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, 0x927c, 0xa480];
+const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, MAKER_NOTE, 0xa480];
+const MAKER_NOTE: u16 = 0x927c;
+
+/// A maker's note with only the two numbers that tell how much brighter an HDR photo may get. Without them,
+/// it looks like any other photo.
+fn brightness_note(old: &[u8]) -> Option<Vec<u8>> {
+    const HEAD: &[u8] = b"Apple iOS\0\0\x01MM";
+    const ENTRY: usize = 12;
+    const RATIO: u16 = 10;
+    old.starts_with(HEAD).then_some(())?;
+    // Its numbers are stored in the other byte order, and places count from its start.
+    let list = Tiff { data: old, little: false }.entries(HEAD.len());
+    let found: Vec<_> = [0x21, 0x30].iter().filter_map(|tag| find(&list, *tag)).filter(|e| e.kind == RATIO && e.count == 1).collect();
+    let mut new = [HEAD, &(found.len() as u16).to_be_bytes()].concat();
+    let values = new.len() + found.len() * ENTRY + 4;
+    for (n, entry) in found.iter().enumerate() {
+        new.extend([entry.tag, entry.kind].iter().flat_map(|n| n.to_be_bytes()));
+        new.extend([1, (values + n * 8) as u32].iter().flat_map(|n| n.to_be_bytes()));
+    }
+    new.extend([0; 4]);
+    found.iter().for_each(|entry| new.extend(entry.value));
+    (!found.is_empty()).then_some(new)
+}
 
 /// Whether `bytes` mention a place in words. They may be compressed data, where three letters in a row
 /// mean nothing, so a short word counts only inside a longer stretch of text.
@@ -293,7 +315,8 @@ pub fn has_place(data: &[u8]) -> bool {
         at += 1;
         let dir = dir as usize;
         for entry in tiff.entries(dir) {
-            if PLACE_TAGS.contains(&entry.tag) {
+            let is_brightness = || entry.tag == MAKER_NOTE && brightness_note(entry.value).as_deref() == Some(entry.value);
+            if PLACE_TAGS.contains(&entry.tag) && !is_brightness() {
                 return true;
             }
             if matches!(entry.tag, EXIF_IFD | SUB_IFDS) {
@@ -331,7 +354,7 @@ pub fn directory(at: usize, entries: &[(u16, u16, Vec<u8>)]) -> Option<Vec<u8>> 
 pub const TIFF_HEAD: &[u8; 8] = b"II*\0\x08\0\0\0";
 
 /// A new EXIF block with what this code knows to be harmless in an old one: how the picture is turned
-/// and, unless only that is wanted, the exposure. Names of cameras and lenses are text, and text can
+/// and how bright it gets, and, unless only that is wanted, the exposure. Names of cameras and lenses are text, and text can
 /// tell a place.
 pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
     let tiff = Tiff::new(old)?;
@@ -351,7 +374,9 @@ pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
         found.filter_map(|entry| value(entry).map(|(kind, value)| (entry.tag, kind, value))).collect()
     };
     let mut main = copy(&main, &[0x0112]);
-    let shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a]) };
+    let note = find(&shot, MAKER_NOTE).and_then(|e| brightness_note(e.value));
+    let mut shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a]) };
+    shot.extend(note.map(|note| (MAKER_NOTE, 7, note)));
     let start = TIFF_HEAD.len();
     if !shot.is_empty() {
         main.push((EXIF_IFD, 4, vec![0; 4]));
@@ -522,6 +547,25 @@ pub mod tests {
         assert_eq!(exif(&new), expected.map(|(n, v)| (n, v.to_owned())));
         assert!(has_place(&sample_exif()) && !has_place(&new));
         assert_eq!(harmless_exif(&sample_exif(), true), None);
+    }
+
+    #[test]
+    fn of_a_makers_note_only_the_brightness_stays() {
+        let mut note = b"Apple iOS\0\0\x01MM\0\x03".to_vec();
+        for (tag, kind, count, at) in [(0x11u16, 2u16, 6u32, 56u32), (0x21, 10, 1, 64), (0x30, 10, 1, 72)] {
+            note.extend([tag.to_be_bytes(), kind.to_be_bytes()].concat());
+            note.extend([count.to_be_bytes(), at.to_be_bytes()].concat());
+        }
+        note.extend(b"\0\0Seoul\0\0\0\x01\x02\x03\x04\x05\x06\x07\x08ABCDEFGH");
+        let shot = TIFF_HEAD.len() + 18;
+        let main = directory(8, &[(EXIF_IFD, 4, (shot as u32).to_le_bytes().to_vec())]).expect("a directory");
+        let old = [&TIFF_HEAD[..], &main, &directory(shot, &[(MAKER_NOTE, 7, note)]).expect("a directory")].concat();
+        assert!(has_place(&old));
+        for is_turn_only in [false, true] {
+            let new = harmless_exif(&old, is_turn_only).expect("a block");
+            let is_in = |part: &[u8]| new.windows(part.len()).any(|w| w == part);
+            assert!(is_in(b"\x01\x02\x03\x04\x05\x06\x07\x08ABCDEFGH") && !is_in(b"Seoul") && !has_place(&new));
+        }
     }
 
     #[test]

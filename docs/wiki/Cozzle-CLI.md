@@ -357,8 +357,6 @@ The agent guide tells agents not to edit settings files and to ask the user inst
 
 `cozzle media` reads and changes the details stored in an image or video file of the workspace. An open [viewer](File-Editor.md#view-an-image) shows the change.
 
-**HEIC, the usual format of iPhone photos, can't be changed yet.** cozzle shows its details, but `set` and `remove` are refused and a location stays in the file. Save a copy as JPEG first, then remove the location from that copy.
-
 ```sh
 cozzle media info photo.jpg
 cozzle media set photo.jpg title="First snow" author="Kim" keywords="snow, hill"
@@ -368,7 +366,7 @@ cozzle media remove photo.jpg location
 cozzle media remove photo.jpg all
 ```
 
-| Field | JPEG, PNG, WebP, TIFF | MP4, M4V, MOV | Other formats |
+| Field | JPEG, PNG, WebP, TIFF, HEIC, AVIF | MP4, M4V, MOV | Other formats |
 |---|---|---|---|
 | `title`, `description`, `author`, `copyright`, `keywords`, `date_taken` | Set and remove | Set and remove | Read only |
 | `location` | Remove | Remove | Read only |
@@ -384,7 +382,9 @@ cozzle media remove photo.jpg all
 - Removing the location removes other details as well, because no check can tell which text names a place. The picture or the streams, the colors of the color profile and the date taken stay, and in images other than TIFF the exposure. Title, description, author, copyright, keywords, camera and lens go. The answer lists the old values in `also_removed`, so you can set the harmless ones again.
 - cozzle then reads the new file again. If it finds a sign of a place, it reports an error and keeps the original. This check finds the usual forms, not every possible one.
 - Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip (a motion photo), several pages in a TIFF, a second index, or a part cozzle does not know, as in some spatial videos, may hold the place. It is also refused when the file has a second name (a hard link), a color profile made of tables, or a text too long for the answer. Remove that text first. Many videos right from a phone have such a data track.
-- A photo from a phone or camera often holds further pictures, such as HDR data and previews. Removing the location would lose them, so cozzle refuses first and says so. Add `--drop-hdr` to go on: `cozzle media remove photo.jpg location --drop-hdr`. The photo may then look less bright on an HDR screen, and only the original in the Trash still has the data.
+- HEIC photos, the usual format of iPhones, keep their HDR data and depth picture when the location goes. Numbers that a photo editor needs to change a portrait's blur later are removed.
+- The clip of a Live Photo is a file of its own (`.mov`) with its own location. Remove it there too. After the change, the photo and the clip no longer belong together as a Live Photo.
+- A JPEG photo from a phone or camera often holds further pictures, such as HDR data and previews. Removing the location would lose them, so cozzle refuses first and says so. Add `--drop-hdr` to go on: `cozzle media remove photo.jpg location --drop-hdr`. The photo may then look less bright on an HDR screen, and only the original in the Trash still has the data.
 - Removing cleans only the details of the file. It doesn't remove a place the picture shows or the sound names, nor data someone hid in the picture or stream itself.
 - A video whose streams can't be moved to make room is refused with the reason.
 
