@@ -296,7 +296,7 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     app.front(cx, user, "vim");
     assert!(!test_ui::shell_closed(user));
     // "Allow for This Tab" covers closing it, for the proven caller only.
-    app.act(cx, move |a, _, _| a.tab_grants.insert((me, user)));
+    app.act(cx, move |a, _, _| a.allow_tab(me, user));
     assert!(close(cx, user, Some(me), None).is_err());
     close(cx, user, Some(me), key.clone()).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));
@@ -860,10 +860,7 @@ fn tabs_an_agent_opens_name_that_agent_as_their_owner(cx: &mut TestAppContext) {
     run_claude(&app, cx, agent);
     let made = app.command(cx, Some(agent), &["tab", "new", "--name", "server"]).unwrap();
     let server = made["id"].as_u64().unwrap() as usize;
-    // No web view starts in tests: the tab `browser open` makes next has a failed page.
-    app.act(cx, |a, _, _| {
-        a.browser_failed.insert(crate::workspace::Tab::next_id(), "no webview".into());
-    });
+    // No web view starts in tests: the tab stays and shows a failed page.
     assert!(app.command(cx, Some(agent), &["browser", "open", "https://example.com/"]).is_err());
     let list = app.command(cx, None, &["tab", "list"]).unwrap();
     let tabs = list.as_array().unwrap();
@@ -957,20 +954,22 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-login-save");
     let settings = r#"{ "systemNotifications": false, "keepAwake": false, "browser": { "agentLoginConfirm": false } }"#;
     let app = test_ui::open_app_with(cx, &[&repo.work], settings);
-    let save = |cx: &mut TestAppContext, user: &str| {
+    let (tab, key) = app.read(cx, |a, _| (a.workspaces[0].tabs[0].id, a.workspaces[0].tabs[0].input_key.clone()));
+    let save_from = |cx: &mut TestAppContext, user: &str, tab_key: Option<String>| {
         let (tx, rx) = smol::channel::unbounded();
         let args = ["browser", "login", "save", "--site", "https://save.test", "--username", user, "--timeout", "1000"];
         let request = crate::ipc::Request {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
-            tab: None,
+            tab: Some(tab),
             term: None,
             secret: Some(Secret { password: "hidden-word".into(), totp: String::new() }),
             scope: None,
-            tab_key: None,
+            tab_key,
         };
         app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
     };
+    let save = |cx: &mut TestAppContext, user: &str| save_from(cx, user, Some(key.clone()));
     let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<Value, String>>| {
         let mut got = None;
         test_ui::wait_until(cx, app.window, |_| {
@@ -991,6 +990,11 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
     assert_eq!(for_origin("https://save.test").len(), 1);
     fake_store::hold("https://save.test slow", false);
     test_ui::wait_until(cx, app.window, |_| for_origin("https://save.test").len() == 2);
+
+    // A caller that only names the tab does not get its setting: the user is asked.
+    let rx = save_from(cx, "named", None);
+    assert!(answer(cx, &rx).is_err());
+    assert_eq!(for_origin("https://save.test").len(), 2);
 
     // An agent still cannot replace a saved login.
     let rx = save(cx, "quick");

@@ -1,0 +1,4 @@
+{"sessionId":"03d3f91e-2d18-4db0-876c-bd735860b278","projectHash":"7b52dac826aa33d93c54d1afaec756da0732bac5ad00ece16c3f83b3861f0932","startTime":"2026-12-15T16:21:48.786Z","lastUpdated":"2026-12-15T16:21:48.786Z","kind":"main"}
+{"id": "d04923d38bb0f6017037e74183378ef4", "timestamp": "2026-12-15T16:21:48.787Z", "type": "user", "content": [{"text": "<session_context>\nThis is the Gemini CLI.\n</session_context>"}]}
+{"$set":{"lastUpdated":"2026-12-15T16:21:48.790Z"}}
+{"id":"aff3ae84-5d35-47c7-96c3-d83ed824dfb6","timestamp":"2026-12-15T16:21:48.840Z","type":"user","content":[{"text":"Check the example"}]}

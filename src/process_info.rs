@@ -97,13 +97,57 @@ pub fn describe(_pid: i32) -> Option<(String, Vec<String>, Option<String>)> {
 /// The process that started `pid`.
 #[cfg(target_os = "linux")]
 pub fn parent(pid: i32) -> Option<u32> {
-    parent_in(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    stat_field(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?, 1)
 }
 
-/// `pid (name) state ppid …`; the name can hold spaces and parentheses.
+/// Number `at` after the name in `pid (name) state ppid pgrp session tty tpgid …`; the name can hold
+/// spaces and parentheses.
 #[cfg(any(target_os = "linux", test))]
-fn parent_in(stat: &str) -> Option<u32> {
-    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+fn stat_field(stat: &str, at: usize) -> Option<u32> {
+    stat.rsplit_once(')')?.1.split_whitespace().nth(at)?.parse().ok()
+}
+
+/// Whether `pid` is the only process in its terminal's foreground group now.
+#[cfg(target_os = "linux")]
+pub fn alone_in_front(pid: u32) -> bool {
+    let stat = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+    if stat(&pid.to_string()).and_then(|s| stat_field(&s, 5)) != Some(pid) {
+        return false;
+    }
+    let Ok(all) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let names = all.flatten().filter_map(|e| e.file_name().into_string().ok());
+    let group: Vec<_> = names
+        .filter(|name| name.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|name| stat(name).and_then(|s| stat_field(&s, 2)) == Some(pid))
+        .collect();
+    group == [pid.to_string()]
+}
+
+/// Whether `pid` is the only process in its terminal's foreground group now.
+#[cfg(target_os = "macos")]
+pub fn alone_in_front(pid: u32) -> bool {
+    const PGRP_ONLY: u32 = 2;
+    let Ok(id) = i32::try_from(pid) else {
+        return false;
+    };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let mut group = [0_i32; 8];
+    // SAFETY: each buffer is as long as the size passed, and `info` is read only when it was filled.
+    let (front, bytes) = unsafe {
+        let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+        let got = libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
+        let bytes = std::mem::size_of_val(&group) as i32;
+        ((got == size).then_some(info.e_tpgid), libc::proc_listpids(PGRP_ONLY, pid, group.as_mut_ptr().cast(), bytes))
+    };
+    let count = usize::try_from(bytes).unwrap_or_default() / std::mem::size_of::<i32>();
+    front == Some(pid) && group.iter().take(count).filter(|p| **p != 0).eq([&id])
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn alone_in_front(_pid: u32) -> bool {
+    false
 }
 
 /// The process that started `pid`. `login` belongs to root, so this asks for the short form, which is open
@@ -145,8 +189,35 @@ mod tests {
 
     #[test]
     fn reads_the_parent_after_a_name_with_spaces() {
-        assert_eq!(parent_in("7 (a) b (c) S 42 7 7 0"), Some(42));
-        assert_eq!(parent_in("7 (a"), None);
+        let stat = "7 (a) b (c) S 42 8 7 0 9 4194304";
+        assert_eq!([1, 2, 5].map(|at| stat_field(stat, at)), [Some(42), Some(8), Some(9)]);
+        assert_eq!(stat_field("7 (a) S 42 8 7 0 -1", 5), None, "no terminal");
+        assert_eq!(stat_field("7 (a", 1), None);
+    }
+
+    /// A shell in a pseudo terminal, with and without another program in its group.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_shell_is_alone_in_front_only_without_company() {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        let alone = |script: &str, expected: bool| {
+            let pty = native_pty_system().openpty(PtySize::default()).unwrap();
+            let mut command = CommandBuilder::new("/bin/sh");
+            command.args(["-c", script]);
+            let mut child = pty.slave.spawn_command(command).unwrap();
+            let pid = child.process_id().unwrap();
+            let start = std::time::Instant::now();
+            while alone_in_front(pid) != expected && start.elapsed().as_secs() < 20 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let got = alone_in_front(pid);
+            child.kill().unwrap();
+            child.wait().unwrap();
+            got
+        };
+        assert!(alone("read line; exit", true));
+        assert!(!alone("sleep 30 & read line; exit", false));
+        assert!(!alone_in_front(u32::MAX));
     }
 
     #[test]

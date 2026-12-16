@@ -1,6 +1,6 @@
 //! Right panel Agent, laid out like Settings: a left rail of configuration sections with Sessions
-//! at the bottom, a search field, the Claude Code | Codex switch, then the section's items in
-//! cards by scope.
+//! at the bottom, a search field, a tab for each agent found here (`agent_config::tabs`), then the
+//! section's items in cards by scope.
 
 use super::*;
 use crate::agent_config::{Scope, Section, Tool, text};
@@ -28,12 +28,8 @@ fn section_icon(section: Section) -> &'static str {
 
 /// A session of `tool` whose title, folder or branch contains `query` (any case; empty matches).
 pub(super) fn session_matches(session: &Session, tool: Tool, query: &str) -> bool {
-    let agent = match tool {
-        Tool::Claude => Agent::Claude,
-        Tool::Codex => Agent::Codex,
-    };
     let query = query.to_lowercase();
-    session.agent == agent
+    session.agent == tool.0
         && (query.is_empty()
             || [Some(&session.title), Some(&session.workspace), session.branch.as_ref()]
                 .into_iter()
@@ -60,6 +56,31 @@ fn section_title(label: &'static str, count: usize) -> Div {
         )
 }
 
+/// The panel without any agent: what is missing and how to get a tab.
+fn no_agents() -> Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .px(px(16.))
+        .text_center()
+        .child(icon("bot", 22., theme::text_muted()))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr("agent.tabs.empty")),
+        )
+        .child(
+            div()
+                .text_size(px(theme::TEXT_SMALL))
+                .text_color(theme::text_secondary())
+                .child(tr("agent.tabs.empty_hint")),
+        )
+}
+
 impl CozzleApp {
     fn agent_query(&self, cx: &App) -> String {
         self.agent_search.read(cx).value().trim().to_owned()
@@ -81,7 +102,30 @@ impl CozzleApp {
         cx.notify();
     }
 
-    pub(super) fn render_agent(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The agent the panel shows: the picked one while it has a tab, else the first tab.
+    pub(super) fn shown_agent(&self) -> Option<Tool> {
+        self.agent_tool
+            .filter(|tool| self.agent_tabs.contains(tool))
+            .or_else(|| self.agent_tabs.first().copied())
+    }
+
+    /// Agents running in a tab of any workspace.
+    pub(super) fn open_agents(&self, cx: &App) -> Vec<Tool> {
+        self.workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .filter_map(|tab| Self::terminal_cli(tab.terminal.as_ref()?, cx))
+            .map(|cli| Tool(cli.id))
+            .collect()
+    }
+
+    pub(super) fn render_agent(&self, cx: &Context<Self>) -> AnyElement {
+        if self.agent_config.is_none() {
+            return note(text::loading()).into_any_element();
+        }
+        let Some(tool) = self.shown_agent() else {
+            return no_agents().into_any_element();
+        };
         let query = self.agent_query(cx);
         let wide = self.inspector_width >= 440.;
         let rail_button = |id: &str, icon_name, label, pick: AgentSection| {
@@ -117,13 +161,13 @@ impl CozzleApp {
                 let count = self
                     .sessions
                     .iter()
-                    .filter(|s| session_matches(s, self.agent_tool, &query))
+                    .filter(|s| session_matches(s, tool, &query))
                     .count();
-                let body = self.render_sessions(&query, cx).into_any_element();
+                let body = self.render_sessions(tool, &query, cx).into_any_element();
                 (tr("app.agent_tab.sessions"), count, body)
             }
             AgentSection::Config(section) => {
-                let (count, body) = self.render_agent_section(section, &query, cx);
+                let (count, body) = self.render_agent_section(tool, section, &query, cx);
                 (section.label(), count, body.into_any_element())
             }
         };
@@ -145,7 +189,7 @@ impl CozzleApp {
                         Input::new(&self.agent_search)
                             .prefix(icon("search", 13., theme::text_muted())),
                     )
-                    .child(self.render_tool_switch(cx))
+                    .child(self.render_tool_switch(tool, cx))
                     .child(
                         div()
                             .id("agent-scroll")
@@ -156,22 +200,28 @@ impl CozzleApp {
                             .child(body),
                     ),
             )
+            .into_any_element()
     }
 
-    /// Claude Code | Codex.
-    fn render_tool_switch(&self, cx: &Context<Self>) -> Div {
+    /// One tab per agent, wrapped onto more lines when the panel is narrow so that every name stays
+    /// readable.
+    fn render_tool_switch(&self, shown: Tool, cx: &Context<Self>) -> Div {
         div()
             .flex()
+            .flex_wrap()
             .gap(px(2.))
             .p(px(2.))
             .rounded(px(theme::RADIUS_CONTROL + 1.))
             .bg(theme::segment_track())
-            .children([Tool::Claude, Tool::Codex].into_iter().map(|tool| {
-                let on = tool == self.agent_tool;
-                div()
-                    .id(SharedString::from(format!("agent-tool-{tool:?}")))
-                    .flex_1()
+            .children(self.agent_tabs.iter().map(|&tool| {
+                let on = tool == shown;
+                let id = format!("agent-tool-{}", tool.0);
+                let tab = div()
+                    .id(SharedString::from(id.clone()))
+                    .flex_grow(1.)
+                    .px(px(8.))
                     .h(px(theme::CONTROL_H))
+                    .whitespace_nowrap()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -187,16 +237,18 @@ impl CozzleApp {
                         s.bg(theme::segment_on()).font_weight(FontWeight::MEDIUM)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agent_tool = tool;
+                        this.agent_tool = Some(tool);
                         cx.notify();
                     }))
-                    .child(tool.label())
+                    .child(tool.label());
+                settings_view::focusable(tab, &self.settings_focus(&id, cx))
             }))
     }
 
     /// The section's rows (and how many) in one card per scope.
     fn render_agent_section(
         &self,
+        tool: Tool,
         section: Section,
         query: &str,
         cx: &Context<Self>,
@@ -204,7 +256,6 @@ impl CozzleApp {
         let Some((ws_root, items)) = &self.agent_config else {
             return (0, note(text::loading()));
         };
-        let tool = self.agent_tool;
         let rows = agent_config::section_rows(items, tool, section, query);
         if rows.is_empty() {
             let empty = if query.is_empty() {

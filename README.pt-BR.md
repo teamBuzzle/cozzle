@@ -94,7 +94,6 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <h3>Navegador integrado</h3>
       <p>As abas do navegador usam a visualização web do sistema, e os agentes controlam a mesma aba que você está olhando. Eles abrem páginas, clicam, digitam, leem o console e a rede, e desenham caixas, setas e rótulos para mostrar do que estão falando. Entre uma vez e todas as abas continuam conectadas, mesmo depois de reiniciar.</p>
       <ul>
-        <li>Os desenhos continuam na página depois de recarregar ou reiniciar, até a aba ir para outro endereço ou o agente apagá-los.</li>
         <li><b>Modo Design</b>: clique em um elemento e descreva a mudança; seu agente recebe o seletor, os estilos e uma captura.</li>
         <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes, com um selo WebMCP na barra de endereço que mostra a lista.</li>
         <li>Formulários que um site marca para agentes também viram ferramentas de página: o agente preenche o formulário, e você confere e envia, a menos que o site permita o envio. Se as ferramentas de página de um site estiverem mal configuradas, o cozzle mostra os problemas ao agente e no console da página.</li>
@@ -107,7 +106,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       </ul>
       <p><a href="docs/wiki/Browser.md">Mais →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Um agente trabalha no terminal e recarrega uma página local na aba do navegador ao lado"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Um agente trabalha no terminal e recarrega uma página local na aba do navegador ao lado"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="O selo WebMCP na barra de endereço, aberto com a lista de duas ferramentas que a página oferece: search_flights e book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,25 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
-        <li>As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local. Um SVG alterna entre imagem e texto. Vídeos (MP4, MOV, WebM) tocam no mesmo visualizador, com duração, codec, taxa de quadros e taxa de bits. <code>cozzle media</code> altera título, autor, palavras-chave e data, ou remove o local.</li>
-        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Os erros vêm em linguagem simples e com uma saída: <b>Recarregar do disco</b> ou <b>Manter minhas alterações</b> quando um arquivo mudou no disco, <b>Tentar novamente</b> quando um salvamento falha. Abas não salvas ficam marcadas e perguntam antes de fechar.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mais →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="O editor de arquivos mostra um problema na linha, e Corrigir com agente o envia para o agente"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Imagens</h3>
+      <p>Veja uma imagem sem sair do cozzle. As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local.</p>
+      <ul>
+        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
+        <li>Um SVG alterna entre imagem e texto.</li>
+        <li>As imagens que os mods do Claude Code desenham também aparecem no terminal.</li>
+        <li>Vídeos (MP4, MOV, WebM) tocam no mesmo visualizador, com duração, codec, taxa de quadros e taxa de bits. <code>cozzle media</code> altera título, autor, palavras-chave e data, ou remove o local.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">Mais →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="No terminal, um script lista as capturas de tela que salvou e a prévia de uma página de loja aparece abaixo do último caminho; ao lado, o visualizador mostra uma imagem de montanhas ao pôr do sol com seu tamanho, data da foto e câmera"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -182,13 +193,13 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Rode `claude` ou `codex` em um terminal do cozzle, como sempre. O cozzle explica ao agente como usar o navegador, os terminais e o editor; não há nada para configurar.
 - A aba de cada agente mostra o branch e um selo **Trabalhando**, **Aguardando Resposta** ou **Concluído**. As abas contam as notificações não lidas, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
-- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. No macOS, no Linux e no Windows, a notificação do sistema também tem os botões ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. O cartão mostra o pedido inteiro, e no macOS, no Linux e no Windows a notificação do sistema tem **Negar** ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Enquanto o pedido do agente não está visível no terminal dele, os botões do cartão ficam desligados e ele mostra **Responda no terminal**. Eles voltam quando o pedido aparece.
 - Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa.
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder.
 - Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
-- O painel Agente mostra as regras, skills, subagentes, comandos, servidores MCP e hooks que o Claude Code e o Codex carregam, e a lista Sessões retoma uma sessão anterior.
+- O painel Agente mostra as regras, skills, subagentes, comandos, servidores MCP e hooks que cada agente carrega, com uma aba para cada agente encontrado no computador ou no projeto, e a lista Sessões retoma uma sessão anterior.
 - O computador não entra em repouso enquanto um agente trabalha. Pular pedidos de permissão é uma chave opcional, desligada por padrão.
 
 **Pull requests e issues** ([detalhes](docs/wiki/GitHub.md))

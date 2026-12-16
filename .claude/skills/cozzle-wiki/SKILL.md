@@ -44,7 +44,11 @@ The Korean page says the same thing as the English page, in natural Korean, not 
 
 1. Validate: `python3 .claude/skills/okf-generate/scripts/validate.py docs/wiki`. Needs PyYAML (`uv run --with pyyaml python3 ...` works). Fix every error. Expect only `W120` for `_Sidebar.md` and `_Footer.md`: GitHub wiki layout files, not concepts.
 2. Run `python3 .claude/skills/cozzle-wiki/scripts/publish.py --test`.
-3. Commit the bundle change like any other change (`docs(wiki): ...`).
+3. Commit the bundle change like any other change (`docs(wiki): ...`). Leave `log.md` alone: concurrent branches conflict on it.
+
+## Log
+
+`git fetch origin && python3 .claude/skills/cozzle-wiki/scripts/publish.py --log docs/wiki` adds the missing `log.md` entries: one per commit on origin/main that changed a page, unless the commit brought its own entry. Repeatable, never drops or repeats an entry. No fixed time: when `publish.py` reports missing entries, commit the result in a pull request of its own (`docs(wiki): update the log`).
 
 ## Publish
 

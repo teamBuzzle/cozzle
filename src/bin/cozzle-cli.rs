@@ -42,15 +42,16 @@ mod ghostty;
 #[allow(dead_code)]
 mod agent_bin;
 
-#[path = "../process_info.rs"]
-#[allow(dead_code)]
-mod process_info;
 #[path = "../pty_proto.rs"]
 #[allow(dead_code)]
 mod pty_proto;
 
 #[path = "../pty_host.rs"]
 mod pty_host;
+
+#[path = "../process_info.rs"]
+#[allow(dead_code)]
+mod process_info;
 
 #[path = "../program_status.rs"]
 mod program_status;
@@ -1375,6 +1376,7 @@ fn hold_in_app(ask: &agent_ask::Ask, limit_secs: u64) -> Held {
     let mut body = json!({
         "tab": std::env::var("COZZLE_TAB").ok(),
         "term": std::env::var("COZZLE_TERM").ok(),
+        "tab_key": std::env::var("COZZLE_TAB_KEY").ok(),
         "args": ["ask", ask.to_json().to_string()],
     });
     // 앱이 `HOLD`마다 "다시 물어라"로 놓아준다. 같은 열쇠로 다시 물어 같은 카드를 잇는다.

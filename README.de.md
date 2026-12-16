@@ -94,7 +94,6 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <h3>Eingebauter Browser</h3>
       <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart.</p>
       <ul>
-        <li>Zeichnungen bleiben nach dem Neuladen oder einem Neustart auf der Seite, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet; ein WebMCP-Badge in der Adressleiste listet sie auf.</li>
         <li>Auch Formulare, die eine Website für Agenten markiert, werden zu Seitenwerkzeugen: Der Agent füllt das Formular aus, und Sie prüfen und senden es selbst ab, außer die Website erlaubt das Absenden. Sind die Seitenwerkzeuge einer Website falsch eingerichtet, meldet cozzle die Probleme dem Agenten und in der Konsole der Seite.</li>
@@ -107,7 +106,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       </ul>
       <p><a href="docs/wiki/Browser.md">Mehr →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Ein Agent arbeitet im Terminal und lädt eine lokale Seite im Browser-Tab daneben neu"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Ein Agent arbeitet im Terminal und lädt eine lokale Seite im Browser-Tab daneben neu"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="Das WebMCP-Badge in der Adressleiste, geöffnet mit der Liste von zwei Werkzeugen der Seite: search_flights und book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,25 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>
         <li>Dateien bis 20 MB öffnen sich zum Bearbeiten, bis 50 MB schreibgeschützt; Umbruch langer Zeilen und Sprachserver schalten sich dort ab, wo sie das Tippen bremsen würden.</li>
-        <li>Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort. Ein SVG wechselt zwischen Bild und Text. Videos (MP4, MOV, WebM) laufen in derselben Ansicht, mit Dauer, Codec, Bildrate und Bitrate. Titel, Autor, Stichwörter und Datum ändern oder den Ort entfernen Sie mit <code>cozzle media</code>.</li>
-        <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Fehler kommen in klaren Worten und mit einer Lösung: <b>Vom Datenträger neu laden</b> oder <b>Meine Änderungen behalten</b>, wenn sich eine Datei auf dem Datenträger geändert hat, <b>Erneut versuchen</b>, wenn das Speichern fehlschlägt. Ungespeicherte Tabs sind markiert und fragen vor dem Schließen nach.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mehr →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="Der Dateieditor zeigt ein Problem direkt in der Zeile, und Mit Agent beheben schickt es an den Agenten"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Bilder</h3>
+      <p>Sieh dir ein Bild an, ohne cozzle zu verlassen. Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort.</p>
+      <ul>
+        <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
+        <li>Ein SVG wechselt zwischen Bild und Text.</li>
+        <li>Auch Bilder, die Mods von Claude Code zeichnen, erscheinen im Terminal.</li>
+        <li>Videos (MP4, MOV, WebM) laufen in derselben Ansicht, mit Dauer, Codec, Bildrate und Bitrate. Titel, Autor, Stichwörter und Datum änderst du mit <code>cozzle media</code>; damit entfernst du auch den Ort.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">Mehr →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Im Terminal listet ein Skript die gespeicherten Screenshots auf, und unter dem letzten Dateipfad erscheint die Vorschau einer Shop-Seite; daneben zeigt die Bildansicht ein Bild von Bergen bei Sonnenuntergang mit Größe, Aufnahmedatum und Kamera"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -182,13 +193,13 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 **Agenten und Hinweise** ([Details](docs/wiki/AI-Agents.md))
 - Starte `claude` oder `codex` wie gewohnt in einem cozzle-Terminal. cozzle erklärt dem Agenten, wie er Browser, Terminals und Editor nutzt; einrichten musst du nichts.
 - Der Tab jedes Agenten zeigt seinen Branch und ein Badge **Arbeitet**, **Wartet auf Eingabe** oder **Fertig**. Tabs zählen ungelesene Benachrichtigungen, und **Wartet auf dich** sammelt alle offenen Anfragen oben in den Benachrichtigungen.
-- Berechtigungsanfragen, Fragen und Planfreigaben erscheinen als Karte mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder den angebotenen Optionen, und **Zum Terminal** springt zu dem Tab, der gefragt hat. Unter macOS, Linux und Windows hat auch die Systembenachrichtigung die Buttons ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Berechtigungsanfragen, Fragen und Planfreigaben erscheinen als Karte mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder den angebotenen Optionen, und **Zum Terminal** springt zu dem Tab, der gefragt hat. Die Karte zeigt die ganze Anfrage, und die Systembenachrichtigung hat unter macOS, Linux und Windows **Ablehnen** ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Solange die Abfrage des Agenten nicht in seinem Terminal steht, sind die Buttons der Karte aus, und sie zeigt **Im Terminal antworten**. Sobald die Abfrage erscheint, sind sie wieder an.
 - Systembenachrichtigungen für fertige Durchläufe, Anfragen und Fehler; jede Art und ihr Ton lassen sich einzeln abschalten ([Details](docs/wiki/Settings.md#general)). Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, meldet sich nur der neueste.
 - Subagenten erscheinen mit ihrem Zustand unter dem Tab, der sie gestartet hat, und ein Klick zeigt ihr Live-Protokoll, nur lesbar, neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)). Mitglieder eines Agenten-Teams öffnen sich als Tabs neben ihrem Lead.
 - Agenten steuern jeden Tab über seine ID: Sie tippen, senden Tasten wie Strg+C, warten auf Ausgaben, lesen den ungespeicherten Text eines Editors und speichern, laden neu oder verschieben Tabs. Bevor ein Agent in ein Terminal tippt, das er nicht selbst geöffnet hat, wählst du **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Die Statusleiste zeigt für jeden laufenden Agenten Modell, verbleibenden Kontext und Plan-Limits: 5 Stunden, Woche, Woche pro Modell und Zusatznutzung.
-- Das Agent-Panel zeigt die Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, die Claude Code und Codex laden, und über die Sitzungsliste setzt du eine frühere Sitzung fort.
+- Das Agent-Panel zeigt die Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, die jeder Agent lädt, mit einem Tab für jeden auf deinem Computer oder im Projekt gefundenen Agenten, und über die Sitzungsliste setzt du eine frühere Sitzung fort.
 - Der Rechner bleibt wach, solange ein Agent arbeitet. Berechtigungsabfragen zu überspringen ist ein optionaler Schalter, standardmäßig aus.
 
 **Pull Requests und Issues** ([Details](docs/wiki/GitHub.md))

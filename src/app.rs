@@ -42,6 +42,8 @@ mod agent_view;
 mod ai_edits_view;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "approval.rs"]
+mod approval;
 #[path = "asks.rs"]
 mod asks;
 #[path = "browser_ask_view.rs"]
@@ -243,12 +245,16 @@ pub struct CozzleApp {
     agent_section: AgentSection,
     /// The Agent panel's search field: filters configuration items or sessions.
     agent_search: Entity<InputState>,
-    /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
+    /// The agents' configuration in the workspace in view. `None` until it is read.
     agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
     /// A read of `agent_config` is running.
     agent_config_busy: bool,
-    /// The tool the Agent panel shows (Claude Code or Codex).
-    agent_tool: agent_config::Tool,
+    /// The Agent panel's tabs (`agent_config::tabs`), read together with `agent_config`.
+    agent_tabs: Vec<agent_config::Tool>,
+    /// When each agent last wrote a session. A change reads the session list again.
+    agent_used: Vec<(agent_config::Tool, std::time::SystemTime)>,
+    /// The tab the user picked, or the first one found (`shown_agent`).
+    agent_tool: Option<agent_config::Tool>,
     /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
     agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
     usage: Usage,
@@ -285,6 +291,15 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
+    /// Terminal tabs where a request ended but its prompt may still be up or come up.
+    ask_doubt: Vec<(usize, asks::Prompt)>,
+    /// Requests cozzle raised itself so far, for `own_ask_key`.
+    own_asks: u64,
+    /// The request card on top and since when (`asks::settled`).
+    ask_top: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+    /// The request whose text was visible to its end on the card, and the card body's scroll.
+    ask_seen: std::rc::Rc<std::cell::Cell<Option<u64>>>,
+    ask_scroll: gpui_kit::ScrollHandle,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -425,8 +440,6 @@ pub struct CozzleApp {
     split_ui: split::PaneUi,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
     bell_flash: Option<usize>,
-    /// "Allow for This Tab" answers: (agent tab, tab it may type into). See `tab_control`.
-    tab_grants: std::collections::HashSet<(usize, usize)>,
     /// Short message in the bottom-right corner, and when it was shown.
     toast: Option<(String, std::time::Instant)>,
     /// 설정의 셸 인자 칸.
@@ -757,7 +770,9 @@ impl CozzleApp {
             agent_search,
             agent_config: None,
             agent_config_busy: false,
-            agent_tool: agent_config::Tool::Claude,
+            agent_tabs: Vec::new(),
+            agent_used: Vec::new(),
+            agent_tool: None,
             agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
@@ -778,6 +793,11 @@ impl CozzleApp {
             window_active: false,
             asks: Vec::new(),
             ask_seq: 0,
+            ask_doubt: Default::default(),
+            own_asks: 0,
+            ask_top: Default::default(),
+            ask_seen: Default::default(),
+            ask_scroll: Default::default(),
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),
@@ -855,7 +875,6 @@ impl CozzleApp {
             term_scroll: Default::default(),
             split_ui: Default::default(),
             bell_flash: None,
-            tab_grants: Default::default(),
             toast: None,
             shell_args_input,
             container_image_input,
@@ -913,6 +932,9 @@ impl CozzleApp {
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::pty_client::shutdown();
             }
+            // Last, and before the run loop ends: the engine needs it to close its pages.
+            #[cfg(chromium)]
+            crate::cef_runtime::shut_down();
             async {}
         })
         .detach();
@@ -1077,10 +1099,10 @@ impl CozzleApp {
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(click) = clicks.recv().await {
-                // 알림의 허용·거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
-                if let Some((seq, allow)) = click.answer {
+                // 알림의 거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
+                if let Some(seq) = click.deny {
                     if this
-                        .update(cx, |this, cx| this.answer_from_notification(seq, allow, cx))
+                        .update(cx, |this, cx| this.deny_from_notification(seq, cx))
                         .is_err()
                     {
                         break;
@@ -1167,9 +1189,10 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 에이전트 패널의 구성 탭이 보일 때만 읽는다. 바뀐 게 없으면 다시 그리지 않는다.
+    /// Reads the agents' configuration and which of them have a tab, only while the Agent panel is
+    /// in view. Draws again only when something changed.
     fn reload_agent_config(&mut self, cx: &mut Context<Self>) {
-        if self.panel != Panel::Agent || self.agent_section == AgentSection::Sessions {
+        if self.panel != Panel::Agent {
             return;
         }
         let root = self.workspaces[self.active_workspace].root.clone();
@@ -1183,8 +1206,12 @@ impl CozzleApp {
         }
         cx.spawn(async move |this, cx| {
             let scan_root = root.clone();
-            let items = cx
-                .background_spawn(async move { agent_config::load_panel(&scan_root) })
+            let (items, used) = cx
+                .background_spawn(async move {
+                    let used = crate::agent_files::Homes::new()
+                        .map(|homes| crate::agent_files::last_used(&homes, &scan_root));
+                    (agent_config::load_panel(&scan_root), used.unwrap_or_default())
+                })
                 .await;
             this.update(cx, |this, cx| {
                 this.agent_config_busy = false;
@@ -1192,10 +1219,20 @@ impl CozzleApp {
                 if this.workspaces[this.active_workspace].root != root {
                     return this.reload_agent_config(cx);
                 }
+                let tabs = agent_config::tabs(&items, &used, &this.open_agents(cx), |id| {
+                    crate::policy::current().agent_allowed(id)
+                });
                 let next = Some((root, items));
-                if this.agent_config != next {
+                if this.agent_config != next || this.agent_tabs != tabs {
                     this.agent_config = next;
+                    this.agent_tabs = tabs;
                     cx.notify();
+                }
+                // Keep the tab in view when another agent becomes the first one.
+                this.agent_tool = this.shown_agent();
+                if this.agent_used != used {
+                    this.agent_used = used;
+                    this.reload_sessions(cx);
                 }
             })
             .ok();
@@ -1253,7 +1290,7 @@ impl CozzleApp {
         let seq = self.sessions_seq;
         cx.spawn(async move |this, cx| {
             let loaded = cx
-                .background_spawn(async move { sessions::load(&roots) })
+                .background_spawn(async move { crate::agent_files::load(&roots) })
                 .await;
             this.update(cx, |this, cx| {
                 // A read started earlier can finish later; only the newest one counts.
@@ -4467,8 +4504,9 @@ impl CozzleApp {
                 inner: test_ui::FakePty(id),
             };
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(engine, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
@@ -4476,7 +4514,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4485,7 +4523,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
@@ -5042,7 +5080,7 @@ impl CozzleApp {
             }
             PasteKind::Image => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.send_text("\x16", cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, "\x16", cx));
                 true
             }
             PasteKind::Ask(text, lines) => {
@@ -5057,6 +5095,7 @@ impl CozzleApp {
                 let terminal = terminal.clone();
                 cx.spawn(async move |_, cx| {
                     if answer.await == Ok(0) {
+                        #[allow(clippy::disallowed_methods, reason = "the user pastes")]
                         terminal.update(cx, |state, cx| state.paste_text(text, cx));
                     }
                 })
@@ -5102,9 +5141,9 @@ impl CozzleApp {
         terminal.update(cx, |state, cx| {
             for (i, word) in words.into_iter().enumerate() {
                 if i > 0 {
-                    state.paste_text(" ", cx);
+                    crate::term_activity::paste_text(state, " ", cx);
                 }
-                state.paste_text(word, cx);
+                crate::term_activity::paste_text(state, word, cx);
             }
         });
     }
@@ -5912,6 +5951,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
                 .and_then(|ws| ws.tabs.get(this.active_tab))
                 .and_then(|tab| tab.terminal.clone());
             if let Some(terminal) = terminal {
+                #[allow(clippy::disallowed_methods, reason = "a key of the user")]
                 terminal.update(cx, |state, cx| state.send_text(action.0, cx));
             }
         }),
@@ -8691,12 +8731,12 @@ impl CozzleApp {
         }
     }
 
-    /// Past sessions of the picked tool whose title, folder or branch contains `query`.
-    fn render_sessions(&self, query: &str, cx: &Context<Self>) -> impl IntoElement {
+    /// Past sessions of `tool` whose title, folder or branch contains `query`.
+    fn render_sessions(&self, tool: agent_config::Tool, query: &str, cx: &Context<Self>) -> impl IntoElement {
         let shown: Vec<&Session> = self
             .sessions
             .iter()
-            .filter(|s| agent_view::session_matches(s, self.agent_tool, query))
+            .filter(|s| agent_view::session_matches(s, tool, query))
             .collect();
         div()
             .flex()
@@ -8711,11 +8751,8 @@ impl CozzleApp {
     /// Agent icon, title and the resume mark; below, when, where and how long. Click or Enter
     /// resumes; the right-click menu keeps resume and the copy actions.
     fn session_row(&self, session: &Session, cx: &Context<Self>) -> AnyElement {
-        let program = match session.agent {
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-        };
-        let (icon_name, color) = crate::icons::program(program).unwrap_or(("terminal", 0x8E8E93));
+        let (icon_name, color) =
+            crate::agent_cli::by_id(session.agent).map_or(("terminal", 0x8E8E93), |cli| cli.icon);
         let mut meta = format!("{} · {}", sessions::time_ago(session.modified), session.workspace);
         if let Some(branch) = &session.branch {
             meta.push_str(" · ");
@@ -8947,6 +8984,7 @@ impl CozzleApp {
                             restore: Default::default(),
                             pty: Self::host_session(tab),
                             spawned_by: tab.spawned_by,
+                            grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
                         }
                     })
@@ -9254,6 +9292,7 @@ impl CozzleApp {
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
                         tab.spawned_by = saved.spawned_by;
+                        tab.grants = saved.grants.clone();
                         tab.agents = saved.agents.clone();
                         ids.insert(index, tab.id);
                         tab
@@ -10007,6 +10046,7 @@ mod tests {
             restore: Default::default(),
             pty: None,
             spawned_by: None,
+            grants: Vec::new(),
             agents: Vec::new(),
         };
         crate::session::Saved {

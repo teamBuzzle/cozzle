@@ -49,7 +49,7 @@ dump() { send 'wait 300' 'draw' 'wait 300' 'draw' "dump $tmp/out/$1.json"; wait_
 press() {
   x=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .x + .w / 2 | floor" "$tmp/out/$1.json")
   y=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .y + .h / 2 | floor" "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # Waits for a background CLI call to end and returns its exit status (in this shell, so `wait` works).
 finish() {

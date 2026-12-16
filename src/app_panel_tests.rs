@@ -75,7 +75,7 @@ fn the_notifications_panel_lists_alerts_without_marking_them_read(cx: &mut TestA
 }
 
 fn item(kind: Kind, scope: Scope, name: &str, detail: &str, path: &std::path::Path) -> Item {
-    Item { tool: Tool::Claude, kind, scope, name: name.into(), detail: detail.into(), path: path.to_owned() }
+    Item { tool: Tool::CLAUDE, kind, scope, name: name.into(), detail: detail.into(), path: path.to_owned() }
 }
 
 #[gpui_kit::test]
@@ -97,8 +97,9 @@ fn the_agent_panel_shows_open_groups_and_opens_their_files(cx: &mut TestAppConte
         a.show_panel(Panel::Agent);
         a.agent_section = AgentSection::Config(Section::Skills);
         a.agent_config = Some((root, items));
+        a.agent_tabs = vec![Tool::CLAUDE, Tool::CODEX, Tool("gemini")];
         // The shadowed project skill shown under the user one.
-        a.agent_shadow_open.insert((Tool::Claude, crate::agent_config::text::skills(), "review".into()));
+        a.agent_shadow_open.insert((Tool::CLAUDE, crate::agent_config::text::skills(), "review".into()));
         cx.notify();
     });
     test_ui::settle(cx, app.window);
@@ -114,7 +115,7 @@ fn the_agent_panel_shows_open_groups_and_opens_their_files(cx: &mut TestAppConte
     assert!(app.read(cx, |a, cx| a.agent_search.read(cx).value().is_empty()), "picking a section clears the search");
     // Codex has nothing here: the panel says so.
     app.act(cx, |a, _, cx| {
-        a.agent_tool = Tool::Codex;
+        a.agent_tool = Some(Tool::CODEX);
         cx.notify();
     });
     test_ui::settle(cx, app.window);
@@ -130,7 +131,7 @@ fn the_agent_panel_shows_open_groups_and_opens_their_files(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn the_agent_panel_lists_past_sessions(cx: &mut TestAppContext) {
-    use crate::sessions::{Agent, Session};
+    use crate::sessions::Session;
     let dir = Folder::new("panel-sessions");
     let app = test_ui::open_app(cx, &[&dir.0]);
     let cwd = dir.0.clone();
@@ -145,8 +146,8 @@ fn the_agent_panel_lists_past_sessions(cx: &mut TestAppContext) {
         cwd: cwd.clone(),
     };
     let sessions = vec![
-        session(Agent::Claude, "fix the build", Some("main"), None),
-        session(Agent::Codex, "write docs", None, Some(12)),
+        session("claude", "fix the build", Some("main"), None),
+        session("codex", "write docs", None, Some(12)),
     ];
     // The empty list says so; then the sessions draw.
     app.act(cx, |a, _, cx| {
@@ -298,8 +299,13 @@ fn keys_with_a_menu_open_go_to_the_menu_first(cx: &mut TestAppContext) {
     // A modified escape is not taken first, but it still closes the menu.
     app.keys(cx, "shift-escape");
     assert!(app.read(cx, |a, _| a.menu.is_none()));
-    // The closing menu fades out, then is dropped on the next frame.
-    assert!(app.read(cx, |a, _| a.anim.menu.is_some()));
+    // The closing menu fades out, then is dropped on the next frame. The fade runs on the real clock,
+    // so look before the window draws again.
+    open_tab_menu(&app, cx);
+    app.act(cx, |a, _, cx| {
+        a.close_menu(cx);
+        assert!(a.anim.menu.is_some());
+    });
     test_ui::wait_until(cx, app.window, |cx| {
         app.act(cx, |_, _, cx| cx.notify());
         app.read(cx, |a, _| a.anim.menu.is_none())
@@ -897,6 +903,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         restore: Default::default(),
         pty: None,
         spawned_by: None,
+        grants: Vec::new(),
         agents: Vec::new(),
     };
     let base = crate::workspace::Tab::next_id() + 1000;
@@ -1082,9 +1089,9 @@ fn state_shows_through_the_icon_itself() {
 
 #[test]
 fn the_session_search_matches_title_folder_or_branch_of_the_picked_tool() {
-    use crate::sessions::{Agent, Session};
+    use crate::sessions::Session;
     let session = Session {
-        agent: Agent::Claude,
+        agent: "claude",
         title: "Fix the build".into(),
         workspace: "shop".into(),
         branch: Some("feat/cart".into()),
@@ -1094,10 +1101,37 @@ fn the_session_search_matches_title_folder_or_branch_of_the_picked_tool() {
         cwd: std::env::temp_dir(),
     };
     let matches = |tool, query| super::agent_view::session_matches(&session, tool, query);
-    assert!(matches(Tool::Claude, ""));
-    assert!(matches(Tool::Claude, "BUILD"));
-    assert!(matches(Tool::Claude, "shop"));
-    assert!(matches(Tool::Claude, "cart"));
-    assert!(!matches(Tool::Claude, "docs"));
-    assert!(!matches(Tool::Codex, ""), "a Claude Code session is not listed under Codex");
+    assert!(matches(Tool::CLAUDE, ""));
+    assert!(matches(Tool::CLAUDE, "BUILD"));
+    assert!(matches(Tool::CLAUDE, "shop"));
+    assert!(matches(Tool::CLAUDE, "cart"));
+    assert!(!matches(Tool::CLAUDE, "docs"));
+    assert!(!matches(Tool::CODEX, ""), "a Claude Code session is not listed under Codex");
+}
+
+#[gpui_kit::test]
+fn the_agent_panel_keeps_the_picked_tab_while_it_exists(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-agent-tabs");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let root = dir.0.clone();
+    app.act(cx, move |a, _, cx| {
+        a.show_panel(Panel::Agent);
+        a.agent_config = Some((root, Vec::new()));
+        a.agent_tabs = Vec::new();
+        cx.notify();
+    });
+    // Without any agent the panel draws its empty state.
+    test_ui::settle(cx, app.window);
+    let shown = |tabs: &'static [&'static str], cx: &mut TestAppContext| {
+        app.act(cx, move |a, _, cx| {
+            a.agent_tabs = tabs.iter().map(|id| Tool(id)).collect();
+            cx.notify();
+        });
+        test_ui::settle(cx, app.window);
+        app.read(cx, |a, _| a.shown_agent().map(|t| t.0))
+    };
+    app.act(cx, |a, _, _| a.agent_tool = Some(Tool("qwen")));
+    assert_eq!(shown(&["gemini", "qwen"], cx), Some("qwen"));
+    assert_eq!(shown(&["gemini"], cx), Some("gemini"), "its tab is gone, so the first one shows");
+    assert_eq!(shown(&[], cx), None);
 }

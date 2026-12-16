@@ -156,6 +156,12 @@ pub fn answer_open(webview: usize, accept: bool, text: Option<&str>) -> bool {
     close(webview, accept, text.map(str::to_owned), false, "에이전트")
 }
 
+/// The document that opened the dialog is gone, so it gets the default answer.
+#[cfg(chromium)]
+pub fn document_gone(webview: usize) {
+    close(webview, false, None, false, "document gone");
+}
+
 /// 사용자가 카드에서 답한다. `mute`면 이번 실행 동안 그 origin의 대화상자를 띄우지 않는다.
 pub fn answer_card(webview: usize, accept: bool, text: Option<String>, mute: bool) {
     close(webview, accept, text, mute, "사용자");
@@ -288,7 +294,7 @@ pub fn present(
 
 /// The dialog title for a frame address: its origin, or "this page" for one without a host
 /// (`data:`, `about:` and the like).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(chromium)), allow(dead_code))]
 pub fn uri_origin(uri: &str) -> String {
     let Some((scheme, rest)) = uri.split_once("://") else {
         return tr("dialog.this_page").into();

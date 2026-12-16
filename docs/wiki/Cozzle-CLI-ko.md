@@ -97,7 +97,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 터미널 탭:
 - `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 돼요). 모르는 이름이면 실패하고 아무것도 보내지 않아요.
 - `tab read`는 화면 끝 `--lines`줄을 찍어요. `--scrollback`은 화면 위 줄까지 읽어요(탭이 위로 굴렀다 돌아와요). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패해요. 한 줄 전체는 `(?m)^…$`로 맞춰요.
-- `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요.
+- `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, 조직 정책이 막으면 `blocked`, 에이전트가 사용자의 답을 기다리면 `waiting`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요.
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
 - `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. `workspace close`, `worktree merge`(`--close-others` 포함), `worktree remove`가 닫을 탭도 모두 같은 규칙으로 먼저 확인해요. 하나라도 거절되면 아무것도 바뀌지 않아요. `worktree merge`와 `worktree remove`는 닫을 편집 탭에 저장하지 않은 편집이 있으면 `--yes`를 줘도 거절해요. `workspace close`는 대신 저장할지 묻는 창을 띄워요. 에이전트가 띄운 다른 에이전트가 연 탭은 처음 띄운 에이전트가 연 탭으로 쳐요. 프롬프트에서 기다리는 그 탭의 원래 셸만 쉬는 것으로 봐요. 스크립트를 돌리는 셸은 프로그램으로 봐요. Windows에서는 cozzle이 이를 가려내지 못해서, 에이전트가 열지 않은 탭은 늘 프로그램이 도는 것으로 봐요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
@@ -107,8 +107,10 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 ### 다른 탭에 입력하기
 
 터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봐요(`tab run`, `tab send`, `tab clear`).
-- 에이전트는 자기 탭과, 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력해요.
-- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 명령은 답을 기다려요.
+- 에이전트는 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력해요. 그 탭에서 다른 에이전트가 도는데 상태를 알리지 않으면 사용자에게 물어요. 에이전트가 도는 자기 탭에 입력할 때도 물어요. 자기 권한 요청에 스스로 답할 수 있어서예요. 사용자가 셸에서 직접 쓸 때는 묻지 않아요. Windows에서는 그 셸과 다른 프로그램을 가릴 수 없어서 이때도 물어요.
+- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 이 허용은 cozzle을 다시 켜도 두 터미널이 계속 돌고 있으면 이어져요. 컴퓨터를 다시 켠 뒤에는 다시 물어요. 명령은 답을 기다려요.
+- 탭이 사용자의 답(에이전트의 권한 요청이나 질문)을 기다리는 동안에는 그 탭 자신을 포함해 어떤 명령도 입력하지 못해요. 에이전트가 사용자 대신 답할 수 없어요.
+- 카드는 키를 대괄호로 적고, 글이 바로 실행되면 `[enter]`를 붙여요. 카드가 기다리는 동안 탭의 프로그램이 바뀌면 아무것도 입력하지 않아요.
 - 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄워요. cozzle을 다시 켜도 계속 도는 터미널은 키도 그대로예요. 터미널 호스트가 키를 기억했다가 cozzle에 돌려주므로, 다시 켠 뒤에도 그 에이전트는 자기 탭과 자기가 만든 탭에 카드 없이 입력하고, cozzle도 어느 탭을 만들었는지 기억해요. 옛 cozzle 때부터 계속 돈 터미널 호스트는 키를 기억하지 않아서, 호스트가 다시 켜질 때까지(마지막 터미널을 닫으면 끝나요) 그 터미널에서는 여전히 카드가 떠요.
 - `tab new --run`은 에이전트가 묻지 않고 입력할 수 있는 놀고 있는 터미널에서만 명령을 다시 쳐요(위 참고). 아니면 새 탭을 열어, 이름이나 명령이 같은 사용자 탭에는 치지 않아요.
 - 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있어요([조직에서 쓰기](For-Organizations-ko.md)).
@@ -327,10 +329,12 @@ cozzle open <파일> [--line N] [--focus]
 
 ```
 cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
-cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
+cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
+cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
+cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
 ```
 
-`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+`agent config`의 열: `tool`(에이전트 ID: claude·codex·gemini·opencode·cursor-agent·amp·aider·copilot·qwen·goose·crush·kiro-cli), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
 
 ## 설정 읽기
 
@@ -396,10 +400,11 @@ cozzle media remove <파일> <필드>...|all [--drop-hdr] [--replace-for-good]  
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
-cozzle checkpoint restore <id>         # 먼저 요청 카드에서 묻습니다. files, committed_since, undo를 돌려줌
+cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔 파일을 보이고 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle panel agent [에이전트] # 그 에이전트 탭으로 에이전트 패널 열기
 cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
 cozzle debug eval <식>                 # 먼저 사용자에게 물음
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
