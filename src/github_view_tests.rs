@@ -11,7 +11,7 @@ use super::*;
 use core::prelude::v1::test;
 use crate::shortcuts::ShowSourceControl;
 
-const REMOTE: &str = "https://github.com/acme/widgets.git";
+const REMOTE: &str = "git@github.com:acme/widgets.git";
 const HEAD: &str = "0123abcd";
 
 /// A work repository on branch `feature` with one commit over `main`, both pushed to the bare
@@ -23,6 +23,9 @@ fn repo(name: &str) -> Repo {
     let bare = repo.git(&["remote", "get-url", "origin"]);
     repo.git(&["config", "remote.origin.pushurl", &bare]);
     repo.git(&["remote", "set-url", "origin", REMOTE]);
+    // Reading from GitHub reaches the local bare remote too.
+    repo.git(&["config", "ssh.variant", "simple"]);
+    repo.git(&["config", "core.sshCommand", &format!("git upload-pack '{bare}' #")]);
     repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
     repo.git(&["checkout", "-q", "-b", "feature"]);
     repo.commit("a.txt", "one\ntwo\n", "Add widgets\n\nThe body.");
@@ -176,6 +179,25 @@ fn creating_a_pull_request_pushes_and_sends_the_form_to_gh(cx: &mut TestAppConte
     // The branch reached the local bare remote, not github.com.
     let bare = repo.git(&["config", "remote.origin.pushurl"]);
     assert!(repo.git(&["ls-remote", "--heads", &bare, "feature"]).ends_with("refs/heads/feature"));
+}
+
+#[gpui_kit::test]
+fn a_push_to_another_repository_opens_no_pull_request(cx: &mut TestAppContext) {
+    let repo = repo("gh-create-fork");
+    let bare = repo.git(&["config", "remote.origin.pushurl"]);
+    let rules = [rule(&["graphql"], status_text_none()), rule(&["pr", "create"], "https://github.com/acme/widgets/pull/13\n")];
+    let fake = FakeCli::new("gh-create-fork", json!({"rules": rules}));
+    // The pull request's repository has an older branch of the same name.
+    repo.git(&["push", "-q", "origin", "main:refs/heads/feature"]);
+    let fork = format!("{bare}-fork");
+    repo.git(&["init", "-q", "--bare", &fork]);
+    repo.git(&["config", "remote.origin.pushurl", &fork]);
+    let (app, root) = open(cx, &repo);
+    app.act(cx, |a, window, cx| a.open_pr_form(root.clone(), None, window, cx));
+    app.act(cx, |a, _, cx| a.submit_pr_form(cx));
+    let error = app.read(cx, |a, _| a.github.form.as_ref().expect("the form stays").error.clone());
+    assert!(error.expect("says why").contains("acme/widgets"));
+    assert!(fake.calls_with("gh", &["create"]).is_empty());
 }
 
 #[gpui_kit::test]

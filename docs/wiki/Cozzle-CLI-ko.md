@@ -190,7 +190,7 @@ cozzle worktree merge <브랜치|self> [--close-others [--yes]]  # self: 이 wor
 cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree를 떼고 브랜치는 남깁니다
 ```
 
-브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다뤄요. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 열어요. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보내요. 강제로 하는 것은 없어요.
+브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다뤄요. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 열어요. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보내요. Git이 무시하는 파일이 있는 폴더도 휴지통으로 가요. 강제로 하는 것은 없어요.
 
 한 가지 일을 여러 에이전트에게([워크스페이스와 탭](Workspaces-and-Tabs-ko.md#한-가지-일을-여러-에이전트에게) 참고):
 

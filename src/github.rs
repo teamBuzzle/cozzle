@@ -794,6 +794,31 @@ fn check_branch(root: &Path, name: &str) -> Result<(), String> {
     git_ops::refspec("heads", name).map(|_| ())
 }
 
+/// Whether the repository the pull request opens in has the branch as it is here. A push can go to another
+/// one (`remote.pushDefault`, `pushurl`), and an older branch of that name would be taken instead.
+fn ensure_pushed(root: &Path, slug: &Slug, branch: &str) -> Result<(), String> {
+    let name = format!("refs/heads/{branch}");
+    let here = ask(root, &["rev-parse", "--verify", "--quiet", &name]);
+    let remote = ask(root, &["config", "--get", &format!("branch.{branch}.remote")])
+        .filter(|r| plain(r, &['-', '_', '.']))
+        .unwrap_or_else(|| "origin".to_owned());
+    let out = crate::workspace::git_at(root)
+        .args(["ls-remote", &remote, &name])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output();
+    let out = match out {
+        Ok(out) if out.status.success() => out,
+        failed => return crate::git_ops::finish(failed).map(|_| ()),
+    };
+    let there = String::from_utf8_lossy(&out.stdout).split_whitespace().next().map(str::to_owned);
+    if here.is_some() && there == here {
+        Ok(())
+    } else {
+        Err(tr_args("github.create.not_pushed", &[("branch", &branch), ("repo", &slug.repo_arg())]))
+    }
+}
+
 /// Pushes the branch (setting its upstream the first time) and opens the pull request.
 /// Returns its URL.
 #[allow(clippy::too_many_arguments)]
@@ -812,6 +837,7 @@ pub fn create_pr(
         return Err(tr("github.create.need_title").to_owned());
     }
     crate::scm::push(root)?;
+    ensure_pushed(root, slug, head)?;
     match slug.kind {
         Kind::GitHub => {}
         Kind::GitLab => return crate::gitlab::create_mr(slug, head, base, title.trim(), body, draft),

@@ -83,9 +83,25 @@ pub fn changes(dir: &Path) -> Option<usize> {
     // `dirty` keeps git from running status inside submodules, whose own config is not blanked.
     ask(
         dir,
-        &["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty"],
+        &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"],
     )
     .map(|out| out.lines().count())
+}
+
+/// The files and folders Git ignores there, such as a local `.env`. They are in no commit. None when git fails.
+pub fn ignored(dir: &Path) -> Option<Vec<String>> {
+    let args = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty"];
+    let mut found: Vec<String> = ask(dir, &args)?.lines().filter_map(|l| l.strip_prefix("!! ")).map(str::to_owned).collect();
+    found.extend(unwatched(dir, ".")?);
+    Some(found)
+}
+
+/// Files at `rel` that Git was told not to look at, so that a change in one shows nowhere. None when git fails.
+fn unwatched(dir: &Path, rel: &str) -> Option<Vec<String>> {
+    let tracked = ask(dir, &["ls-files", "-v", "-z", "--", rel])?;
+    let is_unwatched = |l: &&str| l.starts_with('S') || l.starts_with(|c: char| c.is_ascii_lowercase());
+    let files = tracked.split('\0').filter(is_unwatched).filter_map(|l| l.get(2..));
+    Some(files.filter(|f| fs::symlink_metadata(dir.join(f)).is_ok()).map(str::to_owned).collect())
 }
 
 /// 폴더가 든 저장소의 원래 저장소. worktree면 그 원래 저장소, 아니면 저장소 맨 위.
@@ -316,10 +332,11 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     }
     let dirty = ask(
         to,
-        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--", rel],
+        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--", rel],
     )
         .ok_or_else(|| tr("worktree.error.no_repo"))?;
-    if !dirty.trim().is_empty() {
+    let unwatched = unwatched(to, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if !dirty.trim().is_empty() || !unwatched.is_empty() {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
     if let Some(parent) = target.parent() {
@@ -366,19 +383,38 @@ pub fn list(origin: &Path) -> Vec<Entry> {
 
 /// worktree를 떼어 낸다. 변경이 없으면 `git worktree remove`(강제 없이), 있으면 `discard`일 때만
 /// 폴더를 휴지통으로 보내고 기록을 정리한다. 브랜치는 남긴다.
-pub fn remove(worktree: &Path, discard: bool) -> Result<(), String> {
+/// One with ignored files goes to the Trash too: `git worktree remove` would delete them for good. True when
+/// it did. When the Trash does not take it, it stays.
+pub fn remove(worktree: &Path, discard: bool) -> Result<bool, String> {
+    remove_with(worktree, discard, crate::file_ops::trash)
+}
+
+fn remove_with(
+    worktree: &Path,
+    discard: bool,
+    trash: impl Fn(&Path, &Path) -> Result<(), String>,
+) -> Result<bool, String> {
     let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-    let n = changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?;
-    if n == 0 {
-        let path = worktree.to_string_lossy().into_owned();
-        return user_git(&origin, &["worktree", "remove", &path]).map(|_| ());
+    let git_dir = ask(worktree, &["rev-parse", "--absolute-git-dir"]).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\n', '\r']));
+    // Git refuses both. Pruning would delete commits that are only in the submodule.
+    if git_dir.join("locked").exists() {
+        return Err(tr("worktree.error.locked").into());
     }
-    if !discard {
+    if git_dir.join("modules").exists() {
+        return Err(tr("worktree.error.submodules").into());
+    }
+    let n = changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if n == 0 && ignored(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?.is_empty() {
+        let path = worktree.to_string_lossy().into_owned();
+        return user_git(&origin, &["worktree", "remove", &path]).map(|_| false);
+    }
+    if n > 0 && !discard {
         return Err(tr("worktree.error.dirty").into());
     }
     let parent = worktree.parent().ok_or_else(|| tr("worktree.error.not_worktree"))?;
-    crate::file_ops::trash(parent, worktree)?;
-    user_git(&origin, &["worktree", "prune"]).map(|_| ())
+    trash(parent, worktree)?;
+    user_git(&origin, &["worktree", "prune"]).map(|_| true)
 }
 
 /// 병합 결과.
@@ -409,7 +445,7 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
             Err(error)
         };
     }
-    remove(worktree, false)?;
+    remove(worktree, false).map_err(|error| tr_args("worktree.error.kept", &[("error", &error)]))?;
     let deleted = git_ops::run(
         &origin,
         &Op::DeleteBranch {
@@ -571,6 +607,74 @@ mod tests {
             .status
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_moved_as_a_link() {
+        let repo = crate::app::test_ui::Repo::new("wt-link");
+        repo.commit(".gitignore", "target\n", "first");
+        let base = repo.work.parent().expect("a parent").to_path_buf();
+        let (shared, bin) = (base.join("shared"), base.join("bin"));
+        fs::create_dir(&shared).expect("makes");
+        fs::write(shared.join("kept"), "x").expect("writes");
+        let (dir, _) = add_in(&repo.work, Some("linked"), None).expect("makes");
+        std::os::unix::fs::symlink(&shared, dir.join("target")).expect("links");
+        let moved = |_: &Path, path: &Path| fs::rename(path, &bin).map_err(|e| e.to_string());
+        assert_eq!(remove_with(&dir, false, moved), Ok(true));
+        assert!(fs::symlink_metadata(bin.join("target")).expect("is there").is_symlink());
+        assert!(shared.join("kept").is_file());
+    }
+
+    #[test]
+    fn ignored_and_hidden_files_are_not_deleted_for_good() {
+        let repo = crate::app::test_ui::Repo::new("wt-ignored");
+        repo.commit(".gitignore", ".env\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("held"), None).expect("makes");
+        fs::write(dir.join(".env"), "mine\n").expect("writes");
+        assert_eq!((changes(&dir), ignored(&dir)), (Some(0), Some(vec![".env".to_owned()])));
+        let kept = std::cell::Cell::new(false);
+        let trash = |_: &Path, path: &Path| {
+            kept.set(path.join(".env").is_file());
+            fs::remove_dir_all(path).map_err(|e| e.to_string())
+        };
+        // A Trash that does not take it leaves everything as it was.
+        assert!(remove_with(&dir, false, |_, _| Err("no Trash".into())).is_err());
+        assert!(dir.join(".env").is_file() && list(&repo.work).len() == 1);
+        assert_eq!(remove_with(&dir, false, trash), Ok(true));
+        assert!(kept.get(), "the folder went to the Trash with its file");
+        assert!(list(&repo.work).is_empty());
+        git(&repo.work, &["rev-parse", "--verify", "-q", "refs/heads/held"]);
+        // What Git would refuse stays too.
+        let (dir, _) = add_in(&repo.work, Some("kept"), None).expect("makes");
+        fs::write(dir.join(".env"), "mine\n").expect("writes");
+        let git_dir = PathBuf::from(ask(&dir, &["rev-parse", "--absolute-git-dir"]).expect("git").trim());
+        let never = |_: &Path, _: &Path| -> Result<(), String> { panic!("not moved") };
+        git(&repo.work, &["worktree", "lock", &dir.to_string_lossy()]);
+        assert_eq!(remove_with(&dir, true, never), Err(tr("worktree.error.locked").into()));
+        let kept = merge(&dir).expect_err("stays");
+        assert_eq!(kept, tr_args("worktree.error.kept", &[("error", &tr("worktree.error.locked"))]));
+        git(&repo.work, &["worktree", "unlock", &dir.to_string_lossy()]);
+        fs::create_dir(git_dir.join("modules")).expect("makes");
+        assert_eq!(remove_with(&dir, true, never), Err(tr("worktree.error.submodules").into()));
+        fs::remove_dir(git_dir.join("modules")).expect("removes");
+        // A change that Git was told not to look at counts as ignored.
+        fs::remove_file(dir.join(".env")).expect("removes");
+        for (on, off) in [("--skip-worktree", "--no-skip-worktree"), ("--assume-unchanged", "--no-assume-unchanged")] {
+            git(&dir, &["update-index", on, ".gitignore"]);
+            assert_eq!(ignored(&dir), Some(vec![".gitignore".to_owned()]), "{on}");
+            assert!(take(&repo.work, &dir, ".gitignore").is_err(), "{on}");
+            git(&dir, &["update-index", off, ".gitignore"]);
+        }
+        assert_eq!(ignored(&dir), Some(Vec::new()));
+        // The config cannot hide new files.
+        let (dir, _) = add_in(&repo.work, Some("new"), None).expect("makes");
+        git(&repo.work, &["config", "status.showUntrackedFiles", "no"]);
+        fs::write(dir.join("new.txt"), "mine\n").expect("writes");
+        assert_eq!(changes(&dir), Some(1));
+        assert!(remove(&dir, false).is_err() && dir.join("new.txt").is_file());
+        fs::write(repo.work.join("new.txt"), "theirs\n").expect("writes");
+        assert!(take(&dir, &repo.work, "new.txt").is_err(), "there is one already");
     }
 
     /// 임시 폴더의 저장소에서만 돈다.

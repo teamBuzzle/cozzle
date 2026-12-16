@@ -88,6 +88,7 @@ fn discard_with(
         .partition(|c| c.staged == '?');
     let tracked: Vec<String> = tracked.iter().map(|c| c.path.clone()).collect();
     if !tracked.is_empty() {
+        crate::git_guard::check_restore(root, &tracked)?;
         with_paths(root, &["restore", "--worktree"], &tracked)?;
     }
     for change in new {
