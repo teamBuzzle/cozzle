@@ -12,7 +12,7 @@ use super::*;
 // The parent glob brings in `gpui_kit::test`; plain `#[test]` inside that macro must stay the built-in one.
 use core::prelude::v1::test;
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = crate::app::test_ui::LIMIT;
 
 /// A runtime folder short enough for socket paths (the temporary home's is too long on macOS),
 /// removed on drop.

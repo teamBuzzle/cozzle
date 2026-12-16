@@ -85,7 +85,8 @@ gated() { printf 'until [ -e "%s/%s" ]; do sleep 0.2; done\n' "$tmp" "$1"; }
 chmod +x "$tmp/stub/copilot"
 # OpenCode's plugin runs the CLI it names with the event; the stub does the same with a request.
 {
-  printf '#!/bin/sh\nenv > "%s/out/opencode.env"\n' "$tmp"
+  # The plugin goes only to 1.x, which cozzle asks for first.
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo 1.19.6; exit; }\nenv > "%s/out/opencode.env"\n' "$tmp"
   printf 'cli=$(sed -n "s/^const CLI = \\"\\(.*\\)\\";\\$/\\1/p" "$OPENCODE_CONFIG_DIR/plugins/cozzle.js")\n'
   gated go-opencode
   printf '"%s" -c .permission_reply "%s/fixtures/opencode.json" | "$cli" agent-hook --agent opencode $$ > "%s/out/opencode.decision"\nsleep 60\n' "$jq" "$tmp" "$tmp"
@@ -118,12 +119,12 @@ check() { # name jq-expression dump
 }
 # Waits up to 20 seconds for the expression on the active tab's dump.
 until_true() { # name jq-expression dump
-  n=0
+  tries=0 # `dump` counts in n
   while :; do
     dump "$3"
     jq -e "$2" "$tmp/out/$3.json" >/dev/null && break
-    n=$((n + 1))
-    [ $n -le 20 ] || break
+    tries=$((tries + 1))
+    [ $tries -le 20 ] || break
     sleep 1
   done
   check "$@"
@@ -132,7 +133,7 @@ active='(.tabs[] | select(.active))'
 click() { # <dump> <probe>: clicks the center of a bottom-right element in that dump
   x=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .x + .w / 2 | floor' "$tmp/out/$1.json")
   y=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .y + .h / 2 | floor' "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # card <name> <tool> <dump>: a live card for that tool's request is up.
 card() { until_true "$1: a card for its permission request" "[.asks.pending[] | select(.tool == \"$2\" and .card and .live)] | length == 1" "$3"; }

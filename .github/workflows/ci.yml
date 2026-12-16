@@ -206,6 +206,9 @@ jobs:
           tool: cargo-deny
       - name: cargo deny
         run: cargo deny --locked check
+      # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
+      - name: Worktrees that share a build directory do not take each other's results
+        run: scripts/check-build-dir.sh
 
   reuse:
     # Every file must state its copyright and license (REUSE.toml); see https://reuse.software.

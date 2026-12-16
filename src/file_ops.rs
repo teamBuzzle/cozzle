@@ -161,7 +161,8 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
                 " else { $fs::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }",
             ),
         ])
-        .env("COZZLE_TRASH_PATH", path);
+        // The file API takes neither a verbatim (`\\\\?\\`) path nor the forward slashes git prints.
+        .env("COZZLE_TRASH_PATH", dunce::simplified(path).components().collect::<std::path::PathBuf>());
         c
     } else {
         let mut c = crate::background::command("gio");
