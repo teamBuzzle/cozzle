@@ -265,7 +265,7 @@ Agent commands, drawing, Design Mode, page tools, user scripts, separate session
 | Feature | In a Chromium tab |
 |---|---|
 | Browser extensions | Do not run |
-| Passkeys | Do not work |
+| Passkeys | Not supported |
 | A page that cannot be loaded | Shows the engine's own error page |
 
 **Security updates.** Each cozzle release works with exactly one Chromium version, so a Chromium security fix reaches you with the next cozzle release that has it. After such an update cozzle downloads the new engine by itself and asks you to restart; until then tabs use the system web view. When the engine is more than 5 weeks old, cozzle asks you to update. When it is 60 days old, new tabs use the system web view instead; a Chromium tab that is already open keeps running until you close it.
