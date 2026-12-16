@@ -237,13 +237,18 @@ fn replace(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) ->
 fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
     let new = if edit.drops_place() {
-        let (fields, block) = harmless(old, format, edit.is_all)?;
-        write(&bare(old, format, block)?, format, &edit.after_strip(fields))?
+        let parts = harmless(old, format, edit.is_all)?;
+        let fields = parts.0;
+        write(&bare(old, format, parts.1, parts.2)?, format, &edit.after_strip(fields))?
     } else {
         write(old, format, edit)?
     };
     // Nothing above touches picture data; this catches a file laid out to make it happen.
-    if pixels(old, format)? != pixels(&new, format)? {
+    let mut before = pixels(old, format)?;
+    if edit.drops_place() {
+        before.1 = bare_profile(before.1)?;
+    }
+    if before != pixels(&new, format)? {
         return Err("the change would alter the picture; nothing was changed".into());
     }
     if edit.drops_place() && (holds_place(&new) || profile_names_place(&new, format)?) {
@@ -262,24 +267,33 @@ fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
     }
 }
 
-/// The fields of a picture, and a new EXIF block with the harmless part of its own.
-fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<(meta::Fields, Option<Vec<u8>>)> {
+fn bare_profile(old: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
+    const TABLES: &str = "this file has a color profile that cozzle cannot check for a place; nothing was changed";
+    old.map(|old| crate::media_profile::bare(&old).ok_or_else(|| TABLES.to_owned())).transpose()
+}
+
+type Parts = (meta::Fields, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// The fields of a picture, and a new EXIF block and color profile with the harmless parts of its own.
+fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<Parts> {
     let mut reader = ImageReader::with_format(Cursor::new(old), format);
     reader.limits(crate::media::limits());
     let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
     let mut fields = meta::Fields::new();
     crate::media::describe(&mut decoder, format, old, &mut fields);
     let block = decoder.exif_metadata().ok().flatten();
-    Ok((fields, block.and_then(|b| meta::harmless_exif(b.strip_prefix(EXIF_HEAD).unwrap_or(&b), is_all))))
+    let profile = bare_profile(decoder.icc_profile().ok().flatten())?;
+    Ok((fields, block.and_then(|b| meta::harmless_exif(b.strip_prefix(EXIF_HEAD).unwrap_or(&b), is_all)), profile))
 }
 
-/// The file with only the parts that are known to be harmless, and `block` as its EXIF.
-fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+/// The file with only the parts that are known to be harmless, `block` as its EXIF and `profile` for its
+/// colors. Each part is checked for size and count. What stays as it was: the packed picture itself.
+fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     match format {
-        ImageFormat::Jpeg => bare_jpeg(old, block),
-        ImageFormat::Png => bare_png(old, block),
-        ImageFormat::WebP => bare_webp(old, block),
-        ImageFormat::Tiff => bare_tiff(old),
+        ImageFormat::Jpeg => bare_jpeg(old, block, profile),
+        ImageFormat::Png => bare_png(old, block, profile),
+        ImageFormat::WebP => bare_webp(old, block, profile),
+        ImageFormat::Tiff => bare_tiff(old, profile),
         _ => write(old, format, &Edit { changes: Vec::new(), is_all: false }),
     }
 }
@@ -577,9 +591,10 @@ const TIFF_KNOWN: [u16; 29] = [
 ];
 
 /// Puts the first picture of a TIFF file into a new one. Nothing the old file had outside it comes along.
-fn bare_tiff(old: &[u8]) -> Result<Vec<u8>> {
+fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     const SUB_IFDS: u16 = 0x014a;
     const OLD_JPEG: u16 = 0x0201;
+    const PROFILE: u16 = 34675;
     let dirs = Dirs::new(old).ok_or("this kind of TIFF file cannot be edited")?;
     let main = damaged(dirs.u32(4))?;
     let entries = damaged(dirs.entries(main))?;
@@ -609,18 +624,34 @@ fn bare_tiff(old: &[u8]) -> Result<Vec<u8>> {
     let is_tiled = entries.iter().any(|(tag, _)| *tag == 324);
     let (places, lengths) = if is_tiled { (324, 325) } else { (273, 279) };
     let parts = damaged(numbers(places).zip(numbers(lengths)).filter(|(p, l)| p.len() == l.len()))?;
+    let samples = numbers(277).and_then(|n| n.first().copied()).unwrap_or(1);
+    let bits = numbers(258).and_then(|n| n.first().copied()).unwrap_or(1).min(16);
     let mut new: Vec<(u16, u16, Vec<u8>)> = Vec::new();
     for (tag, at) in entries.iter().filter(|(tag, _)| TIFF_KNOWN.contains(tag)) {
         let (kind, value) = damaged(value(*at))?;
-        let (is_fit, most) = match tag {
-            // Tables of the decoder and the color profile.
-            347 | 34675 => (kind == 7, usize::MAX),
-            301 | 320 => (kind == 3, 3 * 65536 * 2),
-            _ => (matches!(kind, 3..=5), 128),
+        if *tag == PROFILE {
+            continue;
+        }
+        let numbers = value.len() / kind_size(kind).unwrap_or(1);
+        let is_fit = match tag {
+            // The tables of packed JPEG parts.
+            347 => kind == 7 && value.starts_with(&[0xff, 0xd8]) && segments(&[&value[..value.len() - 2], &[0xff, 0xda, 0, 2]].concat())
+                .is_ok_and(|(list, _)| value.ends_with(&[0xff, 0xd9]) && list.iter().all(|(mark, body)| matches!(mark, 0xc4 | 0xdb) && is_table(*mark, body))),
+            320 => kind == 3 && numbers == 3 << bits,
+            301 => kind == 3 && (numbers == 1 << bits || numbers == 3 << bits),
+            282 | 283 => kind == 5 && numbers == 1,
+            318 => kind == 5 && numbers == 2,
+            319 | 529 | 532 => kind == 5 && numbers <= 6,
+            258 | 338 | 339 => kind == 3 && numbers <= samples,
+            297 | 321 | 530 => kind == 3 && numbers == 2,
+            _ => matches!(kind, 3 | 4) && numbers == 1,
         };
-        damaged((is_fit && value.len() <= most).then_some(()))?;
+        if !is_fit {
+            return Err("this TIFF file has parts cozzle does not know; nothing was changed".into());
+        }
         new.push((*tag, kind, value));
     }
+    new.extend(profile.map(|profile| (PROFILE, 7, profile)));
     let start = meta::TIFF_HEAD.len();
     let long = |list: &[usize]| -> Option<Vec<u8>> {
         let list = list.iter().map(|n| Some(u32::try_from(*n).ok()?.to_le_bytes()));
@@ -736,6 +767,7 @@ const IRB_HEAD: &[u8] = b"Photoshop 3.0\0";
 
 const APP0: u8 = 0xe0;
 const APP1: u8 = 0xe1;
+const APP2: u8 = 0xe2;
 const APP13: u8 = 0xed;
 
 /// Marker and body of each segment in front of the picture's streams, and the streams with all behind them.
@@ -770,6 +802,35 @@ fn join(segments: Vec<(u8, Vec<u8>)>, streams: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Whether a segment that tells how to unpack the picture has the size its content asks for.
+fn is_table(marker: u8, body: &[u8]) -> bool {
+    let mut rest = body;
+    match marker {
+        0xc4 => {
+            while let Some(counts) = rest.get(1..17) {
+                let length = 17 + counts.iter().map(|n| usize::from(*n)).sum::<usize>();
+                let Some(next) = rest.get(length..) else { return false };
+                rest = next;
+            }
+            rest.is_empty()
+        }
+        0xdb => {
+            while let Some(kind) = rest.first() {
+                let Some(next) = rest.get(if *kind < 16 { 65 } else { 129 }..) else { return false };
+                rest = next;
+            }
+            true
+        }
+        0xda => body.first().is_some_and(|parts| body.len() == 4 + usize::from(*parts) * 2 && *parts <= 4),
+        0xdd | 0xdc => body.len() == 2,
+        0xcc => body.len().is_multiple_of(2) && body.len() <= 64,
+        0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+            body.get(5).is_some_and(|parts| body.len() == 6 + usize::from(*parts) * 3 && *parts <= 4)
+        }
+        _ => false,
+    }
+}
+
 /// Where the streams of a JPEG picture end. None when anything but tables and streams lies between them.
 fn streams_end(streams: &[u8]) -> Option<usize> {
     let mut at = 0;
@@ -779,30 +840,46 @@ fn streams_end(streams: &[u8]) -> Option<usize> {
         at += streams.get(at..)?.windows(2).position(mark)?;
         match streams[at + 1] {
             0xd9 => return Some(at + 2),
-            0xc4 | 0xcc | 0xda..=0xdd => at += 2 + usize::from(u16::from_be_bytes(streams.get(at + 2..at + 4)?.try_into().ok()?)),
+            marker @ (0xc4 | 0xcc | 0xda..=0xdd) => {
+                let length = usize::from(u16::from_be_bytes(streams.get(at + 2..at + 4)?.try_into().ok()?));
+                is_table(marker, streams.get(at + 4..at + 2 + length)?).then_some(())?;
+                at += 2 + length;
+            }
             _ => return None,
         }
     }
 }
 
-fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    const UNKNOWN: &str = "this JPEG file has parts cozzle does not know; nothing was changed";
+    const PROFILE: &[u8] = b"ICC_PROFILE\0";
+    const PIECE: usize = 65_000;
     let (mut segments, streams) = segments(old)?;
-    let end = streams_end(streams).ok_or("this JPEG file has parts cozzle does not know; nothing was changed")?;
+    let end = streams_end(streams).ok_or(UNKNOWN)?;
+    let is_table_mark = |marker: u8| matches!(marker, 0xc0..=0xdf);
+    let heads = segments.iter().filter(|(marker, _)| is_table_mark(*marker) && !matches!(marker, 0xc4 | 0xcc | 0xdb..=0xdd)).count();
+    if heads != 1 || segments.iter().any(|(marker, body)| is_table_mark(*marker) && !is_table(*marker, body)) {
+        return Err(UNKNOWN.into());
+    }
     if streams[end..].iter().any(|b| *b != 0) {
         return Err("a second picture or a clip is attached to this file and may hold the place; nothing was changed".into());
     }
+    let mut seen = Vec::new();
     segments.retain_mut(|(marker, body)| match marker {
+        // Only the first counts.
+        0xe0 | 0xee if seen.contains(marker) => false,
         // The tables and the size of the picture.
         0xc0..=0xdf => true,
         0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 14 => {
             body.truncate(14);
             // No small picture behind it.
             body[12..].fill(0);
+            seen.push(0xe0);
             true
         }
-        0xe2 => body.starts_with(b"ICC_PROFILE\0"),
         0xee if body.starts_with(b"Adobe") => {
             body.truncate(12);
+            seen.push(0xee);
             true
         }
         _ => false,
@@ -811,6 +888,11 @@ fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
         let place = usize::from(segments.first().is_some_and(|(marker, _)| *marker == APP0));
         segments.insert(place, (APP1, [EXIF_HEAD, &block].concat()));
     }
+    let profile = profile.unwrap_or_default();
+    let count = u8::try_from(profile.len().div_ceil(PIECE)).map_err(|_| DAMAGED)?;
+    let place = segments.iter().position(|(marker, _)| !matches!(*marker, APP0 | APP1)).unwrap_or(segments.len());
+    let pieces = (1..=count).zip(profile.chunks(PIECE)).map(|(n, piece)| (APP2, [PROFILE, &[n, count], piece].concat()));
+    segments.splice(place..place, pieces);
     join(segments, &streams[..end])
 }
 
@@ -855,13 +937,9 @@ fn crc(data: &[u8]) -> u32 {
     })
 }
 
-/// Chunks that are the picture, or tell how it looks and moves.
-/// With the most bytes each can have.
-const PNG_KNOWN: [(&[u8], usize); 19] = [
-    (b"IHDR", 13), (b"PLTE", 768), (b"IDAT", usize::MAX), (b"IEND", 0), (b"tRNS", 256), (b"gAMA", 4), (b"cHRM", 32),
-    (b"sRGB", 1), (b"iCCP", usize::MAX), (b"cICP", 4), (b"mDCV", 24), (b"cLLI", 8), (b"sBIT", 4), (b"bKGD", 6), (b"pHYs", 9),
-    (b"acTL", 8), (b"fcTL", 26), (b"fdAT", usize::MAX), (b"tIME", 7),
-];
+/// Chunks that tell how the picture looks and moves, with the bytes each has.
+const PNG_KNOWN: [(&[u8], usize); 8] =
+    [(b"gAMA", 4), (b"cHRM", 32), (b"sRGB", 1), (b"cICP", 4), (b"mDCV", 24), (b"cLLI", 8), (b"pHYs", 9), (b"acTL", 8)];
 const PNG_XMP: &[u8] = b"XML:com.adobe.xmp\0";
 
 /// Kind and body of each chunk up to the last one of the picture.
@@ -882,24 +960,105 @@ fn chunk(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [&(body.len() as u32).to_be_bytes()[..], kind, body, &sum.to_be_bytes()].concat()
 }
 
-fn bare_png(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
-    let mut out = old[..8].to_vec();
-    for (kind, body) in chunks(old)? {
-        let Some((_, most)) = PNG_KNOWN.iter().find(|(known, _)| *known == kind) else { continue };
-        let body = &body[..body.len().min(*most)];
-        match kind {
-            // The name of the profile can be anything.
-            b"iCCP" => {
-                let name = damaged(body.iter().position(|b| *b == 0))?;
-                out.extend(chunk(kind, &[b"ICC", &body[name..]].concat()));
+/// Whether the pieces of a packed picture end where its last row ends.
+fn is_whole_picture(head: &[u8], (width, height): (u32, u32), pieces: &[&[u8]]) -> bool {
+    let (Some(depth), Some(color), Some(is_woven)) = (head.get(8), head.get(9), head.get(12)) else { return false };
+    let samples = match color {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        _ => 4,
+    };
+    let bits = u64::from(*depth) * samples;
+    // Each pass: its first column and row, and the steps to the next.
+    let passes: &[[u32; 4]] = match is_woven {
+        0 => &[[0, 0, 1, 1]],
+        _ => &[[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]],
+    };
+    let size = passes.iter().map(|[x, y, across, down]| {
+        let (columns, rows) = (width.saturating_sub(*x).div_ceil(*across), height.saturating_sub(*y).div_ceil(*down));
+        if columns == 0 { 0 } else { u64::from(rows) * (1 + (u64::from(columns) * bits).div_ceil(8)) }
+    });
+    let size: u64 = size.sum();
+    let mut reader = flate2::Decompress::new(true);
+    let mut room = vec![0; 64 * 1024];
+    let mut has_ended = false;
+    for piece in pieces {
+        let mut rest = *piece;
+        while !rest.is_empty() {
+            let (read, made) = (reader.total_in(), reader.total_out());
+            let Ok(status) = reader.decompress(rest, &mut room, flate2::FlushDecompress::None) else { return false };
+            let read = (reader.total_in() - read) as usize;
+            if has_ended || reader.total_out() > size || (read == 0 && reader.total_out() == made) {
+                return false;
             }
-            _ => out.extend(chunk(kind, body)),
-        }
-        if kind == b"IHDR" {
-            out.extend(block.iter().flat_map(|block| chunk(b"eXIf", block)));
+            has_ended = status == flate2::Status::StreamEnd;
+            rest = &rest[read..];
         }
     }
-    Ok(out)
+    has_ended && reader.total_out() == size
+}
+
+fn bare_png(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    use std::io::Write as _;
+    const UNKNOWN: &str = "this PNG file has parts cozzle does not know; nothing was changed";
+    let chunks = chunks(old)?;
+    let Some((b"IHDR", head)) = chunks.first().filter(|(_, body)| body.len() == 13) else { return Err(DAMAGED.into()) };
+    let size = |body: &[u8], at: usize| Some((long(body, at)?, long(body, at + 4)?));
+    let mut out = [&old[..8], &chunk(b"IHDR", head)].concat();
+    out.extend(block.iter().flat_map(|block| chunk(b"eXIf", block)));
+    if let Some(profile) = profile {
+        let mut packed = flate2::write::ZlibEncoder::new(b"ICC\0\0".to_vec(), flate2::Compression::default());
+        packed.write_all(&profile).map_err(text)?;
+        out.extend(chunk(b"iCCP", &packed.finish().map_err(text)?));
+    }
+    let mut seen: Vec<&[u8]> = Vec::new();
+    // The pictures: the first one, and each further one of an animation.
+    let mut pictures: Vec<((u32, u32), Vec<&[u8]>)> = vec![(damaged(size(head, 0))?, Vec::new())];
+    let mut colors = 0;
+    for (kind, body) in &chunks[1..] {
+        let is_once = !matches!(*kind, b"IDAT" | b"fcTL" | b"fdAT");
+        let is_first = !seen.contains(kind);
+        let is_before = !seen.contains(&&b"IDAT"[..]);
+        let exact = match *kind {
+            b"PLTE" => {
+                colors = body.len() / 3;
+                is_before && body.len().is_multiple_of(3) && (1..=256).contains(&colors)
+            }
+            b"tRNS" => is_before && body.len() == match head[9] { 0 => 2, 2 => 6, _ => body.len().min(colors) },
+            b"IDAT" => {
+                pictures[0].1.push(body);
+                is_first || seen.last() == Some(&&b"IDAT"[..])
+            }
+            b"fcTL" => {
+                if !is_before {
+                    pictures.push((damaged(size(body, 4))?, Vec::new()));
+                }
+                body.len() == 26
+            }
+            b"fdAT" => {
+                let last = pictures.len() - 1;
+                pictures[last].1.push(damaged(body.get(4..))?);
+                last > 0
+            }
+            b"IEND" => body.is_empty(),
+            _ => match PNG_KNOWN.iter().find(|(known, _)| known == kind) {
+                Some((_, length)) => is_before && body.len() == *length,
+                None => continue,
+            },
+        };
+        if !exact || (is_once && !is_first) {
+            return Err(UNKNOWN.into());
+        }
+        seen.push(kind);
+        out.extend(chunk(kind, body));
+    }
+    let is_whole = pictures.iter().all(|(size, pieces)| is_whole_picture(head, *size, pieces));
+    if is_whole && seen.last() == Some(&&b"IEND"[..]) { Ok(out) } else { Err(UNKNOWN.into()) }
+}
+
+fn long(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
@@ -970,26 +1129,42 @@ fn join_webp(chunks: &Riff) -> Result<Vec<u8>> {
     Ok([b"RIFF", &length.to_le_bytes()[..], b"WEBP", &body].concat())
 }
 
-fn bare_webp(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
+fn bare_webp(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    const UNKNOWN: &str = "this WebP file has parts cozzle does not know; nothing was changed";
+    const HAS_PROFILE: u8 = 0x20;
+    /// Whether it has see-through parts, and whether it moves.
+    const LOOKS: u8 = 0x12;
     /// A frame starts with its place, size and time; chunks follow.
     const FRAME_HEAD: usize = 16;
+    type Chunks = Vec<([u8; 4], Vec<u8>)>;
+    let count = |list: &Chunks, kind: &[u8; 4]| list.iter().filter(|(k, _)| k == kind).count();
+    let is_picture = |list: &Chunks| count(list, b"VP8 ") + count(list, b"VP8L") == 1 && count(list, b"ALPH") <= count(list, b"VP8 ");
     let mut chunks = riff(damaged(old.get(12..))?)?;
-    chunks.retain(|(kind, _)| matches!(kind, b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"));
-    for (kind, most) in [(b"VP8X", 10), (b"ANIM", 6), (b"ICCP", usize::MAX)] {
-        let mut same = chunks.iter_mut().filter(|(k, _)| k == kind);
-        if let Some((_, body)) = same.next() {
-            body.truncate(most);
-        }
-        // Readers take one of two, and the other would go unchecked.
-        if same.next().is_some() {
-            return Err(DAMAGED.into());
-        }
-    }
+    chunks.retain(|(kind, _)| matches!(kind, b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF"));
     for (_, body) in chunks.iter_mut().filter(|(kind, _)| kind == b"ANMF") {
         let mut inner = riff(damaged(body.get(FRAME_HEAD..))?)?;
         inner.retain(|(kind, _)| matches!(kind, b"VP8 " | b"VP8L" | b"ALPH"));
+        if !is_picture(&inner) {
+            return Err(UNKNOWN.into());
+        }
         body.truncate(FRAME_HEAD);
         body.extend(join_riff(&inner));
+    }
+    let moves = count(&chunks, b"ANIM") == 1 && count(&chunks, b"ANMF") > 0;
+    let pictures = count(&chunks, b"VP8 ") + count(&chunks, b"VP8L") + count(&chunks, b"ALPH");
+    let is_still = count(&chunks, b"ANIM") + count(&chunks, b"ANMF") == 0 && is_picture(&chunks);
+    let sizes = chunks.iter().all(|(kind, body)| match kind {
+        b"VP8X" => body.len() == 10,
+        b"ANIM" => body.len() == 6,
+        _ => true,
+    });
+    if !(is_still || (moves && pictures == 0)) || !sizes || count(&chunks, b"VP8X") > 1 {
+        return Err(UNKNOWN.into());
+    }
+    if let Some((_, head)) = chunks.first_mut().filter(|(kind, _)| kind == b"VP8X") {
+        head[0] = head[0] & LOOKS | if profile.is_some() { HAS_PROFILE } else { 0 };
+        head[1..4].fill(0);
+        chunks.splice(1..1, profile.map(|profile| (*b"ICCP", profile)));
     }
     chunks.extend(block.map(|block| (*b"EXIF", block)));
     join_webp(&chunks)
@@ -1028,6 +1203,7 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 /// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`.
 pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
+    const LONG: &str = "too long to be listed before it goes; remove it first; nothing was changed";
     const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
                         values in also_removed and set the harmless ones again; cozzle does not check what the content shows or says";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all";
@@ -1048,6 +1224,10 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     };
     let read = || if crate::media::is_video(&path) { crate::media::load_video(&path).0 } else { crate::media::load(&path).details };
     let before = if edit.as_ref().is_some_and(|e| e.drops_place() && !e.is_all) { read() } else { Vec::new() };
+    let is_asked = |name: &str| edit.as_ref().is_some_and(|e| e.get(name).is_some());
+    if let Some((name, _)) = before.iter().find(|(name, value)| !is_asked(name) && value.ends_with('…')) {
+        return Err(format!("{name} is {LONG}"));
+    }
     if let Some(edit) = &edit {
         apply(&path, edit)?;
     }
@@ -1059,7 +1239,6 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         (loaded.details, loaded.picture.err())
     };
     let is_gone = |name: &str| name != "location" && details.iter().all(|(n, _)| *n != name);
-    let is_asked = |name: &str| edit.as_ref().is_some_and(|e| e.get(name).is_some());
     let lost = before.into_iter().filter(|(name, _)| is_gone(name) && !is_asked(name));
     let lost: serde_json::Map<_, _> = lost.map(|(name, value)| (name.to_owned(), value.into())).collect();
     let mut out = serde_json::Map::new();
@@ -1069,7 +1248,7 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         out.insert("problem".into(), problem.text().into());
     }
     out.insert("editable".into(), editable(&path).join(", ").into());
-    if edit.is_some_and(|edit| edit.drops_place()) {
+    if edit.is_some_and(|edit| edit.drops_place() && !edit.is_all) {
         out.insert("note".into(), NOTE.into());
         if !lost.is_empty() {
             out.insert("also_removed".into(), lost.into());
@@ -1301,16 +1480,72 @@ mod tests {
     }
 
     #[test]
-    fn a_place_in_a_packed_color_profile_is_refused() {
+    fn a_color_profile_keeps_only_its_colors() {
         let picture = [9; 4 * 4 * 3];
-        let wide: Vec<u8> = "GPSLatitude 37.5".encode_utf16().flat_map(u16::to_be_bytes).collect();
-        for (profile, is_fine) in [(b"GPSLatitude 37.5".to_vec(), false), (wide, false), (b"A plain profile".to_vec(), true)] {
-            let mut png = Vec::new();
-            let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
-            encoder.set_icc_profile(profile).expect("PNG holds a profile");
-            encoder.write_image(&picture, 4, 4, image::ExtendedColorType::Rgb8).expect("encodes");
-            assert_eq!(image(&png, &remove(&["location"])).is_ok(), is_fine);
+        let encode = |format: ImageFormat, profile: &[u8]| {
+            fn fill(mut encoder: impl image::ImageEncoder, profile: &[u8], picture: &[u8]) {
+                encoder.set_icc_profile(profile.to_vec()).expect("holds a profile");
+                encoder.write_image(picture, 4, 4, image::ExtendedColorType::Rgb8).expect("encodes");
+            }
+            let mut out = Vec::new();
+            match format {
+                ImageFormat::Png => fill(image::codecs::png::PngEncoder::new(&mut out), profile, &picture),
+                ImageFormat::Jpeg => fill(image::codecs::jpeg::JpegEncoder::new(&mut out), profile, &picture),
+                _ => fill(image::codecs::webp::WebPEncoder::new_lossless(&mut out), profile, &picture),
+            }
+            out
+        };
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+            for is_new in [false, true] {
+                let profile = crate::media_profile::tests::sample(is_new);
+                let new = image(&encode(format, &profile), &remove(&["location"])).expect("edits");
+                assert_eq!(pixels(&new, format).expect("decodes").1, crate::media_profile::bare(&profile), "{format:?}");
+            }
+            assert!(image(&encode(format, b"not a profile"), &remove(&["location"])).is_err(), "{format:?}");
         }
+    }
+
+    #[test]
+    fn text_in_the_parts_of_the_picture_is_dropped_or_refused() {
+        const TEXT: &[u8] = b"N2034 W1856";
+        let place = remove(&["location"]);
+        let is_safe = |file: &[u8]| image(file, &place).map_or(true, |new| !contains(&new, TEXT));
+        let [(_, png), (_, jpeg), (_, webp), (_, tiff)] = &samples()[..] else { panic!("four samples") };
+
+        let at = png.windows(4).position(|w| w == b"IDAT").expect("a picture") - 4;
+        let length = damaged(long(png, at)).expect("a length") as usize;
+        let (head, body, rest) = (&png[..at], &png[at + 8..at + 8 + length], &png[at + 12 + length..]);
+        let whole = chunk(b"IDAT", body);
+        assert!(image(&[head, &whole, rest].concat(), &place).is_ok());
+        assert!(image(&[head, &chunk(b"IDAT", &body[..9]), &chunk(b"IDAT", &body[9..]), rest].concat(), &place).is_ok());
+        let profile = chunk(b"iCCP", &[b"a\0\0", TEXT].concat());
+        for (before, picture, after) in [
+            (Vec::new(), chunk(b"IDAT", &[body, TEXT].concat()), Vec::new()), (Vec::new(), whole.clone(), chunk(b"IDAT", TEXT)),
+            (chunk(b"gAMA", TEXT), whole.clone(), Vec::new()), (chunk(b"tRNS", TEXT), whole.clone(), Vec::new()),
+            ([profile.clone(), profile.clone()].concat(), whole.clone(), Vec::new()), (Vec::new(), whole.clone(), profile),
+            (Vec::new(), whole.clone(), chunk(b"pHYs", &TEXT[..9])), (Vec::new(), whole, chunk(b"fdAT", TEXT)),
+        ] {
+            assert!(is_safe(&[head, &before, &picture, &after, rest].concat()));
+        }
+
+        let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
+        let table = [&[0; 65][..], TEXT].concat();
+        for part in [
+            segment(0xe2, &[b"ICC_PROFILE\0\x09\x01", TEXT].concat()), segment(0xdb, &table), segment(0xc4, &table), segment(0xc0, TEXT),
+            segment(0xdc, TEXT), segment(0xde, TEXT), segment(0xe0, &[b"JFIF\0", TEXT].concat()), segment(0xee, &[b"Adobe", TEXT].concat()),
+        ] {
+            assert!(is_safe(&[&jpeg[..2], &part, &jpeg[2..]].concat()), "{:x}", part[1]);
+        }
+
+        for part in [(*b"VP8 ", TEXT.to_vec()), (*b"VP8L", TEXT.to_vec()), (*b"ALPH", TEXT.to_vec()), (*b"ANIM", TEXT.to_vec()), (*b"ICCP", TEXT.to_vec())] {
+            let mut chunks = riff(&webp[12..]).expect("chunks");
+            chunks.push(part);
+            assert!(is_safe(&join_webp(&chunks).expect("joins")));
+        }
+
+        let mut dirs = Dirs::new(tiff).expect("a TIFF file");
+        dirs.edit(4, vec![(296, Some((3, TEXT[..10].to_vec())))]).expect("edits");
+        assert!(image(&dirs.data, &place).unwrap_err().contains("parts cozzle does not know"));
     }
 
     #[test]

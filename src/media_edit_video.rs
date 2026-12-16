@@ -242,10 +242,18 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
             b"stsd" if handler == b"soun" => bare_sounds(body)?,
             b"stsd" if handler == b"tmcd" => bare_times(body)?,
             // The kind of the track, without the name some program gave it.
-            b"hdlr" => [damaged(body.get(..24))?, &[0]].concat(),
+            b"hdlr" => {
+                let (part, kind) = (damaged(body.get(4..8))?, damaged(body.get(8..12))?);
+                if !matches!(part, b"\0\0\0\0" | b"mhlr" | b"dhlr") || !matches!(kind, b"vide" | b"soun" | b"tmcd" | b"url " | b"alis") {
+                    return Err(UNKNOWN_PART.into());
+                }
+                [&[0; 4], part, kind, &[0; 13]].concat()
+            }
+            b"mvhd" => blank(body, if body[0] == 1 { &[(38, 48), (84, 108)] } else { &[(26, 36), (72, 96)] }),
+            b"tkhd" => blank(body, if body[0] == 1 { &[(24, 28), (36, 44)] } else { &[(16, 20), (24, 32)] }),
             b"dref" => {
                 // Twelve bytes mean "in this file"; more are the name of another one.
-                if all_boxes(damaged(body.get(8..))?)?.iter().any(|(_, body)| body.len() != 4) {
+                if all_boxes(damaged(body.get(8..))?)?.iter().any(|(kind, body)| !matches!(*kind, b"url " | b"alis") || body.len() != 4) {
                     return Err(UNKNOWN_PART.into());
                 }
                 body.to_vec()
@@ -267,6 +275,94 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
         }
         seen.push(kind);
         new.extend(boxed(kind, &body));
+    }
+    Ok(new)
+}
+
+fn is_language(text: &[u8]) -> bool {
+    let is_place = |rest: &[u8]| rest.is_empty() || (rest[0] == b'-' && rest[1..].iter().all(u8::is_ascii_uppercase));
+    text.last() == Some(&0) && text[..2].iter().all(u8::is_ascii_lowercase) && is_place(&text[2..text.len() - 1])
+}
+
+/// The box with zeros in the parts that have no meaning.
+fn blank(old: &[u8], parts: &[(usize, usize)]) -> Vec<u8> {
+    let mut new = old.to_vec();
+    for (from, to) in parts {
+        new[*from..*to].fill(0);
+    }
+    new
+}
+
+/// A part of a picture or sound format, checked for the size its kind has. An error for other kinds:
+/// without them the video may not play, or play in another way.
+fn format_part(kind: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+    /// Setup of a decoder, which no one but the decoder reads.
+    const MAX_SETUP: usize = 64 * 1024;
+    let length = match kind {
+        b"fiel" | b"enda" | b"chrm" => 2,
+        b"dac3" => 3,
+        b"gama" | b"clli" | b"hfov" | b"frma" => 4,
+        b"st3d" => 5,
+        b"pasp" | b"amve" | b"srat" => 8,
+        b"damr" => 9,
+        b"vpcC" | b"cbmp" => 12,
+        b"prhd" => 16,
+        b"equi" => 20,
+        b"mdcv" | b"dvcC" | b"dvvC" | b"dvwC" => 24,
+        b"clap" => 32,
+        b"chan" => 12 + 4 + damaged(u32_at(body, 12))? as usize * 20,
+        b"colr" => {
+            return match body.get(..4) {
+                Some(b"nclx") if body.len() == 11 => Ok(body.to_vec()),
+                Some(b"nclc") if body.len() == 10 => Ok(body.to_vec()),
+                Some(b"prof" | b"rICC") => {
+                    let profile = crate::media_profile::bare(&body[4..]).ok_or(UNKNOWN_PART)?;
+                    Ok([&body[..4], &profile].concat())
+                }
+                _ => Err(UNKNOWN_PART.into()),
+            };
+        }
+        b"sv3d" | b"proj" => {
+            let mut new = Vec::new();
+            let mut seen = Vec::new();
+            for (part, body) in all_boxes(body)? {
+                let body = match (kind, part) {
+                    // The program that made it is named here.
+                    (b"sv3d", b"svhd") => vec![0; 5],
+                    (b"sv3d", b"proj") | (b"proj", b"prhd" | b"equi" | b"cbmp" | b"mshp") => format_part(part, body)?,
+                    _ => return Err(UNKNOWN_PART.into()),
+                };
+                if seen.contains(&part) {
+                    return Err(UNKNOWN_PART.into());
+                }
+                seen.push(part);
+                new.extend(boxed(part, &body));
+            }
+            return Ok(new);
+        }
+        b"avcC" | b"hvcC" | b"av1C" | b"vvcC" | b"hvcE" | b"lhvC" | b"esds" | b"d263" | b"chnl" | b"dec3" | b"dac4" | b"dmlp"
+        | b"ddts" | b"dfLa" | b"dOps" | b"alac" | b"pcmC" | b"mhaC" | b"SA3D"
+            if body.len() <= MAX_SETUP =>
+        {
+            body.len()
+        }
+        // A grid for the round picture, as long as its maker likes.
+        b"mshp" => body.len(),
+        _ => return Err(UNKNOWN_PART.into()),
+    };
+    if body.len() == length { Ok(body.to_vec()) } else { Err(UNKNOWN_PART.into()) }
+}
+
+/// The parts of a format, each once. The bit rate is only a hint and goes.
+fn format_parts(old: &[u8], part: impl Fn(&[u8], &[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    let mut new = Vec::new();
+    let mut seen = Vec::new();
+    for (kind, body) in all_boxes(old)?.into_iter().filter(|(kind, _)| *kind != b"btrt") {
+        if seen.contains(&kind) {
+            return Err(UNKNOWN_PART.into());
+        }
+        seen.push(kind);
+        new.extend(boxed(kind, &part(kind, body)?));
     }
     Ok(new)
 }
@@ -293,7 +389,8 @@ fn exact<'a>(kind: &[u8], body: &'a [u8]) -> Result<Option<&'a [u8]>> {
         b"sbgp" => if is_wide { 16 + number(12)? * 8 } else { 12 + number(8)? * 8 },
         // Entries of one or two bytes, which say how sound starts and where pictures stand alone.
         b"sgpd" if is_wide && matches!(body.get(4..8), Some(b"roll" | b"prol" | b"rap ")) && matches!(number(8)?, 1 | 2) => 16 + number(12)?.saturating_mul(number(8)?),
-        b"elng" if body.len() < 40 && body[4.min(body.len())..].iter().all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | 0)) => body.len(),
+        // `ko` or `en-US`.
+        b"elng" if matches!(body.len(), 7 | 10) && is_language(&body[4..]) => body.len(),
         b"sgpd" | b"elng" => return Ok(None),
         _ => body.len(),
     };
@@ -306,37 +403,13 @@ fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
     /// Size, color depth and the name of the encoder.
     const FORMAT_HEAD: usize = 78;
     const ENCODER: std::ops::Range<usize> = 42..74;
-    const KNOWN: [&[u8]; 27] = [
-        b"avcC", b"hvcC", b"av1C", b"vpcC", b"d263", b"esds", b"dvcC", b"dvvC", b"dvwC", b"hvcE", b"lhvC", b"colr", b"pasp",
-        b"clap", b"btrt", b"fiel", b"gama", b"mdcv", b"clli", b"amve", b"cclv", b"vexu", b"hfov", b"st3d",
-        b"sv3d", b"vvcC", b"chrm",
-    ];
+    const MAKER: std::ops::Range<usize> = 8..24;
     let mut new = damaged(old.get(..HEAD))?.to_vec();
     for (format, body) in all_boxes(&old[HEAD..])? {
         let mut kept = damaged(body.get(..FORMAT_HEAD))?.to_vec();
         kept[ENCODER].fill(0);
-        for (kind, body) in all_boxes(&body[FORMAT_HEAD..])? {
-            // Without it the video may not play, or play in another way.
-            if !KNOWN.contains(&kind) {
-                return Err(UNKNOWN_PART.into());
-            }
-            let most = match kind {
-                b"pasp" | b"mdcv" | b"clap" => 32,
-                b"btrt" | b"fiel" | b"gama" | b"clli" | b"hfov" | b"amve" => 12,
-                _ => usize::MAX,
-            };
-            if body.len() > most {
-                return Err(UNKNOWN_PART.into());
-            }
-            if kind == b"sv3d" {
-                // The program that made it is named here.
-                let parts = all_boxes(body)?.into_iter();
-                let parts = parts.map(|(kind, body)| if kind == b"svhd" { boxed(kind, &[0; 5]) } else { boxed(kind, body) });
-                kept.extend(boxed(b"sv3d", &parts.collect::<Vec<_>>().concat()));
-                continue;
-            }
-            kept.extend(boxed(kind, body));
-        }
+        kept[MAKER].fill(0);
+        kept.extend(format_parts(&body[FORMAT_HEAD..], format_part)?);
         new.extend(boxed(format, &kept));
     }
     Ok(new)
@@ -345,22 +418,18 @@ fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
 /// The same for a sound track, whose heads differ in length.
 fn bare_sounds(old: &[u8]) -> Result<Vec<u8>> {
     const HEAD: usize = 8;
-    const KNOWN: [&[u8]; 24] = [
-        b"esds", b"wave", b"chan", b"chnl", b"btrt", b"dac3", b"dec3", b"dac4", b"dmlp", b"ddts", b"dfLa", b"dOps", b"alac",
-        b"pcmC", b"srat", b"damr", b"frma", b"enda", b"mhaC", b"mhaP", b"SA3D", b"ludt", b"pasp", b"d263",
-    ];
-    let formats = all_boxes(damaged(old.get(HEAD..))?)?;
-    for (format, body) in formats {
-        // In a `wave` box the format comes again, then an empty box.
-        let is_part = |(kind, body): &(&[u8], &[u8])| {
-            // Sound from other systems has a small head there.
-            let most = if format.starts_with(b"ms") { 64 } else { 4 };
-            KNOWN.contains(kind) || (body.len() <= most && (*kind == format || *kind == [0; 4]))
-        };
-        let are_known = |data: &[u8]| all_boxes(data).is_ok_and(|list| list.iter().all(is_part));
-        let is_known = |head: &usize| {
-            let list = body.get(*head..).and_then(|data| all_boxes(data).ok());
-            list.is_some_and(|list| list.iter().all(|(kind, body)| KNOWN.contains(kind) && (kind != b"wave" || are_known(body))))
+    const MAKER: (usize, usize) = (10, 16);
+    let mut new = damaged(old.get(..HEAD))?.to_vec();
+    for (format, body) in all_boxes(&old[HEAD..])? {
+        let part = |kind: &[u8], body: &[u8]| {
+            // MOV puts the setup in a box of its own, with the format once more and an empty box at the end.
+            let inner = |kind: &[u8], body: &[u8]| {
+                // Sound from other systems has a small head there.
+                let most = if format.starts_with(b"ms") { 64 } else { 4 };
+                let is_again = kind == format && body.len() <= most;
+                if is_again || (kind == [0; 4] && body.is_empty()) { Ok(body.to_vec()) } else { format_part(kind, body) }
+            };
+            if kind == b"wave" { format_parts(body, inner) } else { format_part(kind, body) }
         };
         let heads: &[usize] = match body.get(8..10) {
             Some([0, 0]) => &[28],
@@ -368,11 +437,13 @@ fn bare_sounds(old: &[u8]) -> Result<Vec<u8>> {
             Some([0, 2]) => &[64],
             _ => &[],
         };
-        if !heads.iter().any(is_known) {
-            return Err(UNKNOWN_PART.into());
-        }
+        let kept = heads.iter().find_map(|head| {
+            let parts = format_parts(body.get(*head..)?, part).ok()?;
+            Some([blank(&body[..*head], &[MAKER]), parts].concat())
+        });
+        new.extend(boxed(format, &kept.ok_or(UNKNOWN_PART)?));
     }
-    Ok(old.to_vec())
+    Ok(new)
 }
 
 /// The head of a track that is neither pictures nor sound, without the name of its font.
@@ -794,7 +865,7 @@ mod tests {
 
         let picture = |more: &[u8]| boxed(b"avc1", &[&[0; 78][..], &boxed(b"avcC", b"setup"), more, &[0; 4]].concat());
         let list = |entry: &[u8]| [&words(&[0, 1])[..], entry].concat();
-        let round = super::bare_samples(&list(&picture(&boxed(b"sv3d", &[boxed(b"svhd", b"\x00\x00\x00\x00126.9"), boxed(b"proj", b"round")].concat())))).expect("edits");
+        let round = super::bare_samples(&list(&picture(&boxed(b"sv3d", &[boxed(b"svhd", b"\x00\x00\x00\x00126.9"), boxed(b"proj", &boxed(b"equi", b"round picture, 20 b."))].concat())))).expect("edits");
         assert!(has(&round, b"setup") && has(&round, b"round") && !has(&round, b"126.9"));
         let error = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).unwrap_err();
         assert_eq!(error, super::UNKNOWN_PART);
@@ -802,6 +873,22 @@ mod tests {
         let sound = |more: &[u8]| list(&boxed(b"mp4a", &[&[0; 28][..], &boxed(b"esds", b"setup"), more].concat()));
         assert!(super::bare_sounds(&sound(b"")).is_ok());
         assert_eq!(super::bare_sounds(&sound(&boxed(b"name", b"126.9"))).unwrap_err(), super::UNKNOWN_PART);
+        let sides = |part: &[u8]| super::bare_samples(&list(&picture(part)));
+        assert!(sides(&boxed(b"st3d", &[0, 0, 0, 0, 1])).is_ok());
+        for part in [
+            boxed(b"sv3d", &boxed(b"name", b"126.9")), boxed(b"sv3d", &boxed(b"proj", &boxed(b"name", b"126.9"))),
+            boxed(b"st3d", b"\0\0\0\0\x01126.9"), [boxed(b"pasp", &[0; 8]), boxed(b"pasp", &[0; 8])].concat(),
+            boxed(b"colr", b"nclx 126.9, 37.5"),
+        ] {
+            assert_eq!(sides(&part).unwrap_err(), super::UNKNOWN_PART);
+        }
+        assert!(!has(&super::bare_sounds(&sound(&boxed(b"btrt", b"Seoul, 126.9"))).expect("edits"), b"Seoul"));
+        assert!(super::bare_sounds(&sound(&boxed(b"srat", b"Seoul, 126.9"))).is_err());
+        let spoken = |text: &[u8]| super::bare(&boxed(b"elng", &[&[0; 4], text].concat()), b"mdia", b"", false).expect("edits");
+        assert!(has(&spoken(b"en-US\0"), b"en-US") && spoken(b"Seoul\0").is_empty() && spoken(b"N37 33\0").is_empty());
+        let maker = boxed(b"hdlr", &[&[0; 8][..], b"vide", b"N2034W1856..", b"\0"].concat());
+        assert!(!has(&super::bare(&maker, b"mdia", b"", false).expect("edits"), b"2034"));
+
         let times = super::bare_times(&list(&boxed(b"tmcd", &[&[0; 26][..], &boxed(b"name", b"126.9")].concat()))).expect("edits");
         assert!(!has(&times, b"126.9"));
         let named = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 12], b"Seoul"].concat());

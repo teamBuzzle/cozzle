@@ -78,6 +78,7 @@ mod media_edit;
 mod media_edit_video;
 mod media_meta;
 mod media_player;
+mod media_profile;
 mod media_svg;
 mod media_video;
 mod media_view;
