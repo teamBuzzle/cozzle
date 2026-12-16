@@ -193,7 +193,7 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     let id = open(&app, cx, &file);
     let file = file.to_str().expect("utf-8 temp path");
     let set = ["media", "set", file, "title=Hill", "--replace-for-good"];
-    let rx = app.command_later(cx, None, &set);
+    let rx = app.command_later(cx, Some(id), &set);
     assert!(rx.try_recv().is_err(), "the command waits for the user");
     let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
     app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
@@ -205,8 +205,39 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     app.act(cx, |a, window, cx| a.check_files(window, cx));
     assert_eq!(viewer(&app, cx, id, |m| m.detail("title").map(str::to_owned)).as_deref(), Some("Hill"));
     let outside = std::env::temp_dir().join("a.png");
-    let refused = app.command(cx, None, &["media", "remove", outside.to_str().expect("utf-8"), "all"]);
-    assert!(refused.is_err());
+    let refused = app.command_later(cx, Some(id), &["media", "remove", outside.to_str().expect("utf-8"), "all"]);
+    test_ui::settle(cx, app.window);
+    assert!(refused.try_recv().expect("answered").unwrap_err().contains("outside this workspace"));
+}
+
+#[gpui_kit::test]
+fn a_tab_that_is_only_named_changes_no_file(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("a.png", 30, 20);
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    let before = std::fs::read(&file).expect("own file");
+    let path = file.to_str().expect("utf-8 temp path");
+    let changes: [&[&str]; 4] = [
+        &["set", path, "title=Hill"],
+        &["remove", path, "location"],
+        &["set", path, "title=Hill", "--replace-for-good"],
+        &["explode", path],
+    ];
+    for (tab, tab_key) in [(Some(id), Some("not-this-tab's-key")), (Some(id), None), (None, None)] {
+        for change in changes {
+            let (tx, rx) = smol::channel::unbounded();
+            let args = std::iter::once("media").chain(change.iter().copied()).map(str::to_owned).collect();
+            let tab_key = tab_key.map(str::to_owned);
+            let request = crate::ipc::Request { args, tab, term: None, secret: None, scope: None, tab_key };
+            app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+            assert!(rx.try_recv().expect("refused at once").is_err(), "{change:?}");
+        }
+    }
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.asks.is_empty()), "no card");
+    assert_eq!(std::fs::read(&file).expect("own file"), before);
+    assert_eq!(std::fs::read_dir(&dir.0).expect("own folder").count(), 1, "nothing new beside it");
 }
 
 #[gpui_kit::test]
