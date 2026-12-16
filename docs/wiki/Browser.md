@@ -268,7 +268,7 @@ Agent commands, drawing, Design Mode, page tools, user scripts, separate session
 | Passkeys | Do not work |
 | A page that cannot be loaded | Shows the engine's own error page |
 
-**Security updates.** Each cozzle release works with exactly one Chromium version, so a Chromium security fix reaches you with the next cozzle release that has it. After such an update cozzle downloads the new engine by itself and asks you to restart; until then tabs use the system web view. When the engine is more than 5 weeks old, cozzle asks you to update. When it is more than 90 days old, cozzle does not start it any more.
+**Security updates.** Each cozzle release works with exactly one Chromium version, so a Chromium security fix reaches you with the next cozzle release that has it. After such an update cozzle downloads the new engine by itself and asks you to restart; until then tabs use the system web view. When the engine is more than 5 weeks old, cozzle asks you to update. When it is 60 days old, cozzle does not start it any more.
 
 **What cozzle checks.** The download must match a checksum that is part of cozzle, and the whole engine is checked again at each start before it is loaded. Pages always run in Chromium's sandbox; a page that cannot have it does not open. While Chromium is on, the engine is inside `cozzle.app`, so `codesign --verify` reports the app as changed. It reports no change again after you switch back and restart.
 

@@ -78,3 +78,9 @@ registry = "crates"
 package = "ghostty-vt"
 version = "0.9.0+ghostty-vt.1.0.1"
 changelog = "https://github.com/prabirshrestha/gpui-cn/releases"
+
+[chromium-engine]
+registry = "cef"
+package = "macosarm64"
+version = "158.0.7"
+changelog = "https://chromereleases.googleblog.com"

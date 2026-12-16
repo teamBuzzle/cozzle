@@ -30,8 +30,9 @@ const PUBLISHED: u64 = 1_796_256_000;
 /// Chromium gets a new main version about every four weeks and security fixes nearly every week, so
 /// five weeks without a newer engine means that known holes are open.
 const OLD_DAYS: u64 = 35;
-/// Three main versions behind. Such an engine is not started any more.
-const REFUSED_DAYS: u64 = 90;
+/// From here on the engine could have a hole that has been public for 60 days, the longest the project
+/// leaves one open, so it is not started any more.
+const REFUSED_DAYS: u64 = 60;
 const LICENSE: &str = "LICENSE.txt";
 const CREDITS: &str = "CREDITS.html";
 
@@ -390,7 +391,7 @@ mod tests {
         assert_eq!(age_at(0), Age::Fine);
         assert_eq!(age_at(PUBLISHED + 34 * DAY), Age::Fine);
         assert_eq!(age_at(PUBLISHED + 35 * DAY), Age::Old);
-        assert_eq!(age_at(PUBLISHED + 90 * DAY), Age::Refused);
+        assert_eq!(age_at(PUBLISHED + 60 * DAY), Age::Refused);
     }
 
     #[test]

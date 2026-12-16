@@ -1,10 +1,10 @@
-//! The optional Chromium engine (cargo feature `chromium-engine`, macOS only, off in releases).
+//! The optional Chromium engine (cargo feature `chromium-engine`, macOS on Apple silicon).
 //!
 //! This file loads the engine from the app bundle, starts it on the app's own run loop, keeps one
 //! request context per browser session and stops it again. A tab's page is in `browser_cef.rs`.
 //!
 //! The framework and its helper apps sit in `Contents/Frameworks` of the running bundle
-//! (`scripts/chromium-runtime.sh` puts them there). The helpers' sandbox only lets them read below
+//! (`cef_store.rs` puts the engine there). The helpers' sandbox only lets them read below
 //! the main bundle, so no other place works with the sandbox on.
 
 use std::cell::{Cell, RefCell};
@@ -24,7 +24,7 @@ use objc2_foundation::NSString;
 
 /// The engine version this build speaks to. The C interface changes between versions, so another
 /// one is refused before anything is loaded. `the_engine_version_matches_the_crate` ties it to
-/// the crate in Cargo.lock; `scripts/chromium-runtime.sh` reads it from here.
+/// the crate in Cargo.lock.
 pub const VERSION: &str = "158.0.7";
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
@@ -179,14 +179,14 @@ fn frameworks_of(exe: &Path) -> Option<PathBuf> {
 fn check_runtime(frameworks: &Path) -> Result<(), String> {
     let framework = frameworks.join(FRAMEWORK);
     let Some(found) = framework_version(&framework) else {
-        return Err("this cozzle has no Chromium engine; run scripts/chromium-runtime.sh on the app bundle".into());
+        return Err("the app has no Chromium engine".into());
     };
     if !version_matches(&found) {
         return Err(format!("the Chromium engine in the app is {found}, but this cozzle needs {VERSION}"));
     }
     // macOS refuses to load a quarantined library, with an error that does not say why.
     if is_quarantined(&framework.join(FRAMEWORK_BINARY)) {
-        return Err("the Chromium engine is quarantined by macOS; install it with scripts/chromium-runtime.sh".into());
+        return Err("the Chromium engine is quarantined by macOS".into());
     }
     Ok(())
 }

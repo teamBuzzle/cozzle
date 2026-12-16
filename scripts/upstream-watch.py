@@ -35,6 +35,9 @@ def latest(registry, package):
         return get(f"https://crates.io/api/v1/crates/{package}")["crate"]["max_stable_version"]
     if registry == "github":
         return get(f"https://api.github.com/repos/{package}/releases/latest")["tag_name"].lstrip("v")
+    if registry == "cef":
+        builds = get("https://cef-builds.spotifycdn.com/index.json")[package]["versions"]
+        return max((b["cef_version"].split("+")[0] for b in builds if b["channel"] == "stable"), key=key)
     raise ValueError(f"unknown registry {registry}")
 
 
@@ -70,7 +73,7 @@ def main():
         "| Name | Package | Tested | Latest | Changes |\n|---|---|---|---|---|\n"
         + "\n".join(rows)
         + "\n\nCheck each one as `docs/MAINTAINING.md` describes, then raise its version in "
-        "`tested-versions.toml`. This issue is rewritten by the weekly upstream watch."
+        "`tested-versions.toml`. This issue is rewritten by the daily upstream watch."
     )
 
 

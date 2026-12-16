@@ -39,6 +39,8 @@ export CARGO_ENCODED_RUSTFLAGS
 # assert messages and symbol names. The cc crate adds CFLAGS and CXXFLAGS; they split on spaces, so
 # these mappings need paths without spaces.
 maps="-ffile-prefix-map=$root=/cozzle -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target"
+# The optional Chromium engine's C++ wrapper is compiled from its SDK folder.
+[ -z "${CEF_PATH:-}" ] || maps="$maps -ffile-prefix-map=$CEF_PATH=/engine-sdk"
 CFLAGS="${CFLAGS:+$CFLAGS }$maps"
 CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
 export CFLAGS CXXFLAGS

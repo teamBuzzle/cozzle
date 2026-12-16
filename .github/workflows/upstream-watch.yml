@@ -1,4 +1,5 @@
-# Weekly check of the agent CLIs and the UI and terminal crates cozzle depends on.
+# Daily check of the agent CLIs, the UI and terminal crates and the Chromium engine cozzle depends on.
+# Daily because of the engine: its security fixes reach people only through a cozzle release.
 # Compares the latest published versions with tests/fixtures/agents/tested-versions.toml and keeps
 # one open issue, "Upstream updates to verify", listing what is newer. It reads public registry
 # metadata only: no agent CLI is installed or run, and no secret other than GITHUB_TOKEN is used.
@@ -6,7 +7,7 @@ name: Upstream watch
 
 on:
   schedule:
-    - cron: "0 1 * * 1"
+    - cron: "0 1 * * *"
   workflow_dispatch:
 
 permissions:
