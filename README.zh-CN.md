@@ -151,6 +151,7 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>SVG 可在图像与文本之间切换。</li>
         <li>Claude Code 的 mod 绘制的图像也会显示在终端中。</li>
+        <li>视频（MP4、MOV、WebM）也在同一查看器中播放，并显示时长、编解码器、帧率和比特率。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">更多 →</a></p>
     </td>

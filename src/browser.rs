@@ -721,7 +721,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn page_key(value: &serde_json::Value) -> Option<PageKey> {
+pub(crate) fn page_key(value: &serde_json::Value) -> Option<PageKey> {
     let flag = |name: &str| value[name].as_bool().unwrap_or(false);
     Some(PageKey {
         key: (value["kind"] == "key")
@@ -3639,7 +3639,7 @@ fn webview(view: &Entity<WebView>, cx: &App) -> objc2::rc::Retained<wry::WryWebV
 /// Makes the web view. macOS uses the default store (kept on disk) or the named session's store,
 /// and puts back the last run's session cookies before the store's first tab.
 #[cfg(target_os = "macos")]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -4289,7 +4289,7 @@ pub fn forget_web_context(session: &str) {
 /// or keep no cookies, so default tabs share the cozzle data folder and each named session gets
 /// its own folder.
 #[cfg(not(target_os = "macos"))]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -4592,7 +4592,7 @@ fn may_navigate(url: &str, root: Option<&str>, frame: &Frame) -> bool {
     }
 }
 
-fn percent_encode(text: &str, keep: &[u8]) -> String {
+pub(crate) fn percent_encode(text: &str, keep: &[u8]) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

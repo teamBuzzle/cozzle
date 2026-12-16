@@ -1347,7 +1347,7 @@
   "browser.session.tip": "別セッション: {name}。ここでのログインは他のタブに影響しません。",
   "media.loading": "読み込み中…",
   "media.problem.empty": "空のファイルです",
-  "media.problem.corrupt": "ファイルが破損しているか、画像ではありません",
+  "media.problem.corrupt": "ファイルが破損しているか、拡張子と中身が違います",
   "media.problem.unsupported": "このコンピュータでは開けない形式です",
   "media.problem.too_large": "画像が大きすぎて表示できません",
   "media.problem.too_complex": "このSVGは複雑すぎてプレビューできません",
@@ -1368,6 +1368,10 @@
   "media.field.camera": "カメラ",
   "media.field.lens": "レンズ",
   "media.field.exposure": "露出",
+  "media.field.duration": "長さ",
+  "media.field.codec": "コーデック",
+  "media.field.frame_rate": "フレームレート",
+  "media.field.bit_rate": "ビットレート",
   "media.field.color": "カラー",
   "media.field.profile": "カラープロファイル"
 }

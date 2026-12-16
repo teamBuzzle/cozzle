@@ -151,6 +151,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
         <li>터미널에 나온 이미지 경로에 포인터를 잠시 두면 옆에 그림이 보이고, ⌘클릭하면 뷰어로 열려요.</li>
         <li>SVG는 그림과 글을 오가며 볼 수 있어요.</li>
         <li>Claude Code 모드가 그린 그림도 터미널에 나와요.</li>
+        <li>동영상(MP4, MOV, WebM)도 같은 뷰어에서 재생하고 길이, 코덱, 프레임 속도, 비트레이트를 보여 줘요.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md#이미지-보기">더 보기 →</a></p>
     </td>

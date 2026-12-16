@@ -3411,8 +3411,8 @@ impl CozzleApp {
         }
         if self.file_clip.is_some() {
             let into = dir.clone();
-            entries.push(item(tr("common.paste"), move |this: &mut Self, _, cx| {
-                this.paste_file(into.clone(), cx)
+            entries.push(item(tr("common.paste"), move |this: &mut Self, window, cx| {
+                this.paste_file(into.clone(), window, cx)
             }));
         }
         let from = path.clone();
@@ -3522,7 +3522,7 @@ impl CozzleApp {
                 }
                 let real = dunce::canonicalize(&path).ok();
                 crate::file_ops::rename(&root, &path, &name)
-                    .map(|to| self.follow_move(&path, real, &to, cx))
+                    .map(|to| self.follow_move(&path, real, &to, window, cx))
             }
             FileEdit::Create { dir, is_dir } => crate::file_ops::create(&root, &dir, &name, is_dir)
                 .map(|made| {
@@ -3536,7 +3536,14 @@ impl CozzleApp {
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
-    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path, cx: &mut Context<Self>) {
+    fn follow_move(
+        &mut self,
+        from: &Path,
+        from_real: Option<PathBuf>,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::file_ops::repath;
         let to_real = dunce::canonicalize(to).ok();
         for ws in &mut self.workspaces {
@@ -3562,7 +3569,7 @@ impl CozzleApp {
                             media.reload(cx);
                         }),
                         None if tab.editor.is_some() && is_picture => {
-                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, cx)));
+                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, window, cx)));
                         }
                         None => {}
                     }
@@ -3576,7 +3583,7 @@ impl CozzleApp {
     }
 
     /// 잘라내거나 복사해 둔 항목을 `dir` 안에 붙여 넣는다. 잘라낸 것은 한 번만 붙는다.
-    fn paste_file(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    fn paste_file(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some((from, cut)) = self.file_clip.clone() else {
             return;
         };
@@ -3585,7 +3592,7 @@ impl CozzleApp {
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
                 self.file_clip = None;
-                self.follow_move(&from, real, &to, cx);
+                self.follow_move(&from, real, &to, window, cx);
             }
             if dir != root {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
@@ -4015,7 +4022,7 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
-                let media = is_media.then(|| cx.new(|cx| MediaView::new(&path, cx)));
+                let media = is_media.then(|| self.make_viewer(&path, window, cx));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
                 let reuse = preview
                     .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
@@ -4124,7 +4131,7 @@ impl CozzleApp {
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
         if crate::remote::locate(&file).is_none() && crate::media::is_media(&file) {
-            let media = cx.new(|cx| MediaView::new(&file, cx));
+            let media = self.make_viewer(&file, window, cx);
             let modified = ws_git::modified_time(&file);
             if let Some(tab) = self.tab_mut(id) {
                 tab.media = Some(media);
@@ -4226,6 +4233,15 @@ impl CozzleApp {
             }
         })
         .detach();
+    }
+
+    fn make_viewer(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Entity<MediaView> {
+        let media = cx.new(|cx| MediaView::new(path, window, cx));
+        cx.subscribe_in(&media, window, |this, _, key: &crate::browser::PageKey, window, cx| {
+            this.page_key(key, window, cx)
+        })
+        .detach();
+        media
     }
 
     fn check_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4692,6 +4708,9 @@ impl CozzleApp {
                         let under_list = !OVERLAYS_ABOVE_PAGE && b.page_tools_open();
                         b.set_shown(in_view && !covered && !under_list, cx)
                     });
+                }
+                if let Some(media) = &tab.media {
+                    media.read(cx).set_shown(self.is_shown(w, t), covered, cx);
                 }
             }
         }
