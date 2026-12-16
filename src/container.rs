@@ -540,6 +540,20 @@ pub struct Build {
     pub context: PathBuf,
 }
 
+impl Build {
+    /// The real file it builds from and a hash of its content. What the context holds is not covered.
+    pub fn recipe(&self, root: &Path) -> Result<(PathBuf, String), String> {
+        let outside = || crate::i18n::tr("app.files.outside").to_owned();
+        let real = dunce::canonicalize(&self.dockerfile).map_err(|e| e.to_string())?;
+        let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+        if !real.starts_with(root) || !real.is_file() {
+            return Err(outside());
+        }
+        let hash = crate::file_ops::digest(&real, Some(MAX_FILE))?;
+        Ok((real, hash.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Devcontainer {
     pub image: Option<String>,
@@ -693,6 +707,24 @@ fn strip_jsonc(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_dockerfile_counts_by_its_content() {
+        let root = std::env::temp_dir().join(format!("cozzle-recipe-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("makes");
+        std::fs::write(root.join("real"), "FROM a\n").expect("writes");
+        std::os::unix::fs::symlink("real", root.join("Dockerfile")).expect("links");
+        let build = super::Build { dockerfile: root.join("Dockerfile"), context: root.clone() };
+        let (real, hash) = build.recipe(&root).expect("reads");
+        assert!(real.ends_with("real"));
+        std::fs::write(root.join("real"), "FROM b\n").expect("writes");
+        assert_ne!(build.recipe(&root).expect("reads").1, hash);
+        std::fs::remove_file(root.join("Dockerfile")).expect("removes");
+        std::os::unix::fs::symlink("/etc/hosts", root.join("Dockerfile")).expect("links");
+        assert!(build.recipe(&root).is_err(), "outside");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     use super::*;
 
     static NO_GIT: GitMounts = GitMounts { common: None, read_only: Vec::new() };

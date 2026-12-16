@@ -38,11 +38,14 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 | Open | Click **New workspace** in the sidebar or press `⌘N`, then choose a folder |
 | Switch | Click one of its tabs, or press `⌥1`…`⌥0` (1st to 10th) |
 | Collapse or expand | Click the workspace name in the sidebar, or press `⌥⌘[` (current workspace) |
+| Reorder | Drag the workspace name; a line shows where it lands. Or right-click → **Move Up** or **Move Down** |
 | Close | Click the × next to the workspace name (always shown for the current workspace, on hover for the others), right-click → **Close workspace**, or press `⇧⌘W` |
 
 You cannot close the last workspace; its × is dimmed and its tooltip says so. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
-Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **Copy path** and **Show in Finder** (Explorer on Windows, the file manager on Linux). In a Git repository it also has the worktree items below.
+Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **Copy path**, **Show in Finder** (Explorer on Windows, the file manager on Linux), **Move Up** and **Move Down**. In a Git repository it also has the worktree items below.
+
+A workspace moves with its tabs, and cozzle saves the order right away. A repository takes the worktrees shown under it along. A worktree moves only among the worktrees of its repository. `⌥1`…`⌥0` follow the new order.
 
 ### Remote folders over SSH
 

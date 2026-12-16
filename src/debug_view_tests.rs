@@ -276,6 +276,39 @@ fn eval_from_an_agent_tab_runs_once_the_tab_is_allowed(cx: &mut TestAppContext) 
     assert_eq!(answer, Ok(json!({"result": "n + 1 = 7"})));
 }
 
+/// "Allow for This Tab" is about the program on the card. One that starts meanwhile asks again.
+#[gpui_kit::test]
+fn an_eval_answer_does_not_cover_a_session_started_meanwhile(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::an_eval_answer_does_not_cover_a_session_started_meanwhile"
+    )) else {
+        return;
+    };
+    // The adapter's reader threads wake the panel, as in the app.
+    cx.executor().allow_parking();
+    let project = Project::new(&home, json!({"configurations": [run_config("run", "main.c")]}));
+    let app = start_at_breakpoint(cx, &project);
+    let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    for restarts in [true, false] {
+        let rx = app.command_later(cx, Some(tab), &["debug", "eval", "n"]);
+        assert!(rx.try_recv().is_err(), "waits");
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+        if restarts {
+            let before = app.read(cx, |a, _| a.debug.session.clone()).expect("a session");
+            app.act(cx, |a, _, cx| a.debug_stop(cx));
+            until(&app, cx, "ended", |a| a.debug.phase() == Some(Phase::Ended));
+            app.act(cx, |a, _, cx| a.debug_start(cx));
+            until(&app, cx, "breakpoint", stopped_with_locals);
+            let now = app.read(cx, |a, _| a.debug.session.clone()).expect("a session");
+            assert!(!std::sync::Arc::ptr_eq(&before, &now));
+        }
+        app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::AllowSession, cx));
+        test_ui::settle(cx, app.window);
+        assert_eq!(app.read(cx, |a, _| a.debug.eval_grants.contains(&tab)), !restarts);
+    }
+}
+
 #[gpui_kit::test]
 fn missing_or_broken_configurations_leave_a_notice(cx: &mut TestAppContext) {
     let Some(home) = crate::test_home::isolated(concat!(

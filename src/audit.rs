@@ -163,7 +163,10 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     ];
     let plain = |a: &str| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
     // Commands whose second word is a subcommand; for the others it is already user text.
-    const WITH_SUB: &[&str] = &["browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent", "debug"];
+    const WITH_SUB: &[&str] = &[
+        "browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent", "debug", "files", "language",
+        "update", "notifications", "action",
+    ];
     let with_sub = args.first().is_some_and(|c| WITH_SUB.contains(&c.as_str()));
     let opens = args.first().map(String::as_str) == Some("browser")
         && args.get(1).map(String::as_str) == Some("open");
@@ -171,7 +174,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     // there only element refs survive. Commands without a subcommand take free text too.
     const TEXT_SUBS: &[&str] = &[
         "fill", "type", "press", "eval", "call", "select", "dialog", "find", "send", "run",
-        "rename", "new", "ask",
+        "rename", "new", "ask", "watch", "unwatch", "break", "copy", "move", "trash", "reveal", "replace",
     ];
     let free_text = !with_sub || args.get(1).is_some_and(|s| TEXT_SUBS.contains(&s.as_str()));
     let mut out = Vec::with_capacity(args.len());
@@ -292,6 +295,8 @@ mod tests {
         );
         assert_eq!(redact_args(&argv(&["debug", "eval", "x", "*", "2"])), ["debug", "eval", "redacted", "redacted", "redacted"]);
         assert_eq!(redact_args(&argv(&["debug", "status"])), ["debug", "status"]);
+        assert_eq!(redact_args(&argv(&["debug", "watch", "x", "2"])), ["debug", "watch", "redacted", "redacted"]);
+        assert_eq!(redact_args(&argv(&["files", "trash", "secret.txt"])), ["files", "trash", "redacted"]);
         assert_eq!(
             redact_args(&argv(&["settings", "set", "browser.startPage", "https://a.example"])),
             ["settings", "set", "browser.startPage", "redacted"]
