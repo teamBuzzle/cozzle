@@ -60,7 +60,7 @@ allow = ["bzip2-1.0.6"]
 # Two versions of one crate are common in a tree this size; report them without failing.
 multiple-versions = "warn"
 wildcards = "deny"
-# The vendored gpui-component patch is a path dependency without a version.
+# The vendored patches are path dependencies without a version.
 allow-wildcard-paths = true
 
 [sources]
