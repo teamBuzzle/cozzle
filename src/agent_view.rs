@@ -40,6 +40,11 @@ pub(super) fn session_matches(session: &Session, tool: Tool, query: &str) -> boo
                 .any(|field| field.to_lowercase().contains(&query)))
 }
 
+/// Like Settings, a query on a config section searches every section. Sessions filters its own list.
+pub(super) fn searches_sections(section: AgentSection, query: &str) -> bool {
+    !query.is_empty() && section != AgentSection::Sessions
+}
+
 /// How many of a card's rows show: all once opened or when they are few, else the first ones.
 pub(super) fn rows_shown(total: usize, opened: bool) -> usize {
     if opened { total } else { total.min(ROWS_BEFORE_SHOW_ALL) }
@@ -148,8 +153,8 @@ impl CozzleApp {
             return no_agents().into_any_element();
         };
         let query = self.agent_query(cx);
-        // Like Settings, a query on a config section searches every section and no rail item is on.
-        let searching = !query.is_empty() && self.agent_section != AgentSection::Sessions;
+        // While a search shows every section, no rail item is on.
+        let searching = searches_sections(self.agent_section, &query);
         let wide = self.inspector_width >= 440.;
         let rail_button = |id: &str, icon_name, label, pick: AgentSection, count: usize| {
             let on = self.agent_section == pick && !searching;

@@ -347,10 +347,10 @@ impl CozzleApp {
                     let band = Bounds::new(point(bounds.origin.x, b.top()), size(bounds.size.width, b.size.height));
                     window.paint_quad(fill(band, Rgba { a: 0.22, ..theme::modified() }));
                 }
-                // The round mark is the breakpoint itself, the common editor convention, not a state
-                // dot: status-dots.md section 5 exempts markers like this. Section 3 holds too: the user
-                // acts on it (1), a word per line would be noisier (2), and the Debug panel lists each
-                // breakpoint by file and line (3).
+                // The round mark is the breakpoint itself, the common editor convention. Kept under
+                // status-dots.md section 3: the user acts on it (1), a word per line would be noisier
+                // (2), and the Debug panel lists each breakpoint by file and line (3). Grey for a line
+                // the debugger could not use has no text yet, so (3) does not hold for that colour.
                 for (row, unverified) in &dots {
                     if let Some(b) = line_box(*row) {
                         let d = px(9.);
@@ -641,7 +641,7 @@ impl CozzleApp {
                     row(("debug-bp", i), picked)
                         .gap(px(6.))
                         // The same breakpoint marker as the gutter, beside its file and line
-                        // (status-dots.md section 5: a list marker, not a state dot).
+                        // (status-dots.md section 3, with the same gap for grey).
                         .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(if unverified {
                             theme::text_muted()
                         } else {
