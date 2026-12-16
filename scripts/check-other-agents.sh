@@ -85,7 +85,8 @@ gated() { printf 'until [ -e "%s/%s" ]; do sleep 0.2; done\n' "$tmp" "$1"; }
 chmod +x "$tmp/stub/copilot"
 # OpenCode's plugin runs the CLI it names with the event; the stub does the same with a request.
 {
-  printf '#!/bin/sh\nenv > "%s/out/opencode.env"\n' "$tmp"
+  # The plugin goes only to 1.x, which cozzle asks for first.
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo 1.19.6; exit; }\nenv > "%s/out/opencode.env"\n' "$tmp"
   printf 'cli=$(sed -n "s/^const CLI = \\"\\(.*\\)\\";\\$/\\1/p" "$OPENCODE_CONFIG_DIR/plugins/cozzle.js")\n'
   gated go-opencode
   printf '"%s" -c .permission_reply "%s/fixtures/opencode.json" | "$cli" agent-hook --agent opencode $$ > "%s/out/opencode.decision"\nsleep 60\n' "$jq" "$tmp" "$tmp"
