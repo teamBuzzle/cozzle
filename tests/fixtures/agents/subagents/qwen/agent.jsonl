@@ -1,0 +1,7 @@
+{"type":"user","timestamp":"2026-12-15T16:23:17.623Z","agentId":"general-purpose-call_1797351797531","message":{"role":"user","parts":[{"text":"CHILDWORK check the example"}]}}
+{"type":"assistant","timestamp":"2026-12-15T16:23:18.128Z","agentId":"general-purpose-call_1797351797531","message":{"role":"model","parts":[]}}
+{"type":"assistant","timestamp":"2026-12-15T16:23:18.135Z","agentId":"general-purpose-call_1797351797531","message":{"role":"model","parts":[{"functionCall":{"id":"call_1797351798124","name":"run_shell_command","args":{"command":"echo child-output","description":"Say hello"}}}]}}
+{"type":"system","timestamp":"2026-12-15T16:23:18.216Z","agentId":"general-purpose-call_1797351797531"}
+{"type":"system","timestamp":"2026-12-15T16:23:18.289Z","agentId":"general-purpose-call_1797351797531"}
+{"type":"tool_result","timestamp":"2026-12-15T16:23:18.289Z","agentId":"general-purpose-call_1797351797531","message":{"role":"user","parts":[{"functionResponse":{"id":"call_1797351798124","name":"run_shell_command","response":{"output":"Directory: (root)\nOutput (stdout and stderr combined): child-output\nExecution Error: (none)\nExit Code: 0\nSignal: (none)\nProcess Group PGID: (none)"}}}]}}
+{"type":"assistant","timestamp":"2026-12-15T16:23:18.531Z","agentId":"general-purpose-call_1797351797531","message":{"role":"model","parts":[{"text":"Child report: the example works."}]}}

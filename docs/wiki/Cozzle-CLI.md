@@ -355,7 +355,7 @@ Relative paths start from the working folder of the shell that ran the command. 
 ## Agents
 
 ```
-cozzle agents [id|self]     # subagents started by that tab's Claude Code or Codex: id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
 cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each
