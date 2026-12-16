@@ -12,7 +12,7 @@ cozzle is a local desktop program written in Rust with the gpui UI toolkit. It h
 | Terminal host | `cozzle-cli pty-host` (`src/pty_host.rs`) | Holds the shells and their output so terminals survive an app restart or update. Started by the app, runs apart from it, ends when its last terminal closes. On Windows terminals run inside the app instead. |
 | CLI | `cozzle-cli` (`src/bin/cozzle-cli.rs`), also linked as the `cozzle` command inside cozzle terminals | Small client. Subcommands: `pty-host`, `statusline` and `agent-hook` (called by agent CLIs), and the `cozzle ...` commands that agents and users type, which are sent to the app. |
 
-Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars and updates), `ssh` (remote workspaces, `src/remote.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
+Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars, updates and the optional Chromium engine), `ssh` (remote workspaces, `src/remote.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
 
 ## Main modules
 
@@ -20,7 +20,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 - **Terminal**: the Ghostty engine through `gpui-cn`; the app side is `src/pty_client.rs`, the wire format `src/pty_proto.rs`, and helpers such as `src/term_link.rs`, `src/term_find.rs`, `src/program_status.rs`.
 - **Agents**: `src/sessions.rs` (finding session records), `src/agent_files.rs` (session records of the other agents), `src/session_db.rs` (reading their SQLite files with bounds), `src/agent_config.rs` (each agent's files for the Agent panel), `src/subagents.rs` (the other agents' records: `src/subagents/other.rs`), `src/agent_state.rs`, `src/ai_edits.rs`, `src/usage.rs` (usage from the status line), `src/agent_hooks.rs`, `src/agent_guide.md` (text injected into agents), `src/worktree.rs`.
 - **Git**: `src/workspace.rs` (status, hardened git calls), `src/git_ops.rs` (graph actions), `src/graph*.rs`, `src/scm.rs`, `src/avatar.rs`.
-- **Browser**: `src/browser*.rs` (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows through `wry`), saved logins in `src/logins*.rs` and `src/login_vault.rs`, WebMCP in `src/webmcp.rs`.
+- **Browser**: `src/browser*.rs` (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows through `wry`; on Apple silicon the user can choose Chromium instead, `src/browser_cef.rs`), the download and loading of that engine in `src/cef_store.rs` and `src/cef_runtime.rs`, saved logins in `src/logins*.rs` and `src/login_vault.rs`, WebMCP in `src/webmcp.rs`.
 - **Files and editor**: `src/file_ops.rs`, `src/code_editor.rs`, `src/search.rs`, `src/lsp/`, `src/dap/`.
 - **Control channel**: `src/ipc.rs` (server, tokens) and `src/commands.rs` (what each `cozzle` command does).
 - **Settings and policy**: `src/settings.rs` (user file plus project `.cozzle/settings.json`, allowlisted), `src/policy.rs` (organization policy), `src/audit.rs` (optional local audit log).
@@ -33,7 +33,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 2. **Terminal**: the app sends keystrokes to the terminal host over a Unix socket (`pty_proto` frames), the host writes them to the shell's pty and sends output back; the app renders it with the Ghostty engine. The host keeps the last 2 MiB of output per terminal in memory, so a restarted app can reattach.
 3. **Agents control the app**: a program in a cozzle terminal runs `cozzle <command>`. The CLI reads the app's address and token from environment variables (or the app file for terminals that outlived a restart) and sends one JSON request to `127.0.0.1`. `ipc.rs` checks the token and hands the request to `commands.rs`.
 4. **Agents report state to the app**: the agent CLI calls `cozzle-cli statusline` or `cozzle-cli agent-hook`, which write small state files for the app to read. The app also reads agent session records on disk (`sessions.rs`, `agent_files.rs`). Parsers ignore unknown fields.
-5. **Network**: the app itself makes only avatar requests and the update check through `curl`. Everything else comes from what the user or an agent asked for (browser pages, `git push`, the agents' own traffic). Every request is listed in [Security and privacy](wiki/Security-and-Privacy.md#outbound-network-requests).
+5. **Network**: the app itself makes only avatar requests, the update check and, when the user chose Chromium tabs, the engine download through `curl`. Everything else comes from what the user or an agent asked for (browser pages, `git push`, the agents' own traffic). Every request is listed in [Security and privacy](wiki/Security-and-Privacy.md#outbound-network-requests).
 6. **Updates**: the app downloads the release archive, `SHA256SUMS.txt` and its signature, verifies the signature with the built-in public key, then the archive hash, then swaps the program (`update/install.rs`).
 
 ## Where state lives
@@ -45,7 +45,7 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 - `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`: agent state files, mode 600, deleted after 7 days.
 - Terminal host socket and token, and each app's file (`app-<pid>.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
 - `~/.cache/cozzle/`: avatars and the per-user `cozzle` command link.
-- Browser cookies and site data: the operating system's web view store.
+- Browser cookies and site data: the operating system's web view store. Chromium tabs keep their own in `~/Library/Application Support/cozzle/`, next to the downloaded engine; nothing is copied between the two.
 - A project's own `.cozzle/settings.json`, `.cozzle/launch.json`, `.devcontainer/devcontainer.json` and `.claude/` are repository content, read under the limits below.
 
 ## Trust boundaries
