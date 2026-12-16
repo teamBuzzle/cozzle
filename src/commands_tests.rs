@@ -897,3 +897,172 @@ fn tabs_the_user_opens_have_no_owner(cx: &mut TestAppContext) {
     assert!(list.as_array().unwrap().iter().all(|t| t["owner"].is_null()));
     assert_eq!(menu_labels(&app, cx, id)[0], crate::i18n::tr("app.tab.rename"));
 }
+
+/// The store holds its answer back, as macOS does while it asks the user for keychain access.
+#[gpui_kit::test]
+fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut TestAppContext) {
+    use crate::logins::{Login, Secret, fake_store};
+    let repo = Repo::new("cmd-login-wait");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let account = "https://wait.test a";
+    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new() }).unwrap();
+    let read = |cx: &mut TestAppContext, page: Option<&'static str>| {
+        let login =
+            Login { origin: "https://wait.test".into(), username: "a".into(), note: String::new(), totp: false };
+        let (tx, rx) = smol::channel::bounded(1);
+        cx.spawn(async move |mut cx| {
+            let result = super::read_login(&login, 1000, |_| page.map(str::to_owned), &mut cx).await;
+            tx.try_send(result.map(|s| s.password == "hidden-word")).ok();
+        })
+        .detach();
+        rx
+    };
+    let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<bool, String>>| {
+        let mut got = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            got = rx.try_recv().ok();
+            got.is_some()
+        });
+        got.unwrap()
+    };
+
+    // No answer: the window keeps working, and the caller hears why in time.
+    fake_store::hold(account, true);
+    let late = read(cx, Some("https://wait.test/login"));
+    app.command(cx, None, &["status"]).expect("the window answers");
+    assert!(late.try_recv().is_err());
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    let error = answer(cx, &late).unwrap_err();
+    assert_eq!(error, crate::i18n::tr("logins.waiting"));
+    assert!(error.contains("macOS") && !error.contains("hidden-word"));
+    // The secret that comes after that reaches nobody.
+    fake_store::hold(account, false);
+    test_ui::settle(cx, app.window);
+    assert!(late.try_recv().is_err());
+
+    // In time, for the site it belongs to.
+    let rx = read(cx, Some("https://wait.test/login"));
+    assert_eq!(answer(cx, &rx), Ok(true));
+    // The page went to another site during the wait, or the tab was closed.
+    for page in [Some("https://evil.test/login"), Some("http://wait.test/login"), Some("https://sub.wait.test/"), None] {
+        let rx = read(cx, page);
+        assert!(answer(cx, &rx).is_err(), "{page:?}");
+    }
+}
+
+/// `browser login save`: the caller hears in time, and the save the user allowed still finishes.
+#[gpui_kit::test]
+fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
+    use crate::logins::{Secret, fake_store, for_origin};
+    let repo = Repo::new("cmd-login-save");
+    let settings = r#"{ "systemNotifications": false, "keepAwake": false, "browser": { "agentLoginConfirm": false } }"#;
+    let app = test_ui::open_app_with(cx, &[&repo.work], settings);
+    let save = |cx: &mut TestAppContext, user: &str| {
+        let (tx, rx) = smol::channel::unbounded();
+        let args = ["browser", "login", "save", "--site", "https://save.test", "--username", user, "--timeout", "1000"];
+        let request = crate::ipc::Request {
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            tab: None,
+            term: None,
+            secret: Some(Secret { password: "hidden-word".into(), totp: String::new() }),
+            scope: None,
+            tab_key: None,
+        };
+        app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+        rx
+    };
+    let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<Value, String>>| {
+        let mut got = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            got = rx.try_recv().ok();
+            got.is_some()
+        });
+        got.unwrap()
+    };
+    let rx = save(cx, "quick");
+    let saved = answer(cx, &rx).expect("saved");
+    assert!(saved["saved"] == true && !saved.to_string().contains("hidden-word"), "{saved}");
+
+    fake_store::hold("https://save.test slow", true);
+    let rx = save(cx, "slow");
+    app.command(cx, None, &["tab", "list"]).expect("the window answers");
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    assert_eq!(answer(cx, &rx).unwrap_err(), crate::i18n::tr("logins.waiting"));
+    assert_eq!(for_origin("https://save.test").len(), 1);
+    fake_store::hold("https://save.test slow", false);
+    test_ui::wait_until(cx, app.window, |_| for_origin("https://save.test").len() == 2);
+
+    // An agent still cannot replace a saved login.
+    let rx = save(cx, "quick");
+    assert!(answer(cx, &rx).is_err());
+}
+
+/// The save bar: an update keeps the note and the two-factor secret, and says why it failed.
+#[gpui_kit::test]
+fn the_save_bar_updates_only_the_password(cx: &mut TestAppContext) {
+    use crate::logins::{Login, Secret, fake_store, for_origin, save_offered, upsert};
+    cx.executor().allow_parking();
+    let site = || "https://bar.test".to_owned();
+    let secret = |password: &str, totp: &str| Secret { password: password.into(), totp: totp.into() };
+    let login = Login { origin: site(), username: "a".into(), note: "mine".into(), totp: true };
+    smol::block_on(async {
+        upsert(None, login, Some(secret("old", "code"))).await.unwrap();
+        save_offered(site(), "a".into(), secret("new", ""), true).await.unwrap();
+        assert_eq!(fake_store::get("", "https://bar.test a").unwrap(), secret("new", "code"));
+        assert!(for_origin(&site()).iter().all(|l| l.note == "mine" && l.totp));
+        save_offered(site(), "b".into(), secret("other", ""), false).await.unwrap();
+        assert_eq!(for_origin(&site()).len(), 2);
+        // The old secret cannot be read: nothing is overwritten.
+        fake_store::delete("", "https://bar.test a").unwrap();
+        assert!(save_offered(site(), "a".into(), secret("lost", ""), true).await.is_err());
+        assert!(fake_store::get("", "https://bar.test a").is_err());
+    });
+}
+
+#[gpui_kit::test]
+fn a_read_that_overlaps_a_fill_is_dropped(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fills = Arc::new(AtomicU64::new(3));
+    let dir = test_ui::config_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let shot = dir.join("shot.png");
+    for fills_during in [false, true] {
+        std::fs::write(&shot, "png").unwrap();
+        let (tx, rx) = smol::channel::bounded(1);
+        let count = fills.clone();
+        let reply = cx.update(|cx| super::unless_filled(tx, move |_| count.load(Ordering::Relaxed), cx));
+        if fills_during {
+            fills.fetch_add(1, Ordering::Relaxed);
+        }
+        reply.try_send(Ok(json!({ "path": shot, "html": "hidden-word" }))).unwrap();
+        cx.run_until_parked();
+        let answer = rx.try_recv().expect("answered");
+        assert_eq!(answer.is_err(), fills_during);
+        assert_eq!(shot.exists(), !fills_during);
+        assert!(answer.err().is_none_or(|e| !e.contains("hidden-word")));
+    }
+}
+
+/// The window reads the list while the store thread writes it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_login_list_is_replaced_whole_and_keeps_its_permissions(cx: &mut TestAppContext) {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    use crate::logins::{Login, Secret, load, upsert};
+    cx.executor().allow_parking();
+    let file = test_ui::config_dir().join("logins.json");
+    let add = |user: &str| {
+        let login = Login { origin: "https://list.test".into(), username: user.into(), note: String::new(), totp: false };
+        smol::block_on(upsert(None, login, Some(Secret { password: "x".into(), totp: String::new() }))).unwrap();
+    };
+    add("a");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let before = std::fs::metadata(&file).unwrap();
+    add("b");
+    let after = std::fs::metadata(&file).unwrap();
+    assert_ne!(before.ino(), after.ino(), "a new file took its place");
+    assert_eq!(after.permissions().mode() & 0o777, 0o600);
+    assert_eq!(load().len(), 2);
+}
