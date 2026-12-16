@@ -1104,6 +1104,9 @@ mod webview2 {
     /// Makes this the only cozzle that changes the extensions of the shared profile: another one could
     /// add an extension that this one's gate does not see.
     fn lock_profile() -> std::io::Result<()> {
+        if LOCK.with_borrow(Option::is_some) {
+            return Ok(());
+        }
         let folder = crate::browser_data::data_dir().ok_or(std::io::ErrorKind::NotFound)?;
         std::fs::create_dir_all(&folder)?;
         let file = std::fs::OpenOptions::new()
@@ -1218,10 +1221,14 @@ mod webview2 {
             let ok = removed.is_ok();
             if !ok {
                 // Still loaded: keep it, so the gate and a later unload see it.
-                LOADED.with_borrow_mut(|l| l.insert(id.clone(), kept));
+                LOADED.with_borrow_mut(|l| {
+                    l.entry(id.clone()).or_insert(kept);
+                });
                 eprintln!("cozzle: WebView2 did not remove the extension {id}");
             }
-            GATE.with_borrow_mut(|gate| gate.removed(&id, ok));
+            // Added again before this answer came: the new one still counts.
+            let is_gone = ok && !LOADED.with_borrow(|l| l.contains_key(&id));
+            GATE.with_borrow_mut(|gate| gate.removed(&id, is_gone));
         });
     }
 
