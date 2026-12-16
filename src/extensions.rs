@@ -1174,11 +1174,16 @@ fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .child(crate::motion::switch(on))
 }
 
+/// A title with its button, which goes under the title when the panel is too narrow for both.
 fn section(title: &'static str, action: Stateful<Div>) -> Div {
     div()
-        .h(px(36.))
+        .min_h(px(36.))
         .px(px(10.))
+        .py(px(7.))
         .flex()
+        .flex_wrap()
+        .gap_x(px(8.))
+        .gap_y(px(4.))
         .items_center()
         .justify_between()
         .font_weight(FontWeight::SEMIBOLD)

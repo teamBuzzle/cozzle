@@ -1901,7 +1901,8 @@ impl CozzleApp {
                 })
                 .when(on, |s| s.bg(theme::segment_on()))
                 .when(!on, |s| s.hover(|s| s.text_color(theme::text())))
-                .child(label);
+                // Text wraps only in a box of a set width.
+                .child(div().w_full().min_w(px(0.)).child(label));
             focusable(seg, &self.settings_focus(&id, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_save_target(to, cx)))
         };
