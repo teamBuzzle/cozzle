@@ -16,6 +16,7 @@ use crate::media_meta::{self as meta, RDF, names_place_in, xmp_document};
 use crate::media_video::{Top, top_boxes};
 
 const UNKNOWN: &str = "this picture has parts cozzle does not know, which may hold the location or decide how it looks; nothing was changed";
+const UNREADABLE: &str = "this HEIC or AVIF file is damaged or of a kind cozzle cannot change; nothing was changed";
 const XMP_TYPE: &[u8] = b"application/rdf+xml";
 /// Boxes that hold the places of items, or nothing.
 const STORES: [&[u8]; 3] = [b"mdat", b"free", b"skip"];
@@ -322,7 +323,7 @@ pub fn edit(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     if old.get(4..8) != Some(b"ftyp") {
         return Err("the content is not HEIC or AVIF".into());
     }
-    let mut heif = damaged(Heif::parse(old))?;
+    let mut heif = Heif::parse(old).ok_or(UNREADABLE)?;
     if heif.others.iter().any(|(kind, _)| matches!(*kind, b"moov" | b"moof")) {
         return Err("this file holds a sequence of pictures, which cozzle cannot change; nothing was changed".into());
     }
@@ -570,15 +571,18 @@ fn bare_property(kind: &[u8], body: &[u8]) -> Result<Option<Vec<u8>>> {
     ];
     const MAX_LENS: usize = 64;
     const MAX_NAME: usize = 200;
+    const AUX: [&[u8]; 2] = [b"urn:", b"tag:apple.com,"];
     let is_known = match kind {
-        b"colr" | b"hvcC" | b"av1C" | b"pasp" | b"clap" | b"clli" | b"mdcv" | b"amve" => return format_part(kind, body).map(Some),
+        b"colr" | b"hvcC" | b"av1C" | b"pasp" | b"clap" | b"clli" | b"mdcv" | b"amve" => return format_part(kind, body).map(Some).map_err(|_| UNKNOWN.to_owned()),
         b"irot" | b"imir" | b"a1op" => body.len() == 1,
         b"lsel" => body.len() == 2,
+        // How bright white is.
+        b"ndwt" => body.len() == 8,
         b"ispe" | b"rloc" | b"iscl" => body.len() == 12,
         b"a1lx" => matches!(body.len(), 7 | 13),
         b"pixi" => body.get(4).is_some_and(|parts| body.len() == 5 + usize::from(*parts)),
         // What a further picture is for, and for depth the units.
-        b"auxC" => body.len() <= MAX_NAME && body.get(4..8) == Some(b"urn:"),
+        b"auxC" => body.len() <= MAX_NAME && body.get(4..).is_some_and(|name| AUX.iter().any(|start| name.starts_with(start))),
         b"cmin" | b"cmex" => body.len() <= MAX_LENS,
         b"uuid" if body.get(..16).is_some_and(|id| LENSES.iter().any(|lens| lens == id)) => body.len() <= MAX_LENS,
         _ => return Ok(None),
@@ -689,6 +693,7 @@ mod tests {
             property(b"udes", b"\0\0\0\0ko\0Seoul\0\0\0"),
             property(b"irot", &[1]),
             property(b"auxC", b"\0\0\0\0urn:com:apple:photo:2020:aux:hdrgainmap\0"),
+            property(b"auxC", b"\0\0\0\0tag:apple.com,2023:photo:aux:linearthumbnail\0"),
         ];
         let uses = [&[0, 0, 0, 0, 0, 0, 0, 2, 0, 3, 3, 0x81, 2, 0x83][..], &[0, 4, 2, 0x81, 4]].concat();
         let iprp = [boxed(b"ipco", &properties.concat()), boxed(b"ipma", &uses)].concat();
@@ -753,7 +758,7 @@ mod tests {
             // The turn keeps its number in the list, and the description is an empty box.
             let iprp = heif.parts.iter().find(|(kind, _)| *kind == b"iprp").expect("kept").1;
             let list: Vec<_> = all_boxes(all_boxes(iprp).expect("boxes")[0].1).expect("boxes").iter().map(|(kind, _)| *kind).collect();
-            assert_eq!(list, [b"ispe", b"free", b"irot", b"auxC"]);
+            assert_eq!(list, [b"ispe", b"free", b"irot", b"auxC", b"auxC"]);
             assert!(contains(iprp, &[0, 3, 2, 0x81, 0x83]));
             assert_eq!(edit(&new, &remove(&["location"])).map(|again| pictures(&again)), Ok(pictures(&old)));
         }
@@ -811,7 +816,7 @@ mod tests {
         assert!(edit(&most, &remove(&["location"])).is_ok());
         for (items, links, targets) in [(1, 0, 0), (0, 1, 1), (0, 0, 1)] {
             let over = build(MAX_ITEMS as u32 + items, MAX_LINKS + links, MAX_TARGETS + targets);
-            assert_eq!(edit(&over, &remove(&["location"])), Err(DAMAGED.into()));
+            assert_eq!(edit(&over, &remove(&["location"])), Err(UNREADABLE.into()));
         }
         assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }

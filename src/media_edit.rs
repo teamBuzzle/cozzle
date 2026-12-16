@@ -208,7 +208,8 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
             return Err("the file is too large to edit".into());
         }
         temp.read_to_end(&mut old).map_err(text)?;
-        let is_heif = matches!(crate::media::extension(path).as_str(), "heic" | "avif");
+        // The content decides: phones and transfers often give a HEIC file the name of a JPEG.
+        let is_heif = old.get(4..8) == Some(b"ftyp");
         let new = if is_heif { crate::media_edit_heif::edit(&old, edit)? } else { image(&old, edit)? };
         temp.seek(SeekFrom::Start(0)).map_err(text)?;
         temp.set_len(0).map_err(text)?;
