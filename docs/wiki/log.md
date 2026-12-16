@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Fix**: Terminal (EN and KO): dropped and pasted file names are quoted for the shell the tab really started, and where the shell is not known (SSH, a container, `tmux`) names with active characters are refused. The mapped landing page, `/문서/사용-방법/터미널-쓰기`, still needs this.
 * **Update**: Terminal (EN and KO) has a new section on dropping files onto a terminal: which terminal takes them, what a shell, Claude Code, Codex, a remote and a container terminal get, and how file names are quoted. Pasting copied files follows the same rules. The mapped landing page, `/문서/사용-방법/터미널-쓰기`, still needs these facts in Korean and English.
 * **Update**: Reliability and Supply Chain (EN and KO): one check, `ci`, sums up the others; macOS starts after Linux passed; a job without a runner starts again; coverage and the full checks run daily.
 * **Update**: Reliability and Supply Chain (EN and KO): the reproducible-build job runs weekly and by hand, no longer on every push to `main`, because hosted macOS runners are scarce.

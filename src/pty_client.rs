@@ -68,6 +68,7 @@ fn set_session(tab: usize, id: Option<u64>) {
         Some(id) => map.insert(tab, id),
         None => {
             set_shell_key(tab, None);
+            set_started_shell(tab, None);
             map.remove(&tab)
         }
     };
@@ -88,6 +89,31 @@ pub(crate) fn set_shell_key(tab: usize, key: Option<&str>) {
         Some(key) => map.insert(tab, key.to_owned()),
         None => map.remove(&tab),
     };
+}
+
+/// Tab id → the shell its terminal started with (`zsh`). Settings can change while it runs.
+static STARTED_SHELLS: Mutex<Option<HashMap<usize, String>>> = Mutex::new(None);
+
+/// The program tab `tab` really started, also after a reattach. None when nobody knows: a container
+/// tab, or a terminal from a host too old to say.
+pub fn started_shell(tab: usize) -> Option<String> {
+    lock(&STARTED_SHELLS).as_ref()?.get(&tab).cloned()
+}
+
+pub(crate) fn set_started_shell(tab: usize, shell: Option<&str>) {
+    let mut map = lock(&STARTED_SHELLS);
+    let map = map.get_or_insert_with(HashMap::new);
+    match shell.filter(|s| !s.is_empty()) {
+        Some(shell) => map.insert(tab, shell.to_owned()),
+        None => map.remove(&tab),
+    };
+}
+
+/// The shell `options` start: the one set, else the system's default.
+pub fn shell_program(options: &LocalTerminalOptions) -> PathBuf {
+    options
+        .program()
+        .map_or_else(gpui_cn::shell::default_shell, Path::to_path_buf)
 }
 
 /// 호스트에 띄울 프로그램. cozzle 터미널(LocalPty)과 같은 환경을 만든다.
@@ -131,10 +157,8 @@ fn build(
 ) -> Spawn {
     let mut env: std::collections::BTreeMap<String, String> =
         base.into_iter().map(|(k, v)| (env_key(&k), v)).collect();
-    let explicit = options.program().map(Path::to_path_buf);
-    let program = explicit
-        .clone()
-        .unwrap_or_else(gpui_cn::shell::default_shell);
+    let is_explicit = options.program().is_some();
+    let program = shell_program(options);
     let integration = match options.shell_integration() {
         ShellIntegration::Detect => detect(&program),
         other => other,
@@ -170,7 +194,7 @@ fn build(
     if env.get("LANG").is_none_or(|v| v.is_empty()) {
         set(&mut env, "LANG", &"en_US.UTF-8");
     }
-    if explicit.is_none() {
+    if !is_explicit {
         set(&mut env, "SHELL", &program);
     }
     let features = options.shell_integration_features();
@@ -228,7 +252,7 @@ fn build(
     // with the real shell startup files, PATH and agents.
     let testing = cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_INPUT").is_some();
     let login = options.login()
-        && explicit.is_none()
+        && !is_explicit
         && !testing
         && (cfg!(target_os = "macos")
             || !matches!(
@@ -455,6 +479,7 @@ impl ByteSource for HostPty {
                 "env": s.env,
                 "cwd": s.cwd,
                 "input": s.input,
+                "shell": s.shell,
                 "rows": grid["rows"],
                 "cols": grid["cols"],
             })
@@ -475,9 +500,13 @@ impl ByteSource for HostPty {
                             let _ = std::fs::remove_file(file);
                         }
                         set_shell_key(self.tab, v["key"].as_str());
+                        set_started_shell(self.tab, v["shell"].as_str());
                         break self.attach;
                     }
-                    Some("spawned") => break v["id"].as_u64(),
+                    Some("spawned") => {
+                        set_started_shell(self.tab, Some(&self.spawn.shell));
+                        break v["id"].as_u64();
+                    }
                     Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
                     Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
                     Some("status") => set_status(self.tab, Some(&v)),

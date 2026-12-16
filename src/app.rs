@@ -4378,10 +4378,15 @@ impl CozzleApp {
         }
         // 출력이 오고 간 때를 적는 원천으로 감싼다(`term_activity`).
         let id = tab.id;
+        // What runs in a container or on a remote host is not known here.
+        let is_elsewhere = remote.is_some() || tab.container.is_some();
+        let started = (!is_elsewhere).then(|| crate::pty_client::shell_program(&options));
+        let started = started.map(|p| p.to_string_lossy().into_owned());
         // Tests never start a shell or connect to the user's terminal host.
         #[cfg(test)]
         let terminal = {
             let _ = (replay_file, persistent);
+            crate::pty_client::set_started_shell(id, started.as_deref());
             let source = crate::term_activity::Tap {
                 tab: id,
                 inner: test_ui::FakePty(id),
@@ -4399,6 +4404,7 @@ impl CozzleApp {
                 cx.new(|cx| TerminalState::new(engine, config, window, cx))
             }
             None => {
+                crate::pty_client::set_started_shell(id, started.as_deref());
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
                 let source = crate::term_activity::Tap { tab: id, inner };
                 // TerminalState::local과 같은 엔진이다.
@@ -4992,9 +4998,13 @@ impl CozzleApp {
         for path in paths {
             let Some(word) = quoted_path(&path.to_string_lossy(), &shell) else {
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                let place = match Quoting::of(&shell) {
+                    Quoting::Unknown => tr("ws.tab.shell").to_owned(),
+                    _ => program_name(&shell),
+                };
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    &tr_args("app.paste.unsafe_name", &[("shell", &program_name(&shell))]),
+                    &tr_args("app.paste.unsafe_name", &[("shell", &place)]),
                     Some(&name.escape_debug().to_string()),
                     &[tr("common.ok")],
                     cx,
@@ -5016,23 +5026,23 @@ impl CozzleApp {
     }
 
     /// The shell whose quoting rules a path typed into this terminal must follow: the one in front when
-    /// it is a known shell, else the shell the tab started.
+    /// it is a known shell, else the one the tab really started. Empty when neither is sure, which
+    /// `quoted_path` treats as a shell it does not know.
     fn quoting_shell(&self, terminal: &Entity<TerminalState>, cx: &App) -> String {
-        let place = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
-            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
-            Some((w, ws.remote.is_some() || tab.container.is_some()))
-        });
-        if place.is_some_and(|(_, elsewhere)| elsewhere) {
-            return "sh".into();
-        }
         let front = terminal.read(cx).foreground().map(|p| p.name().to_owned());
-        if let Some(front) = front.filter(|name| Quoting::of(name) != Quoting::Unknown) {
-            return front;
+        if let Some(front) = front.as_ref().filter(|name| Quoting::of(name) != Quoting::Unknown) {
+            return front.clone();
         }
-        place
-            .and_then(|(w, _)| self.settings_for(w).shell)
-            .or_else(|| std::env::var("SHELL").ok().filter(|_| cfg!(unix)))
-            .unwrap_or_else(|| if cfg!(windows) { "cmd" } else { "sh" }.into())
+        let tab = self.workspaces.iter().find_map(|ws| {
+            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
+            (ws.remote.is_none() && tab.container.is_none()).then_some(tab.id)
+        });
+        let started = tab.and_then(crate::pty_client::started_shell).unwrap_or_default();
+        let is_passed_on = front.is_some_and(|front| {
+            // Double quotes, the only ones Command Prompt has, leave `$(…)` active in other shells.
+            passes_input_on(&front) || Quoting::of(&started) == Quoting::Cmd
+        });
+        if is_passed_on { String::new() } else { started }
     }
 
     /// Files dropped from the OS file manager on the terminal of tab `id`.
@@ -9740,14 +9750,22 @@ impl Quoting {
     fn of(shell: &str) -> Self {
         match program_name(shell).as_str() {
             "bash" | "zsh" | "ksh" => Self::AnsiC,
-            // ssh and wsl pass the line on to a shell of that family.
-            "sh" | "dash" | "fish" | "ssh" | "wsl" => Self::Posix,
+            "sh" | "dash" | "fish" => Self::Posix,
             "cmd" => Self::Cmd,
             "powershell" | "pwsh" => Self::PowerShell,
             "nu" => Self::Nu,
             _ => Self::Unknown,
         }
     }
+}
+
+/// Programs that hand what is typed to a shell cozzle cannot see.
+fn passes_input_on(program: &str) -> bool {
+    matches!(
+        program_name(program).as_str(),
+        "ssh" | "mosh" | "mosh-client" | "telnet" | "wsl" | "wslhost" | "docker" | "podman" | "container"
+            | "kubectl" | "tmux" | "screen" | "zellij" | "su" | "sudo" | "doas" | "login"
+    )
 }
 
 /// `C:\Windows\System32\cmd.exe` → `cmd`.
@@ -9803,8 +9821,16 @@ fn quoted_path(path: &str, shell: &str) -> Option<String> {
             Some(format!("\"{}\"", path.replace('\\', r"\\").replace('"', "\\\"")))
         }
         Quoting::Nu => Some(format!("'{path}'")),
+        // Single quotes hold in every known shell but Command Prompt, so nothing may be active there or
+        // end the quotes anywhere. A `\` before the closing quote would escape it in fish.
         Quoting::Unknown => {
-            let is_safe = !path.contains(['\'', '\\', '!']);
+            let is_active = |c: char| {
+                matches!(
+                    c,
+                    '\'' | '"' | '`' | '$' | '%' | '!' | ';' | '&' | '|' | '<' | '>' | '^' | '\u{2018}'..='\u{201f}'
+                )
+            };
+            let is_safe = !path.contains(is_active) && !path.ends_with('\\');
             is_safe.then(|| format!("'{path}'"))
         }
     }
@@ -9989,10 +10015,13 @@ mod tests {
                 assert_eq!(q(name, shell), "refused", "{shell}: {name:?}");
             }
         }
-        // A shell cozzle does not know gets only names that plain single quotes can hold.
-        assert_eq!(q("/a b", "csh"), "'/a b'");
-        for name in ["/it's", "/a!b", "/a\\b"] {
-            assert_eq!(q(name, "csh"), "refused");
+        // Where the shell is not known, only names that hold in all of them.
+        for shell in ["", "csh", "ssh", "wsl.exe"] {
+            assert_eq!(q("/a b (1).png", shell), "'/a b (1).png'");
+            assert_eq!(q(r"C:\a b.png", shell), r"'C:\a b.png'");
+            for name in ["/$(x)", "/`x`", "/50%", "/it's", "/\"", "/a;b", "/a&b", "/a|b", "/a!b", "/\u{2019}", "/a\\"] {
+                assert_eq!(q(name, shell), "refused", "{shell}: {name}");
+            }
         }
     }
 
