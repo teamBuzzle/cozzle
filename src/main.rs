@@ -62,6 +62,7 @@ mod file_ops;
 mod forge;
 mod ghostty;
 mod git_gutter;
+mod git_guard;
 mod git_ops;
 mod gitea;
 mod github;

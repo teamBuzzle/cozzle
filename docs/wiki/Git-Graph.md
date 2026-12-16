@@ -151,6 +151,8 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
 - **Drop Commit…**, and **Drop Stash…**
 
+Git replaces files that `.gitignore` hides, such as a local `.env`, when another commit holds the same path. cozzle stops before that and names the files. Move or rename them, then try again. This covers checkout, merge, rebase, pull, cherry-pick, revert, **Reset … Hard** and applying a stash.
+
 ## Conflicts
 
 When a merge, rebase, cherry-pick, revert or **Pop** stops with conflicts, a bar under the toolbar shows the operation, the rebase step (`Step 2/5`), the number of conflicted files, and what cozzle already resolved.[^conflicts] Its buttons are **Continue**, **Skip** (rebase, cherry-pick, revert) and **Abort**, which asks once more because resolutions so far are lost. It also shows conflicts left by Git commands you ran in a terminal. Before **Continue**, **Skip** and **Abort** (also the rebase line's buttons), cozzle runs `git update-index -q --refresh`, so files that a formatter or editor rewrote with the same content no longer make Git refuse with `not uptodate`.

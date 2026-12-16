@@ -257,6 +257,9 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
         Ok(args) => args,
         Err(error) => return (Err(error), After::default()),
     };
+    if let Err(error) = crate::git_guard::check(root, op) {
+        return (Err(error), After::default());
+    }
     // stash에는 전략 옵션이 없다.
     if *op != Op::Pop {
         args.splice(
