@@ -63,7 +63,7 @@ cozzle settings --scope policy
 | `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 꺼요. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능이에요**가 나와요. |
 | `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 꺼요. 정책이 오기 전에 고른 요소도 보내지 않아요. |
 | `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못해요(`cozzle tab run`, `send`, `clear`). 요청 카드도 띄우지 않고 명령이 실패해요. 자기가 만든 탭은 그대로 써요. 에이전트가 도는 자기 탭에는 입력하지 못해요. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
-| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령은 막지 않아요. |
+| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령과, 두 번째 이름인 `agent`(Cursor CLI)·`kiro`(Kiro CLI)는 막지 않아요. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠가요. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |

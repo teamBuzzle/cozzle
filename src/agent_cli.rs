@@ -471,25 +471,18 @@ impl Cli {
         }
         flags.iter().map(|f| (*f).to_owned()).collect()
     }
-
-    /// Whether cozzle wraps the command in its terminals: only when it has something to add.
-    pub fn wrapped(&self) -> bool {
-        self.deep.is_none()
-            && (self.skip.is_some()
-                || !self.env.is_empty()
-                || self.hooks != Hooks::None
-                || matches!(self.guide, Guide::Flag(_) | Guide::EnvFile(_)))
-    }
 }
 
 /// Shell functions that route agent commands through `cozzle agent-args` (see the app's
-/// `agent_functions`). Names come from the table, which holds only plain command names.
+/// `agent_functions`). Every agent gets one, also where cozzle adds nothing: `agent-args` is where a
+/// policy that requires containers refuses the host. Names come from the table, which holds only plain
+/// command names.
 /// The text is typed into a starting shell, so one helper keeps each wrapper short.
 pub fn shell_functions() -> String {
     let mut out = String::from(
         " __cza() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args \"$@\") || __cz='command \"$@\"'; eval \"$__cz\"; };",
     );
-    for c in ALL.iter().filter(|c| c.deep.is_some() || c.wrapped()) {
+    for c in ALL {
         out.push_str(&format!(" {0}() {{ __cza {0} \"$@\"; }};", c.id));
     }
     out
@@ -686,14 +679,15 @@ mod tests {
     }
 
     #[test]
-    fn wraps_only_agents_with_something_to_add() {
+    fn wraps_every_agent() {
+        // A required container is refused in the wrapper, so an agent without one would run on the host.
         let functions = shell_functions();
-        assert!(functions.contains(" claude() {"));
-        assert!(functions.contains(" gemini() {"));
-        assert!(functions.contains(" amp() {"));
-        assert!(functions.contains(" opencode() {"));
-        assert!(!functions.contains(" kiro-cli() {"));
-        // Crush has a skip flag.
-        assert!(functions.contains(" crush() {"));
+        for c in ALL {
+            assert!(
+                functions.contains(&format!(" {0}() {{ __cza {0} ", c.id)),
+                "{}",
+                c.id
+            );
+        }
     }
 }

@@ -578,7 +578,6 @@ fn agent_permitted(policy: &crate::policy::Policy, id: &str) -> bool {
 /// this also looks in the login shell's and in the usual install folders.
 fn installed(id: &str) -> bool {
     use crate::lsp::servers;
-    servers::warm();
     let windows = || [".exe", ".cmd"].iter().any(|ext| servers::find_tool(&format!("{id}{ext}")).is_some());
     crate::agent_bin::find(id).is_some() || servers::find_tool(id).is_some() || (cfg!(windows) && windows())
 }
