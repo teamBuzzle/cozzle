@@ -1123,7 +1123,8 @@ mod ui_tests {
             assert!(error.contains("vim") && error.contains(&format!("tab {user}")), "{args:?}: {error}");
         }
         // An unknown caller may not end the agents either, nor may an agent end its own session.
-        assert!(app.command(cx, None, &["worktree", "merge", &branch]).unwrap_err().contains("claude"));
+        let unproved = app.command_with_key(cx, None, None, &["worktree", "merge", &branch]);
+        assert_eq!(unproved.try_recv().expect("answered"), Err(super::super::cli_access::NO_TAB.to_owned()));
         assert!(app.command(cx, Some(agent), &["worktree", "remove", "self"]).unwrap_err().contains("claude"));
         assert!(!repo.work.join("b.txt").exists(), "nothing was merged");
         assert!(dir.exists() && other_dir.exists());

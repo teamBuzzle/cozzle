@@ -796,9 +796,10 @@ fn check_branch(root: &Path, name: &str) -> Result<(), String> {
 
 /// Whether the repository the pull request opens in has the branch as it is here. A push can go to another
 /// one (`remote.pushDefault`, `pushurl`), and an older branch of that name would be taken instead.
-fn ensure_pushed(root: &Path, slug: &Slug, branch: &str) -> Result<(), String> {
+/// `hash`: the commit it must hold, else what the branch holds here.
+pub fn ensure_pushed(root: &Path, slug: &Slug, branch: &str, hash: Option<&str>) -> Result<(), String> {
     let name = format!("refs/heads/{branch}");
-    let here = ask(root, &["rev-parse", "--verify", "--quiet", &name]);
+    let here = hash.map(str::to_owned).or_else(|| ask(root, &["rev-parse", "--verify", "--quiet", &name]));
     let remote = ask(root, &["config", "--get", &format!("branch.{branch}.remote")])
         .filter(|r| plain(r, &['-', '_', '.']))
         .unwrap_or_else(|| "origin".to_owned());
@@ -837,7 +838,25 @@ pub fn create_pr(
         return Err(tr("github.create.need_title").to_owned());
     }
     crate::scm::push(root)?;
-    ensure_pushed(root, slug, head)?;
+    ensure_pushed(root, slug, head, None)?;
+    open_pr(root, slug, head, base, title, body, draft)
+}
+
+/// `create_pr` for a branch that is pushed already.
+pub fn open_pr(
+    root: &Path,
+    slug: &Slug,
+    head: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+    draft: bool,
+) -> Result<String, String> {
+    check_branch(root, head)?;
+    check_branch(root, base)?;
+    if title.trim().is_empty() {
+        return Err(tr("github.create.need_title").to_owned());
+    }
     match slug.kind {
         Kind::GitHub => {}
         Kind::GitLab => return crate::gitlab::create_mr(slug, head, base, title.trim(), body, draft),

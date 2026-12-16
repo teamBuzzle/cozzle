@@ -1205,21 +1205,24 @@ impl CozzleApp {
 
     /// Bottom-right cards in one column so they never overlap: requests on top, the update card below. In a
     /// low window the update card waits, so it does not push the top of a request out of view.
-    pub(super) fn render_corner(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_corner(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.corner_probes.borrow_mut().clear();
         let ask = self.render_ask_card(cx);
         let height = f32::from(self.split_ui.bounds.get().size.height);
         let body = f32::from(self.ask_scroll.bounds().size.height);
         // Not drawn yet: as tall as it can be.
         let card = if body > 0. { (body + CARD_FRAME).min(CARD_MAX_H) } else { CARD_MAX_H };
-        let room = ask.is_none() || height >= card + UPDATE_ROOM;
+        let aside = self.update_in_sidebar();
+        let room = aside || ask.is_none() || height >= card + UPDATE_ROOM;
         let update = (room && self.updater.read(cx).shown()).then(|| {
             div()
                 .relative()
+                .w(px(if aside { self.sidebar_width - 16. } else { 420. }))
                 .child(self.updater.clone())
                 .children(self.corner_probe("update-card"))
         });
-        deferred(
+        let (aside, update) = if aside { (update, None) } else { (None, update) };
+        let corner = deferred(
             div()
                 .absolute()
                 .right(px(16.))
@@ -1233,8 +1236,15 @@ impl CozzleApp {
                 .children(self.render_toast())
                 .children(update),
         )
-        .with_priority(2)
-        .into_any_element()
+        .with_priority(2);
+        let aside = aside.map(|card| deferred(card.absolute().left(px(8.)).bottom(px(34.))).with_priority(2));
+        std::iter::once(corner).chain(aside).map(IntoElement::into_any_element).collect()
+    }
+
+    /// Where a web page covers the app's drawing (Windows), the update card lies at the bottom of the left
+    /// sidebar: it can stay for long, and the page would be hidden all that time.
+    pub(super) fn update_in_sidebar(&self) -> bool {
+        sidebar_takes_card(OVERLAYS_ABOVE_PAGE, self.sidebar_hidden, self.sidebar_width)
     }
 
     /// Debug builds: records where a bottom-right element was drawn, for the state dump.
@@ -1277,6 +1287,11 @@ impl CozzleApp {
             })).collect::<Vec<_>>(),
         })
     }
+}
+
+/// Whether the update card goes into the left sidebar, which has to be open and wide enough for it.
+fn sidebar_takes_card(overlays_above_page: bool, hidden: bool, width: f32) -> bool {
+    !overlays_above_page && !hidden && width >= SIDEBAR_WIDTH
 }
 
 /// Tallest the request card gets; its body scrolls inside.
@@ -1387,10 +1402,20 @@ mod tests {
         DEBUG_EVAL_KEY, PendingAsk, TAB_INPUT_KEY, TOP_FOR, Tick, answerable_kind, card_index,
         hook_answer, inbox_rows, keys_ready, may_send_keys, other_on_tab, option_rows, per_tab,
         question_parts, may_settle, settled, step_cursor, sweep, tick, clean, may_approve, Surface, Prompt, prompt_gone, settle_doubts,
+        SIDEBAR_WIDTH, sidebar_takes_card,
     };
     use crate::agent_ask::{Ask, Choice, Question};
     use serde_json::Value;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_update_card_leaves_the_page_in_view_when_it_can() {
+        assert!(sidebar_takes_card(false, false, SIDEBAR_WIDTH));
+        assert!(!sidebar_takes_card(false, true, SIDEBAR_WIDTH));
+        assert!(!sidebar_takes_card(false, false, SIDEBAR_WIDTH - 1.));
+        // Drawn above the page anyway: it stays with the other cards.
+        assert!(!sidebar_takes_card(true, false, SIDEBAR_WIDTH));
+    }
 
     #[test]
     fn a_turn_ending_in_one_tab_keeps_another_tabs_request() {
@@ -2250,10 +2275,12 @@ mod ui_tests {
         assert!(app.command(cx, Some(other), &["tab", "send", &tab.to_string(), "1"]).is_err());
         let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
         app.command(cx, Some(other), &["ask-done", &done]).expect("ignored");
-        app.command(cx, None, &["ask-done", &done]).expect("ignored");
+        let unproved = app.command_with_key(cx, None, None, &["ask-done", &done]);
+        unproved.try_recv().expect("answered").expect("ignored");
         assert!(rx.try_recv().is_err() && typed(tab).is_empty());
         // Without a proved tab nothing may be typed for an answer.
-        assert!(app.command(cx, None, &["ask", &permission("s:claude:Bash:13").to_string()]).is_err());
+        let unproved = app.command_with_key(cx, None, None, &["ask", &permission("s:claude:Bash:13").to_string()]);
+        assert!(unproved.try_recv().expect("answered").is_err());
         assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
     }
 

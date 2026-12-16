@@ -171,6 +171,8 @@ The editor is for reading, reviewing and quick edits. These commands cover the e
 - Rename changes open tabs as one undo step each, without saving them. Files that are not open are rewritten on disk, only inside the workspace. Files that cannot be changed are listed in a notification.
 - In an editor, `F2` renames the symbol. Rename a tab from its menu or the command palette.
 - Without a ready server, the commands say **No language server for this file**.
+- When the server reports an error or takes too long, the palette says **The language server couldn't answer**. Your text stays, so you can ask again.
+- Right after a start, the server may still load the project. Go to Symbol in Workspace then shows **Searching…** and asks again for up to about 10 seconds.
 
 When a server needs you, a bar appears above the editor:
 

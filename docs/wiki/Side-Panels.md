@@ -135,6 +135,7 @@ At the start of each agent turn, cozzle takes a checkpoint of the workspace file
 - Commits and branches are never rewritten. If you committed after the checkpoint, only the files go back and the notification says the commits were kept.
 - Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI get checkpoints: their [hooks](AI-Agents.md#agent-support-levels) tell cozzle that a turn starts. Codex, OpenCode and the other agents do not.
 - Only Git repositories get checkpoints. In other folders the section says so.
+- If cozzle cannot take a checkpoint, Notifications says **No checkpoint for this turn** with the reason, once per tab.
 - Ignored files and files over 5 MB are left out, and SSH workspaces have none.
 - Checkpoints follow the tab through restarts. Those of tabs that are gone (closed, or not restored) are listed under **Earlier sessions**, never under another tab.
 - When a turn starts: Claude Code's `UserPromptSubmit` hook, before the agent does anything. For Codex and other agents, when the tab turns to working, up to 2 seconds later.

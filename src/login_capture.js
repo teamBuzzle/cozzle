@@ -64,7 +64,13 @@
     const style = getComputedStyle(el);
     return (rect.width > 0 || rect.height > 0) && style.visibility !== "hidden" && style.display !== "none";
   };
-  const saysCode = (el) => /one-time-code|(^|\s)cc-/.test(el.autocomplete) || CODE.test(words(el));
+  // "userPin" is also read as "user Pin", and "PINInput" as "PIN Input".
+  const splitWords = (el) =>
+    words(el)
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+  const saysCode = (el) =>
+    /one-time-code|(^|\s)cc-/.test(el.autocomplete) || CODE.test(words(el)) || CODE.test(splitWords(el));
   // A card's number has many names. An address in a "login-card-email" field is no card.
   const saysCard = (el) => !el.value.includes("@") && /card|카드/i.test(words(el));
   const isCode = (el) =>

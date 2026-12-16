@@ -473,6 +473,9 @@ impl CozzleApp {
         // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
+        // A shell whose key an old terminal host lost still runs what it could before; what asks gets its card
+        // as from an unknown caller. Only the app's own record of that shell counts, not that no key came.
+        let lost_key = known.is_some_and(|tab| self.caller_id(caller) == Some(tab) && crate::pty_client::lost_key(tab));
         // A container tab proves itself with its own token.
         self.audit_command(&request.args, me.or(caller.filter(|_| request.scope.is_some())), cx);
         // Only commands with a class run (`cli_access`).
@@ -480,6 +483,15 @@ impl CozzleApp {
         let answered = match cli_access::access(&words) {
             _ if words.is_empty() => Ok(None),
             Ok(cli_access::Access::Internal) => Ok(None),
+            // A container's token is proof of its own tab.
+            Ok(access)
+                if (!access.is_read() || args.has("--clear"))
+                    && me.is_none()
+                    && request.scope.is_none()
+                    && (!lost_key || words.starts_with(&["checkpoint", "restore"])) =>
+            {
+                Err(cli_access::NO_TAB.into())
+            }
             // Options and `--help` are settled by the CLI; this covers older copies of it.
             Ok(_) => args.review(crate::agent_skill::GUIDE),
             Err(error) => Err(error),
@@ -512,7 +524,8 @@ impl CozzleApp {
             Some("browser") => {
                 // A caller that only names its tab could name one whose project asks for less.
                 let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
-                self.browser_command(&args, caller, confirm, reply.clone(), None, window, cx)
+                let proved = self.caller_id(me.or(caller.filter(|_| lost_key)));
+                self.browser_command(&args, caller, proved, confirm, reply.clone(), None, window, cx)
             }
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
@@ -572,6 +585,10 @@ impl CozzleApp {
                 let (words, flags) = (args.words[1..].to_vec(), args.flags.clone());
                 later(move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash), &reply, cx)
             }
+            Some("git") if matches!(args.word(1), None | Some("status" | "log")) => {
+                self.git_command(&args, caller, reply.clone(), cx)
+            }
+            Some("git") => self.git_action(&args, caller, me, reply.clone(), window, cx),
             // Like a checkpoint restore: a change comes only from a tab that proved itself.
             Some("media") => match self.caller_id(me).and_then(|tab| Some((tab, self.tab_root(tab)?))) {
                 None => Answer::Now(Err("run it in a local workspace terminal; nothing was changed".into())),
@@ -586,13 +603,12 @@ impl CozzleApp {
                         // Without a copy in the Trash, nothing brings the original back.
                         let title = tr_args("app.ask.card_media", &[("agent", &self.asker(Some(tab), cx))]);
                         let run = move |_: &mut Self, reply: &Reply, _: &mut Window, cx: &mut Context<Self>| later(work, reply, cx);
-                        self.ask_first(what, title, lines, Some(tab), reply.clone(), window, cx, run)
+                        self.ask_first(what, title, lines, super::approval::Caller::now(Some(tab)), reply.clone(), window, cx, run)
                     } else {
                         later(work, &reply, cx)
                     }
                 }
             },
-            Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
                 args.flags.get("--file").map(String::as_str),
                 args.flags.get("--severity").map(String::as_str),
@@ -600,14 +616,24 @@ impl CozzleApp {
                 cx,
             )),
             Some("checkpoint") => {
-                // A restore changes the project's files, so it comes only from a tab that proved itself.
-                let from = if args.word(1) == Some("restore") { me } else { caller };
+                // `take` is a hook of the agent in that tab; it only adds a record. A restore changes files.
+                let from = match args.word(1) {
+                    Some("take") => me.or(caller.filter(|_| lost_key)),
+                    Some("restore") => me,
+                    _ => caller,
+                };
+                if args.word(1) == Some("take") && from.is_none() {
+                    self.checkpoint_missed(self.caller_id(caller), cli_access::NO_TAB);
+                }
                 match self.checkpoint_command(&args.words, args.flags.get("--prompt"), from, &reply, cx) {
                     Some(result) => Answer::Now(result),
                     None => Answer::Later,
                 }
             }
             Some("worktree") => Answer::Now(self.worktree_command(&args, caller, me, window, cx)),
+            Some("pr") if matches!(args.word(1), Some("create" | "merge")) => {
+                self.pr_action(&args, me, reply.clone(), window, cx)
+            }
             Some("pr") => match self.pr_command(&args, caller, reply.clone(), cx) {
                 Ok(Some(value)) => Answer::Now(Ok(value)),
                 Ok(None) => Answer::Later,
@@ -802,6 +828,10 @@ impl CozzleApp {
     /// so the tab's menu can say which agent works on it.
     pub(super) fn note_agent(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
         self.mark_used(target, self.caller_id(caller));
+        self.note_worker(target, caller, cx);
+    }
+
+    fn note_worker(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
         let Some((me, agent)) = self.caller_agent(caller, cx) else {
             return;
         };
@@ -846,7 +876,7 @@ impl CozzleApp {
             || crate::pty_client::shell_key(tab.id).is_some_and(|key| crate::ipc::key_matches(sent, &key))
     }
 
-    fn status_json(&self, cx: &App) -> Value {
+    pub(super) fn status_json(&self, cx: &App) -> Value {
         let workspaces: Vec<Value> = self
             .workspaces
             .iter()
@@ -1436,6 +1466,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        proved: Option<usize>,
         confirm: bool,
         reply: Reply,
         checked: Option<(usize, bool, Shot)>,
@@ -1569,7 +1600,7 @@ impl CozzleApp {
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
                         let checked = Some((tab_id, filled, shot));
-                        this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
+                        this.browser_command(&args, caller, proved, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
                         Ok(Answer::Later) => return,
@@ -1587,7 +1618,13 @@ impl CozzleApp {
         {
             return Answer::Now(Err(error));
         }
-        self.note_agent(tab_id, caller, cx);
+        // Looking at a page does not make it the caller's, or a tab could choose where the agent of another
+        // one acts next. One that is its own stays its latest.
+        let reads = cli_access::access(&["browser", op]).is_ok_and(cli_access::Access::is_read);
+        if !reads || proved.is_some() && self.workspaces[place.0].tabs[place.1].used.by == proved {
+            self.mark_used(tab_id, proved);
+        }
+        self.note_worker(tab_id, proved.and_then(|id| self.find_tab(id)), cx);
         self.mark_held(place.0, place.1, op, cx);
         let caller = self.caller_id(caller);
         let mut listed = false;
