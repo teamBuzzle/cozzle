@@ -570,6 +570,27 @@ fn add_engine_app_protocol() -> Result<(), String> {
     Ok(())
 }
 
+/// A temp folder for a test of the engine modules, removed on drop.
+#[cfg(test)]
+pub struct TestFolder(pub PathBuf);
+
+#[cfg(test)]
+impl TestFolder {
+    pub fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("cozzle-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        Self(dir.canonicalize().expect("just made"))
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_deleted_session_gets_a_new_folder() {
-        let profile = crate::test_ui::Folder::new("cef-sessions");
+        let profile = crate::cef_runtime::TestFolder::new("cef-sessions");
         let profile = profile.0.as_path();
         let first = session_dir(profile, "qa", &[]);
         assert_eq!(first, profile.join("session-qa.0"));

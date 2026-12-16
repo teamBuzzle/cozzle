@@ -1553,7 +1553,7 @@ mod tests {
 
     #[test]
     fn a_link_does_not_lead_out_of_the_opened_folder() {
-        let dir = crate::test_ui::Folder::new("cef-links");
+        let dir = crate::cef_runtime::TestFolder::new("cef-links");
         let site = dir.0.join("my site");
         std::fs::create_dir(&site).unwrap();
         std::fs::write(dir.0.join("secret"), "").unwrap();
