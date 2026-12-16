@@ -202,6 +202,13 @@ check "d2: closing the tab drops the request" '.asks.pending | length == 0' d3
 ended t && echo "ok   d2: hook ended" || { echo "FAIL d2: hook still running" >&2; fail=1; }
 
 # (d3) Answered in the terminal: the fake claude goes blocked, then working.
+# q, p1 and p2 ended without an answer, so their prompts could still be up in the first tab. Each takes an answer
+# typed there, and keys within 3 s are one answer.
+cli tab select "$a" > /dev/null
+sleep 1
+for _ in q p1 p2; do send 'key enter'; sleep 5; done
+cli tab select "$b" > /dev/null
+sleep 1
 cli tab run "$a" sh bin/claude > /dev/null
 sleep 2
 hook s "$a" "$(bash_ask 'git push')"
