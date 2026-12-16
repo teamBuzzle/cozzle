@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prints `true` when the change from <base> to <head> can affect the build or its tests, else `false`.
-# ci.yml, scripts/check-push.sh and .githooks/pre-push decide with it what to run.
+# scripts/check-push.sh and .githooks/pre-push decide with it what to run on your machine. CI does not
+# use it: every push and pull request runs every check there.
 #
 #   scripts/code-changed.sh <base> <head>
 #

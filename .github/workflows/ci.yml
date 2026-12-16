@@ -13,11 +13,9 @@ on:
   # The merge queue tests each queued pull request on top of main and the PRs ahead of it, so main
   # stays green without rebasing and re-approving every branch after each merge.
   merge_group:
-  # Daily, for coverage and so toolchain or system package changes and new RustSec advisories surface
-  # even without a push. Mondays also compare reproducible builds.
+  # Weekly, so toolchain or system package changes and new RustSec advisories surface even in a quiet week.
   schedule:
     - cron: "17 3 * * 1"
-    - cron: "17 3 * * 0,2-6"
   workflow_dispatch:
 
 # A new push to a pull request cancels its older run. Every commit on main has a group of its own:
@@ -33,44 +31,19 @@ permissions:
   contents: read
 
 jobs:
-  # Whether the change can affect the build (scripts/code-changed.sh). The `ci` check is required, so
-  # a pull request that only changes docs must still get it: the system jobs are skipped and `ci`
-  # passes, instead of `paths-ignore`, which would leave the check pending. Pushes to main, scheduled
-  # and manual runs always test everything.
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      code: ${{ steps.changes.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The merge commit and its first parent (the base).
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Changes
-        id: changes
-        run: |
-          code=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then code=$(scripts/code-changed.sh HEAD^1 HEAD); fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Worktrees that share a build directory do not take each other's results
-        run: scripts/check-build-dir.sh
-
+  # Every push and pull request runs everything, docs-only changes included: the README and the
+  # OpenSSF Best Practices answers promise it.
+  #
   # Build, Clippy and the tests of one system (test-system.yml). Windows splits its tests over the
   # most jobs, because they run many times slower there (they start git and helper programs thousands
   # of times); on Linux one test job is quicker than the setup a second one would cost.
   linux:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/test-system.yml
     with:
       os: ubuntu-24.04
       shards: "[1]"
 
   windows:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/test-system.yml
     with:
       os: windows-latest
@@ -80,38 +53,35 @@ jobs:
   # one is cancelled. So macOS runs everything in one job, and only after Linux and cargo-deny passed:
   # a change that fails there does not take a runner.
   macos:
-    needs: [changes, linux, deny]
-    if: needs.changes.outputs.code == 'true'
+    needs: [linux, deny]
     uses: ./.github/workflows/test-system.yml
     with:
       os: macos-latest
       shards: "[1]"
       single: true
 
-  # The one required check. It reports on every run, also when a docs-only change skipped the system
-  # jobs. Any other result than success, "skipped" and "cancelled" included, fails it.
+  # The one check that sums up the others. Any other result than success, "skipped" and "cancelled"
+  # included, fails it.
   ci:
-    needs: [changes, deny, linux, windows, macos]
+    needs: [deny, linux, windows, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Result
         env:
-          CODE: ${{ needs.changes.outputs.code }}
-          CHECKS: ${{ needs.changes.result }} ${{ needs.deny.result }}
-          SYSTEMS: ${{ needs.linux.result }} ${{ needs.windows.result }} ${{ needs.macos.result }}
+          RESULTS: ${{ needs.deny.result }} ${{ needs.linux.result }} ${{ needs.windows.result }} ${{ needs.macos.result }}
         run: |
-          echo "code=$CODE checks=$CHECKS systems=$SYSTEMS"
-          [ "$CHECKS" = "success success" ]
-          if [ "$CODE" = false ]; then echo "Nothing that is built changed."; exit 0; fi
-          [ "$SYSTEMS" = "success success success" ]
+          echo "deny, linux, windows, macos: $RESULTS"
+          [ "$RESULTS" = "success success success success" ]
 
   # Line and branch coverage of the tests, published to Codecov (README badge). macOS runs the most
-  # code, because much of cozzle is macOS-specific. Not a required check. Runs daily, not on every push to
-  # main: each run takes one of the few macOS runners from the pull requests.
+  # code, because much of cozzle is macOS-specific. Not a required check. Runs on every
+  # push to main: on a pull request it would repeat the macOS test run for a number nobody reads there.
+  # After the macOS tests, whatever their result, so a commit takes one macOS runner at a time.
   coverage:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: macos
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -159,10 +129,11 @@ jobs:
   # when a SHA-256 differs. macOS builds from copies of the checkout in two different directories
   # with separate cargo homes. Linux repeats the build in the same checkout and cargo home, as the
   # release does, because a build from another path still differs there (see the wiki page). Two cold
-  # release builds per system take long and hosted macOS runners are scarce, so this runs weekly and
-  # by hand (`gh workflow run ci.yml --ref <branch>`), not on every push or pull request.
+  # release builds per system take long, so this runs on main, not on pull requests, and after coverage,
+  # whatever its result, so a commit takes one macOS runner at a time.
   reproducible:
-    if: github.event.schedule == '17 3 * * 1' || github.event_name == 'workflow_dispatch'
+    needs: coverage
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +206,9 @@ jobs:
           tool: cargo-deny
       - name: cargo deny
         run: cargo deny --locked check
+      # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
+      - name: Worktrees that share a build directory do not take each other's results
+        run: scripts/check-build-dir.sh
 
   reuse:
     # Every file must state its copyright and license (REUSE.toml); see https://reuse.software.
