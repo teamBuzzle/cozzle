@@ -248,18 +248,29 @@ fn brightness_note(old: &[u8]) -> Option<Vec<u8>> {
     const HEAD: &[u8] = b"Apple iOS\0\0\x01MM";
     const ENTRY: usize = 12;
     const RATIO: u16 = 10;
+    /// Cameras write at most about 1 here.
+    const MAX_RATIO: f64 = 16.0;
+    const STEPS: u32 = 1_000_000;
     old.starts_with(HEAD).then_some(())?;
     // Its numbers are stored in the other byte order, and places count from its start.
-    let list = Tiff { data: old, little: false }.entries(HEAD.len());
-    let found: Vec<_> = [0x21, 0x30].iter().filter_map(|tag| find(&list, *tag)).filter(|e| e.kind == RATIO && e.count == 1).collect();
+    let note = Tiff { data: old, little: false };
+    let list = note.entries(HEAD.len());
+    let ratio = |tag: &u16| {
+        let entry = find(&list, *tag).filter(|e| e.kind == RATIO && e.count == 1)?;
+        let (top, bottom) = (note.u32(entry.value, 0)?, note.u32(entry.value, 4)?);
+        // Signed numbers: one with the first bit set is below zero.
+        let value = f64::from(i32::try_from(top).ok()?) / f64::from(i32::try_from(bottom).ok().filter(|n| *n > 0)?);
+        (value <= MAX_RATIO).then(|| (*tag, (value * f64::from(STEPS)).round() as u32))
+    };
+    let found: Vec<_> = [0x21, 0x30].iter().filter_map(ratio).collect();
     let mut new = [HEAD, &(found.len() as u16).to_be_bytes()].concat();
     let values = new.len() + found.len() * ENTRY + 4;
-    for (n, entry) in found.iter().enumerate() {
-        new.extend([entry.tag, entry.kind].iter().flat_map(|n| n.to_be_bytes()));
+    for (n, (tag, _)) in found.iter().enumerate() {
+        new.extend([*tag, RATIO].iter().flat_map(|n| n.to_be_bytes()));
         new.extend([1, (values + n * 8) as u32].iter().flat_map(|n| n.to_be_bytes()));
     }
     new.extend([0; 4]);
-    found.iter().for_each(|entry| new.extend(entry.value));
+    new.extend(found.iter().flat_map(|(_, value)| [*value, STEPS]).flat_map(|n| n.to_be_bytes()));
     (!found.is_empty()).then_some(new)
 }
 
@@ -556,7 +567,8 @@ pub mod tests {
             note.extend([tag.to_be_bytes(), kind.to_be_bytes()].concat());
             note.extend([count.to_be_bytes(), at.to_be_bytes()].concat());
         }
-        note.extend(b"\0\0Seoul\0\0\0\x01\x02\x03\x04\x05\x06\x07\x08ABCDEFGH");
+        note.extend(b"\0\0Seoul\0\0\0");
+        note.extend([1_058_986u32, 1_048_501, 1349, 136_334].iter().flat_map(|n| n.to_be_bytes()));
         let shot = TIFF_HEAD.len() + 18;
         let main = directory(8, &[(EXIF_IFD, 4, (shot as u32).to_le_bytes().to_vec())]).expect("a directory");
         let old = [&TIFF_HEAD[..], &main, &directory(shot, &[(MAKER_NOTE, 7, note)]).expect("a directory")].concat();
@@ -564,7 +576,14 @@ pub mod tests {
         for is_turn_only in [false, true] {
             let new = harmless_exif(&old, is_turn_only).expect("a block");
             let is_in = |part: &[u8]| new.windows(part.len()).any(|w| w == part);
-            assert!(is_in(b"\x01\x02\x03\x04\x05\x06\x07\x08ABCDEFGH") && !is_in(b"Seoul") && !has_place(&new));
+            let numbers: Vec<u8> = [1_010_000u32, 1_000_000, 9895, 1_000_000].iter().flat_map(|n| n.to_be_bytes()).collect();
+            assert!(is_in(&numbers) && !is_in(b"Seoul") && !has_place(&new));
+        }
+        // Below zero, over the limit and divided by zero.
+        for (top, bottom) in [(u32::MAX, 1), (17, 1), (1, 0)] {
+            let mut note = b"Apple iOS\0\0\x01MM\0\x01\0\x21\0\x0a\0\0\0\x01\0\0\0\x1c".to_vec();
+            note.extend([top, bottom].iter().flat_map(|n: &u32| n.to_be_bytes()));
+            assert_eq!(brightness_note(&note), None, "{top}/{bottom}");
         }
     }
 
