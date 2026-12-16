@@ -113,14 +113,17 @@ fn tab_new_opens_a_named_terminal_in_the_given_folder_without_showing_it(cx: &mu
 fn tab_new_reuses_an_idle_tab_of_the_same_name_unless_new(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-tabreuse");
     let app = test_ui::open_app(cx, &[&repo.work]);
-    let first = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
+    let me = Some(ids(&app, cx, 0)[0]);
+    let first = app.command(cx, me, &["tab", "new", "graph", "--name", "log"]).unwrap();
     assert_eq!(first["kind"], "graph");
-    let again = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
+    let again = app.command(cx, me, &["tab", "new", "graph", "--name", "log"]).unwrap();
     assert_eq!(again["id"], first["id"]);
     assert_eq!(again["reused"], "idle");
-    let fresh = app.command(cx, None, &["tab", "new", "graph", "--name", "log", "--new"]).unwrap();
+    let fresh = app.command(cx, me, &["tab", "new", "graph", "--name", "log", "--new"]).unwrap();
     assert_ne!(fresh["id"], first["id"]);
-    assert_eq!(ids(&app, cx, 0).len(), 3);
+    let unproven = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
+    assert_eq!(unproven["reused"], false, "nobody's tab is taken for an unknown caller");
+    assert_eq!(ids(&app, cx, 0).len(), 4);
 }
 
 #[gpui_kit::test]
