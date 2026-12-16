@@ -66,7 +66,7 @@ Re-read the code, apply or rebut each comment, reply with evidence, leave the PR
    GIT_SEQUENCE_EDITOR=: git rebase --autosquash --interactive origin/main
    ```
    - Cause is a commit outside the PR (already on main): make a normal new commit `fix(<scope>): <what>` and mention that exception in the report.
-   - Before pushing, run the checks from the `commit-push` skill that the change touches (`cargo build --release`, `cargo test --release`, clippy) and fix failures. Review asked for user-visible changes: update wiki EN and KO, `docs/wiki/log.md`, locales and READMEs too.
+   - Before pushing, run the checks from the `commit-push` skill that the change touches (`cargo build --release`, `cargo test --release`, clippy) and fix failures. Review asked for user-visible changes: update wiki EN and KO, locales and READMEs too.
    - Push: `git push --force-with-lease origin "$(git rev-parse --abbrev-ref HEAD)"`. Refuse to do this on `main`.
 6. **Reply, react and resolve.**
    ```sh

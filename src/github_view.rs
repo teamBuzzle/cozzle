@@ -673,6 +673,9 @@ impl CozzleApp {
             self.alert(tr("app.git.no_agent"), String::new(), false);
             return false;
         };
+        if self.user_first(tab, cx) {
+            return false;
+        }
         // What was sent where, not the logs or comments.
         crate::audit::event(Some(repo), "github.send", json!({ "what": what, "route": "session" }));
         self.type_into_session(tab, prompt, cx);

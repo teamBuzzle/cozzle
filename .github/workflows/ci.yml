@@ -88,7 +88,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-llvm-cov
       - name: Git for the tests
@@ -201,11 +201,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-deny
       - name: cargo deny
         run: cargo deny --locked check
+      # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
+      - name: Worktrees that share a build directory do not take each other's results
+        run: scripts/check-build-dir.sh
 
   reuse:
     # Every file must state its copyright and license (REUSE.toml); see https://reuse.software.

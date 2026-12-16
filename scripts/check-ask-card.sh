@@ -47,8 +47,10 @@ mkdir -p "$ws/bin/quiet"
 printf 'echo $$ > "%s/quiet.pid"\nsleep 120\n' "$tmp" > "$ws/bin/quiet/claude"
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
+# Each tab's key, to speak as that tab.
+[ -z "\${COZZLE_TAB_KEY:-}" ] || print -r -- "\$COZZLE_TAB_KEY" > "$tmp/key-\$COZZLE_TAB"
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -91,7 +93,7 @@ check() { # name jq file
 # hook <name> <tab id> <json>: runs the stub hook in the background as if Claude Code in that tab asked.
 hook() {
   printf '%s' "$3" > "$tmp/$1.json"
-  ( COZZLE_TAB=$2 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
+  ( COZZLE_TAB=$2 COZZLE_TAB_KEY=$(cat "$tmp/key-$2" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
     touch "$tmp/$1.done" ) &
   echo $! > "$tmp/$1.pid"
   sleep 1
@@ -103,11 +105,11 @@ unhook() { pkill -P "$(cat "$tmp/$1.pid")" 2>/dev/null || true; }
 click() { # probe name in a dump: clicks its center
   x=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .x + .w / 2 | floor' "$tmp/out/$1.json")
   y=$(jq -r --arg n "$2" '[.asks.corner[] | select(.name == $n)][0] | .y + .h / 2 | floor' "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 COZZLE_TAB_KEY=$(cat "$tmp/key-$1" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 question='{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which layout should the settings page use?","multiSelect":false,"options":[{"label":"Sidebar","description":"Sections listed on the left"},{"label":"Tabs","description":"One tab per section"},{"label":"Single page","description":""}]}]}}'
 multi='{"hook_event_name":"PermissionRequest","session_id":"s2","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which checks should run before each release?","multiSelect":true,"options":[{"label":"Unit tests","description":"cargo test"},{"label":"Lint","description":"cargo clippy"},{"label":"Format","description":"cargo fmt --check"},{"label":"Smoke test","description":"Start the app once"}]}]}}'
@@ -150,14 +152,14 @@ dump b0
 check "b: × hides the card" '.asks.pending | length == 1 and .[0].hidden and (.[0].card | not)' b0
 ended q && { echo "FAIL b: hook ended after ×" >&2; fail=1; } || echo "ok   b: hook still waits after ×"
 unhook q
-# A long command: the card shows six lines, then fades.
+# A long command: the card shows all of it.
 hook p1 "$a" "$(bash_ask 'rm -rf target/release &&\n  cargo build --release --features shot &&\n  scripts/bundle-dev.sh release &&\n  cp -R target/release/bundle/cozzle.app dist/ &&\n  codesign --force --deep -s - dist/cozzle.app &&\n  ditto -c -k --keepParent dist/cozzle.app dist/cozzle.zip &&\n  shasum -a 256 dist/cozzle.zip &&\n  ls -la dist')"
 dump b1
 shot permission b1
 # Click the card body (focus), then Esc.
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .x + 40 | floor' "$tmp/out/b1.json")
 y=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .y + 40 | floor' "$tmp/out/b1.json")
-send "down $x $y" "up $x $y"
+send 'wait 800' "down $x $y" "up $x $y"
 dump b2
 check "b: clicking the card focuses it" '.asks.focused' b2
 send 'key escape'
@@ -200,13 +202,22 @@ check "d2: closing the tab drops the request" '.asks.pending | length == 0' d3
 ended t && echo "ok   d2: hook ended" || { echo "FAIL d2: hook still running" >&2; fail=1; }
 
 # (d3) Answered in the terminal: the fake claude goes blocked, then working.
+# q, p1 and p2 ended without an answer, so their prompts could still be up in the first tab. Each takes an answer
+# typed there, and keys within 3 s are one answer.
+cli tab select "$a" > /dev/null
+sleep 1
+for _ in q p1 p2; do send 'key enter'; sleep 5; done
+cli tab select "$b" > /dev/null
+sleep 1
 cli tab run "$a" sh bin/claude > /dev/null
 sleep 2
 hook s "$a" "$(bash_ask 'git push')"
 dump d4
 check "d3: card while the prompt is blocked" '.asks.pending | length == 1' d4
+# A tick must see `blocked` before it ends; a busy machine needs more than a second.
+sleep 2
 touch "$tmp/go"
-sleep 1
+sleep 3
 dump d5
 check "d3: prompt answered in the terminal drops the request" '.asks.pending | length == 0' d5
 sleep 1
@@ -224,7 +235,7 @@ dump e0
 check "e: multiple-choice card with option rows" '([.asks.pending[] | select(.card)] | length == 1) and ([.asks.corner[].name] | index("ask-option-1") != null)' e0
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .x + 40 | floor' "$tmp/out/e0.json")
 y=$(jq -r '[.asks.corner[] | select(.name == "ask-card")][0] | .y + 20 | floor' "$tmp/out/e0.json")
-send "down $x $y" "up $x $y" 'key 1' 'key 3'
+send 'wait 800' "down $x $y" "up $x $y" 'key 1' 'key 3'
 dump e1
 check "e: 1 and 3 check the first and third options" '.asks.pending[0].picked == [0, 2]' e1
 send 'key 3'

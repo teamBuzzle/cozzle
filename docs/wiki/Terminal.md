@@ -58,7 +58,7 @@ Terminal tabs are drawn by the Ghostty engine.[^readme] The shell starts in the 
 - In the Files panel, right-click a folder → **Open terminal here**.
 - When the shell ends (`exit`), the tab closes. If it exits abnormally, [Notifications](Side-Panels.md#notifications) record the exit code.
 - A tab with a running program closes only on the second try. A shell waiting at its prompt does not count, even while prompt helpers run in the background. To turn this off, go to Settings → Terminal → **Confirm close while running**. `cozzle tab close` shows no confirmation, but an agent cannot close a tab it did not open while a program runs in it.
-- Closing a tab hangs up its shell and the program in front, as terminals usually do. On macOS, a foreground program that is still running after 5 seconds is ended. Programs you detached (`nohup`, `setsid`, `tmux`) keep running.
+- Closing a tab hangs up its shell and the program in front, as terminals usually do. On macOS, a foreground program that is still running after 5 seconds is ended. Programs you detached (`nohup`, `setsid`, `tmux`) keep running. After an update from 0.29.0 or earlier, this starts once the old [terminal host](#terminals-survive-restarts) has ended. It ends when you close every terminal, or when you quit with **End All and Quit**.
 
 Terminals keep running when you are not looking at them. Agents read background terminals with `cozzle tab read`.
 

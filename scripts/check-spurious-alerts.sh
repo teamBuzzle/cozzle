@@ -28,8 +28,10 @@ printf 'sleep 1\nprintf "\\033]9;Claude is waiting for your input\\007"\nsleep 1
 printf 'sleep 1\nprintf "\\033]7501;state=blocked:app=claude-code\\007"\nsleep 120\n' > "$ws/bin/dialog/claude"
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
+# Each tab's key, to speak as that tab.
+[ -z "\${COZZLE_TAB_KEY:-}" ] || print -r -- "\$COZZLE_TAB_KEY" > "$tmp/key-\$COZZLE_TAB"
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -54,7 +56,7 @@ check() { # name jq file
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 COZZLE_TAB_KEY=$(cat "$tmp/key-$1" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 ev() { printf '{"hook_event_name":"%s","session_id":"s9"%s}' "$1" "${2:-}"; }
 

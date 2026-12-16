@@ -47,6 +47,12 @@ pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
 }
 
+/// The state a program in tab `tab` would report.
+#[cfg(test)]
+pub fn set_test_status(tab: usize, state: &str) {
+    set_status(tab, Some(&serde_json::json!({ "state": state })));
+}
+
 fn set_status(tab: usize, v: Option<&Value>) {
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
