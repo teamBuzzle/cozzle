@@ -38,14 +38,14 @@ fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config/cozzle/audit.jsonl"))
 }
 
-/// Actor and tab of the `cozzle` command being handled, so events it causes name the agent.
 thread_local! {
+    /// Actor and tab of the `cozzle` command being handled, so events it causes name the agent.
     static CALLER: RefCell<Option<(Value, Option<usize>)>> = const { RefCell::new(None) };
 }
 
-/// What tests read back, whether the log is on or not.
 #[cfg(test)]
 thread_local! {
+    /// What tests read back, whether the log is on or not.
     pub static RECORDS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
 }
 

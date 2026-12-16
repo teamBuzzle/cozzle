@@ -370,7 +370,7 @@ fn queued_issues_wait_and_can_be_cancelled(cx: &mut TestAppContext) {
     let queue = app.command(cx, None, &["issue", "queue"]).expect("answered");
     assert_eq!(queue["waiting"], json!([6]));
     // A second start of a queued issue is refused.
-    let again = app.act(cx, |a, window, cx| a.start_issue(issue(6), window, cx));
+    let again = app.act(cx, |a, window, cx| a.start_issue(issue(6), None, window, cx));
     assert_eq!(again, Err(tr_args("github.queue.already", &[("n", &6)])));
     // "Create PR" on a finished issue opens the form with `Refs #7`.
     app.act(cx, |a, window, cx| a.create_pr_for_issue(root.clone(), 7, "Issue 7".into(), window, cx));
@@ -434,6 +434,59 @@ fn cozzle_issue_lists_and_starts_from_gh(cx: &mut TestAppContext) {
     assert_eq!(started["issue"], 5);
     assert_eq!(app.command(cx, None, &["issue", "start"]), Err("issue start <number>".to_owned()));
     assert!(app.command(cx, None, &["issue", "bogus"]).is_err());
+}
+
+/// The agent starts after the command: once `gh` answered, or once a slot is free.
+#[gpui_kit::test]
+fn the_audit_log_names_who_asked_for_an_issue(cx: &mut TestAppContext) {
+    let repo = repo("gh-issue-audit");
+    let one = |n: u64| json!({"number": n, "title": "Crash", "body": "It crashes.", "url": "u"}).to_string();
+    let fake = FakeCli::new(
+        "gh-issue-audit",
+        json!({"rules": [
+            rule(&["graphql"], status_text_none()),
+            rule(&["issue", "view", "5"], one(5)),
+            rule(&["issue", "view", "6"], one(6)),
+        ]}),
+    );
+    fake.agent("claude");
+    let app = test_ui::open_app_with(
+        cx,
+        &[&repo.work],
+        r#"{ "systemNotifications": false, "keepAwake": false, "terminalShell": "/bin/zsh", "editorAgent": "claude" }"#,
+    );
+    let (root, tab) = app.read(cx, |a, _| (a.workspaces[0].root.clone(), a.workspaces[0].tabs[0].id));
+    let issue = |n: u64| gh::Issue {
+        number: n,
+        title: format!("Issue {n}"),
+        body: String::new(),
+        url: String::new(),
+        origin: root.clone(),
+    };
+    app.front(cx, tab, "claude");
+    let ask = |cx: &mut TestAppContext, n: &str| {
+        let rx = app.command_later(cx, Some(tab), &["issue", "start", n]);
+        test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+        rx.try_recv().expect("answered").expect("taken")["started"].clone()
+    };
+    let agent = (json!({"kind": "agent", "agent": "claude"}), json!(tab));
+    assert_eq!(ask(cx, "5"), true);
+    assert_eq!(test_ui::audited("issue.start"), std::slice::from_ref(&agent));
+    // The next one waits until the running ones end, and one of the user's waits with it.
+    let busy = issue(1);
+    app.act(cx, move |a, _, _| {
+        while a.github.queue.running.len() < worktree::max_agents() {
+            a.github.queue.started(busy.clone(), tab, Instant::now());
+        }
+    });
+    assert_eq!(ask(cx, "6"), false);
+    app.act(cx, |a, window, cx| a.start_issue(issue(7), None, window, cx)).expect("waits");
+    app.act(cx, |a, window, cx| {
+        a.github.queue.running.clear();
+        a.run_issue_queue(window, cx);
+    });
+    let user = (json!({"kind": "user"}), Value::Null);
+    assert_eq!(test_ui::audited("issue.start"), [agent.clone(), agent, user]);
 }
 
 #[gpui_kit::test]

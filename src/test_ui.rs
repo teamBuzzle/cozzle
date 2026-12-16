@@ -592,6 +592,12 @@ impl FakeCli {
         fake
     }
 
+    /// An agent that counts as installed while this lives.
+    pub fn agent(&self, name: &str) {
+        let path = self.dir.join(name).with_extension(std::env::consts::EXE_EXTENSION);
+        std::fs::write(path, "").expect("temp dir is writable");
+    }
+
     /// Replaces the answers.
     pub fn script(&self, config: serde_json::Value) {
         std::fs::write(self.dir.join("fake-cli.json"), config.to_string()).expect("temp dir is writable");
