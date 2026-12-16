@@ -427,6 +427,13 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     shell_says(tab, " ");
 }
 
+/// Like `shell_runs`, for a program whose folder matters.
+pub(crate) fn shell_runs_in(tab: usize, pid: u32, name: &str, cwd: &std::path::Path) {
+    let program = gpui_cn::terminal::ForegroundProcess::new(pid, name).with_argv([name]).with_cwd(cwd);
+    fake(tab, |io| io.foreground = Some(program));
+    shell_says(tab, " ");
+}
+
 /// Everything the app typed into the fake shell of tab `tab`.
 pub(crate) fn typed(tab: usize) -> String {
     fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())

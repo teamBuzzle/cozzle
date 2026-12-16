@@ -139,6 +139,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
         <li>Qui a modifié la ligne du curseur, quand et dans quel commit.</li>
         <li>Les fichiers jusqu'à 20 Mo s'ouvrent en modification, jusqu'à 50 Mo en lecture seule ; le retour à la ligne des lignes longues et les serveurs de langage se désactivent là où ils ralentiraient la saisie.</li>
         <li>Les images s'ouvrent dans une visionneuse avec zoom, animation et détails : dimensions, couleur, appareil, date et lieu. Un SVG bascule entre image et texte.</li>
+        <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
         <li>Les erreurs sont expliquées en langage clair, avec une solution : <b>Recharger depuis le disque</b> ou <b>Garder mes modifications</b> quand un fichier a changé sur le disque, <b>Réessayer</b> quand un enregistrement échoue. Les onglets non enregistrés sont marqués et demandent confirmation avant de se fermer.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">En savoir plus →</a></p>

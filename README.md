@@ -138,6 +138,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>
         <li>Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place. An SVG switches between picture and text.</li>
+        <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>Errors come in plain words with a fix: <b>Reload from Disk</b> or <b>Keep My Changes</b> when a file changed on disk, <b>Retry</b> when a save fails. Unsaved tabs are marked and ask before closing.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">More →</a></p>

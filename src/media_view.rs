@@ -403,7 +403,7 @@ fn fit(picture: (f32, f32), area: (f32, f32)) -> f32 {
 }
 
 /// Gray squares behind the see-through parts of a picture at `place`, only where the pane shows them.
-fn checkerboard(place: Bounds<Pixels>) -> impl IntoElement {
+pub fn checkerboard(place: Bounds<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |pane, _, window, _| {
