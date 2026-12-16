@@ -1,0 +1,272 @@
+//! What each `cozzle` command may do, and the request card of the ones the user decides.
+//!
+//! Agents read pages and files anyone can write, so a command can come from injected text. Every
+//! command therefore has a class in `COMMANDS`, and `handle_command` refuses one that is not listed.
+//! Nothing here can answer a card (`approval`).
+
+use serde_json::json;
+
+use super::approval::{Approval, Decision, proved_actor};
+use super::commands::Answer;
+use super::*;
+
+/// How much a command may do without the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    /// Only reads.
+    Read,
+    /// Ordinary or reversible; runs directly.
+    Act,
+    /// Its handler asks on a card for the cases that weaken a safeguard, lose work or are visible to others.
+    Asks,
+    /// Sent by cozzle's own hooks and shims, not by agents. Left out of the guide.
+    Internal,
+}
+
+/// Every command the app takes. The longest entry that starts the command decides.
+pub(super) const COMMANDS: &[(&str, Access)] = {
+    use Access::*;
+    &[
+        ("status", Read),
+        ("agents", Read),
+        ("search", Read),
+        ("diagnostics", Read),
+        ("media info", Read),
+        ("agent config", Read),
+        ("agent list", Read),
+        ("agent sessions", Read),
+        ("git", Read),
+        ("git status", Read),
+        ("git log", Read),
+        ("open", Act),
+        ("panel", Act),
+        ("notify", Act),
+        // `settings list|get` read the files in the CLI itself.
+        ("settings describe", Read),
+        ("settings set", Asks),
+        ("settings unset", Asks),
+        ("tab", Read),
+        ("tab list", Read),
+        ("tab read", Read),
+        ("tab status", Read),
+        ("tab cwd", Read),
+        ("tab new", Act),
+        ("tab split", Act),
+        ("tab unsplit", Act),
+        ("tab run", Asks),
+        ("tab send", Asks),
+        ("tab clear", Asks),
+        ("tab save", Act),
+        ("tab reload", Act),
+        ("tab move", Act),
+        ("tab select", Act),
+        ("tab focus", Act),
+        ("tab close", Act),
+        ("tab rename", Act),
+        ("workspace", Read),
+        ("workspace list", Read),
+        ("workspace open", Act),
+        ("workspace select", Act),
+        ("workspace close", Act),
+        ("worktree", Read),
+        ("worktree list", Read),
+        ("worktree diff", Read),
+        ("worktree compare", Act),
+        ("worktree new", Act),
+        ("worktree take", Act),
+        ("worktree merge", Act),
+        ("worktree remove", Act),
+        ("checkpoint list", Read),
+        ("checkpoint diff", Read),
+        ("checkpoint restore", Asks),
+        ("pr", Read),
+        ("pr status", Read),
+        ("pr checks", Read),
+        ("pr comments", Read),
+        ("issue list", Read),
+        ("issue queue", Read),
+        ("issue start", Act),
+        ("debug", Read),
+        ("debug status", Read),
+        ("debug stack", Read),
+        ("debug vars", Read),
+        ("debug eval", Asks),
+        ("browser", Read),
+        ("browser info", Read),
+        ("browser tabs", Read),
+        ("browser snapshot", Read),
+        ("browser screenshot", Read),
+        ("browser text", Read),
+        ("browser html", Read),
+        ("browser wait", Read),
+        ("browser downloads", Read),
+        ("browser logins", Read),
+        ("browser console", Read),
+        ("browser network", Read),
+        ("browser tools", Read),
+        ("browser storage", Read),
+        ("browser cookies", Read),
+        ("browser perf", Read),
+        ("browser extensions", Read),
+        ("browser open", Act),
+        ("browser goto", Act),
+        ("browser back", Act),
+        ("browser forward", Act),
+        ("browser reload", Act),
+        ("browser session", Act),
+        ("browser device", Act),
+        ("browser click", Act),
+        ("browser hover", Act),
+        ("browser fill", Act),
+        ("browser type", Act),
+        ("browser press", Act),
+        ("browser select", Act),
+        ("browser check", Act),
+        ("browser uncheck", Act),
+        ("browser drag", Act),
+        ("browser upload", Act),
+        ("browser scroll", Act),
+        ("browser ask", Act),
+        ("browser dialog", Act),
+        ("browser draw", Act),
+        ("browser call", Act),
+        ("browser eval", Act),
+        ("browser devtools", Act),
+        ("browser design", Act),
+        ("browser otp", Asks),
+        ("browser login", Asks),
+        ("browser login save", Asks),
+        ("team", Internal),
+        ("open-url", Internal),
+        ("ask", Internal),
+        ("ask-done", Internal),
+        ("hook", Internal),
+        ("checkpoint take", Internal),
+        #[cfg(windows)]
+        (crate::notify::FORWARD_COMMAND, Internal),
+    ]
+};
+
+/// The class of a command, or why it is refused.
+pub(super) fn access(words: &[&str]) -> Result<Access, String> {
+    let found = (1..=words.len().min(3)).rev().find_map(|n| {
+        let name = words[..n].join(" ");
+        COMMANDS.iter().find(|(c, _)| *c == name).map(|(_, a)| (n, *a))
+    });
+    let group = words.first().copied().unwrap_or_default();
+    let subs: Vec<&str> = COMMANDS
+        .iter()
+        .filter(|(_, a)| *a != Access::Internal)
+        .filter_map(|(c, _)| c.strip_prefix(group)?.strip_prefix(' '))
+        .filter(|s| !s.contains(' '))
+        .collect();
+    match found {
+        // A bare group (`tab`) does not cover a word the table does not know (`tab explode`).
+        Some((1, _)) if words.len() > 1 && !subs.is_empty() => {
+            Err(format!("unknown command: {group} {}. {group} takes: {}", words[1], subs.join(", ")))
+        }
+        Some((_, access)) => Ok(access),
+        None if !subs.is_empty() => Err(format!("{group} <{}>", subs.join("|"))),
+        None => Err(format!("unknown command: {group}. See `cozzle guide`")),
+    }
+}
+
+/// Key prefix of `ask_first`.
+const APPROVE_KEY: &str = "cozzle-approve:";
+
+impl CozzleApp {
+    /// Runs `run` only after the user allows it on the request card. Nothing runs when the user declines,
+    /// does not answer in time, or the command that asked is gone. `run` must check its subject again,
+    /// because it can change while the card waits. `what` names the action in the audit log, so it holds no
+    /// user text. `caller` is the tab the command proved to come from (`proves_tab`), never the one it only
+    /// names.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ask_first(
+        &mut self,
+        what: String,
+        title: String,
+        lines: Vec<String>,
+        caller: Option<usize>,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
+    ) -> Answer {
+        let actor = proved_actor(caller);
+        let root = caller.and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
+        let audit = move |decision: &str| {
+            let detail = json!({ "what": what, "decision": decision });
+            crate::audit::record(root.as_deref(), caller, actor.clone(), "cli.approval", detail);
+        };
+        let asking = reply.clone();
+        let approval = Approval { kind: APPROVE_KEY, title, lines };
+        let decision = self.ask_user(approval, caller, move || !asking.is_closed(), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match decision.await {
+                Decision::Allowed | Decision::AllowedForTab => {
+                    audit("allowed_once");
+                    match this.update_in(cx, |this, window, cx| run(this, &reply, window, cx)) {
+                        Ok(Answer::Now(result)) => result,
+                        _ => return,
+                    }
+                }
+                Decision::Denied => {
+                    audit("denied");
+                    Err("the user declined; nothing changed".into())
+                }
+                Decision::Unanswered => {
+                    audit("unanswered");
+                    Err("the user did not answer; nothing changed".into())
+                }
+            };
+            reply.try_send(result).ok();
+        })
+        .detach();
+        Answer::Later
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob: it would bring in the UI library's own `test`.
+    use super::{Access, COMMANDS, access};
+
+    #[test]
+    fn every_command_has_one_class_and_unknown_ones_are_refused() {
+        for (i, (name, _)) in COMMANDS.iter().enumerate() {
+            assert!(COMMANDS[i + 1..].iter().all(|(n, _)| n != name), "{name} is listed twice");
+        }
+        assert_eq!(access(&["tab"]), Ok(Access::Read));
+        assert_eq!(access(&["tab", "send", "3", "ls"]), Ok(Access::Asks));
+        assert_eq!(access(&["browser", "login", "save"]), Ok(Access::Asks));
+        assert_eq!(access(&["search", "any words"]), Ok(Access::Read));
+        assert!(access(&["tab", "explode"]).unwrap_err().contains("tab takes: list"));
+        assert!(access(&["settings"]).is_err());
+        assert!(access(&["explode"]).is_err());
+    }
+
+    /// Commands the guide shows must exist, so a new one cannot skip the table.
+    #[test]
+    fn every_command_in_the_guide_is_classified() {
+        let guide = include_str!("agent_guide.md");
+        let reference = guide.split("<command_reference>").nth(1).expect("the reference section");
+        let mut checked = 0;
+        for line in reference.lines().filter_map(|l| l.split("cozzle ").nth(1)) {
+            let words: Vec<&str> = line
+                .split_whitespace()
+                .take_while(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c == '|'))
+                .filter(|w| *w != "|")
+                .collect();
+            // `cozzle guide` and `cozzle settings list|get` are answered by the CLI itself.
+            let Some(first) = words.first().filter(|w| !matches!(**w, "guide" | "settings")) else {
+                continue;
+            };
+            for sub in words.get(1).map_or(vec![""], |w| w.split('|').collect()) {
+                let words: Vec<&str> = [*first, sub].into_iter().filter(|w| !w.is_empty()).collect();
+                assert!(access(&words).is_ok(), "`cozzle {}` has no class", words.join(" "));
+                checked += 1;
+            }
+        }
+        assert!(checked > 50, "the reference was read");
+    }
+}

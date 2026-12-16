@@ -20,6 +20,7 @@ mod agent_hooks;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
 mod agent_skill;
+mod cli_usage;
 mod agent_state;
 mod ai_edits;
 mod audit;
@@ -73,6 +74,7 @@ mod ipc;
 mod js_dialogs;
 #[cfg(target_os = "windows")]
 mod js_dialogs_win;
+mod key_hints;
 mod key_route;
 mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -81,7 +83,9 @@ mod logins_view;
 mod lsp;
 mod media;
 mod media_meta;
+mod media_player;
 mod media_svg;
+mod media_video;
 mod media_view;
 mod menu;
 mod menubar;

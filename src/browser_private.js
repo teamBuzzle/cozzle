@@ -69,6 +69,26 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchLoginForm, { once: true });
   else watchLoginForm();
 
+  // Using a held modifier takes the app's shortcut hints away. An empty key runs no shortcut. Registered
+  // before Design Mode, which stops clicks. Scrolls and drags come in floods, so one per 100 ms is enough.
+  const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
+  const usedModifier = (e) => {
+    if (e.isTrusted && (e.metaKey || e.altKey || e.ctrlKey)) post({ kind: "key", key: "", ...mods(e) });
+  };
+  let usedAt = -Infinity;
+  const usedModifierOften = (e) => {
+    if (e.timeStamp - usedAt < 100) return;
+    usedAt = e.timeStamp;
+    usedModifier(e);
+  };
+  window.addEventListener("pointerdown", usedModifier, true);
+  window.addEventListener("pointermove", (e) => { if (e.buttons) usedModifierOften(e); }, true);
+  window.addEventListener("wheel", (e) => { if (e.deltaX || e.deltaY) usedModifierOften(e); }, { capture: true, passive: true });
+  // The release of a held modifier goes to whatever takes the keyboard next (a frame, the app).
+  window.addEventListener("blur", (e) => {
+    if (e.isTrusted && e.target === window) post({ kind: "mods", cmd: false, shift: false, alt: false, ctrl: false });
+  }, true);
+
   // Design Mode: hovering outlines an element, a click picks it without reaching the page. Runs here
   // so page scripts cannot fake a pick; the app turns it on with `__cozzleDesign(true)` in this world.
   // The outline sits just outside the element box so the cropped element screenshot leaves it out.
@@ -185,6 +205,13 @@
 
   // A real click in the page moves the app focus to this tab.
   document.addEventListener("mousedown", (e) => { if (e.isTrusted) post({ kind: "focus" }); }, true);
+  // The first real key press: from then on the page is the user's and agents do not reuse the tab.
+  const typed = (e) => {
+    if (!e.isTrusted) return;
+    document.removeEventListener("keydown", typed, true);
+    post({ kind: "typed" });
+  };
+  document.addEventListener("keydown", typed, true);
 
   // Pass cozzle shortcuts and ⌘ presses to the app even while the page holds the keyboard.
   // Editing keys (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z) stay with the page.
@@ -197,7 +224,6 @@
     const named = { BracketLeft: "[", BracketRight: "]", Backslash: "\\", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Backquote: "`", ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Minus: "-", Equal: "=", Enter: "enter", Tab: "tab", Escape: "escape", F2: "f2" };
     return named[code] || (e.key || "").toLowerCase();
   };
-  const mods = (e) => ({ cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
   for (const type of ["keydown", "keyup"]) {
     window.addEventListener(
       type,
@@ -211,7 +237,7 @@
         if (type !== "keydown") return;
         const key = keyName(e);
         const chord = e.metaKey || (e.altKey && /^[0-9]$/.test(key)) || key === "f2" || (e.ctrlKey && key === "tab");
-        if (!chord || (e.metaKey && !e.shiftKey && !e.altKey && EDITING.has(key))) return;
+        if (!chord || (e.metaKey && !e.shiftKey && !e.altKey && EDITING.has(key))) return usedModifier(e);
         post({ kind: "key", key, ...mods(e) });
         e.preventDefault();
         e.stopPropagation();

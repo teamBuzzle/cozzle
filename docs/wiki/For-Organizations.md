@@ -189,6 +189,7 @@ One JSON object per line:
 | `cli` | `args`: the command's words, redacted | Every `cozzle` command sent to the app (permission hooks are logged as `permission.answer` instead) |
 | `browser.navigate` | `url` | An agent opens an address (`cozzle browser open`, or a link a terminal program opens) |
 | `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`), `agent` (subagent type or `null`) | You answer a permission or question card |
+| `cli.approval` | `what` (the command and the setting or subject), `decision` (`allowed_once`, `denied`, `unanswered`) | A `cozzle` command waited for you on the request card, such as a setting change that weakens a safeguard |
 | `tab.input` | `target` (tab id), `kind` (`text`, `keys`, `clear`), `decision` (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | An agent types into a terminal tab (`cozzle tab run`, `send`, `clear`); the text is never logged |
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |

@@ -209,6 +209,10 @@ jobs:
       # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
       - name: Worktrees that share a build directory do not take each other's results
         run: scripts/check-build-dir.sh
+      - name: The package repositories take only the packages of the release's own version
+        run: scripts/check-package-repo-fetch.sh
+      - name: The install script takes only a file of the release's own version
+        run: scripts/check-install.sh
 
   reuse:
     # Every file must state its copyright and license (REUSE.toml); see https://reuse.software.
