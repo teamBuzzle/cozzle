@@ -18,7 +18,7 @@ use webkit2gtk::{
 /// Handler name in cozzle's world. The page world has no handler by this name.
 #[cfg(target_os = "linux")]
 pub const PRIVATE: &str = "cozzle";
-/// Handler name in the page world, for the passkey gate only.
+/// Handler name in the page world, for the passkey gate and tool list changes only.
 #[cfg(target_os = "linux")]
 pub const PAGE: &str = "cozzlePasskey";
 /// The separate world. Not the login fill world, so fill globals and this script never meet.
@@ -72,7 +72,7 @@ pub fn install(
             let raw = zeroize::Zeroizing::new(value.to_string());
             let message = if name == PAGE {
                 // The page world can fake anything, so its address does not matter (`browser::route`
-                // reads only the passkey kind from it); the frame is unknown, so never "main".
+                // reads only the kind from it); the frame is unknown, so never "main".
                 let frame_url = page_view
                     .upgrade()
                     .and_then(|view| view.uri())
