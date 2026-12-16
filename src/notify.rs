@@ -14,7 +14,7 @@
 //! toasts open `cozzle:` links on a click or an Allow/Deny button, and Windows starts
 //! `cozzle.exe --notification <link>`, which hands the link to the running app (`windows::forward`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// 알림을 누르면 갈 곳.
@@ -131,11 +131,18 @@ fn decode(text: &str, launch: &str) -> Click {
     }
 }
 
-/// 알림 센터에서 알림을 묶을 이름. 탭 알림은 탭마다 묶는다.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn thread(target: Option<&Target>) -> String {
-    match target {
-        Some(Target::Tab(id)) => format!("tab-{id}"),
+/// The Notification Center group of a notification, for a `NOTIFICATION_GROUPINGS` value.
+/// `workspace` is the root of the workspace the target is in now. The system stores this text, so it
+/// holds a hash of the root, which also stays the same after a restart.
+pub fn thread(grouping: &str, target: Option<&Target>, workspace: Option<&Path>) -> String {
+    use sha2::Digest as _;
+    match (grouping, target, workspace) {
+        ("tab", Some(Target::Tab(id)), _) => format!("tab-{id}"),
+        ("workspace", _, Some(root)) => {
+            let digest = sha2::Sha256::digest(root.as_os_str().as_encoded_bytes());
+            let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+            format!("workspace-{hex}")
+        }
         _ => "cozzle".to_owned(),
     }
 }
@@ -143,7 +150,7 @@ fn thread(target: Option<&Target>) -> String {
 /// 알림을 띄운다. `alert`·`target`은 눌렀을 때 읽음으로 칠할 알림과 갈 곳이다.
 /// `ask`는 권한 요청 번호다. 있으면 허용·거부 단추를 단다(이번 실행에서만 답할 수 있다).
 /// 실패해도 앱 안 알림 목록에는 남으므로 조용히 넘긴다.
-/// `sound` plays the system notification sound (macOS).
+/// `sound` plays the system notification sound and `thread` is the group (`thread`), both macOS only.
 pub fn send(
     title: &str,
     body: &str,
@@ -151,6 +158,7 @@ pub fn send(
     target: Option<&Target>,
     ask: Option<u64>,
     sound: bool,
+    thread: &str,
 ) {
     #[cfg(target_os = "macos")]
     {
@@ -160,7 +168,7 @@ pub fn send(
                 title,
                 body,
                 &encode(launch(), alert, target),
-                &thread(target),
+                thread,
                 ask.as_deref(),
                 sound,
             );
@@ -171,12 +179,14 @@ pub fn send(
     #[cfg(target_os = "linux")]
     {
         // The sound switch is macOS only; elsewhere the system's own notification sound rules apply.
-        let _ = sound;
+        // `notify-send` has no way to name a group.
+        let _ = (sound, thread);
         linux::send(title, body, encode(launch(), alert, target), ask);
     }
     #[cfg(windows)]
     {
-        let _ = sound;
+        // A toast group needs a visible title, which would show the project name.
+        let _ = (sound, thread);
         windows::send(title, body, &encode(launch(), alert, target), ask);
     }
 }
@@ -972,10 +982,29 @@ mod tests {
     }
 
     #[test]
-    fn tab_alerts_group_per_tab() {
-        assert_eq!(super::thread(Some(&Target::Tab(4))), "tab-4");
-        assert_eq!(super::thread(Some(&Target::Update)), "cozzle");
-        assert_eq!(super::thread(None), "cozzle");
+    fn groups_follow_the_setting() {
+        let ws = PathBuf::from("/Users/me/secret-project");
+        let targets = [
+            Target::Tab(4),
+            Target::File(ws.join("a.rs")),
+            Target::Workspace(ws.clone()),
+            Target::Git(ws.clone()),
+            Target::Settings(ws.clone()),
+            Target::Logins(ws.clone()),
+        ];
+        for target in &targets {
+            let key = |grouping| super::thread(grouping, Some(target), Some(&ws));
+            // A fixed value: the key must be the same in every run, and holds no path or name.
+            assert_eq!(key("workspace"), "workspace-e469745da9d43d26");
+            assert_eq!(key("tab"), if *target == Target::Tab(4) { "tab-4" } else { "cozzle" });
+            assert_eq!(key("app"), "cozzle");
+        }
+        let other = super::thread("workspace", Some(&Target::Tab(4)), Some(&PathBuf::from("/other")));
+        assert_ne!(other, "workspace-e469745da9d43d26");
+        // Without a workspace (an update, a closed tab, a test notification): the general group.
+        for target in [None, Some(&Target::Update), Some(&Target::Tab(4))] {
+            assert_eq!(super::thread("workspace", target, None), "cozzle");
+        }
     }
 
     #[test]
@@ -1004,8 +1033,8 @@ mod tests {
     fn unbundled_process_sends_nothing() {
         prepare();
         request();
-        super::send("t", "b", 1, Some(&Target::Update), Some(2), false);
-        super::send("t", "b", 2, None, None, true);
+        super::send("t", "b", 1, Some(&Target::Update), Some(2), false, "cozzle");
+        super::send("t", "b", 2, None, None, true, "cozzle");
         assert_eq!(super::status(), Status::Unbundled);
         assert!(clicks().try_recv().is_err());
     }

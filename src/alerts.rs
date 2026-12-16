@@ -62,6 +62,14 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
     }
 }
 
+/// The root of the workspace a click on the alert goes to now, for grouping system notifications.
+fn group_root<'a>(target: &Target, workspaces: &'a [Workspace]) -> Option<&'a Path> {
+    match resolve(target, workspaces)? {
+        Jump::Tab(w, _) | Jump::Workspace(w, _) => Some(&workspaces[w].root),
+        Jump::Update => None,
+    }
+}
+
 impl CozzleApp {
     pub(super) fn alert(
         &mut self,
@@ -109,7 +117,10 @@ impl CozzleApp {
         let seen = seen(target.as_ref(), self.window_active, |id| self.tab_shown(id));
         if self.settings.notifies(kind) && !seen {
             let sound = self.settings.notification_sound;
-            crate::notify::send(&title, &body, self.alert_seq, target.as_ref(), ask, sound);
+            let root = target.as_ref().and_then(|t| group_root(t, &self.workspaces));
+            let thread =
+                crate::notify::thread(self.settings.notification_grouping, target.as_ref(), root);
+            crate::notify::send(&title, &body, self.alert_seq, target.as_ref(), ask, sound, &thread);
         }
         self.push_alert(target, title, body, failed);
         if let Some(alert) = self.alerts.first_mut() {
@@ -352,7 +363,7 @@ pub(super) fn badge_text(n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Alert, Jump, Panel, Target, badge_text, resolve, seen, source_name, unread};
+    use super::{Alert, Jump, Panel, Target, badge_text, group_root, resolve, seen, source_name, unread};
     use crate::workspace::{Tab, TabKind, Workspace};
     use std::path::PathBuf;
 
@@ -423,6 +434,31 @@ mod tests {
         assert_eq!(resolve(&Target::Tab(id), &list), Some(Jump::Tab(1, 1)));
         list[1].tabs.remove(1);
         assert_eq!(resolve(&Target::Tab(id), &list), None);
+    }
+
+    #[test]
+    fn group_root_follows_the_tab_and_is_none_without_a_workspace() {
+        let mut list = vec![workspace("/nowhere/a"), workspace("/nowhere/b")];
+        let (a, b) = (list[0].root.clone(), list[1].root.clone());
+        let tab = Tab::new(TabKind::Shell, a.clone());
+        let target = Target::Tab(tab.id);
+        list[0].tabs.push(tab);
+        assert_eq!(group_root(&target, &list), Some(a.as_path()));
+        let tab = list[0].tabs.pop().unwrap();
+        list[1].tabs.push(tab);
+        assert_eq!(group_root(&target, &list), Some(b.as_path()));
+        for target in [
+            Target::File(b.join("x.rs")),
+            Target::Workspace(b.clone()),
+            Target::Git(b.join("repo")),
+            Target::Settings(b.clone()),
+            Target::Logins(b.clone()),
+        ] {
+            assert_eq!(group_root(&target, &list), Some(b.as_path()), "{target:?}");
+        }
+        for target in [Target::Update, Target::Reveal("/tmp/x".into()), Target::Tab(usize::MAX)] {
+            assert_eq!(group_root(&target, &list), None, "{target:?}");
+        }
     }
 
     #[test]
