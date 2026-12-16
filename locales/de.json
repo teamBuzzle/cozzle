@@ -1375,7 +1375,7 @@
   "browser.session.tip": "Getrennte Sitzung: {name}. Anmeldungen hier betreffen andere Tabs nicht.",
   "media.loading": "Wird geladen …",
   "media.problem.empty": "Diese Datei ist leer",
-  "media.problem.corrupt": "Diese Datei ist beschädigt oder kein Bild",
+  "media.problem.corrupt": "Diese Datei ist beschädigt oder passt nicht zu ihrer Endung",
   "media.problem.unsupported": "Dieser Computer kann das Format nicht anzeigen",
   "media.problem.too_large": "Dieses Bild ist zu groß für die Anzeige",
   "media.problem.too_complex": "Diese SVG ist zu komplex für die Vorschau",
@@ -1396,6 +1396,10 @@
   "media.field.camera": "Kamera",
   "media.field.lens": "Objektiv",
   "media.field.exposure": "Belichtung",
+  "media.field.duration": "Dauer",
+  "media.field.codec": "Codec",
+  "media.field.frame_rate": "Bildrate",
+  "media.field.bit_rate": "Bitrate",
   "media.field.color": "Farbe",
   "media.field.profile": "Farbprofil"
 }

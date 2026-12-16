@@ -1375,7 +1375,7 @@
   "browser.session.tip": "独立会话：{name}。在这里登录不会影响其他标签页。",
   "media.loading": "正在读取…",
   "media.problem.empty": "文件为空",
-  "media.problem.corrupt": "文件已损坏或不是图像",
+  "media.problem.corrupt": "文件已损坏，或内容与扩展名不符",
   "media.problem.unsupported": "此电脑无法解码该格式",
   "media.problem.too_large": "图像太大，无法在此显示",
   "media.problem.too_complex": "此 SVG 过于复杂，无法预览",
@@ -1396,6 +1396,10 @@
   "media.field.camera": "相机",
   "media.field.lens": "镜头",
   "media.field.exposure": "曝光",
+  "media.field.duration": "时长",
+  "media.field.codec": "编解码器",
+  "media.field.frame_rate": "帧率",
+  "media.field.bit_rate": "比特率",
   "media.field.color": "颜色",
   "media.field.profile": "颜色配置文件"
 }

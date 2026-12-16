@@ -1375,7 +1375,7 @@
   "browser.session.tip": "Separate session: {name}. Its sign-ins don't affect other tabs.",
   "media.loading": "Loading…",
   "media.problem.empty": "This file is empty",
-  "media.problem.corrupt": "This file is damaged or isn't an image",
+  "media.problem.corrupt": "This file is damaged or isn't what its name says",
   "media.problem.unsupported": "This computer can't decode this format",
   "media.problem.too_large": "This image is too large to show here",
   "media.problem.too_complex": "This SVG is too complex to preview",
@@ -1396,6 +1396,10 @@
   "media.field.camera": "Camera",
   "media.field.lens": "Lens",
   "media.field.exposure": "Exposure",
+  "media.field.duration": "Duration",
+  "media.field.codec": "Codec",
+  "media.field.frame_rate": "Frame rate",
+  "media.field.bit_rate": "Bit rate",
   "media.field.color": "Color",
   "media.field.profile": "Color profile"
 }

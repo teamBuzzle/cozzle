@@ -1375,7 +1375,7 @@
   "browser.session.tip": "Sessão separada: {name}. Os logins aqui não afetam outras abas.",
   "media.loading": "Carregando…",
   "media.problem.empty": "Este arquivo está vazio",
-  "media.problem.corrupt": "O arquivo está danificado ou não é uma imagem",
+  "media.problem.corrupt": "O arquivo está danificado ou não corresponde à extensão",
   "media.problem.unsupported": "Este computador não consegue ler este formato",
   "media.problem.too_large": "A imagem é grande demais para ser exibida aqui",
   "media.problem.too_complex": "Este SVG é complexo demais para a prévia",
@@ -1396,6 +1396,10 @@
   "media.field.camera": "Câmera",
   "media.field.lens": "Lente",
   "media.field.exposure": "Exposição",
+  "media.field.duration": "Duração",
+  "media.field.codec": "Codec",
+  "media.field.frame_rate": "Taxa de quadros",
+  "media.field.bit_rate": "Taxa de bits",
   "media.field.color": "Cor",
   "media.field.profile": "Perfil de cor"
 }

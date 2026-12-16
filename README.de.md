@@ -151,6 +151,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Ein SVG wechselt zwischen Bild und Text.</li>
         <li>Auch Bilder, die Mods von Claude Code zeichnen, erscheinen im Terminal.</li>
+        <li>Videos (MP4, MOV, WebM) laufen in derselben Ansicht, mit Dauer, Codec, Bildrate und Bitrate.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Mehr →</a></p>
     </td>
