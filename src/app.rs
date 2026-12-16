@@ -469,7 +469,9 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// 같은 줄에서 rc가 PATH 앞에 붙인 폴더보다 앱 bin(`cozzle`, tmux 흉내)을 앞에 두고,
 /// 진짜 tmux 밖이면 에이전트 팀이 칸을 cozzle 탭으로 띄우게 tmux 표시를 준다(tmux_shim).
 /// rc를 읽은 뒤에 주므로 "tmux 밖이면 tmux를 켠다" 같은 rc 설정은 그대로 돈다.
-/// 표시를 보면 tmux 통과 묶음으로 OSC를 싸는 프로그램이 있어 터미널 호스트가 푼다(pty_host).
+/// Programs that see the mark wrap OSC in tmux passthrough, and the terminal host unwraps it (pty_host).
+/// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
+/// its own variable says that images work here.
 /// Other agents in `agent_cli` get a wrapper only when cozzle adds a flag, environment or the note.
 fn agent_functions() -> &'static str {
     static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -479,7 +481,7 @@ fn agent_functions() -> &'static str {
             format!(
                 "{}{}{} clear\n",
                 " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-                " [ -z \"$TMUX\" ] && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+                " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
                 crate::agent_cli::shell_functions(),
             )
         })

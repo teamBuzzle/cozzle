@@ -574,13 +574,15 @@ fn the_terminal_menu_copies_and_pastes_text_files_and_images(cx: &mut TestAppCon
     let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
     app.started(cx, id);
     test_ui::shell_says(id, "copied line\r\n");
+    // An empty screen can be selected too, so wait for the line itself.
     test_ui::wait_until(cx, app.window, |cx| {
         pick_terminal_menu(&app, cx, id, tr("common.select_all"));
-        app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().is_some_and(|t| t.read(cx).has_selection()))
+        if !app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().is_some_and(|t| t.read(cx).has_selection())) {
+            return false;
+        }
+        pick_terminal_menu(&app, cx, id, tr("common.copy"));
+        cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|text| text.contains("copied line"))
     });
-    pick_terminal_menu(&app, cx, id, tr("common.copy"));
-    let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-    assert!(copied.contains("copied line"), "{copied:?}");
     // One line of text pastes as is.
     cx.write_to_clipboard(ClipboardItem::new_string("echo one".into()));
     pick_terminal_menu(&app, cx, id, tr("common.paste"));

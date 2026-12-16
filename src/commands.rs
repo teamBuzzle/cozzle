@@ -54,7 +54,7 @@ const MAX_SHOT_HEIGHT: f64 = 16_000.;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_SHOT_PIECES: usize = 100;
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
