@@ -1085,9 +1085,9 @@ pub struct Browser {
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
-    /// A named session's web view was made without extensions, so only user scripts can run there.
+    /// The named session whose profile `extensions` checks.
     #[cfg(target_os = "windows")]
-    without_extensions: bool,
+    session: Option<String>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1290,7 +1290,7 @@ impl Browser {
         }
         #[cfg(target_os = "windows")]
         {
-            install_windows_hooks(&view, session.is_some(), &private_script(WORLD_POST), move |notice| {
+            install_windows_hooks(&view, session, &private_script(WORLD_POST), move |notice| {
                 world_notices.try_send(notice).ok();
             });
             let watched = on_page_end_windows(&view, move || {
@@ -1334,17 +1334,29 @@ impl Browser {
             cx.notify();
         });
         #[cfg(target_os = "windows")]
-        browser.update(cx, |b, _| b.without_extensions = session.is_some());
+        browser.update(cx, |b, _| b.session = session.map(str::to_owned));
         Ok(browser)
     }
 
     /// Whether a user script or extension may run on `url` in this tab and read what is filled.
     fn injects_into(&self, url: &str) -> bool {
         #[cfg(target_os = "windows")]
-        if self.without_extensions {
-            return crate::extensions::user_script_code(url).is_some();
+        let session = self.session.as_deref();
+        #[cfg(not(target_os = "windows"))]
+        let session = None;
+        crate::extensions::injects_into(session, url)
+    }
+
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    fn refuse_injected(&self, url: &str) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            let unknown = crate::extensions::unknown_ids(self.session.as_deref()).join(", ");
+            if !unknown.is_empty() {
+                return Err(crate::i18n::tr_args("logins.error.unknown_extension", &[("id", &unknown)]));
+            }
         }
-        crate::extensions::injects_into(url)
+        no_injected_scripts(self.injects_into(url))
     }
 
     /// `open` with the Chromium engine.
@@ -1657,7 +1669,7 @@ impl Browser {
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
             #[cfg(target_os = "windows")]
-            without_extensions: false,
+            session: None,
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2044,7 +2056,7 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(self.injects_into(&url))?;
+            self.refuse_injected(&url)?;
             if self.marks.scripted() {
                 return Err(tr("logins.error.scripted").into());
             }
@@ -2070,7 +2082,7 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(self.injects_into(&url))?;
+            self.refuse_injected(&url)?;
             Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
         }
     }
@@ -4558,7 +4570,7 @@ fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::c
 #[cfg(target_os = "windows")]
 fn install_windows_hooks(
     view: &WebView,
-    is_named_session: bool,
+    session: Option<&str>,
     private_js: &str,
     deliver: impl Fn(Notice) + 'static,
 ) {
@@ -4574,9 +4586,7 @@ fn install_windows_hooks(
     if !worlds {
         eprintln!("cozzle: WebView2 refused the script world; shortcuts and sign-in capture are off in this tab");
     }
-    if !is_named_session {
-        crate::extensions::attach(&webview);
-    }
+    crate::extensions::attach(session, &webview);
     let key = webview.as_raw() as usize;
     let dialogs = crate::js_dialogs_win::install(&webview, &view.raw().controller(), move |d| {
         let origin = crate::js_dialogs::uri_origin(&d.uri);
@@ -4618,6 +4628,71 @@ thread_local! {
 #[cfg(not(target_os = "macos"))]
 pub fn forget_web_context(session: &str) {
     CONTEXTS.with_borrow_mut(|contexts| crate::browser_session::drop_context(contexts, session));
+    #[cfg(target_os = "windows")]
+    crate::extensions::forget(session);
+}
+
+/// Ends the wait for a WebView2 that never answers, which would freeze the app: wry waits in a message
+/// loop that gives up on WM_QUIT.
+#[cfg(target_os = "windows")]
+struct BoundedWait {
+    timer: usize,
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    static WAIT_IS_OVER: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(target_os = "windows")]
+impl BoundedWait {
+    const MILLISECONDS: u32 = 20_000;
+
+    fn start() -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::SetTimer;
+        WAIT_IS_OVER.set(false);
+        // SAFETY: a timer of this thread without a window; the callback is a plain function.
+        Self { timer: unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) } }
+    }
+
+    fn is_over(&self) -> bool {
+        WAIT_IS_OVER.get()
+    }
+
+    /// Runs inside the message loop that waits, so the quit message reaches that loop.
+    unsafe extern "system" fn end(_: windows::Win32::Foundation::HWND, _: u32, _: usize, _: u32) {
+        WAIT_IS_OVER.set(true);
+        // SAFETY: posts to this thread's own queue.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for BoundedWait {
+    fn drop(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
+        // SAFETY: this thread's own timer and queue. WebView2 may have answered just as the time was over;
+        // a quit message left behind would end the app.
+        unsafe {
+            let _ = KillTimer(None, self.timer);
+            if self.is_over() {
+                let _ = PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE);
+            }
+        }
+    }
+}
+
+/// Runs `build`, which makes a web view, and gives up when WebView2 does not answer.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn bounded(build: impl FnOnce() -> wry::Result<WebView>) -> wry::Result<WebView> {
+    #[cfg(target_os = "windows")]
+    let wait = BoundedWait::start();
+    let view = build();
+    #[cfg(target_os = "windows")]
+    if wait.is_over() && view.is_err() {
+        return Err(wry::Error::Io(std::io::Error::other(tr("browser.error.no_answer"))));
+    }
+    view
 }
 
 /// Makes the web view. Without a data folder Windows and Linux keep data next to the executable
@@ -4660,11 +4735,8 @@ pub(crate) fn build_view(
                 contexts.len() - 1
             }
         };
-        WebView::build(
-            configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1)),
-            window,
-            cx,
-        )
+        let builder = configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1));
+        bounded(|| WebView::build(builder, window, cx))
     });
     #[cfg(target_os = "linux")]
     if view.is_ok() {
@@ -4710,10 +4782,6 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
     if injected {
-        let unknown = crate::extensions::unknown_ids().join(", ");
-        if !unknown.is_empty() {
-            return Err(crate::i18n::tr_args("logins.error.unknown_extension", &[("id", &unknown)]));
-        }
         return Err(tr("logins.error.injected").into());
     }
     Ok(())

@@ -192,12 +192,10 @@ pub fn start() {
 #[cfg(target_os = "windows")]
 pub fn with_extensions<'a>(
     builder: wry::WebViewBuilder<'a>,
-    session: Option<&str>,
+    _session: Option<&str>,
 ) -> wry::WebViewBuilder<'a> {
     use wry::WebViewBuilderExtWindows as _;
-    // A named session has a profile of its own, which the clean-up below does not reach.
-    // ponytail: no extensions in named sessions; give each profile its own gate if users need them.
-    builder.with_browser_extensions_enabled(environment_allows() && session.is_none())
+    builder.with_browser_extensions_enabled(environment_allows())
 }
 
 /// Whether this run's web view environment allows extensions, fixed by the policy at the first tab:
@@ -209,14 +207,20 @@ fn environment_allows() -> bool {
     *ALLOWS.get_or_init(|| crate::policy::current().extensions())
 }
 
-/// Loads the turned-on extensions into the WebView2 profile when the first tab exists, and drops
-/// them once a policy turns extensions off.
+/// Loads the turned-on extensions into the WebView2 profile of `session` (None: the default one) when its
+/// first tab exists, and drops them once a policy turns extensions off.
 #[cfg(target_os = "windows")]
-pub fn attach(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
+pub fn attach(session: Option<&str>, webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
     if !environment_allows() {
         return;
     }
-    webview2::attach(webview);
+    webview2::attach(session, webview);
+}
+
+/// Forgets the profile of a deleted session, so a new one of that name is checked again.
+#[cfg(target_os = "windows")]
+pub fn forget(session: &str) {
+    webview2::forget(session);
 }
 
 /// Applies a new policy to the tabs already open: Windows drops every loaded extension when it
@@ -394,30 +398,27 @@ pub fn user_script_code(url: &str) -> Option<String> {
 /// 켜 둔 사용자 스크립트나 확장의 content script가 이 주소에 들어갈 수 있는지.
 /// 로그인 정보를 채울 때 본다(그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다).
 #[cfg(target_os = "macos")]
-pub fn injects_into(url: &str) -> bool {
+pub fn injects_into(_session: Option<&str>, url: &str) -> bool {
     user_script_code(url).is_some() || webkit::injects_into(url)
 }
 
 /// Windows asks the loaded extensions' manifests, since WebView2 cannot say which pages an
 /// extension runs on.
 #[cfg(target_os = "windows")]
-pub fn injects_into(url: &str) -> bool {
-    user_script_code(url).is_some() || (environment_allows() && webview2::reaches(url))
+pub fn injects_into(session: Option<&str>, url: &str) -> bool {
+    user_script_code(url).is_some() || (environment_allows() && webview2::reaches(session, url))
 }
 
-/// Ids of extensions in the WebView2 profile that cozzle neither loaded nor knows, for the message that
-/// says why nothing is filled.
-pub fn unknown_ids() -> Vec<String> {
-    #[cfg(target_os = "windows")]
-    if environment_allows() {
-        return webview2::unknown_ids();
-    }
-    Vec::new()
+/// Ids of extensions in the WebView2 profile of `session` that cozzle neither loaded nor knows, for the
+/// message that says why nothing is filled.
+#[cfg(target_os = "windows")]
+pub fn unknown_ids(session: Option<&str>) -> Vec<String> {
+    if environment_allows() { webview2::unknown_ids(session) } else { Vec::new() }
 }
 
 /// Elsewhere there are no extensions, only user scripts.
 #[cfg(target_os = "linux")]
-pub fn injects_into(url: &str) -> bool {
+pub fn injects_into(_session: Option<&str>, url: &str) -> bool {
     user_script_code(url).is_some()
 }
 
@@ -1078,12 +1079,14 @@ pub fn settings_panel() -> Div {
     })
 }
 
-/// The WebView2 side: one profile for all tabs, found through the first tab.
+/// The WebView2 side: one profile for the default tabs and one for each named session, each found through
+/// its first tab and checked by itself.
 #[cfg(target_os = "windows")]
 mod webview2 {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::Path;
+    use std::rc::Rc;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2BrowserExtension, ICoreWebView2Profile7,
@@ -1092,18 +1095,35 @@ mod webview2 {
     use super::ProfileGate;
     use crate::extensions_win as profile;
 
+    /// Answers of WebView2 keep the profile they belong to, so a late one for a deleted session cannot
+    /// change the state of a new session with its name.
+    struct Profile {
+        webview: ICoreWebView2Profile7,
+        loaded: RefCell<HashMap<String, ICoreWebView2BrowserExtension>>,
+        gate: RefCell<ProfileGate>,
+    }
+
     thread_local! {
-        static PROFILE: RefCell<Option<ICoreWebView2Profile7>> = const { RefCell::new(None) };
-        static LOADED: RefCell<HashMap<String, ICoreWebView2BrowserExtension>> =
-            RefCell::new(HashMap::new());
-        static GATE: RefCell<ProfileGate> = RefCell::new(ProfileGate::default());
+        static PROFILES: RefCell<HashMap<Option<String>, Rc<Profile>>> = RefCell::new(HashMap::new());
         /// Held until the app ends.
         static LOCK: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
     }
 
-    /// Makes this the only cozzle that changes the extensions of the shared profile: another one could
-    /// add an extension that this one's gate does not see.
-    fn lock_profile() -> std::io::Result<()> {
+    fn of(session: Option<&str>) -> Option<Rc<Profile>> {
+        PROFILES.with_borrow(|profiles| profiles.get(&session.map(str::to_owned)).cloned())
+    }
+
+    fn all() -> Vec<Rc<Profile>> {
+        PROFILES.with_borrow(|profiles| profiles.values().cloned().collect())
+    }
+
+    pub fn forget(session: &str) {
+        PROFILES.with_borrow_mut(|profiles| profiles.remove(&Some(session.to_owned())));
+    }
+
+    /// Makes this the only cozzle that changes the extensions of the shared profiles: another one could
+    /// add an extension that this one's gates do not see.
+    fn lock_profiles() -> std::io::Result<()> {
         if LOCK.with_borrow(Option::is_some) {
             return Ok(());
         }
@@ -1119,25 +1139,26 @@ mod webview2 {
         Ok(())
     }
 
-    pub fn reaches(url: &str) -> bool {
-        GATE.with_borrow(|gate| gate.reaches(url))
+    /// A profile that was never checked counts as reaching every page.
+    pub fn reaches(session: Option<&str>, url: &str) -> bool {
+        of(session).is_none_or(|profile| profile.gate.borrow().reaches(url))
     }
 
-    pub fn unknown_ids() -> Vec<String> {
-        GATE.with_borrow(|gate| gate.unknown.clone())
+    pub fn unknown_ids(session: Option<&str>) -> Vec<String> {
+        of(session).map(|profile| profile.gate.borrow().unknown.clone()).unwrap_or_default()
     }
 
-    /// The first tab clears what a past run left in the profile and adds the turned-on extensions; a
+    /// The first tab of a profile clears what a past run left there and adds the turned-on extensions; a
     /// later tab only drops everything when there are none left under a policy.
-    pub fn attach(webview: &ICoreWebView2) {
-        if PROFILE.with_borrow(Option::is_some) {
+    pub fn attach(session: Option<&str>, webview: &ICoreWebView2) {
+        if of(session).is_some() {
             if wanted().is_empty() {
                 unload_all();
             }
             return;
         }
         // The next tab tries again, so an app that was just ending does not block this one for good.
-        if let Err(error) = lock_profile() {
+        if let Err(error) = lock_profiles() {
             eprintln!("cozzle: another cozzle may use the browser extensions; fills stay off: {error}");
             return;
         }
@@ -1148,22 +1169,28 @@ mod webview2 {
                 return;
             }
         };
-        PROFILE.set(Some(found.clone()));
-        GATE.with_borrow_mut(ProfileGate::started);
-        let cleared = profile::clear(&found, move |left| {
+        let this = Rc::new(Profile {
+            webview: found,
+            loaded: RefCell::default(),
+            gate: RefCell::default(),
+        });
+        PROFILES.with_borrow_mut(|profiles| profiles.insert(session.map(str::to_owned), this.clone()));
+        this.gate.borrow_mut().started();
+        let answered = this.clone();
+        let cleared = profile::clear(&this.webview, move |left| {
             let ok = left.is_ok();
-            GATE.with_borrow_mut(|gate| gate.cleared(left));
+            answered.gate.borrow_mut().cleared(left);
             if !ok {
                 eprintln!("cozzle: could not clear the browser extensions; fills stay off");
                 return;
             }
             // Read now: the user may have turned one on or off while this ran, and `load` waited.
             if let Ok(dir) = super::extensions_dir() {
-                wanted().iter().for_each(|id| load(id, &dir.join(id)));
+                wanted().iter().for_each(|id| add(&answered, id, &dir.join(id)));
             }
         });
         if let Err(error) = cleared {
-            GATE.with_borrow_mut(|gate| gate.cleared(Err(Vec::new())));
+            this.gate.borrow_mut().cleared(Err(Vec::new()));
             eprintln!("cozzle: could not clear the browser extensions: {error}");
         }
     }
@@ -1173,69 +1200,76 @@ mod webview2 {
         if crate::policy::current().extensions() { super::enabled_ids() } else { Vec::new() }
     }
 
-    /// Adds an extension. Before the first tab there is no profile, and during the clean-up an add could
-    /// go uncounted; `attach` adds it once the profile is clear.
+    /// Adds an extension to every profile in use. During a clean-up an add could go uncounted; `attach`
+    /// adds it once that profile is clear.
     pub fn load(id: &str, dir: &Path) {
-        if !GATE.with_borrow(|gate| gate.cleared) {
-            return;
+        for profile in all().iter().filter(|p| p.gate.borrow().cleared) {
+            add(profile, id, dir);
         }
-        let Some(found) = PROFILE.with_borrow(Clone::clone) else {
-            return;
-        };
+    }
+
+    fn add(this: &Rc<Profile>, id: &str, dir: &Path) {
         // A manifest that cannot be read counts as reaching every page.
         let reach = super::read_manifest(dir)
             .map(|manifest| manifest.reach)
             .unwrap_or_else(|_| vec!["<all_urls>".to_owned()]);
         let id = id.to_owned();
-        GATE.with_borrow_mut(|gate| gate.adding(id.clone()));
-        profile::add(&found, dir, move |added| match added {
+        this.gate.borrow_mut().adding(id.clone());
+        let answered = this.clone();
+        profile::add(&this.webview, dir, move |added| match added {
             Ok(extension) => {
                 // It took the place of WebView2's own, which the clean-up could then mistake it for.
                 let is_copy = super::BUILT_IN.contains(&profile::id(&extension).as_str());
                 if is_copy {
                     eprintln!("cozzle: the extension {id} has the id of one of WebView2's own; it is not used");
                 }
-                LOADED.with_borrow_mut(|l| l.insert(id.clone(), extension));
-                let wanted = GATE.with_borrow_mut(|gate| gate.added(id.clone(), Some(reach))) && !is_copy;
+                answered.loaded.borrow_mut().insert(id.clone(), extension);
+                let wanted = answered.gate.borrow_mut().added(id.clone(), Some(reach)) && !is_copy;
                 // The policy or the user may have turned it off while it was being added.
                 let still_on = crate::policy::current().extensions() && super::enabled_ids().contains(&id);
                 if !(wanted && still_on) {
-                    unload(&id);
+                    remove(&answered, &id);
                 }
             }
             Err(error) => {
-                GATE.with_borrow_mut(|gate| gate.added(id.clone(), None));
+                answered.gate.borrow_mut().added(id.clone(), None);
                 eprintln!("cozzle: WebView2 did not add the extension {id}: {error}");
             }
         });
     }
 
     pub fn unload(id: &str) {
-        let Some(extension) = LOADED.with_borrow_mut(|l| l.remove(id)) else {
-            GATE.with_borrow_mut(|gate| gate.withdraw(id));
+        all().iter().for_each(|profile| remove(profile, id));
+    }
+
+    fn remove(this: &Rc<Profile>, id: &str) {
+        // Taken out in a statement of its own: WebView2 may answer at once, and the answer borrows it too.
+        let extension = this.loaded.borrow_mut().remove(id);
+        let Some(extension) = extension else {
+            this.gate.borrow_mut().withdraw(id);
             return;
         };
-        GATE.with_borrow_mut(ProfileGate::started);
-        let (id, kept) = (id.to_owned(), extension.clone());
+        this.gate.borrow_mut().started();
+        let (id, kept, answered) = (id.to_owned(), extension.clone(), this.clone());
         profile::remove(&extension, move |removed| {
             let ok = removed.is_ok();
             if !ok {
                 // Still loaded: keep it, so the gate and a later unload see it.
-                LOADED.with_borrow_mut(|l| {
-                    l.entry(id.clone()).or_insert(kept);
-                });
+                answered.loaded.borrow_mut().entry(id.clone()).or_insert(kept);
                 eprintln!("cozzle: WebView2 did not remove the extension {id}");
             }
             // Added again before this answer came: the new one still counts.
-            let is_gone = ok && !LOADED.with_borrow(|l| l.contains_key(&id));
-            GATE.with_borrow_mut(|gate| gate.removed(&id, is_gone));
+            let is_gone = ok && !answered.loaded.borrow().contains_key(&id);
+            answered.gate.borrow_mut().removed(&id, is_gone);
         });
     }
 
     pub fn unload_all() {
-        GATE.with_borrow_mut(ProfileGate::withdraw_all);
-        let ids: Vec<String> = LOADED.with_borrow(|l| l.keys().cloned().collect());
-        ids.iter().for_each(|id| unload(id));
+        for profile in all() {
+            profile.gate.borrow_mut().withdraw_all();
+            let ids: Vec<String> = profile.loaded.borrow().keys().cloned().collect();
+            ids.iter().for_each(|id| remove(&profile, id));
+        }
     }
 }
 
@@ -1639,7 +1673,7 @@ mod tests {
         let code = user_script_code("https://docs.example.test/a").unwrap();
         assert!(code.contains("maxWidth") && code.contains("\"Wide Pages\""), "{code}");
         assert!(user_script_code("https://other.test/").is_none());
-        assert!(super::injects_into("https://docs.example.test/a"));
+        assert!(super::injects_into(None, "https://docs.example.test/a"));
         let list = list_json();
         assert_eq!(list["userScripts"][0]["file"], "wide-pages.user.js");
         assert_eq!(list["userScripts"][0]["enabled"], true);

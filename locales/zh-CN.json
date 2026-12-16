@@ -709,6 +709,7 @@
   "logins.error.duplicate": "此网站已有使用该用户名的登录信息",
   "logins.error.injected": "此页面上可能有用户脚本或扩展在运行，因此不会填入已保存的登录信息。请在“设置 › 扩展”中为此网站关闭它",
   "logins.error.unknown_extension": "WebView2 中有 cozzle 不认识的扩展（{id}），因此不会填写已保存的登录信息。请将此 ID 报告给 cozzle",
+  "browser.error.no_answer": "浏览器引擎没有响应。请关闭其他 cozzle 窗口，然后重新打开标签页",
   "logins.error.keychain_read": "无法从钥匙串读取：{error}",
   "logins.error.keychain_save": "无法存储到钥匙串：{error}",
   "logins.error.keychain_shape": "钥匙串项目格式异常",
