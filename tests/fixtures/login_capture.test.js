@@ -36,6 +36,7 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
   const listeners = {};
   const sent = [];
   const errors = [];
+  let observer = null;
   let tick = null;
   let now = 0;
   const form = hasForm ? { contains: (i) => i.form === form } : null;
@@ -53,7 +54,14 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
     setInterval: (f) => ((tick = f), 1),
     clearInterval: () => (tick = null),
     performance: { now: () => now },
+    MutationObserver: class {
+      constructor(f) {
+        observer = f;
+      }
+      observe() {}
+    },
     document: {
+      getElementsByTagName: () => inputs.filter((i) => i.isConnected),
       addEventListener: (type, f) => (listeners[type] = f),
       querySelectorAll: (s) => (s === "input" ? inputs.filter((i) => i.isConnected) : errors),
     },
@@ -72,7 +80,16 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
     load: () => fire("DOMContentLoaded"),
     submit: (isTrusted = true) => fire("submit", form, { isTrusted }),
     click: (innerText, more) => fire("click", new Element({ isButton: true, innerText, form, ...more })),
-    add: (f) => inputs.push(make(f, inputs.length)),
+    add(f) {
+      inputs.push(make(f, inputs.length));
+      observer([{ type: "childList", addedNodes: [inputs.at(-1)] }]);
+    },
+    // "Show password" and back.
+    toggle(i, type) {
+      const oldValue = inputs[i].type;
+      inputs[i].type = type;
+      observer([{ type: "attributes", target: inputs[i], oldValue }]);
+    },
     wait: (polls) => {
       for (let n = 0; n < polls; n++) (now += 500), tick?.();
     },
@@ -181,6 +198,52 @@ for (const field of [text("q", "shoes"), text("name", "Al"), text("phone", "010"
   p.submit();
   assert.deepStrictEqual([p.sent[0].username, p.sent[0].password], ["", "p"]);
 }
+
+// Every order of showing and typing: the field stays the password, also without any name to tell by.
+const told = (p) => (p.submit(), [p.sent.at(-1).username, p.sent.at(-1).password]);
+const shown = [
+  ["before typing", (p) => (p.toggle(1, "text"), p.type(1, "s3cret"), p.toggle(2, "text"), p.type(2, "s3cret"))],
+  ["while typing", (p) => (p.type(1, "s3"), p.toggle(1, "text"), p.type(1, "s3cret"), p.type(2, "s3cret"))],
+  ["only the confirmation", (p) => (p.type(1, "s3cret"), p.toggle(2, "text"), p.type(2, "s3cret"))],
+  ["and hidden again", (p) => (p.toggle(1, "text"), p.type(1, "s3cret"), p.toggle(1, "password"), p.type(2, "s3cret"))],
+];
+for (const [name, act] of shown)
+  for (const [first, account] of [[text("id", "me"), "me"], [text("field", "x"), ""]]) {
+    const p = page([first, pw(undefined), pw(undefined)]);
+    act(p);
+    assert.deepStrictEqual(told(p), [account, "s3cret"], "shown " + name);
+  }
+{
+  // Added later, shown before typing.
+  const p = page([text("id", "me")]);
+  p.add(pw(undefined));
+  p.toggle(1, "text");
+  p.type(1, "s3cret");
+  assert.deepStrictEqual(told(p), ["me", "s3cret"]);
+}
+{
+  // Made a password field by a script, then shown.
+  const p = page([text("id", "me"), text("f")]);
+  p.toggle(1, "password");
+  p.toggle(1, "text");
+  p.type(1, "s3cret");
+  assert.deepStrictEqual(told(p), ["me", "s3cret"]);
+}
+// Text fields from the start: the words tell.
+for (const words of [
+  { name: "login_password" }, { name: "userPwd" }, { id: "login_pw" }, { autocomplete: "new-password" },
+  { placeholder: "비밀번호" }, { placeholder: "암호" }, { labels: [{ innerText: "패스워드" }] }, { placeholder: "パスワード" },
+  { placeholder: "密码" }, { placeholder: "Passwort" }, { placeholder: "Contraseña" }, { placeholder: "Mot de passe" }, { placeholder: "Senha" },
+]) {
+  const p = page([text("id", "me"), { v: "s3cret", ...words }]);
+  assert.deepStrictEqual(told(p), ["me", "s3cret"], JSON.stringify(words));
+  const alone = submitted([{ name: "login", v: "s3cret", ...words }]);
+  assert.ok(!alone || !alone.username, "never the account: " + JSON.stringify(words));
+}
+// A hint is neither the password nor the account.
+assert.deepStrictEqual(told(page([text("id", "me"), pw("p"), text("password_hint", "dog")])), ["me", "p"]);
+// A copy of the password in a field that looks like the account.
+assert.deepStrictEqual(told(page([text("login", "s3cret"), pw("s3cret")])), ["", "s3cret"]);
 
 // Another form on the page is not part of the submit.
 {

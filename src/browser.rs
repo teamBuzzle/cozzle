@@ -318,6 +318,8 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
     let (username, password) = (text("username"), text("password"));
     let is_short = username.chars().count() <= USERNAME_MAX;
     let username = zeroize::Zeroizing::new(if is_short { username.trim().to_owned() } else { String::new() });
+    // The bar shows the username in clear, so it must never be the password.
+    let username = if username.as_str() == password.trim() { Default::default() } else { username };
     let at = std::time::Instant::now();
     let is = |key: &str| value.get(key) == Some(&serde_json::Value::Bool(true));
     let agent = is("agent");
@@ -5031,6 +5033,9 @@ mod tests {
         assert!(submitted(body, "https://bank.test/login", false).is_none());
         assert!(submitted(r#"{"kind":"focus","password":"pw"}"#, "https://a.test", true).is_none());
         assert!(submitted(r#"{"kind":"submitted","username":"me"}"#, "https://a.test", true).is_none());
+        // A username that is the password is left for the user to fill in.
+        let same = submitted(r#"{"kind":"submitted","username":"pw","password":" pw"}"#, "https://a.test", true);
+        assert!(same.unwrap().username.is_empty());
         // An agent-touched document reports no secrets and still counts, to suppress the bar.
         let agent = submitted(r#"{"kind":"submitted","agent":true}"#, "https://a.test", true);
         let agent = agent.unwrap();

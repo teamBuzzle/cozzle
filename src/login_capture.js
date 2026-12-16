@@ -13,10 +13,29 @@
   const byAgent = () => !!(window.__cozzleAgent || window.__cozzleScripted);
 
   const typed = new WeakMap();
-  // Fields that were password fields once: "show password" turns them into text fields.
+  // Fields that were password fields once, never taken off: "show password" turns them into text fields,
+  // also before the user types. A live collection, so a big page costs one lookup per batch of changes.
   const secrets = new WeakSet();
+  const inputsNow = document.getElementsByTagName("input");
+  const markPasswords = () => {
+    for (const el of inputsNow) if (el.type === "password") secrets.add(el);
+  };
+  markPasswords();
+  new MutationObserver((records) => {
+    let isAdded = false;
+    for (const r of records) {
+      if (r.type === "childList") isAdded ||= r.addedNodes.length > 0;
+      else if (/^password$/i.test(r.oldValue || "") || r.target.type === "password") secrets.add(r.target);
+    }
+    if (isAdded) markPasswords();
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["type"], attributeOldValue: true });
 
-  // What a field is, from its names and label. All lists hold English and Korean words.
+  // What a field is, from its names and label. The lists hold English and Korean words; the one for
+  // passwords, which must never end up as a username, has all languages of the app.
+  const PASSWORD =
+    /pass.?(word|wd|phrase|code)|(^|[^a-z])pass($|[^a-z])|pwd|pw\d?($|[^a-z])|비밀.?번호|비번|암호|패스워드|passwor[dt]|kennwort|contraseña|contrasena|(^|[^a-z])clave|mot.?de.?passe|(^|[^a-z])mdp|senha|パスワード|暗証|密码|密碼|口令/i;
+  // Text next to a password that is none itself.
+  const ABOUT_PASSWORD = /hint|question|answer|힌트|질문|답변|reset|find|찾기|mail|메일/i;
   const CODE =
     /otp|2fa|mfa|one.?time|cvc|cvv|csc|card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)/i;
   const CONFIRM =
@@ -49,15 +68,18 @@
     CODE.test(words(el)) ||
     el.inputMode === "numeric" ||
     (el.maxLength > 0 && el.maxLength <= 6);
+  const saysPassword = (el) => /password/.test(el.autocomplete) || PASSWORD.test(words(el));
+  // A password field that is a text field from the start.
+  const isShownPassword = (el) => /^(text|)$/.test(el.type) && saysPassword(el) && !ABOUT_PASSWORD.test(words(el));
   const isPassword = (el) =>
-    (el.type === "password" || secrets.has(el) || /(current|new)-password/.test(el.autocomplete)) && !isCode(el);
+    (el.type === "password" || secrets.has(el) || isShownPassword(el)) && !isCode(el);
   const isNewField = (el) => /new-password/.test(el.autocomplete);
   const isCurrent = (el) => !isNewField(el) && (/current-password/.test(el.autocomplete) || CURRENT.test(words(el)));
 
   // Text fields with a value that could hold an account. Never a password shown as text.
   const accountFields = (inputs) =>
     inputs.filter(
-      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !/password/.test(i.autocomplete) && i.value.trim()
+      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !saysPassword(i) && i.value.trim()
     );
   // The field that surely holds the account: marked as username, then an id, then an email address.
   const accountField = (fields, password) => {
@@ -84,7 +106,10 @@
       ) ||
       // A sign-in form with one unnamed field: that is the account, a phone number too.
       (!isNew && fields.length === 1 && !NOT_ACCOUNT.test(accountWords(fields[0])) && fields[0]);
-    return field ? field.value.trim() : "";
+    const name = field ? field.value.trim() : "";
+    // Last guard: a password that still looked like an account is never shown or saved as one.
+    const isSecret = (i) => i.value.trim() === name && (i.type === "password" || secrets.has(i) || isPassword(i));
+    return inputs.some(isSecret) ? "" : name;
   };
 
   // After a submit on a page that stays: waits for a careful sign that it worked.
