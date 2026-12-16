@@ -231,6 +231,10 @@ cozzle browser downloads                # url, 저장한 경로, state(내 다�
 cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]  # 이미 참인 조건은 바로 실패
 cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
 cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기)
+cozzle browser engine                    # 새 탭의 엔진, 선택 설치하는 Chromium 엔진의 상태·버전·용량
+cozzle browser engine use <system|chromium>   # cozzle을 다시 켠 뒤 여는 탭부터 적용
+cozzle browser engine install           # Chromium 엔진 내려받기(뒤에서 받음, `browser engine`으로 확인)
+cozzle browser engine remove            # 엔진을 지우고 시스템 웹뷰로 돌아가기
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림

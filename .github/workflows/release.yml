@@ -113,13 +113,17 @@ jobs:
       # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
       - name: Build (Apple silicon and Intel)
         run: |
-          scripts/build-release.sh --target aarch64-apple-darwin
+          # Chromium tabs are for Apple silicon only. The engine itself is not shipped: people download it.
+          command -v ninja >/dev/null || brew install ninja
+          scripts/chromium-runtime.sh sdk "$RUNNER_TEMP/engine-sdk"
+          CEF_PATH="$RUNNER_TEMP/engine-sdk" scripts/build-release.sh --target aarch64-apple-darwin --features chromium-engine
           scripts/build-release.sh --target x86_64-apple-darwin
       - name: Make cozzle.app (universal)
         # 개발용 번들(scripts/bundle-dev.sh)과 같은 단계로 만든다. 두 아키텍처를 lipo로 합친다.
         run: |
           scripts/bundle-dev.sh assemble dist/cozzle.app "${TAG#v}" \
             target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
+          scripts/chromium-runtime.sh helpers dist/cozzle.app target/aarch64-apple-darwin/release/cozzle-chromium-helper
           # Static Linux hook forwarders for agent containers (Resources, so code signing seals them as data).
           scripts/build-container-hook.sh dist/cozzle.app/Contents/Resources aarch64 x86_64
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
@@ -188,6 +192,9 @@ jobs:
           # 안쪽 실행 파일부터 서명하고, 앱의 서명 식별자는 번들 id로 고정한다(권한이 이 식별자에 붙는다).
           # 하드닝 런타임은 공증할 때만 필요하므로 켜지 않는다(ad-hoc 서명과 같은 동작).
           sign_plain() {
+            for helper in "$1/Contents/Frameworks/"*.app; do
+              [ ! -d "$helper" ] || codesign --force --timestamp=none --sign "$identity" "$helper"
+            done
             codesign --force --timestamp=none --sign "$identity" -i "$bundle_id.cli" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
             codesign --force --timestamp=none --sign "$identity" -i "$bundle_id" --entitlements assets/macos/cozzle.entitlements "$1"
           }
@@ -246,6 +253,9 @@ jobs:
             fi
             # 안쪽 실행 파일부터 서명한다(--deep은 엔타이틀먼트를 안쪽에 잘못 붙일 수 있다).
             sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
+            # The helpers of the optional engine would need JIT entitlements here, and a notarized app
+            # cannot take the engine in later, so such a release goes without them.
+            rm -rf "$app/Contents/Frameworks"
             sign --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
             sign --entitlements "$app_entitlements" "$app"
             codesign --verify --strict --verbose=2 "$app"
@@ -283,6 +293,8 @@ jobs:
               lipo "$thin/Contents/MacOS/$exe" -thin "$arch" -output "$thin/Contents/MacOS/$exe.thin"
               mv "$thin/Contents/MacOS/$exe.thin" "$thin/Contents/MacOS/$exe"
             done
+            # The helpers of the optional engine are for Apple silicon only.
+            if [ "$arch" = x86_64 ] && [ "$resign" = true ]; then rm -rf "$thin/Contents/Frameworks"; fi
             if [ "$resign" = true ]; then sign_plain "$thin"; fi
             codesign --verify --deep --strict --verbose=2 "$thin"
             zip_app "$thin" "$PWD/dist/cozzle-$TAG-macos-$arch.zip"
@@ -449,7 +461,7 @@ jobs:
       - name: SBOM
         run: |
           scripts/set-version.sh "$TAG"
-          cargo cyclonedx --format json --spec-version 1.5 --override-filename "cozzle-$TAG.cdx"
+          cargo cyclonedx --features chromium-engine --format json --spec-version 1.5 --override-filename "cozzle-$TAG.cdx"
           mv "cozzle-$TAG.cdx.json" dist/
       - name: Checksums
         run: (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)

@@ -47,6 +47,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | `browser screenshot` | ✓ | ✓ | ✓ | WKWebView's and WebKitGTK's snapshot calls, WebView2's DevTools capture. On Linux `--full` joins captures of the visible page |
 | Browser extensions | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 profile extensions (the **Open** button for a toolbar popup is macOS only: WebView2 has no call to open one). WebKitGTK cannot load browser extensions: its only extensions are native libraries loaded into the page process |
 | Passkeys | ✗ (Developer ID builds only) | engine | engine | macOS needs an entitlement Apple grants only with a Developer ID, which the current releases do not have; elsewhere the web view's own support applies |
+| Chromium tabs (optional) | Apple silicon | — | — | Verified only there. Elsewhere the setting is hidden and `browser engine` says it is not available |
 | Menu bar, About, Dock icon | ✓ | — | — | macOS concepts; the same commands are in the command palette and shortcuts |
 | Language order from the system | ✓ | ✓ | ✓ | System list, `LANG` |
 | Browser safe rendering | — | ✓ | — | A WebKitGTK workaround. See [Browser](Browser.md#linux-rendering) |

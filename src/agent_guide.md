@@ -181,6 +181,8 @@ cozzle browser back | forward | reload    # wait like open; back/forward fail wh
 cozzle browser info                       # url of the page shown now (not a load still in progress), title, tools (number of page tools)
 cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session), tools
 cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first)
+cozzle browser engine [status]           # engine of new tabs: system (default) or chromium (optional download; Apple silicon Macs only), its state, size
+cozzle browser engine use <system|chromium> | install | remove  # only when the user asks; applies after a cozzle restart; each engine has its own sign-ins and cookies
 cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
