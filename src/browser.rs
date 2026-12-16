@@ -5176,7 +5176,7 @@ mod tests {
         };
         let saved = [login("me"), login("you")];
         // [typed on the first page, username on the second, password, a change, account, still remembered]
-        for (typed, username, password, is_change, account, kept) in [
+        for (case, (typed, username, password, is_change, account, kept)) in [
             ("me", "", "pw", false, "me", true),
             ("pw", "", "pw", false, "", false),
             ("pw", "", " pw ", false, "", false),
@@ -5185,13 +5185,16 @@ mod tests {
             // A change: the first page may have held the current password, so only a saved name stays.
             ("old", "", "pw", true, "", false),
             ("me", "", "pw", true, "me", true),
-        ] {
-            let case = format!("{typed:?}, {username:?}, {password:?}, {is_change}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut memory = first(typed);
             memory.submit(second(username, password, is_change), &saved);
-            assert_eq!(memory.typed.is_some(), kept, "{case}");
+            assert_eq!(memory.typed.is_some(), kept, "case {case}");
             let submitted = memory.submitted.take().expect("just submitted");
-            assert_eq!(memory.account_for(&submitted, &saved).expect("an offer").as_str(), account, "{case}");
+            let offered = memory.account_for(&submitted, &saved).expect("an offer");
+            assert!(offered.as_str() == account, "case {case}");
         }
         // A name that comes in after the submit, and a saved account that is the password.
         let submitted = second("", "pw", false);
