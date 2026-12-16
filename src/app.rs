@@ -4447,6 +4447,7 @@ impl CozzleApp {
                 inner: test_ui::FakePty(id),
             };
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
             cx.new(|cx| TerminalState::new(engine, config, window, cx))
         };
