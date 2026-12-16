@@ -16,6 +16,7 @@ use crate::browser::Browser;
 use crate::code_editor;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
+use crate::media_view::MediaView;
 use crate::menu::{self, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
@@ -75,6 +76,9 @@ mod app_action_tests;
 #[cfg(test)]
 #[path = "app_panel_tests.rs"]
 mod app_panel_tests;
+#[cfg(test)]
+#[path = "app_media_tests.rs"]
+mod app_media_tests;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]
@@ -87,6 +91,7 @@ mod split;
 mod subagent_view;
 #[path = "tab_control.rs"]
 mod tab_control;
+pub(crate) use tab_control::one_line;
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
@@ -98,6 +103,10 @@ mod term_link;
 mod term_scroll;
 #[path = "terminal_ime.rs"]
 mod terminal_ime;
+#[path = "image_path.rs"]
+mod image_path;
+#[path = "term_image.rs"]
+mod term_image;
 #[path = "lsp_view.rs"]
 mod lsp_view;
 #[path = "debug_view.rs"]
@@ -563,6 +572,13 @@ struct Alert {
 
 /// 알림을 이만큼만 남긴다.
 const MAX_ALERTS: usize = 100;
+
+/// Ends the shell of a closing tab. Dropping the terminal does not: its engine and shell run on.
+fn end_terminal(tab: &crate::workspace::Tab, cx: &mut App) {
+    if let Some(terminal) = &tab.terminal {
+        terminal.update(cx, |state, cx| state.close(cx));
+    }
+}
 
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1456,7 +1472,7 @@ impl CozzleApp {
             })
             .collect();
         let opened = term_link::OPENED.lock().unwrap().clone();
-        json!({"menu": entries, "terminals": terminals, "opened": opened})
+        json!({"menu": entries, "terminals": terminals, "opened": opened, "preview": self.dump_image_preview()})
     }
 
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 파일 목록의 줄마다 상태 글자(폴더는 점)와 도움말.
@@ -2385,13 +2401,13 @@ impl CozzleApp {
         }
     }
 
-    fn close_tab(&mut self, tab: usize) {
-        self.close_tabs(self.active_workspace, |i, _| i == tab);
+    fn close_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        self.close_tabs(self.active_workspace, |i, _| i == tab, cx);
     }
 
     /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널이 있으면 먼저 묻는다.
-    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get(workspace) else {
             return;
         };
@@ -2409,7 +2425,7 @@ impl CozzleApp {
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
         } else if let CloseThen::Tabs { ids, .. } = then {
-            self.close_tabs_now(workspace, |_, id| ids.contains(&id));
+            self.close_tabs_now(workspace, |_, id| ids.contains(&id), cx);
         }
     }
 
@@ -2544,7 +2560,7 @@ impl CozzleApp {
         match then {
             CloseThen::Tabs { root, ids } => {
                 if let Some(w) = self.ws_index(&root) {
-                    self.close_tabs_now(w, |_, id| ids.contains(&id));
+                    self.close_tabs_now(w, |_, id| ids.contains(&id), cx);
                 }
             }
             CloseThen::Workspace(root) => {
@@ -2688,8 +2704,8 @@ impl CozzleApp {
         }
     }
 
-    /// 조건에 맞는 탭을 묻지 않고 닫는다.
-    fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+    /// Closes the matching tabs without asking.
+    fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get_mut(workspace) else {
             return;
         };
@@ -2711,6 +2727,7 @@ impl CozzleApp {
                 && !tab.leader.is_some_and(|leader| closed.contains(&leader));
             if !keep {
                 first_closed.get_or_insert(index);
+                end_terminal(tab, cx);
             }
             index += 1;
             keep
@@ -3104,6 +3121,7 @@ impl CozzleApp {
             if let Some(browser) = &tab.browser {
                 browser.update(cx, |b, cx| b.set_shown(false, cx));
             }
+            end_terminal(tab, cx);
         }
         self.workspaces.remove(workspace);
         // These hold a position in the list, which has just shifted.
@@ -3162,7 +3180,7 @@ impl CozzleApp {
             tr("common.close_tab"),
             move |this: &mut Self, window, cx| {
                 if let Some((w, _)) = this.find_tab(id) {
-                    this.close_tabs(w, |_, tab| tab == id);
+                    this.close_tabs(w, |_, tab| tab == id, cx);
                     this.focus_active(window, cx);
                 }
             },
@@ -3172,7 +3190,7 @@ impl CozzleApp {
                 tr("app.tab.close_others"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, _)) = this.find_tab(id) {
-                        this.close_tabs(w, |_, tab| tab != id);
+                        this.close_tabs(w, |_, tab| tab != id, cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -3183,7 +3201,7 @@ impl CozzleApp {
                 tr("app.tab.close_right"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, t)) = this.find_tab(id) {
-                        this.close_tabs(w, |i, _| i > t);
+                        this.close_tabs(w, |i, _| i > t, cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -3460,7 +3478,7 @@ impl CozzleApp {
                 }
                 let real = dunce::canonicalize(&path).ok();
                 crate::file_ops::rename(&root, &path, &name)
-                    .map(|to| self.follow_move(&path, real, &to))
+                    .map(|to| self.follow_move(&path, real, &to, cx))
             }
             FileEdit::Create { dir, is_dir } => crate::file_ops::create(&root, &dir, &name, is_dir)
                 .map(|made| {
@@ -3474,7 +3492,7 @@ impl CozzleApp {
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
-    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path) {
+    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path, cx: &mut Context<Self>) {
         use crate::file_ops::repath;
         let to_real = dunce::canonicalize(to).ok();
         for ws in &mut self.workspaces {
@@ -3487,6 +3505,22 @@ impl CozzleApp {
                     let moved = repath(file, a, b);
                     if let Some(parent) = moved.parent() {
                         tab.cwd = parent.to_path_buf();
+                    }
+                    let is_picture = crate::remote::locate(&moved).is_none() && crate::media::is_svg(&moved);
+                    match tab.media.clone() {
+                        // An SVG that became another kind of text.
+                        Some(_) if tab.editor.is_some() && !is_picture => {
+                            tab.media = None;
+                            tab.markdown_view = false;
+                        }
+                        Some(media) => media.update(cx, |media, cx| {
+                            media.set_path(&moved);
+                            media.reload(cx);
+                        }),
+                        None if tab.editor.is_some() && is_picture => {
+                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, cx)));
+                        }
+                        None => {}
                     }
                     tab.file = Some(moved);
                 }
@@ -3507,7 +3541,7 @@ impl CozzleApp {
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
                 self.file_clip = None;
-                self.follow_move(&from, real, &to);
+                self.follow_move(&from, real, &to, cx);
             }
             if dir != root {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
@@ -3557,7 +3591,7 @@ impl CozzleApp {
                     .map(|t| t.id)
                     .collect();
                 if !gone.is_empty() {
-                    self.close_tabs(w, |_, id| gone.contains(&id));
+                    self.close_tabs(w, |_, id| gone.contains(&id), cx);
                 }
             }
             if self
@@ -3846,7 +3880,7 @@ impl CozzleApp {
             tr("common.close_tab"),
             move |this: &mut Self, window, cx| {
                 if let Some((w, _)) = this.find_tab(tab) {
-                    this.close_tabs(w, |_, id| id == tab);
+                    this.close_tabs(w, |_, id| id == tab, cx);
                     this.focus_active(window, cx);
                 }
             },
@@ -3917,8 +3951,12 @@ impl CozzleApp {
                 (w, t)
             }
             None => {
+                let is_media = !remote && crate::media::is_media(&path);
                 let text = if remote {
                     None
+                } else if is_media {
+                    // A viewer says itself what is wrong with a file; only an SVG has text to edit.
+                    read_svg_text(&path)
                 } else {
                     Some(ws_git::read_text(&path)?)
                 };
@@ -3933,6 +3971,7 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
+                let media = is_media.then(|| cx.new(|cx| MediaView::new(&path, cx)));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
                 let reuse = preview
                     .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
@@ -3951,13 +3990,14 @@ impl CozzleApp {
                 tab.title = None;
                 tab.dirty = false;
                 tab.preview = preview;
-                tab.markdown_view = code_editor::is_markdown(&path);
+                tab.markdown_view = has_preview(&path);
                 tab.modified = if remote {
                     None
                 } else {
                     ws_git::modified_time(&path)
                 };
                 tab.editor = editor;
+                tab.media = media;
                 tab.file = Some(path);
                 if remote {
                     tab.file_notice = None;
@@ -4034,11 +4074,25 @@ impl CozzleApp {
         else {
             return;
         };
-        if tab.kind != TabKind::Editor || tab.editor.is_some() {
+        if tab.kind != TabKind::Editor || tab.editor.is_some() || tab.media.is_some() {
             return;
         }
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
+        if crate::remote::locate(&file).is_none() && crate::media::is_media(&file) {
+            let media = cx.new(|cx| MediaView::new(&file, cx));
+            let modified = ws_git::modified_time(&file);
+            if let Some(tab) = self.tab_mut(id) {
+                tab.media = Some(media);
+                tab.modified = modified;
+            }
+            let is_recovered = recovered.is_some();
+            match recovered.or_else(|| read_svg_text(&file)) {
+                Some(text) => self.install_editor(id, &file, text, modified, is_recovered, window, cx),
+                None => self.focus_active(window, cx),
+            }
+            return;
+        }
         if recovered.is_none() && crate::remote::locate(&file).is_some() {
             return self.load_remote_editor(id, file, window, cx);
         }
@@ -4058,7 +4112,7 @@ impl CozzleApp {
                     format!("{} · {error}", display_path(&file)),
                     true,
                 );
-                self.close_tabs(self.active_workspace, |_, tab| tab == id);
+                self.close_tabs(self.active_workspace, |_, tab| tab == id, cx);
                 // This runs while the window draws, after the panes were matched to the tabs; match
                 // them again so the tab strip does not read the closed tab's place.
                 self.sync_split();
@@ -4135,11 +4189,12 @@ impl CozzleApp {
             .workspaces
             .iter()
             .flat_map(|ws| ws.tabs.iter())
-            .filter(|tab| tab.editor.is_some())
+            .filter(|tab| tab.editor.is_some() || tab.media.is_some())
             .filter_map(|tab| {
                 let file = tab.file.clone()?;
                 let now = ws_git::modified_time(&file)?;
-                (tab.modified.is_some_and(|seen| seen != now))
+                // A viewer also waits for a file that was missing.
+                (tab.modified.map_or(tab.media.is_some(), |seen| seen != now))
                     .then_some((tab.id, file, now, tab.dirty))
             })
             .collect();
@@ -4151,6 +4206,12 @@ impl CozzleApp {
                 tab.modified = Some(now);
                 if dirty {
                     tab.file_notice = Some(ws_git::FileNotice::Changed);
+                }
+                if let Some(media) = tab.media.clone() {
+                    media.update(cx, |media, cx| media.reload(cx));
+                }
+                if tab.editor.is_none() {
+                    continue;
                 }
             }
             if dirty {
@@ -4231,6 +4292,9 @@ impl CozzleApp {
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
+        if let Some(media) = tab.media.clone() {
+            media.update(cx, |media, cx| media.reload(cx));
+        }
         self.workspaces[w].repos_stale = true;
         Ok(())
     }
@@ -4579,8 +4643,14 @@ impl CozzleApp {
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
-                    let shown = self.is_shown(w, t) && !covered;
-                    browser.update(cx, |b, cx| b.set_shown(shown, cx));
+                    let in_view = self.is_shown(w, t);
+                    browser.update(cx, |b, cx| {
+                        if !in_view {
+                            b.close_page_tools();
+                        }
+                        let under_list = !OVERLAYS_ABOVE_PAGE && b.page_tools_open();
+                        b.set_shown(in_view && !covered && !under_list, cx)
+                    });
                 }
             }
         }
@@ -4871,6 +4941,7 @@ impl CozzleApp {
                 );
             }
             TerminalEvent::ForegroundChanged => {
+                self.image_program_changed(&terminal, cx);
                 let tab = &mut self.workspaces[workspace].tabs[index];
                 tab.busy = terminal.read(cx).needs_confirm_close();
                 crate::lsp::install_progress(tab.id, tab.busy);
@@ -4934,7 +5005,7 @@ impl CozzleApp {
                 let previous = (self.active_workspace, self.active_tab);
                 self.active_workspace = workspace;
                 self.workspaces[workspace].tabs[index].busy = false;
-                self.close_tab(index);
+                self.close_tab(index, cx);
                 if previous.0 != workspace {
                     self.active_workspace = previous.0;
                     self.active_tab = previous.1;
@@ -5004,14 +5075,18 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let shell = self.quoting_shell(terminal, cx);
+        let shell = terminal.read(cx).foreground().map_or("".into(), |p| quoting_shell(p.name(), p.argv()));
         let mut words = Vec::new();
         for path in paths {
             let Some(word) = quoted_path(&path.to_string_lossy(), &shell) else {
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                let place = match Quoting::of(&shell) {
+                    Quoting::Unknown => tr("ws.tab.shell").to_owned(),
+                    _ => program_name(&shell),
+                };
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    &tr_args("app.paste.unsafe_name", &[("shell", &program_name(&shell))]),
+                    &tr_args("app.paste.unsafe_name", &[("shell", &place)]),
                     Some(&name.escape_debug().to_string()),
                     &[tr("common.ok")],
                     cx,
@@ -5030,26 +5105,6 @@ impl CozzleApp {
                 crate::term_activity::paste_text(state, word, cx);
             }
         });
-    }
-
-    /// The shell whose quoting rules a path typed into this terminal must follow: the one in front when
-    /// it is a known shell, else the shell the tab started.
-    fn quoting_shell(&self, terminal: &Entity<TerminalState>, cx: &App) -> String {
-        let place = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
-            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
-            Some((w, ws.remote.is_some() || tab.container.is_some()))
-        });
-        if place.is_some_and(|(_, elsewhere)| elsewhere) {
-            return "sh".into();
-        }
-        let front = terminal.read(cx).foreground().map(|p| p.name().to_owned());
-        if let Some(front) = front.filter(|name| Quoting::of(name) != Quoting::Unknown) {
-            return front;
-        }
-        place
-            .and_then(|(w, _)| self.settings_for(w).shell)
-            .or_else(|| std::env::var("SHELL").ok().filter(|_| cfg!(unix)))
-            .unwrap_or_else(|| if cfg!(windows) { "cmd" } else { "sh" }.into())
     }
 
     /// Files dropped from the OS file manager on the terminal of tab `id`.
@@ -5158,6 +5213,9 @@ impl CozzleApp {
                     browser.update(cx, |b, cx| b.focus_address(window, cx));
                 }
                 return;
+            }
+            Some(tab) if shown_media(tab).is_some() => {
+                shown_media(tab).map(|m| m.read(cx).focus.clone())
             }
             Some(tab) if tab.editor.is_some() && !tab.markdown_view => {
                 tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
@@ -5506,6 +5564,7 @@ impl Render for CozzleApp {
             )
             .children(self.render_permissions_intro(cx))
             .child(self.render_status_bar(cx))
+            .children(self.render_image_preview(cx))
             .children(leaving_menu)
             .children(context_menu)
             .children(leaving_palette)
@@ -5628,7 +5687,7 @@ impl CozzleApp {
 
 // ── 공통 조각 ────────────────────────────────────────────────
 
-fn icon(name: &str, size: f32, color: Rgba) -> Svg {
+pub(crate) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(size))
@@ -5799,7 +5858,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.open_tab_here(TabKind::Graph, window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &CloseTab, window, cx| {
-        this.close_tab(this.active_tab);
+        this.close_tab(this.active_tab, cx);
         this.focus_active(window, cx);
         cx.notify();
     }))
@@ -6435,6 +6494,20 @@ fn folder_dot_tip(own: Option<char>) -> &'static str {
     }
 }
 
+/// Whether a text file also has a rendered view, with the "View | Edit" switch.
+fn has_preview(path: &Path) -> bool {
+    code_editor::is_markdown(path) || crate::media::is_svg(path) && crate::remote::locate(path).is_none()
+}
+
+/// The viewer an image file's tab shows now, or None while an SVG is edited as text.
+fn shown_media(tab: &crate::workspace::Tab) -> Option<&Entity<MediaView>> {
+    tab.media.as_ref().filter(|_| tab.editor.is_none() || tab.markdown_view)
+}
+
+fn read_svg_text(path: &Path) -> Option<String> {
+    crate::media::is_svg(path).then(|| ws_git::read_text(path).ok()).flatten()
+}
+
 fn display_path(path: &Path) -> String {
     let full = path.to_string_lossy().into_owned();
     match std::env::var("HOME") {
@@ -6911,7 +6984,7 @@ impl CozzleApp {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         // 도는 프로그램·저장 안 한 글이 있으면 닫기 확인을 거친다.
-                                        this.close_tabs(index, |_, id| id == tab_id);
+                                        this.close_tabs(index, |_, id| id == tab_id, cx);
                                         this.focus_active(window, cx);
                                         cx.notify();
                                     }))
@@ -7443,7 +7516,7 @@ impl CozzleApp {
                                     .hover(|s| s.bg(theme::selection()))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
-                                        this.close_tab(index);
+                                        this.close_tab(index, cx);
                                         this.focus_active(window, cx);
                                         cx.notify();
                                     }))
@@ -7484,30 +7557,46 @@ impl CozzleApp {
             .child(self.render_body(cx))
     }
 
-    /// 탭을 바꿔도 크기가 그대로이게 본문과 같은 자리(탭 줄 아래 전부)에 그린다.
-    /// 크기가 다르면 바꿀 때마다 줄 수가 바뀌어 셸·에이전트가 SIGWINCH로 화면을 다시 그린다.
+    /// Draws each one where its own workspace shows it: its pane, below the tab strip. With any other
+    /// size, every switch would resize the terminal, and the program redraws on SIGWINCH. A remote
+    /// shell that does not know `TERM` then prints its prompt again, further down and to the right.
     fn hidden_terminals(&self) -> Option<Div> {
+        let area = self.pane_area();
         let terminals: Vec<_> = self
             .workspaces
             .iter()
             .enumerate()
-            .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
-            .filter(|&(w, t, _)| !self.is_shown(w, t))
-            .filter_map(|(_, _, tab)| tab.terminal.clone())
+            .flat_map(|(w, ws)| {
+                let (panes, _) = ws.layout.geometry(area);
+                ws.tabs.iter().enumerate().filter_map(move |(t, tab)| {
+                    let terminal = tab.terminal.clone().filter(|_| !self.is_shown(w, t))?;
+                    let pane = ws.layout.pane_of(tab.id);
+                    let rect = panes.iter().find(|(id, _)| Some(*id) == pane).map(|(_, r)| *r);
+                    // A lone pane fills the body, also before the body was first measured.
+                    Some((terminal, rect.filter(|_| panes.len() > 1)))
+                })
+            })
             .collect();
         (!terminals.is_empty()).then(|| {
             div()
                 .absolute()
-                .top(px(BAR_HEIGHT))
-                .left_0()
-                .right_0()
-                .bottom_0()
+                .inset_0()
                 .opacity(0.)
-                .children(terminals.into_iter().map(|terminal| {
-                    div().absolute().size_full().child(Terminal::new(
-                        ("hidden-terminal", terminal.entity_id()),
-                        &terminal,
-                    ))
+                .children(terminals.into_iter().map(|(terminal, rect)| {
+                    div()
+                        .absolute()
+                        .map(|d| match rect {
+                            Some(r) => d
+                                .left(px(r.x - area.x))
+                                .top(px(r.y - area.y + BAR_HEIGHT))
+                                .w(px(r.w))
+                                .h(px(r.h - BAR_HEIGHT)),
+                            None => d.top(px(BAR_HEIGHT)).left_0().right_0().bottom_0(),
+                        })
+                        .child(Terminal::new(
+                            ("hidden-terminal", terminal.entity_id()),
+                            &terminal,
+                        ))
                 }))
         })
     }
@@ -7604,8 +7693,18 @@ impl CozzleApp {
         if let Some(error) = self.browser_failed.get(&tab.id) {
             return self.render_browser_failed(tab.id, error, cx);
         }
+        if let Some(media) = shown_media(tab) {
+            let can_edit = tab.editor.is_some();
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .relative()
+                .child(media.clone())
+                .when(can_edit, |d| d.child(self.render_markdown_switch(true, false, cx)))
+                .into_any_element();
+        }
         if let Some(editor) = &tab.editor {
-            let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);
+            let markdown = tab.file.as_deref().is_some_and(has_preview);
             let markdown_shown = markdown && tab.markdown_view;
             let body = if markdown_shown {
                 let base = tab.file.as_deref().and_then(Path::parent);
@@ -7853,7 +7952,7 @@ impl CozzleApp {
             return;
         };
         if let Some(tab) = self.tab_mut(id)
-            && tab.file.as_deref().is_some_and(code_editor::is_markdown)
+            && tab.file.as_deref().is_some_and(has_preview)
         {
             tab.markdown_view = view;
         }
@@ -9136,7 +9235,7 @@ impl CozzleApp {
                         tab.file = saved.file.clone();
                         tab.preview = saved.preview;
                         tab.markdown_view =
-                            saved.file.as_deref().is_some_and(code_editor::is_markdown);
+                            saved.file.as_deref().is_some_and(has_preview);
                         tab.repo = saved.repo.clone();
                         tab.startup = saved
                             .resume
@@ -9758,14 +9857,32 @@ impl Quoting {
     fn of(shell: &str) -> Self {
         match program_name(shell).as_str() {
             "bash" | "zsh" | "ksh" => Self::AnsiC,
-            // ssh and wsl pass the line on to a shell of that family.
-            "sh" | "dash" | "fish" | "ssh" | "wsl" => Self::Posix,
+            "sh" | "dash" | "fish" => Self::Posix,
             "cmd" => Self::Cmd,
             "powershell" | "pwsh" => Self::PowerShell,
             "nu" => Self::Nu,
             _ => Self::Unknown,
         }
     }
+}
+
+/// Whose quoting a path typed to the program in front must follow: that program, when it is a shell cozzle
+/// knows and it reads the line itself. Everything else gives "", the rule for an unknown reader, because it
+/// may hand the line to any shell (ssh, tmux, a wrapper script).
+fn quoting_shell(name: &str, argv: &[String]) -> String {
+    // Windows does not tell the arguments, but there `name` is the innermost program.
+    let (first, rest) = argv.split_first().map_or(("", argv), |(a, rest)| (a.as_str(), rest));
+    // An agent reads the path as text, with the quotes of the system's usual shell. Only the program itself
+    // counts: `ssh claude` is no agent.
+    let is_node = [name, first].iter().any(|w| program_name(w).starts_with("node"));
+    let script = rest.iter().position(|a| !a.starts_with('-')).filter(|_| is_node);
+    let program = &argv[..script.map_or(argv.len().min(1), |i| i + 2)];
+    if Quoting::of(name) == Quoting::Unknown && crate::agent_cli::detect(name, program).is_some() {
+        return if cfg!(windows) { "pwsh" } else { "sh" }.into();
+    }
+    // A shell that runs a script or `-c` command does not read the line; what it started does.
+    let reads_line = cfg!(windows) && argv.is_empty() || crate::shell_front::interactive(argv);
+    if reads_line && Quoting::of(name) != Quoting::Unknown { name.into() } else { String::new() }
 }
 
 /// `C:\Windows\System32\cmd.exe` → `cmd`.
@@ -9821,8 +9938,18 @@ fn quoted_path(path: &str, shell: &str) -> Option<String> {
             Some(format!("\"{}\"", path.replace('\\', r"\\").replace('"', "\\\"")))
         }
         Quoting::Nu => Some(format!("'{path}'")),
+        // Single quotes keep spaces together and `\` literal in POSIX shells, fish, Nushell and PowerShell;
+        // in double quotes `\` is an escape in most of them. Command Prompt has no single quotes: a name
+        // with a space becomes two words there, and with no active character left neither can run.
+        // A `\` before the closing quote would escape it in fish.
         Quoting::Unknown => {
-            let is_safe = !path.contains(['\'', '\\', '!']);
+            let is_active = |c: char| {
+                matches!(
+                    c,
+                    '\'' | '"' | '`' | '$' | '%' | '!' | ';' | '&' | '|' | '<' | '>' | '^' | '\u{2018}'..='\u{201f}'
+                )
+            };
+            let is_safe = !path.contains(is_active) && !path.ends_with('\\');
             is_safe.then(|| format!("'{path}'"))
         }
     }
@@ -10007,11 +10134,40 @@ mod tests {
                 assert_eq!(q(name, shell), "refused", "{shell}: {name:?}");
             }
         }
-        // A shell cozzle does not know gets only names that plain single quotes can hold.
-        assert_eq!(q("/a b", "csh"), "'/a b'");
-        for name in ["/it's", "/a!b", "/a\\b"] {
-            assert_eq!(q(name, "csh"), "refused");
+        // Where the shell is not known, only names that hold in all of them.
+        for shell in ["", "csh", "ssh", "wsl.exe"] {
+            assert_eq!(q("/a b (1).png", shell), "'/a b (1).png'");
+            assert_eq!(q(r"C:\a b.png", shell), r"'C:\a b.png'");
+            for name in ["/$(x)", "/`x`", "/50%", "/it's", "/\"", "/a;b", "/a&b", "/a|b", "/a!b", "/\u{2019}", "/a\\"] {
+                assert_eq!(q(name, shell), "refused", "{shell}: {name}");
+            }
         }
+    }
+
+    #[test]
+    fn only_a_shell_that_reads_the_line_sets_the_quoting() {
+        let of = |argv: &[&str]| {
+            let words: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+            super::quoting_shell(argv[0].trim_start_matches('-'), &words)
+        };
+        for argv in [&["-zsh"][..], &["bash", "--posix"], &["fish", "-l"], &["nu", "--execute", "use ghostty *"]] {
+            assert_eq!(of(argv), argv[0].trim_start_matches('-'));
+        }
+        // A container tab is `sh -c …`; a wrapper script may run ssh.
+        for argv in [
+            &["sh", "-c", "docker run x"][..], &["bash", "-lc", "ssh h"], &["bash", "/bin/wrapper"], &["bash", "-x", "w"],
+            &["fish", "--command=ssh h"], &["ssh", "claude"], &["ssh", "h", "codex"], &["vim", "codex"], &["tmux"],
+            &["node", "server.js", "claude"], &["elvish"], &["csh"], &["tcsh"], &["xonsh"], &["no-such-program"],
+        ] {
+            assert_eq!(of(argv), "", "{argv:?}");
+        }
+        // Agents read text, whatever started them.
+        let agent = if cfg!(windows) { "pwsh" } else { "sh" };
+        for argv in [&["claude"][..], &["codex", "resume"], &["node", "--no-warnings", "/opt/bin/codex"]] {
+            assert_eq!(of(argv), agent, "{argv:?}");
+        }
+        // Without arguments only Windows is sure.
+        assert_eq!(super::quoting_shell("pwsh.exe", &[]), if cfg!(windows) { "pwsh.exe" } else { "" });
     }
 
     /// Names that try to end the word, expand or run `echo`.

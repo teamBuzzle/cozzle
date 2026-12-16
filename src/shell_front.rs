@@ -53,7 +53,7 @@ fn front_is_shell(front: &ForegroundProcess, root: u32, process: impl Fn(u32) ->
 
 /// Whether a shell with these arguments reads commands from the user. Only known arguments count: the ones
 /// cozzle starts shells with, and the plain interactive and login options.
-fn interactive(argv: &[String]) -> bool {
+pub fn interactive(argv: &[String]) -> bool {
     let Some((_, mut rest)) = argv.split_first() else {
         return false;
     };
@@ -71,7 +71,7 @@ fn alone(pid: u32) -> bool {
 }
 
 fn process(pid: u32) -> Option<Process> {
-    // The test process stands in for a tab's shell (`test_ui::shell_waits`).
+    // The test process stands in for a tab's shell (`AppWindow::at_prompt`).
     #[cfg(test)]
     if pid == std::process::id() {
         return Some(Process { parent: 1, name: "zsh".into(), argv: vec!["-zsh".into()] });
