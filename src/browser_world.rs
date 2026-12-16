@@ -4,7 +4,8 @@
 //! a separate script world (WKContentWorld). Its message handler exists only in that world, so no
 //! page script can reach it, replace it or read what goes through it: no secret is needed.
 //! The passkey gate must patch the page's own `navigator.credentials`, so it posts from the page
-//! world to a second handler that accepts only passkey notices (`browser::route`).
+//! world to a second handler that accepts only passkey notices and tool list changes
+//! (`browser::route`).
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, NSObject, ProtocolObject};
@@ -14,7 +15,7 @@ use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandler, WKUserContentContro
 
 /// Handler name in cozzle's world. The page world has no handler by this name.
 pub const PRIVATE: &str = "cozzle";
-/// Handler name in the page world, for the passkey gate only.
+/// Handler name in the page world, for the passkey gate and tool list changes only.
 pub const PAGE: &str = "cozzlePasskey";
 /// The separate world. Not the login fill world, so fill globals and this script never meet.
 pub const WORLD: &str = "cozzle-ui";

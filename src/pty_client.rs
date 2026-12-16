@@ -693,10 +693,13 @@ impl ByteHandle for Handle {
         Ok(lock(&self.exit).clone())
     }
 
-    /// 탭을 닫으면 셸을 끝낸다. 업데이트로 다시 켜는 중이면 연결만 끊고 셸은 호스트에 둔다.
+    /// Closing the tab ends the shell. While restarting for an update it only disconnects, and the
+    /// shell stays in the host. A shell that already ended gets no `kill`: its pid may be reused.
     fn close(&self) {
         if !DETACH.load(Ordering::Relaxed) {
-            let _ = self.input.send(Frame::Json(json!({"t": "kill"})));
+            if lock(&self.exit).is_none() {
+                let _ = self.input.send(Frame::Json(json!({"t": "kill"})));
+            }
             set_session(self.tab, None);
         }
         self.input.close();

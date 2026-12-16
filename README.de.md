@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/releases) herunterladen. Die App ist nicht mit einer Apple Developer ID signiert, deshalb blockiert macOS den ersten Start, und seit macOS 15 kommst du mit Rechtsklick → Öffnen nicht mehr daran vorbei. Der Installationsbefehl und Homebrew umgehen das, weil sie das Quarantäne-Attribut des Downloads entfernen. Mit der `.dmg` versuchst du cozzle einmal zu öffnen, gehst dann zu Systemeinstellungen → Datenschutz & Sicherheit und klickst auf **Dennoch öffnen**, oder du führst `xattr -dr com.apple.quarantine /Applications/cozzle.app` aus.
 
-**Linux** (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1). Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren führst du ihn erneut aus oder klickst auf der Update-Karte auf **Jetzt aktualisieren**, das beide Dateien an Ort und Stelle ersetzt.
+**Linux** (x86_64 und aarch64; glibc 2.39 oder neuer, etwa Ubuntu 24.04, mit WebKitGTK 4.1). Derselbe Befehl legt `cozzle` und `cozzle-cli` in `~/.local/bin` und einen Menüeintrag in `~/.local/share/applications` ab. Zum Aktualisieren führst du ihn erneut aus oder klickst auf der Update-Karte auf **Jetzt aktualisieren**, das beide Dateien an Ort und Stelle ersetzt. Mit dem Paketmanager installierst du cozzle für alle Benutzer: Lade die `.deb` (Ubuntu 24.04 oder neuer, Debian 13) oder `.rpm` (Fedora 44 oder neuer) von [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) herunter und führe `sudo apt install ./cozzle_*.deb` oder `sudo dnf install ./cozzle-*.rpm` aus ([Details](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
 
 **Windows** (x86_64). Lade `cozzle-v<version>-windows-x86_64.zip` von [Releases](https://github.com/teamBuzzle/cozzle/releases) herunter, entpacke es und starte `cozzle.exe`. Die Programme sind nicht codesigniert, daher kann SmartScreen beim ersten Start warnen (Weitere Informationen → Trotzdem ausführen).
 
@@ -96,7 +96,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <ul>
         <li>Zeichnungen bleiben nach dem Neuladen oder einem Neustart auf der Seite, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
-        <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet.</li>
+        <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet; ein WebMCP-Badge in der Adressleiste listet sie auf.</li>
         <li>Auch Formulare, die eine Website für Agenten markiert, werden zu Seitenwerkzeugen: Der Agent füllt das Formular aus, und Sie prüfen und senden es selbst ab, außer die Website erlaubt das Absenden. Sind die Seitenwerkzeuge einer Website falsch eingerichtet, meldet cozzle die Probleme dem Agenten und in der Konsole der Seite.</li>
         <li>Gespeicherte Logins bleiben im macOS-Schlüsselbund oder unter Linux und Windows in einem verschlüsselten Tresor. Agenten können sie auf genau der passenden Website ausfüllen, sehen sie aber nie, und nach einer Anmeldung von Hand bietet eine Leiste an, das Passwort zu speichern.</li>
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
@@ -138,6 +138,8 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>
         <li>Dateien bis 20 MB öffnen sich zum Bearbeiten, bis 50 MB schreibgeschützt; Umbruch langer Zeilen und Sprachserver schalten sich dort ab, wo sie das Tippen bremsen würden.</li>
+        <li>Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort. Ein SVG wechselt zwischen Bild und Text.</li>
+        <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Fehler kommen in klaren Worten und mit einer Lösung: <b>Vom Datenträger neu laden</b> oder <b>Meine Änderungen behalten</b>, wenn sich eine Datei auf dem Datenträger geändert hat, <b>Erneut versuchen</b>, wenn das Speichern fehlschlägt. Ungespeicherte Tabs sind markiert und fragen vor dem Schließen nach.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mehr →</a></p>

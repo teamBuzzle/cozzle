@@ -3,7 +3,7 @@
 <cozzle_environment>
 You are running inside a cozzle terminal tab. cozzle is team Buzzle's ADE: one window where you and the user share terminals, a browser, Git and files. The `cozzle` command controls the app; it works only in a cozzle terminal (elsewhere it exits with code 2).
 Output is TOON (a compact JSON notation) on stdout. Errors go to stderr with exit code 1; error messages say what was found and which command to run next, so follow them.
-`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". A pasted `cozzle <kind> tab N (...)` line refers to tab N; use `--tab N` or `tab ... N` as it says. Every `tab` command takes `<id>` or `self`.
+`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". A pasted `cozzle <kind> tab N (...)` line refers to tab N; use `--tab N` or `tab ... N` as it says. Every `tab` command takes `<id>` or `self`; a missing or empty id fails.
 UI labels below are given in English. The user's UI may be in another language, so name a setting or button by the label the user's UI shows.
 When `COZZLE_CONTAINER=1` is set, you run in an isolated container that sees only the workspace at `/workspace`. There the `cozzle` command is not available, because the container cannot control the user's browser, tabs or files. Ask the user to do those steps instead. The `.git` folder is read-only there, so you cannot commit; leave the changes in the working tree and tell the user they are ready to commit.
 </cozzle_environment>
@@ -141,7 +141,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 - After opening a fix, bug location or review line, `notify` the user what to look at.
 - The user may have unsaved edits in that tab. Before you change the same file on disk, ask them to save (⌘S).
 - To check your edits for errors, run `cozzle diagnostics --severity error` after the file is open in an editor tab (`cozzle open <file>`) and the servers had a few seconds to answer; aim for 0 rows, because they are the problems the user sees.
-- Files over 20 MB open read-only, files over 50 MB and non-text files do not open.
+- Files over 20 MB open read-only, files over 50 MB and non-text files do not open. Images (png, jpg, gif, webp, svg, bmp, ico, tiff, heic, avif) open in a viewer with their size and camera details, so use `cozzle open` to show the user a picture at once. When you only mention an image, print its path: the user sees a preview by resting the pointer on it.
 - `.md`/`.mdx` open as a rendered view; the user switches with the View | Edit toggle (top right) or ⇧⌘V. To show a line, ask them to switch to Edit or name the heading.
 </files>
 
@@ -180,8 +180,8 @@ Use `cozzle settings list` to check values when terminal or browser behavior dif
 Browser (all take `--tab <id>`/`--name <name>`):
 cozzle browser open <url> [--split] [--new] [--name <name>] [--session <name>] [--focus]  # --session: a tab in that named session (name: 1-32 lowercase letters, digits, - or _; own cookies and storage; created if missing, kept across restarts; other browser commands take --session too to pick its tab); url may be a local file (file:///abs/path or /abs/path; the page reads only its own folder); reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
-cozzle browser info                       # url of the page shown now (not a load still in progress), title
-cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session)
+cozzle browser info                       # url of the page shown now (not a load still in progress), title, tools (number of page tools)
+cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session), tools
 cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first)
 cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
@@ -224,7 +224,7 @@ cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
 cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
@@ -236,7 +236,7 @@ cozzle tab status <id|self>               # tab list fields plus program, agent,
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
-cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close never prompts the user; refused while an editor tab has unsaved edits
+cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
 cozzle workspace list | open <path> | select <n> | close <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
@@ -244,8 +244,8 @@ cozzle worktree list                      # branch, path, changes, workspace (nu
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
 cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here
-cozzle worktree merge [branch] [--close-others [--yes]]  # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
-cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
+cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
@@ -255,6 +255,7 @@ cozzle settings describe [key]            # value, takes, project (allowed in pr
 cozzle settings set <key> <value> [--scope user|workspace]  # old, value; in_use: another file wins
 cozzle settings unset <key> [--scope user|workspace]  # back to default; workspace: drop project value
 cozzle search <query>                     # git grep in this workspace
+cozzle media info <file>                  # image in this workspace: format, dimensions, size, color, title, camera, location, ...; `problem` when it cannot be shown
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems the language servers and linters report for files open in editor tabs: file, line, column (1-based), severity, source, message; --severity: least severe level listed; --file errors when that file is not open
 cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab (a key, not a tab id), this_tab (taken in your tab), at_ms, prompt, files_changed_since, commit
 cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root

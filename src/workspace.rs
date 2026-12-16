@@ -78,6 +78,8 @@ pub struct Tab {
     pub file: Option<PathBuf>,
     /// 편집 탭의 글. 처음 보일 때 파일을 읽어 만든다.
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
+    /// The picture of an image file. An SVG has `editor` too, and `markdown_view` picks which one shows.
+    pub media: Option<gpui_kit::Entity<crate::media_view::MediaView>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
     /// 미리보기 탭. 파일 목록에서 한 번 누른 파일을 열고, 다른 파일을 누르면 그 자리에 바뀐다.
@@ -108,8 +110,11 @@ pub struct Tab {
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
     /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
-    /// without asking. Not saved, so a restart asks again.
+    /// without asking.
     pub spawned_by: Option<usize>,
+    /// "Allow for This Tab" answers for typing into this tab (`tab_control::grant`). Saved like
+    /// `spawned_by`, but one holds only while both shells it was given for live.
+    pub grants: Vec<String>,
     /// Secret the tab's shell gets as `COZZLE_TAB_KEY`. A `cozzle` call that sends it proves it comes
     /// from this tab, because `COZZLE_TAB` alone can be set to any number. Not saved: a shell that
     /// outlives an app restart keeps an old key and counts as unverified.
@@ -159,6 +164,7 @@ impl Tab {
             repo: None,
             file: None,
             editor: None,
+            media: None,
             dirty: false,
             preview: false,
             markdown_view: false,
@@ -174,6 +180,7 @@ impl Tab {
             pty: None,
             leader: None,
             spawned_by: None,
+            grants: Vec::new(),
             input_key: crate::ipc::token(),
             agents: Vec::new(),
             run: None,

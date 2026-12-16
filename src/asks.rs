@@ -2263,7 +2263,7 @@ mod ui_tests {
         let (app, tab) = open(cx, &repo);
         app.dispatch(cx, crate::shortcuts::NewTerminal);
         let (_, rx) = ask(&app, cx, tab, permission("s:claude:Bash:10"));
-        app.act(cx, move |a, _, _| a.close_tabs_now(0, |_, t| t == tab));
+        app.act(cx, move |a, _, cx| a.close_tabs_now(0, |_, t| t == tab, cx));
         app.act(cx, |a, _, cx| a.tick_asks(cx));
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
         assert_eq!(answer(&rx), "done");

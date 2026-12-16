@@ -1,0 +1,16 @@
+# The package holds the files of the release tar.gz unchanged, so the same bytes are covered by
+# the release checksums whichever way cozzle is installed.
+
+# The hook forwarder is mounted into agent containers of any image (glibc or musl), so it must
+# be a static executable.
+cozzle: statically-linked-binary [usr/bin/cozzle-hook-linux-*]
+# The same on x86_64, where it is a static PIE and so looks like a shared library.
+cozzle: shared-library-lacks-prerequisites [usr/bin/cozzle-hook-linux-*]
+# Release builds keep their symbol table so that a crash report has function names.
+cozzle: unstripped-binary-or-object [usr/bin/cozzle]
+cozzle: unstripped-binary-or-object [usr/bin/cozzle-cli]
+# The documentation is the wiki and `cozzle-cli --help`; there are no manual pages.
+cozzle: no-manual-page [usr/bin/*]
+# The package is published from the project's own repository, not uploaded to Debian, so its
+# changelog entry closes no Debian bug.
+cozzle: initial-upload-closes-no-bugs [usr/share/doc/cozzle/changelog.Debian.gz:1]
