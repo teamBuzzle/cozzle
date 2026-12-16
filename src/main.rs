@@ -27,6 +27,7 @@ mod audit;
 mod app;
 #[cfg(target_os = "windows")]
 mod app_messages_win;
+mod as_shown;
 mod checkpoints;
 mod avatar;
 mod background;

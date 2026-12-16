@@ -151,6 +151,8 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
 - **Drop Commit…**, and **Drop Stash…**
 
+Merge, rebase, cherry-pick, revert, reset and the commit rewrites run only on the branch that was checked out when the line or the menu opened. If an agent, for example, switched to another branch meanwhile, cozzle stops and says so. It also stops when a branch got new commits before you confirm a reset or the deletion of an unmerged branch. A stash is found again by its commit, so a newer stash is never dropped in its place.
+
 Git replaces files that `.gitignore` hides, such as a local `.env`, when another commit holds the same path. cozzle stops before that and names the files. Move or rename them, then try again. This covers checkout, merge, rebase, pull, cherry-pick, revert, **Reset … Hard**, stashing and applying a stash, and continuing, skipping or aborting one that stopped.
 
 A merge, rebase, cherry-pick or revert in cozzle leaves a new file where its commit has it. When you renamed the folder it was in, Git would move the file into the renamed folder; cozzle turns that off (`merge.directoryRenames=false`), so that no file lands on one of yours. Move it yourself afterwards.

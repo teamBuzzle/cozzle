@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{CozzleApp, copy_entry, copy_entry_owned, icon, separator};
+use crate::as_shown::Shown;
 use crate::avatar;
 use crate::git_ops::{self, NameKind, Op, PullMode, ResetMode, Rewrite};
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
@@ -224,6 +225,7 @@ enum Prompt {
         text: String,
         button: String,
         op: Op,
+        shown: Shown,
     },
     Name {
         purpose: NamePurpose,
@@ -237,6 +239,7 @@ enum Prompt {
         input: Entity<TextareaState>,
         pushed: bool,
         error: Option<String>,
+        shown: Shown,
     },
 }
 
@@ -247,8 +250,8 @@ enum NamePurpose {
     TagAt(String),
     AnnotatedTagAt(String),
     Rename(String),
-    /// `stash branch <이름> <stash>`.
-    StashBranch(String),
+    /// `stash branch <이름> <stash>`. The name that was shown, and the stash's commit.
+    StashBranch(String, String),
 }
 
 impl GraphView {
@@ -513,16 +516,39 @@ impl GraphView {
     /// git 동작을 뒤에서 돌리고 그래프와 상태를 다시 읽는다. 성공은 알림으로, 실패는 툴바 아래 한 줄로 보인다.
     /// 다른 동작이 도는 동안에는 받지 않는다.
     fn run_op(&mut self, op: Op, label: String, cx: &mut Context<Self>) {
+        self.run_shown(op, label, self.shown(), cx);
+    }
+
+    /// The checkout as this view shows it now.
+    fn shown(&self) -> Shown {
+        let head = self.graph.commits.iter().find(|c| c.badges.iter().any(|b| b.head));
+        // The rows can be there before the status is.
+        let on_row = || {
+            let badge = head?.badges.iter().find(|b| b.head && b.kind == RefKind::Local)?;
+            Some(badge.name.clone())
+        };
+        Shown {
+            branch: if self.status.is_some() { self.current_branch() } else { on_row() },
+            // An old branch can lie below the rows that were read.
+            head: head
+                .map(|c| c.hash.clone())
+                .or_else(|| self.status.as_ref().and_then(|s| s.head.clone())),
+            tip: None,
+        }
+    }
+
+    /// `run_op`, unless the repository is no longer what `shown` says.
+    fn run_shown(&mut self, op: Op, label: String, shown: Shown, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
         self.busy = Some(label.clone());
-        self.prompt = None;
+        let asked = self.prompt.take();
         self.notice = None;
         cx.notify();
         let (root, tab) = (self.root.clone(), self.tab);
         cx.spawn(async move |this, cx| {
-            let (result, commits, status, (state, after)) = cx
+            let (result, commits, status, (state, after, refused)) = cx
                 .background_spawn(async move {
                     // Remote actions fetch first and stop with the fetch error when it fails.
                     let fetched = if op.fetch_first() {
@@ -531,16 +557,21 @@ impl GraphView {
                         Ok(())
                     };
                     // 합치는 동작은 충돌을 줄이는 설정으로 돌리고, 멈추면 확실한 덩어리를 저절로 푼다.
-                    let (result, after) = match fetched {
-                        Err(error) if op.needs_remote() => (Err(error), Default::default()),
-                        _ => crate::conflicts::run(&root, &op),
+                    let needs_remote = op.needs_remote();
+                    let (result, after, refused) = match (fetched, shown.settle(&root, op)) {
+                        (Err(error), _) if needs_remote => (Err(error), Default::default(), false),
+                        (_, Err(error)) => (Err(error), Default::default(), true),
+                        (_, Ok(op)) => {
+                            let (result, after) = crate::conflicts::run(&root, &op);
+                            (result, after, false)
+                        }
                     };
                     let state = crate::conflicts::load(&root);
                     (
                         result,
                         graph::load(&root),
                         git_ops::status(&root),
-                        (state, after),
+                        (state, after, refused),
                     )
                 })
                 .await;
@@ -549,6 +580,10 @@ impl GraphView {
                 this.status = Some(status);
                 if let Ok(commits) = commits {
                     this.replace_graph(commits, cx);
+                }
+                // A refusal keeps the commit message that was typed.
+                if refused && this.prompt.is_none() && matches!(asked, Some(Prompt::Message { .. })) {
+                    this.prompt = asked;
                 }
                 match result {
                     Ok(out) => {
@@ -567,7 +602,7 @@ impl GraphView {
                             .ok();
                     }
                     // 충돌로 멈췄으면 오류 대신 충돌 띠가 보인다.
-                    Err(_) if state.active() => {}
+                    Err(_) if state.active() && !refused => {}
                     Err(error) => this.notice = Some(Err(error)),
                 }
                 this.set_conflicts(state, Some(after), cx);
@@ -580,7 +615,11 @@ impl GraphView {
 
     /// 되돌리기 어려운 동작은 툴바 아래에 잃는 것을 적고 한 번 더 누르게 한다.
     fn confirm(&mut self, text: String, button: String, op: Op, cx: &mut Context<Self>) {
-        self.prompt = Some(Prompt::Confirm { text, button, op });
+        self.confirm_shown(text, button, op, self.shown(), cx);
+    }
+
+    fn confirm_shown(&mut self, text: String, button: String, op: Op, shown: Shown, cx: &mut Context<Self>) {
+        self.prompt = Some(Prompt::Confirm { text, button, op, shown });
         cx.notify();
     }
 
@@ -657,7 +696,7 @@ impl GraphView {
                 },
                 tr("graph.menu.rename"),
             ),
-            NamePurpose::StashBranch(stash) => (
+            NamePurpose::StashBranch(_, stash) => (
                 Op::StashBranch {
                     name: name.clone(),
                     stash,
@@ -712,19 +751,19 @@ impl GraphView {
         );
     }
 
-    fn reset(&mut self, mode: ResetMode, hash: String, cx: &mut Context<Self>) {
+    fn reset(&mut self, mode: ResetMode, hash: String, shown: Shown, cx: &mut Context<Self>) {
         let short: String = hash.chars().take(7).collect();
         let op = Op::Reset { mode, hash };
         let label = tr("graph.menu.reset").to_owned();
         if mode == ResetMode::Hard {
-            let branch = self.current_branch().unwrap_or_else(|| "HEAD".into());
+            let branch = shown.branch.clone().unwrap_or_else(|| "HEAD".into());
             let text = tr_args(
                 "graph.confirm.reset_hard",
                 &[("branch", &branch), ("hash", &short)],
             );
-            self.confirm(text, tr("graph.button.reset").into(), op, cx);
+            self.confirm_shown(text, tr("graph.button.reset").into(), op, shown, cx);
         } else {
-            self.run_op(op, label, cx);
+            self.run_shown(op, label, shown, cx);
         }
     }
 
@@ -733,8 +772,11 @@ impl GraphView {
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
             let check = name.clone();
-            let merged = cx
-                .background_spawn(async move { git_ops::merged(&root, &check) })
+            let (tip, merged) = cx
+                .background_spawn(async move {
+                    // The tip first: a commit after it makes the question stale, not the answer.
+                    (crate::as_shown::tip(&root, &check), git_ops::merged(&root, &check))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 let key = if merged {
@@ -747,7 +789,8 @@ impl GraphView {
                     name,
                     force: !merged,
                 };
-                this.confirm(text, tr("graph.button.delete").into(), op, cx);
+                let shown = Shown { tip, ..this.shown() };
+                this.confirm_shown(text, tr("graph.button.delete").into(), op, shown, cx);
             })
             .ok();
         })
@@ -780,6 +823,17 @@ impl GraphView {
             .ok();
         })
         .detach();
+    }
+
+    /// `compare` for a commit picked in a menu. The rows can have moved since the menu opened.
+    fn compare_commit(&mut self, hash: &str, to: Option<String>, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.graph.commits.iter().position(|c| c.hash == hash) else {
+            self.notice = Some(Err(tr("graph.error.gone").into()));
+            cx.notify();
+            return false;
+        };
+        self.compare(index, to, cx);
+        true
     }
 
     /// Compare Side by Side: select that commit and list its changes against the working tree.
@@ -818,6 +872,7 @@ impl GraphView {
         &mut self,
         kind: Rewrite,
         hash: String,
+        shown: Shown,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -846,7 +901,7 @@ impl GraphView {
                         hash,
                         message: None,
                     };
-                    this.confirm(text, tr("graph.button.drop").into(), op, cx);
+                    this.confirm_shown(text, tr("graph.button.drop").into(), op, shown, cx);
                     return;
                 }
                 let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
@@ -869,6 +924,7 @@ impl GraphView {
                     input,
                     pushed: plan.pushed,
                     error: None,
+                    shown,
                 });
                 cx.notify();
             })
@@ -879,7 +935,7 @@ impl GraphView {
 
     fn submit_message(&mut self, cx: &mut Context<Self>) {
         let Some(Prompt::Message {
-            kind, hash, input, ..
+            kind, hash, input, shown, ..
         }) = &self.prompt
         else {
             return;
@@ -892,7 +948,7 @@ impl GraphView {
             cx.notify();
             return;
         }
-        let (kind, hash) = (*kind, hash.clone());
+        let (kind, hash, shown) = (*kind, hash.clone(), shown.clone());
         let label = tr(if kind == Rewrite::Squash {
             "graph.button.squash"
         } else {
@@ -903,7 +959,7 @@ impl GraphView {
             hash,
             message: Some(message),
         };
-        self.run_op(op, label.into(), cx);
+        self.run_shown(op, label.into(), shown, cx);
     }
 
     /// `hash`가 지금 체크아웃한 커밋에서 닿는(현재 브랜치에 든) 커밋인지. 읽은 그래프 안에서만 본다.
@@ -978,7 +1034,7 @@ impl GraphView {
             "pull_mode": format!("{:?}", self.pull_mode()),
             "busy": self.busy,
             "prompt": self.prompt.as_ref().map(|p| match p {
-                Prompt::Confirm { text, button, op } => serde_json::json!({
+                Prompt::Confirm { text, button, op, .. } => serde_json::json!({
                     "confirm": text, "button": button, "args": op.args().ok(),
                 }),
                 Prompt::Name { input, error, .. } => serde_json::json!({
@@ -1367,8 +1423,8 @@ impl GraphView {
     }
 
     fn accept(&mut self, cx: &mut Context<Self>) {
-        if let Some(Prompt::Confirm { op, button, .. }) = self.prompt.take() {
-            self.run_op(op, button, cx);
+        if let Some(Prompt::Confirm { op, button, shown, .. }) = self.prompt.take() {
+            self.run_shown(op, button, shown, cx);
         }
     }
 
@@ -1621,7 +1677,7 @@ impl GraphView {
                             tr_args("graph.name.rename", &[("name", n)]),
                             tr("graph.name.rename_button"),
                         ),
-                        NamePurpose::StashBranch(n) => (
+                        NamePurpose::StashBranch(n, _) => (
                             tr_args("graph.name.branch_at", &[("hash", n)]),
                             tr("graph.name.create"),
                         ),
@@ -1656,6 +1712,7 @@ impl GraphView {
                     input,
                     pushed,
                     error,
+                    ..
                 } => {
                     let (title, go) = if *kind == Rewrite::Squash {
                         ("graph.message.squash", "graph.button.squash")
@@ -2264,12 +2321,9 @@ fn tidy<T>(entries: Vec<menu::Entry<T>>) -> Vec<menu::Entry<T>> {
 
 impl GraphView {
     /// 이름표가 붙은 커밋 줄.
-    fn badge_row(&self, badge: &Badge) -> Option<usize> {
-        self.graph.commits.iter().position(|c| {
-            c.badges
-                .iter()
-                .any(|b| b.kind == badge.kind && b.name == badge.name)
-        })
+    fn badge_commit(&self, badge: &Badge) -> Option<String> {
+        let at = |c: &&Commit| c.badges.iter().any(|b| b.kind == badge.kind && b.name == badge.name);
+        self.graph.commits.iter().find(at).map(|c| c.hash.clone())
     }
 
     /// 브랜치·태그 이름표 우클릭 메뉴. 지금 상태로 못 하는 항목은 숨기지 않고 흐리게 둔다.
@@ -2285,6 +2339,7 @@ impl GraphView {
         if badge.kind == RefKind::Stash {
             return self.stash_menu(badge, view);
         }
+        let shown = self.shown();
         let name = badge.name.clone();
         let s = self.status.clone().unwrap_or_default();
         let current = s.branch.clone();
@@ -2323,25 +2378,25 @@ impl GraphView {
 
         // 현재 브랜치에 합치기.
         if !badge.head {
-            let n = name.clone();
+            let (n, at) = (name.clone(), shown.clone());
             entries.push(menu::disabled_for(
                 act(
                     tr_args("graph.menu.merge_into", &[("branch", &cur)]),
                     view,
                     move |v, _, cx| {
-                        v.run_op(Op::Merge(n.clone()), tr("graph.button.merge").into(), cx)
+                        v.run_shown(Op::Merge(n.clone()), tr("graph.button.merge").into(), at.clone(), cx)
                     },
                 ),
                 detached,
             ));
             if !tag {
-                let n = name.clone();
+                let (n, at) = (name.clone(), shown.clone());
                 entries.push(menu::disabled_for(
                     act(
                         tr_args("graph.menu.rebase_onto", &[("branch", &cur)]),
                         view,
                         move |v, _, cx| {
-                            v.run_op(Op::Rebase(n.clone()), tr("graph.button.rebase").into(), cx)
+                            v.run_shown(Op::Rebase(n.clone()), tr("graph.button.rebase").into(), at.clone(), cx)
                         },
                     ),
                     detached,
@@ -2428,12 +2483,12 @@ impl GraphView {
             }));
         }
         if !badge.head
-            && let Some(index) = self.badge_row(badge)
+            && let Some(at) = self.badge_commit(badge)
         {
             entries.push(act(
                 tr("graph.menu.compare_current"),
                 view,
-                move |v, _, cx| v.compare(index, Some("HEAD".into()), cx),
+                move |v, _, cx| { v.compare_commit(&at, Some("HEAD".into()), cx); },
             ));
         }
         entries.push(separator());
@@ -2524,9 +2579,9 @@ impl GraphView {
         badge: &Badge,
         view: &WeakEntity<GraphView>,
     ) -> Vec<menu::Entry<CozzleApp>> {
-        let name = badge.name.clone();
+        let (name, id) = (badge.name.clone(), badge.stash.clone());
         let run = |key: &'static str, op: fn(String) -> Op| {
-            let n = name.clone();
+            let n = id.clone();
             act(tr(key), view, move |v, _, cx| {
                 v.run_op(op(n.clone()), tr(key).into(), cx)
             })
@@ -2535,24 +2590,26 @@ impl GraphView {
             run("graph.menu.stash_apply", Op::StashApply),
             run("graph.menu.stash_pop", Op::StashPop),
         ];
-        if let Some(index) = self.badge_row(badge) {
-            let n = name.clone();
+        if let Some(at) = self.badge_commit(badge) {
+            let (n, title) = (id.clone(), name.clone());
             entries.push(act(tr("graph.menu.stash_show"), view, move |v, _, cx| {
-                v.compare(index, Some(n.clone()), cx)
+                if v.compare_commit(&at, Some(n.clone()), cx) {
+                    v.compare_to = Some(title.clone());
+                }
             }));
         }
-        let n = name.clone();
+        let (n, i) = (name.clone(), id.clone());
         entries.push(act(
             tr("graph.menu.stash_branch"),
             view,
-            move |v, window, cx| v.ask_name(NamePurpose::StashBranch(n.clone()), window, cx),
+            move |v, window, cx| v.ask_name(NamePurpose::StashBranch(n.clone(), i.clone()), window, cx),
         ));
-        let n = name.clone();
+        let n = id.clone();
         entries.push(act(tr("graph.menu.copy_message"), view, move |v, _, cx| {
             v.copy_message(n.clone(), cx)
         }));
         entries.push(separator());
-        let n = name.clone();
+        let n = name;
         entries.push(act_danger(
             tr("graph.menu.stash_drop"),
             view,
@@ -2561,7 +2618,7 @@ impl GraphView {
                 v.confirm(
                     text,
                     tr("graph.button.delete").into(),
-                    Op::StashDrop(n.clone()),
+                    Op::StashDrop(id.clone()),
                     cx,
                 )
             },
@@ -2573,9 +2630,9 @@ impl GraphView {
     fn commit_menu(
         &self,
         commit: &Commit,
-        index: usize,
         view: &WeakEntity<GraphView>,
     ) -> Vec<menu::Entry<CozzleApp>> {
+        let shown = self.shown();
         let hash = commit.hash.clone();
         let merge = commit.parents.len() > 1;
         let current = self.current_branch();
@@ -2611,21 +2668,21 @@ impl GraphView {
         entries.push(separator());
 
         // 현재 브랜치를 바꾸는 동작.
-        let h = hash.clone();
+        let (h, at) = (hash.clone(), shown.clone());
         entries.push(act(tr("graph.menu.cherry_pick"), view, move |v, _, cx| {
             let op = Op::CherryPick {
                 hash: h.clone(),
                 merge,
             };
-            v.run_op(op, tr("graph.menu.cherry_pick").into(), cx)
+            v.run_shown(op, tr("graph.menu.cherry_pick").into(), at.clone(), cx)
         }));
-        let h = hash.clone();
+        let (h, at) = (hash.clone(), shown.clone());
         entries.push(act(tr("graph.menu.revert"), view, move |v, _, cx| {
             let op = Op::Revert {
                 hash: h.clone(),
                 merge,
             };
-            v.run_op(op, tr("graph.menu.revert").into(), cx)
+            v.run_shown(op, tr("graph.menu.revert").into(), at.clone(), cx)
         }));
         // 브랜치 끝 커밋이면 그 브랜치를 합친다.
         if let Some(tip) = commit
@@ -2633,7 +2690,7 @@ impl GraphView {
             .iter()
             .find(|b| !b.head && matches!(b.kind, RefKind::Local | RefKind::Remote))
         {
-            let n = tip.name.clone();
+            let (n, at) = (tip.name.clone(), shown.clone());
             entries.push(menu::disabled_for(
                 act(
                     tr_args(
@@ -2642,25 +2699,25 @@ impl GraphView {
                     ),
                     view,
                     move |v, _, cx| {
-                        v.run_op(Op::Merge(n.clone()), tr("graph.button.merge").into(), cx)
+                        v.run_shown(Op::Merge(n.clone()), tr("graph.button.merge").into(), at.clone(), cx)
                     },
                 ),
                 detached,
             ));
         }
-        let h = hash.clone();
+        let (h, at) = (hash.clone(), shown.clone());
         entries.push(menu::disabled_for(
             act(
                 tr_args("graph.menu.rebase_onto", &[("branch", &cur)]),
                 view,
                 move |v, _, cx| {
-                    v.run_op(Op::Rebase(h.clone()), tr("graph.button.rebase").into(), cx)
+                    v.run_shown(Op::Rebase(h.clone()), tr("graph.button.rebase").into(), at.clone(), cx)
                 },
             ),
             detached,
         ));
         // 하위 메뉴 대신 같은 자리에 세 가지를 다시 띄운다.
-        let (h, v2) = (hash.clone(), view.clone());
+        let (h, v2, seen) = (hash.clone(), view.clone(), shown.clone());
         let app = self.app.clone();
         let reset = item(
             tr("graph.menu.reset"),
@@ -2674,12 +2731,12 @@ impl GraphView {
                 let entries = modes
                     .into_iter()
                     .map(|(mode, label)| {
-                        let h = h.clone();
+                        let (h, seen) = (h.clone(), seen.clone());
                         let run =
                             move |v: &mut GraphView,
                                   _: &mut Window,
                                   cx: &mut Context<GraphView>| {
-                                v.reset(mode, h.clone(), cx)
+                                v.reset(mode, h.clone(), seen.clone(), cx)
                             };
                         if mode == ResetMode::Hard {
                             act_danger(label, &v2, run)
@@ -2721,9 +2778,9 @@ impl GraphView {
             (Rewrite::Squash, tr("graph.menu.squash")),
             (Rewrite::Drop, tr("graph.menu.drop")),
         ] {
-            let h = hash.clone();
+            let (h, at) = (hash.clone(), shown.clone());
             let run = move |v: &mut GraphView, window: &mut Window, cx: &mut Context<GraphView>| {
-                v.rewrite(kind, h.clone(), window, cx)
+                v.rewrite(kind, h.clone(), at.clone(), window, cx)
             };
             let entry = if kind == Rewrite::Drop {
                 act_danger(label, view, run)
@@ -2735,16 +2792,18 @@ impl GraphView {
         entries.push(separator());
 
         // 비교.
+        let h = hash.clone();
         entries.push(act(tr("graph.menu.compare"), view, move |v, _, cx| {
-            v.compare(index, None, cx)
+            v.compare_commit(&h, None, cx);
         }));
         if let Some(base) = self.compare_base.clone().filter(|b| *b != hash) {
+            let h = hash.clone();
             entries.push(act(
                 tr_args("graph.menu.compare_with_base", &[("hash", &short(&base))]),
                 view,
                 move |v, _, cx| {
                     v.compare_base = None;
-                    v.compare(index, Some(base.clone()), cx)
+                    v.compare_commit(&h, Some(base.clone()), cx);
                 },
             ));
         }
@@ -2903,7 +2962,7 @@ fn graph_row(ctx: &RowContext, index: usize) -> AnyElement {
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             let Some(entries) = menu_view
                 .upgrade()
-                .map(|v| v.read(cx).commit_menu(&menu_commit, index, &menu_view))
+                .map(|v| v.read(cx).commit_menu(&menu_commit, &menu_view))
             else {
                 return;
             };
@@ -3513,7 +3572,7 @@ mod ui_tests {
         let first = hash(cx, &w, 1);
         let (window, view) = (w.0, w.1.clone());
         test_ui::act(cx, window, &view, |v, _, cx| {
-            v.reset(ResetMode::Hard, first.clone(), cx)
+            v.reset(ResetMode::Hard, first.clone(), v.shown(), cx)
         });
         let s = state(cx, &w);
         assert_eq!(
@@ -3588,7 +3647,7 @@ mod ui_tests {
         let head = hash(cx, &w, 0);
         let (window, view) = (w.0, w.1.clone());
         test_ui::act(cx, window, &view, |v, window, cx| {
-            v.rewrite(Rewrite::Reword, head.clone(), window, cx)
+            v.rewrite(Rewrite::Reword, head.clone(), v.shown(), window, cx)
         });
         let s = state(cx, &w);
         assert_eq!(s["prompt"]["message"], "second");
@@ -3607,7 +3666,7 @@ mod ui_tests {
         let head = hash(cx, &w, 0);
         let (window, view) = (w.0, w.1.clone());
         test_ui::act(cx, window, &view, |v, window, cx| {
-            v.rewrite(Rewrite::Drop, head.clone(), window, cx)
+            v.rewrite(Rewrite::Drop, head.clone(), v.shown(), window, cx)
         });
         let s = state(cx, &w);
         assert_eq!(s["prompt"]["button"], tr("graph.button.drop"));
@@ -3621,7 +3680,7 @@ mod ui_tests {
         let root = hash(cx, &w, 1);
         let (window, view) = (w.0, w.1.clone());
         test_ui::act(cx, window, &view, |v, window, cx| {
-            v.rewrite(Rewrite::Squash, root.clone(), window, cx)
+            v.rewrite(Rewrite::Squash, root.clone(), v.shown(), window, cx)
         });
         let s = state(cx, &w);
         assert_eq!(s["notice"]["error"], tr("graph.reason.no_parent"));
@@ -3745,8 +3804,8 @@ mod ui_tests {
             let v = view.read(cx);
             let weak = view.downgrade();
             (
-                reasons(&v.commit_menu(&v.graph.commits[0], 0, &weak)),
-                reasons(&v.commit_menu(&v.graph.commits[1], 1, &weak)),
+                reasons(&v.commit_menu(&v.graph.commits[0], &weak)),
+                reasons(&v.commit_menu(&v.graph.commits[1], &weak)),
             )
         });
         let reason = |list: &[(String, Option<String>)], key: &'static str| {
@@ -3850,7 +3909,7 @@ mod ui_tests {
     fn commit_menu(cx: &mut TestAppContext, (_, view): &Win, row: usize) -> Vec<menu::Entry<CozzleApp>> {
         cx.update(|cx| {
             let v = view.read(cx);
-            v.commit_menu(&v.graph.commits[row], row, &view.downgrade())
+            v.commit_menu(&v.graph.commits[row], &view.downgrade())
         })
     }
 
@@ -4149,13 +4208,147 @@ mod ui_tests {
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "wip\n");
         repo.git(&["checkout", "-q", "--", "a.txt"]);
         run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_drop"));
-        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["stash", "drop", stash]));
+        let id = repo.git(&["rev-parse", "stash@{0}"]);
+        assert_eq!(state(cx, &w)["prompt"]["args"], serde_json::json!(["stash", "drop", id]));
         click(cx, &w, "cancel");
         run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, stash), tr("graph.menu.stash_branch"));
         type_prompt(cx, &w, "from-stash");
         click(cx, &w, "name-go");
         assert_eq!(repo.git(&["branch", "--show-current"]), "from-stash");
         assert_eq!(repo.git(&["stash", "list"]), "");
+    }
+
+    fn notice(cx: &mut TestAppContext, w: &Win) -> String {
+        state(cx, w)["notice"]["error"].as_str().unwrap_or_default().to_owned()
+    }
+
+    #[gpui_kit::test]
+    fn dropping_a_stash_hits_the_one_shown_after_the_list_moved(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-stash-moved");
+        std::fs::write(repo.work.join("a.txt"), "old\n").unwrap();
+        repo.git(&["stash", "push", "-q", "-m", "old"]);
+        let (app, w) = in_app(cx, &repo);
+        let drop = tr("graph.menu.stash_drop");
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, "stash@{0}"), drop);
+        // An agent stashes while the question is open: the old one is stash@{1} now.
+        std::fs::write(repo.work.join("a.txt"), "new\n").unwrap();
+        repo.git(&["stash", "push", "-q", "-m", "new"]);
+        assert!(click(cx, &w, "confirm"));
+        let left = repo.git(&["stash", "list"]);
+        assert!(left.contains("new") && left.lines().count() == 1, "{left}");
+        // Dropped elsewhere meanwhile: nothing else goes in its place.
+        run(&app, cx, |cx| badge_menu(cx, &w, RefKind::Stash, "stash@{0}"), drop);
+        repo.git(&["stash", "drop", "-q"]);
+        std::fs::write(repo.work.join("a.txt"), "third\n").unwrap();
+        repo.git(&["stash", "push", "-q", "-m", "third"]);
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(notice(cx, &w), tr("graph.error.gone"));
+        assert!(repo.git(&["stash", "list"]).contains("third"));
+    }
+
+    #[gpui_kit::test]
+    fn reset_and_rewrite_stop_when_another_branch_is_checked_out(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-branch-moved");
+        let (_app, w) = in_app(cx, &repo);
+        let (first, second) = (hash(cx, &w, 1), hash(cx, &w, 0));
+        let changed = crate::i18n::tr_args("graph.error.branch_changed", &[("was", &"main"), ("now", &"side")]);
+        let (window, view) = (w.0, w.1.clone());
+        let reset = |v: &mut GraphView, cx: &mut gpui_kit::Context<GraphView>| v.reset(ResetMode::Hard, first.clone(), v.shown(), cx);
+        test_ui::act(cx, window, &view, |v, _, cx| reset(v, cx));
+        repo.git(&["switch", "-q", "-c", "side"]);
+        click(cx, &w, "confirm");
+        assert_eq!(notice(cx, &w), changed);
+        for (kind, go) in [(Rewrite::Drop, "confirm"), (Rewrite::Reword, "message-go")] {
+            repo.git(&["switch", "-q", "main"]);
+            test_ui::act(cx, window, &view, |v, _, cx| v.load_status(cx));
+            test_ui::act(cx, window, &view, |v, window, cx| v.rewrite(kind, second.clone(), v.shown(), window, cx));
+            repo.git(&["switch", "-q", "side"]);
+            click(cx, &w, go);
+            assert_eq!(notice(cx, &w), changed, "{kind:?}");
+        }
+        assert_eq!(state(cx, &w)["prompt"]["message"], "second", "a typed message stays");
+        assert_eq!(repo.git(&["rev-parse", "main", "side"]), format!("{second}\n{second}"));
+        // The same branch with a commit the question did not know.
+        test_ui::act(cx, window, &view, |v, _, cx| reset(v, cx));
+        repo.commit("a.txt", "3\n", "third");
+        click(cx, &w, "confirm");
+        assert_eq!(notice(cx, &w), crate::i18n::tr_args("graph.error.head_moved", &[("branch", &"side")]));
+        assert_eq!(repo.git(&["log", "-1", "--format=%s"]), "third");
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_entry_stops_when_the_view_shows_another_branch(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-menu-moved");
+        repo.git(&["switch", "-q", "-c", "topic"]);
+        repo.commit("t.txt", "t\n", "topic work");
+        repo.git(&["switch", "-q", "main"]);
+        let (app, w) = in_app(cx, &repo);
+        let merge = crate::i18n::tr_args("graph.menu.merge_into", &[("branch", &"main")]);
+        let open = badge_menu(cx, &w, RefKind::Local, "topic");
+        repo.git(&["switch", "-q", "-c", "side"]);
+        test_ui::act(cx, w.0, &w.1, |v, _, cx| v.load_status(cx));
+        assert_eq!(state(cx, &w)["status"]["branch"], "side");
+        run(&app, cx, |_| open, &merge);
+        assert!(notice(cx, &w).contains("side"));
+        assert_eq!(repo.git(&["rev-parse", "side"]), repo.git(&["rev-parse", "main"]));
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_branch_stops_when_it_got_new_commits(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-delete-moved");
+        repo.git(&["switch", "-q", "-c", "work"]);
+        repo.commit("w.txt", "1\n", "known");
+        repo.git(&["switch", "-q", "main"]);
+        let (_app, w) = in_app(cx, &repo);
+        test_ui::act(cx, w.0, &w.1, |v, _, cx| v.delete_branch("work".into(), cx));
+        repo.git(&["switch", "-q", "work"]);
+        repo.commit("w.txt", "2\n", "unseen");
+        repo.git(&["switch", "-q", "main"]);
+        assert!(click(cx, &w, "confirm"));
+        assert_eq!(notice(cx, &w), crate::i18n::tr_args("graph.error.head_moved", &[("branch", &"work")]));
+        assert_eq!(repo.git(&["log", "-1", "--format=%s", "work"]), "unseen");
+    }
+
+    #[gpui_kit::test]
+    fn a_detached_checkout_counts_as_another_place(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-detached-moved");
+        repo.git(&["switch", "-q", "--detach"]);
+        let (_app, w) = in_app(cx, &repo);
+        let shown = cx.update(|cx| w.1.read(cx).shown());
+        let pick = || super::Op::CherryPick { hash: shown.head.clone().unwrap(), merge: false };
+        assert!(shown.settle(&repo.work, pick()).is_ok());
+        repo.git(&["switch", "-q", "--detach", "HEAD~1"]);
+        assert!(shown.settle(&repo.work, pick()).is_err());
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_checkout_is_known_without_rows_or_status(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-shown");
+        let (_app, w) = in_app(cx, &repo);
+        let want = cx.update(|cx| w.1.read(cx).shown());
+        assert_eq!((want.branch.as_deref(), want.head.clone()), (Some("main"), Some(hash(cx, &w, 0))));
+        test_ui::act(cx, w.0, &w.1, |v, _, _| {
+            let status = v.status.take();
+            assert_eq!(v.shown(), want, "from the rows");
+            v.status = status;
+            let rows = std::mem::replace(&mut v.graph, Rc::new(Graph::new(Vec::new())));
+            assert_eq!(v.shown(), want, "from the status, when HEAD lies below the rows");
+            v.graph = rows;
+        });
+    }
+
+    #[gpui_kit::test]
+    fn comparing_from_a_menu_finds_its_commit_after_a_reload(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-compare-moved");
+        let (app, w) = in_app(cx, &repo);
+        let (old, new) = (commit_menu(cx, &w, 1), commit_menu(cx, &w, 0));
+        repo.git(&["reset", "-q", "--hard", "HEAD~1"]);
+        let commits = graph::load(&repo.work).unwrap();
+        test_ui::act(cx, w.0, &w.1, |v, _, cx| v.replace_graph(commits, cx));
+        run(&app, cx, |_| old, tr("graph.menu.compare"));
+        cx.update(|cx| assert_eq!(w.1.read(cx).selected, Some(0)));
+        run(&app, cx, |_| new, tr("graph.menu.compare"));
+        assert_eq!(notice(cx, &w), tr("graph.error.gone"));
     }
 
     #[gpui_kit::test]

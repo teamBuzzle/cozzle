@@ -837,9 +837,35 @@ pub fn create_pr(
     if title.trim().is_empty() {
         return Err(tr("github.create.need_title").to_owned());
     }
-    crate::scm::push(root)?;
+    crate::as_shown::still_on(root, Some(head))?;
+    push_named(root, head)?;
     ensure_pushed(root, slug, head, None)?;
     open_pr(root, slug, head, base, title, body, draft)
+}
+
+/// Pushes `branch` by name, so a checkout meanwhile cannot change what goes out. Where the user's Git
+/// settings send it to another name or nowhere, plain `git push` decides, as in a terminal.
+fn push_named(root: &Path, branch: &str) -> Result<String, String> {
+    let name = format!("refs/heads/{branch}");
+    let format = "--format=%(upstream:remoteref)%09%(push:remotename)";
+    let found = ask(root, &["for-each-ref", format, &name]).unwrap_or_default();
+    let (upstream, to) = found.split_once('\t').unwrap_or_default();
+    if upstream.is_empty() {
+        let Some(remote) = crate::git_ops::status(root).remote else {
+            return crate::scm::push(root);
+        };
+        return crate::git_ops::run(root, &crate::git_ops::Op::Publish { remote, branch: branch.to_owned() });
+    }
+    let set = |key: &str| ask(root, &["config", "--get-all", key]).unwrap_or_default();
+    let plain_push = upstream == name
+        && !matches!(to, "" | ".")
+        && set(&format!("remote.{to}.push")).is_empty()
+        && set("push.default") != "nothing";
+    if !plain_push {
+        return crate::scm::push(root);
+    }
+    let op = crate::git_ops::Op::PushRef { remote: to.to_owned(), name: branch.to_owned(), tag: false };
+    crate::git_ops::run(root, &op)
 }
 
 /// `create_pr` for a branch that is pushed already.

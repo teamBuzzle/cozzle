@@ -66,6 +66,8 @@ pub struct Badge {
     pub head: bool,
     /// 로컬 브랜치인데 원격 브랜치도 같은 커밋에 있다.
     pub synced: bool,
+    /// A stash's own commit. Its `stash@{n}` name moves when the list changes. Empty for refs.
+    pub stash: String,
 }
 
 /// 그래프 탭이 보여 줄 것. 처음 보일 때 읽기 시작한다.
@@ -172,11 +174,11 @@ pub fn load_max(root: &Path, max: usize) -> Result<Vec<Commit>, String> {
     }
     let mut commits = parse(&String::from_utf8_lossy(&output.stdout));
     let stashes = ws_git::quiet_git(root)
-        .args(["stash", "list", &format!("--format=%gd{SEP}%P")])
+        .args(["stash", "list", &format!("--format=%gd{SEP}%P{SEP}%H")])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    for (name, base) in parse_stashes(&stashes) {
+    for (name, base, stash) in parse_stashes(&stashes) {
         // ponytail: 읽은 커밋 밖(오래된 바탕)의 stash는 보이지 않는다. 툴바 꺼내기는 그대로 된다.
         if let Some(commit) = commits.iter_mut().find(|c| c.hash == base) {
             commit.badges.push(Badge {
@@ -184,20 +186,22 @@ pub fn load_max(root: &Path, max: usize) -> Result<Vec<Commit>, String> {
                 kind: RefKind::Stash,
                 head: false,
                 synced: false,
+                stash,
             });
         }
     }
     Ok(commits)
 }
 
-/// `stash list --format=%gd<SEP>%P` → (`stash@{n}`, 바탕 커밋).
-fn parse_stashes(text: &str) -> Vec<(String, String)> {
+/// `stash list --format=%gd<SEP>%P<SEP>%H` → (`stash@{n}`, 바탕 커밋, stash 커밋).
+fn parse_stashes(text: &str) -> Vec<(String, String, String)> {
     text.lines()
         .filter_map(|line| {
-            let (name, parents) = line.split_once(SEP)?;
+            let (name, rest) = line.split_once(SEP)?;
+            let (parents, id) = rest.split_once(SEP)?;
             let base = parents.split_whitespace().next()?;
             name.starts_with("stash@{")
-                .then(|| (name.to_owned(), base.to_owned()))
+                .then(|| (name.to_owned(), base.to_owned(), id.to_owned()))
         })
         .collect()
 }
@@ -266,6 +270,7 @@ fn badges(full: &[&str]) -> Vec<Badge> {
         name,
         kind,
         head,
+        stash: String::new(),
     };
     full.iter()
         .filter_map(|r| {
@@ -620,12 +625,12 @@ mod tests {
 
     #[test]
     fn stashes_sit_on_their_base_commit() {
-        let text = format!("stash@{{0}}{SEP}aaa bbb\nstash@{{1}}{SEP}ccc ddd eee\nbad\n");
+        let text = format!("stash@{{0}}{SEP}aaa bbb{SEP}s0\nstash@{{1}}{SEP}ccc ddd eee{SEP}s1\nbad\n");
         assert_eq!(
             parse_stashes(&text),
             [
-                ("stash@{0}".to_owned(), "aaa".to_owned()),
-                ("stash@{1}".to_owned(), "ccc".to_owned())
+                ("stash@{0}".to_owned(), "aaa".to_owned(), "s0".to_owned()),
+                ("stash@{1}".to_owned(), "ccc".to_owned(), "s1".to_owned())
             ]
         );
     }
@@ -763,6 +768,7 @@ mod tests {
             kind: RefKind::Tag,
             head: false,
             synced: false,
+            stash: String::new(),
         });
         assert!(avatar_nodes(&tagged, &rows)[5]);
     }
