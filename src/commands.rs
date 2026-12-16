@@ -1522,6 +1522,12 @@ impl CozzleApp {
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
                 let args = args.clone();
+                let reply = if READS_VALUES.contains(&op) {
+                    let browser = browser.clone();
+                    unless_filled(reply, move |cx| browser.read(cx).fills(), cx)
+                } else {
+                    reply
+                };
                 cx.spawn_in(window, async move |this, cx| {
                     // An open dialog stops every script, this check included: report it.
                     // No answer otherwise counts as filled (the locking side).
@@ -2292,22 +2298,10 @@ impl CozzleApp {
                 let b = target.read(cx);
                 crate::browser::fill_target_ok(&b.url(cx), false, &login.origin)
             };
-            let secret =
-                checked.and_then(|_| crate::logins::secret(&login.origin, &login.username));
-            let secret = match secret {
-                Ok(secret) => secret,
-                Err(error) => {
-                    reply.try_send(Err(error)).ok();
-                    return;
-                }
-            };
-            crate::audit::record(
-                Some(&audit_root),
-                audit_tab,
-                audit_actor,
-                "login.fill",
-                json!({ "site": login.origin, "account": login.username }),
-            );
+            if let Err(error) = checked {
+                reply.try_send(Err(error)).ok();
+                return;
+            }
             // 채운 브라우저 탭. 알림을 누르면 그 탭으로 간다.
             let tab = this
                 .workspaces
@@ -2319,16 +2313,36 @@ impl CozzleApp {
                         .is_some_and(|b| b.entity_id() == target.entity_id())
                 })
                 .map(|t| t.id);
-            let job = LoginJob {
-                browser: target,
-                origin: login.origin,
-                username: login.username,
-                secret,
-                otp,
-                submit,
-                timeout,
-            };
             cx.spawn(async move |this, cx| {
+                let asked = std::time::Instant::now();
+                // The tab can close while the store waits for the user.
+                let page = |cx: &App| {
+                    let app = this.upgrade()?;
+                    app.read(cx).find_tab(tab?).map(|_| target.read(cx).url(cx))
+                };
+                let secret = match read_login(&login, timeout, page, cx).await {
+                    Ok(secret) => secret,
+                    Err(error) => {
+                        reply.try_send(Err(error)).ok();
+                        return;
+                    }
+                };
+                crate::audit::record(
+                    Some(&audit_root),
+                    audit_tab,
+                    audit_actor,
+                    "login.fill",
+                    json!({ "site": login.origin, "account": login.username }),
+                );
+                let job = LoginJob {
+                    browser: target,
+                    origin: login.origin,
+                    username: login.username,
+                    secret,
+                    otp,
+                    submit,
+                    timeout: timeout.saturating_sub(asked.elapsed().as_millis() as u64),
+                };
                 let site = job.origin.clone();
                 let result = drive_login(job, cx).await;
                 this.update(cx, |this, cx| match &result {
@@ -2442,24 +2456,39 @@ impl CozzleApp {
         let (origin, user) = (login.origin.clone(), login.username.clone());
         let (site, username) = (origin.clone(), user.clone());
         let saved = reply.clone();
-        let run = move |this: &mut Self, cx: &mut Context<Self>| {
-            let result = crate::logins::add_new(login, secret).map(|()| {
-                this.push_alert(
-                    Some(crate::notify::Target::Logins(root)),
-                    crate::i18n::tr_args(
-                        "app.login.saved",
-                        &[("origin", &origin), ("username", &user)],
-                    ),
-                    String::new(),
-                    false,
-                );
-                cx.notify();
-                json!({ "saved": true, "origin": origin, "username": user })
-            });
-            saved.try_send(result).ok();
+        let timeout = args.number("--timeout", 15_000);
+        let run = move |cx: &mut Context<Self>| {
+            // The store may wait for the user. The caller gets an answer in time; the save itself goes on.
+            let late = saved.clone();
+            let timer = cx.background_executor().timer(Duration::from_millis(timeout));
+            cx.background_executor()
+                .spawn(async move {
+                    timer.await;
+                    late.try_send(Err(crate::i18n::tr("logins.waiting").into())).ok();
+                })
+                .detach();
+            let saving = crate::logins::add_new(login, secret);
+            cx.spawn(async move |this, cx| {
+                let result = saving.await;
+                this.update(cx, |this, cx| {
+                    let result = result.map(|()| {
+                        this.push_alert(
+                            Some(crate::notify::Target::Logins(root)),
+                            crate::i18n::tr_args("app.login.saved", &[("origin", &origin), ("username", &user)]),
+                            String::new(),
+                            false,
+                        );
+                        cx.notify();
+                        json!({ "saved": true, "origin": origin, "username": user })
+                    });
+                    saved.try_send(result).ok();
+                })
+                .ok();
+            })
+            .detach();
         };
         if !ask {
-            run(self, cx);
+            run(cx);
             return Answer::Later;
         }
         // The request card shows above a browser tab, so the site must be open first.
@@ -2478,10 +2507,10 @@ impl CozzleApp {
         let answer = self.ask_login(&browser, "app.login.ask_save_title", message, cx);
         cx.spawn(async move |this, cx| {
             let ok = answer.recv().await.unwrap_or(false);
-            this.update(cx, |this, cx| {
+            this.update(cx, |_, cx| {
                 if ok {
                     // This approval covers the save only; the first fill asks again.
-                    run(this, cx);
+                    run(cx);
                 } else {
                     reply
                         .try_send(Err("사용자가 로그인 저장을 거절했습니다".into()))
@@ -3060,6 +3089,53 @@ fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> Login
         }
         LoginPhase::AfterSubmit(_) => Wait,
     }
+}
+
+/// Commands whose answer can hold what a fill put into the page. `eval` is not here: it marks the document,
+/// and no login is filled into a marked one.
+const READS_VALUES: [&str; 6] = ["html", "storage", "console", "network", "snapshot", "screenshot"];
+
+/// A reply that passes an answer on only if no login was filled since now. The check before a read and the
+/// read itself are two scripts, so a fill can land between them. `fills` counts up when a fill starts, which
+/// also holds when the page has moved on by the time the answer is here.
+fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
+    let before = fills(cx);
+    let (guarded, answer) = smol::channel::bounded::<Result<Value, String>>(1);
+    cx.spawn(async move |cx| {
+        let Ok(mut result) = answer.recv().await else {
+            return;
+        };
+        if cx.update(|cx| fills(cx)) != before {
+            // A screenshot is a file by now.
+            if let Some(path) = result.as_ref().ok().and_then(|v| v["path"].as_str()) {
+                std::fs::remove_file(path).ok();
+            }
+            result = Err("a saved login was filled into the page during this command, so its result was dropped. Take a snapshot and go on".into());
+        }
+        reply.try_send(result).ok();
+    })
+    .detach();
+    guarded
+}
+
+/// Reads the secret of `login` without blocking the window. After `timeout` ms the caller gets an answer,
+/// and a secret that arrives later is dropped. `page` is the address of the tab once the secret is here, or
+/// None when the tab was closed. The page may have moved during the wait, so its site is checked again; `fill_saved` and the fill script check it and the eval mark right before filling.
+async fn read_login(
+    login: &crate::logins::Login,
+    timeout: u64,
+    page: impl FnOnce(&App) -> Option<String>,
+    cx: &mut AsyncApp,
+) -> Result<crate::logins::Secret, String> {
+    let timer = cx.background_executor().timer(Duration::from_millis(timeout));
+    let late = async {
+        timer.await;
+        Err(crate::i18n::tr("logins.waiting").to_owned())
+    };
+    let secret = smol::future::or(crate::logins::secret(&login.origin, &login.username), late).await?;
+    let url = cx.update(|cx| page(cx)).ok_or("the tab was closed before the login was filled")?;
+    crate::browser::fill_target_ok(&url, false, &login.origin)?;
+    Ok(secret)
 }
 
 /// 저장한 로그인으로 한 번에 끝까지 로그인한다. 아이디 먼저 받는 폼은 아이디를 넣고 다음으로 넘긴 뒤

@@ -85,6 +85,31 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 업데이트는 같은 명령을 다시 돌리거나 업데이트 카드의 **지금 업데이트**를 누르면 돼요. cozzle이 새 `.tar.gz`를 받아 `SHA256SUMS.txt`와 서명으로 확인하고, 새 `cozzle`과 `cozzle-cli`를 원래 폴더의 옛 파일 자리에 이름 바꾸기로 넣은 뒤 다시 켜요. 그 폴더에 쓸 수 없으면 단추가 `.tar.gz`를 열어요.[^update]
 
+### .deb, .rpm으로 설치하기 (Linux)
+
+릴리스에는 CPU별 패키지도 있어요. 같은 파일을 `/usr/bin`과 앱 메뉴에 넣어 컴퓨터의 모든 사용자가 쓸 수 있고, WebKitGTK 4.1 같은 필요한 라이브러리는 패키지 관리자가 함께 설치해요.[^release]
+
+| 운영체제 | 시험한 버전 | x86_64 | aarch64 |
+|---|---|---|---|
+| Ubuntu | 24.04, 26.04 | `cozzle_<버전>-1_amd64.deb` | `cozzle_<버전>-1_arm64.deb` |
+| Debian | 13 | `cozzle_<버전>-1_amd64.deb` | `cozzle_<버전>-1_arm64.deb` |
+| Fedora | 44, 45 | `cozzle-<버전>-1.x86_64.rpm` | `cozzle-<버전>-1.aarch64.rpm` |
+
+Ubuntu 22.04나 Debian 12 같은 옛 버전은 glibc가 cozzle에 필요한 것보다 낮아서 패키지 관리자가 설치를 거절해요.
+
+1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 내 시스템에 맞는 파일을 받아요.
+2. 받은 폴더에서 설치해요.
+
+   ```sh
+   sudo apt install ./cozzle_*.deb      # Ubuntu, Debian
+   sudo dnf install ./cozzle-*.rpm      # Fedora
+   ```
+3. 앱 메뉴에서 cozzle을 켜거나 `cozzle`을 실행해요.
+
+업데이트하려면 새 파일을 받아 같은 방법으로 설치하고 cozzle을 다시 켜요. cozzle은 패키지에 속한 파일을 직접 바꾸지 않아서, **지금 업데이트**를 누르면 릴리스 페이지가 열려요.[^update] 지우려면 `sudo apt remove cozzle`이나 `sudo dnf remove cozzle`을 실행해요.
+
+패키지 자체에는 서명이 없어요. 설치하기 전에 확인하려면 [다운로드 확인](Enterprise-and-Security-Review-ko.md#다운로드-확인)을 보세요.
+
 ### Releases에서 받기 (Windows)
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`(예: `cozzle-v0.29.0-windows-x86_64.zip`)을 받아 아무 곳에나 풀고 `cozzle.exe`를 실행해요. cozzle 터미널에서 `cozzle` 명령이 되도록 `cozzle-cli.exe`를 옆에 두세요. 코드 서명이 없어 처음 켤 때 SmartScreen이 경고할 수 있어요. **추가 정보 → 실행**을 누르세요.[^release]
@@ -106,6 +131,7 @@ Linux에서는 앱이 브라우저 탭용 WebKitGTK 4.1에 링크되어 있어 �
 | `cozzle install: could not find the latest release` | `api.github.com`에 닿지 못했거나 GitHub가 요청을 거절했어요 | 네트워크나 프록시를 확인하고 나중에 다시 해 보거나, [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 파일을 직접 받아요 |
 | `cozzle install: signature check failed` 또는 `cozzle install: checksum mismatch` | 받은 파일이 릴리스의 서명된 `SHA256SUMS.txt`와 달라요. 아무것도 설치하지 않았어요 | 명령을 다시 실행해요. 또 실패하면 그 파일을 설치하지 말고 [이슈를 남겨](Feedback-and-Issues-ko.md) 주세요 |
 | `No openssl with Ed25519 support; checking the SHA-256 checksum only` | 오류가 아니에요. 이 컴퓨터의 `openssl`이 Ed25519 서명을 확인하지 못해(macOS에 들어 있는 것이 그래요) 체크섬만 확인해요 | 할 일이 없어요. 설치는 계속돼요 |
+| `cozzle`을 켤 때 ``version `GLIBC_2.43' not found`` | x86_64 Linux: v0.24.0부터 v0.29.0까지의 빌드는 Ubuntu 24.04와 Debian 13에 있는 것보다 새로운 glibc가 필요해서 앱이 켜지지 않아요 | v0.29.0 다음 릴리스를 설치하세요. 설치 명령을 다시 실행하면 되고, 앱이 켜지지 않아도 돼요 |
 | 앱이 `/Applications`가 아니라 `~/Applications`에 들어갔어요 | macOS: `/Applications`에 쓸 수 없어 내 응용 프로그램 폴더를 썼어요 | 그대로 쓰거나, `PREFIX`로 폴더를 정해요 |
 | `Add <폴더> to your PATH to run cozzle from a terminal` | Linux: `~/.local/bin`이 `PATH`에 없어요. 메뉴 항목은 그대로 돼요 | 셸 시작 파일에서 그 폴더를 `PATH`에 넣어요 |
 | macOS가 cozzle을 확인할 수 없다거나 확인되지 않은 개발자의 앱이라고 해요 | dmg나 zip으로 설치했어요. 앱에 Apple Developer ID 서명이 없어요 | 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**를 누르거나 `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행해요. 설치 스크립트는 이 표시를 지워 줘요 |
@@ -209,6 +235,8 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 터미널은 다시 시작하는 동안에도 계속 돌아가요. 셸, 개발 서버, Claude Code·Codex 세션이 터미널 호스트에서 살아 있고, 새 버전이 그대로 다시 붙어요. [터미널 → 다시 켜도 살아 있는 터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)을 보세요.
 
 터미널 호스트를 껐다면 다시 시작하기 전에 멈출 프로그램을 보여 줘요. 고른 명령(`npm run dev` 등)은 같은 탭에서 다시 돌고, Claude Code·Codex 세션은 이어서 열려요.
+
+`.deb`나 `.rpm`으로 설치한 cozzle은 패키지 관리자로 업데이트해요. [.deb, .rpm으로 설치하기 (Linux)](#deb-rpm으로-설치하기-linux)를 보세요.
 
 소스 빌드(`target/…`)는 스스로 업데이트하지 않아요. 카드에 설치된 cozzle이 있으면 **설치된 앱 열기**, 없으면 설치 스크립트를 새 터미널 탭에서 돌리는 **설치하기**가 보여요.
 

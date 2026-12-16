@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 还可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名，所以 macOS 会阻止首次启动，而且从 macOS 15 起，右键点按 → 打开 也绕不过去。安装命令和 Homebrew 都会清除下载的隔离标记，因此不会遇到这个问题。使用 `.dmg` 时，先尝试打开一次 cozzle，再前往 系统设置 → 隐私与安全性 点按 **仍要打开**，或者运行 `xattr -dr com.apple.quarantine /Applications/cozzle.app`。
 
-**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。
+**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。要用包管理器为所有用户安装，请从 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) 下载 `.deb`（Ubuntu 24.04 或更高版本、Debian 13）或 `.rpm`（Fedora 44 或更高版本），然后运行 `sudo apt install ./cozzle_*.deb` 或 `sudo dnf install ./cozzle-*.rpm`（[详情](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)）。
 
 **Windows**（x86_64）。从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-v<version>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
 
@@ -139,6 +139,7 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>光标所在行是谁、何时、在哪个提交中改的。</li>
         <li>不超过 20 MB 的文件可以编辑，不超过 50 MB 的以只读方式打开；会拖慢输入的场合会关闭长行换行和语言服务器。</li>
         <li>图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。SVG 可在图像与文本之间切换。视频（MP4、MOV、WebM）也在同一查看器中播放，并显示时长、编解码器、帧率和比特率。</li>
+        <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>错误用通俗的话说明并给出办法：文件在磁盘上被改动时选 <b>从磁盘重新加载</b> 或 <b>保留我的更改</b>，保存失败时选 <b>重试</b>。未保存的标签页带有标记，关闭前会询问。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">更多 →</a></p>

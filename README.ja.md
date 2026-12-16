@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases) から `.dmg` をダウンロードしてもかまいません。アプリは Apple Developer ID で署名していないため初回起動は macOS に止められ、macOS 15 以降は右クリック → 開く でも通りません。インストールコマンドと Homebrew はダウンロードの隔離フラグを消すので、この問題は起きません。`.dmg` を使う場合は、一度 cozzle を開こうとしてから システム設定 → プライバシーとセキュリティ で **このまま開く** をクリックするか、`xattr -dr com.apple.quarantine /Applications/cozzle.app` を実行してください。
 
-**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。
+**Linux**（x86_64、aarch64。Ubuntu 24.04 などの glibc 2.39 以降と WebKitGTK 4.1 が必要）。同じコマンドで `cozzle` と `cozzle-cli` を `~/.local/bin` に、メニュー項目を `~/.local/share/applications` に入れます。更新するにはもう一度実行するか、更新カードの **今すぐアップデート** をクリックします。どちらも両方のファイルをその場で置き換えます。パッケージマネージャーで全ユーザー向けに入れるには、[Releases](https://github.com/teamBuzzle/cozzle/releases/latest) から `.deb`（Ubuntu 24.04 以降、Debian 13）または `.rpm`（Fedora 44 以降）をダウンロードし、`sudo apt install ./cozzle_*.deb` または `sudo dnf install ./cozzle-*.rpm` を実行します（[詳細](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)）。
 
 **Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-v<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 
@@ -139,6 +139,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
         <li>カーソル行を誰が、いつ、どのコミットで変えたか。</li>
         <li>20 MB までのファイルは編集でき、50 MB までは読み取り専用で開きます。入力が遅くなる場面では、長い行の折り返しと言語サーバを切ります。</li>
         <li>画像は拡大・縮小とアニメーションに対応したビューアで開き、サイズ、カラー、カメラ、撮影日、位置情報などの詳細も表示します。SVG は画像とテキストを切り替えられます。動画（MP4、MOV、WebM）も同じビューアで再生でき、長さ、コーデック、フレームレート、ビットレートを表示します。</li>
+        <li>ターミナルに出た画像のパスにポインタを置くと、横に画像が表示されます。⌘クリックするとビューアで開きます。</li>
         <li>エラーはわかりやすい言葉と対処法で伝えます。ディスク上でファイルが変わったら <b>ディスクから再読み込み</b> か <b>自分の変更を残す</b>、保存に失敗したら <b>再試行</b>。未保存のタブには印が付き、閉じる前に確認します。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">詳しく →</a></p>

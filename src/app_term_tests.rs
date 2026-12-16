@@ -309,6 +309,49 @@ fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| cx.has_active_drag()));
 }
 
+/// The sizes of tab `id` so far. Typing goes through the engine after a pending resize, so once the
+/// marker arrives no resize is on its way.
+fn settled_sizes(app: &AppWindow, cx: &mut TestAppContext, id: usize, marker: &str) -> Vec<(u16, u16)> {
+    app.act(cx, |a, _, cx| {
+        let (w, t) = a.find_tab(id).expect("open");
+        let terminal = a.workspaces[w].tabs[t].terminal.clone().expect("started");
+        terminal.update(cx, |state, cx| state.send_text(marker, cx));
+    });
+    wait_until(cx, app.window, |_| typed(id).ends_with(marker));
+    test_ui::sizes(id)
+}
+
+#[gpui_kit::test]
+fn switching_workspaces_or_tabs_never_resizes_a_split_terminal(cx: &mut TestAppContext) {
+    let (one, two) = (Folder::new("term-size-one"), Folder::new("term-size-two"));
+    let app = test_ui::open_app(cx, &[&one.0, &two.0]);
+    let left = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+    app.started(cx, left);
+    let whole = *settled_sizes(&app, cx, left, "m0").last().expect("a size");
+
+    // A real change of the visible size still reaches the program.
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    let right = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
+    app.started(cx, right);
+    let before = [left, right].map(|id| settled_sizes(&app, cx, id, "m1"));
+    assert!(before[0].last().expect("a size").0 < whole.0, "{before:?} after {whole:?}");
+
+    for _ in 0..3 {
+        app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+        app.dispatch(cx, crate::shortcuts::SelectWorkspace(0));
+    }
+    // Stay on the other workspace: a hidden terminal keeps its size too.
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+    let hidden = [left, right].map(|id| settled_sizes(&app, cx, id, "m2"));
+    assert_eq!(hidden, before);
+
+    // A tab covered by another tab of its pane.
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(0));
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let covered = [left, right].map(|id| settled_sizes(&app, cx, id, "m3"));
+    assert_eq!(covered, before);
+}
+
 #[gpui_kit::test]
 fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppContext) {
     let dir = Folder::new("term-drop-unsafe");
@@ -323,12 +366,51 @@ fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppConte
         cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
         assert_eq!(typed(id), before);
     }
-    // A program that is not a shell does not change the quoting to another shell's.
-    app.act(cx, |a, _, _| a.user_settings.shell = Some(r"C:\Windows\System32\cmd.exe".into()));
-    runs(&app, cx, id, "node.exe");
-    let at = over(&app, cx, id);
-    drop_files(&app, cx, at, &[r"C:\a&b.png"]);
-    wait_until(cx, app.window, |_| typed(id).ends_with(r#""C:\a&b.png""#));
+}
+
+/// Names that are active in some shell.
+const ACTIVE: [&str; 8] = ["it's$(calc).png", "a$(calc).png", "a`calc`.png", "a%x%.png", "it's.png", "a\".png", "a;calc.png", "a&calc.png"];
+
+/// Drops `name` on tab `id`; what was typed, or None when it was refused.
+fn dropped(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &str) -> Option<String> {
+    let before = typed(id).len();
+    let at = over(app, cx, id);
+    drop_files(app, cx, at, &[name]);
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
+        assert_eq!(typed(id).len(), before, "a refused name is not typed");
+        return None;
+    }
+    wait_until(cx, app.window, |_| typed(id).len() > before);
+    Some(typed(id)[before..].to_owned())
+}
+
+#[gpui_kit::test]
+fn a_drop_follows_only_the_shell_in_front(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop-front");
+    let (app, id) = open(cx, &dir);
+    // What the settings name says nothing about the program that reads the line.
+    for (set, front) in [
+        (Some("nu"), "node"), (Some("cmd.exe"), "node.exe"), (Some("zsh"), "ssh"), (None, "node.exe"), (None, "vim"),
+        (None, "elvish"), (None, "csh"), (None, "no-such-program"),
+    ] {
+        app.act(cx, |a, _, _| a.user_settings.shell = set.map(Into::into));
+        runs(&app, cx, id, front);
+        for name in ACTIVE {
+            assert_eq!(dropped(&app, cx, id, name), None, "{front}: {name}");
+        }
+        assert_eq!(dropped(&app, cx, id, "/내 사진 (1).png").as_deref(), Some("'/내 사진 (1).png'"), "{front}");
+    }
+    for (front, wanted) in [
+        ("zsh", r"'it'\''s$(calc).png'"), ("pwsh", "'it''s$(calc).png'"), ("nu", "\"it's$(calc).png\""),
+        ("cmd.exe", "\"it's$(calc).png\""),
+        ("claude", if cfg!(windows) { "'it''s$(calc).png'" } else { r"'it'\''s$(calc).png'" }),
+    ] {
+        // A changed setting does not matter here either.
+        app.act(cx, |a, _, _| a.user_settings.shell = Some("fish".into()));
+        runs(&app, cx, id, front);
+        assert_eq!(dropped(&app, cx, id, "it's$(calc).png").as_deref(), Some(wanted), "{front}");
+    }
 }
 
 /// What the two-second agent poll read for one tab.
