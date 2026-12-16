@@ -5053,14 +5053,18 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let shell = self.quoting_shell(terminal, cx);
+        let shell = terminal.read(cx).foreground().map_or("".into(), |p| quoting_shell(p.name(), p.argv()));
         let mut words = Vec::new();
         for path in paths {
             let Some(word) = quoted_path(&path.to_string_lossy(), &shell) else {
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                let place = match Quoting::of(&shell) {
+                    Quoting::Unknown => tr("ws.tab.shell").to_owned(),
+                    _ => program_name(&shell),
+                };
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    &tr_args("app.paste.unsafe_name", &[("shell", &program_name(&shell))]),
+                    &tr_args("app.paste.unsafe_name", &[("shell", &place)]),
                     Some(&name.escape_debug().to_string()),
                     &[tr("common.ok")],
                     cx,
@@ -5079,26 +5083,6 @@ impl CozzleApp {
                 state.paste_text(word, cx);
             }
         });
-    }
-
-    /// The shell whose quoting rules a path typed into this terminal must follow: the one in front when
-    /// it is a known shell, else the shell the tab started.
-    fn quoting_shell(&self, terminal: &Entity<TerminalState>, cx: &App) -> String {
-        let place = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
-            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
-            Some((w, ws.remote.is_some() || tab.container.is_some()))
-        });
-        if place.is_some_and(|(_, elsewhere)| elsewhere) {
-            return "sh".into();
-        }
-        let front = terminal.read(cx).foreground().map(|p| p.name().to_owned());
-        if let Some(front) = front.filter(|name| Quoting::of(name) != Quoting::Unknown) {
-            return front;
-        }
-        place
-            .and_then(|(w, _)| self.settings_for(w).shell)
-            .or_else(|| std::env::var("SHELL").ok().filter(|_| cfg!(unix)))
-            .unwrap_or_else(|| if cfg!(windows) { "cmd" } else { "sh" }.into())
     }
 
     /// Files dropped from the OS file manager on the terminal of tab `id`.
@@ -9833,14 +9817,32 @@ impl Quoting {
     fn of(shell: &str) -> Self {
         match program_name(shell).as_str() {
             "bash" | "zsh" | "ksh" => Self::AnsiC,
-            // ssh and wsl pass the line on to a shell of that family.
-            "sh" | "dash" | "fish" | "ssh" | "wsl" => Self::Posix,
+            "sh" | "dash" | "fish" => Self::Posix,
             "cmd" => Self::Cmd,
             "powershell" | "pwsh" => Self::PowerShell,
             "nu" => Self::Nu,
             _ => Self::Unknown,
         }
     }
+}
+
+/// Whose quoting a path typed to the program in front must follow: that program, when it is a shell cozzle
+/// knows and it reads the line itself. Everything else gives "", the rule for an unknown reader, because it
+/// may hand the line to any shell (ssh, tmux, a wrapper script).
+fn quoting_shell(name: &str, argv: &[String]) -> String {
+    // Windows does not tell the arguments, but there `name` is the innermost program.
+    let (first, rest) = argv.split_first().map_or(("", argv), |(a, rest)| (a.as_str(), rest));
+    // An agent reads the path as text, with the quotes of the system's usual shell. Only the program itself
+    // counts: `ssh claude` is no agent.
+    let is_node = [name, first].iter().any(|w| program_name(w).starts_with("node"));
+    let script = rest.iter().position(|a| !a.starts_with('-')).filter(|_| is_node);
+    let program = &argv[..script.map_or(argv.len().min(1), |i| i + 2)];
+    if Quoting::of(name) == Quoting::Unknown && crate::agent_cli::detect(name, program).is_some() {
+        return if cfg!(windows) { "pwsh" } else { "sh" }.into();
+    }
+    // A shell that runs a script or `-c` command does not read the line; what it started does.
+    let reads_line = cfg!(windows) && argv.is_empty() || crate::shell_front::interactive(argv);
+    if reads_line && Quoting::of(name) != Quoting::Unknown { name.into() } else { String::new() }
 }
 
 /// `C:\Windows\System32\cmd.exe` → `cmd`.
@@ -9896,8 +9898,18 @@ fn quoted_path(path: &str, shell: &str) -> Option<String> {
             Some(format!("\"{}\"", path.replace('\\', r"\\").replace('"', "\\\"")))
         }
         Quoting::Nu => Some(format!("'{path}'")),
+        // Single quotes keep spaces together and `\` literal in POSIX shells, fish, Nushell and PowerShell;
+        // in double quotes `\` is an escape in most of them. Command Prompt has no single quotes: a name
+        // with a space becomes two words there, and with no active character left neither can run.
+        // A `\` before the closing quote would escape it in fish.
         Quoting::Unknown => {
-            let is_safe = !path.contains(['\'', '\\', '!']);
+            let is_active = |c: char| {
+                matches!(
+                    c,
+                    '\'' | '"' | '`' | '$' | '%' | '!' | ';' | '&' | '|' | '<' | '>' | '^' | '\u{2018}'..='\u{201f}'
+                )
+            };
+            let is_safe = !path.contains(is_active) && !path.ends_with('\\');
             is_safe.then(|| format!("'{path}'"))
         }
     }
@@ -10082,11 +10094,40 @@ mod tests {
                 assert_eq!(q(name, shell), "refused", "{shell}: {name:?}");
             }
         }
-        // A shell cozzle does not know gets only names that plain single quotes can hold.
-        assert_eq!(q("/a b", "csh"), "'/a b'");
-        for name in ["/it's", "/a!b", "/a\\b"] {
-            assert_eq!(q(name, "csh"), "refused");
+        // Where the shell is not known, only names that hold in all of them.
+        for shell in ["", "csh", "ssh", "wsl.exe"] {
+            assert_eq!(q("/a b (1).png", shell), "'/a b (1).png'");
+            assert_eq!(q(r"C:\a b.png", shell), r"'C:\a b.png'");
+            for name in ["/$(x)", "/`x`", "/50%", "/it's", "/\"", "/a;b", "/a&b", "/a|b", "/a!b", "/\u{2019}", "/a\\"] {
+                assert_eq!(q(name, shell), "refused", "{shell}: {name}");
+            }
         }
+    }
+
+    #[test]
+    fn only_a_shell_that_reads_the_line_sets_the_quoting() {
+        let of = |argv: &[&str]| {
+            let words: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+            super::quoting_shell(argv[0].trim_start_matches('-'), &words)
+        };
+        for argv in [&["-zsh"][..], &["bash", "--posix"], &["fish", "-l"], &["nu", "--execute", "use ghostty *"]] {
+            assert_eq!(of(argv), argv[0].trim_start_matches('-'));
+        }
+        // A container tab is `sh -c …`; a wrapper script may run ssh.
+        for argv in [
+            &["sh", "-c", "docker run x"][..], &["bash", "-lc", "ssh h"], &["bash", "/bin/wrapper"], &["bash", "-x", "w"],
+            &["fish", "--command=ssh h"], &["ssh", "claude"], &["ssh", "h", "codex"], &["vim", "codex"], &["tmux"],
+            &["node", "server.js", "claude"], &["elvish"], &["csh"], &["tcsh"], &["xonsh"], &["no-such-program"],
+        ] {
+            assert_eq!(of(argv), "", "{argv:?}");
+        }
+        // Agents read text, whatever started them.
+        let agent = if cfg!(windows) { "pwsh" } else { "sh" };
+        for argv in [&["claude"][..], &["codex", "resume"], &["node", "--no-warnings", "/opt/bin/codex"]] {
+            assert_eq!(of(argv), agent, "{argv:?}");
+        }
+        // Without arguments only Windows is sure.
+        assert_eq!(super::quoting_shell("pwsh.exe", &[]), if cfg!(windows) { "pwsh.exe" } else { "" });
     }
 
     /// Names that try to end the word, expand or run `echo`.
