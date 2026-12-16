@@ -360,6 +360,20 @@ fn fake<R>(tab: usize, f: impl FnOnce(&mut FakeIo) -> R) -> R {
     f(fakes.entry(tab).or_default())
 }
 
+thread_local! {
+    static FAILED_START: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Fake shells started from now on count as failed when they end within `time`. Without this, none
+/// does, however slow the machine is.
+pub(crate) fn set_failed_start_time(time: std::time::Duration) {
+    FAILED_START.set(time);
+}
+
+pub(crate) fn failed_start_time() -> std::time::Duration {
+    FAILED_START.get()
+}
+
 /// The terminal of tab `tab` in tests: no program runs; a test writes its output with `shell_says`
 /// and reads its input with `typed`.
 pub(crate) struct FakePty(pub usize);
