@@ -330,6 +330,10 @@ fn replace(path: &Path, trash: Option<Trash>, write: impl FnOnce(&mut std::fs::F
 }
 
 fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+    // Phones and transfers often give such a file the name of a JPEG.
+    if old.get(4..8) == Some(b"ftyp") {
+        return Err("the content is HEIC or AVIF, which cozzle cannot change; save a copy as JPEG and change that copy; nothing was changed".into());
+    }
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
     let new = if edit.drops_place() {
         let parts = harmless(old, format, edit.is_all)?;
@@ -1844,6 +1848,12 @@ pub mod tests {
         assert!(image(&long, &set(&["title=New"])).unwrap_err().contains("long XMP block"));
         assert!(image(&long, &set(&["author=Kim"])).is_ok());
         assert!(!contains(&image(&long, &remove(&["location"])).expect("edits"), b"Old"));
+    }
+
+    #[test]
+    fn heic_under_the_name_of_a_jpeg_is_called_heic() {
+        let file = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+        assert!(image(file, &remove(&["location"])).unwrap_err().contains("HEIC"));
     }
 
     #[test]
