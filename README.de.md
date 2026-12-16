@@ -94,7 +94,6 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <h3>Eingebauter Browser</h3>
       <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart.</p>
       <ul>
-        <li>Zeichnungen bleiben nach dem Neuladen oder einem Neustart auf der Seite, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet; ein WebMCP-Badge in der Adressleiste listet sie auf.</li>
         <li>Auch Formulare, die eine Website für Agenten markiert, werden zu Seitenwerkzeugen: Der Agent füllt das Formular aus, und Sie prüfen und senden es selbst ab, außer die Website erlaubt das Absenden. Sind die Seitenwerkzeuge einer Website falsch eingerichtet, meldet cozzle die Probleme dem Agenten und in der Konsole der Seite.</li>
@@ -107,7 +106,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       </ul>
       <p><a href="docs/wiki/Browser.md">Mehr →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Ein Agent arbeitet im Terminal und lädt eine lokale Seite im Browser-Tab daneben neu"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Ein Agent arbeitet im Terminal und lädt eine lokale Seite im Browser-Tab daneben neu"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="Das WebMCP-Badge in der Adressleiste, geöffnet mit der Liste von zwei Werkzeugen der Seite: search_flights und book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,24 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>
         <li>Dateien bis 20 MB öffnen sich zum Bearbeiten, bis 50 MB schreibgeschützt; Umbruch langer Zeilen und Sprachserver schalten sich dort ab, wo sie das Tippen bremsen würden.</li>
-        <li>Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort. Ein SVG wechselt zwischen Bild und Text.</li>
-        <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Fehler kommen in klaren Worten und mit einer Lösung: <b>Vom Datenträger neu laden</b> oder <b>Meine Änderungen behalten</b>, wenn sich eine Datei auf dem Datenträger geändert hat, <b>Erneut versuchen</b>, wenn das Speichern fehlschlägt. Ungespeicherte Tabs sind markiert und fragen vor dem Schließen nach.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mehr →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="Der Dateieditor zeigt ein Problem direkt in der Zeile, und Mit Agent beheben schickt es an den Agenten"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Bilder</h3>
+      <p>Sieh dir ein Bild an, ohne cozzle zu verlassen. Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort.</p>
+      <ul>
+        <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
+        <li>Ein SVG wechselt zwischen Bild und Text.</li>
+        <li>Auch Bilder, die Mods von Claude Code zeichnen, erscheinen im Terminal.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">Mehr →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Im Terminal listet ein Skript die gespeicherten Screenshots auf, und unter dem letzten Dateipfad erscheint die Vorschau einer Shop-Seite; daneben zeigt die Bildansicht ein Bild von Bergen bei Sonnenuntergang mit Größe, Aufnahmedatum und Kamera"></td>
   </tr>
   <tr>
     <td valign="top">

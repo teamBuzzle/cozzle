@@ -94,7 +94,6 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       <h3>내장 브라우저</h3>
       <p>브라우저 탭은 운영체제 웹뷰를 쓰고, 에이전트는 사용자가 보고 있는 바로 그 탭을 다뤄요. 페이지를 열고, 클릭하고, 입력하고, 콘솔과 네트워크를 읽고, 상자·화살표·이름표를 그려 무엇을 말하는지 보여 줘요. 한 번 로그인하면 다시 켠 뒤에도 모든 탭에서 로그인이 유지돼요.</p>
       <ul>
-        <li>그린 표시는 페이지를 새로 고치거나 cozzle을 다시 켜도 남아요. 탭이 다른 주소로 가거나 에이전트가 지우면 사라져요.</li>
         <li><b>디자인 모드</b>: 요소를 누르고 바꿀 내용을 적으면 에이전트가 그 요소의 선택자·스타일·스크린샷을 받아요.</li>
         <li>모바일·태블릿·PC·TV 화면 크기, 그리고 사이트가 에이전트용 도구를 내놓으면 쓰는 페이지 도구(WebMCP). 도구가 있으면 주소 칸에 WebMCP 배지가 뜨고, 누르면 목록이 나와요.</li>
         <li>사이트가 에이전트용으로 표시한 폼도 페이지 도구가 돼요. 에이전트가 폼을 채우면 내가 확인하고 제출해요. 사이트가 허락한 폼만 에이전트가 바로 제출해요. 사이트의 페이지 도구 설정이 잘못되면 cozzle이 그 문제를 에이전트와 페이지 콘솔에 알려 줘요.</li>
@@ -107,7 +106,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       </ul>
       <p><a href="docs/wiki/Browser-ko.md">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="에이전트가 터미널에서 일하며 옆 브라우저 탭의 로컬 페이지를 새로 고치는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="에이전트가 터미널에서 일하며 옆 브라우저 탭의 로컬 페이지를 새로 고치는 장면"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="주소 칸의 WebMCP 배지를 눌러 페이지가 내놓은 도구 두 개(search_flights, book_flight)의 목록을 연 화면"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,24 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
         <li>선택해서 켜는 Vim 키, 그리고 Python과 C·C++·Rust·Swift 디버거.</li>
         <li>커서 줄을 누가, 언제, 어느 커밋에서 바꿨는지 보여 줘요.</li>
         <li>20MB까지 편집하고 50MB까지 읽기 전용으로 열어요. 입력이 느려질 만한 곳에서는 긴 줄 바꿈과 언어 서버를 꺼요.</li>
-        <li>이미지는 확대·축소와 애니메이션을 지원하는 뷰어로 열려요. 크기, 색상, 카메라, 촬영일, 위치 같은 세부사항도 보여요. SVG는 그림과 글을 오가며 볼 수 있어요.</li>
-        <li>터미널에 나온 이미지 경로에 포인터를 잠시 두면 옆에 그림이 보이고, ⌘클릭하면 뷰어로 열려요.</li>
         <li>오류는 쉬운 말과 할 일로 알려 줘요. 파일이 디스크에서 바뀌면 <b>디스크에서 다시 읽기</b>나 <b>내 변경 유지</b>, 저장에 실패하면 <b>다시 시도</b>. 저장하지 않은 탭은 표시가 붙고 닫을 때 먼저 물어요.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md">더 보기 →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="파일 편집기가 줄 안에 문제를 보여 주고, 에이전트로 고치기로 에이전트에게 넘기는 장면"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>이미지</h3>
+      <p>cozzle 안에서 그림을 바로 확인해요. 이미지는 확대·축소와 애니메이션을 지원하는 뷰어로 열려요. 크기, 색상, 카메라, 촬영일, 위치 같은 세부사항도 보여요.</p>
+      <ul>
+        <li>터미널에 나온 이미지 경로에 포인터를 잠시 두면 옆에 그림이 보이고, ⌘클릭하면 뷰어로 열려요.</li>
+        <li>SVG는 그림과 글을 오가며 볼 수 있어요.</li>
+        <li>Claude Code 모드가 그린 그림도 터미널에 나와요.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor-ko.md#이미지-보기">더 보기 →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="터미널에서 스크립트가 저장한 스크린샷 목록을 보여 주고 마지막 파일 경로 아래에 쇼핑몰 페이지 미리보기가 뜨며, 그 옆 이미지 뷰어에는 해 질 녘 산 그림과 크기, 촬영일, 카메라가 보이는 화면"></td>
   </tr>
   <tr>
     <td valign="top">

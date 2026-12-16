@@ -94,7 +94,6 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       <h3>Navigateur intégré</h3>
       <p>Les onglets de navigateur utilisent la vue web du système, et les agents pilotent l'onglet même que vous regardez. Ils ouvrent des pages, cliquent, tapent du texte, lisent la console et le réseau, et dessinent des cadres, des flèches et des étiquettes pour montrer de quoi ils parlent. Connectez-vous une fois : tous les onglets restent connectés, même après un redémarrage.</p>
       <ul>
-        <li>Les dessins restent sur la page après un rechargement ou un redémarrage, jusqu'à ce que l'onglet change d'adresse ou que l'agent les efface.</li>
         <li><b>Mode design</b> : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents, avec un badge WebMCP dans la barre d'adresse qui en affiche la liste.</li>
         <li>Les formulaires qu'un site marque pour les agents deviennent aussi des outils de page : l'agent remplit le formulaire, et vous le vérifiez puis l'envoyez vous-même, sauf si le site autorise l'envoi. Si les outils de page d'un site sont mal configurés, cozzle signale les problèmes à l'agent et dans la console de la page.</li>
@@ -107,7 +106,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       </ul>
       <p><a href="docs/wiki/Browser.md">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="Le badge WebMCP de la barre d'adresse, ouvert sur la liste de deux outils proposés par la page : search_flights et book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,24 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
         <li>Touches Vim en option, et un débogueur pour Python ainsi que pour C, C++, Rust et Swift.</li>
         <li>Qui a modifié la ligne du curseur, quand et dans quel commit.</li>
         <li>Les fichiers jusqu'à 20 Mo s'ouvrent en modification, jusqu'à 50 Mo en lecture seule ; le retour à la ligne des lignes longues et les serveurs de langage se désactivent là où ils ralentiraient la saisie.</li>
-        <li>Les images s'ouvrent dans une visionneuse avec zoom, animation et détails : dimensions, couleur, appareil, date et lieu. Un SVG bascule entre image et texte.</li>
-        <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
         <li>Les erreurs sont expliquées en langage clair, avec une solution : <b>Recharger depuis le disque</b> ou <b>Garder mes modifications</b> quand un fichier a changé sur le disque, <b>Réessayer</b> quand un enregistrement échoue. Les onglets non enregistrés sont marqués et demandent confirmation avant de se fermer.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">En savoir plus →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="L'éditeur de fichiers affiche un problème dans la ligne, et Corriger avec l'agent l'envoie à l'agent"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Images</h3>
+      <p>Regardez une image sans quitter cozzle. Les images s'ouvrent dans une visionneuse avec zoom, animation et détails : dimensions, couleur, appareil, date et lieu.</p>
+      <ul>
+        <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
+        <li>Un SVG bascule entre image et texte.</li>
+        <li>Les images dessinées par les mods de Claude Code s'affichent aussi dans le terminal.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">En savoir plus →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Dans le terminal, un script liste les captures qu'il a enregistrées et l'aperçu d'une page de boutique s'affiche sous le dernier chemin ; à côté, la visionneuse montre une image de montagnes au coucher du soleil avec sa taille, sa date de prise de vue et l'appareil photo"></td>
   </tr>
   <tr>
     <td valign="top">
