@@ -1289,7 +1289,7 @@ mod ui_tests {
         assert_eq!(count, 2);
         assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "the new worktree is shown");
         app.started(cx, tab);
-        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("gemini"));
+        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).trim_end().ends_with("gemini"));
     }
 
     #[gpui_kit::test]
@@ -1337,9 +1337,10 @@ mod ui_tests {
         let worktrees = app.read(cx, |a, _| a.workspaces.iter().filter(|w| w.worktree_of.is_some()).count());
         assert_eq!(worktrees, 2);
         let tabs = app.read(cx, |a, _| [a.workspaces[1].tabs[0].id, a.workspaces[2].tabs[0].id]);
-        for (tab, agent) in tabs.into_iter().zip(["claude", "qwen"]) {
+        // The wrappers name every agent, so look for the started line.
+        for (tab, line) in tabs.into_iter().zip(["claude -- \"$C", "qwen --prompt-interactive=\"$C"]) {
             app.started(cx, tab);
-            test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains(agent));
+            test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains(line));
             assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
         }
     }

@@ -478,15 +478,22 @@ impl Cli {
 /// policy that requires containers refuses the host. Names come from the table, which holds only plain
 /// command names.
 /// The text is typed into a starting shell, so one helper keeps each wrapper short.
-/// `sh`: names with a hyphen are left out, because dash then rejects the whole line.
-pub fn shell_functions(sh: bool) -> String {
+/// None: `shell` does not take these functions. sh and dash go without the names with a hyphen,
+/// because dash then rejects the whole line.
+#[allow(dead_code)] // app only
+pub fn shell_functions(shell: &str) -> Option<String> {
+    let plain = match Path::new(shell).file_name()?.to_str()? {
+        "zsh" | "bash" => false,
+        "sh" | "dash" => true,
+        _ => return None,
+    };
     let mut out = String::from(
         " __cza() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args \"$@\") || __cz='command \"$@\"'; eval \"$__cz\"; };",
     );
-    for c in ALL.iter().filter(|c| !(sh && c.id.contains('-'))) {
+    for c in ALL.iter().filter(|c| !(plain && c.id.contains('-'))) {
         out.push_str(&format!(" {0}() {{ __cza {0} \"$@\"; }};", c.id));
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -682,7 +689,7 @@ mod tests {
     #[test]
     fn wraps_every_agent() {
         // A required container is refused in the wrapper, so an agent without one would run on the host.
-        let functions = shell_functions(false);
+        let functions = shell_functions("/opt/homebrew/bin/bash").unwrap();
         for c in ALL {
             assert!(
                 functions.contains(&format!(" {0}() {{ __cza {0} ", c.id)),
@@ -690,12 +697,15 @@ mod tests {
                 c.id
             );
         }
-        let plain = shell_functions(true);
+        let plain = shell_functions("/bin/sh").unwrap();
         assert!(
             plain.contains(" claude() {")
                 && !plain.contains("-agent()")
                 && !plain.contains("-cli()")
         );
+        for other in ["/opt/homebrew/bin/fish", "/usr/local/bin/nu", "pwsh", ""] {
+            assert!(shell_functions(other).is_none(), "{other}");
+        }
     }
 
     /// One name a shell refuses drops every wrapper on the line, so run the line in each real shell
@@ -722,7 +732,7 @@ mod tests {
             let calls: String = names.iter().map(|n| format!("{n} x\n")).collect();
             let out = Command::new(shell)
                 .arg("-c")
-                .arg(format!("{} :\n{calls}", shell_functions(sh)))
+                .arg(format!("{} :\n{calls}", shell_functions(shell).unwrap()))
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &dir)

@@ -509,22 +509,16 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Programs that see the mark wrap OSC in tmux passthrough, and the terminal host unwraps it (pty_host).
 /// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
 /// its own variable says that images work here.
-/// Other agents in `agent_cli` get a wrapper only when cozzle adds a flag, environment or the note.
-fn agent_functions() -> &'static str {
-    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
-        TEXT.get_or_init(|| {
-            format!(
-                "{}{}{} clear\n",
-                " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-                " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
-                crate::agent_cli::shell_functions(shell.ends_with("/sh")),
-            )
-        })
-    } else {
-        ""
-    }
+/// Every agent in `agent_cli` gets a wrapper, as far as `shell`, the one this tab runs, takes the name.
+fn agent_functions(shell: &str) -> String {
+    let Some(wrappers) = crate::agent_cli::shell_functions(shell) else {
+        return String::new();
+    };
+    format!(
+        "{}{}{wrappers} clear\n",
+        " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
+        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+    )
 }
 
 /// 터미널에서 도는 에이전트의 앞 프로세스 번호와 작업 폴더.
@@ -4497,6 +4491,7 @@ impl CozzleApp {
             .with_appearance(s.appearance());
         let engine = s.engine();
         let (shell, shell_args) = (s.shell, s.shell_args);
+        let shell_name = shell.clone().or_else(|| std::env::var("SHELL").ok()).unwrap_or_default();
         let persistent = s.persistent_terminals;
         let root = self.workspaces.get(w).map(|ws| ws.root.clone());
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
@@ -4539,7 +4534,7 @@ impl CozzleApp {
             if let Some(root) = root {
                 options = options.with_env("COZZLE_WORKSPACE", root.to_string_lossy().into_owned());
             }
-            let functions = agent_functions();
+            let functions = agent_functions(&shell_name);
             let replay = std::mem::take(&mut tab.replay);
             let file = (!replay.is_empty() && !functions.is_empty())
                 .then(|| {
@@ -4555,7 +4550,7 @@ impl CozzleApp {
                     input.push_str(functions.trim_end_matches(" clear\n"));
                     input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
                 }
-                None => input.push_str(functions),
+                None => input.push_str(&functions),
             }
         }
         if let Some(command) = tab.startup.take() {
