@@ -249,7 +249,7 @@ pub fn described(index: &[u8]) -> Fields {
         let plain = || {
             let (_, body) = boxes(udta).find(|(kind, _)| kind == code && code[0] == 0xa9)?;
             let length = usize::from(u16::from_be_bytes([*body.first()?, *body.get(1)?]));
-            clean(&String::from_utf8_lossy(body.get(4..4 + length)?))
+            plain_text(body.get(4..4 + length)?)
         };
         add(name, item.or_else(plain));
     }
@@ -275,7 +275,13 @@ fn item_text(item: &[u8]) -> Option<String> {
         let letters: Vec<u16> = text.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect();
         return clean(&String::from_utf16(&letters).ok()?);
     }
-    clean(std::str::from_utf8(text).ok()?)
+    plain_text(text)
+}
+
+/// None for text in another encoding, which would come out as single letters.
+fn plain_text(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0');
+    clean(text).filter(|_| !text.contains('\0'))
 }
 
 /// `+37.5665+126.9780/` as `37.5665, 126.9780`.
@@ -362,7 +368,7 @@ pub mod tests {
 
     /// An MP4 index: 2.5 s of 1280 x 720 H.264 at 30 fps, with a title and a place.
     pub fn sample_index() -> Vec<u8> {
-        let mvhd = boxed(b"mvhd", &words(&[0, 0, 0, 1000, 2500]));
+        let mvhd = boxed(b"mvhd", &[&words(&[0, 0, 0, 1000, 2500])[..], &[0; 80]].concat());
         let mut tkhd = vec![0; 40];
         tkhd.extend(words(&[0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000, 1280 << 16, 720 << 16]));
         let hdlr = boxed(b"hdlr", &[&[0; 8][..], b"vide", &[0; 13]].concat());
@@ -372,7 +378,7 @@ pub mod tests {
         let empty = |kind, length| boxed(kind, &words(&vec![0; length]));
         let places = [empty(b"stco", 2), empty(b"stsc", 2), empty(b"stsz", 3)].concat();
         let minf = boxed(b"minf", &boxed(b"stbl", &[stsd, stts, places].concat()));
-        let mdia = boxed(b"mdia", &[boxed(b"mdhd", &words(&[0, 0, 0, 30_000, 75_000])), hdlr, minf].concat());
+        let mdia = boxed(b"mdia", &[boxed(b"mdhd", &words(&[0, 0, 0, 30_000, 75_000, 0])), hdlr, minf].concat());
         let trak = boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat());
         let item = boxed(b"\xa9nam", &boxed(b"data", &[&words(&[1, 0])[..], b"Clip"].concat()));
         let meta = boxed(b"meta", &[&[0; 4][..], &boxed(b"hdlr", &[0; 25]), &boxed(b"ilst", &item)].concat());

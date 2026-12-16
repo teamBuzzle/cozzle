@@ -92,8 +92,12 @@ impl Edit {
     pub fn after_strip(&self, old: meta::Fields) -> Result<Self> {
         let mut changes: Vec<_> = self.changes.iter().filter(|(_, value)| value.is_some()).cloned().collect();
         let is_asked = |name: &str| !self.is_all && FIELDS.contains(&name) && self.get(name).is_none();
-        let is_place = |name: &str, value: &str| name != "date_taken" && meta::mentions_place(value);
-        let mut kept: Vec<_> = old.into_iter().filter(|(name, value)| is_asked(name) && !is_place(name, value)).collect();
+        let harmless = |name: &str, value: String| match name {
+            "date_taken" => zoned_date(&value),
+            _ => Some(value).filter(|v| !meta::mentions_place(v)),
+        };
+        let kept = old.into_iter().filter(|(name, _)| is_asked(name));
+        let mut kept: Vec<_> = kept.filter_map(|(name, value)| Some((name, harmless(name, value)?))).collect();
         // One half of a place may be in each of two fields.
         let texts: Vec<&str> = kept.iter().filter(|(name, _)| *name != "date_taken").map(|(_, value)| value.as_str()).collect();
         if meta::mentions_place(&texts.join(" ")) {
@@ -153,6 +157,16 @@ fn date(text: &str) -> Option<String> {
     let is_real = year > 0 && (1..=12).contains(&month) && (1..=last).contains(&day[2]);
     let is_time = time[0] < 24 && time[1] < 60 && time[2] < 60;
     (is_real && is_time).then(|| format!("{year:04}-{month:02}-{:02} {:02}:{:02}:{:02}", day[2], time[0], time[1], time[2]))
+}
+
+/// A date with its time zone, as other programs write it, and nothing else that stands there.
+fn zoned_date(text: &str) -> Option<String> {
+    let (day, rest) = text.split_once([' ', 'T'])?;
+    let (time, zone) = rest.split_at(rest.find(['+', '-', 'Z']).unwrap_or(rest.len()));
+    let day = date(&format!("{day} {}", time.split('.').next()?))?;
+    let hours = zone.get(1..).unwrap_or_default().replace(':', "");
+    let is_zone = zone == "Z" || (hours.len() == 4 && hours.bytes().all(|b| b.is_ascii_digit()) && &hours[..2] < "15");
+    Some(if is_zone { day + zone } else { day })
 }
 
 /// The fields that can be changed in a file like this one. Empty when its format is read only here.
@@ -543,11 +557,7 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
             "keywords" => main.push((0x9c9e, None)),
             "date_taken" => {
                 // Without a time zone or a fraction, which other formats write behind the time.
-                let value = value.and_then(|v| {
-                    let (day, time) = v.split_once(' ')?;
-                    date(&format!("{day} {}", time.split(['+', '-', 'Z', '.']).next()?))
-                });
-                let value = value.map(|v| v.replace('-', ":"));
+                let value = value.and_then(zoned_date).map(|v| v[..19].replace('-', ":"));
                 // The fraction and the time zone belong to the old date.
                 shot.extend([(0x9003, ascii(value.as_deref())), (0x9291, None), (0x9011, None)]);
             }
@@ -854,9 +864,11 @@ fn crc(data: &[u8]) -> u32 {
 }
 
 /// Chunks that are the picture, or tell how it looks and moves.
-const PNG_KNOWN: [&[u8]; 21] = [
-    b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI", b"sBIT",
-    b"bKGD", b"hIST", b"pHYs", b"oFFs", b"acTL", b"fcTL", b"fdAT", b"tIME",
+/// With the most bytes each can have.
+const PNG_KNOWN: [(&[u8], usize); 19] = [
+    (b"IHDR", 13), (b"PLTE", 768), (b"IDAT", usize::MAX), (b"IEND", 0), (b"tRNS", 256), (b"gAMA", 4), (b"cHRM", 32),
+    (b"sRGB", 1), (b"iCCP", usize::MAX), (b"cICP", 4), (b"mDCV", 24), (b"cLLI", 8), (b"sBIT", 4), (b"bKGD", 6), (b"pHYs", 9),
+    (b"acTL", 8), (b"fcTL", 26), (b"fdAT", usize::MAX), (b"tIME", 7),
 ];
 const PNG_XMP: &[u8] = b"XML:com.adobe.xmp\0";
 
@@ -880,8 +892,9 @@ fn chunk(kind: &[u8], body: &[u8]) -> Vec<u8> {
 
 fn bare_png(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let mut out = old[..8].to_vec();
-    for (kind, body) in chunks(old)?.into_iter().filter(|(kind, _)| PNG_KNOWN.contains(kind)) {
-        out.extend(chunk(kind, body));
+    for (kind, body) in chunks(old)? {
+        let Some((_, most)) = PNG_KNOWN.iter().find(|(known, _)| *known == kind) else { continue };
+        out.extend(chunk(kind, &body[..body.len().min(*most)]));
         if kind == b"IHDR" {
             out.extend(block.iter().flat_map(|block| chunk(b"eXIf", block)));
         }
@@ -1303,6 +1316,27 @@ mod tests {
         let halves = Edit::set(&["title=37.5665".to_owned(), "description=126.9780".to_owned(), "author=Kim".to_owned()]).expect("valid");
         let new = image(&image(&jpeg, &halves).expect("edits"), &remove(&["location"])).expect("edits");
         assert!(!contains(&new, b"37.5665") && !contains(&new, b"126.9780") && contains(&new, b"Kim"));
+    }
+
+    #[test]
+    fn only_a_date_is_kept_as_a_date() {
+        let kept = |text: &str| remove(&["location"]).after_strip(vec![("date_taken", text.to_owned())]).expect("short").changes;
+        let is = |text: &str, date: &str| assert_eq!(kept(text), [("date_taken", Some(date.to_owned()))], "{text}");
+        is("2026-12-16 09:30:07.37566512697-05:00", "2026-12-16 09:30:07-05:00");
+        is("2026-12-16T09:30Z", "2026-12-16 09:30:00Z");
+        is("2026-12-16 09:30:00+37.5665+126.9780", "2026-12-16 09:30:00");
+        for text in ["N37 33 E126 58", "37.56 126.97", "126.9780", "2026"] {
+            assert_eq!(kept(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_list_of_keywords_is_not_cut_in_silence() {
+        let (_, jpeg) = &samples()[1];
+        let words: Vec<String> = (0..500).map(|n| format!("keyword{}", "x".repeat(n % 7))).collect();
+        let long = Edit { changes: vec![("keywords", Some(words.join(", ")))], is_all: false };
+        let new = image(jpeg, &long).expect("edits");
+        assert!(image(&new, &remove(&["location"])).unwrap_err().contains("keywords is too long to keep"));
     }
 
     #[test]

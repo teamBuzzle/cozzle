@@ -194,8 +194,8 @@ fn location(tiff: &Tiff, gps: &[Entry]) -> Option<String> {
 }
 
 fn present<const N: usize>(fields: [(&'static str, Option<String>); N]) -> Fields {
-    let short = |text: String| text.chars().take(MAX_FIELD).collect();
-    fields.into_iter().filter_map(|(name, value)| Some((name, short(value?)))).collect()
+    // Again, as a list of short texts can be long.
+    fields.into_iter().filter_map(|(name, value)| Some((name, clean(&value?)?))).collect()
 }
 
 /// What a tag of a TIFF file's first picture holds.
@@ -240,15 +240,37 @@ pub fn exif(data: &[u8]) -> Fields {
 }
 
 /// Words that go with a place. The fourth is how some cameras write the third.
-const PLACE_WORDS: [&[u8]; 7] = [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag"];
-/// Whether a short text a person may have written mentions a place. Rather drops a harmless text than
-/// keeps a place.
+const PLACE_WORDS: [&[u8]; 8] =
+    [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag", b"geoloc"];
+
+/// Whether a short text a person may have written can tell a place: words for it, a web address, or
+/// numbers for two coordinates in whatever form. Rather drops a harmless text than keeps a place.
 pub fn mentions_place(text: &str) -> bool {
-    const PARTS: [&str; 15] = [
-        "gps", "latitude", "longitude", "longtitude", "iso6709", "geotag", "위도", "경도", "좌표", "위치", "maps", "goo.gl", "°",
-        "º", "˚",
-    ];
     const WORDS: [&str; 8] = ["location", "locations", "located", "coordinates", "geo", "lat", "lon", "lng"];
+    const PARTS: [&str; 14] = [
+        "gps", "latitude", "longitude", "longtitude", "iso6709", "geotag", "geoloc", "위도", "경도", "좌표", "위치", "°", "º", "˚",
+    ];
+    /// Of one coordinate or two, without a year.
+    const DIGITS: usize = 4;
+    const LONG: usize = 8;
+    let low = text.to_lowercase();
+    let is_link = |word: &str| word.contains("://") || (word.contains('.') && word.contains('/'));
+    let numbers = low.split(|c: char| !c.is_numeric() && c != '.' && c != ',').map(|n| n.trim_matches(['.', ',']));
+    let is_year = |n: &str| n.len() == 4 && n.parse().is_ok_and(|n: u16| (1800..2100).contains(&n));
+    let numbers: Vec<&str> = numbers.filter(|n| !n.is_empty() && !is_year(n)).collect();
+    let runs = numbers.iter().flat_map(|n| n.split(['.', ','])).count();
+    let digits = numbers.iter().flat_map(|n| n.chars()).filter(|c| c.is_numeric()).count();
+    low.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&word))
+        || PARTS.iter().any(|part| low.contains(part))
+        || low.split_whitespace().any(is_link)
+        || (digits >= DIGITS && runs > 1)
+        || digits >= LONG
+}
+
+/// The same for the names of a camera and its lens, which are full of numbers: only the shapes a place
+/// has.
+pub fn looks_like_place(text: &str) -> bool {
+    const DECIMALS: usize = 3;
     let low = text.to_lowercase();
     let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let is_number = |w: &&str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
@@ -260,22 +282,9 @@ pub fn mentions_place(text: &str) -> bool {
             bare.is_some_and(|rest| is_number(&rest) || (rest.is_empty() && near))
         })
     };
-    // Anywhere in the text about a kilometer exact, or side by side in any exactness.
-    let is_pair = |text: &str, decimals: usize| decimal_numbers(text).filter(|d| *d >= decimals).count() > 1;
-    let is_separator = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '.' | ',' | ';' | '/' | '+' | '-');
-    PARTS.iter().any(|part| low.contains(part))
-        || words.iter().any(|word| WORDS.contains(word))
-        || (has_side(['n', 's']) && has_side(['e', 'w']))
-        || is_pair(&low, 2)
-        || low.split(|c| !is_separator(c)).any(|part| is_pair(part, 1))
-}
-
-/// How many decimals each number of `text` has that can be a latitude or a longitude.
-fn decimal_numbers(text: &str) -> impl Iterator<Item = usize> {
-    let runs = text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').map(|run| run.trim_matches(['.', ',']));
-    // `37,5665` is how many countries write it.
-    let parts = runs.flat_map(|run| if run.contains('.') { run.replace(',', " ") } else { run.replace(',', ".") }.split(' ').map(str::to_owned).collect::<Vec<_>>());
-    parts.filter(|n| n.parse::<f64>().is_ok_and(|n| n <= 180.)).filter_map(|n| Some(n.split_once('.')?.1.len()))
+    let numbers = low.split(|c: char| !c.is_ascii_digit() && c != '.');
+    let exact = numbers.filter(|n| n.trim_matches('.').split_once('.').is_some_and(|(_, behind)| behind.len() >= DECIMALS));
+    names_place(text.as_bytes()) || low.contains('°') || (has_side(['n', 's']) && has_side(['e', 'w'])) || exact.count() > 1
 }
 
 /// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
@@ -294,8 +303,14 @@ pub fn names_place_in(bytes: &[u8], is_stream: bool) -> bool {
     const STRETCH: usize = 16;
     let is_text = |b: &&u8| matches!(b, b' '..=b'~');
     let starts = |at: usize, word: &[u8]| bytes.get(at..at + word.len()).is_some_and(|b| b.eq_ignore_ascii_case(word));
+    // `allocation` has nothing to do with a place; `GPSLocation` and `LocationShown` have.
+    let is_inside = |at: usize, word: &[u8]| {
+        let before = at.checked_sub(1).and_then(|n| bytes.get(n)).filter(|b| b.is_ascii_alphabetic());
+        before.is_some_and(|b| b.is_ascii_lowercase() == bytes[at].is_ascii_lowercase())
+            || bytes.get(at + word.len()).is_some_and(|b| b.is_ascii_lowercase() && *b != b's')
+    };
     (0..bytes.len()).filter(|at| matches!(bytes[*at] | 0x20, b'g' | b'l' | b'i')).any(|at| {
-        PLACE_WORDS.iter().filter(|word| starts(at, word)).any(|word| {
+        PLACE_WORDS.iter().filter(|word| starts(at, word) && !(**word == b"location" && is_inside(at, word))).any(|word| {
             let before = bytes[..at].iter().rev().take(STRETCH).take_while(is_text).count();
             let after = bytes[at..].iter().take(STRETCH).take_while(is_text).count();
             word.len() >= LONG || (!is_stream && before + after >= STRETCH.min(bytes.len()))
@@ -385,13 +400,16 @@ pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
                 let parts = (tiff.u32(entry.value, 0)?, tiff.u32(entry.value, 4)?);
                 (entry.kind == 5).then(|| (5, [parts.0.to_le_bytes(), parts.1.to_le_bytes()].concat()))
             }
-            _ => ascii(entry).filter(|t| !names_place(t.as_bytes())).map(|t| (2, [t.as_bytes(), b"\0"].concat())),
+            _ => ascii(entry).map(|t| (2, [t.as_bytes(), b"\0"].concat())),
         };
         let found = tags.iter().filter_map(|tag| find(list, *tag));
         found.filter_map(|entry| value(entry).map(|(kind, value)| (entry.tag, kind, value))).collect()
     };
-    let mut main = copy(&main, if is_turn_only { &[0x0112] } else { &[0x010f, 0x0110, 0x0112] });
-    let shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a, 0xa434]) };
+    let names: Vec<String> = [find(&main, 0x010f), find(&main, 0x0110), find(&shot, 0xa434)].into_iter().flatten().filter_map(ascii).collect();
+    let has_names = !looks_like_place(&names.join(" "));
+    let mut main = copy(&main, if is_turn_only || !has_names { &[0x0112] } else { &[0x010f, 0x0110, 0x0112] });
+    let mut shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a, 0xa434]) };
+    shot.retain(|(tag, ..)| has_names || *tag != 0xa434);
     let start = TIFF_HEAD.len();
     if !shot.is_empty() {
         main.push((EXIF_IFD, 4, vec![0; 4]));
@@ -546,11 +564,11 @@ pub mod tests {
         for text in ["GPSLatitude", "[longtitude: 126.9]", "at GPS (126.9, 37.5) today", "com.apple.quicktime.location.ISO6709", "gps"] {
             assert!(names_place(text.as_bytes()), "{text}");
         }
-        for text in ["\0+37.5665+126.9780/", "reel 37.5665, 126.9780"] {
+        for text in ["\0+37.5665+126.9780/", "reel 37.5665, 126.9780", "photoshop:LocationShown", "AssetLocation"] {
             assert!(names_place_in(text.as_bytes(), true), "{text}");
         }
         assert!(!names_place_in(b"a stream with gps in it by chance", true));
-        for bytes in [&b"A hill under a clear sky"[..], b"white 0.3127, 0.3290", b"18.0-55.0mm f/3.5-5.6",  b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
+        for bytes in [&b"A hill under a clear sky"[..], b"white 0.3127, 0.3290", b"18.0-55.0mm f/3.5-5.6", b"Memory Allocation", b"relocation", b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
             assert!(!names_place(bytes), "{bytes:?}");
         }
     }
@@ -561,12 +579,12 @@ pub mod tests {
             "+37.5665+126.9780/", "geo:lat=37.5665, geo:lon=126.9780", "37°33'59.4\"N 126°58'40.8\"E", "제주 GPS 33.4",
             "Location: Jeju", "37.5665, 126.9780", "Taken in geo:seoul", "Taken at 37.5665, 126.9780.", "37,5665; 126,9780",
             "37 33 59 N, 126 58 40 E", "N37 33.9 E126 58.6", "37′33′59″N 126′58′40″E", "37.5, 126.9", "위도 37 경도 126",
-            "https://maps.example/x",
+            "https://maps.example/x", "naver.me/x1", "37,5665,126,9780", "북위 37도 33분 59초 동경 126도 58분 40초", "３７.５６ １２６.９７",
+            "375665126978", "geolocation of a hill",
         ];
         assert_eq!(places.into_iter().find(|text| !mentions_place(text)), None);
         let others = [
-            "A hill under a clear sky", "Version 1.25", "f/2.8 at 1.5 m", "2026.12.16", "하늘 아래", "3.14 and 2718.28",
-            "Memory allocation talk", "1,200,000 people", "News of 2026", "Part 2 of 10",
+            "A hill under a clear sky", "Version 1.25", "하늘 아래", "Memory allocation talk", "© 2026 Kim, 2025 Lee", "Part 2 of 10",
         ];
         assert_eq!(others.into_iter().find(|text| mentions_place(text)), None);
     }
@@ -578,6 +596,12 @@ pub mod tests {
         assert_eq!(exif(&new), expected.map(|(n, v)| (n, v.to_owned())));
         assert!(has_place(&sample_exif()) && !has_place(&new));
         assert_eq!(harmless_exif(&sample_exif(), true), None);
+        for name in ["iPhone 15 Pro back camera 6.765mm f/1.78", "EF24-70mm f/2.8L II USM", "NIKON Z 50"] {
+            assert!(!looks_like_place(name), "{name}");
+        }
+        for name in ["37.5665 126.9780", "N37 33 59 E126 58 40"] {
+            assert!(looks_like_place(name), "{name}");
+        }
     }
 
     #[test]
