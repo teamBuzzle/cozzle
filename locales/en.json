@@ -707,6 +707,8 @@
   "logins.error.bad_site": "Invalid site address. Use the form https://example.com",
   "logins.error.agent_exists": "This site already has a login with that username. Agents can't change or delete it; ask the user",
   "logins.error.duplicate": "This site already has a login with that username",
+  "logins.error.injected": "A user script or browser extension may run on this page, so saved logins aren't filled here. Turn it off for this site in Settings › Extensions",
+  "logins.error.unknown_extension": "WebView2 runs a browser extension cozzle doesn't know ({id}), so saved logins aren't filled. Report this ID to cozzle",
   "logins.error.keychain_read": "Couldn't read from the Keychain: {error}",
   "logins.error.keychain_save": "Couldn't save to the Keychain: {error}",
   "logins.error.keychain_shape": "Unexpected Keychain item format",

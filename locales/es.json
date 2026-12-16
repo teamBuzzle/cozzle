@@ -707,6 +707,8 @@
   "logins.error.bad_site": "Dirección de sitio no válida. Usa el formato https://example.com",
   "logins.error.agent_exists": "Este sitio ya tiene un inicio de sesión con ese usuario. Los agentes no pueden cambiarlo ni borrarlo; pídeselo al usuario",
   "logins.error.duplicate": "Este sitio ya tiene un inicio de sesión con ese nombre de usuario",
+  "logins.error.injected": "En esta página puede ejecutarse un script de usuario o una extensión, así que no se rellenan los inicios de sesión guardados. Desactívalo para este sitio en Ajustes › Extensiones",
+  "logins.error.unknown_extension": "WebView2 ejecuta una extensión que cozzle no conoce ({id}), por eso no se rellenan los inicios de sesión guardados. Comunica este ID a cozzle",
   "logins.error.keychain_read": "No se pudo leer del llavero: {error}",
   "logins.error.keychain_save": "No se pudo guardar en el llavero: {error}",
   "logins.error.keychain_shape": "Formato inesperado del ítem del llavero",

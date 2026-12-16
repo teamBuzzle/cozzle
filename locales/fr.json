@@ -707,6 +707,8 @@
   "logins.error.bad_site": "Adresse de site non valide. Utilisez la forme https://example.com",
   "logins.error.agent_exists": "Ce site a déjà un identifiant avec ce nom d'utilisateur. Les agents ne peuvent pas le modifier ni le supprimer ; demandez à l'utilisateur",
   "logins.error.duplicate": "Ce site a déjà un identifiant avec ce nom d’utilisateur",
+  "logins.error.injected": "Un script utilisateur ou une extension peut s’exécuter sur cette page, donc les identifiants enregistrés n’y sont pas remplis. Désactivez-le pour ce site dans Réglages › Extensions",
+  "logins.error.unknown_extension": "WebView2 exécute une extension que cozzle ne connaît pas ({id}) ; les identifiants enregistrés ne sont donc pas remplis. Signalez cet ID à cozzle",
   "logins.error.keychain_read": "Impossible de lire le trousseau : {error}",
   "logins.error.keychain_save": "Impossible d’enregistrer dans le trousseau : {error}",
   "logins.error.keychain_shape": "Format d’élément du trousseau inattendu",

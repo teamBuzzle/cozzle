@@ -707,6 +707,8 @@
   "logins.error.bad_site": "사이트 주소가 맞지 않아요. https://example.com 꼴로 적으세요",
   "logins.error.agent_exists": "이 사이트에 같은 아이디의 로그인이 이미 있어요. 에이전트는 고치거나 지울 수 없으니 사용자에게 부탁하세요",
   "logins.error.duplicate": "같은 사이트에 같은 아이디가 이미 있어요",
+  "logins.error.injected": "이 페이지에서 사용자 스크립트나 확장이 실행될 수 있어서 로그인 정보를 채우지 않았어요. 설정 › 확장에서 이 사이트에 맞는 것을 끄세요",
+  "logins.error.unknown_extension": "cozzle이 모르는 확장({id})이 WebView2에 있어서 로그인 정보를 채우지 않았어요. 이 ID를 cozzle에 알려 주세요",
   "logins.error.keychain_read": "키체인에서 읽지 못했어요: {error}",
   "logins.error.keychain_save": "키체인에 저장하지 못했어요: {error}",
   "logins.error.keychain_shape": "키체인 항목 모양이 달라요",

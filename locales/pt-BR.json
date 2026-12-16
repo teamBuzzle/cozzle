@@ -707,6 +707,8 @@
   "logins.error.bad_site": "Endereço de site inválido. Use o formato https://example.com",
   "logins.error.agent_exists": "Este site já tem um login com esse usuário. Agentes não podem alterá-lo nem excluí-lo; peça ao usuário",
   "logins.error.duplicate": "Este site já tem um login com esse nome de usuário",
+  "logins.error.injected": "Um script de usuário ou uma extensão pode rodar nesta página, então os logins salvos não são preenchidos aqui. Desative-o para este site em Configurações › Extensões",
+  "logins.error.unknown_extension": "O WebView2 executa uma extensão que o cozzle não conhece ({id}), por isso os logins salvos não são preenchidos. Informe este ID ao cozzle",
   "logins.error.keychain_read": "Não foi possível ler das Chaves: {error}",
   "logins.error.keychain_save": "Não foi possível salvar nas Chaves: {error}",
   "logins.error.keychain_shape": "Formato inesperado de item das Chaves",

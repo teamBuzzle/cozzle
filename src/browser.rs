@@ -4687,7 +4687,11 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
     if injected {
-        return Err("이 주소에 사용자 스크립트나 확장 스크립트가 들어가서 로그인 정보를 채우지 않았습니다. 설정 > 확장에서 이 사이트에 맞는 것을 끄면 채울 수 있습니다".into());
+        let unknown = crate::extensions::unknown_ids().join(", ");
+        if !unknown.is_empty() {
+            return Err(crate::i18n::tr_args("logins.error.unknown_extension", &[("id", &unknown)]));
+        }
+        return Err(tr("logins.error.injected").into());
     }
     Ok(())
 }

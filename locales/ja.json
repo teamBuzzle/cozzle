@@ -707,6 +707,8 @@
   "logins.error.bad_site": "サイトのアドレスが無効です。https://example.com の形式で入力してください",
   "logins.error.agent_exists": "このサイトには同じユーザー名のログインがすでにあります。エージェントは変更・削除できないのでユーザーに頼んでください",
   "logins.error.duplicate": "このサイトには同じユーザ名のログインがすでにあります",
+  "logins.error.injected": "このページではユーザースクリプトまたは機能拡張が動く可能性があるため、保存したログインは入力しません。設定 › 機能拡張でこのサイトに対するものをオフにしてください",
+  "logins.error.unknown_extension": "cozzleが把握していない拡張機能（{id}）がWebView2にあるため、保存したログイン情報は入力されません。このIDをcozzleに報告してください",
   "logins.error.keychain_read": "キーチェーンから読み込めませんでした: {error}",
   "logins.error.keychain_save": "キーチェーンに保存できませんでした: {error}",
   "logins.error.keychain_shape": "キーチェーン項目の形式が想定と異なります",

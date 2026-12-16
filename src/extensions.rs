@@ -228,6 +228,19 @@ pub fn apply_policy() {
     }
 }
 
+/// Ids of the two extensions that are part of WebView2: the clipboard and the PDF viewer.
+#[cfg(any(target_os = "windows", test))]
+const BUILT_IN: [&str; 2] = ["dgiklkfkllikcanfonkcabmbdfmgleag", "mhjfbmdgcfjbbpaeojofohoefgiehjai"];
+
+/// Whether an extension that answered its removal with the error `code` is WebView2's own. WebView2
+/// refuses those with E_FAIL and removes every other one, also one whose manifest copies such an id, so
+/// the id alone says nothing.
+#[cfg(any(target_os = "windows", test))]
+pub fn is_built_in(id: &str, code: i32) -> bool {
+    const E_FAIL: i32 = 0x8000_4005_u32 as i32;
+    code == E_FAIL && BUILT_IN.contains(&id)
+}
+
 /// What the WebView2 profile may run, as far as cozzle has confirmed. Anything unconfirmed (the
 /// profile not yet cleared of a past run's extensions, an add or remove without an answer) counts as
 /// reaching every page, so fills and the save offer stay off until it is known.
@@ -235,6 +248,8 @@ pub fn apply_policy() {
 #[derive(Default)]
 struct ProfileGate {
     cleared: bool,
+    /// Ids that stayed after the clean-up and that cozzle does not know, so fills stay off.
+    unknown: Vec<String>,
     pending: usize,
     /// Adds without an answer, and whether each is still wanted when it lands.
     adding: HashMap<String, bool>,
@@ -257,11 +272,12 @@ impl ProfileGate {
         self.pending = self.pending.saturating_sub(1);
     }
 
-    fn cleared(&mut self, ok: bool) {
+    fn cleared(&mut self, left: Result<(), Vec<String>>) {
         self.answered();
-        self.cleared = ok;
-        if ok {
-            self.loaded.clear();
+        self.cleared = left.is_ok();
+        match left {
+            Ok(()) => self.loaded.clear(),
+            Err(unknown) => self.unknown = unknown,
         }
     }
 
@@ -365,6 +381,16 @@ pub fn injects_into(url: &str) -> bool {
 #[cfg(target_os = "windows")]
 pub fn injects_into(url: &str) -> bool {
     user_script_code(url).is_some() || (environment_allows() && webview2::reaches(url))
+}
+
+/// Ids of extensions in the WebView2 profile that cozzle neither loaded nor knows, for the message that
+/// says why nothing is filled.
+pub fn unknown_ids() -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    if environment_allows() {
+        return webview2::unknown_ids();
+    }
+    Vec::new()
 }
 
 /// Elsewhere there are no extensions, only user scripts.
@@ -1055,6 +1081,10 @@ mod webview2 {
         GATE.with_borrow(|gate| gate.reaches(url))
     }
 
+    pub fn unknown_ids() -> Vec<String> {
+        GATE.with_borrow(|gate| gate.unknown.clone())
+    }
+
     /// The first tab clears what a past run left in the profile and adds `wanted`; a later tab
     /// only drops everything when `wanted` became empty under a policy.
     pub fn attach(webview: &ICoreWebView2, wanted: Vec<String>, dir: Option<PathBuf>) {
@@ -1073,8 +1103,9 @@ mod webview2 {
         };
         PROFILE.set(Some(found.clone()));
         GATE.with_borrow_mut(ProfileGate::started);
-        let cleared = profile::clear(&found, move |ok| {
-            GATE.with_borrow_mut(|gate| gate.cleared(ok));
+        let cleared = profile::clear(&found, move |left| {
+            let ok = left.is_ok();
+            GATE.with_borrow_mut(|gate| gate.cleared(left));
             if !ok {
                 eprintln!("cozzle: could not clear the browser extensions; fills stay off");
                 return;
@@ -1086,7 +1117,7 @@ mod webview2 {
             }
         });
         if let Err(error) = cleared {
-            GATE.with_borrow_mut(|gate| gate.cleared(false));
+            GATE.with_borrow_mut(|gate| gate.cleared(Err(Vec::new())));
             eprintln!("cozzle: could not clear the browser extensions: {error}");
         }
     }
@@ -1104,8 +1135,13 @@ mod webview2 {
         GATE.with_borrow_mut(|gate| gate.adding(id.clone()));
         profile::add(&found, dir, move |added| match added {
             Ok(extension) => {
+                // It took the place of WebView2's own, which the clean-up could then mistake it for.
+                let is_copy = super::BUILT_IN.contains(&profile::id(&extension).as_str());
+                if is_copy {
+                    eprintln!("cozzle: the extension {id} has the id of one of WebView2's own; it is not used");
+                }
                 LOADED.with_borrow_mut(|l| l.insert(id.clone(), extension));
-                let wanted = GATE.with_borrow_mut(|gate| gate.added(id.clone(), Some(reach)));
+                let wanted = GATE.with_borrow_mut(|gate| gate.added(id.clone(), Some(reach))) && !is_copy;
                 // The policy or the user may have turned it off while it was being added.
                 let still_on = crate::policy::current().extensions() && super::enabled_ids().contains(&id);
                 if !(wanted && still_on) {
@@ -1126,7 +1162,8 @@ mod webview2 {
         };
         GATE.with_borrow_mut(ProfileGate::started);
         let (id, kept) = (id.to_owned(), extension.clone());
-        profile::remove(&extension, move |ok| {
+        profile::remove(&extension, move |removed| {
+            let ok = removed.is_ok();
             if !ok {
                 // Still loaded: keep it, so the gate and a later unload see it.
                 LOADED.with_borrow_mut(|l| l.insert(id.clone(), kept));
@@ -1392,6 +1429,19 @@ mod tests {
     }
 
     #[test]
+    fn only_an_extension_webview2_refuses_to_remove_is_its_own() {
+        const E_FAIL: i32 = 0x8000_4005_u32 as i32;
+        const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
+        for id in super::BUILT_IN {
+            assert!(super::is_built_in(id, E_FAIL));
+            assert!(!super::is_built_in(id, E_ACCESSDENIED), "another error says nothing");
+        }
+        for id in ["", "mdncillkodinopemljhemenebhikdoej", "Microsoft Edge PDF Viewer"] {
+            assert!(!super::is_built_in(id, E_FAIL), "{id}");
+        }
+    }
+
+    #[test]
     fn manifest_gives_name_version_largest_icon_and_action() {
         let t = Temp::new("manifest");
         write(
@@ -1584,7 +1634,7 @@ mod tests {
         assert!(gate.reaches(page));
         gate.started();
         assert!(gate.reaches(page));
-        gate.cleared(true);
+        gate.cleared(Ok(()));
         assert!(!gate.reaches(page));
         // An add without an answer counts; a refused add does not load anything.
         gate.adding("other".into());
@@ -1617,8 +1667,9 @@ mod tests {
         // A failed clear stays closed.
         let mut failed = ProfileGate::default();
         failed.started();
-        failed.cleared(false);
+        failed.cleared(Err(vec!["abc".into()]));
         assert!(failed.reaches(page));
+        assert_eq!(failed.unknown, ["abc"], "the message names it");
     }
 
     #[test]

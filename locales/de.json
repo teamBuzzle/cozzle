@@ -707,6 +707,8 @@
   "logins.error.bad_site": "Ungültige Website-Adresse. Format: https://example.com",
   "logins.error.agent_exists": "Für diese Website gibt es schon einen Login mit diesem Benutzernamen. Agenten können ihn nicht ändern oder löschen; frag den Nutzer",
   "logins.error.duplicate": "Für diese Website gibt es bereits ein Login mit diesem Benutzernamen",
+  "logins.error.injected": "Auf dieser Seite kann ein Benutzerskript oder eine Erweiterung laufen, daher werden keine Logins eingetragen. Schalte es für diese Website unter Einstellungen › Erweiterungen aus",
+  "logins.error.unknown_extension": "WebView2 führt eine Browsererweiterung aus, die cozzle nicht kennt ({id}). Gespeicherte Logins werden deshalb nicht ausgefüllt. Melden Sie diese ID an cozzle",
   "logins.error.keychain_read": "Lesen aus dem Schlüsselbund fehlgeschlagen: {error}",
   "logins.error.keychain_save": "Sichern im Schlüsselbund fehlgeschlagen: {error}",
   "logins.error.keychain_shape": "Unerwartetes Format des Schlüsselbundeintrags",
