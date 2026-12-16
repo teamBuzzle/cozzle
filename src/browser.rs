@@ -193,9 +193,9 @@ fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -
 enum Notice {
     /// 이동이 정해졌거나(모든 프레임) 맨 위 문서가 바뀌었다. 주소 칸은 실제로 연 문서 주소로 맞춘다.
     Moved,
-    /// The main frame committed a document, new or from the page cache, when that many extensions had
-    /// gone (`extensions::gone`).
-    Committed(u32),
+    /// The main frame committed a document, new or from the page cache. `gone` extensions had gone when it
+    /// was asked for (`extensions::gone`); `runs`: one runs in it.
+    Committed { gone: u32, runs: bool },
     /// The page's web content process ended (memory pressure, long idle, crash); the page is blank.
     PageEnded,
     Title(String),
@@ -347,6 +347,8 @@ struct Submitted {
     /// Others may have had a hand in the document: an agent acted on or scripted it, or a user script or
     /// extension may have run there. Nothing is offered then.
     agent: bool,
+    /// The stamp of the document (`epoch_script`), 0 without one.
+    epoch: u64,
     at: std::time::Instant,
 }
 
@@ -357,9 +359,9 @@ impl Submitted {
 
     /// Judges the document it was typed in, while that still is the one that counts: the tab may show the
     /// next page when the save bar is due. `now` is the tab's address, which follows in-page moves that
-    /// the frame's own address may lag behind.
-    fn judge(&mut self, now: String, injects: impl Fn(&str) -> bool) {
-        self.agent |= injects(&self.url) || injects(&now);
+    /// the frame's own address may lag behind. `gone`: see `extensions::gone`.
+    fn judge(&mut self, now: String, gone: u32, injects: impl Fn(&str) -> bool) {
+        self.agent |= self.epoch < gone.into() || injects(&self.url) || injects(&now);
         self.url = now;
     }
 }
@@ -386,9 +388,8 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
     let username = zeroize::Zeroizing::new(if is_short { username.trim().to_owned() } else { String::new() });
     let at = std::time::Instant::now();
     let is = |key: &str| value.get(key) == Some(&serde_json::Value::Bool(true));
-    // Typed in a document that may still run the code of an extension that went.
-    let is_old = value.get("epoch").and_then(serde_json::Value::as_u64).unwrap_or(0) < crate::extensions::gone().into();
-    let agent = is("agent") || is_old;
+    let agent = is("agent");
+    let epoch = value.get("epoch").and_then(serde_json::Value::as_u64).unwrap_or(0);
     match kind.as_str() {
         "submitted" if agent || !password.is_empty() => Some(SignIn::Submitted(Submitted {
             origin,
@@ -397,6 +398,7 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
             password,
             form: crate::logins::Form { is_new: is("isNew"), is_change: is("isChange"), bare: is("bare") },
             agent,
+            epoch,
             at,
         })),
         "unclear" => Some(SignIn::Unclear),
@@ -712,10 +714,12 @@ impl DocMarks {
     }
 }
 
-/// Stamps a document of the login world with how many extensions had gone when it began. A document back
-/// from the page cache keeps its first stamp, and with it the scripts it already runs.
-fn epoch_script(gone: u32) -> String {
-    format!("if (typeof window.__cozzleEpoch !== 'number') window.__cozzleEpoch = {gone}; 'ok'")
+/// Stamps a document of the login world with how many extensions had gone before it began. A document back
+/// from the page cache keeps its first stamp, and with it the scripts it already runs. `runs`: an extension
+/// runs in it, which counts until the document ends.
+fn epoch_script(gone: u32, runs: bool) -> String {
+    let runs = if runs { "window.__cozzleInjected = true; " } else { "" };
+    format!("{runs}if (typeof window.__cozzleEpoch !== 'number') window.__cozzleEpoch = {gone}; 'ok'")
 }
 
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
@@ -1152,6 +1156,13 @@ impl Browser {
         let marks = Arc::new(DocMarks::default());
         #[cfg(not(script_world))]
         let (load_marks, nav_marks) = (marks.clone(), marks.clone());
+        // Read when a page is asked for: an extension that goes while the page begins may run in it.
+        let nav_gone = std::rc::Rc::new(Cell::new(0));
+        let load_gone = nav_gone.clone();
+        #[cfg(target_os = "windows")]
+        let nav_session = session.map(str::to_owned);
+        #[cfg(not(target_os = "windows"))]
+        let nav_session = None::<String>;
         let view = build_view(
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder, session)
@@ -1216,6 +1227,9 @@ impl Browser {
                         if !may_navigate(&url, root.as_deref(), &frame) {
                             return false;
                         }
+                        if frame.main {
+                            nav_gone.set(crate::extensions::gone(nav_session.as_deref()));
+                        }
                         #[cfg(not(script_world))]
                         nav_marks.navigating();
                         notices.try_send(Notice::Moved).ok();
@@ -1227,7 +1241,8 @@ impl Browser {
                             // A new document: counted here, synchronously, so no fill can slip between.
                             #[cfg(not(script_world))]
                             load_marks.committed();
-                            loads.try_send(Notice::Committed(crate::extensions::gone())).ok();
+                            let runs = crate::extensions::runs_in_new_document(&url);
+                            loads.try_send(Notice::Committed { gone: load_gone.get(), runs }).ok();
                         }
                         // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
                         // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
@@ -1351,12 +1366,8 @@ impl Browser {
             }
             cx.notify();
         });
-        browser.update(cx, |b, _| {
-            #[cfg(target_os = "windows")]
-            {
-                b.session = session.map(str::to_owned);
-            }
-        });
+        #[cfg(target_os = "windows")]
+        browser.update(cx, |b, _| b.session = session.map(str::to_owned));
         Ok(browser)
     }
 
@@ -1535,9 +1546,9 @@ impl Browser {
                 let applied = this.update_in(cx, |this, window, cx| {
                     match notice {
                         // Sign-ins usually end in a new page, so save session cookies then.
-                        Notice::Committed(_gone) => {
+                        Notice::Committed { gone: _gone, runs: _runs } => {
                             #[cfg(script_world)]
-                            drop(this.eval_isolated(&epoch_script(_gone), cx));
+                            drop(this.eval_isolated(&epoch_script(_gone, _runs), cx));
                             crate::browser_data::save_soon(cx);
                             this.page_tools.new_document();
                             // The page's own notice may have come before this one.
@@ -2098,7 +2109,7 @@ impl Browser {
                 PageView::System(view) => view.read(cx),
             };
             view.raw()
-                .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
+                .evaluate_script_with_callback(&fill_script(origin, fill, submit, crate::extensions::gone(self.profile())), move |answer| {
                     // wry hands back the JSON of the returned string.
                     let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
                     marks.fill_answered(token, &text);
@@ -2112,7 +2123,8 @@ impl Browser {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
             self.refuse_injected(&url)?;
-            Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
+            let gone = crate::extensions::gone(self.profile());
+            Ok(self.eval_isolated(&fill_script(origin, fill, submit, gone), cx))
         }
     }
 
@@ -2346,7 +2358,8 @@ impl Browser {
         match sign_in {
             SignIn::Submitted(mut sign_in) => {
                 let profile = self.profile();
-                sign_in.judge(self.url(cx), |url| crate::extensions::injects_into(profile, url));
+                let gone = crate::extensions::gone(profile);
+                sign_in.judge(self.url(cx), gone, |url| crate::extensions::injects_into(profile, url));
                 self.sign_in.submit(sign_in, &crate::logins::load());
                 self.forget_after(SUBMIT_FRESH, cx);
             }
@@ -4668,7 +4681,8 @@ struct BoundedWait {
 
 #[cfg(target_os = "windows")]
 thread_local! {
-    static IS_WAITING: Cell<bool> = const { Cell::new(false) };
+    /// The timer of the wait that goes on, 0 without one.
+    static TIMER: Cell<usize> = const { Cell::new(0) };
     static WAIT_IS_OVER: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -4679,9 +4693,10 @@ impl BoundedWait {
     fn start() -> Self {
         use windows::Win32::UI::WindowsAndMessaging::SetTimer;
         WAIT_IS_OVER.set(false);
-        IS_WAITING.set(true);
         // SAFETY: a timer of this thread without a window; the callback is a plain function.
-        Self { timer: unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) } }
+        let timer = unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) };
+        TIMER.set(timer);
+        Self { timer }
     }
 
     fn is_over(&self) -> bool {
@@ -4689,9 +4704,10 @@ impl BoundedWait {
     }
 
     /// Runs inside the message loop that waits, so the quit message reaches that loop.
-    unsafe extern "system" fn end(_: windows::Win32::Foundation::HWND, _: u32, _: usize, _: u32) {
-        // `KillTimer` leaves a message that is already queued, which the app's own loop then gets.
-        if !IS_WAITING.get() {
+    unsafe extern "system" fn end(_: windows::Win32::Foundation::HWND, _: u32, timer: usize, _: u32) {
+        // `KillTimer` leaves a message that is already queued, which the app's own loop or the next wait
+        // then gets.
+        if TIMER.get() != timer {
             return;
         }
         WAIT_IS_OVER.set(true);
@@ -4704,7 +4720,7 @@ impl BoundedWait {
 impl Drop for BoundedWait {
     fn drop(&mut self) {
         use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
-        IS_WAITING.set(false);
+        TIMER.set(0);
         // SAFETY: this thread's own timer and queue. WebView2 may have answered just as the time was over;
         // a quit message left behind would end the app.
         unsafe {
@@ -4856,7 +4872,7 @@ pub fn allowed_after_fill(op: &str, targets: &[String]) -> Result<(), String> {
 
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
+fn fill_script(origin: &str, fill: &Fill, submit: bool, gone: u32) -> String {
     let mut args = match fill {
         Fill::Login { username, password } => serde_json::json!({
             "origin": origin, "mode": "login", "username": username, "password": password, "submit": submit,
@@ -4868,7 +4884,7 @@ fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
             serde_json::json!({ "origin": origin, "mode": "otp", "code": code, "submit": submit })
         }
     };
-    args["gone"] = crate::extensions::gone().into();
+    args["gone"] = gone.into();
     args["reload"] = tr("logins.error.reload").into();
     include_str!("login_fill.js").replace("__ARGS__", &args.to_string())
 }
@@ -5611,14 +5627,13 @@ mod tests {
         if !has_node {
             return;
         }
-        let fill = super::fill_script("https://a.test", &super::Fill::Otp { code: "123456" }, false);
-        assert!(fill.contains("\"gone\":0"));
+        let fill = super::fill_script("https://a.test", &super::Fill::Otp { code: "123456" }, false, 0);
         let script = format!(
             "const vm = require('vm');
              const world = () => {{ const w = {{ location: {{ origin: 'https://a.test' }} }}; w.window = w; w.top = w; return vm.createContext(w); }};
              // Whether the fill gets as far as the fields, which this world does not have.
-             const passes = (w, fill) => {{ try {{ return JSON.parse(vm.runInContext(fill, w)).ok; }} catch (e) {{ return /document/.test(e.message); }} }};
-             const check = (is, what) => {{ if (!is) throw what; }};
+             const passes = (w, fill) => {{ try {{ return JSON.parse(vm.runInContext(fill, w)).ok; }} catch (e) {{ return /is not defined/.test(e.message); }} }};
+             const check = (is, what) => {{ if (!is) throw new Error(what); }};
              const before = {fill}, after = before.replace('\"gone\":0', '\"gone\":1'), first = {first}, second = {second};
              check(after !== before, 'args');
              const old = world();
@@ -5635,11 +5650,12 @@ mod tests {
              const fresh = world();
              vm.runInContext(second, fresh);
              check(passes(fresh, after), 'a new document');
-             fresh.__cozzleInjected = true;
-             check(!passes(fresh, after), 'a user script ran');",
+             vm.runInContext({runs}, fresh);
+             check(!passes(fresh, after), 'an extension or a user script runs there');",
+            runs = serde_json::Value::from(super::epoch_script(1, true)),
             fill = serde_json::Value::from(fill),
-            first = serde_json::Value::from(super::epoch_script(0)),
-            second = serde_json::Value::from(super::epoch_script(1)),
+            first = serde_json::Value::from(super::epoch_script(0, false)),
+            second = serde_json::Value::from(super::epoch_script(1, false)),
         );
         let out = std::process::Command::new("node").args(["-e", &script]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -5656,7 +5672,7 @@ mod tests {
         };
         let judged = |url: &str, script_on: &str| {
             let mut sign_in = read("");
-            sign_in.judge(url.into(), |url| url == script_on);
+            sign_in.judge(url.into(), 0, |url| url == script_on);
             assert_eq!(sign_in.url, url);
             sign_in.agent
         };
@@ -5665,9 +5681,13 @@ mod tests {
         assert!(judged("https://a.test/in#step", "https://a.test/in#step"));
         assert!(!judged("https://a.test/in", "https://a.test/other"));
         // An extension went after that document began, whatever the next one is.
-        crate::extensions::went();
-        assert!(read("").agent && read(r#","epoch":0"#).agent && read(r#","epoch":{}"#).agent);
-        assert!(!read(r#","epoch":1"#).agent);
+        let stale = |epoch: &str| {
+            let mut sign_in = read(epoch);
+            sign_in.judge("https://a.test/home".into(), 1, |_| false);
+            sign_in.agent
+        };
+        assert!(stale("") && stale(r#","epoch":0"#) && stale(r#","epoch":{}"#));
+        assert!(!stale(r#","epoch":1"#));
     }
 
     #[test]
@@ -5698,6 +5718,7 @@ mod tests {
             "https://a.test",
             &super::Fill::Otp { code: "123456" },
             false,
+            0,
         );
         let script = format!(
             "const vm = require('vm');
@@ -5851,7 +5872,7 @@ mod tests {
             username: "u\"); alert(1); (\"",
             password: "p",
         };
-        let js = super::fill_script("https://a.test", &fill, true);
+        let js = super::fill_script("https://a.test", &fill, true, 0);
         assert!(!js.contains("__ARGS__"));
         assert!(js.contains(r#""username":"u\"); alert(1); (\"""#));
     }

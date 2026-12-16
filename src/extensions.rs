@@ -296,6 +296,8 @@ struct ProfileGate {
     adding: HashMap<String, (usize, bool)>,
     /// Loaded extensions and the pages they reach.
     loaded: HashMap<String, Vec<String>>,
+    /// How many went or were replaced (`gone`).
+    gone: u32,
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -317,7 +319,10 @@ impl ProfileGate {
         self.answered();
         self.cleared = left.is_ok();
         match left {
-            Ok(_) => self.loaded.clear(),
+            Ok(removed) => {
+                self.loaded.clear();
+                self.gone += u32::from(removed);
+            }
             Err(unknown) => self.unknown = unknown,
         }
     }
@@ -354,7 +359,7 @@ impl ProfileGate {
         };
         // The new one took its place, and the old one's scripts live on in the open documents.
         if self.loaded.insert(id, reach).is_some() {
-            went();
+            self.gone += 1;
         }
         wanted
     }
@@ -362,6 +367,7 @@ impl ProfileGate {
     /// `is_back`: it was added again before its removal answered, so the new one still counts.
     fn removed(&mut self, id: &str, ok: bool, is_back: bool) {
         self.answered();
+        self.gone += u32::from(ok);
         if ok && !is_back {
             self.loaded.remove(id);
         }
@@ -436,20 +442,32 @@ pub fn injects_into(session: Option<&str>, url: &str) -> bool {
     user_script_code(url).is_some() || (environment_allows() && webview2::reaches(session, url))
 }
 
+#[cfg(target_os = "macos")]
 thread_local! {
-    /// How many extensions went or were replaced in this run. Their scripts live on in the documents that
-    /// were open then, so each document is stamped with the count it began at (`browser::epoch_script`).
     static GONE: Cell<u32> = const { Cell::new(0) };
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-pub fn went() {
-    GONE.set(GONE.get().saturating_add(1));
+/// How many extensions went or were replaced in this run, on Windows in the profile of `session`. Their
+/// scripts live on in the documents that were open then, so each document is stamped with the count from
+/// before it began (`browser::epoch_script`), and an older stamp means it may still run such code.
+pub fn gone(_session: Option<&str>) -> u32 {
+    #[cfg(target_os = "macos")]
+    return GONE.get();
+    #[cfg(target_os = "windows")]
+    return webview2::gone(_session);
+    // Only user scripts, which mark their document themselves.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    0
 }
 
-/// A document with an older stamp may still run the code of an extension that went.
-pub fn gone() -> u32 {
-    GONE.get()
+/// Whether an extension runs in the document that just began at `url`. WebKit answers for the address shown
+/// now, and an in-page move can leave the addresses of an extension but not its script. On Windows `reach`
+/// covers whole sites instead.
+pub fn runs_in_new_document(_url: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return webkit::injects_into(_url);
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Ids of extensions in the WebView2 profile of `session` that cozzle neither loaded nor knows, for the
@@ -536,22 +554,25 @@ fn reach(manifest: &Value) -> Vec<String> {
             .filter_map(|v| v.as_str().map(String::from))
             .collect()
     };
+    // Whole sites: a script that started on one path stays when the page moves to another in place.
+    let site = |pattern: &str| {
+        let (scheme, rest) = pattern.split_once("://")?;
+        Some(format!("{scheme}://{}/*", rest.split('/').next().unwrap_or(rest)))
+    };
     let scripts = manifest["content_scripts"]
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|script| strings(&script["matches"]));
+        .flat_map(|script| strings(&script["matches"]))
+        // A pattern that cannot be read counts as every page.
+        .map(|p| site(&p).unwrap_or_else(|| "<all_urls>".to_owned()));
     let permissions = strings(&manifest["host_permissions"])
         .into_iter()
         .chain(strings(&manifest["permissions"]))
         .chain(strings(&manifest["optional_host_permissions"]))
         .filter_map(|p| match p.as_str() {
             "<all_urls>" | "activeTab" => Some("<all_urls>".to_owned()),
-            _ => {
-                let (scheme, rest) = p.split_once("://")?;
-                let host = rest.split('/').next().unwrap_or(rest);
-                Some(format!("{scheme}://{host}/*"))
-            }
+            _ => site(&p),
         });
     scripts.chain(permissions).collect()
 }
@@ -1187,6 +1208,10 @@ mod webview2 {
         of(session).is_none_or(|profile| profile.gate.borrow().reaches(url))
     }
 
+    pub fn gone(session: Option<&str>) -> u32 {
+        of(session).map_or(0, |profile| profile.gate.borrow().gone)
+    }
+
     pub fn unknown_ids(session: Option<&str>) -> Vec<String> {
         of(session).map(|profile| profile.gate.borrow().unknown.clone()).unwrap_or_default()
     }
@@ -1222,9 +1247,6 @@ mod webview2 {
         let answered = this.clone();
         let cleared = profile::clear(&this.webview, move |left| {
             let ok = left.is_ok();
-            if matches!(left, Ok(true)) {
-                super::went();
-            }
             answered.gate.borrow_mut().cleared(left);
             if !ok {
                 eprintln!("cozzle: could not clear the browser extensions; fills stay off");
@@ -1303,9 +1325,6 @@ mod webview2 {
                 // Still loaded: keep it, so the gate and a later unload see it.
                 answered.loaded.borrow_mut().entry(id.clone()).or_insert(kept);
                 eprintln!("cozzle: WebView2 did not remove the extension {id}");
-            }
-            if ok {
-                super::went();
             }
             let is_back = answered.loaded.borrow().contains_key(&id);
             answered.gate.borrow_mut().removed(&id, ok, is_back);
@@ -1447,7 +1466,7 @@ mod webkit {
                     return;
                 }
                 if CONTEXTS.with_borrow_mut(|contexts| contexts.insert(id.clone(), context)).is_some() {
-                    super::went();
+                    went();
                 }
             }
         });
@@ -1467,8 +1486,19 @@ mod webkit {
             return;
         };
         // SAFETY: 이 controller에 올린 context다.
-        unsafe { controller.unloadExtensionContext_error(&context).ok() };
-        super::went();
+        if let Err(error) = unsafe { controller.unloadExtensionContext_error(&context) } {
+            // Still loaded, so it still counts.
+            eprintln!("cozzle: WebKit did not unload the extension {id}: {}", error.localizedDescription());
+            CONTEXTS.with_borrow_mut(|contexts| {
+                contexts.entry(id.to_owned()).or_insert(context);
+            });
+            return;
+        }
+        went();
+    }
+
+    fn went() {
+        super::GONE.set(super::GONE.get().saturating_add(1));
     }
 
     /// 툴바 단추를 누른 것처럼. 팝업이 있으면 웹킷이 읽은 뒤 delegate로 보여 달라고 한다.
@@ -1579,19 +1609,29 @@ mod tests {
         gate.cleared(Ok(false));
         gate.adding("x".into());
         gate.added("x".into(), reach("a.test"));
-        assert_eq!(super::gone(), 0, "the first one replaced nothing");
+        assert_eq!(gate.gone, 0, "the first one replaced nothing");
         // The update no longer reaches a.test, but the old version still runs in its open pages.
         gate.adding("x".into());
         gate.added("x".into(), reach("b.test"));
         assert!(!gate.reaches("https://a.test/login"));
-        assert_eq!(super::gone(), 1);
+        assert_eq!(gate.gone, 1);
+        // A removal counts once it worked; so does what a past run left.
+        gate.started();
+        gate.removed("x", false, true);
+        assert_eq!(gate.gone, 1);
+        gate.started();
+        gate.removed("x", true, false);
+        assert_eq!(gate.gone, 2);
+        let mut kept = ProfileGate::default();
+        kept.cleared(Ok(true));
+        assert_eq!(kept.gone, 1);
     }
 
     #[test]
     fn an_answer_after_a_good_start_is_heard_once() {
-        let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = heard.clone();
-        let done = once(move |value: Result<(), &str>| log.borrow_mut().push(value));
+        let done = super::once(move |value: Result<(), &str>| log.borrow_mut().push(value));
         let answer = done.clone();
         let started: Result<(), &str> = Ok(());
         if let Err(error) = started {
@@ -1899,7 +1939,9 @@ mod tests {
         });
         let pages = reach(&manifest);
         assert!(applies(&pages, &[], "https://a.test/app/x"));
-        assert!(!applies(&pages, &[], "https://a.test/other"));
+        // Its script stays when the page moves to another path in place.
+        assert!(applies(&pages, &[], "https://a.test/login"));
+        assert!(!applies(&pages, &[], "https://b.a.test/app/x"));
         // A host permission covers the whole site, whatever path it names.
         assert!(applies(&pages, &[], "https://x.b.test/login"));
         assert!(!applies(&pages, &[], "https://c.test/"));
