@@ -539,6 +539,18 @@ fn head(root: &Path) -> Result<String, String> {
     })
 }
 
+/// A hash over everything that is not committed in a work tree.
+pub(super) fn uncommitted(root: &Path) -> Result<Vec<u8>, String> {
+    content(root, &read_changes(root)?.1)
+}
+
+/// The branch and the changes. `read_repo` has no error of its own, but Git always names a branch or says
+/// there is none.
+fn read_changes(root: &Path) -> Result<(String, Vec<Change>), String> {
+    let repo = crate::workspace::read_repo(root, root.to_path_buf());
+    if repo.branch.is_empty() { Err("git could not read the status".into()) } else { Ok((repo.branch, repo.changes)) }
+}
+
 pub(super) fn rev(root: &Path, name: &str) -> Result<String, String> {
     let out = crate::workspace::quiet_git(root)
         .args(["rev-parse", "--verify", "--quiet", "--end-of-options", name])
@@ -554,15 +566,10 @@ fn look(root: &Path, job: &Job) -> Result<(Vec<Change>, Seen), String> {
         Job::Stage(w) | Job::Unstage(w) | Job::Discard(w) => Some(w),
         _ => None,
     };
-    let repo = crate::workspace::read_repo(root, root.to_path_buf());
-    // It has no error of its own. Git always names a branch or says there is none.
-    if repo.branch.is_empty() {
-        return Err("git could not read the status".into());
-    }
+    let (branch, all) = read_changes(root)?;
     let changes = match wanted {
         Some(wanted) => {
-            let held: Vec<Change> = repo
-                .changes
+            let held: Vec<Change> = all
                 .iter()
                 .filter(|c| match job {
                     Job::Unstage(_) => c.in_index(),
@@ -579,10 +586,10 @@ fn look(root: &Path, job: &Job) -> Result<(Vec<Change>, Seen), String> {
         }
         // What is staged, or every change when nothing is.
         None if matches!(job, Job::Commit { .. }) => {
-            let (staged, rest): (Vec<_>, Vec<_>) = repo.changes.iter().cloned().partition(Change::in_index);
+            let (staged, rest): (Vec<_>, Vec<_>) = all.iter().cloned().partition(Change::in_index);
             if staged.is_empty() && !matches!(job, Job::Commit { amend: true, .. }) { rest } else { staged }
         }
-        None => repo.changes.iter().filter(|c| job.touches(c)).cloned().collect(),
+        None => all.iter().filter(|c| job.touches(c)).cloned().collect(),
     };
     if matches!(job, Job::Take(..) | Job::Resolved(_)) && changes.is_empty() {
         return Err("no such file in `cozzle git conflicts`; give its path from the repository root".into());
@@ -622,7 +629,7 @@ fn look(root: &Path, job: &Job) -> Result<(Vec<Change>, Seen), String> {
     let seen = Seen {
         branch: match (status.branch, status.upstream) {
             (Some(b), Some(u)) => format!("{b} · {u} ↑{} ↓{}", status.ahead, status.behind),
-            (b, _) => b.unwrap_or(repo.branch),
+            (b, _) => b.unwrap_or(branch),
         },
         head: head(root)?,
         subject,

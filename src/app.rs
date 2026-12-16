@@ -86,10 +86,20 @@ mod app_media_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "cli_actions.rs"]
+mod cli_actions;
+#[path = "cli_browser.rs"]
+mod cli_browser;
+#[path = "cli_files.rs"]
+mod cli_files;
 #[path = "cli_git.rs"]
 mod cli_git;
 #[path = "cli_pr.rs"]
 mod cli_pr;
+#[path = "cli_setup.rs"]
+mod cli_setup;
+#[path = "cli_work.rs"]
+mod cli_work;
 #[path = "settings_cli.rs"]
 mod settings_cli;
 #[path = "settings_view.rs"]
@@ -129,6 +139,9 @@ use lsp_view::PaletteList;
 mod remote_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
+#[path = "workspace_order.rs"]
+mod workspace_order;
+use workspace_order::DraggedWorkspace;
 #[path = "container_view.rs"]
 mod container_view;
 
@@ -1294,6 +1307,13 @@ impl CozzleApp {
         self.workspaces.iter().position(|ws| ws.root == root)
     }
 
+    /// Where the workspace the user was asked about is now. One folder can be open twice, so its tabs `ids`
+    /// find it, and the folder only when none of them is left.
+    fn closing_index(&self, root: &Path, ids: &[usize]) -> Option<usize> {
+        let by_tab = ids.iter().find_map(|id| self.find_tab(*id)).map(|(w, _)| w);
+        by_tab.or_else(|| self.ws_index(root))
+    }
+
     fn reload_sessions(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.workspaces.iter().map(|w| w.root.clone()).collect();
         self.sessions_seq += 1;
@@ -1948,7 +1968,7 @@ impl CozzleApp {
         if !self.git_busy.insert(repo.clone()) {
             return;
         }
-        let workspace = self.active_workspace;
+        let shown_root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
         self.git_result.remove(&repo);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1978,8 +1998,8 @@ impl CozzleApp {
                     );
                     this.git_result.insert(repo, result);
                 }
-                if let Some(ws) = this.workspaces.get_mut(workspace) {
-                    ws.repos_stale = true;
+                if let Some(w) = shown_root.and_then(|root| this.ws_index(&root)) {
+                    this.workspaces[w].repos_stale = true;
                 }
                 cx.notify();
             })
@@ -2474,12 +2494,12 @@ impl CozzleApp {
         let confirm_busy = self.settings.confirm_close;
         let tabs: Vec<&crate::workspace::Tab> = match then {
             CloseThen::Tabs { root, ids } => self
-                .ws_index(root)
+                .closing_index(root, ids)
                 .map(|w| &self.workspaces[w])
                 .map(|ws| ws.tabs.iter().filter(|t| ids.contains(&t.id)).collect())
                 .unwrap_or_default(),
-            CloseThen::Workspace(root) => self
-                .ws_index(root)
+            CloseThen::Workspace { root, ids } => self
+                .closing_index(root, ids)
                 .map(|w| self.workspaces[w].tabs.iter().collect())
                 .unwrap_or_default(),
             CloseThen::Quit | CloseThen::Window => self
@@ -2599,12 +2619,12 @@ impl CozzleApp {
         }
         match then {
             CloseThen::Tabs { root, ids } => {
-                if let Some(w) = self.ws_index(&root) {
+                if let Some(w) = self.closing_index(&root, &ids) {
                     self.close_tabs_now(w, |_, id| ids.contains(&id), cx);
                 }
             }
-            CloseThen::Workspace(root) => {
-                if let Some(w) = self.ws_index(&root) {
+            CloseThen::Workspace { root, ids } => {
+                if let Some(w) = self.closing_index(&root, &ids) {
                     self.remove_workspace_now(w, cx);
                 }
             }
@@ -2658,9 +2678,10 @@ impl CozzleApp {
     /// 끄면 잃을 것이 있는 터미널 탭: 일하거나 답을 기다리는 에이전트, 에이전트 없는 탭의 앞 프로그램.
     /// 프로그램 확인을 끈 설정이면 묻지 않는다.
     fn exit_work(&self, cx: &App) -> Vec<usize> {
-        if !self.settings.confirm_close {
-            return Vec::new();
-        }
+        if self.settings.confirm_close { self.working_tabs(cx) } else { Vec::new() }
+    }
+
+    fn working_tabs(&self, cx: &App) -> Vec<usize> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
@@ -3154,7 +3175,8 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get(workspace) else {
             return;
         };
-        let then = CloseThen::Workspace(ws.root.clone());
+        let ids = ws.tabs.iter().map(|t| t.id).collect();
+        let then = CloseThen::Workspace { root: ws.root.clone(), ids };
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
         } else {
@@ -3177,7 +3199,7 @@ impl CozzleApp {
         let message = tr_args("app.workspace.close_confirm", &[("name", &ws.name)]);
         let detail =
             workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy).count());
-        let root = ws.root.clone();
+        let (root, ids) = (ws.root.clone(), ws.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let answers = [
             PromptButton::ok(tr("app.workspace.close")),
             PromptButton::cancel(tr("common.cancel")),
@@ -3188,11 +3210,11 @@ impl CozzleApp {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                // The order may have changed while asking, so the folder finds it again.
-                let Some(w) = this.ws_index(&root) else {
+                // The order may have changed while asking.
+                let Some(w) = this.closing_index(&root, &ids) else {
                     return;
                 };
-                let then = CloseThen::Workspace(root);
+                let then = CloseThen::Workspace { root, ids };
                 if this.tabs_to_confirm(&then).0.is_empty() {
                     this.remove_workspace_now(w, cx);
                 } else {
@@ -3219,6 +3241,7 @@ impl CozzleApp {
         // These hold a position in the list, which has just shifted.
         self.anim.workspace = None;
         self.new_tab_menu = None;
+        self.close_menu(cx);
         if self.active_workspace == workspace {
             // The neighbour shows the tab it showed last, not its first one.
             self.show_workspace(workspace.min(self.workspaces.len() - 1));
@@ -3381,6 +3404,7 @@ impl CozzleApp {
         entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
+        entries.extend(self.workspace_order_entries(workspace));
         if self.workspaces.len() > 1 {
             entries.push(separator());
             entries.push(danger(
@@ -3664,7 +3688,11 @@ impl CozzleApp {
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| this.trash_file(&path, cx));
+                let _ = this.update(cx, |this, cx| {
+                    let root = this.workspaces[this.active_workspace].root.clone();
+                    // A failure is shown as a notification.
+                    this.trash_file(&root, &path, cx).ok();
+                });
             }
         })
         .detach();
@@ -3672,10 +3700,9 @@ impl CozzleApp {
 
     /// 휴지통으로 보낸다. 그 안의 파일을 연 편집 탭은 닫는다.
     /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
-    fn trash_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let root = self.workspaces[self.active_workspace].root.clone();
+    fn trash_file(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
         let real = dunce::canonicalize(path).ok();
-        let done = crate::file_ops::trash(&root, path).map(|()| {
+        let done = crate::file_ops::trash(root, path).map(|()| {
             for w in 0..self.workspaces.len() {
                 let ws = &mut self.workspaces[w];
                 ws.expanded.retain(|p| !p.starts_with(path));
@@ -3701,7 +3728,8 @@ impl CozzleApp {
                 self.file_clip = None;
             }
         });
-        self.after_file_change(done, cx);
+        self.after_file_change(done.clone(), cx);
+        done
     }
 
     /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
@@ -6368,7 +6396,8 @@ fn kind_hint(kind: TabKind) -> Option<String> {
 /// Workspaces are named by folder: the prompt stays open while the list can shift (`ws_index`).
 pub(super) enum CloseThen {
     Tabs { root: PathBuf, ids: Vec<usize> },
-    Workspace(PathBuf),
+    /// `ids` are its tabs when the user was asked.
+    Workspace { root: PathBuf, ids: Vec<usize> },
     Quit,
     Window,
 }
@@ -6848,11 +6877,18 @@ impl CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.motion.workspace_list)
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .px(px(8.))
                     .pb(px(8.))
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DraggedWorkspace>, _, cx| {
+                        this.drag_workspace(event, cx)
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &DraggedWorkspace, _, cx| {
+                        this.drop_workspace(dragged, cx)
+                    }))
                     .children(self.remote_input_row())
                     .children(workspaces),
             )
@@ -6892,7 +6928,16 @@ impl CozzleApp {
                 this.fold_workspace(index, cx);
                 cx.notify();
             }))
-            .when(self.compare_pick.contains(&ws.root), |h| h.bg(theme::selection()))
+            .when(
+                self.compare_pick.contains(&ws.root) || self.is_dragged_workspace(index),
+                |h| h.bg(theme::selection()),
+            )
+            .on_drag(
+                DraggedWorkspace { index, root: ws.root.clone(), label: ws.name.clone().into() },
+                |dragged, grab, _, cx| {
+                    tab_motion::DragPreview::shown(dragged.label.clone(), grab, cx)
+                },
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -6961,6 +7006,7 @@ impl CozzleApp {
             .filter(|&(i, fold)| i == index && fold.running())
             .map(|(_, fold)| fold.amount(ws.open));
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(1.))
@@ -6979,6 +7025,7 @@ impl CozzleApp {
             .children(self.remote_error_row(index, ws, cx))
             .children(self.worktree_input_row(ws))
             .children(self.fanout_row(ws, cx))
+            .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
                 let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
                 let blocks: Vec<(usize, Div)> = ws
@@ -9897,9 +9944,10 @@ impl CozzleApp {
         crate::browser_session::clear_all(&open)
     }
 
-    fn clear_site_data(&mut self, cx: &mut Context<Self>) {
+    fn clear_site_data(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         self.confirm_clear_site_data = false;
-        match Self::clear_stores(&self.store_browsers(), cx) {
+        let cleared = Self::clear_stores(&self.store_browsers(), cx);
+        match cleared.clone() {
             Ok(()) => self.alert(
                 tr("app.site_data.cleared"),
                 tr("app.site_data.cleared_detail"),
@@ -9908,6 +9956,7 @@ impl CozzleApp {
             Err(error) => self.alert(tr("app.site_data.clear_failed"), error, true),
         }
         cx.notify();
+        cleared
     }
 }
 

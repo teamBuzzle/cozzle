@@ -168,7 +168,7 @@ fn help_and_unknown_options_never_reach_the_app() {
         for help in ["--help", "-h", "help"] {
             let line = [&command[..], &[help]].concat();
             // The next word of these is the user's text.
-            let text = ["search", "notify", "debug eval", "browser type", "browser eval", "browser ask"];
+            let text = ["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask"];
             if help == "help" && text.contains(&command.join(" ").as_str()) {
                 continue;
             }

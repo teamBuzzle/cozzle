@@ -1,6 +1,8 @@
 //! "New Agent in Container": menu entries and the launch of a container tab. The run arguments and the
 //! devcontainer reading are in `crate::container`.
 
+use super::approval::Caller;
+use super::commands::Answer;
 use super::*;
 use crate::container::{self, Runtime};
 
@@ -51,6 +53,70 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// `tab new --container <agent>`, after the user allows it. They are asked about the repository's own
+    /// image apart, as from the menu.
+    pub(super) fn container_command(
+        &mut self,
+        args: &super::commands::Args,
+        me: Option<(usize, usize)>,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let Some((w, _)) = me else {
+            return Answer::Now(Err(super::cli_access::NO_TAB.into()));
+        };
+        let named = args.flags.get("--container").map(String::as_str);
+        let agent = AGENTS.into_iter().find(|a| Some(*a) == named);
+        let (Some(agent), 2, 1) = (agent, args.words.len(), args.flags.len()) else {
+            return Answer::Now(Err(format!("tab new --container {}", AGENTS.join("|"))));
+        };
+        if !crate::policy::current().containers_allowed() {
+            return Answer::Now(Err(tr("policy.off").into()));
+        }
+        let caller = Caller::now(self.caller_id(me));
+        let title = tr_args("app.ask.card_action", &[("agent", &self.asker(caller.tab(), cx))]);
+        let (root, own) = (self.workspaces[w].root.clone(), self.user_settings.container_image.clone());
+        let own_image = own.clone();
+        // The image it starts from, as `try_container_agent` picks it.
+        let look = move || {
+            let dev = container::devcontainer(&root).unwrap_or_default();
+            let mut lines = vec![format!("tab new --container {agent}"), root.display().to_string()];
+            let hash = match (dev.image, dev.build) {
+                (Some(image), _) => {
+                    lines.push(image);
+                    String::new()
+                }
+                (None, Some(build)) => {
+                    let (file, hash) = build.recipe(&root)?;
+                    lines.extend([format!("build {}", file.display()), format!("context {}", build.context.display())]);
+                    hash
+                }
+                (None, None) => {
+                    lines.push(own_image.clone().ok_or_else(|| tr("container.error.no_image").to_owned())?);
+                    String::new()
+                }
+            };
+            Ok((lines, hash.into_bytes()))
+        };
+        let tab = caller.tab();
+        self.ask_about("tab new --container".into(), title, caller, reply, window, cx, look, move |this, _, _, window, cx| {
+            if this.user_settings.container_image != own {
+                return Answer::Now(Err("the image changed while the user was asked; try again".into()));
+            }
+            let Some((w, _)) = tab.and_then(|id| this.find_tab(id)) else {
+                return Answer::Now(Err("the tab is gone".into()));
+            };
+            let before: Vec<usize> = this.workspaces[w].tabs.iter().map(|t| t.id).collect();
+            if let Err(key) = this.try_container_agent(w, agent, window, cx) {
+                return Answer::Now(Err(tr(key).to_owned()));
+            }
+            cx.notify();
+            let made = this.workspaces[w].tabs.iter().map(|t| t.id).find(|id| !before.contains(id));
+            Answer::Now(Ok(serde_json::json!({ "id": made, "asks_user": made.is_none() })))
+        })
+    }
+
     /// The user's earlier answer for this repository's image or build command, this run of the app.
     fn container_answer(&self, root: &Path, what: &str) -> Option<bool> {
         self.container_consent
@@ -82,19 +148,21 @@ impl CozzleApp {
         let dev = container::devcontainer(&root).unwrap_or_default();
         let tag = format!("cozzle-dev-{}", container::key(&root.to_string_lossy()));
         let offer = match (dev.image, dev.build) {
-            (Some(image), _) => Some((image.clone(), RepoImage::Image(image))),
+            (Some(image), _) => Some((image.clone(), String::new(), RepoImage::Image(image))),
             (None, Some(build)) => {
                 let args = container::build_args(&build, &tag);
                 let shown = container::script(&found.program, std::slice::from_ref(&args));
-                Some((shown.trim_start_matches("exec ").to_owned(), RepoImage::Build(build)))
+                // The same command builds something else once the file has changed, so the answer is for both.
+                let (_, hash) = build.recipe(&root).map_err(|_| "container.error.path")?;
+                Some((shown.trim_start_matches("exec ").to_owned(), hash, RepoImage::Build(build)))
             }
             (None, None) => None,
         };
         let mut steps = Vec::new();
         let repo_image = match offer {
-            Some((shown, what)) => match self.container_answer(&root, &shown) {
+            Some((shown, hash, what)) => match self.container_answer(&root, &format!("{shown}\n{hash}")) {
                 None => {
-                    self.ask_container_repo(w, agent, root, shown, matches!(what, RepoImage::Build(_)), window, cx);
+                    self.ask_container_repo(agent, root, shown, hash, matches!(what, RepoImage::Build(_)), window, cx);
                     return Ok(());
                 }
                 Some(true) => Some(match what {
@@ -204,10 +272,10 @@ impl CozzleApp {
     #[allow(clippy::too_many_arguments)]
     fn ask_container_repo(
         &mut self,
-        w: usize,
         agent: &'static str,
         root: PathBuf,
         shown: String,
+        hash: String,
         build: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -231,8 +299,8 @@ impl CozzleApp {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 // Workspaces may have moved while the prompt was open.
-                let w = this.ws_index(&root).unwrap_or(w);
-                this.container_consent.push((root, shown, yes));
+                let Some(w) = this.ws_index(&root) else { return };
+                this.container_consent.push((root, format!("{shown}\n{hash}"), yes));
                 this.open_container_agent(w, agent, window, cx);
             });
         })
@@ -388,5 +456,31 @@ mod tests {
         test_ui::settle(cx, app.window);
         let built = script(&app, cx).expect("started with the built image");
         assert!(built.contains("build") && built.contains("cozzle-dev-"), "{built}");
+    }
+
+    #[gpui_kit::test]
+    fn the_answer_starts_nothing_once_its_workspace_is_closed(cx: &mut TestAppContext) {
+        let Some(home) =
+            crate::test_home::isolated(concat!(module_path!(), "::the_answer_starts_nothing_once_its_workspace_is_closed"))
+        else {
+            return;
+        };
+        let (repo, other) = (home.join("repo"), home.join("other"));
+        std::fs::create_dir_all(repo.join(".devcontainer")).expect("temp home is writable");
+        std::fs::create_dir_all(&other).expect("temp home is writable");
+        std::fs::write(repo.join(".devcontainer/devcontainer.json"), r#"{ "image": "repo/image:2" }"#).expect("writable");
+        let settings = r#"{ "systemNotifications": false, "keepAwake": false, "containerImage": "mine:1" }"#;
+        let app = test_ui::open_app_with(cx, &[&repo, &other], settings);
+        pretend(Some(Runtime::Podman));
+        app.act(cx, |a, window, cx| a.open_container_agent(0, crate::agent_cli::CODEX, window, cx));
+        assert!(cx.has_pending_prompt());
+        app.act(cx, |a, _, cx| a.remove_workspace_now(0, cx));
+        cx.simulate_prompt_answer(tr("container.use_settings_image"));
+        test_ui::settle(cx, app.window);
+        let left = app.read(cx, |a, _| {
+            let tabs = a.workspaces.iter().flat_map(|w| &w.tabs);
+            (a.workspaces.len(), tabs.filter(|t| t.container.is_some()).count())
+        });
+        assert_eq!(left, (1, 0));
     }
 }

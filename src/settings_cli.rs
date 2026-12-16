@@ -280,7 +280,7 @@ impl CozzleApp {
             Some(other) => return Answer::Now(Err(format!("--scope is user or workspace: {other}"))),
         };
         if project && me.is_none() && args.word(1) != Some("describe") {
-            return Answer::Now(Err("--scope workspace works only from a cozzle terminal tab in that workspace".into()));
+            return Answer::Now(Err(super::cli_access::NO_TAB.into()));
         }
         // A file edited outside the app counts first, or this save would put the old values back.
         self.reload_settings(cx);

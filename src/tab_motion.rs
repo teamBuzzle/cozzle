@@ -81,6 +81,13 @@ pub(super) struct DragPreview {
     grab: Point<Pixels>,
 }
 
+impl DragPreview {
+    /// One that shows during the whole drag, for rows that stay in their place until the drop.
+    pub fn shown(label: SharedString, grab: Point<Pixels>, cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self { label, shown: Rc::new(Cell::new(true)), grab })
+    }
+}
+
 /// 끌어 나간 작은 탭의 크기.
 const MINI_TAB: (f32, f32) = (150., 28.);
 
@@ -210,6 +217,10 @@ pub(super) struct Motion {
     foreign_count: Cell<usize>,
     /// 지금까지 본 가장 큰 탭 id. 이보다 큰 탭은 새로 생긴 탭이라 폭을 키우며 들어온다.
     newest: Cell<Option<usize>>,
+    /// The scroll of the sidebar's workspace list, which also knows where each workspace is.
+    pub workspace_list: ScrollHandle,
+    /// Where the dragged workspace would land, while it is over the list.
+    pub workspace_drop: Option<super::workspace_order::WorkspaceDrop>,
 }
 
 /// The tab a pane's strip keeps scrolled into view: the shown tab, or a tab that just opened.
@@ -727,6 +738,7 @@ impl CozzleApp {
             self.motion.foreign = None;
             self.motion.target = None;
             self.motion.over = None;
+            self.motion.workspace_drop = None;
         }
     }
 

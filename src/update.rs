@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::i18n::{tr, tr_args};
 use crate::theme;
@@ -527,6 +527,13 @@ pub(crate) fn sha256(path: &Path) -> Result<String, String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// What `cozzle update` can press on the card.
+#[derive(Clone, Copy, Debug)]
+pub enum Step {
+    Install,
+    Restart,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Stage {
     #[default]
@@ -969,12 +976,49 @@ impl Updater {
         cx.open_url(&page);
     }
 
-    /// 업데이트 알림을 눌렀다. 닫은 카드를 다시 띄우고, 찾은 버전이 없으면 메뉴의 확인처럼 다시 확인한다.
+    /// `cozzle update status`.
+    pub fn status_json(&self) -> Value {
+        let state = match &self.flow.stage {
+            Stage::Working(..) => "installing",
+            Stage::Failed(_) => "failed",
+            _ if self.flow.staged => "installed",
+            _ if self.release.is_some() => "available",
+            _ => "none",
+        };
+        let error = match &self.flow.stage {
+            Stage::Failed(error) | Stage::CheckFailed(error) => Some(error),
+            _ => None,
+        };
+        json!({ "state": state, "version": self.release.as_ref().map(|r| &r.tag), "error": error })
+    }
+
+    /// Whether a button of the card works now.
+    pub fn may(&self, step: Step) -> Result<(), String> {
+        let busy = matches!(self.flow.stage, Stage::Working(..));
+        match step {
+            _ if busy => Err("an update is installing".into()),
+            Step::Install if self.release.is_none() => {
+                Err("no new version known; `cozzle action run check-for-updates` looks for one".into())
+            }
+            Step::Install if self.flow.staged => Err("already installed; `cozzle update restart` applies it".into()),
+            Step::Restart if self.relaunch.is_none() => Err("no installed update waits for a restart".into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn take(&mut self, step: Step, cx: &mut Context<Self>) {
+        match step {
+            Step::Install => self.install(cx),
+            Step::Restart => self.restart(cx),
+        }
+    }
+
     /// Whether the card is up.
     pub fn shown(&self) -> bool {
         self.flow.stage != Stage::Hidden
     }
 
+    /// The notification was clicked: shows the closed card again, or checks like the menu when no version is known.
     pub fn reveal(&mut self, cx: &mut Context<Self>) {
         if self.flow.stage != Stage::Hidden {
             return;

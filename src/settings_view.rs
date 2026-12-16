@@ -1754,7 +1754,10 @@ impl CozzleApp {
                 .child(
                     self.settings_button("clear-site-data-confirm", tr("app.clear_all"), cx)
                         .bg(theme::deleted())
-                        .on_click(cx.listener(|this, _, _, cx| this.clear_site_data(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // It also tells the result.
+                            this.clear_site_data(cx).ok();
+                        })),
                 )
                 .child(
                     self.settings_button("clear-site-data-cancel", tr("common.cancel"), cx)
