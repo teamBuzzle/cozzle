@@ -210,6 +210,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports. On macOS they are grouped per workspace, per tab or all together.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
 - Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Allow for This Tab** still holds after cozzle restarts.
+- Agents commit, push and open pull requests with `cozzle git` and `cozzle pr`; every change waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md)).
 - Agents take over a tab they left idle before they open another one. A tab you opened, look at or touched stays yours ([details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agents change settings with `cozzle settings set`. A change that weakens a safeguard, such as the paste warning, waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
@@ -221,6 +222,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - GitLab (gitlab.com and self-hosted) works the same through `glab`, and Gitea and Forgejo through `tea`, without review comments and logs. Bitbucket gets links only. A self-hosted server is set in the `gitHosts` setting; any other remote is plain git.
 
 **Remote folders and containers**
+- Drag workspaces in the sidebar to reorder them; worktrees stay with their repository.
 - **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Source Control panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **New Agent in Container** runs Claude Code or Codex in `docker` or `podman` with only the workspace folder mounted: no home folder, SSH keys or other repositories, all capabilities dropped, and the login kept in a volume ([details](docs/wiki/Agent-Containers.md)).
 

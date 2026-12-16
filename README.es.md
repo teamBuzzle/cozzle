@@ -211,6 +211,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - Notificaciones del sistema para turnos terminados, solicitudes y fallos; cada tipo y su sonido se pueden desactivar ([detalles](docs/wiki/Settings.md#general)). Si varias pestañas reanudan la misma sesión de Claude Code, solo avisa la más reciente. En macOS se agrupan por espacio de trabajo, por pestaña o todas juntas.
 - Los subagentes aparecen bajo la pestaña que los inició, con su estado, y un clic abre su registro en vivo, de solo lectura, junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)). Los compañeros de un equipo de agentes se abren como pestañas junto a su líder.
 - Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir en esta pestaña** sigue valiendo después de reiniciar cozzle.
+- Los agentes hacen commits, push y abren pull requests con `cozzle git` y `cozzle pr`; cada cambio espera antes tu permiso ([detalles](docs/wiki/Cozzle-CLI.md)).
 - Los agentes aprovechan una pestaña que dejaron inactiva antes de abrir otra. Las que tú abriste, miras o tocaste siguen siendo tuyas ([detalles](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Los agentes cambian ajustes con `cozzle settings set`. Un cambio que debilita una protección, como el aviso al pegar, espera a que elijas **Permitir** ([detalles](docs/wiki/Cozzle-CLI.md#change-settings)).
 - La barra de estado muestra, para cada agente en marcha, el modelo, el contexto restante y los límites del plan: 5 horas, semanal, semanal por modelo y uso adicional.
@@ -222,6 +223,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - GitLab (gitlab.com y autoalojado) funciona igual con `glab`, y Gitea y Forgejo con `tea`, sin comentarios de revisión ni logs. Bitbucket solo tiene enlaces. Un servidor autoalojado se indica en el ajuste `gitHosts`; cualquier otro remoto es git normal.
 
 **Carpetas remotas y contenedores**
+- Arrastra los espacios de trabajo en la barra lateral para reordenarlos; los worktrees se mueven con su repositorio.
 - **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Control de código fuente, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 

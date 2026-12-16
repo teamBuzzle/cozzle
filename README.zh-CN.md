@@ -211,6 +211,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。在 macOS 上，通知可按工作区、按标签页分组，或全部归为一组。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
 - 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。**在此标签页允许** 在 cozzle 重启后仍然有效。
+- 代理可以用 `cozzle git` 和 `cozzle pr` 提交、推送和创建拉取请求；每次改动都会先征得你的同意（[详情](docs/wiki/Cozzle-CLI.md)）。
 - 智能体在打开新标签页之前，会先接着用自己闲置的标签页。你打开的、正在看的或操作过的标签页不受影响（[详情](docs/wiki/Cozzle-CLI.md#reused-tabs)）。
 - 代理可以用 `cozzle settings set` 更改设置。关闭粘贴确认等削弱保护的更改，要等你选择 **允许** 才会生效（[详情](docs/wiki/Cozzle-CLI.md#change-settings)）。
 - 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
@@ -222,6 +223,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - GitLab（gitlab.com 和自托管）通过 `glab`，Gitea 和 Forgejo 通过 `tea`，用法相同，只是没有审查评论和日志。Bitbucket 只有链接。自托管服务器在 `gitHosts` 设置中指定；其他远程按普通 git 处理。
 
 **远程文件夹与容器**
+- 在侧边栏拖动工作区即可调整顺序；worktree 会跟随所属仓库一起移动。
 - **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和源代码管理面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
 
