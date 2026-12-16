@@ -49,6 +49,7 @@ pub struct Cli {
     /// Documented flag that skips all permission prompts, and options that already choose a mode.
     pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
     /// Environment set when cozzle launches the agent from a terminal.
+    #[allow(dead_code)] // cozzle-cli only
     pub env: &'static [(&'static str, &'static str)],
     /// Whether the cozzle CLI guide reaches the agent, and how.
     pub guide: Guide,
