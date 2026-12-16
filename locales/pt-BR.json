@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "Colar",
   "editor.menu.select_all": "Selecionar tudo",
   "editor.lsp.unavailable": "Nenhum servidor de linguagem para este arquivo",
+  "editor.lsp.no_answer": "O servidor de linguagem não conseguiu responder",
   "editor.lsp.results": "{n} resultados",
   "editor.lsp.symbols_placeholder": "Nome do símbolo",
   "editor.rename.placeholder": "Novo nome e depois Return",

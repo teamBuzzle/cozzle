@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "粘贴",
   "editor.menu.select_all": "全选",
   "editor.lsp.unavailable": "此文件没有语言服务器",
+  "editor.lsp.no_answer": "语言服务器未能回应",
   "editor.lsp.results": "{n} 个结果",
   "editor.lsp.symbols_placeholder": "符号名称",
   "editor.rename.placeholder": "输入新名称后按 Return",

@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "Paste",
   "editor.menu.select_all": "Select All",
   "editor.lsp.unavailable": "No language server for this file",
+  "editor.lsp.no_answer": "The language server couldn't answer",
   "editor.lsp.results": "{n} results",
   "editor.lsp.symbols_placeholder": "Symbol name",
   "editor.rename.placeholder": "New name, then Return",

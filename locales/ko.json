@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "붙여넣기",
   "editor.menu.select_all": "모두 선택",
   "editor.lsp.unavailable": "이 파일의 언어 서버가 없어요",
+  "editor.lsp.no_answer": "언어 서버가 답하지 못했어요",
   "editor.lsp.results": "결과 {n}개",
   "editor.lsp.symbols_placeholder": "기호 이름",
   "editor.rename.placeholder": "새 이름 입력 후 Return",

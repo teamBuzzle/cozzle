@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui_kit::component::input::EditorState;
@@ -12,6 +14,7 @@ use lsp_types::{Position, TextEdit};
 use serde_json::{Value, json};
 
 use super::convert;
+use super::rpc::Client;
 pub use super::convert::Encoding;
 use super::{doc_of, with_open};
 
@@ -243,15 +246,19 @@ pub fn byte_edit(
     super::provider::merge_edits(text, ranges)
 }
 
-/// Sends `method` for the editor's document and waits up to `wait` for the answer.
-/// `None` when no server is ready for it.
+/// The server answered with an error or not in time, which says nothing about what there is to find.
+#[derive(Debug, PartialEq)]
+pub struct NoAnswer;
+
+/// Sends `method` for the editor's document and waits up to `wait` for the answer, which is null
+/// when the server has nothing. `None` when no server is ready for it.
 fn send(
     editor: &Entity<EditorState>,
     method: &str,
     params: impl FnOnce(&str, Position) -> Value,
     wait: Duration,
     cx: &mut App,
-) -> Option<(Task<Option<Value>>, Encoding)> {
+) -> Option<(Task<Result<Value, NoAnswer>>, Encoding)> {
     let doc = doc_of(editor)?;
     let state = editor.read(cx);
     let text = state.text().to_string();
@@ -264,12 +271,11 @@ fn send(
         params(&doc.uri, convert::to_position(&text, offset, encoding)),
     );
     let task = cx.background_spawn(async move {
-        smol::future::or(async { pending.wait().await.ok() }, async {
+        smol::future::or(async { pending.wait().await.map_err(|_| NoAnswer) }, async {
             smol::Timer::after(wait).await;
-            None
+            Err(NoAnswer)
         })
         .await
-        .filter(|v| !v.is_null())
     });
     Some((task, encoding))
 }
@@ -283,7 +289,7 @@ pub fn find(
     editor: &Entity<EditorState>,
     implementation: bool,
     cx: &mut App,
-) -> Option<Task<Vec<Location>>> {
+) -> Option<Task<Result<Vec<Location>, NoAnswer>>> {
     let (task, encoding) = if implementation {
         send(editor, "textDocument/implementation", at_cursor, Duration::from_secs(10), cx)?
     } else {
@@ -300,9 +306,7 @@ pub fn find(
         )?
     };
     Some(cx.background_spawn(async move {
-        task.await
-            .map(|v| locations(&v, encoding))
-            .unwrap_or_default()
+        task.await.map(|v| locations(&v, encoding))
     }))
 }
 
@@ -311,7 +315,8 @@ pub fn workspace_symbols(
     editor: &Entity<EditorState>,
     query: String,
     cx: &mut App,
-) -> Option<Task<Vec<(String, String, Location)>>> {
+) -> Option<Task<Result<Vec<(String, String, Location)>, NoAnswer>>> {
+    let client = client_of(editor)?;
     let (task, encoding) = send(
         editor,
         "workspace/symbol",
@@ -320,8 +325,22 @@ pub fn workspace_symbols(
         cx,
     )?;
     Some(cx.background_spawn(async move {
-        task.await.map(|v| symbols(&v, encoding)).unwrap_or_default()
+        let found = symbols(&task.await?, encoding);
+        if !found.is_empty() {
+            client.has_found_symbols.store(true, Ordering::Relaxed);
+        }
+        Ok(found)
     }))
+}
+
+/// Whether an empty symbol search can mean that the server still loads the project: it answers
+/// null then, without an error.
+pub fn may_still_load_symbols(editor: &Entity<EditorState>) -> bool {
+    client_of(editor).is_some_and(|client| !client.has_found_symbols.load(Ordering::Relaxed))
+}
+
+fn client_of(editor: &Entity<EditorState>) -> Option<Arc<Client>> {
+    doc_of(editor)?.client.borrow().clone()
 }
 
 /// The word at the cursor, the name a rename starts from.
@@ -338,12 +357,11 @@ pub fn word_at_cursor(editor: &Entity<EditorState>, cx: &App) -> String {
 }
 
 /// Asks the server what renaming the symbol at the cursor to `name` changes.
-/// The answer is `Err` with the server's reason when it refuses.
 pub fn rename(
     editor: &Entity<EditorState>,
     name: String,
     cx: &mut App,
-) -> Option<Task<Option<WorkspaceEdit>>> {
+) -> Option<Task<Result<Option<WorkspaceEdit>, NoAnswer>>> {
     let (task, encoding) = send(
         editor,
         "textDocument/rename",
@@ -357,7 +375,7 @@ pub fn rename(
     )?;
     Some(cx.background_spawn(async move {
         let files = workspace_edits(&task.await?);
-        (!files.is_empty()).then_some(WorkspaceEdit { files, encoding })
+        Ok((!files.is_empty()).then_some(WorkspaceEdit { files, encoding }))
     }))
 }
 
@@ -459,7 +477,7 @@ pub fn format(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -
         .map(|e| e.read(cx).text().to_string())
         .unwrap_or_default();
     Some(window.spawn(cx, async move |cx| {
-        let Some(value) = task.await else { return };
+        let Ok(value) = task.await else { return };
         let edits: Vec<TextEdit> = serde_json::from_value(value).unwrap_or_default();
         if edits.is_empty() {
             return;
@@ -498,7 +516,7 @@ pub fn signature(editor: &Entity<EditorState>, cx: &mut App) -> Option<Task<Opti
         Duration::from_secs(2),
         cx,
     )?;
-    Some(cx.background_spawn(async move { signature_markdown(&task.await?) }))
+    Some(cx.background_spawn(async move { signature_markdown(&task.await.ok()?) }))
 }
 
 #[cfg(test)]

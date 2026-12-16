@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "ペースト",
   "editor.menu.select_all": "すべてを選択",
   "editor.lsp.unavailable": "このファイルの言語サーバーがありません",
+  "editor.lsp.no_answer": "言語サーバーが応答できませんでした",
   "editor.lsp.results": "{n} 件",
   "editor.lsp.symbols_placeholder": "シンボル名",
   "editor.rename.placeholder": "新しい名前を入力して Return",

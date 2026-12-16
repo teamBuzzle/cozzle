@@ -1237,6 +1237,7 @@
   "editor.menu.paste": "Coller",
   "editor.menu.select_all": "Tout sélectionner",
   "editor.lsp.unavailable": "Aucun serveur de langage pour ce fichier",
+  "editor.lsp.no_answer": "Le serveur de langage n'a pas pu répondre",
   "editor.lsp.results": "{n} résultats",
   "editor.lsp.symbols_placeholder": "Nom du symbole",
   "editor.rename.placeholder": "Nouveau nom, puis Retour",

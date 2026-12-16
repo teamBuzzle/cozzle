@@ -167,11 +167,22 @@ fn id_of(path: &Path) -> Option<&str> {
     sessions::safe_id(id).then_some(id)
 }
 
-/// The state of a subagent whose record has no end: it works while its tab's agent is in a turn, or
-/// when it can outlive the turn and wrote lately.
-fn open_state(leader: Option<Leader>, started: SystemTime, at: SystemTime, now: SystemTime, outlives: bool) -> State {
+/// When a subagent whose record has no end works (`working`).
+enum Works {
+    /// While its tab's agent is in a turn.
+    InTurn,
+    /// On its own: when it wrote lately, or while a tool call of its own has no result (`calling`).
+    Alone { calling: bool },
+}
+
+/// The state of a subagent whose record has no end.
+fn open_state(leader: Option<Leader>, started: SystemTime, at: SystemTime, now: SystemTime, works: Works) -> State {
     let quiet = now.duration_since(at).unwrap_or_default() > QUIET_LIMIT;
-    let runs = |l: &Leader| owned(Some(l.start), started, at) && working(l.turn, outlives, quiet, false);
+    let (outlives, calling) = match works {
+        Works::InTurn => (false, false),
+        Works::Alone { calling } => (true, calling),
+    };
+    let runs = |l: &Leader| owned(Some(l.start), started, at) && working(l.turn, outlives, quiet, calling);
     if leader.as_ref().is_some_and(runs) {
         State::Running
     } else {
@@ -234,7 +245,10 @@ fn qwen(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Subagent
         Some("completed") => State::Done,
         Some("failed") => State::Failed,
         Some("cancelled") => State::Cancelled,
-        _ => open_state(leader, started, at, now, meta["isBackgrounded"] == true),
+        _ if meta["isBackgrounded"] == true => {
+            open_state(leader, started, at, now, Works::Alone { calling: qwen_calling(path) })
+        }
+        _ => open_state(leader, started, at, now, Works::InTurn),
     };
     let found = Found {
         id: meta["agentId"].as_str()?,
@@ -246,6 +260,30 @@ fn qwen(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Subagent
         parent: meta["parentAgentId"].as_str().filter(|p| !p.is_empty()),
     };
     subagent(found, state, now)
+}
+
+/// Whether a tool call of the last turn has no result yet.
+fn qwen_calling(path: &Path) -> bool {
+    static CALLING: sessions::VersionCache<bool> = sessions::VersionCache::new();
+    let Ok(file) = fs::metadata(path) else {
+        return false;
+    };
+    CALLING.get(path, &file, || {
+        let mut open: HashSet<String> = HashSet::new();
+        for line in tail_lines(path, LOG_TAIL) {
+            if line["type"] == "user" {
+                open.clear();
+            }
+            for part in line["message"]["parts"].as_array().into_iter().flatten() {
+                if let Some(id) = part["functionCall"]["id"].as_str() {
+                    open.insert(id.to_owned());
+                } else if let Some(id) = part["functionResponse"]["id"].as_str() {
+                    open.remove(id);
+                }
+            }
+        }
+        !open.is_empty()
+    })
 }
 
 fn qwen_entries(value: &Value) -> Vec<Entry> {
@@ -302,7 +340,7 @@ fn gemini(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Subage
         .find(|v| v["type"] == "user")
         .and_then(|v| v["content"][0]["text"].as_str().map(str::to_owned));
     // A Gemini CLI subagent runs inside a tool call, so it ends with the turn.
-    let state = if finished { State::Done } else { open_state(leader, started, at, now, false) };
+    let state = if finished { State::Done } else { open_state(leader, started, at, now, Works::InTurn) };
     let found = Found {
         id: head["sessionId"].as_str()?,
         name: task.as_deref(),
@@ -356,7 +394,7 @@ fn copilot(events: &Path, now: SystemTime, leader: Option<Leader>) -> Vec<Subage
     let Ok(meta) = fs::metadata(events) else {
         return Vec::new();
     };
-    // Only what the list needs is kept: start and end events, and each subagent's last write.
+    // Only what the list needs is kept: start and end events, and each subagent's last write and open calls.
     let found = CACHE.get(events, &meta, || {
         let mut found: Vec<Value> = Vec::new();
         for event in tail_lines(events, COPILOT_TAIL) {
@@ -371,10 +409,18 @@ fn copilot(events: &Path, now: SystemTime, leader: Option<Leader>) -> Vec<Subage
                     "kind": event["data"]["agentName"].as_str().map(first_line),
                     "background": event["data"]["executionMode"] != "sync",
                     "started": event["timestamp"],
+                    "calls": {},
                 }));
             }
             if let Some(f) = found.iter_mut().find(|f| f["id"] == id) {
                 f["at"] = event["timestamp"].clone();
+                if let (Some(call), Some(calls)) = (event["data"]["toolCallId"].as_str(), f["calls"].as_object_mut()) {
+                    if kind == "tool.execution_start" {
+                        calls.insert(call.to_owned(), Value::Null);
+                    } else if kind == "tool.execution_complete" {
+                        calls.remove(call);
+                    }
+                }
                 // More work after an end opens it again.
                 f["end"] = match kind {
                     "subagent.completed" => "done".into(),
@@ -391,7 +437,11 @@ fn copilot(events: &Path, now: SystemTime, leader: Option<Leader>) -> Vec<Subage
         let state = match f["end"].as_str() {
             Some("done") => State::Done,
             Some(_) => State::Failed,
-            None => open_state(leader, started, at, now, f["background"] == true),
+            None if f["background"] == true => {
+                let calling = f["calls"].as_object().is_some_and(|c| !c.is_empty());
+                open_state(leader, started, at, now, Works::Alone { calling })
+            }
+            None => open_state(leader, started, at, now, Works::InTurn),
         };
         let id = f["id"].as_str()?;
         let found = Found {
@@ -499,7 +549,7 @@ fn opencode_agent(db: &Path, row: &Value, now: SystemTime, leader: Option<Leader
         Some(error) if error.ends_with("Error") => State::Failed,
         // A reply that asks for tools goes on; a user message waits for a reply.
         Some("user" | "assistant" | "tool-calls" | "unknown") | None => {
-            open_state(leader, started, at, now, false)
+            open_state(leader, started, at, now, Works::InTurn)
         }
         Some(_) => State::Done,
     };
@@ -678,6 +728,37 @@ mod tests {
         let start = sessions::parse_time("2026-12-15T16:00:00.000Z").unwrap();
         let state = |turn| list(&home.homes(), &session, Some(Leader { start, turn })).unwrap()[0].state;
         assert_eq!((state(true), state(false)), (State::Running, State::Unknown));
+    }
+
+    /// A background one does not depend on the turn. Quiet for long, it works only inside a tool call.
+    #[test]
+    fn a_quiet_background_record_runs_only_in_a_tool_call() {
+        let home = Home::new("background");
+        let start = sessions::parse_time("2026-12-15T16:00:00.000Z").unwrap();
+        let later = SystemTime::now() + QUIET_LIMIT + Duration::from_secs(60);
+        let without = |text: &str, marks: &[&str]| -> String {
+            text.lines()
+                .filter(|l| !marks.iter().any(|m| l.contains(m)))
+                .map(|l| format!("{l}\n"))
+                .collect()
+        };
+        let events = fixture("copilot/events.jsonl").replace("\"sync\"", "\"background\"");
+        let mut meta: Value = serde_json::from_str(&fixture("qwen/agent.meta.json")).unwrap();
+        (meta["status"], meta["isBackgrounded"]) = ("running".into(), true.into());
+        home.write(&QWEN.replace(".jsonl", ".meta.json"), &meta.to_string());
+        let cases: [(&[&str], State); 2] = [
+            (&["subagent.completed"], State::Unknown),
+            (&["subagent.completed", "tool.execution_complete", "functionResponse"], State::Running),
+        ];
+        for (marks, want) in cases {
+            let events = home.write(COPILOT, &without(&events, marks));
+            let log = home.write(QWEN, &without(&fixture("qwen/agent.jsonl"), marks));
+            for turn in [false, true] {
+                let leader = Some(Leader { start, turn });
+                assert_eq!(copilot(&events, later, leader)[0].state, want, "copilot, {turn}");
+                assert_eq!(qwen(&log, later, leader).unwrap().state, want, "qwen, {turn}");
+            }
+        }
     }
 
     #[test]
