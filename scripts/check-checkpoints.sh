@@ -31,7 +31,7 @@ printf 'draft\n' > "$ws/notes.txt"
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI COZZLE_PID; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -92,7 +92,7 @@ cli checkpoint restore "$id" > "$tmp/out/restore.txt" 2>&1 &
 restore=$!
 sleep 2
 dump c0
-jq -e '[.asks.pending[] | select(.tool == "Restore Files to Here")] | length == 1' "$tmp/out/c0.json" > /dev/null \
+jq -e '[.asks.pending[] | select(.tool | endswith("wants to restore a checkpoint"))] | length == 1' "$tmp/out/c0.json" > /dev/null \
   && ok "c: request card asks first" || no "c: no request card"
 grep -q 'fn start' "$ws/main.rs" && ok "c: nothing restored before the answer" || no "c: restored before the answer"
 x=$(jq -r '[.asks.corner[] | select(.name == "ask-allow")][0] | .x + .w / 2 | floor' "$tmp/out/c0.json")

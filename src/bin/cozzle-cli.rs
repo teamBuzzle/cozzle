@@ -49,6 +49,10 @@ mod pty_proto;
 #[path = "../pty_host.rs"]
 mod pty_host;
 
+#[path = "../process_info.rs"]
+#[allow(dead_code)]
+mod process_info;
+
 #[path = "../program_status.rs"]
 mod program_status;
 

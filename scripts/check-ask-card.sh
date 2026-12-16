@@ -47,8 +47,10 @@ mkdir -p "$ws/bin/quiet"
 printf 'echo $$ > "%s/quiet.pid"\nsleep 120\n' "$tmp" > "$ws/bin/quiet/claude"
 cat > "$tmp/zdot/.zshrc" <<RC
 PROMPT='$ '
+# Each tab's key, to speak as that tab.
+[ -z "\${COZZLE_TAB_KEY:-}" ] || print -r -- "\$COZZLE_TAB_KEY" > "$tmp/key-\$COZZLE_TAB"
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
@@ -91,7 +93,7 @@ check() { # name jq file
 # hook <name> <tab id> <json>: runs the stub hook in the background as if Claude Code in that tab asked.
 hook() {
   printf '%s' "$3" > "$tmp/$1.json"
-  ( COZZLE_TAB=$2 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
+  ( COZZLE_TAB=$2 COZZLE_TAB_KEY=$(cat "$tmp/key-$2" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/$1.json" > "$tmp/$1.out" 2>&1
     touch "$tmp/$1.done" ) &
   echo $! > "$tmp/$1.pid"
   sleep 1
@@ -107,7 +109,7 @@ click() { # probe name in a dump: clicks its center
 }
 # event <tab id> <pid> <json>: a hook event from the Claude Code with that pid, waited for.
 event() {
-  printf '%s' "$3" | COZZLE_TAB=$1 CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
+  printf '%s' "$3" | COZZLE_TAB=$1 COZZLE_TAB_KEY=$(cat "$tmp/key-$1" 2>/dev/null) CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook "$2" > /dev/null 2>&1 || true
 }
 question='{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which layout should the settings page use?","multiSelect":false,"options":[{"label":"Sidebar","description":"Sections listed on the left"},{"label":"Tabs","description":"One tab per section"},{"label":"Single page","description":""}]}]}}'
 multi='{"hook_event_name":"PermissionRequest","session_id":"s2","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which checks should run before each release?","multiSelect":true,"options":[{"label":"Unit tests","description":"cargo test"},{"label":"Lint","description":"cargo clippy"},{"label":"Format","description":"cargo fmt --check"},{"label":"Smoke test","description":"Start the app once"}]}]}}'

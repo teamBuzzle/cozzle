@@ -109,14 +109,14 @@ fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
     assert!(body.contains('3'), "{body}");
 }
 
-/// As if the user runs `cozzle` at the shell of tab `id`.
+/// The shell of tab `id` waits at its prompt.
 fn command_at_the_shell(app: &AppWindow, cx: &mut TestAppContext, id: usize) {
-    test_ui::shell_runs(id, Some((9, "cozzle")));
+    test_ui::shell_waits(id);
     wait_until(cx, app.window, |cx| {
         app.read(cx, |a, cx| {
             let (w, t) = a.find_tab(id).expect("the tab");
             let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
-            terminal.read(cx).foreground().is_some_and(|p| p.name() == "cozzle")
+            terminal.read(cx).foreground().is_some_and(|p| p.is_shell())
         })
     });
 }

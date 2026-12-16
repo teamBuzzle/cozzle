@@ -21,6 +21,8 @@ pub struct Times {
     pub input: Option<Instant>,
     /// Last bytes the user sent to the program (keys, paste), apart from resizes and focus.
     pub typed: Option<Instant>,
+    /// Last key the user pressed that can answer a prompt. Text an app command sends does not count.
+    pub answered: Option<Instant>,
 }
 
 static TIMES: Mutex<Option<HashMap<usize, Times>>> = Mutex::new(None);
@@ -51,6 +53,15 @@ pub fn retain(keep: impl Fn(usize) -> bool) {
 /// 사용자가 그 탭에 키를 누르거나 크기·포커스를 바꿨다. 그 직후의 출력은 메아리라 일로 치지 않는다.
 pub fn note_input(tab: usize) {
     with(tab, |t| t.input = Some(Instant::now()));
+}
+
+/// The user pressed `key` in that tab's terminal. Arrow keys and shortcuts answer no prompt.
+pub fn note_key(tab: usize, key: &gpui_kit::Keystroke) {
+    note_input(tab);
+    let answers = key.key.chars().count() == 1 || matches!(key.key.as_str(), "enter" | "escape" | "space");
+    if answers && !key.modifiers.platform {
+        with(tab, |t| t.answered = Some(Instant::now()));
+    }
 }
 
 /// 출력이 오고 간 때를 적는 바이트 원천. 안의 원천이 하는 일은 그대로 둔다.
@@ -152,6 +163,13 @@ mod tests {
         assert!(times(tab).typed.is_none());
         assert_eq!(handle.write(b"ls\r").unwrap(), 3);
         assert!(times(tab).typed.is_some() && times(tab).input.is_none());
+        // Only a key of the user answers a prompt, not text that was sent.
+        assert!(times(tab).answered.is_none());
+        for (key, answers) in [("up", false), ("cmd-v", false), ("f5", false), ("enter", true), ("y", true), ("ctrl-c", true)] {
+            with(tab, |t| t.answered = None);
+            note_key(tab, &gpui_kit::Keystroke::parse(key).unwrap());
+            assert_eq!(times(tab).answered.is_some(), answers, "{key}");
+        }
         handle.resize(Viewport::new(80, 24, 8, 16).unwrap()).unwrap();
         assert!(times(tab).input.is_some());
         assert!(times(tab).output.is_none());

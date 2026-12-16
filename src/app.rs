@@ -980,7 +980,7 @@ impl CozzleApp {
         .detach();
         // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
         let weak = cx.weak_entity();
-        cx.intercept_keystrokes(move |_, window, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -996,7 +996,7 @@ impl CozzleApp {
                 })
                 .map(|t| t.id);
             if let Some(id) = focused {
-                crate::term_activity::note_input(id);
+                crate::term_activity::note_key(id, &event.keystroke);
             }
         })
         .detach();

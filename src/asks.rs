@@ -212,7 +212,7 @@ fn prompt_of(a: &PendingAsk) -> Option<(usize, Prompt)> {
 }
 
 /// Whether a prompt is gone from a terminal with this OSC 7501 state: it was up and the terminal waits no
-/// more, or the user typed there since. "It does not wait" alone is no sign, as the prompt may not be up yet.
+/// more, or the user pressed a key there since (text an app command sent does not count). "It does not wait" alone is no sign, as the prompt may not be up yet.
 fn prompt_gone(status: Option<&str>, prompt: Prompt, typed: Option<std::time::Instant>) -> bool {
     status != Some("blocked") && ((prompt.seen && status.is_some()) || typed.is_some_and(|at| at > prompt.since))
 }
@@ -426,6 +426,10 @@ impl CozzleApp {
     /// Every 0.25 s: drops requests that are no longer pending and releases long-held ones (`sweep`).
     pub(super) fn tick_asks(&mut self, cx: &mut Context<Self>) {
         self.clear_doubts(cx);
+        // A new card is measured in its first frame; the next one uses that (`render_corner`).
+        if self.ask_top.get().is_some_and(|(_, since)| since.elapsed() < TOP_FOR) {
+            cx.notify();
+        }
         if self.asks.is_empty() {
             return;
         }
@@ -490,7 +494,7 @@ impl CozzleApp {
         let mut doubts = std::mem::take(&mut self.ask_doubt);
         doubts.retain(|(tab, _)| self.find_tab(*tab).is_some());
         let waiting: Vec<_> = self.asks.iter().filter_map(prompt_of).map(|(tab, p)| (tab, p.since)).collect();
-        let typed = |tab| crate::term_activity::times(tab).typed;
+        let typed = |tab| crate::term_activity::times(tab).answered;
         let now = std::time::Instant::now();
         let ended = settle_doubts(&mut doubts, &waiting, now, tab_status, typed);
         self.ask_doubt = doubts;
@@ -548,9 +552,10 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// The user went to tab `tab` from a notification or the inbox: its closed cards come back.
+    /// The user went to tab `tab` from a notification or the inbox: its closed cards come back when they are
+    /// the only place to answer. The others have their prompt in the terminal.
     pub(super) fn show_asks(&mut self, tab: usize) {
-        self.asks.iter_mut().filter(|a| a.tab == Some(tab)).for_each(|a| a.hidden = false);
+        self.asks.iter_mut().filter(|a| a.tab == Some(tab) && a.ask.background).for_each(|a| a.hidden = false);
     }
 
     /// 앱에서 답할 수 있는 종류인지. 같은 터미널에 더 오래된 프롬프트가 떠 있으면 키가 그쪽에 들어가니 답하지 않는다.
@@ -1204,7 +1209,10 @@ impl CozzleApp {
         self.corner_probes.borrow_mut().clear();
         let ask = self.render_ask_card(cx);
         let height = f32::from(self.split_ui.bounds.get().size.height);
-        let room = ask.is_none() || height >= CARD_MAX_H + UPDATE_ROOM;
+        let body = f32::from(self.ask_scroll.bounds().size.height);
+        // Not drawn yet: as tall as it can be.
+        let card = if body > 0. { (body + CARD_FRAME).min(CARD_MAX_H) } else { CARD_MAX_H };
+        let room = ask.is_none() || height >= card + UPDATE_ROOM;
         let update = (room && self.updater.read(cx).shown()).then(|| {
             div()
                 .relative()
@@ -1276,7 +1284,9 @@ const CARD_MAX_H: f32 = 460.;
 const CARD_MIN_H: f32 = 220.;
 /// Height kept free for a toast and for the update card below a request card.
 const TOAST_H: f32 = 48.;
-const UPDATE_ROOM: f32 = 440.;
+const UPDATE_ROOM: f32 = 400.;
+/// Height of a request card around its text.
+const CARD_FRAME: f32 = 150.;
 const DETAIL_LINE_H: f32 = 18.;
 
 /// Whether the card lists the options as rows to pick: one question with numbered options that the app
@@ -1944,11 +1954,23 @@ mod ui_tests {
         age_card(&app, cx);
         allow_on_card(&app, cx, seq);
         assert!(rx.try_recv().is_err() && typed(tab).is_empty());
-        // Typing in the terminal answered the first one.
+        // Text sent by a command and a state the prompt never left leave the doubt.
         app.act(cx, move |a, _, cx| {
-            a.ask_doubt.clear();
-            cx.notify();
+            let (w, t) = a.find_tab(tab).expect("the tab");
+            let terminal = a.workspaces[w].tabs[t].terminal.clone().expect("a terminal");
+            terminal.update(cx, |state, cx| state.send_text("x", cx));
+            crate::pty_client::set_test_status(tab, "working");
         });
+        test_ui::wait_until(cx, app.window, |_| crate::term_activity::times(tab).typed.is_some());
+        app.act(cx, move |a, _, cx| {
+            a.tick_asks(cx);
+            assert_eq!(a.ask_doubt.len(), 1);
+            crate::term_activity::note_key(tab, &gpui_kit::Keystroke::parse("y").unwrap());
+            a.tick_asks(cx);
+            assert!(a.ask_doubt.is_empty(), "the user answered it");
+            crate::pty_client::set_test_status(tab, "blocked");
+        });
+        age_card(&app, cx);
         allow_on_card(&app, cx, seq);
         assert_eq!(answer(&rx), "keys");
     }
