@@ -271,5 +271,5 @@ cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>  # s
 cozzle debug status|stack|vars           # the user's debug session: state (starting|running|stopped|ended), reason, at {path,line}; stack frames; the selected frame's scopes and variables
 cozzle debug eval <expression>           # evaluates in the selected frame; asks the user first, shown in their debug console
 cozzle notify <title> [body]
-cozzle guide                              # this guide
+cozzle guide                              # this guide; <command> --help: usage of that command only
 </command_reference>

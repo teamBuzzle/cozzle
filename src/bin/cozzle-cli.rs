@@ -93,6 +93,10 @@ mod tmux_shim;
 #[allow(dead_code)]
 mod remote;
 
+#[path = "../cli_usage.rs"]
+#[allow(dead_code)]
+mod cli_usage;
+
 use agent_skill::{BRIEF, GUIDE};
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -244,6 +248,25 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     i18n::set(settings::Settings::load().language);
+    // A password among the arguments gets its own message before the options are checked.
+    let saves_login = args.len() > 2 && args[..3] == ["browser", "login", "save"];
+    let reviewed = if saves_login && args.iter().any(secret_in_argv) {
+        Err(i18n::tr("cli.login_password_argv").into())
+    } else {
+        cli_usage::Args::parse(&args).review(GUIDE)
+    };
+    // Settled here, so a wrong line or a call for help never reaches the app.
+    match reviewed {
+        Ok(None) => {}
+        Ok(Some(usage)) => {
+            print!("{usage}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("cozzle: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN"))
     else {
         eprintln!("cozzle: {}", i18n::tr("cli.outside_cozzle"));
@@ -313,17 +336,19 @@ fn prompt_from_stdin(mut args: Vec<String>, input: impl std::io::Read) -> Result
 /// 표준 입력으로 받는 비밀값의 최대 크기.
 const MAX_SECRET: u64 = 64 * 1024;
 
+/// A password or 2FA secret given as an argument, which `ps` shows to every user.
+fn secret_in_argv(arg: &String) -> bool {
+    (arg.starts_with("--password") && arg != "--password-stdin")
+        || (arg.starts_with("--totp") && arg != "--totp-secret-stdin")
+}
+
 /// `browser login save`의 비밀번호를 표준 입력에서만 받는다. 명령 인자는 `ps`로 누구나 볼 수 있어
 /// `--password 값`은 거절한다. `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이다.
 /// 돌려주는 값과 오류 글에는 받은 글을 다시 싣지 않는다.
 fn login_secret(args: &[String], tty: bool, input: impl std::io::Read) -> Result<Value, String> {
     use std::io::Read as _;
     use zeroize::Zeroize as _;
-    let in_argv = |a: &String| {
-        (a.starts_with("--password") && a != "--password-stdin")
-            || (a.starts_with("--totp") && a != "--totp-secret-stdin")
-    };
-    if args.iter().any(in_argv) {
+    if args.iter().any(secret_in_argv) {
         return Err(i18n::tr("cli.login_password_argv").into());
     }
     if !args.iter().any(|a| a == "--password-stdin") || tty {

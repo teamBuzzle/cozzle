@@ -69,6 +69,8 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 - `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id를 빠뜨리거나 빈 값을 주면 `self`로 보지 않고 오류를 내요. 그래서 변수가 빈 스크립트가 자기 탭을 건드리지 않아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받아요(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
+- 명령 뒤에 `--help`, `-h`, `help`를 붙이면 그 명령의 사용법만 보여 주고 아무것도 실행하지 않아요. cozzle 밖에서도 돼요. 자유 글 앞에서만 통해요: `cozzle tab run self ls --help`는 `ls --help`를 실행해요.
+- 명령이 받지 않는 옵션은 거절하고 아무것도 실행하지 않아요.
 - 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 써요.
 
