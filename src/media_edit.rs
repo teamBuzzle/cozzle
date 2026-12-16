@@ -28,10 +28,10 @@ const MAX_IMAGE: u64 = 256 * 1024 * 1024;
 
 pub const DAMAGED: &str = "the file or its metadata is damaged; nothing was changed";
 
-pub const PLACE_LEFT: &str = "the place may still be in this file; nothing was changed";
+pub const PLACE_LEFT: &str = "the location may still be in this file; nothing was changed";
 
 /// A motion photo.
-pub const MOTION: &str = "a clip (motion photo) is attached to this picture and may hold the place; nothing was changed";
+pub const MOTION: &str = "a clip (motion photo) is attached to this picture and may hold the location; nothing was changed";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -187,7 +187,7 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
         return Err(format!("cozzle cannot change metadata in {kind} files (only JPEG, PNG, WebP, TIFF, HEIC, AVIF, MP4, MOV){hint}"));
     }
     if edit.drops_place() && names(path).is_some_and(|n| n > 1) {
-        return Err("this file has other names (hard links, maybe in the Trash) that would keep the place; nothing was changed".into());
+        return Err("this file has other names (hard links, maybe in the Trash) that would keep the location; nothing was changed".into());
     }
     if crate::media::is_video(path) {
         return replace(path, trash, |copy| {
@@ -368,7 +368,7 @@ fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
 const UNREADABLE: &str = "cozzle cannot read this kind of picture, so it cannot check the result; nothing was changed";
 
 fn bare_profile(old: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
-    const TABLES: &str = "this file has a color profile that cozzle cannot check for a place; nothing was changed";
+    const TABLES: &str = "this file has a color profile that cozzle cannot check for a location; nothing was changed";
     old.map(|old| crate::media_profile::bare(&old).ok_or_else(|| TABLES.to_owned())).transpose()
 }
 
@@ -712,7 +712,7 @@ fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
         return Err(UNKNOWN.into());
     }
     if next != 0 || entries.iter().any(|(tag, _)| matches!(*tag, SUB_IFDS | OLD_JPEG)) {
-        return Err("this TIFF file has more than one picture, and each may hold the place; nothing was changed".into());
+        return Err("this TIFF file has more than one picture, and each may hold the location; nothing was changed".into());
     }
     // Values in the byte order of the new file.
     let value = |entry: usize| -> Option<(u16, Vec<u8>)> {
@@ -1078,7 +1078,7 @@ pub fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>, d
     }
     if !drops_hdr && crate::media_edit_video::contains(&streams[end..], &[0xff, 0xd8, 0xff]) {
         return Err(format!(
-            "this photo holds further pictures, such as HDR data, which may hold the place and would be lost for good; nothing was \
+            "this photo holds further pictures, such as HDR data, which may hold the location and would be lost for good; nothing was \
              changed; only if the user agrees to lose them, add {DROP_HDR}"
         ));
     }
@@ -1477,10 +1477,10 @@ pub fn command(
     const LONG: &str = "too long to be listed before it goes; remove it first; nothing was changed";
     const LIMIT: &str = "only the details of the file are cleaned, not what the content shows or says, nor data someone hid in the \
                          picture or stream itself";
-    const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
+    const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the location; check the \
                         values in also_removed and set the harmless ones again";
-    const STILL_THERE: &str = "the file is as it was, and a place in it is still there";
-    const KEPT: &str = "the original in the Trash still has everything, also the place";
+    const STILL_THERE: &str = "the file was not changed; any location in it is still there";
+    const KEPT: &str = "the original in the Trash still has everything, also any location";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all [--drop-hdr]; \
                          [--replace-for-good] for set and remove";
     let [action, file, rest @ ..] = words else { return Err(USAGE.into()) };
@@ -1510,7 +1510,7 @@ pub fn command(
     }
     if let Some(edit) = &edit {
         let done = apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)));
-        done.map_err(|why| if edit.drops_place() { format!("{why}; {STILL_THERE}") } else { why })?;
+        done.map_err(|why| if edit.drops_place() { format!("{}; {STILL_THERE}", why.trim_end_matches("; nothing was changed")) } else { why })?;
     }
     let (details, problem) = if crate::media::is_video(&path) {
         let (details, read) = crate::media::load_video(&path);

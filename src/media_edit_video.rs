@@ -31,7 +31,7 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
     let body = damaged(video::body(original, old))?;
     let mut index = if edit.drops_place() {
         if tops.iter().any(|t| matches!(&t.kind, b"moof" | b"mfra")) {
-            return Err("this video is stored in pieces, and each may hold the place; nothing was changed".into());
+            return Err("this video is stored in pieces, and each may hold the location; nothing was changed".into());
         }
         check_tracks(&body)?;
         check_streams(original, &tops, &body)?;
@@ -110,7 +110,7 @@ fn check_tracks(index: &[u8]) -> Result<()> {
         let kind = child(track, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12)).unwrap_or(b"none");
         if !KNOWN.contains(&kind) {
             let kind = String::from_utf8_lossy(kind);
-            return Err(format!("this video has a data track ({kind}) that may record the place; nothing was changed"));
+            return Err(format!("this video has a data track ({kind}) that may record the location; nothing was changed"));
         }
         if boxes(track).any(|(kind, _)| kind == b"uuid") {
             return Err(UNKNOWN_PART.into());
@@ -119,9 +119,9 @@ fn check_tracks(index: &[u8]) -> Result<()> {
     Ok(())
 }
 
-const UNKNOWN_PART: &str = "this video has parts cozzle does not know, which may hold the place or decide how it plays; nothing was changed";
+const UNKNOWN_PART: &str = "this video has parts cozzle does not know, which may hold the location or decide how it plays; nothing was changed";
 
-const HIDDEN_DATA: &str = "this video has hidden data between its streams that may hold the place; nothing was changed";
+const HIDDEN_DATA: &str = "this video has hidden data between its streams that may hold the location; nothing was changed";
 
 /// Refuses a video with data among its streams that no track owns: some cameras hide the place of every
 /// second there.

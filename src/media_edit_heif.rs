@@ -15,7 +15,7 @@ use crate::media_edit_video::{all_boxes, boxed, contains, format_part};
 use crate::media_meta::{self as meta, RDF, names_place_in, xmp_document};
 use crate::media_video::{Top, top_boxes};
 
-const UNKNOWN: &str = "this picture has parts cozzle does not know, which may hold the place or decide how it looks; nothing was changed";
+const UNKNOWN: &str = "this picture has parts cozzle does not know, which may hold the location or decide how it looks; nothing was changed";
 const XMP_TYPE: &[u8] = b"application/rdf+xml";
 /// Boxes that hold the places of items, or nothing.
 const STORES: [&[u8]; 3] = [b"mdat", b"free", b"skip"];
