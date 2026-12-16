@@ -25,6 +25,8 @@ mod agent_state;
 mod ai_edits;
 mod audit;
 mod app;
+#[cfg(target_os = "windows")]
+mod app_messages_win;
 mod checkpoints;
 mod avatar;
 mod background;
@@ -255,6 +257,9 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
+            // Before anything can make a web view.
+            #[cfg(target_os = "windows")]
+            app_messages_win::install(cx);
             // 화면 글의 언어. 메뉴 막대·창을 그리기 전에 정한다.
             i18n::set(settings::Settings::load().language);
             gpui_kit::init(cx);
