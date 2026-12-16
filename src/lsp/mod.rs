@@ -1254,17 +1254,16 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
             control_button(SharedString::from(format!("lsp-install-{id}")), label, true)
                 .on_click(move |_, window, cx| install(id, window, cx))
         };
-        // (점 색, 아래 설명, 설명이 실패인지, 오른쪽)
-        let (dot, detail, failed, action): (Rgba, SharedString, bool, Option<AnyElement>) =
+        // (detail line, whether it is a failure, right side). A healthy server shows no mark;
+        // only a failure gets an icon (status-dots.md).
+        let (detail, failed, action): (SharedString, bool, Option<AnyElement>) =
             match (&found, progress) {
                 (_, Some(true)) => (
-                    crate::theme::text_muted(),
                     tr("lsp.settings.installing_detail").into(),
                     false,
                     Some(caption(tr("lsp.settings.installing")).into_any_element()),
                 ),
                 (None, Some(false)) => (
-                    crate::theme::deleted(),
                     tr("lsp.settings.install_failed").into(),
                     true,
                     Some(install_button(tr("lsp.settings.retry")).into_any_element()),
@@ -1273,18 +1272,16 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                     let path: SharedString = path.display().to_string().into();
                     match failures.get(server.id) {
                         _ if running.contains(&server.id) => (
-                            crate::theme::added(),
                             path,
                             false,
                             Some(caption(tr("lsp.settings.running")).into_any_element()),
                         ),
-                        Some(error) => (crate::theme::deleted(), error.clone().into(), true, None),
-                        None => (crate::theme::added(), path, false, None),
+                        Some(error) => (error.clone().into(), true, None),
+                        None => (path, false, None),
                     }
                 }
                 (None, None) => match servers::install_plan(server) {
                     Some(Ok((how, _))) => (
-                        crate::theme::control_off(),
                         tr_args("lsp.settings.via", &[("tool", &how.tool)]).into(),
                         false,
                         Some(install_button(tr("lsp.settings.install")).into_any_element()),
@@ -1292,7 +1289,6 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                     Some(Err(need)) => {
                         let help = need.help;
                         (
-                            crate::theme::control_off(),
                             tr_args("lsp.settings.needs", &[("tool", &need.tool)]).into(),
                             false,
                             Some(
@@ -1319,7 +1315,7 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                             ),
                         )
                     }
-                    None => (crate::theme::control_off(), "".into(), false, None),
+                    None => ("".into(), false, None),
                 },
             };
         servers_group = servers_group.child(
@@ -1330,7 +1326,6 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(dot))
                 .child(
                     div()
                         .flex_1()
@@ -1340,13 +1335,26 @@ pub fn settings_panel(open_tabs: &[usize], install: InstallAction) -> Div {
                         .gap(px(2.))
                         .child(server.label)
                         .when(!detail.is_empty(), |d| {
-                            d.child(
+                            d.child(if failed {
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(4.))
+                                    .child(
+                                        svg()
+                                            .path("icons/circle-x.svg")
+                                            .flex_shrink_0()
+                                            .mt(px(1.))
+                                            .size(px(12.))
+                                            .text_color(crate::theme::deleted()),
+                                    )
+                                    .child(caption(detail).text_color(crate::theme::deleted()))
+                                    .into_any_element()
+                            } else {
                                 caption(detail)
-                                    .when(found.is_some() && !failed, |c| {
-                                        c.font_family(crate::theme::mono_font())
-                                    })
-                                    .when(failed, |c| c.text_color(crate::theme::deleted())),
-                            )
+                                    .when(found.is_some(), |c| c.font_family(crate::theme::mono_font()))
+                                    .into_any_element()
+                            })
                         }),
                 )
                 .children(action),

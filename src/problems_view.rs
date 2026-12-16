@@ -21,14 +21,6 @@ pub(super) struct FileProblems {
     pub problems: Vec<Problem>,
 }
 
-fn severity_icon(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "circle-x",
-        Severity::Warning => "triangle-alert",
-        Severity::Info | Severity::Hint => "info",
-    }
-}
-
 /// `--severity error|warning`: the least severe level to list.
 fn parse_severity(name: Option<&str>) -> Result<Severity, String> {
     match name {
@@ -216,7 +208,7 @@ impl CozzleApp {
             .cursor_pointer()
             .hover(|s| s.bg(theme::row_hover()))
             .on_click(cx.listener(move |this, _, window, cx| this.go_to_place(&place, window, cx)))
-            .child(icon(severity_icon(severity), 13., severity.color()))
+            .child(icon(severity.icon(), 13., severity.color()))
             .child(div().flex_1().min_w(px(0.)).truncate().text_color(theme::text()).child(message))
             .child(
                 div()

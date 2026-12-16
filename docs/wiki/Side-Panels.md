@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Right panel"
-description: "The Files, Source Control, Search, Problems, Agent and Notifications sections of the right panel."
+description: "The Files, Changes, Search, Problems, Agent and Notifications sections of the right panel."
 tags: [files, git, search, agent, notifications]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -51,14 +51,14 @@ The right panel works on the current workspace. Choose a section with the icons 
 
 The bar at the top has three parts:
 
-1. **Files**, **Source Control**, **Search** and **Agent**.
+1. **Files**, **Changes**, **Search** and **Agent**.
 2. **⋯ Editor Tools**, which opens **Problems** and **Debug**. **Problems** also shows on the bar with a red count while there are problems, and **Debug**, with its icon at play, while a debug session runs.
 3. Notifications, Settings and the panel button, dimmed at the right.
 
 | Section | Shortcut | Contents |
 |---|---|---|
 | Files | `⇧⌘E` | Folder tree with Git status |
-| Source Control | `⇧⌘G` | Commit, sync, stage and discard per repository |
+| Changes | `⇧⌘G` | Commit, sync, stage and discard per repository |
 | Search | `⇧⌘F` | Text search in the workspace |
 | Problems (**⋯**) | | Problems of open files, by file |
 | Debug (**⋯**) | | See [Debugger](File-Editor.md#debugger) |
@@ -142,9 +142,9 @@ At the start of each agent turn, cozzle takes a checkpoint of the workspace file
 - A checkpoint is a commit under `refs/cozzle/checkpoints/<tab key>/<time>`, made with a temporary index. Your index, branches, stash and reflog do not change, and the Git graph does not show these refs. `git log --all` does.
 - Agents can list, compare and restore them with [`cozzle checkpoint`](Cozzle-CLI.md); a restore from an agent waits for your **Allow** on the request card.
 
-## Source Control
+## Changes
 
-Source Control shows one block per Git repository in the workspace. Blocks with changes come first. With several repositories, click a block header to fold or unfold it.[^scm]
+The Changes panel shows one block per Git repository in the workspace. Blocks with changes come first. With several repositories, click a block header to fold or unfold it.[^scm]
 
 To commit:
 
@@ -237,8 +237,8 @@ Agents read the same list with `cozzle diagnostics` ([Cozzle CLI](Cozzle-CLI.md#
 The Agent section is laid out like [Settings](Settings.md): a list of sections on the left, and the chosen section on the right.
 
 1. Pick an agent at the top. [Which agents get a tab](#which-agents-get-a-tab) depends on your computer and the project.
-2. Pick a section on the left. **Sessions** sits apart at the bottom.
-3. Type in the search box to narrow the section you are on.
+2. Pick a section on the left. **Sessions** sits apart at the bottom. When the panel is wide, each section shows how many items it has; a section with none shows no number.
+3. Type in the search box. On a configuration section, it searches every configuration section at once and lists the matches under each section's name and count. On **Sessions**, it narrows the sessions.
 
 ### Which agents get a tab
 
@@ -273,7 +273,7 @@ The configuration sections show what the picked agent loads in the workspace.[^a
 | MCP | MCP servers |
 | Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
-- Items are grouped in one card per scope (**Project**, **Parent Folder**, **User**, **Managed**, **Plugin**), with the number of items in each. Empty cards are hidden.
+- Items are grouped in one card per scope (**Project**, **Parent Folder**, **User**, **Managed**, **Plugin**), with the number of items in each. Empty cards are hidden. A card with more than 5 items shows the first 5; click **Show all** to see the rest.
 - Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
 - Each row shows the name and a one-line description when there is one.
 - Items from enabled Claude Code plugins appear as `<plugin>:<name>`.
@@ -339,7 +339,7 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 |---|---|
 | A terminal program, an agent waiting for input, `cozzle notify` from a terminal tab | That tab |
 | A file changed on disk, a file failed to open or save | The editor tab of that file, or the file list of its workspace |
-| A commit or push result | The Git graph tab of that repository, or Source Control |
+| A commit or push result | The Git graph tab of that repository, or the Changes panel |
 | A Git graph action | That Git graph tab |
 | A terminal that exited abnormally, a file action that failed | That workspace |
 | Project settings that cozzle ignored or could not save | Settings |
@@ -349,7 +349,7 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 - If the tab or workspace is closed, the row shows **Tab closed** or **Already closed** and you cannot click it.
 - Tabs keep their number across restarts (it is saved with the session), so an operating system notification left from an earlier run still goes to its tab.
 
-Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
+Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread; point at it to see how many. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
 
 **Needs You** at the top of the list gathers, from all workspaces, the requests cozzle can answer (oldest first), the agents that wait for an answer in the terminal, and the turns that finished while you were away. Click one to go to its tab. cozzle keeps the latest 100. Click **Clear all** or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** and **Clear This Notification**.
 

@@ -25,6 +25,8 @@ const CARD_MAX_W: f32 = 520.;
 const CARD_MAX_H: f32 = 320.;
 /// End-of-line problem messages are cut to this many characters.
 const INLINE_CHARS: usize = 120;
+/// The severity icon in the gutter, small enough to stay left of the line numbers.
+const GUTTER_ICON: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
@@ -41,6 +43,15 @@ impl Severity {
             Severity::Warning => crate::theme::modified(),
             Severity::Info => crate::theme::accent(),
             Severity::Hint => crate::theme::text_muted(),
+        }
+    }
+
+    /// A shape per severity, so the mark does not rely on color alone (status-dots.md).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Severity::Error => "circle-x",
+            Severity::Warning => "triangle-alert",
+            Severity::Info | Severity::Hint => "info",
         }
     }
 
@@ -434,15 +445,15 @@ impl Render for Overlay {
         for (row, end, height) in &marks {
             let Some(d) = by_row.get(row) else { continue };
             let color = d.severity.color();
-            // A small mark in the gutter's left edge.
+            // A small severity icon in the gutter's left edge.
             layer = layer.child(
-                div()
+                svg()
+                    .path(format!("icons/{}.svg", d.severity.icon()))
                     .absolute()
-                    .left(px(4.))
-                    .top(end.y + (*height - px(6.)) / 2.)
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(color),
+                    .left(px(2.))
+                    .top(end.y + (*height - px(GUTTER_ICON)) / 2.)
+                    .size(px(GUTTER_ICON))
+                    .text_color(color),
             );
             // The message after the line, dim; skipped on hints and when turned off.
             if inline && d.severity != Severity::Hint {
@@ -626,12 +637,12 @@ impl Overlay {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        div()
+                        svg()
+                            .path(format!("icons/{}.svg", d.severity.icon()))
                             .flex_shrink_0()
-                            .mt(px(5.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(d.severity.color()),
+                            .mt(px(2.))
+                            .size(px(12.))
+                            .text_color(d.severity.color()),
                     )
                     .child(
                         div()

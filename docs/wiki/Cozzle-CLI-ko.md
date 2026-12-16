@@ -214,7 +214,7 @@ cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 
 cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
 ```
 
-`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.
+`pr status`는 변경 사항 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.
 
 ## 브라우저
 

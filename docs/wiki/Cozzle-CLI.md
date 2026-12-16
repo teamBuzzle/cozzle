@@ -216,7 +216,7 @@ cozzle issue start <number>         # worktree and branch issue-<n>-<title>, tab
 cozzle issue queue                  # running (issue, tab), waiting and done issue numbers
 ```
 
-`pr status` answers from what the Git panel read in the last minute when it can, so it does not always ask the host. `pr checks` has logs on GitHub and GitLab only.
+`pr status` answers from what the Changes panel read in the last minute when it can, so it does not always ask the host. `pr checks` has logs on GitHub and GitLab only.
 
 ## Browser
 
