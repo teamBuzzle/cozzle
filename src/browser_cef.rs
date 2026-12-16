@@ -1168,7 +1168,7 @@ wrap_load_handler! {
             }
             page.navigated(&url);
             *page.0.url.borrow_mut() = url;
-            self.shared.send(Notice::Committed);
+            self.shared.send(Notice::Committed(crate::extensions::gone()));
             self.shared.send(Notice::Moved);
         }
 

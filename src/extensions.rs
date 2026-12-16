@@ -12,7 +12,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -353,7 +352,10 @@ impl ProfileGate {
             }
             return false;
         };
-        self.loaded.insert(id, reach);
+        // The new one took its place, and the old one's scripts live on in the open documents.
+        if self.loaded.insert(id, reach).is_some() {
+            went();
+        }
         wanted
     }
 
@@ -435,19 +437,19 @@ pub fn injects_into(session: Option<&str>, url: &str) -> bool {
 }
 
 thread_local! {
-    /// When an extension last went. Its scripts live on in the open documents until those reload.
-    static WENT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// How many extensions went or were replaced in this run. Their scripts live on in the documents that
+    /// were open then, so each document is stamped with the count it began at (`browser::epoch_script`).
+    static GONE: Cell<u32> = const { Cell::new(0) };
 }
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
-fn went() {
-    WENT.set(Some(Instant::now()));
+pub fn went() {
+    GONE.set(GONE.get().saturating_add(1));
 }
 
-/// Whether the document `committed` at that time may still run the code of an extension that went since,
-/// or of a user script that ran at `script`. None: no document was reported yet.
-pub fn needs_reload(committed: Option<Instant>, script: Option<Instant>) -> bool {
-    [WENT.get(), script].into_iter().flatten().any(|at| committed.is_none_or(|from| from <= at))
+/// A document with an older stamp may still run the code of an extension that went.
+pub fn gone() -> u32 {
+    GONE.get()
 }
 
 /// Ids of extensions in the WebView2 profile of `session` that cozzle neither loaded nor knows, for the
@@ -1444,7 +1446,9 @@ mod webkit {
                     ));
                     return;
                 }
-                CONTEXTS.with_borrow_mut(|contexts| contexts.insert(id.clone(), context));
+                if CONTEXTS.with_borrow_mut(|contexts| contexts.insert(id.clone(), context)).is_some() {
+                    super::went();
+                }
             }
         });
         let path = NSString::from_str(&dir.to_string_lossy());
@@ -1540,8 +1544,6 @@ mod webkit {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use std::time::Instant;
-
     use super::{
         STORE, Store, applies, crx_zip, install_user_script, list_json, match_pattern,
         ProfileGate, parse_header, reach, read_manifest, slug, tr, unpack, user_script_code,
@@ -1571,17 +1573,18 @@ mod tests {
     }
 
     #[test]
-    fn a_document_from_before_a_removal_counts_until_it_reloads() {
-        use super::needs_reload;
-        let old = Some(Instant::now());
-        let new = Some(Instant::now() + std::time::Duration::from_secs(1));
-        assert!(!needs_reload(old, None) && !needs_reload(None, None), "nothing went");
-        // A user script that ran in this document, also when it was turned off since.
-        assert!(needs_reload(old, old) && needs_reload(None, old));
-        assert!(!needs_reload(new, old), "a new document");
-        super::went();
-        assert!(needs_reload(old, None) && needs_reload(None, None));
-        assert!(!needs_reload(new, None));
+    fn an_add_that_replaces_an_extension_counts_as_one_that_went() {
+        let reach = |host: &str| Some(vec![format!("https://{host}/*")]);
+        let mut gate = ProfileGate::default();
+        gate.cleared(Ok(false));
+        gate.adding("x".into());
+        gate.added("x".into(), reach("a.test"));
+        assert_eq!(super::gone(), 0, "the first one replaced nothing");
+        // The update no longer reaches a.test, but the old version still runs in its open pages.
+        gate.adding("x".into());
+        gate.added("x".into(), reach("b.test"));
+        assert!(!gate.reaches("https://a.test/login"));
+        assert_eq!(super::gone(), 1);
     }
 
     #[test]

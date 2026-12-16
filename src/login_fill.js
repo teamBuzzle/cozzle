@@ -13,6 +13,10 @@
     return done({ ok: false, error: "페이지가 다른 사이트로 바뀌어 채우지 않았습니다" });
   if (a.mode !== "probe" && window.__cozzleScripted)
     return done({ ok: false, error: "에이전트가 `browser eval`로 손댄 페이지라 로그인 정보를 채우지 않았습니다. `cozzle browser reload`로 다시 연 뒤, 그 페이지에 eval·html을 돌리기 전에 `cozzle browser login`을 먼저 부르세요" });
+  // Code of a user script, or of an extension that went after this document began, may still run here.
+  const epoch = window.__cozzleEpoch;
+  if (a.mode !== "probe" && (window.__cozzleInjected || (typeof epoch === "number" ? epoch : 0) < a.gone))
+    return done({ ok: false, error: a.reload });
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);

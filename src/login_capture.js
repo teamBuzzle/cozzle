@@ -3,15 +3,20 @@
 // eval` can neither read what it holds nor reach its message handler.
 // Only what the user typed counts: each field remembers the value its last trusted input event left, so
 // a value set by script (an agent's `type`/`fill`, a saved-login fill) does not match. A document an
-// agent acted on (`__cozzleAgent`) or scripted (`__cozzleScripted`) reports no secrets. A page can still
+// agent acted on (`__cozzleAgent`) or scripted (`__cozzleScripted`), or a user script ran in
+// (`__cozzleInjected`), reports no secrets. A page can still
 // make the browser type into its own fields; that shows it nothing new, and the user has to press Save.
 (() => {
+  // A document left without its stamp (browser.rs `epoch_script`) may come back from the page cache, and
+  // must not get a newer one then. A page element can take the name, so only a number counts.
+  const epoch = () => (typeof window.__cozzleEpoch === "number" ? window.__cozzleEpoch : 0);
+  if (window.top === window) window.addEventListener("pagehide", () => (window.__cozzleEpoch = epoch()));
   if (window.top !== window || window.__cozzleCapture || location.protocol !== "https:") return;
   window.__cozzleCapture = true;
   const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cozzleLogin;
   if (!handler) return;
   const send = (message) => handler.postMessage(JSON.stringify(message));
-  const byAgent = () => !!(window.__cozzleAgent || window.__cozzleScripted);
+  const byAgent = () => !!(window.__cozzleAgent || window.__cozzleScripted || window.__cozzleInjected);
 
   const typed = new WeakMap();
   // Fields that were password fields once, never taken off: "show password" turns them into text fields,
@@ -196,6 +201,7 @@
       isChange: password.isChange,
       // Only passwords on the form: a reset, not a sign-up whose account was not found.
       bare: !accountFields(inputs).length,
+      epoch: epoch(),
     });
     watch(filled, isNew);
   };

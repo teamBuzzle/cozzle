@@ -46,6 +46,7 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
   Object.assign(window, {
     window,
     top: window,
+    addEventListener: (type, f) => (listeners[type] = f),
     location: { protocol },
     Element,
     HTMLInputElement,
@@ -79,6 +80,7 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
       fire("input", inputs[i], { isTrusted });
     },
     load: () => fire("DOMContentLoaded"),
+    leave: () => fire("pagehide"),
     submit: (isTrusted = true) => fire("submit", form, { isTrusted }),
     click: (innerText, more) => fire("click", new Element({ isButton: true, innerText, form, ...more })),
     add(f) {
@@ -153,7 +155,7 @@ const offered = [
   ["current password filled by the app", [pw(undefined, { value: "c", autocomplete: "current-password" }), pw("n"), pw("n")], "", "n", CHANGE],
 ];
 for (const [shape, fields, username, password, flags] of offered)
-  assert.deepStrictEqual(submitted(fields), { kind: "submitted", username, password, ...flags }, shape);
+  assert.deepStrictEqual(submitted(fields), { kind: "submitted", username, password, ...flags, epoch: 0 }, shape);
 
 const refused = [
   ["confirmation differs", [text("id", "me"), pw("p"), pw("q")]],
@@ -226,6 +228,27 @@ for (const account of [
   assert.deepStrictEqual([m.username, m.password, m.isNew], [account.v, "p", true], `${account.name} ${account.placeholder}`);
 }
 assert.strictEqual(submitted([text("id", "me"), pw("p"), pw("p", { placeholder: "Passwort noch einmal eingeben" })]).password, "p");
+// A user script ran here: no secrets. Otherwise the submit carries the stamp of its own document.
+{
+  const p = page([text("id", "me"), pw("p")]);
+  p.submit();
+  assert.strictEqual(p.sent.at(-1).epoch, 0, "no stamp yet");
+  p.window.__cozzleEpoch = 3;
+  p.submit();
+  assert.strictEqual(p.sent.at(-1).epoch, 3);
+  p.leave();
+  assert.strictEqual(p.window.__cozzleEpoch, 3);
+  p.window.__cozzleInjected = true;
+  p.submit();
+  assert.deepStrictEqual(p.sent.at(-1), { kind: "submitted", agent: true });
+}
+// Left before its stamp, also when a page element has that name: never a newer stamp after a return.
+for (const before of [undefined, {}]) {
+  const p = page([]);
+  p.window.__cozzleEpoch = before;
+  p.leave();
+  assert.strictEqual(p.window.__cozzleEpoch, 0);
+}
 // An agent changed the page after the submit.
 {
   const p = page([text("id", "me"), pw("p"), pw("p")]);
