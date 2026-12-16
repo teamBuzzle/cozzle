@@ -4738,9 +4738,13 @@ impl CozzleApp {
     /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
     /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
     /// 업데이트 카드는 오래 떠 있을 수 있어 페이지를 비우지 않는다(운영체제 알림이 따로 간다).
+    /// A request card waits for an answer, so the page makes room for it there too.
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
         let covered = !OVERLAYS_ABOVE_PAGE
-            && (self.strip_menu || self.menu.is_some() || self.palette.is_some());
+            && (self.strip_menu
+                || self.menu.is_some()
+                || self.palette.is_some()
+                || self.asks.iter().any(|a| self.ask_card_shown(a)));
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {

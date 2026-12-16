@@ -411,11 +411,48 @@ Some changes wait for you on the request card, which shows the old and new value
 | Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | Never | All other settings, and making a safeguard stricter |
 
+## Image and video details
+
+`cozzle media` reads and changes the details stored in an image or video file of the workspace. An open [viewer](File-Editor.md#view-an-image) shows the change.
+
+```sh
+cozzle media info photo.jpg
+cozzle media set photo.jpg title="First snow" author="Kim" keywords="snow, hill"
+cozzle media set clip.mp4 date_taken="2026-12-16 09:30:00"
+cozzle media set photo.jpg title=
+cozzle media remove photo.jpg location
+cozzle media remove photo.jpg all
+```
+
+| Field | JPEG, PNG, WebP, TIFF, HEIC, AVIF | MP4, M4V, MOV | Other formats |
+|---|---|---|---|
+| `title`, `description`, `author`, `copyright`, `keywords`, `date_taken` | Set and remove | Set and remove | Read only |
+| `location` | Remove | Remove | Read only |
+| `all` (the fields above, plus camera, lens and exposure) | Remove | Remove | Read only |
+| Dimensions, duration, codec and other facts of the content | Read only | Read only | Read only |
+
+- The picture and the streams are copied as they are, without compressing them again. cozzle decodes an image before and after the change and refuses a change that would alter it. For HEIC and AVIF it compares the packed data of every picture instead, and where the system can open the file, also what the system shows.
+- The new file replaces the old one in one step, so an error leaves the original as it was. The original goes to the Trash as `photo original.jpg`, and the answer says `original: trash`.
+- **The original in the Trash still has the location** and everything else that was removed. Empty the Trash when you no longer need it.
+- When the original can't go to the Trash (a network drive, a drive without hard links such as exFAT, or Linux without `gio`), cozzle refuses the change. Add `--replace-for-good` to replace the original without a copy. cozzle then asks you on the request card first, because that can't be undone.
+- `remove all` keeps the rotation and the color profile, because they decide how the picture looks.
+- A file outside the workspace is refused.
+- Removing the location removes other details as well, because no check can tell which text names a location. The picture or the streams, the colors of the color profile and the date taken stay, and in images other than TIFF the exposure. Title, description, author, copyright, keywords, camera and lens go. The answer lists the old values in `also_removed`, so you can set the harmless ones again. On macOS, Finder comments and tags go as well.
+- cozzle then reads the new file again. If it finds a sign of a location, it reports an error and keeps the original. This check finds the usual forms, not every possible one.
+- Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip (a motion photo), several pages in a TIFF, a second index, or a part cozzle does not know, as in some spatial videos, may hold the location. It is also refused when the file has a second name (a hard link), a color profile made of tables, or a text too long for the answer. Remove that text first. cozzle may refuse videos recorded on an iPhone, because they can have such a data track. A refused file is not changed, and any location in it is still there.
+- HEIC photos, the usual format of iPhones, keep their HDR data and depth picture when the location goes. The HDR part is not tested yet with an original HEIC photo, so look at the result on an HDR screen before you empty the Trash. Numbers that a photo editor needs to change a portrait's blur or a photographic style later are removed.
+- The clip of a Live Photo is a file of its own (`.mov`) with its own location. Remove it there too. After the change, the photo and the clip no longer belong together as a Live Photo.
+- A JPEG photo from a phone or camera often holds further pictures, such as HDR data and previews. Removing the location would lose them, so cozzle refuses first and says so. Add `--drop-hdr` to go on: `cozzle media remove photo.jpg location --drop-hdr`. The photo may then look less bright on an HDR screen, and only the original in the Trash still has the data.
+- Removing cleans only the details of the file. It doesn't remove a location the picture shows or the sound names, nor data someone hid in the picture or stream itself.
+- A video whose streams can't be moved to make room is refused with the reason.
+
 ## Other commands
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
 cozzle media info <file>               # details of an image or video in this workspace (format, dimensions, duration, camera, location, ...)
+cozzle media set <file> <field>=<value>... [--replace-for-good]   # change its details; an empty value removes one; the original goes to the Trash
+cozzle media remove <file> <field>...|all [--drop-hdr] [--replace-for-good]  # remove details, such as the location
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)

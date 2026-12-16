@@ -55,6 +55,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("open", &["--line", "--focus"]),
     ("diagnostics", &["--file", "--severity"]),
     ("settings", &["--scope"]),
+    ("media set", &["--replace-for-good"]),
+    ("media remove", &["--replace-for-good", "--drop-hdr"]),
     ("git", &["--repo"]),
     ("git log", &["--repo", "--limit"]),
     ("git stage", &["--repo", "--all"]),

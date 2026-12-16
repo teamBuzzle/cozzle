@@ -1333,6 +1333,7 @@
   "app.ask.session_rules": "„Für Sitzung erlauben“ gilt auch für: {rules}",
   "app.ask.card_setting": "{agent} möchte eine Einstellung ändern",
   "app.ask.card_action": "{agent} möchte einen Befehl ausführen",
+  "app.ask.card_media": "{agent} möchte eine Datei ändern, ohne das Original zu behalten",
   "app.ask.new_value": "Neu: {value}",
   "app.ask.old_value": "Jetzt: {value}",
   "app.alert.agent_setting": "{agent} hat eine Einstellung geändert",

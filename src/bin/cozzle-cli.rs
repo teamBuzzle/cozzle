@@ -696,7 +696,7 @@ fn absolute_open_path(args: &[String]) -> Vec<String> {
         }
         return out;
     }
-    // `media info <file>` too.
+    // `media info|set|remove <file>` too.
     if args.first().map(String::as_str) == Some("media") {
         if let Some(path) = out.get_mut(2)
             && let Ok(full) = std::path::absolute(&*path)
@@ -1721,8 +1721,8 @@ mod tests {
             absolute_open_path(&args(&["tab", "x"])),
             args(&["tab", "x"])
         );
-        let out = absolute_open_path(&args(&["media", "info", "a.png"]));
-        assert!(std::path::Path::new(&out[2]).is_absolute());
+        let out = absolute_open_path(&args(&["media", "set", "a.png", "title=b.png"]));
+        assert!(std::path::Path::new(&out[2]).is_absolute() && out[3] == "title=b.png");
         let out = absolute_open_path(&args(&["diagnostics", "--severity", "error", "--file", "src/a.ts"]));
         assert_eq!(&out[..4], &args(&["diagnostics", "--severity", "error", "--file"])[..]);
         let path = std::path::Path::new(&out[4]);

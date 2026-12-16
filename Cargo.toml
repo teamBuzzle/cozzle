@@ -87,6 +87,8 @@ ghostty-vt = { version = "0.9", features = ["png"] }
 toon-format = { version = "0.7.0", default-features = false }
 wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 # Image viewer tabs (`media.rs`): the version and formats gpui already builds. `shot` writes PNGs with it.
+# The PNG decoder does not tell where a packed stream ends.
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 # Draws SVG files with no access to other files (`media_svg.rs`) and reads XMP. The version and features gpui builds.
 resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
@@ -213,3 +215,6 @@ debug = false
 # Drop this when the upstream crate collects them without recursion.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# gpui-fast-windows with one fix: the window draws below its child windows, not over them, so web views
+# are visible on Windows. Drop this with gpui-fast 0.1.19, which does the same.
+gpui-fast-windows = { path = "vendor/gpui-fast-windows" }

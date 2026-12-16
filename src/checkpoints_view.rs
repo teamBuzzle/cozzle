@@ -34,7 +34,8 @@ pub(super) struct Checkpoints {
 const CARD_FILES: usize = 1000;
 
 impl CozzleApp {
-    fn tab_root(&self, tab: usize) -> Option<PathBuf> {
+    /// The root of a tab's workspace on this computer.
+    pub(super) fn tab_root(&self, tab: usize) -> Option<PathBuf> {
         let (w, _) = self.find_tab(tab)?;
         let ws = &self.workspaces[w];
         // An SSH workspace's files are on the other host.
