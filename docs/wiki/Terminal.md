@@ -109,14 +109,14 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 
 Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
 
-Click a web address, including a link a program marks with OSC 8, to get those three items as a small menu. `⌘`-click opens it in the default browser at once. Both work while a program that uses the mouse, such as Claude Code or Vim, is running, and the click on the address does not reach that program.[^term-link]
+Click a web address, including a link a program marks with OSC 8, to get those three items as a small menu. `⌘`-click (`Ctrl`-click on Linux and Windows) opens it in the default browser at once. Both work while a program that uses the mouse, such as Claude Code or Vim, is running, and the click on the address does not reach that program.[^term-link]
 
 ### See an image by its path
 
 Claude Code and other programs print only the path of a picture. To see the picture:
 
 1. Rest the pointer on the path. After about a third of a second a small preview appears beside it, with the file's real name and folder. It goes away when the pointer leaves.
-2. `⌘`-click the path to open the image in its viewer tab ([File editor](File-Editor.md)).
+2. `⌘`-click the path (`Ctrl`-click on Linux and Windows) to open the image in its viewer tab ([File editor](File-Editor.md)). On Linux and Windows, a program that uses the mouse gets `Ctrl`-click itself; click with the `Super` or `Windows` key there.
 
 A plain click and selecting text work as before, also in programs that use the mouse.[^term-image]
 
