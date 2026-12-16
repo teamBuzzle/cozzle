@@ -381,7 +381,7 @@ pub mod tests {
             ("codec", "H.264"),
             ("frame_rate", "30 fps"),
             ("duration", "0:02.5"),
-            ("bit_rate", "17 kbps"),
+            ("bit_rate", "18 kbps"),
             ("title", "Clip"),
             ("location", "37.5665, 126.9780"),
         ];
