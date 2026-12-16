@@ -78,6 +78,14 @@ sig_url=$(printf '%s\n' "$urls" | grep '/SHA256SUMS\.txt\.sig$' | head -n 1 || t
 [ -n "$file_url" ] && [ -n "$sums_url" ] && [ -n "$sig_url" ] \
   || fail "the release has no file for this OS, no SHA256SUMS.txt or no signature"
 asset=${file_url##*/}
+# The signature does not say which release the list is of. The file name in it does, so it must carry the
+# version of the release's tag; else an older signed file could be served as a newer release.
+tag=${file_url#"https://github.com/$REPO/releases/download/"}
+tag=${tag%/"$asset"}
+case $asset in
+  "cozzle-$tag-"*) ;;
+  *) fail "the file $asset does not belong to the release $tag, so nothing was installed" ;;
+esac
 
 echo "Downloading $asset"
 curl -fL --proto '=https' --proto-redir '=https' --progress-bar "$file_url" -o "$work/$asset"
