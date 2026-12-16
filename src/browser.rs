@@ -2005,6 +2005,8 @@ impl Browser {
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
         self.fills += 1;
+        // An agent's fill may have waited for the user or the store since its command began.
+        self.note_agent_move();
         #[cfg(not(script_world))]
         {
             let url = self.url(cx);

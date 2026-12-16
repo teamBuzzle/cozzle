@@ -38,12 +38,12 @@
   // Text next to a password that is none itself.
   const ABOUT_PASSWORD = /hint|question|answer|힌트|질문|답변|reset|find|찾기|mail|메일/i;
   const CODE =
-    /otp|2fa|mfa|one.?time|cvc|cvv|csc|card.?(no($|[^a-z])|num|pin|pw|code)|card_?pass|(credit|debit|bank|gift).?card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|일회용|출금|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)|暗証|ワンタイム|使い捨て|一回限り|確認.?コード|カード|セキュリティ.?コード|認証.?(コード|番号)|验证码|驗證碼|校验码|校驗碼|一次性|动态|動態|交易密|支付.?密|取款|银行卡|銀行卡|信用卡|安全码|tarjeta|c[oó]digo(?!.?(de|do).?(usu|cliente))|un.solo.uso|din[áa]mica|pr[üu]fnummer|einmal-?(pass|kenn|code|pin)|geheimzahl|(sicherheits|best[äa]tigungs)code|(^|[^a-z])tan($|[^a-z])|(^|[^a-z])(kredit|bank|giro)?karten?($|n|[^a-z])|code.(de.(s[ée]curit|v[ée]rif)|secret|confid)|usage.unique|(^|[^a-z])carte($|[^a-z])|uso.[úu]nico|descart[áa]vel|cart[ãa]o/i;
+    /otp|mtan|2fa|mfa|one.?time|cvc|cvv|csc|card.?(no($|[^a-z])|num|pin|pw|code)|card[ _]?pass|(sms|confirmation).?code|(credit|debit|bank|gift).?card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|(인증|확인|승인).?(번호|코드)|일회용|출금|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)|暗証|取引.?パス|動的|ワンタイム|使い捨て|一回限り|確認.?コード|カード|セキュリティ.?コード|認証.?(コード|番号)|验证码|驗證碼|校验码|校驗碼|一次性|动态|短信|動態|交易密|支付.?密|取款|银行卡|銀行卡|信用卡|安全码|tarjeta|c[oó]digo(?!.?(de|do).?(usu|cliente))|un.solo.uso|din[áa]mica|pr[üu]f(nummer|ziffer)|einmal-?(pass|kenn|code|pin)|geheimzahl|(sicherheits|best[äa]tigungs)code|(^|[^a-z])tan($|[^a-z])|(kredit|debit|bank|giro|(^|[^a-z]))karten?($|n|[^a-z])|code.(de.(s[ée]curit|v[ée]rif)|secret|confid)|usage.unique|(^|[^a-z])carte($|[^a-z])|uso.[úu]nico|descart[áa]vel|cart[ãa]o/i;
   const CONFIRM =
     /confirm|again|repeat|re.?(type|enter)|verify|(pass\w*|pwd?)[-_]?(2|re|chk|check|ck|cf)($|[^a-z])|확인|재입력|다시|한번.?더/i;
   const CURRENT = /current|(^|[^a-z])old|old.?(pass|pw)|existing|현재|기존|이전/i;
   const NOT_ACCOUNT =
-    /name($|[^a-z])|nick|이름|성명|닉네임|별명|birth|생년|생일|addr|주소|street|zip|post.?code|우편|code|코드|인증.?번호|coupon|쿠폰|promo|추천|refer|recommend|invit|초대|search|검색|(^|[^a-z])q(uery)?($|[^a-z])|card.?holder|계좌|account.?n(o|um)|company|회사|상호/i;
+    /name($|[^a-z])|nick|이름|성명|닉네임|별명|birth|생년|생일|addr|주소|street|zip|post.?code|우편|code|코드|인증.?번호|coupon|쿠폰|promo|추천|refer|recommend|invit|초대|search|검색|(^|[^a-z])q(uery)?($|[^a-z])|계좌|account.?n(o|um)|company|회사|상호/i;
   const PHONE = /phone|mobile|(^|[^a-z])tel($|[^a-z])|휴대|전화|핸드폰|연락처/i;
   const ID = /아이디|계정|login|account|(user|member|mem|mb|cust).?id|(^|[^a-z])([a-z]{1,3}_)?id($|[^a-z])/i;
   const EMAIL = /e-?mail|메일/i;
@@ -65,6 +65,8 @@
     return (rect.width > 0 || rect.height > 0) && style.visibility !== "hidden" && style.display !== "none";
   };
   const saysCode = (el) => /one-time-code|(^|\s)cc-/.test(el.autocomplete) || CODE.test(words(el));
+  // A card's number has many names. An address in a "login-card-email" field is no card.
+  const saysCard = (el) => !el.value.includes("@") && /card|카드/i.test(words(el));
   const isCode = (el) =>
     saysCode(el) ||
     el.inputMode === "numeric" ||
@@ -87,7 +89,7 @@
   const accountField = (fields, password) => {
     const isBefore = (i) => !password || i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING;
     const nearest = (list) => list.filter(isBefore).pop() || list[0];
-    const known = fields.filter((i) => !NOT_ACCOUNT.test(accountWords(i)));
+    const known = fields.filter((i) => !NOT_ACCOUNT.test(accountWords(i)) && !saysCard(i));
     const isEmail = (i) => i.type === "email" || /email/.test(i.autocomplete) || EMAIL.test(words(i));
     return (
       fields.find((i) => /username/.test(i.autocomplete)) ||
@@ -107,7 +109,7 @@
           (/username/.test(i.autocomplete) || (i.value.includes("@") && /e-?mail|user|login/i.test(i.name + " " + i.id)))
       ) ||
       // A sign-in form with one unnamed field: that is the account, a phone number too.
-      (!isNew && fields.length === 1 && !NOT_ACCOUNT.test(accountWords(fields[0])) && fields[0]);
+      (!isNew && fields.length === 1 && !NOT_ACCOUNT.test(accountWords(fields[0])) && !saysCard(fields[0]) && fields[0]);
     const name = field ? field.value.trim() : "";
     // Last guard: a password that still looked like an account is never shown or saved as one.
     const isSecret = (i) => i.value.trim() === name && (i.type === "password" || secrets.has(i) || isPassword(i));

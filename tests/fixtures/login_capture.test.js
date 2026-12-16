@@ -206,6 +206,7 @@ for (const label of [
   "ワンタイムパスワード", "確認コード", "Einmalpasswort", "Geheimzahl", "Sicherheitscode", "Bestätigungscode", "TAN", "Kartennummer",
   "一次性密码", "动态密码", "交易密码", "校验码", "일회용 비밀번호", "출금 비밀번호", "Contraseña de un solo uso", "Clave dinámica",
   "Mot de passe à usage unique", "Code de vérification", "Code secret", "Numéro de carte", "Senha de uso único", "Gift card", "cardNumber",
+  "Card password", "Debitkarte", "短信密码", "取引パスワード", "動的パスワード", "mTAN", "Prüfziffer", "확인번호", "승인번호", "SMS code", "Confirmation code",
 ]) {
   for (const code of [text("f1", "482913", { placeholder: label }), pw("482913", { placeholder: label })]) {
     assert.strictEqual(submitted([code]), undefined, label);
@@ -213,6 +214,8 @@ for (const label of [
     assert.deepStrictEqual([both.username, both.password], ["me", "p"], label);
   }
 }
+for (const card of [text("card_id", "4111"), text("f1", "4111", { placeholder: "Card" })])
+  assert.strictEqual(submitted([card, pw("p")]).username, "", card.name);
 // Names that only look like a code's.
 for (const account of [
   text("signup-card-email", "me@a.test"), text("id", "me", { placeholder: "carter@example.com" }),
