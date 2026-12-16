@@ -78,7 +78,7 @@ A repository's `.devcontainer/devcontainer.json` is read only for `image`, `buil
 
 ## Git inside the container
 
-The agent can read the repository's history in the container (`git log`, `git diff`, `git status`), but the `.git` folder is read-only there, so it cannot commit, switch branches or stash. Commit from your computer: in the Git panel, or by asking an agent outside the container.
+The agent can read the repository's history in the container (`git log`, `git diff`, `git status`), but the `.git` folder is read-only there, so it cannot commit, switch branches or stash. Commit from your computer: in the Changes panel, or by asking an agent outside the container.
 
 Why: your computer's `git` trusts everything in `.git`. A container that could write there could plant a setting, a hook, a `commondir` pointer or submodule metadata that runs a program the next time you use `git` on your computer. In a worktree, the main repository's `.git` folder is also mounted read-only at its own path. cozzle's own background `git` calls never run hooks, fsmonitor or transport helpers.
 

@@ -51,7 +51,7 @@ A setting can be saved for all projects or only for the open project. The value 
 - Each row shows the value in effect.
 - With a project open, the top of Settings shows **Save for all | Save to project**. It starts on **Save for all**, and you can switch it for each open project. Point at **Save to project** to see the file it writes.
 - While **Save to project** is on, a change to a setting the project file can hold goes to `.cozzle/settings.json`. A setting it cannot hold still saves for all projects, and its row says **All projects only**.
-- A row whose value comes from the project file shows a blue dot with the project's name and **Revert**. **Revert** (**Use the value for all projects**) removes the key from the project file. Changing that row with **Save for all** on saves your value for all projects, and the row says **Project value still applies** because the project's value still wins.
+- A row whose value comes from the project file shows a folder icon with the project's name and **Revert**. **Revert** (**Use the value for all projects**) removes the key from the project file. Changing that row with **Save for all** on saves your value for all projects, and the row says **Project value still applies** because the project's value still wins.
 - cozzle creates `.cozzle/settings.json` with the project's first value and shows **Created .cozzle/settings.json** with **Show**, which opens the file in an editor tab. cozzle does not add the file to `.gitignore`, so your team can share it.
 - Open terminals and browser tabs use the values of their own project. When a file changes outside cozzle, cozzle reads it again within a few seconds.
 - Both files accept `//` and `/* */` comments and trailing commas.
@@ -133,11 +133,11 @@ A language server is a program that gives the file editor code completion, go to
 
 | State | What you see |
 |---|---|
-| Installed | A green dot and the server's path. **Running** while it serves an open file |
+| Installed | The server's path. **Running** while it serves an open file |
 | Not installed | **Install**. The line below names the install tool, such as **Installs with npm**; others are `brew`, `rustup`, `go` and `pipx` |
 | Install tool missing | **Needs** with the tool's name, a disabled **Install**, and **How to Install**, which opens the tool's install page |
 | Installing | **Installing…** |
-| Install failed | A red dot, **Couldn't install** and **Try Again** |
+| Install failed | An error icon, **Couldn't install** and **Try Again** |
 
 To install a server:
 

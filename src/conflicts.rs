@@ -137,6 +137,8 @@ pub struct State {
     pub op: Option<Operation>,
     /// 리베이스의 지금 단계와 전체 단계.
     pub step: Option<(usize, usize)>,
+    /// The commit being applied. It tells two steps apart that have no number.
+    pub at: Option<String>,
     pub files: Vec<File>,
 }
 
@@ -186,6 +188,14 @@ pub fn load(root: &Path) -> State {
     } else {
         (None, None)
     };
+    let at = match op {
+        Some(Operation::Rebase) => Some("REBASE_HEAD"),
+        Some(Operation::Merge) => Some("MERGE_HEAD"),
+        Some(Operation::CherryPick) => Some("CHERRY_PICK_HEAD"),
+        Some(Operation::Revert) => Some("REVERT_HEAD"),
+        _ => None,
+    }
+    .and_then(|name| std::fs::read_to_string(dir.join(name)).ok());
     let status = ws_git::quiet_git(root)
         .args(["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=dirty"])
         .output()
@@ -203,7 +213,7 @@ pub fn load(root: &Path) -> State {
         })
         .collect();
     let op = op.or((!files.is_empty()).then_some(Operation::Stash));
-    State { op, step, files }
+    State { op, step, at, files }
 }
 
 fn git_dir(root: &Path) -> Option<PathBuf> {
@@ -855,7 +865,11 @@ pub fn syntax_merge(root: &Path, rel: &str) -> Result<String, String> {
 }
 
 /// 미리 본 구조 합치기 결과를 쓴다.
-pub fn write_merged(root: &Path, rel: &str, text: &str) -> Result<(), String> {
+/// Only while the file still holds `seen`, the text the preview was made from.
+pub fn write_merged(root: &Path, rel: &str, seen: &str, text: &str) -> Result<(), String> {
+    if read(root, rel)? != seen {
+        return Err(tr("conflicts.error.changed").into());
+    }
     write(root, rel, text)
 }
 

@@ -59,12 +59,12 @@ cozzle settings --scope policy
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막아요. **업데이트 확인…**은 조직에서 껐다고 알려요. |
 | `updateHour` | `0`~`23` | 자동 업데이트 확인을 켤 때와 6시간마다 하지 않고, 컴퓨터 현지 시각으로 이 시(hour)에 하루 한 번 해요. cozzle이 켜져 있을 때만 확인해요. 설정의 그 줄을 잠가요. **업데이트 확인…**은 언제든 돼요. |
 | `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 꺼요. 에이전트 없는 worktree는 그대로 돼요. |
-| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 소스 제어에서 변경 댓글 보내기, 실패한 검사·리뷰 댓글을 에이전트에 보내기를 꺼요. |
+| `editorAgentActions` | `false` | 파일 편집기의 **에이전트로 고치기**와 **에이전트에게 묻기**, 변경 사항 패널에서 변경 댓글 보내기, 실패한 검사·리뷰 댓글을 에이전트에 보내기를 꺼요. |
 | `remoteWorkspaces` | `false` | **원격 폴더 열기…**를 꺼요. 복원되거나 이미 열린 원격 워크스페이스도 연결하지 않고, 그 줄에 **조직에서 끈 기능이에요**가 나와요. |
 | `designMode` | `false` | 브라우저 도구 막대의 **디자인 모드**와 `cozzle browser design on`을 꺼요. 정책이 오기 전에 고른 요소도 보내지 않아요. |
 | `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못해요(`cozzle tab run`, `send`, `clear`). 요청 카드도 띄우지 않고 명령이 실패해요. 자기가 만든 탭은 그대로 써요. 에이전트가 도는 자기 탭에는 입력하지 못해요. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
 | `chromiumEngine` | `false` | 브라우저 탭이 시스템 웹뷰만 써요. [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 고르거나 내려받거나 쓸 수 없고, 설정의 그 줄을 잠가요. 정책이 오기 전에 켜 둔 사람은 다음에 켤 때 꺼지고, 그다음 켤 때 앱에서 빠져요. |
-| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령은 막지 않아요. |
+| `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(셸이 zsh나 bash인 cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령과, 두 번째 이름인 `agent`(Cursor CLI)·`kiro`(Kiro CLI)는 막지 않아요. fish 같은 다른 셸의 명령과, sh의 `cursor-agent`·`kiro-cli`도 막지 않아요. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠가요. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
@@ -200,7 +200,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |
 | `github.send` | `what`(`checks` 또는 `review`), `route`(`session`) | 실패한 검사나 리뷰 댓글을 에이전트 탭으로 보냄 |
 | `github.create` | `draft`, `issue` | **PR 만들기** 또는 `cozzle pr create` |
-| `github.merge` | `pr` | Git 패널이나 `cozzle pr merge`로 풀 리퀘스트를 병합함 |
+| `github.merge` | `pr` | 변경 사항 패널이나 `cozzle pr merge`로 풀 리퀘스트를 병합함 |
 | `issue.start` | `issue`, `agent` | 이슈에서 에이전트를 시작함 |
 | `worktree.merge` | `branch`, `closedOthers`(나머지를 닫았을 때) | worktree를 병합함 |
 

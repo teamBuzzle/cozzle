@@ -256,6 +256,11 @@ fn bar_icon(panel: Panel, debugging: bool) -> &'static str {
     }
 }
 
+/// The count on a right bar button: the changed files on Changes, nothing for 0.
+fn bar_count(panel: Panel, changed: usize) -> Option<usize> {
+    (panel == Panel::SourceControl && changed > 0).then_some(changed)
+}
+
 pub struct CozzleApp {
     workspaces: Vec<Workspace>,
     active_workspace: usize,
@@ -281,6 +286,12 @@ pub struct CozzleApp {
     agent_tool: Option<agent_config::Tool>,
     /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
     agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
+    /// Agent panel scope cards expanded past their first rows by "Show all".
+    agent_show_all: std::collections::HashSet<(
+        agent_config::Tool,
+        agent_config::Section,
+        agent_config::Scope,
+    )>,
     usage: Usage,
     /// 탭에서 도는 에이전트(Claude Code·Codex)의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
@@ -402,7 +413,7 @@ pub struct CozzleApp {
     file_edit: Option<FileEdit>,
     file_input: Entity<InputState>,
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
-    worktree_ask: Option<(PathBuf, PathBuf, Option<Agent>)>,
+    worktree_ask: Option<(PathBuf, PathBuf, Option<&'static str>)>,
     worktree_input: Entity<InputState>,
     /// Open Remote Folder's address field is open; inside, the locale key of the last error.
     remote_ask: Option<Option<&'static str>>,
@@ -515,22 +526,16 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Programs that see the mark wrap OSC in tmux passthrough, and the terminal host unwraps it (pty_host).
 /// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
 /// its own variable says that images work here.
-/// Other agents in `agent_cli` get a wrapper only when cozzle adds a flag, environment or the note.
-fn agent_functions() -> &'static str {
-    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    if shell.ends_with("zsh") || shell.ends_with("bash") || shell.ends_with("/sh") {
-        TEXT.get_or_init(|| {
-            format!(
-                "{}{}{} clear\n",
-                " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-                " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
-                crate::agent_cli::shell_functions(),
-            )
-        })
-    } else {
-        ""
-    }
+/// Every agent in `agent_cli` gets a wrapper, as far as `shell`, the one this tab runs, takes the name.
+fn agent_functions(shell: &str) -> String {
+    let Some(wrappers) = crate::agent_cli::shell_functions(shell) else {
+        return String::new();
+    };
+    format!(
+        "{}{}{wrappers} clear\n",
+        " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
+        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+    )
 }
 
 /// 터미널에서 도는 에이전트의 앞 프로세스 번호와 작업 폴더.
@@ -811,6 +816,7 @@ impl CozzleApp {
             agent_used: Vec::new(),
             agent_tool: None,
             agent_shadow_open: Default::default(),
+            agent_show_all: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
             agent_streams: Default::default(),
@@ -4521,6 +4527,7 @@ impl CozzleApp {
             .with_appearance(s.appearance());
         let engine = s.engine();
         let (shell, shell_args) = (s.shell, s.shell_args);
+        let shell_name = shell.clone().or_else(|| std::env::var("SHELL").ok()).unwrap_or_default();
         let persistent = s.persistent_terminals;
         let root = self.workspaces.get(w).map(|ws| ws.root.clone());
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
@@ -4563,7 +4570,7 @@ impl CozzleApp {
             if let Some(root) = root {
                 options = options.with_env("COZZLE_WORKSPACE", root.to_string_lossy().into_owned());
             }
-            let functions = agent_functions();
+            let functions = agent_functions(&shell_name);
             let replay = std::mem::take(&mut tab.replay);
             let file = (!replay.is_empty() && !functions.is_empty())
                 .then(|| {
@@ -4579,7 +4586,7 @@ impl CozzleApp {
                     input.push_str(functions.trim_end_matches(" clear\n"));
                     input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
                 }
-                None => input.push_str(functions),
+                None => input.push_str(&functions),
             }
         }
         if let Some(command) = tab.startup.take() {
@@ -6280,6 +6287,26 @@ fn keyed(button: Stateful<Div>, label: &'static str, held: Option<ShownHints>) -
     )
 }
 
+/// `keyed` with a state after the label in the tooltip, such as how many are unread.
+fn keyed_with_tip(
+    button: Stateful<Div>,
+    label: &'static str,
+    state: Option<String>,
+    held: Option<ShownHints>,
+) -> Stateful<Div> {
+    let Some(state) = state else {
+        return keyed(button, label, held);
+    };
+    let text = match shortcuts::hint(label) {
+        Some(keys) => format!("{label} · {state}   {keys}"),
+        None => format!("{label} · {state}"),
+    };
+    button
+        .relative()
+        .tooltip(move |_, cx| cx.new(|_| Tip(text.clone().into())).into())
+        .children(held.and_then(|held| key_badge(label, held)))
+}
+
 /// The shortcut label over a button while its modifier is held. Out of the layout, so nothing moves.
 pub(crate) fn key_badge(label: &str, held: ShownHints) -> Option<Div> {
     let keys = shortcuts::held_hint(label, held.modifier)?;
@@ -6480,9 +6507,13 @@ fn saved_window(bounds: WindowBounds) -> crate::session::SavedWindow {
     }
 }
 
-/// A tab's tooltip: its name and the id `cozzle tab` commands take.
-fn tab_id_tip(label: &str, id: usize) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text = format!("{label} · {}", tr_args("app.tab.id_tip", &[("id", &id)]));
+/// A tab's tooltip: its name, whether it has unsaved changes, and the id `cozzle tab` commands take.
+fn tab_id_tip(label: &str, id: usize, dirty: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
+    let text = match dirty {
+        true => format!("{label} · {} · {id_tip}", tr("app.tab.unsaved")),
+        false => format!("{label} · {id_tip}"),
+    };
     move |_, cx| cx.new(|_| Tip(text.clone().into())).into()
 }
 
@@ -6490,6 +6521,8 @@ fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
     let name = tab_name(tab)
         .map(SharedString::from)
         .unwrap_or_else(|| auto_label(tab, cx));
+    // The unsaved mark stays under status-dots.md section 3: the user must save or discard (1), a
+    // word in every tab would be noisier (2), and the tab tooltip says "Unsaved" (3, `tab_id_tip`).
     if tab.dirty {
         format!("● {name}").into()
     } else {
@@ -7043,7 +7076,7 @@ impl CozzleApp {
                         let unread = self.tab_unread(tab_id);
                         let row = div()
                             .id(("sidebar-tab", tab_id))
-                            .tooltip(tab_id_tip(&label, tab_id))
+                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
                             .h(px(ROW_HEIGHT))
                             .flex()
                             .items_center()
@@ -7529,7 +7562,7 @@ impl CozzleApp {
                         let unread = self.tab_unread(tab_id);
                         let element = div()
                             .id(("tab", tab_id))
-                            .tooltip(tab_id_tip(&label, tab_id))
+                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
                             .group(group.clone())
                             .flex_1()
                             .min_w(px(tab_motion::TAB_MIN_WIDTH * grow))
@@ -8254,7 +8287,7 @@ impl CozzleApp {
                                 this.jump_panel(panel, cx);
                             }))
                             .child(icon(bar_icon(panel, debugging), 14., color))
-                            .when(panel == Panel::SourceControl && changed > 0, |d| {
+                            .when_some(bar_count(panel, changed), |d, n| {
                                 // A plain count beside the icon box, placed from the segment's
                                 // center: a pill badge is wider than the room next to the icon
                                 // and covered the glyph.
@@ -8269,7 +8302,7 @@ impl CozzleApp {
                                         .whitespace_nowrap()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(color)
-                                        .child(alerts::badge_text(changed)),
+                                        .child(alerts::badge_text(n)),
                                 )
                             })
                     }),
@@ -8308,9 +8341,11 @@ impl CozzleApp {
                 },
             )
         };
-        let bell = keyed(
+        let unread = self.unread_count();
+        let bell = keyed_with_tip(
             quiet_icon_button("notifications", "bell"),
             tr("shortcuts.show_notifications"),
+            (unread > 0).then(|| tr_args("app.alerts.unread", &[("n", &unread)])),
             self.shown_hints(),
         )
         .relative()
@@ -8318,7 +8353,10 @@ impl CozzleApp {
             b.bg(theme::selection())
         })
         .on_click(toggle(Panel::Notifications))
-        .when(self.unread_count() > 0, |b| {
+        // Kept under status-dots.md section 3: unread notifications wait for the user (1), a count
+        // on this small button would be noisier, and each tab already shows its own count (2), and
+        // the tooltip says how many are unread (3).
+        .when(unread > 0, |b| {
             b.child(
                 div()
                     .absolute()

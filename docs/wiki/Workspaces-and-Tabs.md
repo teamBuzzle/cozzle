@@ -62,14 +62,14 @@ To work in a folder on another machine, open it as a remote workspace. Its termi
 
 #### Files, search and Git on the server
 
-The Files, Search and Source Control panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
+The Files, Search and Changes panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
 
 | Panel | What runs on the server |
 |---|---|
 | Files | `find` lists the folder and each open subfolder in one round trip |
 | File editor | `cat` opens a file (50 MB at most and read-only above 20 MB, text only); a save writes a fresh temp file next to it, keeps its mode and moves it into place with `mv`. A save or replace refuses a file whose link leads outside the folder |
 | Search | `rg` when the server has it, otherwise `grep -r`; replace reads and saves each file like the editor |
-| Source Control and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
+| Changes panel and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
 
 - These background calls never ask for a password (`BatchMode`). They share the connection a terminal opened, so if your host needs a password, keep a terminal of that workspace open.
 - The panels read the server when you open or switch to them, after a save or a Git action, when the cozzle window comes back to the front, and otherwise every 10 seconds. Open editor tabs check for changes every 10 seconds; a tab with unsaved edits shows the changed-on-disk notice instead of reloading.
@@ -82,7 +82,7 @@ The Files, Search and Source Control panels, the file editor and Git graph tabs 
 
 ### Worktree per agent
 
-To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal**. Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
+To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, the entry of another agent, or **New Worktree: Terminal**. The menu lists the [agents cozzle knows](AI-Agents.md#agent-support-levels) that are installed on this computer. Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
 
 Right-click a worktree workspace for:
 
@@ -92,7 +92,7 @@ Right-click a worktree workspace for:
 | **Compare Side by Side** | Shown when the worktree came from **Try with Several Agents…**, or when you picked two or more worktrees with `⌘`-click (`Ctrl`-click on Linux and Windows). See below. |
 | **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
 | **Merge This and Close the Others** | Shown for a worktree from **Try with Several Agents…** that still has siblings. Merges it like **Merge and Close Worktree**, then closes the other worktrees of the same run like **Close Worktree**: their branches stay, and one with uncommitted changes asks first. Nothing is closed when the merge stops. |
-| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. A folder with ignored files, such as `.env` or `target`, goes there too; empty the Trash to free the disk. |
+| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. With a detached `HEAD` whose commits are on no branch, tag or remote, it shows how many there are: **Create Branch and Close** keeps them on a new branch named `worktree-<short hash>`, **Close Anyway** gives them up. It also asks when Git cannot check. A worktree where a rebase or bisect begun on a detached `HEAD` is stopped is not closed. A folder with ignored files, such as `.env` or `target`, goes there too; empty the Trash to free the disk. |
 
 cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
 
@@ -101,12 +101,14 @@ cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents 
 To let several agents try the same task and keep the best result:
 
 1. Right-click a repository workspace and choose **Try with Several Agents…**. A small form opens under the repository.
-2. Type the task, set how many Claude Code and Codex agents to start with `−` and `+` (up to 4 in total), and press `Enter` or **Start**. `Esc` cancels.
-3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing `claude` or `codex`.
+2. Type the task, set how many of each agent to start with `−` and `+` (up to 4 in total), and press `Enter` or **Start**. `Esc` cancels.
+3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing its command.
 4. Wait for the agents' notifications. A worktree row shows its branch and number of uncommitted changes.
 5. Right-click one of the worktrees and choose **Compare Side by Side**. The repository workspace shows one column per worktree: a Git graph tab of that worktree with the changes since the branch it started from selected (**Compare with Working Tree**), and under it a browser tab on the page that worktree's workspace shows, such as its dev server. Panes in the repository workspace are merged first; its own tabs stay in the first column.
 6. To take one file from another attempt, right-click it in a compare file list and choose **Take This File**. cozzle copies the file into the repository. It refuses when the repository has uncommitted changes to that file.
 7. Right-click the worktree you want and choose **Merge This and Close the Others**.
+
+The form lists the installed agents that can [start with a task](AI-Agents.md#agent-support-levels); Amp, Aider and Crush cannot.
 
 A repository can hold at most 8 worktrees from these runs at once; close finished ones to start more. Only sh, bash, zsh and fish are supported as the terminal shell for this, because the task reaches the agent through an environment variable (`COZZLE_PROMPT`), not as typed text.
 
@@ -141,7 +143,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 - The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
 - A tab without a custom name shows its type. A browser tab shows the page title, and an editor tab shows the file name.
-- An editor tab with unsaved changes has `●` before its name.
+- An editor tab with unsaved changes has `●` before its name, and its tooltip says **Unsaved**.
 - Editor tabs cannot be duplicated, because editing the same file in two tabs would overwrite one set of changes.
 - The tab ID is the number `cozzle` commands take, so you can tell an agent "control tab 7". The agent reads any tab and can drive terminal, browser, editor and Git graph tabs; before it types into a terminal tab it did not create, cozzle asks you on a card (**Allow**, **Allow for This Tab**, **Deny**). See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). An ID can change when cozzle restarts.
 - A tab an agent opened or used through `cozzle` (`tab new`, `tab split`, `browser`, `open`, or a worktree it started) names that agent's terminal tab at the top of its context menu by its title and ID, such as **Claude Code #178** (the agent's name when the tab has no title, and the workspace in parentheses when the tab is in another one). **Go to Agent Tab** switches to the agent's terminal. A terminal running an agent names its own agent, and a tab you opened yourself shows nothing. It survives a restart as long as that agent tab comes back with the same ID.

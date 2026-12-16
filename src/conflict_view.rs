@@ -33,6 +33,8 @@ pub(super) struct Open {
     doc: Option<Result<Doc, String>>,
     /// 구조를 아는 합치기 결과 미리 보기.
     preview: Option<Result<String, String>>,
+    /// The file's text when the preview was made.
+    seen: String,
     /// `mergiraf`가 PATH에 있는지. 열 때 한 번 본다.
     has_tool: bool,
 }
@@ -60,6 +62,15 @@ impl GraphView {
         after: Option<After>,
         cx: &mut Context<Self>,
     ) {
+        // Counts from an earlier step: its files may hold the user's own edits by now.
+        let old = &self.conflict.state;
+        if (state.op, state.step, &state.at) != (old.op, old.step, &old.at) {
+            self.conflict.auto.clear();
+            self.conflict.confirm_abort = false;
+            if let Some(open) = &mut self.conflict.open {
+                open.preview = None;
+            }
+        }
         if let Some(after) = after {
             self.conflict.rerere = after.rerere;
             for (path, n) in after.auto {
@@ -122,6 +133,7 @@ impl GraphView {
             path,
             doc: None,
             preview: None,
+            seen: String::new(),
             has_tool: conflicts::mergiraf().is_some(),
         });
         self.load_conflict_doc(cx);
@@ -276,17 +288,20 @@ impl GraphView {
             return;
         };
         open.preview = None;
-        let (root, rel) = (self.root.clone(), open.path.clone());
+        let (root, rel, path) = (self.root.clone(), open.path.clone(), open.path.clone());
         self.busy = Some(tr("conflicts.syntax.try").into());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let merged = cx
-                .background_spawn(async move { conflicts::syntax_merge(&root, &rel) })
+            let (seen, merged) = cx
+                .background_spawn(async move {
+                    let seen = conflicts::read(&root, &rel).unwrap_or_default();
+                    (seen, conflicts::syntax_merge(&root, &rel))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = None;
-                if let Some(open) = &mut this.conflict.open {
-                    open.preview = Some(merged);
+                if let Some(open) = this.conflict.open.as_mut().filter(|o| o.path == path) {
+                    (open.seen, open.preview) = (seen, Some(merged));
                 }
                 cx.notify();
             })
@@ -299,19 +314,20 @@ impl GraphView {
         let Some(Open {
             path,
             preview: Some(Ok(text)),
+            seen,
             ..
         }) = &self.conflict.open
         else {
             return;
         };
-        let (rel, text) = (path.clone(), text.clone());
+        let (rel, text, seen) = (path.clone(), text.clone(), seen.clone());
         if let Some(open) = &mut self.conflict.open {
             open.preview = None;
         }
         self.conflict_task(
             tr("conflicts.syntax.apply").to_owned(),
             Box::new(move |root| {
-                let r = conflicts::write_merged(root, &rel, &text).map(|_| String::new());
+                let r = conflicts::write_merged(root, &rel, &seen, &text).map(|_| String::new());
                 (r, After::default())
             }),
             cx,
@@ -1185,7 +1201,14 @@ mod ui_tests {
         with_view(cx, &w, |v, _, cx| v.apply_syntax(cx));
         assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"));
         with_view(cx, &w, |v, _, cx| {
-            v.conflict.open.as_mut().expect("open").preview = Some(Ok("merged\n".into()));
+            let open = v.conflict.open.as_mut().expect("open");
+            (open.preview, open.seen) = (Some(Ok("merged\n".into())), "an earlier text\n".into());
+            v.apply_syntax(cx);
+        });
+        assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"), "the file changed since the preview");
+        with_view(cx, &w, |v, _, cx| {
+            let open = v.conflict.open.as_mut().expect("open");
+            (open.preview, open.seen) = (Some(Ok("merged\n".into())), std::fs::read_to_string(&file).unwrap());
             v.apply_syntax(cx);
         });
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "merged\n");
@@ -1208,6 +1231,59 @@ mod ui_tests {
         assert_eq!(preview, Some(Ok("merged\n".to_owned())));
         assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"), "a preview writes nothing");
         repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_preview_stays_with_the_file_it_was_made_for(cx: &mut TestAppContext) {
+        let repo = stopped_merge("graph-syntax-moved", "t.txt");
+        let tool = fake_mergiraf(&repo, "echo merged > \"$6\"");
+        conflicts::FAKE_MERGIRAF.with(|f| *f.borrow_mut() = Some(tool));
+        let w = open_graph(cx, &repo);
+        let (file, other) = (repo.work.join("t.txt"), repo.work.join("a.txt"));
+        with_view(cx, &w, |v, _, cx| v.open_conflict(&file, cx));
+        let preview = with_view(cx, &w, |v, _, cx| {
+            v.try_syntax(cx);
+            // The user opens another file before the tool answers.
+            let open = v.conflict.open.as_mut().unwrap();
+            open.path = other.file_name().unwrap().to_string_lossy().into_owned();
+            open.preview.clone()
+        });
+        assert_eq!(preview, None);
+        let preview = cx.update(|cx| w.1.read(cx).conflict.open.as_ref().and_then(|o| o.preview.clone()));
+        conflicts::FAKE_MERGIRAF.with(|f| *f.borrow_mut() = None);
+        assert_eq!(preview, None);
+        repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn solved_hunk_counts_end_with_their_rebase_step(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-auto-step");
+        let w = open_graph(cx, &repo);
+        let at = |step| conflicts::State {
+            op: Some(conflicts::Operation::Rebase),
+            step: Some((step, 3)),
+            ..Default::default()
+        };
+        let solved = || conflicts::After { rerere: 0, auto: vec![("n.txt".into(), 1)] };
+        with_view(cx, &w, |v, _, cx| {
+            v.set_conflicts(at(1), Some(solved()), cx);
+            v.set_conflicts(at(1), None, cx);
+            assert_eq!(v.conflict.auto.get("n.txt"), Some(&1));
+            v.set_conflicts(at(2), None, cx);
+            assert!(v.conflict.auto.is_empty(), "Undo would restore a file edited since");
+            // Picks have no number, only their commit.
+            let pick = |at: &str| conflicts::State {
+                op: Some(conflicts::Operation::CherryPick),
+                at: Some(at.into()),
+                ..Default::default()
+            };
+            v.set_conflicts(pick("a"), Some(solved()), cx);
+            v.conflict.confirm_abort = true;
+            assert_eq!(v.conflict.auto.get("n.txt"), Some(&1));
+            v.set_conflicts(pick("b"), None, cx);
+            assert!(v.conflict.auto.is_empty() && !v.conflict.confirm_abort);
+        });
     }
 
     /// A stand-in `mergiraf` that runs `script` with git's arguments (`merge base ours theirs -o out -p path`).
