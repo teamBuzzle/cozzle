@@ -2310,7 +2310,6 @@ mod ui_tests {
         use crate::cef_store;
         use std::sync::atomic::Ordering;
         use std::time::Duration;
-        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         let name = concat!(module_path!(), "::the_engine_row_follows_the_download_its_age_and_the_removal");
         let Some(home) = crate::test_home::isolated(name) else { return };
         let repo = test_ui::Repo::new("settings-engine");
@@ -2367,11 +2366,11 @@ mod ui_tests {
         app.act(cx, |a, _, cx| a.check_chromium(cx));
         cef_store::TEST_DAYS.store(35, Ordering::Relaxed);
         assert_eq!(engine(cx)["outdated"], true);
-        cx.executor().advance_clock(DAY);
+        cx.executor().advance_clock(Duration::from_secs(1));
         test_ui::settle(cx, app.window);
         let before = alerts(cx);
         cef_store::TEST_DAYS.store(60, Ordering::Relaxed);
-        cx.executor().advance_clock(DAY);
+        cx.executor().advance_clock(Duration::from_secs(1));
         test_ui::settle(cx, app.window);
         assert_eq!(engine(cx)["state"], "outdated");
         assert_eq!(alerts(cx), before + 1, "the user hears why the tabs change");

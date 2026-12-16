@@ -270,7 +270,9 @@ impl CozzleApp {
         }
         let age = cef_store::age();
         if age != cef_store::Age::Refused {
-            const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+            // A test clock that jumps a whole day would run every other timer of the window that long.
+            const SECONDS: u64 = if cfg!(test) { 1 } else { 24 * 60 * 60 };
+            const DAY: std::time::Duration = std::time::Duration::from_secs(SECONDS);
             cx.spawn(async move |this, cx| {
                 while cef_store::age() == age {
                     cx.background_executor().timer(DAY).await;
