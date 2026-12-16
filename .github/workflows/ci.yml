@@ -221,8 +221,7 @@ jobs:
   # images (scripts/check-linux-packages.sh). Nothing is compiled: it packages the Linux files of the
   # last release, and on x86_64 the programs this run built for the tests. Not a required check.
   linux-packages:
-    needs: [changes, linux]
-    if: needs.changes.outputs.code == 'true'
+    needs: linux
     strategy:
       fail-fast: false
       matrix:
