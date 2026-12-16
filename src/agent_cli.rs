@@ -478,6 +478,7 @@ impl Cli {
 /// policy that requires containers refuses the host. Names come from the table, which holds only plain
 /// command names.
 /// The text is typed into a starting shell, so one helper keeps each wrapper short.
+/// `sh`: names with a hyphen are left out, because dash then rejects the whole line.
 pub fn shell_functions(sh: bool) -> String {
     let mut out = String::from(
         " __cza() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args \"$@\") || __cz='command \"$@\"'; eval \"$__cz\"; };",
