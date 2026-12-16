@@ -223,6 +223,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 
 **Remote folders and containers**
 - Drag workspaces in the sidebar to reorder them; worktrees stay with their repository.
+- Closing a worktree never drops commits silently: if they are on no branch, cozzle asks and can keep them on a new one.
 - **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Changes panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **New Agent in Container** runs Claude Code or Codex in `docker` or `podman` with only the workspace folder mounted: no home folder, SSH keys or other repositories, all capabilities dropped, and the login kept in a volume ([details](docs/wiki/Agent-Containers.md)).
 

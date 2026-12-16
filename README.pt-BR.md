@@ -224,6 +224,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 
 **Pastas remotas e contêineres**
 - Arraste os workspaces na barra lateral para reordená-los; os worktrees acompanham o repositório.
+- Fechar um worktree nunca descarta commits em silêncio: se eles não estiverem em nenhum branch, o cozzle pergunta e pode mantê-los em um novo.
 - **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema. Terminais e agentes rodam nesse host e se reconectam depois de reiniciar, e os painéis Arquivos, Busca e Alterações, o editor de arquivos e o grafo do Git trabalham no servidor pela mesma conexão ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Novo agente em contêiner** roda o Claude Code ou o Codex em `docker` ou `podman` com só a pasta do workspace montada: sem pasta pessoal, chaves SSH ou outros repositórios, com todas as capabilities removidas, e o login guardado em um volume ([detalhes](docs/wiki/Agent-Containers.md)).
 

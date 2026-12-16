@@ -224,6 +224,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 
 **Carpetas remotas y contenedores**
 - Arrastra los espacios de trabajo en la barra lateral para reordenarlos; los worktrees se mueven con su repositorio.
+- Al cerrar un worktree no se pierden commits sin avisar: si no están en ninguna rama, cozzle pregunta y puede guardarlos en una nueva.
 - **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Cambios, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 

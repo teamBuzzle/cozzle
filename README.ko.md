@@ -224,6 +224,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 
 **원격 폴더와 컨테이너**
 - 사이드바에서 워크스페이스를 끌어 순서를 바꿔요. worktree는 저장소와 함께 움직여요.
+- worktree를 닫을 때 브랜치에 없는 커밋이 있으면 먼저 물어보고, 새 브랜치에 남길 수 있어요.
 - **원격 폴더 열기…**로 `user@host:/경로`를 시스템 `ssh`로 열어요. 터미널과 에이전트가 그 호스트에서 돌고 다시 켜면 다시 연결되며, 파일·검색·변경 사항 패널과 파일 편집기, Git 그래프도 같은 연결로 서버에서 동작해요([자세히](docs/wiki/Workspaces-and-Tabs-ko.md#ssh-원격-폴더)).
 - **컨테이너에서 새 에이전트**는 Claude Code나 Codex를 워크스페이스 폴더만 보이는 `docker`·`podman` 컨테이너에서 돌려요. 홈 폴더, SSH 키, 다른 저장소는 보이지 않고, 모든 capability를 빼며, 로그인은 볼륨에 남아요([자세히](docs/wiki/Agent-Containers-ko.md)).
 

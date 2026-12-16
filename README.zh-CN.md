@@ -224,6 +224,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **远程文件夹与容器**
 - 在侧边栏拖动工作区即可调整顺序；worktree 会跟随所属仓库一起移动。
+- 关闭 worktree 时，如果有提交不在任何分支上，cozzle 会先询问，并可把它们保留到新分支。
 - **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和“更改”面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
 

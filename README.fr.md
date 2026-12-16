@@ -224,6 +224,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 
 **Dossiers distants et conteneurs**
 - Faites glisser les espaces de travail dans la barre latérale pour les réordonner ; les worktrees suivent leur dépôt.
+- Fermer un worktree ne supprime jamais de commits en silence : s'ils ne sont sur aucune branche, cozzle demande et peut les garder sur une nouvelle.
 - **Ouvrir un dossier distant…** ouvre `utilisateur@hôte:/chemin` avec le `ssh` de votre système. Les terminaux et les agents tournent sur cet hôte et se reconnectent après un redémarrage ; les panneaux Fichiers, Recherche et Modifications, l'éditeur de fichiers et le graphe Git travaillent sur le serveur par la même connexion ([détails](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Nouvel agent en conteneur** lance Claude Code ou Codex dans `docker` ou `podman` avec seulement le dossier de l'espace de travail monté : ni dossier personnel, ni clés SSH, ni autres dépôts, toutes les capabilities retirées, et la connexion gardée dans un volume ([détails](docs/wiki/Agent-Containers.md)).
 

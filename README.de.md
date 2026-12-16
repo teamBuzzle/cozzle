@@ -224,6 +224,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 
 **Remote-Ordner und Container**
 - Ziehe Workspaces in der Seitenleiste, um sie neu zu ordnen; Worktrees bleiben bei ihrem Repository.
+- Beim Schließen eines Worktrees gehen Commits nie stillschweigend verloren: Liegen sie auf keinem Branch, fragt cozzle nach und kann sie auf einem neuen behalten.
 - **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` deines Systems. Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder, und die Panels Dateien, Suche und Änderungen, der Dateieditor und der Git-Graph arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Neuer Agent im Container** führt Claude Code oder Codex in `docker` oder `podman` aus, nur mit dem Workspace-Ordner eingebunden: kein Home-Ordner, keine SSH-Schlüssel, keine anderen Repositorys, alle Capabilities entzogen, und die Anmeldung bleibt in einem Volume ([Details](docs/wiki/Agent-Containers.md)).
 
