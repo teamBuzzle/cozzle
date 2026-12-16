@@ -199,7 +199,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Los agentes cambian ajustes con `cozzle settings set`. Un cambio que debilita una protección, como el aviso al pegar, espera a que elijas **Permitir** ([detalles](docs/wiki/Cozzle-CLI.md#change-settings)).
 - La barra de estado muestra, para cada agente en marcha, el modelo, el contexto restante y los límites del plan: 5 horas, semanal, semanal por modelo y uso adicional.
-- El panel Agente muestra las reglas, skills, subagentes, comandos, servidores MCP y hooks que cargan Claude Code y Codex, y la lista Sesiones reanuda una sesión anterior.
+- El panel Agente muestra las reglas, skills, subagentes, comandos, servidores MCP y hooks que carga cada agente, con una pestaña por cada agente encontrado en tu equipo o en el proyecto, y la lista Sesiones reanuda una sesión anterior.
 - El equipo no entra en reposo mientras un agente trabaja. Omitir las confirmaciones de permisos es un interruptor opcional, desactivado por defecto.
 
 **Pull requests e issues** ([detalles](docs/wiki/GitHub.md))

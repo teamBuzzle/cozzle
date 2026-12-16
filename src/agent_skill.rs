@@ -70,6 +70,8 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "settings list",
     "settings get",
     "settings describe",
+    "agent list",
+    "agent sessions",
     "notify",
     "browser ask",
 ];

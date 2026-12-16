@@ -66,6 +66,7 @@ const RULES: &[(&str, Kind, Guard)] = {
         ("notifyTurnDone", Switch, Free),
         ("notifyFailed", Switch, Free),
         ("notificationSound", Switch, Free),
+        ("notificationGrouping", Choice(st::NOTIFICATION_GROUPINGS), Free),
         ("permissionsIntroSeen", Switch, Free),
         ("editorInlineBlame", Switch, Free),
         ("editorInlineProblems", Switch, Free),

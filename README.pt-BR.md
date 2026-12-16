@@ -199,7 +199,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Os agentes alteram ajustes com `cozzle settings set`. Uma alteração que enfraquece uma proteção, como o aviso ao colar, espera você escolher **Permitir** ([detalhes](docs/wiki/Cozzle-CLI.md#change-settings)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
-- O painel Agente mostra as regras, skills, subagentes, comandos, servidores MCP e hooks que o Claude Code e o Codex carregam, e a lista Sessões retoma uma sessão anterior.
+- O painel Agente mostra as regras, skills, subagentes, comandos, servidores MCP e hooks que cada agente carrega, com uma aba para cada agente encontrado no computador ou no projeto, e a lista Sessões retoma uma sessão anterior.
 - O computador não entra em repouso enquanto um agente trabalha. Pular pedidos de permissão é uma chave opcional, desligada por padrão.
 
 **Pull requests e issues** ([detalhes](docs/wiki/GitHub.md))

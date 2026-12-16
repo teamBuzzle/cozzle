@@ -199,7 +199,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 - Les agents pilotent n'importe quel onglet par son ID : ils tapent du texte, envoient des touches comme Ctrl+C, attendent une sortie, lisent le texte non enregistré d'un éditeur, et enregistrent, rechargent ou déplacent des onglets. Avant qu'un agent écrive dans un terminal qu'il n'a pas ouvert, vous choisissez **Autoriser**, **Autoriser pour cet onglet** ou **Refuser** ([détails](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - Les agents modifient les réglages avec `cozzle settings set`. Une modification qui affaiblit une protection, comme l'avertissement au collage, attend que vous choisissiez **Autoriser** ([détails](docs/wiki/Cozzle-CLI.md#change-settings)).
 - La barre d'état affiche, pour chaque agent en cours, le modèle, le contexte restant et les quotas : 5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire.
-- Le panneau Agent montre les règles, skills, sous-agents, commandes, serveurs MCP et hooks que chargent Claude Code et Codex, et la liste des sessions permet de reprendre une session antérieure.
+- Le panneau Agent montre les règles, skills, sous-agents, commandes, serveurs MCP et hooks que charge chaque agent, avec un onglet par agent trouvé sur votre ordinateur ou dans le projet, et la liste des sessions permet de reprendre une session antérieure.
 - L'ordinateur ne se met pas en veille pendant qu'un agent travaille. Ignorer les demandes d'autorisation est un interrupteur facultatif, désactivé par défaut.
 
 **Pull requests et tickets** ([détails](docs/wiki/GitHub.md))
