@@ -334,7 +334,15 @@ fn gemini_entries(lines: Vec<Value>) -> Vec<Entry> {
             }
             let text = line["content"].as_str().and_then(clean).map(Entry::Text);
             let calls = line["toolCalls"].as_array().into_iter().flatten().filter_map(|c| {
-                Some(Entry::Tool { name: first_line(c["name"].as_str()?), summary: tool_summary(&c["args"]) })
+                let name = c["name"].as_str()?;
+                // The final answer is the argument of this call.
+                let result = &c["args"]["result"];
+                if name == "complete_task"
+                    && let Some(answer) = result.as_str().or_else(|| result["response"].as_str()).and_then(clean)
+                {
+                    return Some(Entry::Text(answer));
+                }
+                Some(Entry::Tool { name: first_line(name), summary: tool_summary(&c["args"]) })
             });
             text.into_iter().chain(calls).collect()
         })
