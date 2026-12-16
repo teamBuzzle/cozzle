@@ -4997,7 +4997,7 @@ impl CozzleApp {
             PasteKind::Text => false,
             PasteKind::Paths(paths) => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.paste_text(paths, cx));
+                self.paste_paths(terminal, &paths, window, cx);
                 true
             }
             PasteKind::Image => {
@@ -5024,6 +5024,100 @@ impl CozzleApp {
                 true
             }
         }
+    }
+
+    /// Puts the paths of copied or dropped files at the prompt, quoted and separated by spaces. Never
+    /// sends Enter. Each path is its own paste: Codex attaches an image only when a paste is one path.
+    /// A remote or container tab gets the same local paths. When one name cannot be quoted safely,
+    /// nothing is typed and a message names the file.
+    fn paste_paths(
+        &self,
+        terminal: &Entity<TerminalState>,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let shell = self.quoting_shell(terminal, cx);
+        let mut words = Vec::new();
+        for path in paths {
+            let Some(word) = quoted_path(&path.to_string_lossy(), &shell) else {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    &tr_args("app.paste.unsafe_name", &[("shell", &program_name(&shell))]),
+                    Some(&name.escape_debug().to_string()),
+                    &[tr("common.ok")],
+                    cx,
+                );
+                // The message stays up until it is answered; OK is the only answer.
+                cx.spawn(async move |_| answer.await).detach();
+                return;
+            };
+            words.push(word);
+        }
+        terminal.update(cx, |state, cx| {
+            for (i, word) in words.into_iter().enumerate() {
+                if i > 0 {
+                    state.paste_text(" ", cx);
+                }
+                state.paste_text(word, cx);
+            }
+        });
+    }
+
+    /// The shell whose quoting rules a path typed into this terminal must follow: the one in front when
+    /// it is a known shell, else the shell the tab started.
+    fn quoting_shell(&self, terminal: &Entity<TerminalState>, cx: &App) -> String {
+        let place = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
+            let tab = ws.tabs.iter().find(|t| t.terminal.as_ref() == Some(terminal))?;
+            Some((w, ws.remote.is_some() || tab.container.is_some()))
+        });
+        if place.is_some_and(|(_, elsewhere)| elsewhere) {
+            return "sh".into();
+        }
+        let front = terminal.read(cx).foreground().map(|p| p.name().to_owned());
+        if let Some(front) = front.filter(|name| Quoting::of(name) != Quoting::Unknown) {
+            return front;
+        }
+        place
+            .and_then(|(w, _)| self.settings_for(w).shell)
+            .or_else(|| std::env::var("SHELL").ok().filter(|_| cfg!(unix)))
+            .unwrap_or_else(|| if cfg!(windows) { "cmd" } else { "sh" }.into())
+    }
+
+    /// Files dropped from the OS file manager on the terminal of tab `id`.
+    fn drop_files(&mut self, id: usize, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let Some((w, t)) = self.find_tab(id) else {
+            return;
+        };
+        let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() else {
+            return;
+        };
+        self.paste_paths(&terminal, paths, window, cx);
+        match self.layout().pane_of(id) {
+            Some(pane) if pane != self.layout().focused => self.focus_pane(pane, window, cx),
+            _ => self.focus_active(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Takes files dropped over a terminal and marks it while they are dragged over it.
+    fn file_drop_area(id: usize, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id(("file-drop", id))
+            .absolute()
+            .inset_0()
+            .drag_over::<ExternalPaths>(|style, _, _, _| tab_motion::drop_look(style))
+            // A program that reads the mouse must not see the drag as its own.
+            .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    cx.stop_propagation();
+                }
+            })
+            .on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+                this.drop_files(id, files.paths(), window, cx);
+            }))
+            .into_any_element()
     }
 
     /// 설정에 따라 소리를 내거나 탭을 잠깐 밝힌다.
@@ -7680,6 +7774,7 @@ impl CozzleApp {
                 })
                 .map(|d| self.with_links(d, terminal, cx))
                 .map(|d| self.with_find(d, tab.id, terminal, cx))
+                .child(Self::file_drop_area(tab.id, cx))
                 .into_any_element();
         }
         let message = |text: String| {
@@ -9664,8 +9759,8 @@ enum PasteKind {
     Text,
     /// 여러 줄 글: 먼저 묻는다(글, 줄 수).
     Ask(String, usize),
-    /// 파일: 셸에서 쓸 수 있게 따옴표로 감싼 경로.
-    Paths(String),
+    /// Files: their paths, not quoted yet.
+    Paths(Vec<PathBuf>),
     /// 이미지: Ctrl+V를 보내 앞 프로그램(Claude Code 등)이 클립보드 이미지를 직접 읽게 한다.
     /// 에이전트가 앞에 있을 때만. 셸에서 Ctrl+V는 다음 키를 그대로 넣으라는 뜻이라 보내지 않는다.
     Image,
@@ -9686,16 +9781,12 @@ fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(_) => image = true,
-                ClipboardEntry::ExternalPaths(list) => paths.extend(
-                    list.paths()
-                        .iter()
-                        .map(|p| shell_quote(&p.to_string_lossy())),
-                ),
+                ClipboardEntry::ExternalPaths(list) => paths.extend_from_slice(list.paths()),
                 ClipboardEntry::String(_) => {}
             }
         }
         return match (paths.is_empty(), image) {
-            (false, _) => PasteKind::Paths(paths.join(" ")),
+            (false, _) => PasteKind::Paths(paths),
             (true, true) if agent => PasteKind::Image,
             (true, _) => PasteKind::Text,
         };
@@ -9708,7 +9799,93 @@ fn paste_kind(item: &ClipboardItem, warn: bool, agent: bool) -> PasteKind {
     }
 }
 
-use crate::sessions::shell_quote;
+/// The quoting rules of a shell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Quoting {
+    /// Single quotes, and `$'…'` for control characters.
+    AnsiC,
+    /// Single quotes only.
+    Posix,
+    Cmd,
+    PowerShell,
+    Nu,
+    /// Not a shell cozzle knows.
+    Unknown,
+}
+
+impl Quoting {
+    fn of(shell: &str) -> Self {
+        match program_name(shell).as_str() {
+            "bash" | "zsh" | "ksh" => Self::AnsiC,
+            // ssh and wsl pass the line on to a shell of that family.
+            "sh" | "dash" | "fish" | "ssh" | "wsl" => Self::Posix,
+            "cmd" => Self::Cmd,
+            "powershell" | "pwsh" => Self::PowerShell,
+            "nu" => Self::Nu,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// `C:\Windows\System32\cmd.exe` → `cmd`.
+fn program_name(program: &str) -> String {
+    let file = program.rsplit(['/', '\\']).next().unwrap_or(program).to_lowercase();
+    file.strip_suffix(".exe").unwrap_or(&file).to_owned()
+}
+
+/// One path as one literal word for `shell` (a program name or path), or None when that shell has no
+/// safe way to write it. File names are untrusted: a name must not end the word, expand, or reach the
+/// line editor as a key.
+fn quoted_path(path: &str, shell: &str) -> Option<String> {
+    let quoting = Quoting::of(shell);
+    if path.chars().any(char::is_control) {
+        if quoting != Quoting::AnsiC {
+            return None;
+        }
+        let octal: String = path
+            .bytes()
+            .map(|b| match b {
+                b'\'' | b'\\' | 0..=0x1f | 0x7f.. => format!("\\{b:03o}"),
+                _ => char::from(b).to_string(),
+            })
+            .collect();
+        return Some(format!("$'{octal}'"));
+    }
+    match quoting {
+        Quoting::AnsiC | Quoting::Posix => {
+            // Backslashes go outside the quotes: fish reads `\'` inside them as an escape.
+            let parts: Vec<String> = path
+                .split('\\')
+                .map(|part| format!("'{}'", part.replace('\'', r"'\''")))
+                .collect();
+            Some(parts.join(r"\\"))
+        }
+        // `%NAME%` expands inside double quotes before the line is parsed, and a value can hold a quote
+        // (`%CMDCMDLINE%` does). `!NAME!` expands after parsing, so it cannot add a command.
+        Quoting::Cmd => {
+            let is_safe = !path.contains('"') && path.matches('%').count() < 2;
+            is_safe.then(|| format!("\"{path}\""))
+        }
+        Quoting::PowerShell => {
+            // PowerShell ends a string at curly single quotes too.
+            let is_quote = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}');
+            let doubled: String = path
+                .chars()
+                .flat_map(|c| std::iter::repeat_n(c, if is_quote(c) { 2 } else { 1 }))
+                .collect();
+            Some(format!("'{doubled}'"))
+        }
+        // Nushell has no escapes in single quotes and does not expand `$` in plain double quotes.
+        Quoting::Nu if path.contains('\'') => {
+            Some(format!("\"{}\"", path.replace('\\', r"\\").replace('"', "\\\"")))
+        }
+        Quoting::Nu => Some(format!("'{path}'")),
+        Quoting::Unknown => {
+            let is_safe = !path.contains(['\'', '\\', '!']);
+            is_safe.then(|| format!("'{path}'"))
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -9871,7 +10048,134 @@ mod tests {
 
     #[test]
     fn quotes_paths_for_the_shell() {
-        assert_eq!(super::shell_quote("/a b/it's.png"), r"'/a b/it'\''s.png'");
+        use super::quoted_path;
+        let q = |path: &str, shell: &str| quoted_path(path, shell).unwrap_or_else(|| "refused".into());
+        assert_eq!(q("/a b/it's.png", "/bin/zsh"), r"'/a b/it'\''s.png'");
+        assert_eq!(q("/a\\", "fish"), r"'/a'\\''");
+        // Decomposed Korean stays as the file system spells it.
+        assert_eq!(q("/\u{1112}\u{1161}.png", "zsh"), "'/\u{1112}\u{1161}.png'");
+        assert_eq!(q(r"C:\a&b $(x)!.png", r"C:\Windows\System32\cmd.exe"), r#""C:\a&b $(x)!.png""#);
+        assert_eq!(q(r"C:\50%.png", "cmd"), r#""C:\50%.png""#);
+        assert_eq!(q(r"C:\%CMDCMDLINE%&calc", "cmd"), "refused");
+        assert_eq!(q("C:\\it's\u{2019}$(x)", "pwsh.exe"), "'C:\\it''s\u{2019}\u{2019}$(x)'");
+        assert_eq!(q(r#"/it's "$(x)"\"#, "nu"), r#""/it's \"$(x)\"\\""#);
+        // Control characters, C1 ones included: only where the shell can spell them.
+        assert_eq!(q("/a\n'\u{1b}\u{85}b", "zsh"), r"$'/a\012\047\033\302\205b'");
+        for shell in ["sh", "fish", "cmd.exe", "powershell.exe", "pwsh", "nu", "csh"] {
+            for name in ["C:\\a\u{85}&calc", "/a\nb", "/\u{3}b", "/\u{7f}b"] {
+                assert_eq!(q(name, shell), "refused", "{shell}: {name:?}");
+            }
+        }
+        // A shell cozzle does not know gets only names that plain single quotes can hold.
+        assert_eq!(q("/a b", "csh"), "'/a b'");
+        for name in ["/it's", "/a!b", "/a\\b"] {
+            assert_eq!(q(name, "csh"), "refused");
+        }
+    }
+
+    /// Names that try to end the word, expand or run `echo`.
+    const HOSTILE: &[&str] = &[
+        "/-rf", "/a b", "/it's", "/$(echo x)", "/`echo x`", "/a;echo x", "/a&echo x&", "/a\\", "/\\'; echo x; '",
+        "/'; echo x; '", "/\u{2019}; echo x; \u{2018}", "/\"; echo x; \"", "/!!*?~#|<>{}[]", "/%PATH%!PATH!",
+        "/\u{1112}\u{1161}\u{11ab}.png", "/a\necho x\n", "/\u{3}echo x\r", "/\u{1b}[201~'", "/\u{85}&echo x",
+    ];
+
+    /// Every installed shell reads a hostile name back as one literal word and runs none of it.
+    #[cfg(unix)]
+    #[test]
+    fn hostile_file_names_stay_one_word_in_real_shells() {
+        for shell in ["sh", "dash", "bash", "zsh", "fish", "nu"] {
+            for name in HOSTILE {
+                let Some(word) = super::quoted_path(name, shell) else {
+                    assert!(name.chars().any(char::is_control), "{shell} refused {name:?}");
+                    continue;
+                };
+                assert!(!word.chars().any(char::is_control), "{word:?}");
+                let (line, wanted) = match shell {
+                    "nu" => (format!("print -n {word} {word}"), None),
+                    _ => (format!("printf '[%s]' {word} {word}"), Some(format!("[{name}][{name}]"))),
+                };
+                let Ok(out) = std::process::Command::new(shell).args(["-c", &line]).output() else {
+                    break;
+                };
+                let got = String::from_utf8_lossy(&out.stdout).into_owned();
+                // Nushell puts a space or nothing between the words, depending on its version.
+                let is_literal = match wanted {
+                    Some(wanted) => got == wanted,
+                    None => got == format!("{name}{name}") || got == format!("{name} {name}"),
+                };
+                assert!(is_literal, "{shell}: {word} gave {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_file_names_stay_one_string_in_powershell() {
+        for shell in ["pwsh", "powershell"] {
+            let words: Vec<_> = HOSTILE
+                .iter()
+                .filter_map(|name| Some((name, super::quoted_path(name, shell)?)))
+                .collect();
+            assert!(words.len() >= 14);
+            // Code units, so the console's encoding does not matter.
+            let script: String = words
+                .iter()
+                .map(|(_, w)| format!("[Console]::Out.WriteLine(({w}.ToCharArray() | % {{ [int]$_ }}) -join ',');"))
+                .collect();
+            let mut command = std::process::Command::new(shell);
+            command.args(["-NoProfile", "-NonInteractive", "-EncodedCommand"]).arg(base64_utf16(&script));
+            let Ok(out) = command.output() else {
+                continue;
+            };
+            let units = |s: &str| s.encode_utf16().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            let wanted: Vec<String> = words.iter().map(|(name, _)| units(name)).collect();
+            let got = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert_eq!(got.lines().collect::<Vec<_>>(), wanted, "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
+    /// What PowerShell's `-EncodedCommand` takes.
+    fn base64_utf16(text: &str) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - chunk.len()));
+            for i in 0..4 {
+                let digit = TABLE[(n >> (18 - 6 * i)) as usize & 63];
+                out.push(if i <= chunk.len() { char::from(digit) } else { '=' });
+            }
+        }
+        out
+    }
+
+    /// Typed at a prompt, as cozzle types it: a batch file expands `%` differently.
+    #[cfg(windows)]
+    #[test]
+    fn hostile_file_names_run_nothing_in_cmd() {
+        use std::io::Write as _;
+        for delayed in ["/v:off", "/v:on"] {
+            let mut child = std::process::Command::new("cmd.exe")
+                .args(["/d", "/q", delayed])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("cmd starts");
+            let mut input = child.stdin.take().expect("piped");
+            for name in HOSTILE.iter().chain(&[r"C:\a&echo x&", r"C:\50%&echo x&", r"C:\!CMDCMDLINE!&echo x&"]) {
+                if let Some(word) = super::quoted_path(name, "cmd.exe") {
+                    writeln!(input, "rem {word}\r\necho {word}\r").expect("cmd reads");
+                }
+            }
+            writeln!(input, "echo the end\r\nexit\r").expect("cmd reads");
+            drop(input);
+            let out = child.wait_with_output().expect("cmd ends");
+            let out = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(out.contains("the end"), "{out}");
+            // A name that ran `echo x` leaves `x` alone on a line (after the prompt, if any).
+            let ran = out.lines().any(|l| matches!(l.trim().rsplit('>').next(), Some("x" | "x&" | "x\"")));
+            assert!(!ran, "{delayed}: {out}");
+        }
     }
 
     #[test]
@@ -9923,7 +10227,7 @@ mod tests {
         )));
         assert_eq!(
             paste_kind(&files, true, false),
-            PasteKind::Paths("'/a b.png' '/c'".into())
+            PasteKind::Paths(vec!["/a b.png".into(), "/c".into()])
         );
     }
 

@@ -150,7 +150,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <h3>Terminais, abas e painéis</h3>
       <p>As abas de terminal rodam no motor Ghostty e podem usar a fonte e as cores do seu Ghostty. Elas continuam rodando quando o cozzle reinicia ou se atualiza, e cada aba recebe o nome do que roda nela, como Claude Code ou <code>npm run dev</code>. Divida a visualização em painéis, arraste abas entre eles e mantenha vários projetos abertos como workspaces.</p>
       <ul>
-        <li>Busque no histórico de rolagem, abra um link no navegador do cozzle ou no navegador padrão, e cole uma imagem para o agente ler. Arquivos são colados como caminhos, e uma colagem de várias linhas pergunta antes.</li>
+        <li>Busque no histórico de rolagem, abra um link no navegador do cozzle ou no navegador padrão, e cole uma imagem para o agente ler. Arquivos colados ou soltos em um terminal entram como caminhos, e uma colagem de várias linhas pergunta antes.</li>
         <li>Um menu de contexto para copiar, colar, limpar, dividir ou abrir um terminal na mesma pasta; teclas de edição de linha do macOS como <code>⌘←</code> e <code>⌥⌫</code>; configurações de fonte, tema, cursor, campainha, rolagem e histórico.</li>
         <li>Fechar uma aba com um programa rodando pergunta antes. Ao sair com algo em execução, escolha <b>Encerrar tudo e sair</b> ou <b>Continuar em segundo plano</b>.</li>
         <li>Quatro tipos de aba: terminal, navegador, grafo do Git e editor de arquivos. Renomeie, reordene, duplique e feche; o ícone da aba mostra o que roda nela. Redimensione ou oculte as duas barras laterais.</li>
