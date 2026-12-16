@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use gpui_kit::TestAppContext;
 use image::{DynamicImage, ImageFormat};
 
-use super::asks::Choice;
 use super::test_ui::{self, AppWindow};
+use crate::agent_ask::Choice;
 use crate::media::Problem;
 use crate::media_view::MediaView;
 use crate::shortcuts::ToggleMarkdownView;
