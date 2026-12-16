@@ -1331,6 +1331,7 @@
   "app.ask.too_long": "Trop long pour être affiché en entier. Répondez dans le terminal",
   "app.ask.session_rules": "« Autoriser pour la session » couvre aussi : {rules}",
   "app.ask.card_setting": "{agent} veut modifier un réglage",
+  "app.ask.card_media": "{agent} veut modifier un fichier sans garder l’original",
   "app.ask.new_value": "Nouveau : {value}",
   "app.ask.old_value": "Actuel : {value}",
   "app.alert.agent_setting": "{agent} a modifié un réglage",

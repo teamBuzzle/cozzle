@@ -7,6 +7,7 @@ use gpui_kit::TestAppContext;
 use image::{DynamicImage, ImageFormat};
 
 use super::test_ui::{self, AppWindow};
+use crate::agent_ask::Choice;
 use crate::media::Problem;
 use crate::media_view::MediaView;
 use crate::shortcuts::ToggleMarkdownView;
@@ -182,6 +183,62 @@ fn a_viewer_follows_its_file(cx: &mut TestAppContext) {
     std::fs::File::options().write(true).open(&moved).and_then(|f| f.set_modified(later)).expect("own file");
     app.act(cx, |a, window, cx| a.check_files(window, cx));
     assert_eq!(viewer(&app, cx, id, |m| m.detail("dimensions").map(str::to_owned)).as_deref(), Some("50 × 40"));
+}
+
+#[gpui_kit::test]
+fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("a.png", 30, 20);
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    let file = file.to_str().expect("utf-8 temp path");
+    let set = ["media", "set", file, "title=Hill", "--replace-for-good"];
+    let rx = app.command_later(cx, Some(id), &set);
+    assert!(rx.try_recv().is_err(), "the command waits for the user");
+    let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+    app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+    test_ui::settle(cx, app.window);
+    let answer = rx.try_recv().expect("answered").expect("changes the file");
+    assert_eq!((&answer["title"], &answer["original"]), (&"Hill".into(), &"replaced".into()));
+    let later = SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(later)).expect("own file");
+    app.act(cx, |a, window, cx| a.check_files(window, cx));
+    assert_eq!(viewer(&app, cx, id, |m| m.detail("title").map(str::to_owned)).as_deref(), Some("Hill"));
+    let other = Folder::new();
+    let outside = other.picture("a.png", 30, 20);
+    let refused = app.command_later(cx, Some(id), &["media", "remove", outside.to_str().expect("utf-8"), "all"]);
+    test_ui::settle(cx, app.window);
+    assert!(refused.try_recv().expect("answered").unwrap_err().contains("outside this workspace"));
+}
+
+#[gpui_kit::test]
+fn a_tab_that_is_only_named_changes_no_file(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("a.png", 30, 20);
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    let before = std::fs::read(&file).expect("own file");
+    let path = file.to_str().expect("utf-8 temp path");
+    let changes: [&[&str]; 4] = [
+        &["set", path, "title=Hill"],
+        &["remove", path, "location"],
+        &["set", path, "title=Hill", "--replace-for-good"],
+        &["explode", path],
+    ];
+    for (tab, tab_key) in [(Some(id), Some("not-this-tab's-key")), (Some(id), None), (None, None)] {
+        for change in changes {
+            let (tx, rx) = smol::channel::unbounded();
+            let args = std::iter::once("media").chain(change.iter().copied()).map(str::to_owned).collect();
+            let tab_key = tab_key.map(str::to_owned);
+            let request = crate::ipc::Request { args, tab, term: None, secret: None, scope: None, tab_key };
+            app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+            assert!(rx.try_recv().expect("refused at once").is_err(), "{change:?}");
+        }
+    }
+    test_ui::settle(cx, app.window);
+    assert!(app.read(cx, |a, _| a.asks.is_empty()), "no card");
+    assert_eq!(std::fs::read(&file).expect("own file"), before);
+    assert_eq!(std::fs::read_dir(&dir.0).expect("own folder").count(), 1, "nothing new beside it");
 }
 
 #[gpui_kit::test]

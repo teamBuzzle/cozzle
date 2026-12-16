@@ -1331,6 +1331,7 @@
   "app.ask.too_long": "Longo demais para mostrar inteiro. Responda no terminal",
   "app.ask.session_rules": "Permitir na sessão também inclui: {rules}",
   "app.ask.card_setting": "{agent} quer alterar um ajuste",
+  "app.ask.card_media": "{agent} quer alterar um arquivo sem manter o original",
   "app.ask.new_value": "Novo: {value}",
   "app.ask.old_value": "Agora: {value}",
   "app.alert.agent_setting": "{agent} alterou um ajuste",
