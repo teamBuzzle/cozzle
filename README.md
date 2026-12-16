@@ -309,7 +309,7 @@ All shortcuts, with the keys for Linux and Windows, are in [Keyboard shortcuts](
 
 **What cozzle keeps on disk.** Settings, the state to restore, and browser cookies and site data so you stay signed in. cozzle never stores Claude or Codex tokens or keys. Settings → Browser → Advanced → Site data → **Clear…** removes the browser data. ([every file](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
-**Agents never see saved passwords.** On macOS, passwords stay in the Keychain, where an item belongs to the app that saved it. On Linux and Windows any program running as the same user can read the system password store, so cozzle keeps logins in its own vault, encrypted and unlocked with a master password. Agents can fill a login on the exact site but cannot read it, and only you can start a passkey request. ([details](docs/wiki/Browser.md#saved-logins))
+**Agents never see saved passwords.** On macOS, passwords stay in the Keychain, where an item belongs to the app that saved it. On Linux and Windows any program running as the same user can read the system password store, so cozzle keeps logins in its own vault, encrypted and unlocked with a master password. Agents can fill a login on the exact site but cannot read it, and only you can start a passkey request. An extension or user script that you allowed can read what is filled on its pages, also one that an agent asked you to add. ([details](docs/wiki/Browser.md#saved-logins))
 
 **You control agent permissions.** Skipping permission prompts is off by default, and only you can turn it on, in Settings. A settings file that comes with a project can turn it off but never on. ([details](docs/wiki/AI-Agents.md#skip-permission-prompts))
 
