@@ -180,7 +180,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `ts` | UTC 시각, 밀리초까지 RFC 3339 |
 | `workspace` | 워크스페이스 루트 폴더, 없으면 `null` |
 | `tab` | cozzle 탭 id, 없으면 `null` |
-| `actor` | `{"kind":"user"}` 또는 `{"kind":"agent","agent":"<id>"}`(명령을 보낸 터미널 앞에서 도는 에이전트) |
+| `actor` | `{"kind":"user"}` 또는 `{"kind":"agent","agent":"<id>"}`(명령을 보낸 터미널 앞에서 도는 에이전트). 어느 탭인지 증명하지 못한 명령은 `{"kind":"unknown"}` |
 | `event` | 아래 이벤트 중 하나 |
 | `detail` | 이벤트별 칸 |
 
@@ -190,14 +190,15 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `browser.navigate` | `url` | 에이전트가 주소를 엶(`cozzle browser open`, 터미널 프로그램이 연 링크) |
 | `permission.answer` | `tool`, `answer`(`allow`, `allow_session`, `deny`, `pick`), `agent`(서브 에이전트 종류 또는 `null`) | 권한·질문 카드에 답함 |
 | `cli.approval` | `what`(명령과 설정·대상), `decision`(`allowed_once`, `denied`, `unanswered`) | 보호를 약하게 하는 설정 변경처럼 `cozzle` 명령이 요청 카드에서 답을 기다림 |
+| `cli.git` | `command`(예: `git push`) | 허용한 `cozzle git` 명령이 실행됨 |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |
 | `github.send` | `what`(`checks` 또는 `review`), `route`(`session`) | 실패한 검사나 리뷰 댓글을 에이전트 탭으로 보냄 |
-| `github.create` | `draft`, `issue` | **PR 만들기** |
-| `github.merge` | `pr` | 변경 사항 패널에서 풀 리퀘스트를 병합함 |
+| `github.create` | `draft`, `issue` | **PR 만들기** 또는 `cozzle pr create` |
+| `github.merge` | `pr` | 변경 사항 패널이나 `cozzle pr merge`로 풀 리퀘스트를 병합함 |
 | `issue.start` | `issue`, `agent` | 이슈에서 에이전트를 시작함 |
 | `worktree.merge` | `branch`, `closedOthers`(나머지를 닫았을 때) | worktree를 병합함 |
 

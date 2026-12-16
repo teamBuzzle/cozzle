@@ -180,7 +180,7 @@ One JSON object per line:
 | `ts` | UTC time, RFC 3339 with milliseconds |
 | `workspace` | Workspace root folder, or `null` |
 | `tab` | cozzle tab id, or `null` |
-| `actor` | `{"kind":"user"}` or `{"kind":"agent","agent":"<id>"}` (the agent running in front of the calling terminal) |
+| `actor` | `{"kind":"user"}` or `{"kind":"agent","agent":"<id>"}` (the agent running in front of the calling terminal), or `{"kind":"unknown"}` for a command that did not prove its tab |
 | `event` | One of the events below |
 | `detail` | Event fields |
 
@@ -190,14 +190,15 @@ One JSON object per line:
 | `browser.navigate` | `url` | An agent opens an address (`cozzle browser open`, or a link a terminal program opens) |
 | `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`), `agent` (subagent type or `null`) | You answer a permission or question card |
 | `cli.approval` | `what` (the command and the setting or subject), `decision` (`allowed_once`, `denied`, `unanswered`) | A `cozzle` command waited for you on the request card, such as a setting change that weakens a safeguard |
+| `cli.git` | `command` (such as `git push`) | A `cozzle git` command runs after you allowed it |
 | `tab.input` | `target` (tab id), `kind` (`text`, `keys`, `clear`), `decision` (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | An agent types into a terminal tab (`cozzle tab run`, `send`, `clear`); the text is never logged |
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
 | `github.send` | `what` (`checks` or `review`), `route` (`session`) | Failing checks or review comments are sent to an agent tab |
-| `github.create` | `draft`, `issue` | **Create PR** |
-| `github.merge` | `pr` | A pull request is merged from the Changes panel |
+| `github.create` | `draft`, `issue` | **Create PR** or `cozzle pr create` |
+| `github.merge` | `pr` | A pull request is merged from the Changes panel or with `cozzle pr merge` |
 | `issue.start` | `issue`, `agent` | An agent is started from an issue |
 | `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
 

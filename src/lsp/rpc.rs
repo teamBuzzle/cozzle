@@ -36,6 +36,8 @@ pub struct Client {
     child: Mutex<Option<Child>>,
     /// The answer to each `workspace/configuration` item (`servers::settings`).
     settings: Value,
+    /// A symbol search found something, so the project is loaded and an empty answer means none.
+    pub has_found_symbols: AtomicBool,
 }
 
 struct Outbox {
@@ -86,6 +88,7 @@ impl Client {
             error: Mutex::new(None),
             child: Mutex::new(Some(child)),
             settings,
+            has_found_symbols: AtomicBool::new(false),
         });
         std::thread::Builder::new()
             .name(format!("lsp-write-{name}"))

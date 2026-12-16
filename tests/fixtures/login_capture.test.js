@@ -171,10 +171,13 @@ const codes = [
   { autocomplete: "one-time-code" }, { autocomplete: "cc-csc" }, { name: "cvc" }, { name: "otp" }, { name: "pin" },
   { placeholder: "인증번호" }, { placeholder: "결제 비밀번호" }, { placeholder: "간편비밀번호" }, { name: "cardPassword" },
   { inputMode: "numeric" }, { maxLength: 6 }, { maxLength: 4 },
+  ...["userPin", "pinInput", "loginPin", "accountPin", "PINInput", "OTPCode"].map((name) => ({ name })),
   ...["暗証番号", "セキュリティコード", "验证码", "支付密码", "取款密码", "银行卡密码", "Código de seguridad", "Contraseña de la tarjeta",
     "Prüfnummer", "Code de sécurité", "Senha do cartão"].map((placeholder) => ({ placeholder })),
 ];
 for (const code of codes) assert.strictEqual(submitted([pw("1234", code)]), undefined, JSON.stringify(code));
+for (const name of ["shippingPassword", "spinnerPassword", "userPassword", "loginPassword"])
+  assert.strictEqual(submitted([text("id", "me"), pw("p", { name })]).password, "p", name);
 
 // An agent or a script on the document: no secrets, also for the step before the password.
 assert.deepStrictEqual(submitted([text("id", "me"), pw("p")], { agent: true }), { kind: "submitted", agent: true });

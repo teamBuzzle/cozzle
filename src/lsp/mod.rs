@@ -526,6 +526,13 @@ pub fn attach(
     servers::warm();
     let text = editor.read(cx).text().to_string();
     let doc = Rc::new(Doc::new(path, project, &text));
+    // Before the server starts: it may send the problems right away, and only once.
+    let (tx, rx) = smol::channel::unbounded::<(&'static str, Value)>();
+    with_open(|open| {
+        if let Some(o) = open.get_mut(&doc.uri) {
+            o.diagnostics = Some(tx);
+        }
+    });
     // 신뢰한 폴더면 서버를 미리 띄워 첫 완성이 덜 기다리게 한다.
     doc.client();
     let key = editor.entity_id();
@@ -534,13 +541,6 @@ pub fn attach(
         DOCS.with(|docs| docs.borrow_mut().remove(&key));
     })
     .detach();
-
-    let (tx, rx) = smol::channel::unbounded::<(&'static str, Value)>();
-    with_open(|open| {
-        if let Some(o) = open.get_mut(&doc.uri) {
-            o.diagnostics = Some(tx);
-        }
-    });
 
     let overlay_view = overlay::create(
         editor,
