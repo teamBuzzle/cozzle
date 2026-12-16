@@ -26,6 +26,8 @@ pub struct Times {
     pub typed: Option<Instant>,
     /// Last input of the user that can answer a prompt (`answers`), not text the app sent.
     pub answered: Option<Instant>,
+    /// Columns and rows the window last gave the terminal.
+    pub size: Option<(u16, u16)>,
 }
 
 static TIMES: Mutex<Option<HashMap<usize, Times>>> = Mutex::new(None);
@@ -106,11 +108,22 @@ fn answers(input: &TerminalInput) -> bool {
 /// keys that a shortcut took do not arrive.
 pub struct Typing<S> {
     pub tab: usize,
+    /// Columns and rows to start with; None starts at the engine's default until the window is laid out.
+    pub size: Option<(u16, u16)>,
     pub inner: S,
 }
 
 impl<S: FrameSource> FrameSource for Typing<S> {
     fn start(self: Box<Self>, sink: FrameSink, options: StartOptions) -> io::Result<Box<dyn FrameHandle>> {
+        // Known limit: the state still believes in its default grid, so a pane of exactly 80x24 with 8x16 pixel
+        // cells keeps the saved size until it changes; needs an initial viewport in gpui-cn's TerminalState.
+        let cell = options.viewport();
+        let options = match self.size.and_then(|(columns, rows)| {
+            Viewport::new(columns, rows, cell.cell_width(), cell.cell_height())
+        }) {
+            Some(viewport) => options.with_viewport(viewport),
+            None => options,
+        };
         let inner = Box::new(self.inner).start(sink, options)?;
         Ok(Box::new(TypingHandle { tab: self.tab, inner }))
     }
@@ -136,6 +149,7 @@ impl FrameHandle for TypingHandle {
     }
 
     fn resize(&self, viewport: Viewport) {
+        with(self.tab, |t| t.size = Some((viewport.columns(), viewport.rows())));
         self.inner.resize(viewport);
     }
 
@@ -285,6 +299,35 @@ mod tests {
         fn set_visible(&self, _: bool) {}
         fn request_frame(&self) {}
         fn close(&self) {}
+    }
+
+    struct StartsAt(Arc<Mutex<Option<Viewport>>>);
+
+    impl FrameSource for StartsAt {
+        fn start(self: Box<Self>, _: FrameSink, options: StartOptions) -> io::Result<Box<dyn FrameHandle>> {
+            *self.0.lock().unwrap() = Some(options.viewport());
+            Ok(Box::new(Sunk))
+        }
+    }
+
+    #[test]
+    fn a_restored_terminal_starts_at_its_last_size() {
+        let tab = 66_301;
+        let start = |size| {
+            let at = Arc::new(Mutex::new(None));
+            let source = Box::new(Typing { tab, size, inner: StartsAt(at.clone()) });
+            let handle = source.start(FrameSink::new().0, StartOptions::default()).unwrap();
+            let viewport = at.lock().unwrap().expect("started");
+            (handle, (viewport.columns(), viewport.rows()))
+        };
+        let (handle, size) = start(None);
+        assert_eq!(size, (80, 24));
+        handle.resize(Viewport::new(111, 45, 8, 16).unwrap());
+        let last = times(tab).size;
+        assert_eq!(last, Some((111, 45)));
+        assert_eq!(start(last).1, (111, 45));
+        // A session file edited to a size no grid can have.
+        assert_eq!(start(Some((0, 45))).1, (80, 24));
     }
 
     #[test]

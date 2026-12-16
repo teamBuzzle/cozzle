@@ -123,7 +123,7 @@ This uses no network. Codex usage is read from the Codex session log.
 
 The cozzle Claude Code plugin (`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/`, folders mode 700, files mode 600; or the same `--settings` when the plugin cannot be written) adds a hook that runs `cozzle-cli agent-hook` (the quoted path of cozzle's own CLI) for the agent status in the sidebar. Claude Code passes it the hook JSON. The command keeps only the state (working, waiting, idle), the waiting message, the Claude Code process ids and the session log path, in `<session_id>.state` in the same folder (mode 600). For the AI Editing list it also appends to `<session_id>.edits` (mode 600) the paths that the edit tools changed and the start and end times and folder of each `Bash` command, never file contents or command text. That file keeps only its last 100 lines once it passes 16 KB. The command prints nothing, runs nothing else, and deletes both files when the session ends. On `UserPromptSubmit` it sends the first line of your prompt (up to 200 characters) to the running app over its local connection, which takes a [checkpoint](Side-Panels.md#checkpoints) and keeps that line as the checkpoint commit message under `refs/cozzle/checkpoints/` in that repository. `git push` does not send these refs unless you push them by name or mirror the repository.
 
-Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook from files cozzle writes to `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<agent>/<version>/` (folders mode 700, files mode 600) and names only for that launch: a settings file in the agent's system-defaults variable (Gemini CLI, Qwen Code; not when the machine has its own system defaults file), a plugin folder in `--plugin-dir` (GitHub Copilot CLI) or a plugin in `OPENCODE_CONFIG_DIR` (OpenCode). Your and the repository's configuration are not touched. They run `cozzle-cli agent-hook --agent <agent>`, which keeps in `<session_id>.state` only the state, the one-line waiting message, the first 200 characters of the last reply, the process ids, and the model name and context percent; for Gemini CLI it reads the end of the chat record that the hook names to find the last reply's model and token count. Records older than 7 days are removed. See [Agent support levels](AI-Agents.md#agent-support-levels).
+Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook from files cozzle writes to `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<agent>/<version>/` (`current` instead of the version for OpenCode) (folders mode 700, files mode 600) and names only for that launch: a settings file in the agent's system-defaults variable (Gemini CLI, Qwen Code; not when the machine has its own system defaults file), a plugin folder in `--plugin-dir` (GitHub Copilot CLI) or a plugin in `OPENCODE_CONFIG_DIR` (OpenCode). Your and the repository's configuration are not touched. They run `cozzle-cli agent-hook --agent <agent>`, which keeps in `<session_id>.state` only the state, the one-line waiting message, the first 200 characters of the last reply, the process ids, and the model name and context percent; for Gemini CLI it reads the end of the chat record that the hook names to find the last reply's model and token count. Records older than 7 days are removed. See [Agent support levels](AI-Agents.md#agent-support-levels).
 
 ## The cozzle CLI channel
 
@@ -161,6 +161,14 @@ Every request for your answer follows the same rules: an agent's permission, typ
 - If what a request is about changes while the card waits, cozzle does nothing or asks again.
 
 > **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
+
+## Settings changed by agents
+
+- `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
+- If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
+- With the audit log on, each answer is recorded as `cli.approval`.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can still edit your settings file itself, so keep the agent's own permission prompts on.
 
 ## Workspace settings file
 

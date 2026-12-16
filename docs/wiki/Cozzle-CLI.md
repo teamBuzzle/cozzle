@@ -71,6 +71,8 @@ cozzle: Works only in a terminal opened in the cozzle app
 - `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. A missing or empty ID is an error, never `self`, so a script with an unset variable does not act on its own tab. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
+- `--help`, `-h` or `help` after any command prints the usage of that command and does nothing else. It works outside cozzle too. Before free text only: `cozzle tab run self ls --help` runs `ls --help`.
+- An option the command does not take is refused, and nothing runs.
 - Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
@@ -348,14 +350,43 @@ cozzle settings [list|get <key>] [--scope user|workspace|policy]
 - `--scope policy` shows only the organization policy. See [For organizations](For-Organizations.md).
 - `--scope user` shows the user file values. `--scope workspace` shows only the keys that `.cozzle/settings.json` overrides.
 - Keys are the names in `settings.json`, such as `terminalFontSize` and `browser.zoom`.
-- It only reads. It reads the settings files directly instead of asking the app, and finds the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]
+- `list` and `get` read the settings files directly instead of asking the app, and find the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]
 
 ```sh
 cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#your-settings-and-project-overrides).
+The scope rules are in [Settings](Settings.md#your-settings-and-project-overrides).
+
+## Change settings
+
+```
+cozzle settings describe [key]
+cozzle settings set <key> <value> [--scope user|workspace]
+cozzle settings unset <key> [--scope user|workspace]
+```
+
+- `describe` lists, for each setting, the value in use, what it takes, what a project file may hold (`project`), when a change asks you (`asks_user`) and whether your organization fixed it (`managed`).
+- `set` and `unset` save the way the Settings screen does: the value is checked, the change applies at once, and it appears in the notifications. Without `--scope` the change is saved for all projects. `--scope workspace` saves to the project's `.cozzle/settings.json`, with the same limits as **Save to project**, and works only from a terminal tab of that project.
+- `unset` puts a setting back at its default, or with `--scope workspace` removes the project's value.
+- The answer has `old` and `value`, and `in_use` when another file still wins.
+- A setting your organization fixed is refused.
+
+```sh
+cozzle settings describe terminalTheme
+cozzle settings set terminalFontSize 15
+cozzle settings set terminalTheme light --scope workspace
+cozzle settings unset terminalFontSize
+```
+
+Some changes wait for you on the request card, which shows the old and new value and the file. The command ends without a change when you choose **Deny** or do not answer for 10 minutes. Agents cannot answer the card.
+
+| Asks you | Settings |
+|---|---|
+| When it weakens a safeguard | `bypassPermissions` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
+| Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| Never | All other settings, and making a safeguard stricter |
 
 ## Other commands
 
