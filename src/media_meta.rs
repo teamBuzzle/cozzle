@@ -250,7 +250,7 @@ fn brightness_note(old: &[u8]) -> Option<Vec<u8>> {
     const RATIO: u16 = 10;
     /// Cameras write at most about 1 here.
     const MAX_RATIO: f64 = 16.0;
-    const STEPS: u32 = 1_000_000;
+    const STEPS: u32 = 100_000_000;
     old.starts_with(HEAD).then_some(())?;
     // Its numbers are stored in the other byte order, and places count from its start.
     let note = Tiff { data: old, little: false };
@@ -576,7 +576,7 @@ pub mod tests {
         for is_turn_only in [false, true] {
             let new = harmless_exif(&old, is_turn_only).expect("a block");
             let is_in = |part: &[u8]| new.windows(part.len()).any(|w| w == part);
-            let numbers: Vec<u8> = [1_010_000u32, 1_000_000, 9895, 1_000_000].iter().flat_map(|n| n.to_be_bytes()).collect();
+            let numbers: Vec<u8> = [100_999_999u32, 100_000_000, 989_482, 100_000_000].iter().flat_map(|n| n.to_be_bytes()).collect();
             assert!(is_in(&numbers) && !is_in(b"Seoul") && !has_place(&new));
         }
         // Below zero, over the limit and divided by zero.
