@@ -5,6 +5,8 @@ name: ClusterFuzzLite PR fuzzing
 on:
   pull_request:
     branches: [main]
+    # Docs cannot change the result; a required check must not skip like this, but this is not one.
+    paths-ignore: ["docs/**", "*.md", "assets/screenshots/**"]
 
 permissions:
   contents: read

@@ -51,7 +51,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 
 ## Points forts
 
-- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez.
+- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez. Vous n'avez pas besoin de le demander.
 - **Voyez la page pendant que votre agent la construit.** Votre agent écrit le code, puis teste la page dans l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle. Si quelque chose cloche, il corrige et vérifie à nouveau.
 - **Vérifiez ce qui a changé avant de le garder.** cozzle sauvegarde les fichiers avant chaque tour d'agent, liste les fichiers qu'un agent est en train de modifier et vous laisse commenter des lignes de son diff à l'intention de l'agent.
 - **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
