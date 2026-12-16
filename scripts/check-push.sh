@@ -32,6 +32,8 @@ for file in $(printf '%s\n' "$changed" | grep -E '^(scripts/[^/]*\.sh|\.githooks
   [ ! -f "$file" ] || sh -n "$file"
 done
 
+if changes '^scripts/(check-)?package-repo-fetch\.sh$'; then scripts/check-package-repo-fetch.sh; fi
+
 if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
   echo "== build directory"
   scripts/check-build-dir.sh
