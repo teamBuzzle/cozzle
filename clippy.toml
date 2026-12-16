@@ -1,3 +1,5 @@
 disallowed-methods = [
   { path = "std::process::Command::new", reason = "a console program started by the windowed app opens a console window on Windows; use `background::command`" },
+  { path = "gpui_cn::terminal::TerminalState::send_text", reason = "it counts as the user's answer to a prompt; text of the app or a command goes through `term_activity::send_text`" },
+  { path = "gpui_cn::terminal::TerminalState::paste_text", reason = "it counts as the user's answer to a prompt; text of the app or a command goes through `term_activity::paste_text`" },
 ]

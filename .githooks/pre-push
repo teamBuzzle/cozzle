@@ -1,0 +1,16 @@
+#!/bin/sh
+# Refuses to push code that scripts/check-push.sh has not passed. Install once per clone:
+#   git config core.hooksPath .githooks
+# Pushes that only change docs, commits already on main, deleted branches and tags go through.
+set -eu
+passed=$(git rev-parse --path-format=absolute --git-common-dir)/check-push
+root=$(git rev-parse --show-toplevel)
+while read -r ref sha _ _; do
+  case $ref in "(delete)" | refs/tags/*) continue ;; esac
+  [ ! -e "$passed/$(git rev-parse "$sha^{tree}")" ] || continue
+  base=$(git merge-base "$sha" origin/main 2>/dev/null || true)
+  [ "$base" != "$(git rev-parse "$sha^{commit}")" ] || continue
+  if [ -n "$base" ] && [ "$(cd "$root" && scripts/code-changed.sh "$base" "$sha")" = false ]; then continue; fi
+  echo "pre-push: ${ref#refs/heads/} has not passed the local checks. Run scripts/check-push.sh, then push again." >&2
+  exit 1
+done

@@ -183,6 +183,7 @@ impl CozzleApp {
             Some(Jump::Tab(w, t)) => {
                 self.workspaces[w].open = true;
                 self.select_tab(w, t);
+                self.show_asks(self.workspaces[w].tabs[t].id);
                 // 나눠 보는 중이면 그 탭이 든 칸을 보이고 그 칸으로 옮긴다.
                 self.sync_split();
                 self.focus_active(window, cx);

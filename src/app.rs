@@ -42,6 +42,8 @@ mod agent_view;
 mod ai_edits_view;
 #[path = "alerts.rs"]
 mod alerts;
+#[path = "approval.rs"]
+mod approval;
 #[path = "asks.rs"]
 mod asks;
 #[path = "browser_ask_view.rs"]
@@ -285,6 +287,15 @@ pub struct CozzleApp {
     /// 앱에서 답할 수 있는 권한·질문 요청(`asks`). 오래된 것이 앞이다.
     asks: Vec<asks::PendingAsk>,
     ask_seq: u64,
+    /// Terminal tabs where a request ended but its prompt may still be up or come up.
+    ask_doubt: Vec<(usize, asks::Prompt)>,
+    /// Requests cozzle raised itself so far, for `own_ask_key`.
+    own_asks: u64,
+    /// The request card on top and since when (`asks::settled`).
+    ask_top: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+    /// The request whose text was visible to its end on the card, and the card body's scroll.
+    ask_seen: std::rc::Rc<std::cell::Cell<Option<u64>>>,
+    ask_scroll: gpui_kit::ScrollHandle,
     /// Keys of requests that resolved lately, so a hook that asks again gets no new card.
     asks_gone: Vec<(String, std::time::Instant)>,
     /// The request card, focusable so Esc closes it.
@@ -778,6 +789,11 @@ impl CozzleApp {
             window_active: false,
             asks: Vec::new(),
             ask_seq: 0,
+            ask_doubt: Default::default(),
+            own_asks: 0,
+            ask_top: Default::default(),
+            ask_seen: Default::default(),
+            ask_scroll: Default::default(),
             asks_gone: Vec::new(),
             ask_focus: cx.focus_handle(),
             corner_probes: Default::default(),
@@ -1080,10 +1096,10 @@ impl CozzleApp {
         let clicks = crate::notify::clicks();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(click) = clicks.recv().await {
-                // 알림의 허용·거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
-                if let Some((seq, allow)) = click.answer {
+                // 알림의 거부 단추는 앱을 앞으로 가져오지 않고 뒤에서 답한다.
+                if let Some(seq) = click.deny {
                     if this
-                        .update(cx, |this, cx| this.answer_from_notification(seq, allow, cx))
+                        .update(cx, |this, cx| this.deny_from_notification(seq, cx))
                         .is_err()
                     {
                         break;
@@ -4455,7 +4471,7 @@ impl CozzleApp {
             };
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(engine, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
@@ -4463,7 +4479,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4472,7 +4488,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
@@ -5026,7 +5042,7 @@ impl CozzleApp {
             }
             PasteKind::Image => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.send_text("\x16", cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, "\x16", cx));
                 true
             }
             PasteKind::Ask(text, lines) => {
@@ -5041,6 +5057,7 @@ impl CozzleApp {
                 let terminal = terminal.clone();
                 cx.spawn(async move |_, cx| {
                     if answer.await == Ok(0) {
+                        #[allow(clippy::disallowed_methods, reason = "the user pastes")]
                         terminal.update(cx, |state, cx| state.paste_text(text, cx));
                     }
                 })
@@ -5086,9 +5103,9 @@ impl CozzleApp {
         terminal.update(cx, |state, cx| {
             for (i, word) in words.into_iter().enumerate() {
                 if i > 0 {
-                    state.paste_text(" ", cx);
+                    crate::term_activity::paste_text(state, " ", cx);
                 }
-                state.paste_text(word, cx);
+                crate::term_activity::paste_text(state, word, cx);
             }
         });
     }
@@ -5896,6 +5913,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
                 .and_then(|ws| ws.tabs.get(this.active_tab))
                 .and_then(|tab| tab.terminal.clone());
             if let Some(terminal) = terminal {
+                #[allow(clippy::disallowed_methods, reason = "a key of the user")]
                 terminal.update(cx, |state, cx| state.send_text(action.0, cx));
             }
         }),

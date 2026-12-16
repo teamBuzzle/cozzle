@@ -402,6 +402,10 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
     }
 }
 
+/// How long to wait for another thread or process. Only a hang gets this far: a busy machine needs
+/// many seconds for what usually takes milliseconds.
+pub(crate) const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The sink of tab `tab`'s fake terminal. The engine starts the source on its own thread, so the
 /// sink can come a moment after the tab.
 fn sink(tab: usize) -> gpui_cn::terminal::ByteSink {
@@ -410,7 +414,7 @@ fn sink(tab: usize) -> gpui_cn::terminal::ByteSink {
         if let Some(sink) = fake(tab, |io| io.sink.clone()) {
             return sink;
         }
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "the tab's terminal started");
+        assert!(start.elapsed() < LIMIT, "the tab's terminal started");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -465,7 +469,6 @@ pub(crate) fn wait_until(
     window: AnyWindowHandle,
     mut done: impl FnMut(&mut TestAppContext) -> bool,
 ) {
-    const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
     let start = std::time::Instant::now();
     loop {
         settle(cx, window);
