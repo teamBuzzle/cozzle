@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests scripts/package-repo-fetch.sh with made-up releases, a throwaway signing key and stand-ins for gh
-# and curl. Needs openssl 3 and sha256sum.
+# and curl. Needs openssl 3, sha256sum and jq.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -10,10 +10,12 @@ cp "$src/package-repo-fetch.sh" "$tmp/scripts/"
 openssl genpkey -algorithm ed25519 -out "$tmp/key.pem"
 openssl pkey -in "$tmp/key.pem" -pubout > "$tmp/scripts/install.sh"
 
-# gh api lists $TAGS; gh release download <tag> -R <repo> -D <dir> copies that release.
+# gh api lists $TAGS, the newest by date first; gh release download <tag> -R <repo> -D <dir> copies that release.
 cat > "$tmp/bin/gh" <<EOF
 #!/bin/sh
-if [ "\$1" = api ]; then printf '%s\n' \$TAGS; else cp -R "$tmp/releases/\$3" "\$7"; fi
+if [ "\$1" = api ]; then
+  printf '%s\n' \$TAGS | jq -nR '[inputs | {tag_name: ., draft: false, prerelease: false, assets: [{name: "a.deb"}]}]' | jq -r "\$4"
+else cp -R "$tmp/releases/\$3" "\$7"; fi
 EOF
 # curl ... -o <file> ... answers with \$LIVE, or 404 without it.
 cat > "$tmp/bin/curl" <<'EOF'
@@ -50,14 +52,29 @@ refuses() { # <what> <expected message> <live version> <tags>
 release v0.9.0 0.9.0
 release v0.10.0 0.10.0
 passes "the first version" "" "v0.10.0 v0.9.0"
-set -- "$tmp/out"/*
+set -- "$tmp/out"/*.deb "$tmp/out"/*.rpm
 [ $# -eq 8 ] || { echo "check-package-repo-fetch: $# packages instead of 8" >&2; exit 1; }
 passes "a newer version" v0.9.0 "v0.10.0 v0.9.0"
 passes "the same version" v0.10.0 "v0.10.0 v0.9.0"
 refuses "an older version than the repository has" "older than v0.11.0" v0.11.0 "v0.10.0 v0.9.0"
 refuses "an unreadable repository version" "answered 500" down "v0.10.0"
-refuses "a strange repository version" "unexpected version" "<html>" "v0.10.0"
-refuses "a strange tag" "unexpected version" "" "v0.10.0-rc1"
+refuses "a strange repository version" "unexpected version in the repository" "<html>" "v0.10.0"
+
+# By version, not by date, and never an odd tag. Both ways to ask give the same version.
+newest() { # <expected> <live version> <tags>
+  passes "$3" "$2" "$3"
+  [ "$(cat "$tmp/out/VERSION")" = "$1" ] || { echo "check-package-repo-fetch: wrong VERSION for $3" >&2; exit 1; }
+  [ "$(TAGS=$3 PATH="$tmp/bin:$PATH" sh "$tmp/scripts/package-repo-fetch.sh" --newest)" = "$1" ] \
+    || { echo "check-package-repo-fetch: wrong --newest for $3" >&2; exit 1; }
+}
+release v0.9.1 0.9.1
+newest v0.10.0 v0.10.0 "v0.9.1 v0.10.0 v0.9.0"
+newest v0.10.0 v0.10.0 "v0.9.1 v0.9.0 v0.10.0"
+[ ! -e "$tmp/out/cozzle_0.9.0-1_amd64.deb" ]
+newest v0.10.0 "" "v99.0.0-rc1 v99 nightly v99.0.0.1 v099.0.0 v0.10.0"
+refuses "only odd tags" "no release has" "" "v99.0.0-rc1 nightly"
+refuses "a patch of an older line alone" "older than v0.10.0" v0.10.0 v0.9.1
+[ ! -e "$tmp/out/VERSION" ] || { echo "check-package-repo-fetch: VERSION after a refusal" >&2; exit 1; }
 
 release v0.12.0 0.9.0
 refuses "an old release under a new tag" "signed list does not name exactly" "" v0.12.0
