@@ -87,30 +87,15 @@ impl Edit {
         self.get("location").is_some()
     }
 
-    /// What to write into a file that was stripped to its harmless parts, when it said `old` before.
-    /// Texts that mention a place stay out.
-    pub fn after_strip(&self, old: meta::Fields) -> Result<Self> {
+    /// What to write into a file that was stripped to its harmless parts, when it said `old` before. No
+    /// check can tell which text names a place, so of the old fields only the date stays.
+    pub fn after_strip(&self, old: meta::Fields) -> Self {
         let mut changes: Vec<_> = self.changes.iter().filter(|(_, value)| value.is_some()).cloned().collect();
-        let is_asked = |name: &str| !self.is_all && FIELDS.contains(&name) && self.get(name).is_none();
-        let harmless = |name: &str, value: String| match name {
-            "date_taken" => zoned_date(&value),
-            _ => Some(value).filter(|v| !meta::mentions_place(v)),
-        };
-        let kept = old.into_iter().filter(|(name, _)| is_asked(name));
-        let mut kept: Vec<_> = kept.filter_map(|(name, value)| Some((name, harmless(name, value)?))).collect();
-        // One half of a place may be in each of two fields.
-        let texts: Vec<&str> = kept.iter().filter(|(name, _)| *name != "date_taken").map(|(_, value)| value.as_str()).collect();
-        if meta::mentions_place(&texts.join(" ")) {
-            kept.retain(|(name, value)| *name == "date_taken" || !value.contains(|c: char| c.is_ascii_digit()));
+        if !self.is_all && self.get("date_taken").is_none() {
+            let date = old.into_iter().find(|(name, _)| *name == "date_taken").and_then(|(_, text)| zoned_date(&text));
+            changes.extend(date.map(|date| ("date_taken", Some(date))));
         }
-        for (name, value) in kept {
-            // The rest of it would be lost.
-            if meta::is_cut(&value) {
-                return Err(format!("{name} is too long to keep; shorten or remove it first; nothing was changed"));
-            }
-            changes.push((name, Some(value)));
-        }
-        Ok(Self { changes, is_all: false })
+        Self { changes, is_all: false }
     }
 }
 
@@ -253,7 +238,7 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
     let new = if edit.drops_place() {
         let (fields, block) = harmless(old, format, edit.is_all)?;
-        write(&bare(old, format, block)?, format, &edit.after_strip(fields)?)?
+        write(&bare(old, format, block)?, format, &edit.after_strip(fields))?
     } else {
         write(old, format, edit)?
     };
@@ -627,6 +612,13 @@ fn bare_tiff(old: &[u8]) -> Result<Vec<u8>> {
     let mut new: Vec<(u16, u16, Vec<u8>)> = Vec::new();
     for (tag, at) in entries.iter().filter(|(tag, _)| TIFF_KNOWN.contains(tag)) {
         let (kind, value) = damaged(value(*at))?;
+        let (is_fit, most) = match tag {
+            // Tables of the decoder and the color profile.
+            347 | 34675 => (kind == 7, usize::MAX),
+            301 | 320 => (kind == 3, 3 * 65536 * 2),
+            _ => (matches!(kind, 3..=5), 128),
+        };
+        damaged((is_fit && value.len() <= most).then_some(()))?;
         new.push((*tag, kind, value));
     }
     let start = meta::TIFF_HEAD.len();
@@ -894,7 +886,15 @@ fn bare_png(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let mut out = old[..8].to_vec();
     for (kind, body) in chunks(old)? {
         let Some((_, most)) = PNG_KNOWN.iter().find(|(known, _)| *known == kind) else { continue };
-        out.extend(chunk(kind, &body[..body.len().min(*most)]));
+        let body = &body[..body.len().min(*most)];
+        match kind {
+            // The name of the profile can be anything.
+            b"iCCP" => {
+                let name = damaged(body.iter().position(|b| *b == 0))?;
+                out.extend(chunk(kind, &[b"ICC", &body[name..]].concat()));
+            }
+            _ => out.extend(chunk(kind, body)),
+        }
         if kind == b"IHDR" {
             out.extend(block.iter().flat_map(|block| chunk(b"eXIf", block)));
         }
@@ -975,6 +975,16 @@ fn bare_webp(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
     const FRAME_HEAD: usize = 16;
     let mut chunks = riff(damaged(old.get(12..))?)?;
     chunks.retain(|(kind, _)| matches!(kind, b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"));
+    for (kind, most) in [(b"VP8X", 10), (b"ANIM", 6), (b"ICCP", usize::MAX)] {
+        let mut same = chunks.iter_mut().filter(|(k, _)| k == kind);
+        if let Some((_, body)) = same.next() {
+            body.truncate(most);
+        }
+        // Readers take one of two, and the other would go unchecked.
+        if same.next().is_some() {
+            return Err(DAMAGED.into());
+        }
+    }
     for (_, body) in chunks.iter_mut().filter(|(kind, _)| kind == b"ANMF") {
         let mut inner = riff(damaged(body.get(FRAME_HEAD..))?)?;
         inner.retain(|(kind, _)| matches!(kind, b"VP8 " | b"VP8L" | b"ALPH"));
@@ -1018,7 +1028,8 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 /// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`.
 pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
-    const NOTE: &str = "details that cozzle cannot read, such as notes of the camera maker, were removed too";
+    const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
+                        values in also_removed and set the harmless ones again; cozzle does not check what the content shows or says";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all";
     let [action, file, rest @ ..] = words else { return Err(USAGE.into()) };
     let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
@@ -1047,9 +1058,10 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         let loaded = crate::media::load(&path);
         (loaded.details, loaded.picture.err())
     };
-    let is_gone = |name: &str| FIELDS.contains(&name) && details.iter().all(|(n, _)| *n != name);
+    let is_gone = |name: &str| name != "location" && details.iter().all(|(n, _)| *n != name);
     let is_asked = |name: &str| edit.as_ref().is_some_and(|e| e.get(name).is_some());
-    let lost: Vec<&str> = before.iter().map(|(n, _)| *n).filter(|n| is_gone(n) && !is_asked(n)).collect();
+    let lost = before.into_iter().filter(|(name, _)| is_gone(name) && !is_asked(name));
+    let lost: serde_json::Map<_, _> = lost.map(|(name, value)| (name.to_owned(), value.into())).collect();
     let mut out = serde_json::Map::new();
     out.insert("file".into(), path.to_string_lossy().into());
     out.extend(details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
@@ -1060,7 +1072,7 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     if edit.is_some_and(|edit| edit.drops_place()) {
         out.insert("note".into(), NOTE.into());
         if !lost.is_empty() {
-            out.insert("also_removed".into(), lost.join(", ").into());
+            out.insert("also_removed".into(), lost.into());
         }
     }
     Ok(out.into())
@@ -1282,7 +1294,7 @@ mod tests {
             for (edit, is_all) in [(remove(&["location"]), false), (remove(&["all"]), true)] {
                 let new = image(&file, &edit).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert!(!contains(&new, b"Seoul") && !contains(&new, b"37.5") && !holds_place(&new), "{name}");
-                assert_eq!(contains(&new, b"Kept"), !is_all, "{name}: a harmless title stays");
+                assert!(!contains(&new, b"Kept"), "{name}: {is_all}: no old text stays");
                 assert_eq!(decoded(&new), decoded(&bytes), "{name}");
             }
         }
@@ -1305,22 +1317,20 @@ mod tests {
     fn what_stays_after_removing_a_place_stays_whole() {
         let (_, jpeg) = samples().remove(1);
         let written = |name, value: String| image(&jpeg, &Edit { changes: vec![(name, Some(value))], is_all: false }).expect("edits");
-        for text in ["a".repeat(5000), "four ".repeat(1000)] {
-            let error = image(&written("description", text), &remove(&["location"])).unwrap_err();
-            assert!(error.contains("too long to keep"));
-        }
-        assert!(image(&written("description", "a".repeat(MAX_VALUE)), &remove(&["location"])).is_ok());
         for (zoned, plain) in [("2026-12-16 09:30:07-05:00", "2026:12:16 09:30:07\0"), ("2026-12-16 09:30-05:00", "2026:12:16 09:30:00\0")] {
             assert!(contains(&written("date_taken", zoned.to_owned()), plain.as_bytes()), "{zoned}");
         }
-        let halves = Edit::set(&["title=37.5665".to_owned(), "description=126.9780".to_owned(), "author=Kim".to_owned()]).expect("valid");
-        let new = image(&image(&jpeg, &halves).expect("edits"), &remove(&["location"])).expect("edits");
-        assert!(!contains(&new, b"37.5665") && !contains(&new, b"126.9780") && contains(&new, b"Kim"));
+        for text in ["N2034 W1856", "2034N 1856E", "51N 0W", "37.5665", "Seoul"] {
+            for field in ["title", "description", "author", "copyright", "keywords"] {
+                let new = image(&written(field, text.to_owned()), &set(&["location=", "title=A hill"])).expect("edits");
+                assert!(!contains(&new, text.as_bytes()) && contains(&new, b"A hill"), "{field} {text}");
+            }
+        }
     }
 
     #[test]
     fn only_a_date_is_kept_as_a_date() {
-        let kept = |text: &str| remove(&["location"]).after_strip(vec![("date_taken", text.to_owned())]).expect("short").changes;
+        let kept = |text: &str| remove(&["location"]).after_strip(vec![("date_taken", text.to_owned())]).changes;
         let is = |text: &str, date: &str| assert_eq!(kept(text), [("date_taken", Some(date.to_owned()))], "{text}");
         is("2026-12-16 09:30:07.37566512697-05:00", "2026-12-16 09:30:07-05:00");
         is("2026-12-16T09:30Z", "2026-12-16 09:30:00Z");
@@ -1331,22 +1341,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_list_of_keywords_is_not_cut_in_silence() {
-        let (_, jpeg) = &samples()[1];
-        let words: Vec<String> = (0..500).map(|n| format!("keyword{}", "x".repeat(n % 7))).collect();
-        let long = Edit { changes: vec![("keywords", Some(words.join(", ")))], is_all: false };
-        let new = image(jpeg, &long).expect("edits");
-        assert!(image(&new, &remove(&["location"])).unwrap_err().contains("keywords is too long to keep"));
-    }
-
-    #[test]
     fn the_answer_names_every_field_that_went_with_the_place() {
         let dir = Folder::new();
         let path = dir.put("a.jpg", &samples()[1].1);
         apply(&path, &set(&["title=At 37.5665, 126.9780.", "author=Kim"])).expect("edits");
+        let before = facts(&path);
         let words = ["remove".to_owned(), path.to_string_lossy().into_owned(), "location".to_owned()];
         let answer = command(&words, &dir.0).expect("removes the place");
-        assert_eq!((&answer["also_removed"], &answer["author"]), (&"title".into(), &"Kim".into()));
+        let lost = serde_json::json!({"title": "At 37.5665, 126.9780.", "author": "Kim", "camera": "Example Camera One"});
+        assert_eq!(answer["also_removed"], lost);
+        assert!(answer.get("title").is_none() && answer.get("date_taken").is_some() == before.contains_key("date_taken"));
     }
 
     #[cfg(unix)]

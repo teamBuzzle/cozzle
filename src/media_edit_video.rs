@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{BufRead as _, Read as _, Seek as _, SeekFrom, Write as _};
 
 use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, text, xmp};
-use crate::media_meta::{looks_like_place, names_place, names_place_in};
+use crate::media_meta::{names_place, names_place_in};
 use crate::media_video::{self as video, Top, ITEMS, KEYS, KEY_PREFIX, boxes, child, key_names, meta_children, u32_at, u64_at};
 
 /// The id of a top-level box that holds XMP.
@@ -35,7 +35,7 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
         }
         check_tracks(&body)?;
         check_streams(original, &tops, &body)?;
-        index(&bare(&body, b"moov", b"", edit.is_all)?, &edit.after_strip(video::described(&body))?)?
+        index(&bare(&body, b"moov", b"", edit.is_all)?, &edit.after_strip(video::described(&body)))?
     } else {
         index(&body, edit)?
     };
@@ -200,6 +200,7 @@ fn sound_packet(track: &[u8]) -> Option<(u64, u64)> {
     Some(match half(8)? {
         1 => (whole(36)?, whole(28)?),
         2 => whole(56).zip(whole(60)).unwrap_or((whole(40)?.checked_mul(whole(48)? / 8)?, 1)),
+        _ if kind == b"ima4" => (half(16)? * 34, 64),
         _ => (half(16)? * bytes(half(18)?), 1),
     })
 }
@@ -290,7 +291,8 @@ fn exact<'a>(kind: &[u8], body: &'a [u8]) -> Result<Option<&'a [u8]>> {
         b"stsc" => list(12)?,
         b"stsz" => 12 + if number(4)? == 0 { number(8)? * 4 } else { 0 },
         b"sbgp" => if is_wide { 16 + number(12)? * 8 } else { 12 + number(8)? * 8 },
-        b"sgpd" if is_wide && number(8)? > 0 => 16 + number(12)?.saturating_mul(number(8)?),
+        // Entries of one or two bytes, which say how sound starts and where pictures stand alone.
+        b"sgpd" if is_wide && matches!(body.get(4..8), Some(b"roll" | b"prol" | b"rap ")) && matches!(number(8)?, 1 | 2) => 16 + number(12)?.saturating_mul(number(8)?),
         b"elng" if body.len() < 40 && body[4.min(body.len())..].iter().all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | 0)) => body.len(),
         b"sgpd" | b"elng" => return Ok(None),
         _ => body.len(),
@@ -326,6 +328,13 @@ fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
             if body.len() > most {
                 return Err(UNKNOWN_PART.into());
             }
+            if kind == b"sv3d" {
+                // The program that made it is named here.
+                let parts = all_boxes(body)?.into_iter();
+                let parts = parts.map(|(kind, body)| if kind == b"svhd" { boxed(kind, &[0; 5]) } else { boxed(kind, body) });
+                kept.extend(boxed(b"sv3d", &parts.collect::<Vec<_>>().concat()));
+                continue;
+            }
             kept.extend(boxed(kind, body));
         }
         new.extend(boxed(format, &kept));
@@ -344,7 +353,9 @@ fn bare_sounds(old: &[u8]) -> Result<Vec<u8>> {
     for (format, body) in formats {
         // In a `wave` box the format comes again, then an empty box.
         let is_part = |(kind, body): &(&[u8], &[u8])| {
-            KNOWN.contains(kind) || (body.len() <= 4 && (*kind == format || *kind == [0; 4]))
+            // Sound from other systems has a small head there.
+            let most = if format.starts_with(b"ms") { 64 } else { 4 };
+            KNOWN.contains(kind) || (body.len() <= most && (*kind == format || *kind == [0; 4]))
         };
         let are_known = |data: &[u8]| all_boxes(data).is_ok_and(|list| list.iter().all(is_part));
         let is_known = |head: &usize| {
@@ -394,8 +405,28 @@ fn bare_times(old: &[u8]) -> Result<Vec<u8>> {
     Ok(new)
 }
 
+const BRANDS: [&[u8]; 42] = [
+    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"iso7", b"iso8", b"iso9", b"avc1", b"hvc1", b"av01", b"vp09", b"mp41",
+    b"mp42", b"mp71", b"qt  ", b"M4V ", b"M4A ", b"M4VH", b"M4VP", b"3gp4", b"3gp5", b"3gp6", b"3gp7", b"3g2a", b"mmp4", b"MSNV",
+    b"dash", b"cmfc", b"cmf2", b"dby1", b"XAVC", b"caqv", b"niko", b"pana", b"CAEP", b"f4v ", b"MSNX", b"NDSC", b"mp4v", b"iphE",
+];
+
 /// Empties what may hold an old value in the boxes around the index and the streams. Sizes stay.
 fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
+    if &top.kind == b"ftyp" && edit.drops_place() {
+        let mut body = damaged(video::body(file, top))?;
+        // The kind of the file, its version, and the kinds it goes with.
+        for (n, brand) in body.chunks_mut(4).enumerate().filter(|(n, _)| *n != 1) {
+            if !BRANDS.contains(&&*brand) {
+                if n == 0 {
+                    return Err(UNKNOWN_PART.into());
+                }
+                brand.fill(0);
+            }
+        }
+        file.seek(SeekFrom::Start(top.start + top.header)).map_err(text)?;
+        return file.write_all(&body).map_err(text);
+    }
     if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat") || (&top.kind == b"wide" && top.size == top.header) {
         return Ok(());
     }
@@ -434,7 +465,7 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
     let fields = child(&index, &[b"udta"]).unwrap_or_default();
     let has_field = video::described(&index).iter().any(|(name, _)| *name == "location");
     let head = damaged(tops.iter().find(|t| &t.kind == b"ftyp").map_or(Some(Vec::new()), |t| video::body(file, t)))?;
-    if looks_like_place(&String::from_utf8_lossy(&head)) || names_place(&index) {
+    if tops.iter().filter(|t| &t.kind == b"ftyp").count() > 1 || names_place(&head) || names_place(&index) {
         return Ok(true);
     }
     if has_field || !tops.iter().all(is_known) || NAMES.iter().any(|name| contains(&index[..index.len() - fields.len()], name)) {
@@ -697,7 +728,7 @@ mod tests {
             let new = edited(&new, &change(&["title=", "location=", "date_taken=2026-01-02 03:04:05"])).expect("edits again");
             assert_eq!((fact(&new, "title"), fact(&new, "location")), (None, None));
             assert_eq!(fact(&new, "date_taken").as_deref(), Some("2026-01-02 03:04:05"));
-            assert_eq!(fact(&new, "author").as_deref(), Some("Kim"));
+            assert_eq!(fact(&new, "author"), None, "old texts may name the place");
             assert_eq!(parts(&new), [&STREAMS[..26], &STREAMS[26..]]);
             assert!(!new.windows(8).any(|w| w == b"+37.5665"), "the place is still in the file");
             let new = edited(&new, &Edit::remove(&["all".to_owned()]).expect("a valid edit")).expect("removes all");
@@ -763,8 +794,8 @@ mod tests {
 
         let picture = |more: &[u8]| boxed(b"avc1", &[&[0; 78][..], &boxed(b"avcC", b"setup"), more, &[0; 4]].concat());
         let list = |entry: &[u8]| [&words(&[0, 1])[..], entry].concat();
-        let round = super::bare_samples(&list(&picture(&boxed(b"sv3d", b"round")))).expect("edits");
-        assert!(has(&round, b"setup") && has(&round, b"round"));
+        let round = super::bare_samples(&list(&picture(&boxed(b"sv3d", &[boxed(b"svhd", b"\x00\x00\x00\x00126.9"), boxed(b"proj", b"round")].concat())))).expect("edits");
+        assert!(has(&round, b"setup") && has(&round, b"round") && !has(&round, b"126.9"));
         let error = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).unwrap_err();
         assert_eq!(error, super::UNKNOWN_PART);
 

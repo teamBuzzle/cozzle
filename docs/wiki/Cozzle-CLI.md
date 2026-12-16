@@ -377,8 +377,9 @@ cozzle media remove photo.jpg all
 - The new file replaces the old one in one step, so an error leaves the original as it was. There is no undo.
 - `remove all` keeps the rotation and the color profile, because they decide how the picture looks.
 - A file outside the workspace is refused.
-- Removing the location may remove other details as well, because cameras and programs write the place in many ways. Only the picture or the streams, the color profile, the fields above and, in images other than TIFF, the camera, lens and exposure stay. A text with a word for a location, a web address or numbers that could be coordinates goes too, and the answer names it in `also_removed`. cozzle then reads the new file again. If a place may be left, it reports an error and keeps the original.
-- Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip, or a second picture or index may hold the place. It is also refused when the file has a second name (a hard link), or a text too long to keep. Many videos right from a phone have such a data track. cozzle doesn't look inside the pictures and the sound themselves, and it can't tell that a name such as Seoul in a title is a place.
+- Removing the location removes other details as well, because no check can tell which text names a place. The picture or the streams, the color profile and the date taken stay, and in images other than TIFF the exposure. Title, description, author, copyright, keywords, camera and lens go. The answer lists the old values in `also_removed`, so you can set the harmless ones again.
+- cozzle then reads the new file again. If it finds a sign of a place, it reports an error and keeps the original. This check finds the usual forms, not every possible one.
+- Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip, or a second picture or index may hold the place. It is also refused when the file has a second name (a hard link). Many videos right from a phone have such a data track. cozzle doesn't look inside the pictures and the sound themselves.
 - A video whose streams can't be moved to make room is refused with the reason.
 
 ## Other commands
