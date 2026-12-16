@@ -429,7 +429,7 @@ cozzle media remove photo.jpg all
 | `all` (the fields above, plus camera, lens and exposure) | Remove | Remove | Read only |
 | Dimensions, duration, codec and other facts of the content | Read only | Read only | Read only |
 
-- The picture and the streams are copied as they are, without compressing them again. cozzle decodes an image before and after the change and refuses a change that would alter it. For HEIC and AVIF it compares the packed data of every picture instead.
+- The picture and the streams are copied as they are, without compressing them again. cozzle decodes an image before and after the change and refuses a change that would alter it. For HEIC and AVIF it compares the packed data of every picture instead, and where the system can open the file, also what the system shows.
 - The new file replaces the old one in one step, so an error leaves the original as it was. The original goes to the Trash as `photo original.jpg`, and the answer says `original: trash`.
 - **The original in the Trash still has the location** and everything else that was removed. Empty the Trash when you no longer need it.
 - When the original can't go to the Trash (a network drive, a drive without hard links such as exFAT, or Linux without `gio`), cozzle refuses the change. Add `--replace-for-good` to replace the original without a copy. cozzle then asks you on the request card first, because that can't be undone.

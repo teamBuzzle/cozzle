@@ -209,6 +209,9 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
         }
         temp.read_to_end(&mut old).map_err(text)?;
         let new = image(&old, edit)?;
+        if old.get(4..8) == Some(b"ftyp") && !crate::media::is_shown_alike(path, &old, &new) {
+            return Err("the system would not show the changed picture like the old one; nothing was changed".into());
+        }
         temp.seek(SeekFrom::Start(0)).map_err(text)?;
         temp.set_len(0).map_err(text)?;
         temp.write_all(&new).map_err(text)

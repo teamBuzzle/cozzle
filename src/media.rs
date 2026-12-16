@@ -360,6 +360,18 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
     }
 }
 
+/// Whether the system shows `new` as it shows `old`, two versions of the HEIC or AVIF file at `path`. Also
+/// true when it cannot show `old`.
+pub fn is_shown_alike(path: &Path, old: &[u8], new: &[u8]) -> bool {
+    let shown = |bytes: &[u8]| {
+        let png = system_png(path, bytes).ok()?;
+        let mut reader = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png);
+        reader.limits(limits());
+        reader.decode().ok()
+    };
+    shown(old).is_none_or(|old| shown(new) == Some(old))
+}
+
 /// A folder only this user can open, gone when dropped.
 pub struct PrivateDir(pub std::path::PathBuf);
 

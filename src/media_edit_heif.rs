@@ -17,6 +17,7 @@ use crate::media_video::{Top, top_boxes};
 
 const UNKNOWN: &str = "this picture has parts cozzle does not know, which may hold the location or decide how it looks; nothing was changed";
 const UNREADABLE: &str = "this HEIC or AVIF file is damaged or of a kind cozzle cannot change; nothing was changed";
+const BROKEN_IDS: &str = "the parts of this picture would not fit together after the change; nothing was changed";
 const XMP_TYPE: &[u8] = b"application/rdf+xml";
 /// Boxes that hold the places of items, or nothing.
 const STORES: [&[u8]; 3] = [b"mdat", b"free", b"skip"];
@@ -128,6 +129,27 @@ impl<'a> Heif<'a> {
         }
         let others = tops.into_iter().filter(|(kind, _)| *kind != b"ftyp" && *kind != b"meta" && !STORES.contains(kind)).collect();
         Some(Self { head, others, parts, primary, items, links })
+    }
+
+    /// The id of each group of pictures, and the ids of its members.
+    fn groups(&self) -> Result<Vec<(u32, Vec<u32>)>> {
+        let lists = self.parts.iter().filter(|(kind, _)| *kind == b"grpl").map(|(_, body)| all_boxes(body));
+        let read = |body: &[u8]| {
+            let ids: Vec<u32> = body.get(4..)?.as_chunks::<4>().0.iter().map(|id| u32::from_be_bytes(*id)).collect();
+            let (id, [count, members @ ..]) = ids.split_first()? else { return None };
+            Some((*id, members.get(..*count as usize)?.to_vec()))
+        };
+        let groups = lists.collect::<Result<Vec<_>>>()?.concat();
+        groups.into_iter().map(|(_, body)| read(body).ok_or_else(|| UNKNOWN.to_owned())).collect()
+    }
+
+    /// Whether every id stands for one thing, and every member of a group is there. `parse` checks the links.
+    fn has_sound_ids(&self) -> bool {
+        let Ok(groups) = self.groups() else { return false };
+        let items: HashSet<u32> = self.items.iter().map(|item| item.id).collect();
+        let mut ids = items.clone();
+        items.len() == self.items.len()
+            && groups.iter().all(|(id, members)| ids.insert(*id) && members.iter().all(|member| items.contains(member)))
     }
 
     /// The items that describe the picture that is shown, or do not say which one.
@@ -382,11 +404,8 @@ fn write_xmp(heif: &mut Heif, edit: &Edit) -> Result<()> {
     }
     let Some(data) = xmp(None, edit)? else { return Ok(()) };
     // Groups of pictures take their ids from the same numbers, and a file with one id twice is not shown.
-    let mut ids: Vec<u32> = heif.items.iter().map(|item| item.id).collect();
-    for (_, groups) in heif.parts.iter().filter(|(kind, _)| *kind == b"grpl") {
-        ids.extend(all_boxes(groups)?.iter().filter_map(|(_, group)| Some(u32::from_be_bytes(group.get(4..8)?.try_into().ok()?))));
-    }
-    let id = damaged(ids.into_iter().max().and_then(|id| id.checked_add(1)))?;
+    let groups = heif.groups()?.into_iter().map(|(id, _)| id);
+    let id = damaged(heif.items.iter().map(|item| item.id).chain(groups).max().and_then(|id| id.checked_add(1)))?;
     let words = [b"\0", XMP_TYPE, b"\0"].concat();
     heif.items.push(Item { id, kind: *b"mime", is_hidden: true, words, is_inside: Some(false), data });
     heif.links.push(Link { kind: *b"cdsc", from: id, to: vec![heif.primary] });
@@ -625,6 +644,9 @@ fn bare_uses(old: &[u8], is_kept: &[bool]) -> Option<Vec<u8>> {
 fn check(old: &[u8], new: &[u8], edit: &Edit, is_bare: bool) -> Result<()> {
     const ALTERED: &str = "the change would alter the picture; nothing was changed";
     let (old, new) = (damaged(Heif::parse(old))?, Heif::parse(new).ok_or(ALTERED)?);
+    if !new.has_sound_ids() {
+        return Err(BROKEN_IDS.into());
+    }
     let pictures: HashMap<u32, &Item> = new.items.iter().filter(|item| item.is_picture()).map(|item| (item.id, item)).collect();
     let is_same = |item: &Item| {
         let other = pictures.get(&item.id).filter(|other| other.kind == item.kind);
@@ -776,6 +798,23 @@ mod tests {
         let new = edit(&heif.join().expect("joins"), &set(&["title=Hill"])).expect("edits");
         let ids: Vec<u32> = Heif::parse(&new).expect("parses").items.iter().map(|item| item.id).collect();
         assert!(ids.contains(&12) && !ids.contains(&11), "{ids:?}");
+        assert_eq!(check(&new, &new, &set(&["title=Hill"]), false), Ok(()));
+
+        // One id for two things, a member that is not there, and a link to nothing: no reader shows these.
+        let written = |change: &dyn Fn(&mut Heif)| {
+            let mut heif = Heif::parse(&new).expect("parses");
+            change(&mut heif);
+            check(&new, &heif.join().expect("joins"), &set(&["title=Hill"]), false)
+        };
+        let renamed = |heif: &mut Heif| {
+            heif.items.iter_mut().filter(|item| item.id == 12).for_each(|item| item.id = 11);
+            heif.links.iter_mut().filter(|link| link.from == 12).for_each(|link| link.from = 11);
+        };
+        assert_eq!(written(&renamed), Err(BROKEN_IDS.into()));
+        const LOST: &[u8] = b"\0\0\0\x18altr\0\0\0\0\0\0\0\x0b\0\0\0\x01\0\0\0\x63";
+        let lose = |heif: &mut Heif| heif.parts.iter_mut().filter(|(kind, _)| *kind == b"grpl").for_each(|(_, body)| *body = LOST);
+        assert_eq!(written(&lose), Err(BROKEN_IDS.into()));
+        assert!(written(&|heif| heif.links.push(Link { kind: *b"cdsc", from: 12, to: vec![98] })).is_err());
     }
 
     #[test]
@@ -920,6 +959,8 @@ mod tests {
             let picture = loaded.picture.expect("decodes");
             (picture.image.as_bytes(0).map(<[u8]>::to_vec), picture.width, loaded.details)
         };
+        assert!(crate::media::is_shown_alike(&to, &old, &old));
+        assert!(!crate::media::is_shown_alike(&to, &old, &old[..old.len() / 2]));
         let before = shown(&old);
         for change in [set(&["title=Hill"]), remove(&["location"]), remove(&["all"])] {
             let after = shown(&edit(&old, &change).expect("edits"));
