@@ -30,19 +30,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/upstream-watch.py tests/fixtures/agents/tested-versions.toml > "$RUNNER_TEMP/body.md"
-      - name: Open or update the issue
+      # Two issues: the engine's one has a deadline, and a new issue notifies people, an edited one does not.
+      - name: Check the age of the Chromium engine
+        if: ${{ !cancelled() }}
+        run: python3 scripts/engine-age.py > "$RUNNER_TEMP/engine.md"
+      - name: Open or update the issues
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Upstream updates to verify
         run: |
-          if [ ! -s "$RUNNER_TEMP/body.md" ]; then
-            echo "Every upstream version matches tested-versions.toml."
-            exit 0
-          fi
-          number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
-            --json number,title --jq 'map(select(.title == env.TITLE)) | first | .number // empty')
-          if [ -n "$number" ]; then
-            gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
-          else
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
-          fi
+          report() { # <title> <body file>
+            if [ ! -s "$2" ]; then echo "Nothing to report: $1"; return; fi
+            number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$1\" in:title" \
+              --json number,title | jq -r --arg title "$1" 'map(select(.title == $title)) | first | .number // empty')
+            if [ -n "$number" ]; then
+              gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file "$2"
+            else
+              gh issue create -R "$GITHUB_REPOSITORY" --title "$1" --body-file "$2"
+            fi
+          }
+          report "Upstream updates to verify" "$RUNNER_TEMP/body.md"
+          report "Raise the Chromium engine before it expires" "$RUNNER_TEMP/engine.md"

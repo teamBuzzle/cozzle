@@ -21,6 +21,8 @@ The watch runs every day and compares the registries with `tests/fixtures/agents
 
 The optional Chromium tabs (Apple silicon) use one pinned engine version, and people get Chromium's security fixes only through a cozzle release. The watch runs every day for this reason. cozzle warns when its engine is 35 days old and opens no new tabs with it from 60 days on.
 
+When the engine is 30 days old, the watch also opens the issue "Raise the Chromium engine before it expires" with the last day (`scripts/engine-age.py`).
+
 When "Upstream updates to verify" lists `chromium-engine`:
 
 1. Wait for a `cef` crate of the same version, then raise it in `Cargo.toml` and `Cargo.lock`. `VERSION` in `src/cef_runtime.rs` must match; a test checks it.
