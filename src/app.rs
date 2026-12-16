@@ -378,7 +378,7 @@ pub struct CozzleApp {
     file_edit: Option<FileEdit>,
     file_input: Entity<InputState>,
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
-    worktree_ask: Option<(PathBuf, PathBuf, Option<Agent>)>,
+    worktree_ask: Option<(PathBuf, PathBuf, Option<&'static str>)>,
     worktree_input: Entity<InputState>,
     /// Open Remote Folder's address field is open; inside, the locale key of the last error.
     remote_ask: Option<Option<&'static str>>,

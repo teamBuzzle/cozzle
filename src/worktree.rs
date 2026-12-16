@@ -130,15 +130,14 @@ pub fn check_prompt(prompt: &str) -> Result<(), String> {
 }
 
 /// Shell line that starts `agent` with the prompt from `COZZLE_PROMPT` in the terminal environment.
-/// The prompt is expanded inside double quotes, so the shell does not parse it again; `--` keeps a
-/// prompt that starts with `-` from being read as an option. None for shells where that is not true.
+/// The prompt is expanded inside double quotes, so the shell does not parse it again; the words before
+/// it (`agent_cli::Cli::prompt`) keep a prompt that starts with `-` from being read as an option. None
+/// for shells where that is not true and for agents that cannot start with a prompt.
 pub fn prompt_line(agent: &str, shell: &str) -> Option<String> {
-    if !matches!(agent, "claude" | "codex") {
-        return None;
-    }
+    let start = crate::agent_cli::by_id(agent)?.prompt?;
     let name = Path::new(shell).file_name()?.to_str()?;
     matches!(name, "zsh" | "bash" | "sh" | "dash" | "ksh" | "fish")
-        .then(|| format!("{agent} -- \"$COZZLE_PROMPT\""))
+        .then(|| format!("{agent} {start}\"$COZZLE_PROMPT\""))
 }
 
 /// How many more fan-out worktrees fit: per-request and per-repository caps.
@@ -497,6 +496,7 @@ mod tests {
     #[test]
     fn prompt_reaches_the_agent_verbatim() {
         assert!(prompt_line("rm", "/bin/zsh").is_none());
+        assert!(prompt_line("aider", "/bin/zsh").is_none(), "no way to start with a task");
         assert!(prompt_line("claude", "/usr/bin/pwsh").is_none());
         assert!(check_prompt("").is_err() && check_prompt("a\0b").is_err());
         assert!(check_prompt(HOSTILE).is_ok());
@@ -510,16 +510,18 @@ mod tests {
                 continue;
             }
             let fish = shell.ends_with("fish");
-            for agent in ["claude", "codex"] {
+            for cli in crate::agent_cli::ALL.iter().filter(|c| c.prompt.is_some()) {
+                let agent = cli.id;
                 let out = base.join(format!("{agent}.out"));
                 let _ = fs::remove_file(&out);
                 // A stand-in agent that writes its arguments, NUL-separated.
                 let define = if fish {
-                    format!("function {agent}; printf '%s\\0' $argv > $OUT; end")
+                    format!("function stand_in; printf '%s\\0' $argv > $OUT; end")
                 } else {
-                    format!("{agent}() {{ printf '%s\\0' \"$@\" > \"$OUT\"; }}")
+                    format!("stand_in() {{ printf '%s\\0' \"$@\" > \"$OUT\"; }}")
                 };
-                let line = prompt_line(agent, shell).unwrap();
+                // sh takes no function name with a hyphen.
+                let line = prompt_line(agent, shell).unwrap().replacen(agent, "stand_in", 1);
                 let ok = Command::new(shell)
                     .arg("-c")
                     .arg(format!("{define}\n{line}\n"))
@@ -531,7 +533,9 @@ mod tests {
                     .success();
                 assert!(ok, "{shell}");
                 let got = fs::read_to_string(&out).unwrap();
-                assert_eq!(got, format!("--\0{prompt}\0"), "{shell} {agent}");
+                // Words of their own come first; an option that takes the prompt keeps it in one argument.
+                let words = cli.prompt.unwrap().replace(' ', "\0");
+                assert_eq!(got, format!("{words}{prompt}\0"), "{shell} {agent}");
                 assert!(!canary.exists(), "{shell} ran text from the prompt");
             }
         }

@@ -274,6 +274,26 @@ What cozzle can show for an agent depends on what the agent documents. cozzle us
 | Amp, Aider | Output and the bell | No | Bell only | No | Latest session |
 | Cursor CLI, Kiro CLI, Crush | Output and their notifications, when you turn them on | No | Notification only | No | Latest session (Cursor CLI, Kiro CLI, Crush) |
 
+Starting an agent from cozzle, its session list, checkpoints and the cozzle note:
+
+| Agent | Starts with a task | Sessions in the Agent panel | Checkpoints | cozzle note |
+|---|---|---|---|---|
+| Claude Code | `claude -- <task>` | Yes | Yes | Yes |
+| Codex | `codex -- <task>` | Yes | No | Yes |
+| Gemini CLI | `--prompt-interactive=<task>` | Yes | Yes | With the extension |
+| Qwen Code | `--prompt-interactive=<task>` | Yes | Yes | Yes |
+| GitHub Copilot CLI | `--interactive=<task>` | Yes | Yes | Skill (macOS and Linux) |
+| OpenCode | `--prompt=<task>` | Yes | No | No |
+| Cursor CLI | `agent -- <task>` | Yes | No | No |
+| Goose | `run --interactive --text=<task>` | Yes | No | Yes |
+| Kiro CLI | `chat -- <task>` | No | No | No |
+| Aider, Crush | No: only a run that answers once and exits | Yes | No | No |
+| Amp | No: only through a pipe | No | No | No |
+
+- **Starts with a task** is what **[Try with Several Agents…](Workspaces-and-Tabs.md#several-agents-on-one-task)** and `cozzle worktree new --agent <id> --prompt` use. Every agent can start in a [new worktree](Workspaces-and-Tabs.md#worktree-per-agent) without a task.
+- [Checkpoints](Side-Panels.md#checkpoints) need a hook that runs before the first edit of a turn.
+- Checked in December 2026 against each agent's documentation. The options of Gemini CLI 0.73.0, Qwen Code 0.30.2, GitHub Copilot CLI, OpenCode 1.x and Cursor CLI are also in their `--help`; those of Goose and Kiro CLI come from their documentation only.
+
 How cozzle hands over its hooks, and why the others stay on the estimate:
 
 - **Gemini CLI**: newer versions (seen in 0.73.0) skip a system defaults file in a folder root does not own. Install **Settings → Agent → Gemini CLI extension**, which carries the same hooks, to get exact state there. Without the extension, `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` names a cozzle settings file with hooks for `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification` (`ToolPermission`), `AfterAgent`, `SessionStart` and `SessionEnd`. Gemini CLI adds hook lists from every settings layer together, so your own hooks still run. The model and token count come from the last reply in the chat record that `AfterAgent` names; the context window is taken from the model name (1M for Gemini 2.x and 3). No Gemini CLI hook can approve a tool: `BeforeTool` can only deny or force a prompt, and runs before Gemini CLI's own policy decides whether to ask, and the `Notification` hook only observes. So the request stays in the terminal. When the machine has its own system defaults file (`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`), cozzle leaves it in effect and the tab uses notifications as before.

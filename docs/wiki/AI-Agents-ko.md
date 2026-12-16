@@ -274,6 +274,26 @@ Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)�
 | Amp, Aider | 출력과 벨 | 없음 | 벨만 | 없음 | 최근 세션 |
 | Cursor CLI, Kiro CLI, Crush | 출력, 그리고 켜 두면 그 알림 | 없음 | 알림만 | 없음 | 최근 세션(Cursor CLI, Kiro CLI, Crush) |
 
+cozzle에서 시작하기, 세션 목록, 체크포인트, cozzle 안내:
+
+| 에이전트 | 일을 주고 시작 | 에이전트 패널의 세션 | 체크포인트 | cozzle 안내 |
+|---|---|---|---|---|
+| Claude Code | `claude -- <일>` | 있음 | 있음 | 있음 |
+| Codex | `codex -- <일>` | 있음 | 없음 | 있음 |
+| Gemini CLI | `--prompt-interactive=<일>` | 있음 | 있음 | 확장을 설치하면 |
+| Qwen Code | `--prompt-interactive=<일>` | 있음 | 있음 | 있음 |
+| GitHub Copilot CLI | `--interactive=<일>` | 있음 | 있음 | 스킬(macOS·Linux) |
+| OpenCode | `--prompt=<일>` | 있음 | 없음 | 없음 |
+| Cursor CLI | `agent -- <일>` | 있음 | 없음 | 없음 |
+| Goose | `run --interactive --text=<일>` | 있음 | 없음 | 있음 |
+| Kiro CLI | `chat -- <일>` | 없음 | 없음 | 없음 |
+| Aider, Crush | 안 됨. 한 번 답하고 끝나는 실행만 있어요 | 있음 | 없음 | 없음 |
+| Amp | 안 됨. 파이프로만 받아요 | 없음 | 없음 | 없음 |
+
+- **일을 주고 시작**은 **[여러 에이전트로 시도…](Workspaces-and-Tabs-ko.md#한-가지-일을-여러-에이전트에게)**와 `cozzle worktree new --agent <id> --prompt`가 써요. 일을 주지 않으면 모든 에이전트를 [새 worktree](Workspaces-and-Tabs-ko.md#에이전트마다-worktree)에서 시작할 수 있어요.
+- [체크포인트](Side-Panels-ko.md#체크포인트)에는 차례의 첫 수정보다 먼저 도는 훅이 필요해요.
+- 2026년 12월에 각 에이전트의 문서와 맞춰 봤어요. Gemini CLI 0.73.0, Qwen Code 0.30.2, GitHub Copilot CLI, OpenCode 1.x, Cursor CLI의 옵션은 `--help`에서도 확인했어요. Goose와 Kiro CLI는 문서로만 확인했어요.
+
 cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
 
 - **Gemini CLI**: 새 판(0.73.0에서 확인)은 root 소유가 아닌 폴더의 시스템 기본 설정 파일을 읽지 않아요. 이때 정확한 상태를 보려면 같은 훅이 든 **설정 → 에이전트 → Gemini CLI 확장**을 설치하세요. 확장이 없으면 `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘겨요. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있어요. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돌아가요. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정해요(Gemini 2.x·3은 1M). Gemini CLI에는 도구를 허용할 수 있는 훅이 없어요. `BeforeTool`은 거부하거나 확인 창을 띄우게 할 수만 있고 Gemini CLI 정책이 물을지 정하기 전에 돌며, `Notification` 훅은 지켜보기만 해요. 그래서 요청은 터미널에 남아요. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 써요.

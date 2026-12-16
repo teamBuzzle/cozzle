@@ -55,20 +55,23 @@ impl CozzleApp {
             return Vec::new();
         }
         let mut entries = vec![separator()];
-        for (label, agent) in [
-            ("worktree.menu.claude", Some(Agent::Claude)),
-            ("worktree.menu.codex", Some(Agent::Codex)),
-            ("worktree.menu.shell", None),
-        ] {
+        let agents = worktree_agents();
+        let labels = agents
+            .iter()
+            .map(|c| (tr_args("worktree.menu.agent", &[("agent", &c.label)]), Some(c.id)))
+            .chain([(tr("worktree.menu.shell").to_owned(), None)]);
+        for (label, agent) in labels {
             let root = ws.root.clone();
-            entries.push(item(tr(label), move |this: &mut Self, window, cx| {
+            entries.push(item(label, move |this: &mut Self, window, cx| {
                 this.ask_worktree_branch(root.clone(), agent, window, cx)
             }));
         }
-        let root = ws.root.clone();
-        entries.push(item(tr("worktree.menu.fanout"), move |this: &mut Self, window, cx| {
-            this.ask_fanout(root.clone(), window, cx)
-        }));
+        if agents.iter().any(|c| c.prompt.is_some()) {
+            let root = ws.root.clone();
+            entries.push(item(tr("worktree.menu.fanout"), move |this: &mut Self, window, cx| {
+                this.ask_fanout(root.clone(), window, cx)
+            }));
+        }
         entries
     }
 
@@ -76,7 +79,7 @@ impl CozzleApp {
     fn ask_worktree_branch(
         &mut self,
         root: PathBuf,
-        agent: Option<Agent>,
+        agent: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -97,14 +100,10 @@ impl CozzleApp {
 
     /// 이름 칸에서 Enter: worktree를 만들고 그 폴더에서 고른 에이전트를 띄운다.
     pub(super) fn commit_worktree_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, origin, agent)) = self.worktree_ask.take() else {
+        let Some((_, origin, id)) = self.worktree_ask.take() else {
             return;
         };
         let branch = self.worktree_input.read(cx).value().trim().to_owned();
-        let id = agent.map(|a| match a {
-            Agent::Claude => crate::agent_cli::CLAUDE,
-            Agent::Codex => crate::agent_cli::CODEX,
-        });
         // When the organization requires containers, the worktree's agent starts in one.
         let contained = crate::policy::current().containers_required();
         let run = id.filter(|_| !contained).map(str::to_owned);
@@ -428,8 +427,11 @@ impl CozzleApp {
                 if agent.is_some() || args.has("--count") {
                     worktree::fanout_room(0, count)?;
                 }
-                if agent.is_some_and(|a| !matches!(a, "claude" | "codex")) {
-                    return Err("worktree new --agent claude|codex".into());
+                // An agent is a table row; with a task, one that documents how to start with it.
+                let usable = |c: &crate::agent_cli::Cli| prompt.is_none() || c.prompt.is_some();
+                if agent.is_some_and(|a| !crate::agent_cli::by_id(a).is_some_and(usable)) {
+                    let with = if prompt.is_some() { " --prompt <text>" } else { "" };
+                    return Err(format!("worktree new --agent {}{with}", crate::agent_cli::ids(usable)));
                 }
                 let made = match (agent, prompt) {
                     (None, None) if !args.has("--count") => {
@@ -454,7 +456,7 @@ impl CozzleApp {
                         let agents = vec![agent; count];
                         self.fan_out(&origin, args.word(2), &agents, prompt, true, window, cx)
                     }
-                    _ => Err("worktree new [branch] [--run <cmd> | --agent claude|codex [--prompt <text>] [--count N]]".into()),
+                    _ => Err("worktree new [branch] [--run <cmd> | --agent <id> [--prompt <text>] [--count N]]".into()),
                 }?;
                 // The caller may close what it opened (`check_end`).
                 let opener = self.caller_id(me);
@@ -543,14 +545,22 @@ impl CozzleApp {
 pub(super) struct FanOut {
     root: PathBuf,
     origin: PathBuf,
-    /// Claude Code, Codex.
-    counts: [usize; 2],
+    counts: Vec<(&'static crate::agent_cli::Cli, usize)>,
 }
 
-const FANOUT_AGENTS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
+/// The agents a new worktree can start: installed here and allowed by the policy. A container runs
+/// only the two with deep support (`container_view`). Tests see every agent, whatever the machine has.
+fn worktree_agents() -> Vec<&'static crate::agent_cli::Cli> {
+    let policy = crate::policy::current();
+    crate::agent_cli::ALL
+        .iter()
+        .filter(|c| policy.agent_allowed(c.id) && (c.deep.is_some() || !policy.containers_required()))
+        .filter(|c| cfg!(test) || crate::agent_bin::find(c.id).is_some())
+        .collect()
+}
 
 impl CozzleApp {
-    /// Opens the fan-out form under a repository workspace with two Claude Code agents.
+    /// Opens the fan-out form under a repository workspace with two of the first agent (Claude Code, if it is here).
     fn ask_fanout(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(origin) = worktree::origin_for(&root) else {
             self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
@@ -560,7 +570,12 @@ impl CozzleApp {
         self.fanout_ask = Some(FanOut {
             root,
             origin,
-            counts: [2, 0],
+            counts: worktree_agents()
+                .into_iter()
+                .filter(|c| c.prompt.is_some())
+                .enumerate()
+                .map(|(i, c)| (c, if i == 0 { 2 } else { 0 }))
+                .collect(),
         });
         self.fanout_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -574,10 +589,10 @@ impl CozzleApp {
         let Some(form) = &self.fanout_ask else {
             return;
         };
-        let agents: Vec<&str> = FANOUT_AGENTS
+        let agents: Vec<&str> = form
+            .counts
             .iter()
-            .zip(form.counts)
-            .flat_map(|((agent, _), n)| std::iter::repeat_n(*agent, n))
+            .flat_map(|(c, n)| std::iter::repeat_n(c.id, *n))
             .collect();
         let origin = form.origin.clone();
         let prompt = self.fanout_input.read(cx).value().to_string();
@@ -655,9 +670,9 @@ impl CozzleApp {
     /// The fan-out form under the repository row: task field, agent counts and Start.
     pub(super) fn fanout_row(&self, ws: &Workspace, cx: &Context<Self>) -> Option<AnyElement> {
         let form = self.fanout_ask.as_ref().filter(|f| f.root == ws.root)?;
-        let total: usize = form.counts.iter().sum();
+        let total: usize = form.counts.iter().map(|(_, n)| n).sum();
         let stepper = |i: usize, label: &str| {
-            let n = form.counts[i];
+            let n = form.counts[i].1;
             let button = |id: (&'static str, usize), name: &str, on: bool, step: isize| {
                 div()
                     .id(id)
@@ -672,7 +687,7 @@ impl CozzleApp {
                             .hover(|s| s.bg(theme::control_hover()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = &mut this.fanout_ask {
-                                    f.counts[i] = f.counts[i].saturating_add_signed(step);
+                                    f.counts[i].1 = f.counts[i].1.saturating_add_signed(step);
                                 }
                                 cx.notify();
                             }))
@@ -707,10 +722,10 @@ impl CozzleApp {
                 .text_size(px(theme::TEXT_SMALL))
                 .child(Input::new(&self.fanout_input))
                 .children(
-                    FANOUT_AGENTS
+                    form.counts
                         .iter()
                         .enumerate()
-                        .map(|(i, (_, label))| stepper(i, label)),
+                        .map(|(i, (c, _))| stepper(i, c.label)),
                 )
                 .child(
                     div()
@@ -1208,7 +1223,7 @@ mod ui_tests {
     fn the_menu_starts_an_agent_in_a_named_worktree(cx: &mut TestAppContext) {
         let repo = repo("wt-menu-agent");
         let app = test_ui::open_app(cx, &[&repo.work]);
-        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.claude"));
+        pick(&app, cx, 0, &crate::i18n::tr_args("worktree.menu.agent", &[("agent", &"Gemini CLI")]));
         let suggested = app.read(cx, |a, cx| a.worktree_input.read(cx).value().to_string());
         assert!(!suggested.is_empty(), "a free name is filled in");
         app.act(cx, |a, window, cx| {
@@ -1219,7 +1234,7 @@ mod ui_tests {
         assert_eq!(count, 2);
         assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "the new worktree is shown");
         app.started(cx, tab);
-        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
+        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("gemini"));
     }
 
     #[gpui_kit::test]
@@ -1249,7 +1264,16 @@ mod ui_tests {
         let repo = repo("wt-fanout");
         let app = fanout_app(cx, &repo);
         pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
-        assert_eq!(app.read(cx, |a, _| a.fanout_ask.as_ref().map(|f| f.counts)), Some([2, 0]));
+        let counts = app.act(cx, |a, _, _| {
+            let form = a.fanout_ask.as_mut().expect("the form is open");
+            let counts: Vec<_> = form.counts.iter().map(|(c, n)| (c.id, *n)).collect();
+            // One of the two goes to another agent.
+            form.counts[0].1 = 1;
+            form.counts.iter_mut().find(|(c, _)| c.id == "qwen").expect("offered").1 = 1;
+            counts
+        });
+        assert_eq!(counts[..2], [("claude", 2), ("codex", 0)]);
+        assert!(counts.iter().all(|(id, _)| *id != "aider"), "Aider cannot start with a task");
         app.act(cx, |a, window, cx| {
             a.fanout_input.update(cx, |s, cx| s.set_value("add a test", window, cx));
             a.commit_fanout(window, cx);
@@ -1257,10 +1281,12 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.fanout_ask.is_none()));
         let worktrees = app.read(cx, |a, _| a.workspaces.iter().filter(|w| w.worktree_of.is_some()).count());
         assert_eq!(worktrees, 2);
-        let tab = app.read(cx, |a, _| a.workspaces[1].tabs[0].id);
-        app.started(cx, tab);
-        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
-        assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
+        let tabs = app.read(cx, |a, _| [a.workspaces[1].tabs[0].id, a.workspaces[2].tabs[0].id]);
+        for (tab, agent) in tabs.into_iter().zip(["claude", "qwen"]) {
+            app.started(cx, tab);
+            test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains(agent));
+            assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
+        }
     }
 
     #[gpui_kit::test]
@@ -1314,6 +1340,7 @@ mod ui_tests {
         let app = test_ui::open_app(cx, &[&repo.work]);
         for args in [
             &["worktree", "new", "--agent", "vim"][..],
+            &["worktree", "new", "--agent", "aider", "--prompt", "x"],
             &["worktree", "new", "named", "--agent", "claude", "--prompt", "x", "--count", "2"],
             &["worktree", "new", "--run", "ls", "--agent", "claude", "--prompt", "x"],
             &["worktree", "compare", "only-one"],

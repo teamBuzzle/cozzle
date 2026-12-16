@@ -78,7 +78,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
   <tr>
     <td width="50%" valign="top">
       <h3>Agentes lado a lado</h3>
-      <p>Inicia Claude Code, Codex o una terminal sin más en su propio git worktree y su propia rama, directamente desde el menú contextual de un repositorio. <b>Probar con varios agentes…</b> da la misma tarea a hasta cuatro agentes a la vez. Cuando terminan, <b>Comparar lado a lado</b> muestra una columna por intento con sus cambios y una vista previa de su página, y <b>Fusionar este y cerrar los demás</b> se queda con el ganador.</p>
+      <p>Inicia cualquier agente de programación que tengas instalado, o una terminal sin más, en su propio git worktree y su propia rama, directamente desde el menú contextual de un repositorio. <b>Probar con varios agentes…</b> da la misma tarea a hasta cuatro agentes a la vez. Cuando terminan, <b>Comparar lado a lado</b> muestra una columna por intento con sus cambios y una vista previa de su página, y <b>Fusionar este y cerrar los demás</b> se queda con el ganador.</p>
       <ul>
         <li><b>Tomar este archivo</b> copia un solo archivo de otro intento.</li>
         <li><b>Fusionar y cerrar worktree</b> trae la rama de vuelta y limpia; <b>Cerrar worktree</b> conserva la rama.</li>

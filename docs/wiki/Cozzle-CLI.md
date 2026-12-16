@@ -161,7 +161,7 @@ One git worktree per agent, so agents on one repository do not overwrite each ot
 
 ```
 cozzle worktree new [branch] [--run <command>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace
-cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start agents with a task
+cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # start agents with a task
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [branch] [--stat]  # changes since the base branch
 cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
@@ -174,7 +174,7 @@ Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `mer
 
 Several agents on one task (see [Workspaces and tabs](Workspaces-and-Tabs.md#several-agents-on-one-task)):
 
-- `new --agent claude --count 3 --prompt "<task>"` creates three worktrees (`agent-N`) from the repository's current branch and starts Claude Code in each with the task as its first message. `--prompt -` reads the task from standard input. A branch name works only with one agent. Without `--prompt`, `--agent` starts the agent with no task, like `--run claude`. The answer lists `branch`, `path`, `workspace` and the terminal `tab` of each.
+- `new --agent claude --count 3 --prompt "<task>"` creates three worktrees (`agent-N`) from the repository's current branch and starts Claude Code in each with the task as its first message. `--prompt -` reads the task from standard input. A branch name works only with one agent. `--agent` takes `claude`, `codex`, `gemini`, `qwen`, `copilot`, `opencode`, `cursor-agent`, `goose` or `kiro-cli`; `amp`, `aider` and `crush` work only without `--prompt`. Without `--prompt`, `--agent` starts the agent with no task, like `--run claude`. The answer lists `branch`, `path`, `workspace` and the terminal `tab` of each.
 - Limits: 1 to 4 agents per call, and at most 8 worktrees from these runs per repository. Each call shows the user a notification with the count and the start of the task.
 - `diff` shows the changes since the worktree left the branch it was created from (`git merge-base`), committed and uncommitted, then untracked files as `?? <path>`. `--stat` prints the summary.
 - `compare` with branches opens those worktrees side by side; without one, the calling worktree and the others from the same run.

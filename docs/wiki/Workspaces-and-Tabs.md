@@ -79,7 +79,7 @@ The Files, Search and Source Control panels, the file editor and Git graph tabs 
 
 ### Worktree per agent
 
-To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, **New Worktree: Codex** or **New Worktree: Terminal**. Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
+To run several agents on one repository without them overwriting each other's files, give each its own git worktree. Right-click a repository workspace and choose **New Worktree: Claude Code**, the entry of another agent, or **New Worktree: Terminal**. The menu lists the [agents cozzle knows](AI-Agents.md#agent-support-levels) that are installed on this computer. Type a branch name (an unused `agent-N` is filled in) and press `Enter`; `Esc` cancels. cozzle runs `git worktree add -b <branch>` into `<repo>.worktrees/<branch>` next to the repository, opens it as a workspace right under the repository, indented, and starts the agent in its first terminal. The workspace row shows the branch and the number of uncommitted changes.
 
 Right-click a worktree workspace for:
 
@@ -98,12 +98,14 @@ cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents 
 To let several agents try the same task and keep the best result:
 
 1. Right-click a repository workspace and choose **Try with Several Agents…**. A small form opens under the repository.
-2. Type the task, set how many Claude Code and Codex agents to start with `−` and `+` (up to 4 in total), and press `Enter` or **Start**. `Esc` cancels.
-3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing `claude` or `codex`.
+2. Type the task, set how many of each agent to start with `−` and `+` (up to 4 in total), and press `Enter` or **Start**. `Esc` cancels.
+3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing its command.
 4. Wait for the agents' notifications. A worktree row shows its branch and number of uncommitted changes.
 5. Right-click one of the worktrees and choose **Compare Side by Side**. The repository workspace shows one column per worktree: a Git graph tab of that worktree with the changes since the branch it started from selected (**Compare with Working Tree**), and under it a browser tab on the page that worktree's workspace shows, such as its dev server. Panes in the repository workspace are merged first; its own tabs stay in the first column.
 6. To take one file from another attempt, right-click it in a compare file list and choose **Take This File**. cozzle copies the file into the repository. It refuses when the repository has uncommitted changes to that file.
 7. Right-click the worktree you want and choose **Merge This and Close the Others**.
+
+The form lists the installed agents that can [start with a task](AI-Agents.md#agent-support-levels); Amp, Aider and Crush cannot.
 
 A repository can hold at most 8 worktrees from these runs at once; close finished ones to start more. Only sh, bash, zsh and fish are supported as the terminal shell for this, because the task reaches the agent through an environment variable (`COZZLE_PROMPT`), not as typed text.
 

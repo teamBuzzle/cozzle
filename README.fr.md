@@ -78,7 +78,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
   <tr>
     <td width="50%" valign="top">
       <h3>Des agents côte à côte</h3>
-      <p>Lancez Claude Code, Codex ou un simple terminal dans son propre git worktree et sa propre branche, directement depuis le menu contextuel d'un dépôt. <b>Essayer avec plusieurs agents…</b> confie la même tâche à quatre agents au plus en même temps. Une fois qu'ils ont fini, <b>Comparer côte à côte</b> affiche une colonne par tentative, avec ses modifications et un aperçu de sa page, et <b>Fusionner celui-ci et fermer les autres</b> garde le gagnant.</p>
+      <p>Lancez n'importe quel agent de code installé, ou un simple terminal, dans son propre git worktree et sa propre branche, directement depuis le menu contextuel d'un dépôt. <b>Essayer avec plusieurs agents…</b> confie la même tâche à quatre agents au plus en même temps. Une fois qu'ils ont fini, <b>Comparer côte à côte</b> affiche une colonne par tentative, avec ses modifications et un aperçu de sa page, et <b>Fusionner celui-ci et fermer les autres</b> garde le gagnant.</p>
       <ul>
         <li><b>Prendre ce fichier</b> copie un seul fichier depuis une autre tentative.</li>
         <li><b>Fusionner et fermer le worktree</b> ramène une branche dans le dépôt et fait le ménage ; <b>Fermer le worktree</b> conserve la branche.</li>

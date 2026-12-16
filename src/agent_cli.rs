@@ -42,6 +42,10 @@ pub struct Cli {
     /// Used for a session picked in the Agent panel and for the one the agent's hooks reported.
     /// Empty: none.
     pub resume_id: &'static str,
+    /// Documented words that start an interactive session with a first task; the quoted task follows
+    /// them directly. A form that binds the task to its option keeps a task that starts with `-`, or
+    /// that is the name of a subcommand, from being read as one. None: the agent documents no way.
+    pub prompt: Option<&'static str>,
     /// Documented flag that skips all permission prompts, and options that already choose a mode.
     pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
     /// Environment set when cozzle launches the agent from a terminal.
@@ -102,6 +106,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &[],
         resume_id: "--resume ",
+        prompt: Some("-- "),
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -117,6 +122,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Notify,
         resume: &[],
         resume_id: "resume ",
+        prompt: Some("-- "),
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -134,6 +140,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &["--resume", "latest"],
         resume_id: "--resume ",
+        prompt: Some("--prompt-interactive="),
         skip: Some((
             &["--approval-mode=yolo"],
             &["--approval-mode", "--yolo", "-y"],
@@ -163,6 +170,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &["--continue"],
         resume_id: "--session ",
+        prompt: Some("--prompt="),
         skip: Some((
             &["--auto"],
             &["--auto", "--yolo", "--dangerously-skip-permissions"],
@@ -185,6 +193,7 @@ pub static ALL: &[Cli] = &[
         // `cursor-agent --help` lists the `resume` subcommand ("Resume the latest chat session").
         resume: &["resume"],
         resume_id: "--resume=",
+        prompt: Some("agent -- "),
         skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
         env: &[],
         guide: Guide::None,
@@ -204,6 +213,8 @@ pub static ALL: &[Cli] = &[
         // in this checkout, falling back to the last thread in this checkout".
         resume: &["threads", "continue", "--last"],
         resume_id: "",
+        // A first message is documented only through a pipe, which takes the terminal away from Amp.
+        prompt: None,
         skip: None,
         env: &[("AMP_FORCE_BEL", "1")],
         guide: Guide::None,
@@ -223,6 +234,8 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Bell,
         resume: &["--restore-chat-history"],
         resume_id: "",
+        // `--message` answers once and exits.
+        prompt: None,
         skip: Some((&["--yes-always"], &["--yes-always"])),
         env: &[
             ("AIDER_NOTIFICATIONS", "true"),
@@ -244,6 +257,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &["--continue"],
         resume_id: "--resume=",
+        prompt: Some("--interactive="),
         skip: Some((
             &["--allow-all"],
             &["--allow-all", "--yolo", "--allow-all-tools"],
@@ -264,6 +278,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Hooks,
         resume: &["--continue"],
         resume_id: "--resume ",
+        prompt: Some("--prompt-interactive="),
         skip: Some((
             &["--approval-mode=yolo"],
             &["--approval-mode", "--yolo", "-y"],
@@ -289,6 +304,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Bell,
         resume: &["session", "-r"],
         resume_id: "session -r --session-id ",
+        prompt: Some("run --interactive --text="),
         // Autonomous mode is already the default (`GOOSE_MODE=auto`); there is no flag to map.
         skip: None,
         env: &[("GOOSE_CLI_BELL", "true")],
@@ -310,6 +326,8 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Activity,
         resume: &["--continue"],
         resume_id: "--session ",
+        // `crush run` answers once and exits.
+        prompt: None,
         // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
         skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
         env: &[],
@@ -328,6 +346,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Notify,
         resume: &["chat", "--resume"],
         resume_id: "",
+        prompt: Some("chat -- "),
         // `--trust-all-tools` is documented for `kiro-cli chat` only, so it is not added to a bare start.
         skip: None,
         env: &[],
@@ -346,6 +365,16 @@ const PROGRAM_STATUS: &[&str] = &[CLAUDE, CODEX, "goose", "qwen", "opencode"];
 
 pub fn by_id(id: &str) -> Option<&'static Cli> {
     ALL.iter().find(|c| c.id == id)
+}
+
+/// The ids of the agents `pick` accepts, for an error message.
+#[allow(dead_code)] // app only
+pub fn ids(pick: impl Fn(&Cli) -> bool) -> String {
+    ALL.iter()
+        .filter(|c| pick(c))
+        .map(|c| c.id)
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 pub fn of_agent(agent: Agent) -> &'static Cli {
@@ -425,7 +454,8 @@ impl Cli {
     }
 
     /// Arguments cozzle puts before the user's. The skip flag is added only for an interactive start
-    /// (no subcommand or prompt word first) that has not chosen a permission mode itself.
+    /// (no subcommand or prompt word first, or the table's own way to start with a task) that has not
+    /// chosen a permission mode itself.
     #[allow(dead_code)] // Only `cozzle agent-args` launches agents.
     pub fn launch_args(&self, user: &[String], bypass: bool) -> Vec<String> {
         let Some((flags, own)) = self.skip.filter(|_| bypass) else {
@@ -436,7 +466,12 @@ impl Cli {
             own.iter()
                 .any(|o| a == o || a.strip_prefix(o).is_some_and(|r| r.starts_with('=')))
         });
-        let interactive = user.first().is_none_or(|a| a.starts_with('-'));
+        let interactive = user.first().is_none_or(|a| {
+            a.starts_with('-')
+                || self
+                    .prompt
+                    .is_some_and(|p| p.split(' ').next() == Some(a.as_str()))
+        });
         if chose || !interactive {
             return Vec::new();
         }
@@ -594,6 +629,18 @@ mod tests {
         let opencode = by_id("opencode").unwrap();
         assert_eq!(opencode.launch_args(&[], true), argv(&["--auto"]));
         assert!(opencode.launch_args(&argv(&["--yolo"]), true).is_empty());
+        // Starting with a task is interactive too, also where a subcommand takes it.
+        let cursor = by_id("cursor-agent").unwrap();
+        assert_eq!(
+            cursor.launch_args(&argv(&["agent", "--", "--yolo"]), true),
+            argv(&["--force"])
+        );
+        assert!(cursor.launch_args(&argv(&["mcp", "list"]), true).is_empty());
+        let copilot = by_id("copilot").unwrap();
+        assert_eq!(
+            copilot.launch_args(&argv(&["--interactive=--yolo"]), true),
+            argv(&["--allow-all"])
+        );
         // No documented flag, nothing added.
         assert!(by_id("amp").unwrap().launch_args(&[], true).is_empty());
     }
@@ -613,7 +660,8 @@ mod tests {
 
     #[test]
     fn resumes_the_hooked_session_by_id() {
-        let line = |id: &str, session: Option<&str>| by_id(id).unwrap().resume_session_command(session);
+        let line =
+            |id: &str, session: Option<&str>| by_id(id).unwrap().resume_session_command(session);
         assert_eq!(
             line(GEMINI, Some("4f1c-2b")).as_deref(),
             Some("gemini --resume 4f1c-2b\n")

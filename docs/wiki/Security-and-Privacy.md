@@ -182,12 +182,12 @@ This is a rule the agent follows, not a block cozzle enforces. The limits below 
 
 ## Agents started on a task
 
-**Try with Several Agents…** and `cozzle worktree new --agent … --prompt …` start Claude Code or Codex with a task. An agent can be steered by text it read (web pages, files, issue bodies), so cozzle limits what one request can do:[^worktree]
+**Try with Several Agents…** and `cozzle worktree new --agent … --prompt …` start agents with a task. An agent can be steered by text it read (web pages, files, issue bodies), so cozzle limits what one request can do:[^worktree]
 
-- The task is data, not a command. It reaches the agent as one argument through the terminal's `COZZLE_PROMPT` environment variable, expanded inside double quotes after `--`, so the shell never parses it as code and it cannot become an option. cozzle does not write it into hooks, settings or command lines. Branch names are checked with `git check-ref-format`, and file paths for **Take This File** must stay inside the worktree, without `..`, `.git` or symbolic links.
+- The task is data, not a command. It reaches the agent as one argument through the terminal's `COZZLE_PROMPT` environment variable, expanded inside double quotes after `--` or directly after the option that takes it (`--prompt-interactive=`), so the shell never parses it as code and it cannot become an option. cozzle does not write it into hooks, settings or command lines. Branch names are checked with `git check-ref-format`, and file paths for **Take This File** must stay inside the worktree, without `..`, `.git` or symbolic links.
 - At most 4 agents per request and 8 worktrees from these runs per repository.
 - Every request through the `cozzle` command shows a notification with the count and the start of the task, so you see when an agent starts others.
-- Started agents follow your **Run without permission prompts** setting exactly like an agent you start by typing `claude` or `codex`. cozzle never turns it on for them; with it off they ask as usual.
+- Started agents follow your **Run without permission prompts** setting exactly like an agent you start by typing its command. cozzle never turns it on for them; with it off they ask as usual.
 - Closing the other attempts never forces anything: uncommitted work is asked about and goes to the Trash, and branches stay.
 
 ## Fix with Agent and Ask Agent
