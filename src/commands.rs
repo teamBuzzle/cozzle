@@ -568,12 +568,16 @@ impl CozzleApp {
                 }
             },
             Some("media") => {
-                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                // A change needs the tab that proved itself, not one that is only named.
+                let from = if args.word(1) == Some("info") { caller } else { me };
+                let root = self.workspaces[self.caller_workspace(from)].root.clone();
                 let words = args.words[1..].to_vec();
                 let flags = args.flags.clone();
                 let is_for_good = flags.contains_key(crate::media_edit::FOR_GOOD);
                 let what = format!("media {}", args.words.get(1).map_or("", String::as_str));
-                let lines = vec![args.words.join(" ")];
+                let mut options: Vec<&str> = flags.keys().map(String::as_str).collect();
+                options.sort_unstable();
+                let lines = vec![args.words.join(" "), options.join(" ")];
                 let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash);
                 if !is_for_good {
                     return later(work, &reply, cx);

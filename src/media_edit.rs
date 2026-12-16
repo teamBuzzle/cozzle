@@ -36,7 +36,6 @@ pub fn damaged<T>(value: Option<T>) -> Result<T> {
     value.ok_or_else(|| DAMAGED.to_owned())
 }
 
-/// Field values to write; None removes the field.
 /// Lets a photo lose its further pictures together with the place.
 const DROP_HDR: &str = "--drop-hdr";
 /// Lets the original go without a copy in the Trash.
@@ -47,6 +46,7 @@ type Trash<'a> = &'a dyn Fn(&Path) -> Result<()>;
 
 #[derive(Debug, PartialEq)]
 pub struct Edit {
+    /// Field values to write; None removes the field.
     pub changes: Vec<(&'static str, Option<String>)>,
     /// Also drop what has no field here, such as the camera.
     pub is_all: bool,
@@ -189,11 +189,17 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
     }
     if crate::media::is_video(path) {
         return replace(path, trash, |copy| {
+            if edit.drops_place() {
+                bare_attributes(copy)?;
+            }
             let mut original = std::fs::File::open(path).map_err(text)?;
             crate::media_edit_video::edit(&mut original, copy, edit)
         });
     }
     replace(path, trash, |temp| {
+        if edit.drops_place() {
+            bare_attributes(temp)?;
+        }
         let mut old = Vec::new();
         let length = temp.metadata().map_err(text)?.len();
         if length > MAX_IMAGE {
@@ -205,6 +211,38 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
         temp.set_len(0).map_err(text)?;
         temp.write_all(&new).map_err(text)
     })
+}
+
+/// Drops what macOS programs store beside the content, such as a place set by hand in a photo library,
+/// comments and tags.
+#[cfg(target_os = "macos")]
+fn bare_attributes(file: &std::fs::File) -> Result<()> {
+    use std::os::fd::AsRawFd as _;
+    /// Marks of the system: where the file may run, who made it and when it was opened.
+    const KEPT: [&[u8]; 4] =
+        [b"com.apple.quarantine", b"com.apple.provenance", b"com.apple.macl", b"com.apple.lastuseddate#PS"];
+    let fd = file.as_raw_fd();
+    let others = || -> Result<Vec<std::ffi::CString>> {
+        // SAFETY: a null buffer only asks for the size.
+        let size = unsafe { libc::flistxattr(fd, std::ptr::null_mut(), 0, 0) };
+        let mut names = vec![0u8; usize::try_from(size).map_err(|_| text(std::io::Error::last_os_error()))?];
+        // SAFETY: the buffer is as long as the size given, and the file is open for the call.
+        let size = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
+        names.truncate(usize::try_from(size).map_err(|_| text(std::io::Error::last_os_error()))?);
+        let others = names.split(|b| *b == 0).filter(|name| !name.is_empty() && !KEPT.contains(name));
+        Ok(others.filter_map(|name| std::ffi::CString::new(name).ok()).collect())
+    };
+    for name in others()? {
+        // SAFETY: the name ends with NUL and the file is open; the list below shows whether it worked.
+        unsafe { libc::fremovexattr(fd, name.as_ptr(), 0) };
+    }
+    if others()?.is_empty() { Ok(()) } else { Err(PLACE_LEFT.into()) }
+}
+
+/// Linux copies no attributes, and programs on Windows write no place into them.
+#[cfg(not(target_os = "macos"))]
+fn bare_attributes(_: &std::fs::File) -> Result<()> {
+    Ok(())
 }
 
 /// How many names (hard links) the file has. An edited file takes one; the others stay with the old content.
@@ -1281,7 +1319,17 @@ fn png(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     }
     let mut decoder = image::codecs::png::PngDecoder::with_limits(Cursor::new(old), crate::media::limits())
         .map_err(|_| DAMAGED)?;
-    let packet = xmp(decoder.xmp_metadata().ok().flatten().as_deref(), edit)?;
+    let mut packet = decoder.xmp_metadata().ok().flatten();
+    // Some programs write it behind the picture, where the decoder does not look.
+    if packet.is_none()
+        && let Some(late) = chunks(old)?.iter().find_map(|(kind, body)| body.strip_prefix(PNG_XMP).filter(|_| *kind == b"iTXt"))
+    {
+        let late = late
+            .strip_prefix(&[0; 4])
+            .ok_or("the XMP block of this file is written in a way cozzle cannot change; nothing was changed")?;
+        packet = Some(late.to_vec());
+    }
+    let packet = xmp(packet.as_deref(), edit)?;
     let mut out = old[..8].to_vec();
     for (kind, body) in chunks(old)? {
         let name = body.split(|b| *b == 0).next().unwrap_or_default();
@@ -1794,6 +1842,38 @@ pub mod tests {
         assert!(image(&long, &set(&["title=New"])).unwrap_err().contains("long XMP block"));
         assert!(image(&long, &set(&["author=Kim"])).is_ok());
         assert!(!contains(&image(&long, &remove(&["location"])).expect("edits"), b"Old"));
+    }
+
+    #[test]
+    fn a_png_keeps_the_texts_written_behind_its_picture() {
+        let png_file = &samples()[0].1;
+        let late = xmp(None, &set(&["title=Old", "author=Kim"])).expect("writes").expect("a packet");
+        let end = png_file.len() - 12;
+        let with = |head: &[u8]| [&png_file[..end], &chunk(b"iTXt", &[PNG_XMP, head, &late].concat()), &png_file[end..]].concat();
+        let new = image(&with(&[0; 4]), &set(&["title=New"])).expect("edits");
+        assert!(contains(&new, b"New") && contains(&new, b"Kim") && !contains(&new, b"Old"));
+        assert!(image(&with(&[1, 0, 0, 0]), &set(&["title=New"])).unwrap_err().contains("XMP block"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn removing_the_place_drops_what_macos_stores_beside_the_file() {
+        let dir = std::env::temp_dir().join(format!("cozzle-media-{}", crate::ipc::token()));
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        let path = dir.join("a.png");
+        std::fs::write(&path, &samples()[0].1).expect("writes");
+        let attributes = |words: &[&str]| {
+            let done = std::process::Command::new("/usr/bin/xattr").args(words).arg(&path).output().expect("runs");
+            String::from_utf8_lossy(&done.stdout).into_owned()
+        };
+        attributes(&["-w", "com.apple.assetsd.customLocation", "Seoul"]);
+        attributes(&["-w", "com.apple.quarantine", "0081;0;x;"]);
+        apply(&path, &set(&["title=New"])).expect("edits");
+        assert!(attributes(&[]).contains("customLocation"), "only a removal drops them");
+        apply(&path, &remove(&["location"])).expect("edits");
+        let left = attributes(&[]);
+        assert!(left.contains("quarantine") && !left.contains("customLocation"), "{left}");
+        std::fs::remove_dir_all(&dir).expect("own folder");
     }
 
     #[test]
