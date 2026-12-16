@@ -488,6 +488,15 @@ fn pick_browser(
 /// 에이전트의 `browser click` 뒤 이 안에 열린 새 창은 에이전트가 연 것으로 본다.
 const AGENT_POPUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Refuses to close an editor tab whose edits would be lost.
+fn check_saved(tab: &crate::workspace::Tab) -> Result<(), String> {
+    if !tab.dirty {
+        return Ok(());
+    }
+    let file = tab.file.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| format!(" ({})", n.display()));
+    Err(format!("the tab{file} has unsaved changes; ask the user to save or close it"))
+}
+
 impl CozzleApp {
     pub(super) fn handle_command(
         &mut self,
@@ -523,7 +532,7 @@ impl CozzleApp {
             Some("team") => {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
-            Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
+            Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => {
                 self.debug_command(&args, me, caller, &reply, cx)
@@ -566,7 +575,11 @@ impl CozzleApp {
             // 터미널 프로그램이 `$BROWSER`로 연 주소(`cozzle-browser`). 숨은 명령이라 안내에 적지 않는다.
             Some("open-url") => Answer::Now(self.open_program_link(args.word(1), window, cx)),
             // These run processes and read files, so they answer from a background thread.
-            Some("agents") => match self.resolve_tab(args.word(1), caller) {
+            Some("agents") => match args.word(1).map_or_else(
+                // Documented as `agents [id|self]`, and it only reads, so no word still means the calling tab.
+                || caller.ok_or_else(|| "agents <id>".to_owned()),
+                |_| self.resolve_tab(&args, 1, caller),
+            ) {
                 Ok((w, t)) => {
                     let work = self.subagents_json(w, t, cx);
                     later(move || Ok(work()), &reply, cx)
@@ -598,7 +611,7 @@ impl CozzleApp {
                     None => Answer::Later,
                 }
             }
-            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
+            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, me, window, cx)),
             Some("pr") => match self.pr_command(&args, caller, reply.clone(), cx) {
                 Ok(Some(value)) => Answer::Now(Ok(value)),
                 Ok(None) => Answer::Later,
@@ -839,14 +852,20 @@ impl CozzleApp {
         json!({ "workspaces": workspaces })
     }
 
-    /// `self`나 탭 id를 탭 자리로 바꾼다.
+    /// The place of the tab that word `i` names: an id, or `self` for the calling tab. A missing or
+    /// empty word is an error, never `self`: a script with an unset variable would act on its own tab.
     pub(super) fn resolve_tab(
         &self,
-        word: Option<&str>,
+        args: &Args,
+        i: usize,
         caller: Option<(usize, usize)>,
     ) -> Result<(usize, usize), String> {
-        match word {
-            Some("self") | None => {
+        match args.word(i) {
+            None | Some("") => Err(format!(
+                "missing tab id: {} <id|self>. `cozzle tab list` shows ids",
+                args.words[..i].join(" ")
+            )),
+            Some("self") => {
                 caller.ok_or_else(|| "이 터미널 탭을 찾지 못했습니다".to_owned())
             }
             Some(id) => id
@@ -855,6 +874,73 @@ impl CozzleApp {
                 .and_then(|id| self.find_tab(id))
                 .ok_or_else(|| format!("탭을 찾지 못했습니다: {id}")),
         }
+    }
+
+    /// The program closing tab (w, t) would end, if any. Only the shell the tab started with, waiting at
+    /// its prompt, counts as none; what is unknown counts as a program. In the caller's `own` tab the
+    /// `cozzle` command itself is in front when the user types it at that prompt.
+    fn program_in_front(&self, w: usize, t: usize, own: bool, cx: &App) -> Option<String> {
+        let tab = &self.workspaces[w].tabs[t];
+        match tab.terminal.as_ref()?.read(cx).foreground() {
+            Some(p) if crate::shell_front::at_shell(tab.id, p) && (own || p.is_shell()) => None,
+            Some(p) => Some(p.name().to_owned()),
+            None => Some("a program".to_owned()),
+        }
+    }
+
+    /// Whether tab `me` opened `tab`, itself or through tabs it opened (an agent it started in a worktree).
+    fn opened_by<'a>(&'a self, me: usize, mut tab: &'a crate::workspace::Tab) -> bool {
+        while let Some(parent) = tab.leader.or(tab.spawned_by) {
+            if parent == me {
+                return true;
+            }
+            // A tab is always newer than the one that opened it, so this ends.
+            match self.find_tab(parent) {
+                Some((w, t)) if parent < tab.id => tab = &self.workspaces[w].tabs[t],
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether a command may end what runs in tab (w, t): only in tabs `me`, the proven caller, opened or
+    /// may type into, and never in its own tab. Every command that closes tabs checks all of them first.
+    fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
+        let own = me == Some((w, t));
+        let Some(program) = self.program_in_front(w, t, own, cx) else {
+            return Ok(());
+        };
+        let tab = &self.workspaces[w].tabs[t];
+        let id = tab.id;
+        if own {
+            return Err(format!(
+                "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
+            ));
+        }
+        if self.may_type(me, w, t) || self.caller_id(me).is_some_and(|me| self.opened_by(me, tab)) {
+            return Ok(());
+        }
+        Err(format!(
+            "{program} is running in tab {id}, which you did not open, and closing it would end {program}; ask the user to close it"
+        ))
+    }
+
+    /// `check_end` for every tab of the workspaces open on `roots`, which close without a save prompt, so
+    /// unsaved edits refuse too.
+    pub(super) fn check_end_all(
+        &self,
+        me: Option<(usize, usize)>,
+        roots: &[PathBuf],
+        cx: &App,
+    ) -> Result<(), String> {
+        let closing = self.workspaces.iter().enumerate().filter(|(_, ws)| roots.contains(&ws.root));
+        for (w, ws) in closing {
+            for (t, tab) in ws.tabs.iter().enumerate() {
+                check_saved(tab)?;
+                self.check_end(me, w, t, cx)?;
+            }
+        }
+        Ok(())
     }
 
     fn tab_command(
@@ -904,29 +990,33 @@ impl CozzleApp {
             Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "save" | "reload" | "move")) => {
                 return self.tab_control(op, args, caller, me, reply, window, cx);
             }
-            Some("select" | "focus") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
+            Some("select" | "focus") => self.resolve_tab(args, 2, caller).map(|(w, t)| {
                 self.select_tab(w, t);
                 self.focus_active(window, cx);
                 Value::Null
             }),
             // An agent's close never prompts the user (the prompt is for their own clicks and ⌘W),
-            // but it refuses unsaved edits instead of throwing them away.
-            Some("close") => self.resolve_tab(args.word(2), caller).and_then(|(w, t)| {
+            // but it refuses unsaved edits instead of throwing them away, and other tabs' programs.
+            Some("close") => self.resolve_tab(args, 2, caller).and_then(|(w, t)| {
                 let tab = &self.workspaces[w].tabs[t];
-                if tab.dirty {
-                    return Err("the tab has unsaved changes; ask the user to save or close it".into());
-                }
+                check_saved(tab)?;
                 let id = tab.id;
+                // Teammate tabs close with their leader.
+                for (i, other) in self.workspaces[w].tabs.iter().enumerate() {
+                    if i == t || other.leader == Some(id) {
+                        self.check_end(me, w, i, cx)?;
+                    }
+                }
                 if let Some(browser) = &tab.browser {
                     browser.update(cx, |b, cx| b.set_shown(false, cx));
                 }
-                self.close_tabs_now(w, |_, tab| tab == id);
+                self.close_tabs_now(w, |_, tab| tab == id, cx);
                 Ok(Value::Null)
             }),
             Some("split") => match (args.word(2), check_direction(args)) {
                 (_, Err(error)) => Err(error),
                 (None, _) => Err("tab split <id>".into()),
-                (Some(_), Ok(())) => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
+                (Some(_), Ok(())) => self.resolve_tab(args, 2, caller).map(|(w, t)| {
                     let id = self.workspaces[w].tabs[t].id;
                     self.note_agent(id, caller, cx);
                     let shown = self.arrange_for_agent(id, self.caller_id(caller), false);
@@ -942,7 +1032,7 @@ impl CozzleApp {
                 self.merge_panes(self.caller_workspace(caller));
                 Ok(Value::Null)
             }
-            Some("rename") => self.resolve_tab(args.word(2), caller).map(|(w, t)| {
+            Some("rename") => self.resolve_tab(args, 2, caller).map(|(w, t)| {
                 let name = args.rest(3);
                 self.workspaces[w].tabs[t].title = (!name.is_empty()).then_some(name);
                 Value::Null
@@ -961,7 +1051,11 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        let (w, t) = self.resolve_tab(args.word(2), caller)?;
+        let (w, t) = match (args.word(1), caller) {
+            // These are about the whole team, so they need no tab.
+            (Some("window" | "panes" | "split"), Some(caller)) if args.word(2).is_none() => caller,
+            _ => self.resolve_tab(args, 2, caller)?,
+        };
         let tab = &self.workspaces[w].tabs[t];
         let leader = tab.leader.unwrap_or(tab.id);
         let teammate = tab.leader.is_some();
@@ -1029,7 +1123,7 @@ impl CozzleApp {
             Some("kill") => {
                 only_teammate()?;
                 let id = self.workspaces[w].tabs[t].id;
-                self.close_tabs_now(w, |_, tab| tab == id);
+                self.close_tabs_now(w, |_, tab| tab == id, cx);
                 Ok(Value::Null)
             }
             _ => Err("team <window|panes|split|respawn|keys|title|kill> <대상>".into()),
@@ -1205,6 +1299,8 @@ impl CozzleApp {
         let (w, t) = self.find_tab(id).unwrap_or((w, t));
         let mut answer = json!({
             "id": id,
+            // The same id under the name `browser open` prints.
+            "tab": id,
             "kind": kind_name(self.workspaces[w].tabs[t].kind),
             // false(새 탭), "running"(같은 명령이 아직 돎), "rerun"(다시 침), "idle"(이름이 같은 빈 탭).
             "reused": reused.map_or(Value::Bool(false), Value::from),
@@ -1220,6 +1316,7 @@ impl CozzleApp {
     fn workspace_command(
         &mut self,
         args: &Args,
+        me: Option<(usize, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
@@ -1254,9 +1351,13 @@ impl CozzleApp {
                 self.focus_active(window, cx);
                 Value::Null
             }),
-            Some("close") => number(2).map(|w| {
+            Some("close") => number(2).and_then(|w| {
+                // Unsaved edits are left to the save prompt of `remove_workspace`.
+                for t in 0..self.workspaces[w].tabs.len() {
+                    self.check_end(me, w, t, cx)?;
+                }
                 self.remove_workspace(w, cx);
-                Value::Null
+                Ok(Value::Null)
             }),
             Some(other) => Err(format!("모르는 workspace 명령입니다: {other}")),
         }
@@ -1331,6 +1432,11 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let op = args.word(1).unwrap_or("info");
+        if args.flags.get("--tab").is_some_and(|id| id.parse::<usize>().is_err()) {
+            return Answer::Now(Err(format!(
+                "missing or wrong tab id: browser {op} --tab <id>. `cozzle browser tabs` shows ids"
+            )));
+        }
         // 설치한 확장·사용자 스크립트 목록. 브라우저 탭이 없어도 된다. 설치는 사용자만 한다.
         if op == "extensions" {
             return Answer::Now(Ok(crate::extensions::list_json()));

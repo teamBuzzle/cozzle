@@ -92,6 +92,7 @@ mod policy;
 // 앱은 상태 이름만 쓰고, 출력에서 찾기는 터미널 호스트(cozzle-cli)가 한다.
 #[allow(dead_code)]
 mod program_status;
+mod process_info;
 mod proxy;
 mod pty_client;
 #[allow(dead_code)]
@@ -106,6 +107,7 @@ mod search;
 mod session;
 mod sessions;
 mod settings;
+mod shell_front;
 mod shortcuts;
 mod snippets;
 mod subagents;

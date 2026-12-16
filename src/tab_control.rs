@@ -217,7 +217,7 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let (w, t) = match self.resolve_tab(args.word(2), caller) {
+        let (w, t) = match self.resolve_tab(args, 2, caller) {
             Ok(at) => at,
             Err(error) => return Answer::Now(Err(error)),
         };
