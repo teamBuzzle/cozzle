@@ -165,7 +165,7 @@ fn git_status_json(repos: &[ws_git::Repo], picked: Option<&str>) -> Result<Value
                     "ahead": r.ahead,
                     "behind": r.behind,
                     "changes": r.changes.iter()
-                        .map(|c| json!({ "path": c.path, "change": c.label() }))
+                        .map(|c| json!({ "path": c.path, "change": c.status().0 }))
                         .collect::<Vec<_>>(),
                 })
             })

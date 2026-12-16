@@ -486,7 +486,7 @@ cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔 파일을 보이고 묻습니다. files, committed_since, undo를 돌려줌
-cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
+cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change: added|deleted|renamed|untracked|modified|conflict)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 # 아래 git 명령은 모두 먼저 사용자에게 물음. 파일을 바꾸거나 저장소의 훅을 돌리기 때문임
 cozzle git stage|unstage <path>...|--all  # 경로는 `git status`에 나온 그대로

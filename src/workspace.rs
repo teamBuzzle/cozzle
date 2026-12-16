@@ -684,14 +684,22 @@ impl Change {
             .collect()
     }
 
-    pub fn label(&self) -> &'static str {
+    /// The status as a fixed word for the CLI's JSON, the same in every language, and the locale key
+    /// of the name that the user reads.
+    pub fn status(&self) -> (&'static str, &'static str) {
         match self.code {
-            'A' => "추가",
-            'D' => "삭제",
-            'R' => "이름 변경",
-            '?' => "새 파일",
-            _ => "수정",
+            _ if self.conflict() => ("conflict", "files.status.conflict"),
+            'A' | 'C' => ("added", "files.status.added"),
+            'D' => ("deleted", "files.status.deleted"),
+            'R' => ("renamed", "files.status.renamed"),
+            '?' => ("untracked", "files.status.untracked"),
+            _ => ("modified", "files.status.modified"),
         }
+    }
+
+    /// The status in the user's language.
+    pub fn label(&self) -> &'static str {
+        tr(self.status().1)
     }
 }
 
@@ -2060,8 +2068,24 @@ mod tests {
             unstaged: ' ',
             orig: None,
         };
-        let words: Vec<&str> = ['A', 'D', 'R', '?', 'M'].into_iter().map(|c| change(c).label()).collect();
-        assert_eq!(words, ["추가", "삭제", "이름 변경", "새 파일", "수정"]);
+        let words: Vec<&str> = ['A', 'D', 'R', '?', 'M', 'U'].into_iter().map(|c| change(c).status().0).collect();
+        assert_eq!(words, ["added", "deleted", "renamed", "untracked", "modified", "conflict"]);
+    }
+
+    /// The card of a `cozzle git` command names the status of each file in the user's language.
+    #[test]
+    fn every_change_status_is_translated() {
+        use crate::i18n::{LOCALES, table};
+        let english = LOCALES.iter().position(|l| l.0 == "en").expect("English is a locale");
+        for code in ['A', 'D', 'R', '?', 'M', 'U'] {
+            let change = Change { path: "a".into(), code, staged: code, unstaged: ' ', orig: None };
+            let key = change.status().1;
+            assert_eq!(change.label(), tr(key));
+            for (index, (locale, _)) in LOCALES.iter().enumerate() {
+                let name = table(index).get(key).unwrap_or_else(|| panic!("{locale} has no {key}"));
+                assert!(index == english || *name != table(english)[key], "{locale} {key} is still English");
+            }
+        }
     }
 
     #[test]

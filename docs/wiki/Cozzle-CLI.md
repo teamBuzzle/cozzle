@@ -488,7 +488,7 @@ cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of fil
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)
 cozzle checkpoint restore <id>         # asks you on the request card first (with the id and the changed files); returns files, committed_since, undo
-cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change)
+cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change: added|deleted|renamed|untracked|modified|conflict)
 cozzle git log [--limit 20] [--repo <path>]   # hash, subject, author, when, refs
 # every git command below asks you first: it changes files or runs the repository's hooks
 cozzle git stage|unstage <path>...|--all  # paths as `git status` shows them
