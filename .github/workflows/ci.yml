@@ -95,8 +95,13 @@ jobs:
         run: |
           git config --global user.name "cozzle CI"
           git config --global user.email "ci@example.invalid"
+      # With the optional Chromium tabs, as the release for Apple silicon has them.
       - name: Coverage
-        run: cargo llvm-cov --release --locked --lcov --output-path lcov.info
+        run: |
+          scripts/chromium-runtime.sh ninja "$RUNNER_TEMP/ninja"; export PATH="$RUNNER_TEMP/ninja:$PATH"
+          scripts/chromium-runtime.sh sdk "$RUNNER_TEMP/engine-sdk"
+          export CEF_PATH="$RUNNER_TEMP/engine-sdk"
+          cargo llvm-cov --release --locked --features chromium-engine --lcov --output-path lcov.info
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lcov
@@ -162,12 +167,26 @@ jobs:
       - name: Build twice and compare
         run: |
           arch=$(uname -m | sed 's/^arm64$/aarch64/')
+          files="cozzle cozzle-cli"
+          features=
+          if [ "$RUNNER_OS" = macOS ]; then
+            # As the release for Apple silicon is built.
+            scripts/chromium-runtime.sh ninja "$RUNNER_TEMP/ninja"; export PATH="$RUNNER_TEMP/ninja:$PATH"
+            features="--features chromium-engine"
+            files="$files cozzle-chromium-helper"
+          fi
           build() { # <checkout> <cargo home> <result dir>
+            if [ -n "$features" ]; then
+              "$1/scripts/chromium-runtime.sh" sdk "$3-engine-sdk"
+              export CEF_PATH="$3-engine-sdk"
+            fi
+            # shellcheck disable=SC2086
             (cd "$1" && rm -rf target container-hook/target out \
-              && CARGO_HOME=$2 scripts/build-release.sh \
+              && CARGO_HOME=$2 scripts/build-release.sh $features \
               && CARGO_HOME=$2 scripts/build-container-hook.sh out "$arch")
             mkdir -p "$3"
-            cp "$1/target/release/cozzle" "$1/target/release/cozzle-cli" "$1/out/cozzle-hook-linux-$arch" "$3/"
+            for file in $files; do cp "$1/target/release/$file" "$3/"; done
+            cp "$1/out/cozzle-hook-linux-$arch" "$3/"
           }
           if [ "$RUNNER_OS" = Linux ]; then
             build "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "$RUNNER_TEMP/result-one"
@@ -182,7 +201,7 @@ jobs:
             build "$two" "$RUNNER_TEMP/cargo-two" "$RUNNER_TEMP/result-two"
           fi
           status=0
-          for file in cozzle cozzle-cli "cozzle-hook-linux-$arch"; do
+          for file in $files "cozzle-hook-linux-$arch"; do
             a=$(shasum -a 256 < "$RUNNER_TEMP/result-one/$file" | cut -d' ' -f1)
             b=$(shasum -a 256 < "$RUNNER_TEMP/result-two/$file" | cut -d' ' -f1)
             echo "$file $a $b"

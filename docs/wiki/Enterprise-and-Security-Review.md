@@ -109,6 +109,7 @@ IT sets a managed policy that users cannot override: a configuration profile for
 | `editorAgentActions`, `designMode` | Turn off sending code or page picks to agents |
 | `remoteWorkspaces` | Turns off remote folders |
 | `agentTabInput` | Stops agents from typing into terminal tabs they did not create |
+| `chromiumEngine` | Keeps browser tabs on the system web view; the optional Chromium engine cannot be downloaded or started |
 | `agentContainers` | `"off"`, or `"required"` so worktree agents start in a container |
 | `fanOut` | Limits how many agents one run may start (`0` turns it off) |
 | `auditLog`, `auditLogPath` | Forces the local audit log on or off and sets where it is written |

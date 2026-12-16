@@ -92,7 +92,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
   <tr>
     <td valign="top">
       <h3>Navegador integrado</h3>
-      <p>Las pestañas del navegador usan la vista web del sistema, y los agentes manejan la misma pestaña que estás mirando. Abren páginas, hacen clic, escriben, leen la consola y la red, y dibujan recuadros, flechas y etiquetas para mostrarte a qué se refieren. Inicia sesión una vez y todas las pestañas la conservan, incluso tras reiniciar.</p>
+      <p>Las pestañas del navegador usan la vista web del sistema, y los agentes manejan la misma pestaña que estás mirando. Abren páginas, hacen clic, escriben, leen la consola y la red, y dibujan recuadros, flechas y etiquetas para mostrarte a qué se refieren. Inicia sesión una vez y todas las pestañas la conservan, incluso tras reiniciar. En un Mac con chip de Apple, las pestañas también pueden usar Chromium, una descarga opcional con sus propios inicios de sesión.</p>
       <ul>
         <li><b>Modo diseño</b>: haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes, con una insignia WebMCP en la barra de direcciones que las muestra.</li>

@@ -91,7 +91,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   <tr>
     <td valign="top">
       <h3>Built-in browser</h3>
-      <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart.</p>
+      <p>Browser tabs use the system web view, and agents drive the same tab you are looking at. They open pages, click, type, read the console and network, and draw boxes, arrows and labels to show what they mean. Sign in once and every tab stays signed in, even after a restart. On a Mac with Apple silicon, tabs can use Chromium instead, an optional download with its own sign-ins.</p>
       <ul>
         <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
         <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents, with a WebMCP badge in the address bar that lists them.</li>

@@ -71,7 +71,7 @@ cozzle runs locally. It has no account, no server and no telemetry (usage data c
 
 ## Outbound network requests
 
-cozzle makes only two kinds of requests on its own: avatar images and the update check. Both use `curl`. Avatar requests use HTTPS only (redirects too), skip `~/.curlrc`, and cap each answer (1 MB per image).[^avatar][^update]
+cozzle makes only two kinds of requests on its own: avatar images and the update check. If you turned on the optional [Chromium engine](Browser.md#chromium-tabs-optional), there is a third: after a cozzle update it downloads the engine version that release needs. All use `curl`. Avatar requests use HTTPS only (redirects too), skip `~/.curlrc`, and cap each answer (1 MB per image).[^avatar][^update]
 
 | When | Where | What is sent |
 |---|---|---|
@@ -80,6 +80,7 @@ cozzle makes only two kinds of requests on its own: avatar images and the update
 | 〃 (when the repository's `origin` is on github.com) | `GET https://api.github.com/repos/<owner>/<repo>/commits?per_page=100`, then `&sha=<hash>` for up to 10 authors it did not find; the answer's image from `avatars.githubusercontent.com` | The repository name and commit hashes. No email. cozzle adds no sign-in token itself, but it asks `gh api` first when `gh` is installed, so if you are signed in to `gh`, the request carries your `gh` login. Otherwise `curl` sends it with no sign-in |
 | 10 seconds after launch, then every 6 hours, and when you choose **Check for Updates…** in the menu | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | Nothing. The request has no sign-in and only the header `User-Agent: cozzle/<version>` |
 | You click **Update Now** on the update card | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Nothing. cozzle downloads the release zip (`.tar.gz` on Linux), `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` |
+| You download the [Chromium engine](Browser.md#chromium-tabs-optional), or an update of cozzle needs a newer one | `cef-builds.spotifycdn.com` | Nothing. cozzle downloads the engine archive and checks it against a checksum in cozzle |
 | You click **Install** on the update card of a build from source | `raw.githubusercontent.com`, then the release hosts above | Nothing. A visible terminal tab runs `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh` |
 
 Avatar images are kept in `~/.cache/cozzle/avatars-v2/`. A "no image" answer is remembered for a day; network errors are not remembered.
@@ -238,6 +239,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.config/cozzle/settings.json` | Terminal and browser settings, agent switches |
 | `~/.config/cozzle/session.json` | Workspace paths, tab names and working folders, browser addresses, editor file paths, agent session IDs, split view and sidebar state |
 | Operating system web view store | Site cookies, localStorage, IndexedDB. On macOS, `~/Library/WebKit/<app name>` and `~/Library/HTTPStorages/<app name>`. On Windows and Linux, a cozzle folder under the user data folder |
+| `~/Library/Application Support/cozzle/chromium` | The same site data for the optional [Chromium tabs](Browser.md#chromium-tabs-optional), readable by your account only. The engine itself is in `chromium-engine` next to it |
 | `~/.config/cozzle/logins.json` | The list of saved browser logins: site origin, user name, note, and whether a two-factor secret exists. No passwords |
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON and the agent state (`.state`) and edit log (`.edits`) of each session (mode 600). Deleted after 7 days without change |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |

@@ -108,6 +108,8 @@ const RULES: &[(&str, Kind, Guard)] = {
         ("browser.device", OneOf(DEVICES), Free),
         ("browser.zoom", OneOf(ZOOMS), Free),
         ("browser.externalLinks", Switch, Always),
+        // Other sign-ins, and an engine cozzle downloads. `browser engine` asks too.
+        ("browser.engine", Choice(st::ENGINES), Always),
         ("browser.agentLoginConfirm", Switch, Safer(true)),
         ("browserSafeRendering", Choice(st::SAFE_RENDERINGS), Free),
     ]
@@ -302,6 +304,12 @@ impl CozzleApp {
         {
             return Answer::Now(Err(format!("no program at {shell}; give an absolute path")));
         }
+        if key == "browser.engine"
+            && value.as_deref() == Some("chromium")
+            && let Err(error) = Self::check_engine_change("use", value.as_deref())
+        {
+            return Answer::Now(Err(error));
+        }
         let change = match self.plan_setting(&root, &key, value.as_deref(), project) {
             Ok(change) => change,
             Err(error) => return Answer::Now(Err(error)),
@@ -465,6 +473,8 @@ mod tests {
         assert!(asks(&none, "browser.agentLoginConfirm", Some("false")));
         assert!(asks(&none, "terminalShellArgs", Some("-c id")));
         assert!(asks(&json!({"containerNetwork": "off"}), "containerNetwork", None), "unset weakens too");
+        assert!(asks(&none, "browser.engine", Some("chromium")));
+        assert!(asks(&json!({"browser": {"engine": "chromium"}}), "browser.engine", None));
         assert!(asks(&none, "checkpointLimit", Some("1")));
         assert!(!asks(&none, "checkpointLimit", Some("100")));
         assert!(!asks(&none, "terminalFontSize", Some("15")));
@@ -491,6 +501,7 @@ mod tests {
         assert!(refused("auditLogPath", "/tmp/\u{202e}gol", false).contains("hidden"));
         assert!(refused("auditLogPath", "logs/a.jsonl", false).contains("absolute"));
         assert!(refused("updateCheck", "true", false).contains("policy"));
+        assert!(refused("browser.engine", "chromium", true).contains("--scope user"));
         assert!(refused("terminalShell", "/bin/sh", true).contains("--scope user"));
         assert!(refused("bypassPermissions", "true", true).contains("only set bypassPermissions to false"));
         assert!(planned(&none, &none, "bypassPermissions", Some("false"), true).is_ok());

@@ -14,8 +14,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -ge 1 ] || { echo "usage: $0 <cozzle.app> [results-folder]" >&2; exit 2; }
 app=$(cd "$1" && pwd)
 tmp=$(mktemp -d)
+# Checks that the app has a name of its own, and removes what it leaves in the real home.
+CHECK_CHROMIUM=$app
 . "$root/scripts/check-lib.sh"
 bin=$app/Contents/MacOS
+"$tmp/check-store" "$bin/cozzle" > /dev/null || exit 1
 results=${2:-$tmp/results}
 mkdir -p "$tmp/ws" "$results"
 check_settings '{"systemNotifications": false, "language": "en"}'
@@ -142,6 +145,8 @@ echo '<title>out</title>' > "$tmp/pages/out/page.html"
 
 run() { # engine
   out=$results/$1
+  # A helper shell of the new app would write the last app's address first.
+  unset COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI
   rm -rf "$out" "$tmp/lock" "$tmp/env"
   mkdir -p "$out" "$tmp/run"
   : > "$tmp/input"

@@ -375,7 +375,7 @@ pub struct CozzleApp {
     /// `settings`를 어느 워크스페이스 기준으로 셈했는지.
     settings_root: Option<PathBuf>,
     /// 사용자 설정 파일의 값.
-    user_settings: Settings,
+    pub(crate) user_settings: Settings,
     user_stamp: Option<std::time::SystemTime>,
     /// Why the user file did not parse. While set, `user_settings` keeps the last good values and
     /// `Settings::save` refuses to overwrite the file.
@@ -386,7 +386,7 @@ pub struct CozzleApp {
     ghostty: Option<std::sync::Arc<crate::ghostty::Ghostty>>,
     /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
     ghostty_dark: bool,
-    settings_error: Option<String>,
+    pub(crate) settings_error: Option<String>,
     /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
     settings_notice: Option<SettingsNotice>,
     /// `settings_notice`마다 다른 번호. 늦게 온 지우기가 새 한마디를 지우지 않게 한다.
@@ -1012,6 +1012,8 @@ impl CozzleApp {
             }
             Err(error) => self.alert(tr("app.alert.cli_server_failed"), error.to_string(), true),
         }
+        #[cfg(chromium)]
+        self.check_chromium(cx);
         // Reports a crash or hang of an earlier run left. Nothing is uploaded.
         if let Some((count, newest)) = crate::crash::take_new() {
             self.push_alert(
@@ -1344,7 +1346,7 @@ impl CozzleApp {
     }
 
     /// Changes a setting from the Settings screen. See `write_settings` for where it is saved.
-    fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub(crate) fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         self.write_settings(cx, change);
     }
 
@@ -9951,6 +9953,7 @@ impl CozzleApp {
 impl CozzleApp {
     /// One open browser tab per store, with its session (None: the default store). The tabs of a
     /// store share it, so one tab clears it.
+    #[cfg(not(target_os = "macos"))]
     fn store_browsers(&self) -> Vec<(Option<String>, Entity<Browser>)> {
         let mut stores: Vec<(Option<String>, Entity<Browser>)> = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
@@ -9963,36 +9966,87 @@ impl CozzleApp {
     }
 
     /// Clears the default store and every separate session: a sign-in kept in a session is site
-    /// data too. Open stores are cleared through a tab, the other sessions are deleted.
-    fn clear_stores(stores: &[(Option<String>, Entity<Browser>)], cx: &App) -> Result<(), String> {
-        let has_default = stores.iter().any(|(session, _)| session.is_none());
-        if !has_default {
-            return Err(tr("app.site_data.need_browser").to_owned());
+    /// data too. The answer gets each problem, and closes once everything is done.
+    fn clear_stores(&mut self, cx: &App) -> Result<smol::channel::Receiver<String>, String> {
+        let (left, problems) = smol::channel::unbounded();
+        #[cfg(target_os = "macos")]
+        let open = {
+            let _ = cx;
+            Vec::new()
+        };
+        // Open stores are cleared through a tab, the other sessions are deleted.
+        #[cfg(not(target_os = "macos"))]
+        let open = {
+            let stores = self.store_browsers();
+            if !stores.iter().any(|(session, _)| session.is_none()) {
+                return Err(tr("app.site_data.need_browser").to_owned());
+            }
+            for (_, browser) in &stores {
+                browser.read(cx).clear_site_data(cx).map_err(|e| e.to_string())?;
+            }
+            stores.into_iter().filter_map(|(session, _)| session).collect::<Vec<_>>()
+        };
+        #[cfg(chromium)]
+        if let Err(error) = self.clear_chromium(cx) {
+            left.try_send(error).ok();
         }
-        let mut open = Vec::new();
-        for (session, browser) in stores {
-            browser
-                .read(cx)
-                .clear_site_data(session.as_deref(), cx)
-                .map_err(|e| e.to_string())?;
-            open.extend(session.clone());
-        }
-        crate::browser_session::clear_all(&open)
+        crate::browser_session::clear_all(&open, left);
+        Ok(problems)
     }
 
-    fn clear_site_data(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        self.confirm_clear_site_data = false;
-        let cleared = Self::clear_stores(&self.store_browsers(), cx);
-        match cleared.clone() {
-            Ok(()) => self.alert(
-                tr("app.site_data.cleared"),
-                tr("app.site_data.cleared_detail"),
-                false,
-            ),
-            Err(error) => self.alert(tr("app.site_data.clear_failed"), error, true),
+    /// Deletes every store of the Chromium engine. Its tabs lose their page and open it again when they are
+    /// next shown or used, as after a restart.
+    #[cfg(chromium)]
+    fn clear_chromium(&mut self, cx: &App) -> Result<(), String> {
+        for tab in self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs) {
+            if let Some(browser) = tab.browser.take_if(|b| b.read(cx).is_chromium()) {
+                let browser = browser.read(cx);
+                tab.url = Some(browser.url(cx)).filter(|url| !url.is_empty());
+                tab.drawings = browser.drawings().to_vec();
+            }
         }
+        crate::cef_runtime::delete_stores(|_| true)
+    }
+
+    /// What the question before clearing says.
+    fn site_data_question() -> String {
+        let question = tr("app.site_data.confirm_detail");
+        #[cfg(chromium)]
+        if crate::cef_runtime::requested() {
+            return format!("{question}. {}", tr("app.site_data.chromium_reload"));
+        }
+        question.to_owned()
+    }
+
+    /// Clears all site data, then tells the result in the app and answers `reply`.
+    fn clear_site_data(&mut self, reply: Option<crate::ipc::Reply>, cx: &mut Context<Self>) -> Result<(), String> {
+        self.confirm_clear_site_data = false;
         cx.notify();
-        cleared
+        let problems = match self.clear_stores(cx) {
+            Ok(problems) => problems,
+            Err(error) => {
+                self.alert(tr("app.site_data.clear_failed"), error.clone(), true);
+                return Err(error);
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let timer = cx.background_executor().timer(crate::browser_session::DELETE_TIMEOUT);
+            let forget = crate::browser_data::forget_all_session_cookies;
+            let cleared = crate::browser_session::finish(problems, timer, forget).await;
+            this.update(cx, |this, cx| {
+                match cleared.clone() {
+                    Ok(()) => this.alert(tr("app.site_data.cleared"), tr("app.site_data.cleared_detail"), false),
+                    Err(error) => this.alert(tr("app.site_data.clear_failed"), error, true),
+                }
+                cx.notify();
+            })
+            .ok();
+            if let Some(reply) = reply {
+                reply.try_send(cleared.map(|()| serde_json::json!({ "cleared": true }))).ok();
+            }
+        })
+        .detach();
+        Ok(())
     }
 }
 

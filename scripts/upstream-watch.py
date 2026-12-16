@@ -35,6 +35,9 @@ def latest(registry, package):
         return get(f"https://crates.io/api/v1/crates/{package}")["crate"]["max_stable_version"]
     if registry == "github":
         return get(f"https://api.github.com/repos/{package}/releases/latest")["tag_name"].lstrip("v")
+    if registry == "cef":
+        builds = get("https://cef-builds.spotifycdn.com/index.json")[package]["versions"]
+        return max((b["cef_version"].split("+")[0] for b in builds if b["channel"] == "stable"), key=key)
     raise ValueError(f"unknown registry {registry}")
 
 
@@ -57,6 +60,9 @@ def main():
     for name, entry in entries.items():
         try:
             found = latest(entry["registry"], entry["package"])
+            # It goes into an issue, so it must be nothing but a version.
+            if not re.fullmatch(r"[0-9A-Za-z.+_-]{1,64}", found):
+                raise ValueError("not a version")
         except Exception as error:  # One unreachable registry must not hide the others.
             print(f"::warning::{name}: {error}", file=sys.stderr)
             continue
@@ -70,7 +76,7 @@ def main():
         "| Name | Package | Tested | Latest | Changes |\n|---|---|---|---|---|\n"
         + "\n".join(rows)
         + "\n\nCheck each one as `docs/MAINTAINING.md` describes, then raise its version in "
-        "`tested-versions.toml`. This issue is rewritten by the weekly upstream watch."
+        "`tested-versions.toml`. This issue is rewritten by the daily upstream watch."
     )
 
 

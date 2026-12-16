@@ -101,8 +101,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("worktree diff", &["--stat"]),
     ("worktree merge", &["--close-others", "--yes"]),
     ("worktree remove", &["--yes"]),
-    ("browser open", &["--split", "--new", "--session", "--focus", "--direction"]),
-    ("browser goto", &["--split", "--session", "--focus", "--direction"]),
+    ("browser open", &["--split", "--new", "--focus", "--direction"]),
+    ("browser goto", &["--split", "--focus", "--direction"]),
     ("browser snapshot", &["--max", "--limit"]),
     ("browser screenshot", &["--full", "--selector"]),
     ("browser text", &["--max"]),
@@ -126,7 +126,10 @@ const OPTIONS: &[(&str, &[&str])] = &[
 ];
 
 /// Options every browser command takes.
-const BROWSER: &[&str] = &["--tab", "--name", "--timeout"];
+const BROWSER: &[&str] = &["--tab", "--name", "--timeout", "--session"];
+/// Browser commands that are not about one tab. `clear-data --session qa` would look like it clears only
+/// that session, and clears them all.
+const NO_SESSION: &[&str] = &["browser clear-data", "browser session", "browser engine"];
 
 /// Commands whose next word is the user's text, so a single `help` there is text too.
 const TEXT_FIRST: &[&str] =
@@ -136,6 +139,7 @@ const TEXT_FIRST: &[&str] =
 const THIRD_WORD: &[(&str, &[&str])] = &[
     ("browser login", &["save", "edit", "delete", "never"]),
     ("browser session", &["delete"]),
+    ("browser engine", &["status", "use", "install", "remove"]),
 ];
 
 /// Commands that take text which may start with one dash (`browser fill #n -x`).
@@ -280,7 +284,7 @@ impl Args {
         let found = OPTIONS.iter().filter(|(c, _)| starts(&self.words, c)).max_by_key(|(c, _)| c.len());
         let mut options = found.map_or_else(Vec::new, |(_, o)| o.to_vec());
         if self.word(0) == Some("browser") {
-            options.extend(BROWSER);
+            options.extend(BROWSER.iter().filter(|o| **o != "--session" || !self.is(NO_SESSION)));
         }
         let name = found.map_or_else(|| self.words[..self.plain.min(2)].join(" "), |(c, _)| (*c).to_owned());
         (name, options)
@@ -356,6 +360,7 @@ mod tests {
             assert!(text.contains("close <id>") && !text.contains("tab list"), "{line}: {text}");
         }
         assert!(review("browser uncheck --help").unwrap().unwrap().contains("uncheck <target>"));
+        assert!(review("browser engine use help").unwrap().unwrap().contains("engine use <system|chromium>"));
         assert!(review("settings get --help").unwrap().unwrap().contains("get <key>"));
         // No line of its own: the whole group.
         assert!(review("browser goto --help").unwrap().unwrap().lines().count() > 20);
@@ -374,6 +379,9 @@ mod tests {
             "search help",
             "search -- --help",
             "browser type help",
+            // Picks the tab of that session.
+            "browser eval who() --session qa",
+            "browser click #a --session qa",
             "browser type -- --help",
             "browser fill #n -x",
             "browser draw line -5 0 10 10",
@@ -396,6 +404,8 @@ mod tests {
             ("worktree remove x --close-others", "--close-others"),
             ("browser screenshot --selector=#a", "--selector"),
             ("git status --limit 3", "--limit"),
+            ("browser clear-data --session qa", "--session"),
+            ("browser session delete --session qa", "--session"),
             ("--no-such", "--no-such"),
         ] {
             let error = review(line).unwrap_err();

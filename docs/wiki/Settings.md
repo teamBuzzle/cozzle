@@ -160,6 +160,7 @@ To install a server:
 | New tab screen size | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |
 | Open new-window links in default browser | Off | When off, a link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. When on, it opens in the operating system's default browser |
+| Browser engine | System web view | System web view or Chromium, for tabs opened after the next start. Macs with Apple silicon only. With Chromium chosen, **Chromium engine** shows the download size and has **Download**, **Remove** and **Licenses**. Key `browser.engine`. See [Browser](Browser.md#chromium-tabs-optional) |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
 | Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too |

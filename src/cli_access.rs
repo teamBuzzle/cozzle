@@ -186,6 +186,11 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser cookies", Read),
         ("browser perf", Read),
         ("browser extensions", Read),
+        // Bare or `status` reads. The handler refuses any other word.
+        ("browser engine", Read),
+        ("browser engine use", Asks),
+        ("browser engine install", Asks),
+        ("browser engine remove", Asks),
         ("browser open", Act),
         ("browser goto", Act),
         ("browser back", Act),
@@ -603,6 +608,8 @@ mod tests {
         assert_eq!(access(&["tab"]), Ok(Access::Read));
         assert_eq!(access(&["tab", "send", "3", "ls"]), Ok(Access::Asks));
         assert_eq!(access(&["browser", "login", "save"]), Ok(Access::Asks));
+        assert_eq!(access(&["browser", "engine"]), Ok(Access::Read));
+        assert_eq!(access(&["browser", "engine", "use", "chromium"]), Ok(Access::Asks));
         assert_eq!(access(&["search", "any words"]), Ok(Access::Read));
         assert!(access(&["tab", "explode"]).unwrap_err().contains("tab takes: list"));
         assert!(access(&["settings"]).is_err());

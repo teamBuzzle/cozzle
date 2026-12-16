@@ -71,7 +71,7 @@ cozzle은 로컬에서 돌아가요. 계정, 서버, 텔레메트리(사용 통�
 
 ## 밖으로 나가는 네트워크 요청
 
-cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐이에요. 둘 다 `curl`로 보내요. 프로필 이미지 요청은 HTTPS만 쓰고(넘겨주기도 HTTPS만), `~/.curlrc`를 읽지 않으며, 응답 크기를 제한해요(이미지 하나 1MB).[^avatar][^update]
+cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확인, 두 가지뿐이에요. 선택형 [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 켰다면 하나가 더 있어요. cozzle을 업데이트한 뒤 그 릴리스에 맞는 엔진을 내려받아요. 모두 `curl`로 보내요. 프로필 이미지 요청은 HTTPS만 쓰고(넘겨주기도 HTTPS만), `~/.curlrc`를 읽지 않으며, 응답 크기를 제한해요(이미지 하나 1MB).[^avatar][^update]
 
 | 언제 | 어디로 | 무엇을 보내나 |
 |---|---|---|
@@ -80,6 +80,7 @@ cozzle이 스스로 보내는 요청은 프로필 이미지와 업데이트 확�
 | 〃 (저장소 `origin`이 github.com일 때) | `GET https://api.github.com/repos/<소유자>/<저장소>/commits?per_page=100`, 찾지 못한 작성자는 10명까지 `&sha=<해시>`로 한 번 더. 받은 주소의 이미지는 `avatars.githubusercontent.com` | 저장소 이름과 커밋 해시. 이메일은 보내지 않아요. cozzle이 직접 로그인 토큰을 붙이지는 않지만, `gh`가 설치되어 있으면 `gh api`를 먼저 쓰므로 `gh`에 로그인되어 있으면 그 로그인이 요청에 쓰여요. 없으면 `curl`이 로그인 없이 보내요 |
 | 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 **업데이트 확인…**을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest` | 없음. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙어요 |
 | 업데이트 카드에서 **지금 업데이트**를 누를 때 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | 없음. 릴리스 zip(Linux는 `.tar.gz`), `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`를 받아요 |
+| [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 내려받거나, 업데이트한 cozzle에 새 엔진이 필요할 때 | `cef-builds.spotifycdn.com` | 없음. 엔진 파일을 받아 cozzle에 든 체크섬과 비교해요 |
 | 소스에서 빌드한 앱의 업데이트 카드에서 **설치**를 누를 때 | `raw.githubusercontent.com`, 이어서 위 릴리스 호스트 | 없음. 눈에 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행해요 |
 
 프로필 이미지는 `~/.cache/cozzle/avatars-v2/`에 둬요. "이미지 없음" 응답은 하루 동안 기억하고, 네트워크 오류는 기억하지 않아요.
@@ -236,6 +237,7 @@ macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS�
 | `~/.config/cozzle/settings.json` | 터미널·브라우저 설정, 에이전트 스위치 값 |
 | `~/.config/cozzle/session.json` | 워크스페이스 경로, 탭 이름·작업 폴더, 브라우저 주소, 편집 파일 경로, 에이전트 세션 번호, 화면 나누기·사이드바 상태 |
 | 운영체제 웹뷰 저장소 | 사이트 쿠키, localStorage, IndexedDB. macOS는 `~/Library/WebKit/<앱 이름>`, `~/Library/HTTPStorages/<앱 이름>`. Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더 |
+| `~/Library/Application Support/cozzle/chromium` | 선택 설치하는 [Chromium 탭](Browser-ko.md#chromium-탭-선택)의 사이트 데이터. 내 계정만 읽을 수 있어요. 엔진은 그 옆 `chromium-engine`에 있어요 |
 | `~/.config/cozzle/logins.json` | 브라우저에 저장한 로그인 목록. 사이트 origin, 아이디, 메모, 2단계 인증 비밀값이 있는지. 비밀번호는 없어요 |
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON과 에이전트 상태(`.state`)·편집 기록(`.edits`)(권한 600). 7일 동안 바뀌지 않으면 지워요 |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있어요(권한 600) |

@@ -50,6 +50,7 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 | `browser screenshot` | ✓ | ✓ | ✓ | WKWebView와 WebKitGTK의 스냅숏 호출, WebView2 DevTools 캡처를 써요. Linux의 `--full`은 보이는 화면을 찍어 이어 붙여요 |
 | 브라우저 확장 | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 프로필 확장을 써요(툴바 팝업을 여는 **열기** 단추는 macOS만: WebView2에 팝업을 여는 호출이 없어요). WebKitGTK는 브라우저 확장을 읽지 못해요. 그 확장은 페이지 프로세스에 읽어 들이는 네이티브 라이브러리뿐이에요 |
 | 패스키 | ✗ (Developer ID 빌드만) | 엔진 | 엔진 | macOS는 Apple이 Developer ID에만 내주는 권한이 필요한데 지금 릴리스에는 없고, 그 밖에는 웹뷰 자체 지원을 따라요 |
+| Chromium 탭(선택) | Apple 실리콘 | — | — | 그곳에서만 확인했어요. 다른 곳에서는 설정이 보이지 않고 `browser engine`이 쓸 수 없다고 알려요 |
 | 메뉴 막대, 정보 창, Dock 아이콘 | ✓ | — | — | macOS의 개념이에요. 같은 명령은 명령 팔레트와 단축키에 있어요 |
 | 시스템 언어 순서 | ✓ | ✓ | ✓ | 시스템 목록, `LANG` |
 | 브라우저 안전한 렌더링 | — | ✓ | — | WebKitGTK 우회책이에요. [브라우저](Browser-ko.md#linux-렌더링)를 보세요 |

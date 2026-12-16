@@ -52,6 +52,9 @@ mod browser_world_win;
 mod browser_world_gtk;
 #[cfg(chromium)]
 mod cef_runtime;
+#[cfg(chromium)]
+mod cef_store;
+mod chromium_engine;
 mod code_editor;
 mod dap;
 mod editor_agent;

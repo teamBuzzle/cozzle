@@ -126,8 +126,8 @@ required-features = ["chromium-engine"]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.
 shot = ["gpui-cn/test-support"]
-# The optional Chromium engine for browser tabs (`src/cef_runtime.rs`), macOS only. Off by default and
-# in releases. Building it needs cmake, ninja and `CEF_PATH` (see scripts/chromium-runtime.sh);
+# The optional Chromium engine for browser tabs (`src/cef_runtime.rs`), for Macs with Apple silicon. On in
+# releases for them. Building it needs cmake, ninja and `CEF_PATH` (see scripts/chromium-runtime.sh);
 # `--features chromium-engine,cef/dox` type-checks without them.
 chromium-engine = ["dep:cef"]
 
@@ -152,9 +152,12 @@ windows = "0.61"
 # AF_UNIX sockets (Windows 10 1803+) for the terminal host; std has them only on Unix. Already in Cargo.lock.
 uds_windows = "1.2"
 
+# Chromium tabs run only where they were tested.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"], optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-cef = { version = "=158.1.1", default-features = false, features = ["sandbox"], optional = true }
 # 페이지의 인쇄 요청을 다음 메인 큐 차례로 미룬다. 이미 다른 의존성이 쓰는 판이다.
 dispatch2 = "0.3"
 # 로그인 정보의 비밀번호를 키체인에 둔다. 이미 다른 의존성이 쓰는 판이다.

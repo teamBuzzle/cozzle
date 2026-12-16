@@ -69,7 +69,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 - 지속적 퍼징: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/)가 `fuzz/`의 대상(터미널 출력, git 원격, 언어 서버 위치, 스니펫 파일 파서)을 모든 풀 리퀘스트에서 몇 분간, 매주 일요일에는 `main`에서 한 시간 돌려요. 크래시가 나면 실행이 실패해요.[^cflite]
 - [OpenSSF Security Insights](https://github.com/ossf/security-insights): `.github/security-insights.yml`에 프로젝트 관리자, 보안 정책, 제보 경로, 릴리스 증명, 보안 도구를 기계가 읽을 수 있게 적어 둬요.[^insights]
 - Dependabot이 Rust 크레이트와 GitHub Actions 업데이트를 묶어 풀 리퀘스트로 열어요. 각 풀 리퀘스트는 3개 시스템 CI를 통과해야 팀원이 합쳐요.[^dependabot]
-- 감시 작업이 에이전트 CLI와 UI·터미널 크레이트의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둬요.
+- 감시 작업이 날마다 에이전트 CLI, UI·터미널 크레이트, 선택형 Chromium 엔진의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둬요.
 
 ## 의존성 규칙
 
@@ -79,7 +79,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 - **OSV와 Scorecard.** gpui, 웹 뷰, Linux GTK·D-Bus 스택만 끌어오고 아직 고친 버전이 없는 관리 중단·건전하지 않은 크레이트는 `osv-scanner.toml`에 이유와 함께 적어, 새로 생긴 문제가 묻히지 않게 해요. 실제 취약점은 여전히 cargo-deny가 실패로 막아요.
 - **VEX.** 같은 목록을 OpenVEX 문서 [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json)으로도 공개해, 권고마다 cozzle이 왜 영향을 받지 않는지 밝혀요.
 - **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용해요: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 OFL-1.1을 쓰는 JetBrains Mono 글꼴 크레이트 하나이며, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용해요.
-- **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요.
+- **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요. 예외는 선택형 Chromium 엔진 하나예요. 빌드와 앱은 정해 둔 버전 하나를 HTTPS로 받고, SHA-256이 [`src/cef_store.rs`](../../src/cef_store.rs)의 값과 다르면 쓰지 않아요.
 
 ## 릴리스
 
@@ -126,7 +126,7 @@ sha256sum target/release/cozzle target/release/cozzle-cli out/cozzle-hook-linux-
   cozzle-v0.22.0-linux-x86_64/cozzle-hook-linux-x86_64
 ```
 
-macOS에서는 `scripts/build-release.sh --target aarch64-apple-darwin`(또는 `x86_64-apple-darwin`)으로 빌드해요. 릴리스 앱은 빌드 뒤에 서명되고 서명은 키 없이 다시 만들 수 없으므로, 두 파일의 서명을 떼고 똑같은 ad-hoc 서명을 다시 붙여 코드만 비교해요.
+macOS에서는 `CEF_PATH`를 `scripts/chromium-runtime.sh sdk <폴더>`로 만든 폴더로 두고 `scripts/build-release.sh --target aarch64-apple-darwin --features chromium-engine`으로 빌드해요. Intel은 기능 없이 `--target x86_64-apple-darwin`으로 빌드해요. 릴리스 앱은 빌드 뒤에 서명되고 서명은 키 없이 다시 만들 수 없으므로, 두 파일의 서명을 떼고 똑같은 ad-hoc 서명을 다시 붙여 코드만 비교해요.
 
 ```sh
 cp cozzle.app/Contents/MacOS/cozzle released
