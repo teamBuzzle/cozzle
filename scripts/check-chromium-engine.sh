@@ -160,7 +160,7 @@ done
 stays_refused "a bad certificate is refused in a window a page opened" "$(bad_tabs | sort -n | tail -1)"
 ! sealed || fail "the engine is in the bundle, yet the seal did not change"
 n=0 # the open tabs are saved with a delay
-until [ "$(grep -oF "$bad_url" "$tmp/home/.config/cozzle/session.json" | wc -l)" -eq 3 ]; do
+until [ "$(grep -oE "\"url\": ?\"$bad_url\"" "$tmp/home/.config/cozzle/session.json" | wc -l)" -eq 3 ]; do
   n=$((n + 1))
   [ $n -le 60 ] || fail "the open tabs are not saved"
   sleep 1
