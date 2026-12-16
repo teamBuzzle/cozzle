@@ -68,11 +68,11 @@ With no pull request, the card shows **No pull request** and **Create PR** (**No
 
 | Action | What it does |
 |---|---|
-| **Create PR** | Opens a form with a title and description from the branch's commits, a **Base** picker and a **Draft** switch. **Create PR** pushes the branch and opens the pull request with `gh pr create`, or through the GitLab or Gitea API with `glab api` or `tea api`. **Draft** becomes a `Draft:` title on GitLab and a `WIP:` title on Gitea and Forgejo. If the push went to another repository (`remote.pushDefault`, `pushurl`), cozzle opens no pull request and says so. |
+| **Create PR** | Opens a form with a title and description from the branch's commits, a **Base** picker and a **Draft** switch. **Create PR** pushes the branch the form was opened on (it stops if another one is checked out) and opens the pull request with `gh pr create`, or through the GitLab or Gitea API with `glab api` or `tea api`. **Draft** becomes a `Draft:` title on GitLab and a `WIP:` title on Gitea and Forgejo. If the push went to another repository (`remote.pushDefault`, `pushurl`), cozzle opens no pull request and says so. |
 | **Files** | Lists the files the pull request changes. Click one to open its diff in the panel's diff view; unresolved review comments appear under their lines. You can add your own line comments there and send them, like any diff. |
-| **Send Failing Checks to Agent** | Reads the end of each failed job's log (`gh run view --log-failed` on GitHub, the job log on GitLab, trimmed; on Gitea and Forgejo only the names of the failed checks) and types it, with a short task, into the agent working in that worktree, or else the workspace's focused agent. |
+| **Send Failing Checks to Agent** | Reads the end of each failed job's log (`gh run view --log-failed` on GitHub, the job log on GitLab, trimmed; on Gitea and Forgejo only the names of the failed checks) and types it, with a short task, into the agent working in that worktree, or else the workspace's focused agent. If that workspace is closed meanwhile, nothing is sent to a workspace without this repository. |
 | **Send Review Comments to Agent** | Sends every unresolved review comment with its file and line the same way. |
-| **Merge** | Asks again inline: **Merge #n into base?** with the repository's merge method (squash, merge commit or rebase). It merges only if the branch head is still the commit you saw. |
+| **Merge** | Asks again inline: **Merge #n into base?** with the repository's merge method (squash, merge commit or rebase). It merges only if the branch head is still the commit you saw; a new commit closes the question. |
 
 Logs and comments are sent marked as data, with an instruction that the agent should fix and commit but not push, reply on the pull request or merge.
 
