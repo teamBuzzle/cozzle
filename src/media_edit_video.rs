@@ -620,6 +620,7 @@ fn index(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut details = None;
     for (kind, body) in all_boxes(old)? {
         match kind {
+            b"udta" if details.is_some() => return Err(DAMAGED.into()),
             b"udta" => details = Some(body),
             b"meta" => new.extend(named_items(body, edit)?),
             b"trak" => new.extend(boxed(kind, &track(body, edit)?)),
