@@ -1236,6 +1236,7 @@
   "editor.menu.paste": "Einsetzen",
   "editor.menu.select_all": "Alles auswählen",
   "editor.lsp.unavailable": "Kein Sprachserver für diese Datei",
+  "editor.lsp.no_answer": "Der Sprachserver konnte nicht antworten",
   "editor.lsp.results": "{n} Ergebnisse",
   "editor.lsp.symbols_placeholder": "Symbolname",
   "editor.rename.placeholder": "Neuer Name, dann Return",

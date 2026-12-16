@@ -524,6 +524,8 @@ struct Palette {
     input: Entity<InputState>,
     selected: usize,
     list: PaletteList,
+    /// What an empty list says.
+    empty: &'static str,
 }
 
 /// 파일 목록에서 이름을 적는 일.
@@ -5736,7 +5738,7 @@ impl CozzleApp {
                     .flex_col()
                     .overflow_y_scroll()
                     .when(matches.is_empty(), |d| {
-                        d.child(note(tr("app.palette.empty")))
+                        d.child(note(palette.empty))
                     })
                     .children(matches.into_iter().enumerate().map(|(i, s)| {
                         let keys = s.detail;

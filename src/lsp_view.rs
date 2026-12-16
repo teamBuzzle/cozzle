@@ -3,6 +3,7 @@
 //! Also the editor's context menu.
 
 use std::path::Path;
+use std::time::Duration;
 
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::component::native_menu::NativeMenu;
@@ -14,6 +15,12 @@ use crate::i18n::{tr, tr_args};
 use crate::goto::Place;
 use crate::lsp::nav::{self, Location, WorkspaceEdit};
 use crate::shortcuts;
+
+/// How long the query stays the same before the server is asked.
+const SYMBOLS_SETTLE: Duration = Duration::from_millis(150);
+/// An empty symbol search is repeated for about 10 seconds while the project may still load.
+const SYMBOLS_RETRY: Duration = Duration::from_millis(500);
+const SYMBOL_TRIES: usize = 20;
 
 /// What the palette lists.
 pub(super) enum PaletteList {
@@ -183,10 +190,18 @@ impl CozzleApp {
         let Some(palette) = &mut self.palette else { return };
         palette.list = PaletteList::Rows(rows);
         palette.selected = 0;
+        palette.empty = tr("app.palette.empty");
         palette.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.set_placeholder(placeholder.to_owned(), window, cx);
         });
+        cx.notify();
+    }
+
+    /// Says that the server gave no answer. The list and the typed text stay, so the user can ask again.
+    fn show_no_answer(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = &mut self.palette else { return };
+        palette.empty = tr("editor.lsp.no_answer");
         cx.notify();
     }
 
@@ -210,6 +225,7 @@ impl CozzleApp {
                 if !matches!(this.palette.as_ref().map(|p| &p.list), Some(PaletteList::Rows(r)) if r.is_empty()) {
                     return;
                 }
+                let Ok(places) = places else { return this.show_no_answer(cx) };
                 let rows = places
                     .iter()
                     .map(|l| open_row(l.text.clone(), l, root.as_deref()))
@@ -235,45 +251,83 @@ impl CozzleApp {
         );
     }
 
-    /// Asks again for workspace symbols after the query stops changing for a moment.
+    /// Asks for workspace symbols after the query stops changing for a moment, and again while the
+    /// server may still load the project.
     pub(super) fn palette_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(palette) = &self.palette else { return };
-        let PaletteList::Symbols { editor, .. } = &palette.list else { return };
+        let Some(palette) = &mut self.palette else { return };
+        let PaletteList::Symbols { editor, .. } = &palette.list else {
+            palette.empty = tr("app.palette.empty");
+            return;
+        };
         let (editor, input) = (editor.clone(), palette.input.clone());
         let query = input.read(cx).value().to_string();
         let root = self.active_root();
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
-            let Ok(Some(task)) = this.update(cx, |_, cx| {
-                (input.read(cx).value() == query.as_str())
-                    .then(|| nav::workspace_symbols(&editor, query.clone(), cx))
-                    .flatten()
-            }) else {
-                return;
-            };
-            let found = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(palette) = &mut this.palette else { return };
-                if palette.input.read(cx).value() != query.as_str() {
+            cx.background_executor().timer(SYMBOLS_SETTLE).await;
+            for is_last_try in (1..=SYMBOL_TRIES).map(|n| n == SYMBOL_TRIES) {
+                let Ok(Some(task)) = this.update(cx, |this, cx| {
+                    this.asks_symbols(&input, &query, cx)
+                        .then(|| nav::workspace_symbols(&editor, query.clone(), cx))
+                        .flatten()
+                }) else {
+                    return;
+                };
+                let found = task.await;
+                let asks_again = this.update(cx, |this, cx| {
+                    this.asks_symbols(&input, &query, cx) && {
+                        let may_still_load =
+                            !is_last_try && !query.is_empty() && nav::may_still_load_symbols(&editor);
+                        this.show_symbols(found, may_still_load, root.as_deref(), cx)
+                    }
+                });
+                if !matches!(asks_again, Ok(true)) {
                     return;
                 }
-                if let PaletteList::Symbols { rows, .. } = &mut palette.list {
-                    *rows = found
-                        .iter()
-                        .map(|(name, container, l)| {
-                            let mut row = open_row(name.clone(), l, root.as_deref());
-                            if !container.is_empty() {
-                                row.detail = format!("{container} · {}", row.detail);
-                            }
-                            row
-                        })
-                        .collect();
-                    palette.selected = 0;
-                    cx.notify();
-                }
-            });
+                cx.background_executor().timer(SYMBOLS_RETRY).await;
+            }
         })
         .detach();
+    }
+
+    /// Whether the palette still shows the symbol search of `input` with this query.
+    fn asks_symbols(&self, input: &Entity<InputState>, query: &str, cx: &App) -> bool {
+        self.palette.as_ref().is_some_and(|palette| {
+            palette.input == *input
+                && matches!(palette.list, PaletteList::Symbols { .. })
+                && input.read(cx).value() == query
+        })
+    }
+
+    /// Lists the answer of a symbol search. Returns whether to ask again.
+    fn show_symbols(
+        &mut self,
+        found: Result<Vec<(String, String, nav::Location)>, nav::NoAnswer>,
+        may_still_load: bool,
+        root: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(palette) = &mut self.palette else { return false };
+        let PaletteList::Symbols { rows, .. } = &mut palette.list else { return false };
+        let asks_again = may_still_load && matches!(&found, Ok(found) if found.is_empty());
+        palette.empty = match &found {
+            Err(nav::NoAnswer) => tr("editor.lsp.no_answer"),
+            Ok(_) if asks_again => tr("app.search.searching"),
+            Ok(_) => tr("app.palette.empty"),
+        };
+        *rows = found
+            .unwrap_or_default()
+            .iter()
+            .map(|(name, container, l)| {
+                let mut row = open_row(name.clone(), l, root);
+                if !container.is_empty() {
+                    row.detail = format!("{container} · {}", row.detail);
+                }
+                row
+            })
+            .collect();
+        palette.selected = 0;
+        cx.notify();
+        asks_again
     }
 
     pub(super) fn start_symbol_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,12 +364,13 @@ impl CozzleApp {
                     return;
                 }
                 match edit {
-                    Some(edit) => {
+                    Ok(Some(edit)) => {
                         let rows = rename_rows(&edit, root.as_deref());
                         this.pending_rename = Some(edit);
                         this.set_palette_rows(rows, tr("editor.rename.preview"), window, cx);
                     }
-                    None => this.set_palette_rows(Vec::new(), tr("editor.rename.none"), window, cx),
+                    Ok(None) => this.set_palette_rows(Vec::new(), tr("editor.rename.none"), window, cx),
+                    Err(nav::NoAnswer) => this.show_no_answer(cx),
                 }
             });
         })
@@ -585,6 +640,7 @@ pub(super) fn new_palette(input: Entity<InputState>, editor: bool) -> Palette {
         input,
         selected: 0,
         list: PaletteList::Commands { editor },
+        empty: tr("app.palette.empty"),
     }
 }
 
@@ -823,6 +879,76 @@ mod ui_tests {
         });
         assert_eq!((found[0].label.as_str(), found[0].detail.as_str()), ("a", "m · src/main.rs:1"));
         assert_eq!(root.wait_for("workspace/symbol")["params"]["query"], "a");
+    }
+
+    fn type_query(app: &AppWindow, cx: &mut TestAppContext, query: &'static str) {
+        app.act(cx, move |a, window, cx| {
+            let input = a.palette.as_ref().expect("open").input.clone();
+            input.update(cx, |s, cx| s.set_value(query, window, cx));
+            a.palette_changed(window, cx);
+        });
+    }
+
+    fn until_empty_says(app: &AppWindow, cx: &mut TestAppContext, text: &'static str) {
+        until(cx, app, text, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            app.read(cx, |a, _| a.palette.as_ref().is_some_and(|p| p.empty == text))
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_error_of_the_server_is_not_an_empty_answer(cx: &mut TestAppContext) {
+        let failed = json!({"textDocument/references": "broken", "workspace/symbol": "broken", "textDocument/rename": "broken"});
+        let root = Root::new("view-errors", json!({"errors": failed}));
+        let (app, editor) = open(cx, &root, "fn a() {}\n");
+        put_cursor(&app, cx, &editor, 3);
+        let no_answer = tr("editor.lsp.no_answer");
+        app.dispatch(cx, crate::code_editor::FindReferences);
+        until_empty_says(&app, cx, no_answer);
+        app.act(cx, |a, _, _| a.palette = None);
+        app.dispatch(cx, crate::code_editor::WorkspaceSymbols);
+        type_query(&app, cx, "a");
+        until_empty_says(&app, cx, no_answer);
+        app.act(cx, |a, _, _| a.palette = None);
+        app.dispatch(cx, crate::code_editor::RenameSymbol);
+        app.act(cx, |a, window, cx| a.request_rename(window, cx));
+        until_empty_says(&app, cx, no_answer);
+    }
+
+    #[gpui_kit::test]
+    fn symbols_are_asked_again_only_until_the_server_has_found_some(cx: &mut TestAppContext) {
+        let root = Root::new("view-symbols-again", json!({}));
+        let here = root.uri();
+        let (app, _) = open(cx, &root, "fn a() {}\n");
+        let asked = |query: &str| {
+            root.received("workspace/symbol").iter().filter(|m| m["params"]["query"] == query).count()
+        };
+        app.dispatch(cx, crate::code_editor::WorkspaceSymbols);
+        type_query(&app, cx, "a");
+        until_empty_says(&app, cx, tr("app.search.searching"));
+        until_empty_says(&app, cx, tr("app.palette.empty"));
+        assert_eq!(asked("a"), SYMBOL_TRIES);
+
+        type_query(&app, cx, "b");
+        until_empty_says(&app, cx, tr("app.search.searching"));
+        root.reply(
+            "workspace/symbol",
+            json!([{"name": "b", "kind": 12, "location": {"uri": here, "range": range(0, 3, 0, 4)}}]),
+        );
+        until(cx, &app, "the symbol, with the same query", |cx| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            rows(&app, cx).is_some_and(|rows| !rows.is_empty())
+        });
+
+        root.reply("workspace/symbol", serde_json::Value::Null);
+        type_query(&app, cx, "c");
+        until(cx, &app, "the empty answer", |cx| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            rows(&app, cx).is_some_and(|rows| rows.is_empty())
+        });
+        cx.executor().advance_clock(SYMBOLS_RETRY * 4);
+        test_ui::settle(cx, app.window);
+        assert_eq!(asked("c"), 1, "the project is loaded, so empty means none");
     }
 
     #[gpui_kit::test]
