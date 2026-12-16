@@ -2704,8 +2704,11 @@ impl CozzleApp {
                         Poll::Failed(_) => false,
                     }
                 };
-                let arrived = !loading && nav.expect.as_deref().is_some_and(|e| same_url(&url, e));
-                let error = cx.update(|cx| browser.read(cx).nav_error(&nav));
+                let (error, finished) = cx.update(|cx| {
+                    let b = browser.read(cx);
+                    (b.nav_error(&nav), b.nav_finished(&nav))
+                });
+                let arrived = finished || !loading && nav.expect.as_deref().is_some_and(|e| same_url(&url, e));
                 // 실패를 먼저 본다. 뒤이은 이동에 밀려 취소됐으면 그 이동의 새 문서가 떠도 이 이동은 실패다.
                 let result = if let Some(error) = error {
                     Some(Err(format!("페이지를 열지 못했습니다: {error}. 지금 주소: {url}")))

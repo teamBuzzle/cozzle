@@ -26,6 +26,9 @@ use crate::theme;
 mod browser_cef;
 #[cfg(chromium)]
 pub use browser_cef::{close_pages as close_chromium_pages, open_pages as chromium_pages};
+#[cfg(any(not(target_os = "macos"), test))]
+#[path = "browser_loads.rs"]
+mod loads;
 #[path = "browser_tools.rs"]
 mod page_tools;
 
@@ -482,6 +485,9 @@ pub struct Navigation {
     /// WKNavigation. 붙잡아 둬서 다른 이동이 같은 주소를 다시 쓰지 않게 한다.
     #[cfg(target_os = "macos")]
     pub(crate) handle: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+    /// Its number in `Browser::loads`.
+    #[cfg(not(target_os = "macos"))]
+    request: u64,
 }
 
 /// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
@@ -1082,6 +1088,9 @@ pub struct Browser {
     /// Without a separate script world the filled and eval marks live here, per document.
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
+    /// The web view's load events, for commands that wait for their own load.
+    #[cfg(not(target_os = "macos"))]
+    loads: Rc<std::cell::RefCell<loads::Loads>>,
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
@@ -1316,6 +1325,14 @@ impl Browser {
             }
             crate::js_dialogs::attach(&webview);
         }
+        #[cfg(not(target_os = "macos"))]
+        let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+        #[cfg(target_os = "windows")]
+        if let Err(error) = watch_loads(&view, &page_loads) {
+            eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
+        }
+        #[cfg(target_os = "linux")]
+        watch_loads(&view, &page_loads);
         let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
@@ -1327,6 +1344,10 @@ impl Browser {
             #[cfg(not(script_world))]
             {
                 b.marks = marks;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                b.loads = page_loads;
             }
             cx.notify();
         });
@@ -1633,6 +1654,8 @@ impl Browser {
             design_card: None,
             #[cfg(not(script_world))]
             marks: Default::default(),
+            #[cfg(not(target_os = "macos"))]
+            loads: Default::default(),
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
             fills: 0,
@@ -1715,12 +1738,14 @@ impl Browser {
         };
         #[cfg(not(target_os = "macos"))]
         {
+            let request = self.loads.borrow_mut().request(None, Instant::now());
             match &self.view {
                 PageView::System(view) => view.read(cx).raw().reload().ok(),
             };
             Navigation {
                 started: true,
                 expect: None,
+                request,
             }
         }
     }
@@ -1961,10 +1986,19 @@ impl Browser {
             let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
             loading.as_bool()
         }
-        #[cfg(not(target_os = "macos"))]
+        // WebKitGTK says so itself, from the request on.
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            match &self.view {
+                PageView::System(view) => view.read(cx).raw().webview().is_loading(),
+            }
+        }
+        #[cfg(target_os = "windows")]
         {
             let _ = cx;
-            false
+            self.loads.borrow().loading(Instant::now())
         }
     }
 
@@ -2695,12 +2729,14 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let request = self.loads.borrow_mut().request(Some(&url), Instant::now());
             match &self.view {
                 PageView::System(view) => view.read(cx).raw().load_url(&url).ok(),
             };
             Navigation {
                 started: true,
                 expect: Some(url),
+                request,
             }
         }
     }
@@ -2735,10 +2771,19 @@ impl Browser {
             .as_ref()
             .and_then(crate::browser_nav::failure);
         #[cfg(not(target_os = "macos"))]
+        self.loads.borrow().failure(nav.request)
+    }
+
+    /// Whether the web view reported that this navigation ended well. macOS has no such report here;
+    /// there the address and `loading` tell it.
+    pub fn nav_finished(&self, nav: &Navigation) -> bool {
+        #[cfg(target_os = "macos")]
         {
             let _ = nav;
-            None
+            false
         }
+        #[cfg(not(target_os = "macos"))]
+        self.loads.borrow().finished(nav.request)
     }
 
     /// 지금 문서의 주소. 아직 열고 있는(commit 전) 주소가 아니라 실제로 보이는 문서의 주소이고,
@@ -2829,38 +2874,66 @@ impl Browser {
         }
     }
 
+    /// Moves in the page history; `started` is false when there is no page to go to.
+    #[cfg(target_os = "linux")]
+    fn go(&self, back: bool, cx: &App) -> Navigation {
+        use webkit2gtk::{BackForwardListExt as _, BackForwardListItemExt as _, WebViewExt as _};
+        use wry::WebViewExtUnix as _;
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let item = webview
+            .back_forward_list()
+            .and_then(|list| if back { list.back_item() } else { list.forward_item() });
+        let Some(item) = item else {
+            return Navigation { started: false, expect: None, request: 0 };
+        };
+        #[cfg(not(script_world))]
+        self.marks.navigating();
+        let expect = item.uri().map(|uri| uri.to_string());
+        let request = self.loads.borrow_mut().request(expect.as_deref(), Instant::now());
+        if back {
+            webview.go_back();
+        } else {
+            webview.go_forward();
+        }
+        Navigation { started: true, expect, request }
+    }
+
+    /// Moves in the page history; `started` is false when there is no page to go to. WebView2 does
+    /// not tell the address, so the end of the load answers.
+    #[cfg(target_os = "windows")]
+    fn go(&self, back: bool, cx: &App) -> Navigation {
+        use wry::WebViewExtWindows as _;
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let mut can = windows::core::BOOL::default();
+        // SAFETY: WebView2 public API on the UI thread.
+        let asked = unsafe { if back { webview.CanGoBack(&mut can) } else { webview.CanGoForward(&mut can) } };
+        if asked.is_err() || !can.as_bool() {
+            return Navigation { started: false, expect: None, request: 0 };
+        }
+        #[cfg(not(script_world))]
+        self.marks.navigating();
+        let request = self.loads.borrow_mut().request(None, Instant::now());
+        // SAFETY: as above.
+        let went = unsafe { if back { webview.GoBack() } else { webview.GoForward() } };
+        Navigation { started: went.is_ok(), expect: None, request }
+    }
+
     pub fn back(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
         return self.go(true, cx);
         #[cfg(not(target_os = "macos"))]
-        {
-            #[cfg(not(script_world))]
-            self.marks.navigating();
-            match &self.view {
-                PageView::System(view) => view.update(cx, |view, _| view.back().ok()),
-            };
-            Navigation {
-                started: true,
-                expect: None,
-            }
-        }
+        self.go(true, cx)
     }
 
     pub fn forward(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
         return self.go(false, cx);
         #[cfg(not(target_os = "macos"))]
-        {
-            #[cfg(not(script_world))]
-            self.marks.navigating();
-            match &self.view {
-                PageView::System(view) => view.update(cx, |view, _| view.forward().ok()),
-            };
-            Navigation {
-                started: true,
-                expect: None,
-            }
-        }
+        self.go(false, cx)
     }
 
     pub fn set_device(&mut self, device: Device, cx: &mut Context<Self>) {
@@ -4540,6 +4613,136 @@ fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::c
     let mut token = 0i64;
     // SAFETY: WebView2 public API on the UI thread. The web view keeps the handler alive.
     unsafe { view.raw().webview().add_ProcessFailed(&handler, &mut token) }
+}
+
+/// Passes WebView2's main frame load events to `loads`.
+#[cfg(target_os = "windows")]
+fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2, ICoreWebView2ContentLoadingEventArgs,
+        ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+        ICoreWebView2NavigationStartingEventArgs, ICoreWebView2SourceChangedEventArgs,
+    };
+    use windows::core::{BOOL, Interface as _, PWSTR};
+    use wry::WebViewExtWindows as _;
+    let webview = view.raw().webview();
+    let mut token = 0i64;
+
+    let state = loads.clone();
+    let starting = webview2_com::NavigationStartingEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut id, mut uri, mut blocked) = (0u64, PWSTR::null(), BOOL::default());
+            // SAFETY: WebView2 event args, read on the UI thread during the event.
+            let uri = unsafe {
+                args.NavigationId(&mut id)?;
+                args.Uri(&mut uri)?;
+                args.Cancel(&mut blocked)?;
+                webview2_com::take_pwstr(uri)
+            };
+            let mut loads = state.borrow_mut();
+            loads.started(id, &uri);
+            // cozzle's own navigation handler ran before this one.
+            if blocked.as_bool() {
+                loads.ended(id, loads::End::Failed("cozzle blocked this address".into()), Instant::now());
+            }
+            Ok(())
+        },
+    ));
+    // SAFETY: WebView2 public API on the UI thread. The web view keeps the handlers alive.
+    unsafe { webview.add_NavigationStarting(&starting, &mut token)? };
+
+    let state = loads.clone();
+    let content = webview2_com::ContentLoadingEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2ContentLoadingEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let mut id = 0u64;
+            // SAFETY: as above.
+            unsafe { args.NavigationId(&mut id)? };
+            state.borrow_mut().shown(id);
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_ContentLoading(&content, &mut token)? };
+
+    let state = loads.clone();
+    let source = webview2_com::SourceChangedEventHandler::create(Box::new(
+        move |webview: Option<ICoreWebView2>, args: Option<ICoreWebView2SourceChangedEventArgs>| {
+            let (Some(webview), Some(args)) = (webview, args) else { return Ok(()) };
+            let (mut new_document, mut uri) = (BOOL::default(), PWSTR::null());
+            // SAFETY: as above.
+            let uri = unsafe {
+                args.IsNewDocument(&mut new_document)?;
+                webview.Source(&mut uri)?;
+                webview2_com::take_pwstr(uri)
+            };
+            if !new_document.as_bool() {
+                state.borrow_mut().moved_in_document(&uri);
+            }
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_SourceChanged(&source, &mut token)? };
+
+    let state = loads.clone();
+    let completed = webview2_com::NavigationCompletedEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut id, mut success, mut http) = (0u64, BOOL::default(), 0i32);
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            // SAFETY: as above.
+            unsafe {
+                args.NavigationId(&mut id)?;
+                args.IsSuccess(&mut success)?;
+                args.WebErrorStatus(&mut status)?;
+                // Older runtimes do not tell the HTTP status.
+                if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    args.HttpStatusCode(&mut http).ok();
+                }
+            }
+            let end = loads::webview2_end(success.as_bool(), status.0, http);
+            state.borrow_mut().ended(id, end, Instant::now());
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_NavigationCompleted(&completed, &mut token) }
+}
+
+/// Passes WebKitGTK's main frame load events to `loads`. It runs one load at a time, so they all
+/// have the same number.
+#[cfg(target_os = "linux")]
+fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) {
+    use webkit2gtk::{LoadEvent, NetworkError, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+    const ONLY: u64 = 0;
+    let webview = view.raw().webview();
+    let state = loads.clone();
+    webview.connect_load_changed(move |webview, event| {
+        let mut loads = state.borrow_mut();
+        match event {
+            LoadEvent::Started => loads.started(ONLY, &webview.uri().unwrap_or_default()),
+            LoadEvent::Committed => loads.shown(ONLY),
+            LoadEvent::Finished => loads.ended(ONLY, loads::End::Done, Instant::now()),
+            _ => {}
+        }
+    });
+    let state = loads.clone();
+    webview.connect_load_failed(move |_, _, url, error| {
+        let end = if error.matches(NetworkError::Cancelled) {
+            loads::End::Cancelled
+        } else {
+            loads::End::Failed(error.message().to_owned())
+        };
+        let mut loads = state.borrow_mut();
+        // A load can fail before it starts; a started one keeps its own request.
+        loads.started(ONLY, url);
+        loads.ended(ONLY, end, Instant::now());
+        // Leaves the error page to WebKitGTK.
+        false
+    });
 }
 
 #[cfg(target_os = "windows")]
