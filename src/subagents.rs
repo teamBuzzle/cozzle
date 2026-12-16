@@ -2149,7 +2149,7 @@ mod tests {
         let (dir, path) = one_agent(
             "quiet",
             r#"{"agentType":"Explore","requestShape":"background"}"#,
-            &[tool_use(T0)],
+            &[call("m1", "t1")],
         );
         let leader = SystemTime::now() - Duration::from_secs(60);
         let later = SystemTime::now() + Duration::from_secs(5 * 3600);

@@ -4735,7 +4735,7 @@ impl CozzleApp {
     /// macOS·Linux는 창 합성으로 gpui 메뉴·팔레트(deferred)가 웹뷰 위에 그려지고 누름도 받으므로
     /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
     /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
-    /// The cards and the toast in the corner (`render_corner`) hide it there too.
+    /// The cards and the toast in the corner (`render_corner`) hide it there too, until they close.
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
         let covered = !OVERLAYS_ABOVE_PAGE
             && (self.strip_menu

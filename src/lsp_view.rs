@@ -731,7 +731,7 @@ mod ui_tests {
     use serde_json::{Value, json};
 
     use super::super::test_ui::{self, AppWindow};
-    use super::{PaletteList, Row};
+    use super::{PaletteList, Row, SYMBOL_TRIES, SYMBOLS_RETRY, tr};
     use crate::lsp::fake_tests::Root;
 
     fn range(l1: u32, c1: u32, l2: u32, c2: u32) -> Value {
