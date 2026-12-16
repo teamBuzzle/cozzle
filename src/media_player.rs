@@ -41,7 +41,13 @@ pub struct Player {
 impl Player {
     pub fn open(path: &Path, report: Report, window: &mut Window, cx: &mut App) -> wry::Result<Self> {
         let file = Arc::new(Mutex::new(path.to_path_buf()));
+        #[cfg(not(windows))]
         let view = crate::browser::build_view(|builder| page(builder, &file, report), None, window, cx)?;
+        #[cfg(windows)]
+        let view = {
+            let mut context = wry::WebContext::new(folder());
+            WebView::build(page(wry::WebViewBuilder::new_with_web_context(&mut context), &file, report), window, cx)?
+        };
         #[cfg(target_os = "macos")]
         allow_full_screen(&view);
         let player = Self { view: gpui_kit::AppContext::new(cx, |_| view), file, is_in_view: Cell::new(true) };
@@ -94,6 +100,13 @@ impl Player {
             let _ = view.set_visible(is_shown);
         }
     }
+}
+
+/// Views that share a data folder must all start with the same options, or WebView2 refuses the later
+/// one. Browser tabs allow extensions and the player does not, so it has a folder of its own.
+#[cfg(windows)]
+fn folder() -> Option<PathBuf> {
+    Some(crate::browser_data::data_dir()?.with_file_name("VideoPlayer"))
 }
 
 #[cfg(target_os = "linux")]
