@@ -653,8 +653,8 @@ pub fn route(
     out
 }
 
-/// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
-fn flat(value: &Value) -> BTreeMap<String, Value> {
+/// Settings JSON as one entry per dotted key (`browser.zoom`).
+pub fn flat(value: &Value) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for (key, value) in value.as_object().into_iter().flatten() {
         match value {
@@ -941,6 +941,19 @@ impl Settings {
     pub fn with_values(&self, values: &BTreeMap<String, Value>) -> Self {
         let mut all = flat(&self.file_json());
         all.extend(values.clone());
+        Self::from_json(&nest(&all))
+    }
+
+    /// These settings with `key` back at its default. A Ghostty-filled key goes back to the Ghostty value.
+    #[allow(dead_code)] // app only
+    pub fn without(&self, key: &str) -> Self {
+        let mut all = flat(&self.file_json());
+        if key == FOLLOW_KEY {
+            // Without this key the file reads as an old one, which changes what the others mean.
+            all.insert(key.to_owned(), Value::Null);
+        } else {
+            all.remove(key);
+        }
         Self::from_json(&nest(&all))
     }
 

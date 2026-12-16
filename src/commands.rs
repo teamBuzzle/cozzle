@@ -1,48 +1,14 @@
 //! cozzle CLI 명령 처리. `agent_guide.md`에 적힌 명령과 짝이다.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+pub(super) use crate::cli_usage::Args;
 use super::*;
 use crate::agent_cli;
 use crate::browser::Device;
 use crate::ipc::{Reply, Request};
-
-/// 값을 받는 옵션. 나머지 `--무엇`은 켜고 끄는 옵션이다.
-const VALUE_FLAGS: &[&str] = &[
-    "--tab",
-    "--cwd",
-    "--name",
-    "--run",
-    "--timeout",
-    "--lines",
-    "--max",
-    "--limit",
-    "--search",
-    "--color",
-    "--label",
-    "--line",
-    "--direction",
-    "--repo",
-    "--url",
-    "--gone",
-    "--selector",
-    "--account",
-    "--text",
-    "--site",
-    "--username",
-    "--agent",
-    "--prompt",
-    "--count",
-    "--until",
-    "--pane",
-    "--index",
-    "--file",
-    "--severity",
-    "--session",
-];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
@@ -156,78 +122,6 @@ fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, Strin
         Ok(_) => Err("페이지가 채우기에 알 수 없는 답을 했습니다".into()),
         Err(error) if leaks(&error) => Err("페이지가 채우기를 거부했습니다".into()),
         Err(error) => Err(error),
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct Args {
-    words: Vec<String>,
-    pub(super) flags: HashMap<String, String>,
-}
-
-impl Args {
-    fn parse(raw: &[String]) -> Self {
-        let mut words: Vec<String> = Vec::new();
-        let mut flags = HashMap::new();
-        let mut iter = raw.iter();
-        while let Some(arg) = iter.next() {
-            // `--` ends options, and so does the first word of free text, so `tab run self ls --color auto`
-            // keeps the command's own options.
-            let free = rest_start(&words).is_some_and(|start| words.len() > start);
-            if arg == "--" || free {
-                if arg != "--" {
-                    words.push(arg.clone());
-                }
-                words.extend(iter.by_ref().cloned());
-                // `tab send <id> <text> --enter` is documented with the option last.
-                if arg != "--" && words[..2] == ["tab", "send"] && words.last().is_some_and(|w| w == "--enter") {
-                    words.pop();
-                    flags.insert("--enter".to_owned(), String::new());
-                }
-                break;
-            }
-            if VALUE_FLAGS.contains(&arg.as_str()) {
-                flags.insert(arg.clone(), iter.next().cloned().unwrap_or_default());
-            } else if arg.starts_with("--") && arg.len() > 2 {
-                flags.insert(arg.clone(), String::new());
-            } else {
-                words.push(arg.clone());
-            }
-        }
-        Self { words, flags }
-    }
-
-    pub(super) fn word(&self, i: usize) -> Option<&str> {
-        self.words.get(i).map(String::as_str)
-    }
-
-    /// i번째부터 끝까지 이어 붙인 글. 따옴표 없이 쓴 문장도 받는다.
-    pub(super) fn rest(&self, i: usize) -> String {
-        self.words.get(i..).map(|w| w.join(" ")).unwrap_or_default()
-    }
-
-    pub(super) fn has(&self, flag: &str) -> bool {
-        self.flags.contains_key(flag)
-    }
-
-    pub(super) fn number(&self, flag: &str, default: u64) -> u64 {
-        self.flags
-            .get(flag)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    }
-}
-
-/// Index of the word where a command's free text (joined by `Args::rest`) starts.
-fn rest_start(words: &[String]) -> Option<usize> {
-    match words.first().map(String::as_str) {
-        Some("tab") if matches!(words.get(1).map(String::as_str), Some("run" | "send" | "rename")) => {
-            Some(3)
-        }
-        Some("notify") => Some(2),
-        Some("search") => Some(1),
-        Some("debug") if words.get(1).map(String::as_str) == Some("eval") => Some(2),
-        _ => None,
     }
 }
 
@@ -581,6 +475,23 @@ impl CozzleApp {
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
         // A container tab proves itself with its own token.
         self.audit_command(&request.args, me.or(caller.filter(|_| request.scope.is_some())), cx);
+        // Only commands with a class run (`cli_access`).
+        let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+        let answered = match cli_access::access(&words) {
+            _ if words.is_empty() => Ok(None),
+            Ok(cli_access::Access::Internal) => Ok(None),
+            // Options and `--help` are settled by the CLI; this covers older copies of it.
+            Ok(_) => args.review(crate::agent_skill::GUIDE),
+            Err(error) => Err(error),
+        };
+        if let Some(answer) = answered.map(|usage| usage.map(Value::String)).transpose() {
+            if let Some(mut secret) = secret {
+                secret.wipe();
+            }
+            crate::audit::set_caller(None);
+            reply.try_send(answer).ok();
+            return;
+        }
         let first_new = crate::workspace::Tab::next_id();
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
@@ -594,6 +505,8 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
+            // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
+            Some("settings") => self.settings_command(&args, me, &reply, window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => self.debug_command(&args, me, &reply, cx),
             // Like `debug`: the card names the asking tab only when it proved itself.
@@ -846,7 +759,7 @@ impl CozzleApp {
         }
     }
 
-    fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
+    pub(super) fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
         caller.map_or(self.active_workspace, |(w, _)| w)
     }
 
@@ -1552,7 +1465,7 @@ impl CozzleApp {
         caller: Option<(usize, usize)>,
         confirm: bool,
         reply: Reply,
-        checked: Option<(usize, bool)>,
+        checked: Option<(usize, bool, Shot)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -1630,9 +1543,9 @@ impl CozzleApp {
         // Every command that reads or acts on the page first asks whether a saved login was filled
         // in this document, then runs again with the answer. One allowlist decides what may run
         // there (`browser::allowed_after_fill`), so a command added later stays locked until listed.
-        let filled = match checked {
-            _ if NO_PAGE_READ.contains(&op) => false,
-            Some((id, filled)) if id == tab_id => filled,
+        let (filled, shot) = match checked {
+            _ if NO_PAGE_READ.contains(&op) => (false, Shot::default()),
+            Some((id, filled, shot)) if id == tab_id => (filled, shot),
             Some(_) => {
                 return Answer::Now(Err(
                     "명령을 확인하는 동안 대상 탭이 바뀌었습니다. 다시 하세요".into(),
@@ -1647,9 +1560,10 @@ impl CozzleApp {
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
                 let args = args.clone();
+                let shot = Shot::default();
                 let reply = if READS_VALUES.contains(&op) {
                     let browser = browser.clone();
-                    unless_filled(reply, move |cx| browser.read(cx).fills(), cx)
+                    unless_filled(reply, shot.clone(), move |cx| browser.read(cx).fills(), cx)
                 } else {
                     reply
                 };
@@ -1665,7 +1579,7 @@ impl CozzleApp {
                         Err(_) => true,
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
-                        let checked = Some((tab_id, filled));
+                        let checked = Some((tab_id, filled, shot));
                         this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
@@ -1910,7 +1824,7 @@ impl CozzleApp {
                 _ => Answer::Now(Err("upload <파일 칸 ref|css> <파일>…".into())),
             },
             "screenshot" => {
-                self.screenshot_reply(&browser, args, timeout, reply, cx);
+                self.screenshot_reply(&browser, args, timeout, reply, shot, cx);
                 Answer::Later
             }
             "dialog" => Answer::Now(self.dialog_command(&browser, args, cx)),
@@ -2231,11 +2145,12 @@ impl CozzleApp {
         args: &Args,
         timeout: u64,
         reply: Reply,
+        shot: Shot,
         cx: &mut Context<Self>,
     ) {
         #[cfg(not(script_world))]
         {
-            let _ = (browser, args, timeout, cx);
+            let _ = (browser, args, timeout, shot, cx);
             reply
                 .try_send(Err("screenshot needs macOS or Windows".into()))
                 .ok();
@@ -2253,20 +2168,12 @@ impl CozzleApp {
             let answer = measure.map(|js| browser.read(cx).eval(&js, cx));
             let self_browser = browser.clone();
             let browser = browser.clone();
+            let taken = shot.clone();
             let shoot = move |rect, clipped: bool, cx: &mut App| {
                 browser.read(cx).screenshot(
                     rect,
                     move |result| {
-                        let result = result.map(|path| {
-                            let mut out = json!({ "path": path.display().to_string() });
-                            if clipped {
-                                out["clipped"] = json!(format!(
-                                    "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                                ));
-                            }
-                            out
-                        });
-                        reply.try_send(result).ok();
+                        reply.try_send(result.map(|path| shot_answer(path, clipped, &taken))).ok();
                     },
                     cx,
                 )
@@ -2320,16 +2227,7 @@ impl CozzleApp {
                 // from the page, before any cap applies.
                 #[cfg(target_os = "linux")]
                 let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
-                let result = result.map(|(path, clipped)| {
-                    let mut out = json!({ "path": path.display().to_string() });
-                    if clipped {
-                        out["clipped"] = json!(format!(
-                            "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                        ));
-                    }
-                    out
-                });
-                failed.try_send(result).ok();
+                failed.try_send(result.map(|(path, clipped)| shot_answer(path, clipped, &shot))).ok();
             })
             .detach();
         }
@@ -3245,10 +3143,25 @@ fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> Login
 /// and no login is filled into a marked one.
 const READS_VALUES: [&str; 6] = ["html", "storage", "console", "network", "snapshot", "screenshot"];
 
+/// The file the screenshot code saved for this command. Page scripts make most answers, so a path in an
+/// answer never names a file to delete.
+type Shot = std::rc::Rc<std::cell::RefCell<Option<std::path::PathBuf>>>;
+
+/// The answer for a saved screenshot, which is also noted in `shot`.
+#[cfg(script_world)]
+fn shot_answer(path: std::path::PathBuf, clipped: bool, shot: &Shot) -> Value {
+    let mut out = json!({ "path": path.display().to_string() });
+    if clipped {
+        out["clipped"] = json!(format!("페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"));
+    }
+    shot.replace(Some(path));
+    out
+}
+
 /// A reply that passes an answer on only if no login was filled since now. The check before a read and the
 /// read itself are two scripts, so a fill can land between them. `fills` counts up when a fill starts, which
-/// also holds when the page has moved on by the time the answer is here.
-fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
+/// also holds when the page has moved on by the time the answer is here. A dropped screenshot is deleted.
+fn unless_filled(reply: Reply, shot: Shot, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
     let before = fills(cx);
     let (guarded, answer) = smol::channel::bounded::<Result<Value, String>>(1);
     cx.spawn(async move |cx| {
@@ -3256,8 +3169,7 @@ fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) 
             return;
         };
         if cx.update(|cx| fills(cx)) != before {
-            // A screenshot is a file by now.
-            if let Some(path) = result.as_ref().ok().and_then(|v| v["path"].as_str()) {
+            if let Some(path) = shot.take() {
                 std::fs::remove_file(path).ok();
             }
             result = Err("a saved login was filled into the page during this command, so its result was dropped. Take a snapshot and go on".into());

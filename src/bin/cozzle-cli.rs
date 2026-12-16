@@ -93,6 +93,10 @@ mod tmux_shim;
 #[allow(dead_code)]
 mod remote;
 
+#[path = "../cli_usage.rs"]
+#[allow(dead_code)]
+mod cli_usage;
+
 use agent_skill::{BRIEF, GUIDE};
 
 /// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
@@ -244,6 +248,25 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     i18n::set(settings::Settings::load().language);
+    // A password among the arguments gets its own message before the options are checked.
+    let saves_login = args.len() > 2 && args[..3] == ["browser", "login", "save"];
+    let reviewed = if saves_login && args.iter().any(secret_in_argv) {
+        Err(i18n::tr("cli.login_password_argv").into())
+    } else {
+        cli_usage::Args::parse(&args).review(GUIDE)
+    };
+    // Settled here, so a wrong line or a call for help never reaches the app.
+    match reviewed {
+        Ok(None) => {}
+        Ok(Some(usage)) => {
+            print!("{usage}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("cozzle: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
     let (Ok(addr), Ok(token)) = (std::env::var("COZZLE_ADDR"), std::env::var("COZZLE_TOKEN"))
     else {
         eprintln!("cozzle: {}", i18n::tr("cli.outside_cozzle"));
@@ -258,7 +281,8 @@ fn main() -> ExitCode {
             println!("{}", agent_args(&args[1..]));
             ExitCode::SUCCESS
         }
-        Some("settings") => match settings_command(&args[1..]) {
+        // Changing a setting is the app's work: it applies at once and may ask the user.
+        Some("settings") if !matches!(args.get(1).map(String::as_str), Some("set" | "unset" | "describe")) => match settings_command(&args[1..]) {
             Ok(value) => {
                 print_value(&value);
                 ExitCode::SUCCESS
@@ -312,17 +336,19 @@ fn prompt_from_stdin(mut args: Vec<String>, input: impl std::io::Read) -> Result
 /// 표준 입력으로 받는 비밀값의 최대 크기.
 const MAX_SECRET: u64 = 64 * 1024;
 
+/// A password or 2FA secret given as an argument, which `ps` shows to every user.
+fn secret_in_argv(arg: &String) -> bool {
+    (arg.starts_with("--password") && arg != "--password-stdin")
+        || (arg.starts_with("--totp") && arg != "--totp-secret-stdin")
+}
+
 /// `browser login save`의 비밀번호를 표준 입력에서만 받는다. 명령 인자는 `ps`로 누구나 볼 수 있어
 /// `--password 값`은 거절한다. `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이다.
 /// 돌려주는 값과 오류 글에는 받은 글을 다시 싣지 않는다.
 fn login_secret(args: &[String], tty: bool, input: impl std::io::Read) -> Result<Value, String> {
     use std::io::Read as _;
     use zeroize::Zeroize as _;
-    let in_argv = |a: &String| {
-        (a.starts_with("--password") && a != "--password-stdin")
-            || (a.starts_with("--totp") && a != "--totp-secret-stdin")
-    };
-    if args.iter().any(in_argv) {
+    if args.iter().any(secret_in_argv) {
         return Err(i18n::tr("cli.login_password_argv").into());
     }
     if !args.iter().any(|a| a == "--password-stdin") || tty {
@@ -1068,10 +1094,13 @@ fn hook_dir(agent: &str) -> Option<std::path::PathBuf> {
         let dir = std::env::temp_dir().join(format!("cozzle-hooks-{}", std::process::id()));
         return Some(dir.join(agent));
     }
+    // OpenCode installs packages into a config folder it has not seen, which holds up its first start
+    // for minutes, so its folder stays the same across cozzle versions.
+    let version = if agent == "opencode" { "current" } else { env!("CARGO_PKG_VERSION") };
     agent_skill::claude_plugin_dir()?
         .parent()?
         .parent()
-        .map(|d| d.join("agent-hooks").join(agent).join(env!("CARGO_PKG_VERSION")))
+        .map(|d| d.join("agent-hooks").join(agent).join(version))
 }
 
 /// Writes `text` to `dir/name` (0600) unless it is already there.
@@ -1093,6 +1122,17 @@ fn hook_env(cli: &agent_cli::Cli) -> Option<(String, String)> {
     match cli.hooks {
         agent_cli::Hooks::SystemDefaults { var, own } => {
             let own = if cfg!(target_os = "macos") { own.0 } else { own.1 };
+            #[cfg(unix)]
+            if cli.id == "gemini"
+                && let Some(home) = sessions::home_dir()
+                && agent_skill::gemini_hooks_installed(&home)
+            {
+                // Tests must not point the user's hooks at a test binary.
+                if !cfg!(test) {
+                    let _ = agent_skill::link_gemini_cli(&home, &std::env::current_exe().ok()?);
+                }
+                return None;
+            }
             if std::path::Path::new(own).exists() {
                 return None;
             }
@@ -1156,6 +1196,13 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     {
         agent_state::apply_hook(&dir, &event, &pids);
         prune_old(&dir);
+        // OpenCode has no prompt event: `session.status` repeats during a turn.
+        if event["hook_event_name"] == "UserPromptSubmit"
+            && !event["agent_id"].is_string()
+            && agent != "opencode"
+        {
+            checkpoint_app(value["prompt"].as_str().unwrap_or_default());
+        }
     }
     let Some(request) = agent_hooks::permission_request(agent, &value) else {
         return;
@@ -1796,7 +1843,14 @@ mod tests {
         } else {
             "/etc/gemini-cli/system-defaults.json"
         });
-        if !own.exists() && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none() {
+        #[cfg(unix)]
+        let in_extension = sessions::home_dir().is_some_and(|h| agent_skill::gemini_hooks_installed(&h));
+        #[cfg(not(unix))]
+        let in_extension = false;
+        if !own.exists()
+            && !in_extension
+            && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none()
+        {
             let (k, path) = &gemini[0];
             assert_eq!(k, "GEMINI_CLI_SYSTEM_DEFAULTS_PATH");
             let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();

@@ -124,7 +124,7 @@ cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않고, 사용량 
 
 사이드바의 에이전트 상태를 위해 cozzle Claude Code 플러그인(`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`, 폴더 700·파일 600, 플러그인을 못 쓰면 같은 `--settings`)에 `cozzle-cli agent-hook`(cozzle CLI 자신의 경로를 따옴표로 감싼 것)을 부르는 훅도 붙여요. Claude Code가 훅 JSON을 넘기면, 명령은 상태(작업 중·대기·쉼), 기다리는 내용, Claude Code 프로세스 번호, 세션 기록 경로만 같은 폴더의 `<session_id>.state`에 남겨요(권한 600). AI 편집 중 목록을 위해 편집 도구가 고친 파일 경로와 `Bash` 명령의 시작·끝 시각·작업 폴더를 `<session_id>.edits`(권한 600)에 덧붙여요. 파일 내용과 명령 글은 남기지 않아요. 이 파일은 16KB를 넘으면 끝의 100줄만 남겨요. 아무것도 찍지 않고 다른 것을 돌리지 않으며, 세션이 끝나면 두 파일을 지워요. `UserPromptSubmit`에서는 프롬프트 첫 줄(200자까지)을 로컬 연결로 켜진 앱에 보내고, 앱은 [체크포인트](Side-Panels-ko.md#체크포인트)를 남기며 그 줄을 그 저장소의 `refs/cozzle/checkpoints/` 아래 체크포인트 커밋 메시지로 둬요. 이 ref는 이름을 대고 올리거나 저장소를 통째로 미러링하지 않는 한 `git push`로 나가지 않아요.
 
-Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 받아요. cozzle이 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(폴더 700·파일 600)에 쓴 파일을 그 실행에만 넘겨요. 에이전트의 시스템 기본 설정 변수로 넘기는 설정 파일(Gemini CLI, Qwen Code. 컴퓨터에 시스템 기본 설정 파일이 따로 있으면 넘기지 않음), `--plugin-dir`로 넘기는 플러그인 폴더(GitHub Copilot CLI), `OPENCODE_CONFIG_DIR`의 플러그인(OpenCode)이에요. 사용자와 저장소 설정은 건드리지 않아요. 훅은 `cozzle-cli agent-hook --agent <에이전트>`를 부르고, `<session_id>.state`에 상태, 한 줄짜리 기다리는 내용, 마지막 답 첫 200자, 프로세스 번호, 모델 이름과 컨텍스트 비율만 남겨요. Gemini CLI는 훅이 알려 주는 대화 기록 끝을 읽어 마지막 답의 모델과 토큰 수를 찾아요. 7일 넘은 기록은 지워요. [에이전트별 지원 수준](AI-Agents-ko.md#에이전트별-지원-수준)을 보세요.
+Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 받아요. cozzle이 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(OpenCode는 판 대신 `current`)(폴더 700·파일 600)에 쓴 파일을 그 실행에만 넘겨요. 에이전트의 시스템 기본 설정 변수로 넘기는 설정 파일(Gemini CLI, Qwen Code. 컴퓨터에 시스템 기본 설정 파일이 따로 있으면 넘기지 않음), `--plugin-dir`로 넘기는 플러그인 폴더(GitHub Copilot CLI), `OPENCODE_CONFIG_DIR`의 플러그인(OpenCode)이에요. 사용자와 저장소 설정은 건드리지 않아요. 훅은 `cozzle-cli agent-hook --agent <에이전트>`를 부르고, `<session_id>.state`에 상태, 한 줄짜리 기다리는 내용, 마지막 답 첫 200자, 프로세스 번호, 모델 이름과 컨텍스트 비율만 남겨요. Gemini CLI는 훅이 알려 주는 대화 기록 끝을 읽어 마지막 답의 모델과 토큰 수를 찾아요. 7일 넘은 기록은 지워요. [에이전트별 지원 수준](AI-Agents-ko.md#에이전트별-지원-수준)을 보세요.
 
 ## cozzle CLI 통로
 
@@ -162,6 +162,13 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 �
 - 카드가 기다리는 동안 대상이 바뀌면 cozzle은 아무것도 하지 않거나 다시 물어요.
 
 > **참고**: 이 보호는 에이전트가 cozzle을 거쳐 하는 일에만 걸려요. 사용자 권한으로 아무 명령이나 돌릴 수 있는 에이전트는 이를 피해 갈 수 있으니, 에이전트의 권한 확인은 켜 두세요.
+
+## 에이전트가 바꾸는 설정
+
+- `cozzle settings set`과 `unset`은 설정 화면과 똑같이 설정을 바꿔요. 보호를 약하게 하거나 무엇을 실행할지 정하는 변경(권한 확인, 붙여넣기 확인, 셸, 업데이트, 컨테이너 등)은 이전 값과 새 값을 보이는 요청 카드에서 답을 기다려요. 설정별 목록은 [cozzle 명령](Cozzle-CLI-ko.md#설정-바꾸기)에 있어요.
+- 감사 로그가 켜져 있으면 답마다 `cli.approval`로 남아요.
+
+> **참고**: 이 보호는 에이전트가 cozzle을 거쳐 하는 일에만 걸려요. 사용자 권한으로 아무 명령이나 돌릴 수 있는 에이전트는 설정 파일을 직접 고칠 수 있으니, 에이전트의 권한 확인은 켜 두세요.
 
 ## 워크스페이스 설정 파일
 
