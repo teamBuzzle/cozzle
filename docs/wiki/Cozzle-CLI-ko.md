@@ -108,7 +108,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 
 터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봐요(`tab run`, `tab send`, `tab clear`).
 - 에이전트는 같은 워크스페이스에서 `tab new`로 자기가 만든 탭에는 묻지 않고 입력해요. 그 탭에서 다른 에이전트가 도는데 상태를 알리지 않으면 사용자에게 물어요. 에이전트가 도는 자기 탭에 입력할 때도 물어요. 자기 권한 요청에 스스로 답할 수 있어서예요. 사용자가 셸에서 직접 쓸 때는 묻지 않아요. Windows에서는 그 셸과 다른 프로그램을 가릴 수 없어서 이때도 물어요.
-- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 명령은 답을 기다려요.
+- 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 이 허용은 cozzle을 다시 켜도 두 터미널이 계속 돌고 있으면 이어져요. 컴퓨터를 다시 켠 뒤에는 다시 물어요. 명령은 답을 기다려요.
 - 탭이 사용자의 답(에이전트의 권한 요청이나 질문)을 기다리는 동안에는 그 탭 자신을 포함해 어떤 명령도 입력하지 못해요. 에이전트가 사용자 대신 답할 수 없어요.
 - 카드는 키를 대괄호로 적고, 글이 바로 실행되면 `[enter]`를 붙여요. 카드가 기다리는 동안 탭의 프로그램이 바뀌면 아무것도 입력하지 않아요.
 - 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄워요. cozzle을 다시 켜도 계속 도는 터미널은 키도 그대로예요. 터미널 호스트가 키를 기억했다가 cozzle에 돌려주므로, 다시 켠 뒤에도 그 에이전트는 자기 탭과 자기가 만든 탭에 카드 없이 입력하고, cozzle도 어느 탭을 만들었는지 기억해요. 옛 cozzle 때부터 계속 돈 터미널 호스트는 키를 기억하지 않아서, 호스트가 다시 켜질 때까지(마지막 터미널을 닫으면 끝나요) 그 터미널에서는 여전히 카드가 떠요.
@@ -329,10 +329,12 @@ cozzle open <파일> [--line N] [--focus]
 
 ```
 cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
-cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
+cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
+cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
+cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
 ```
 
-`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+`agent config`의 열: `tool`(에이전트 ID: claude·codex·gemini·opencode·cursor-agent·amp·aider·copilot·qwen·goose·crush·kiro-cli), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
 
 ## 설정 읽기
 
@@ -365,6 +367,7 @@ cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔
 cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle panel agent [에이전트] # 그 에이전트 탭으로 에이전트 패널 열기
 cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
 cozzle debug eval <식>                 # 먼저 사용자에게 물음
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림

@@ -39,7 +39,8 @@ pub struct Cli {
     /// Arguments that continue the latest session for the current folder. Empty: no documented way.
     pub resume: &'static [&'static str],
     /// Documented option that continues one session by its ID; the ID is appended right after it.
-    /// Only agents whose cozzle hooks report the session ID use it. Empty: none.
+    /// Used for a session picked in the Agent panel and for the one the agent's hooks reported.
+    /// Empty: none.
     pub resume_id: &'static str,
     /// Documented flag that skips all permission prompts, and options that already choose a mode.
     pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
@@ -100,7 +101,7 @@ pub static ALL: &[Cli] = &[
         deep: Some(Agent::Claude),
         attention: Attention::Hooks,
         resume: &[],
-        resume_id: "",
+        resume_id: "--resume ",
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -115,7 +116,7 @@ pub static ALL: &[Cli] = &[
         deep: Some(Agent::Codex),
         attention: Attention::Notify,
         resume: &[],
-        resume_id: "",
+        resume_id: "resume ",
         skip: None,
         env: &[],
         guide: Guide::Launch,
@@ -183,7 +184,7 @@ pub static ALL: &[Cli] = &[
         attention: Attention::Notify,
         // `cursor-agent --help` lists the `resume` subcommand ("Resume the latest chat session").
         resume: &["resume"],
-        resume_id: "",
+        resume_id: "--resume=",
         skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
         env: &[],
         guide: Guide::None,
@@ -287,7 +288,7 @@ pub static ALL: &[Cli] = &[
         deep: None,
         attention: Attention::Bell,
         resume: &["session", "-r"],
-        resume_id: "",
+        resume_id: "session -r --session-id ",
         // Autonomous mode is already the default (`GOOSE_MODE=auto`); there is no flag to map.
         skip: None,
         env: &[("GOOSE_CLI_BELL", "true")],
@@ -308,7 +309,7 @@ pub static ALL: &[Cli] = &[
         // Native notifications by default; `option notifications osc|bell` reaches cozzle.
         attention: Attention::Activity,
         resume: &["--continue"],
-        resume_id: "",
+        resume_id: "--session ",
         // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
         skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
         env: &[],
@@ -631,13 +632,14 @@ mod tests {
             Some("qwen --continue\n")
         );
         assert_eq!(line("qwen", None).as_deref(), Some("qwen --continue\n"));
-        // Without hooks there is no ID to use.
+        // Without a documented option for one session, the latest one continues.
         assert_eq!(
-            line("crush", Some("abc")).as_deref(),
-            Some("crush --continue\n")
+            line("aider", Some("abc")).as_deref(),
+            Some("aider --restore-chat-history\n")
         );
-        for c in ALL.iter().filter(|c| !c.resume_id.is_empty()) {
-            assert!(c.hooks != Hooks::None && !c.resume.is_empty(), "{}", c.id);
+        // An agent whose hooks report a session ID can resume it.
+        for c in ALL.iter().filter(|c| c.hooks != Hooks::None) {
+            assert!(!c.resume_id.is_empty() && !c.resume.is_empty(), "{}", c.id);
         }
     }
 

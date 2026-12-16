@@ -94,7 +94,6 @@ brew install --cask teambuzzle/cozzle/cozzle
       <h3>内置浏览器</h3>
       <p>浏览器标签页使用系统 WebView，代理操作的就是你正在看的那个标签页。它们打开页面、点击、输入、读取控制台和网络，并画出方框、箭头和标签来说明自己指的是什么。登录一次，所有标签页都保持登录，重启后也一样。</p>
       <ul>
-        <li>画出的标记在重新加载或重启后仍然保留，直到标签页转到其他地址或代理将其清除。</li>
         <li><b>设计模式</b>：点击一个元素并描述要改什么，代理会收到它的选择器、样式和截图。</li>
         <li>手机、平板、PC 和 TV 的设备尺寸；网站向代理提供页面工具（WebMCP）时也能用上，点击地址栏的 WebMCP 徽标可查看列表。</li>
         <li>网站为代理标记的表单也会成为页面工具：代理填写表单，由你检查后自己提交；只有网站允许的表单才由代理直接提交。网站的页面工具配置有误时，cozzle 会把问题告诉代理，并写到页面控制台。</li>
@@ -107,7 +106,7 @@ brew install --cask teambuzzle/cozzle/cozzle
       </ul>
       <p><a href="docs/wiki/Browser.md">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="智能体在终端中工作，并重新加载旁边浏览器标签页中的本地页面"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="智能体在终端中工作，并重新加载旁边浏览器标签页中的本地页面"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="点击地址栏的 WebMCP 徽标后，列出页面提供的两个工具：search_flights 和 book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,25 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>可选的 Vim 按键，以及 Python 和 C、C++、Rust、Swift 的调试器。</li>
         <li>光标所在行是谁、何时、在哪个提交中改的。</li>
         <li>不超过 20 MB 的文件可以编辑，不超过 50 MB 的以只读方式打开；会拖慢输入的场合会关闭长行换行和语言服务器。</li>
-        <li>图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。SVG 可在图像与文本之间切换。视频（MP4、MOV、WebM）也在同一查看器中播放，并显示时长、编解码器、帧率和比特率。</li>
-        <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>错误用通俗的话说明并给出办法：文件在磁盘上被改动时选 <b>从磁盘重新加载</b> 或 <b>保留我的更改</b>，保存失败时选 <b>重试</b>。未保存的标签页带有标记，关闭前会询问。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">更多 →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="文件编辑器在行内显示一个问题，用智能体修复把它发给代理"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>图像</h3>
+      <p>不用离开 cozzle 就能查看图像。图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。</p>
+      <ul>
+        <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
+        <li>SVG 可在图像与文本之间切换。</li>
+        <li>Claude Code 的 mod 绘制的图像也会显示在终端中。</li>
+        <li>视频（MP4、MOV、WebM）也在同一查看器中播放，并显示时长、编解码器、帧率和比特率。</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">更多 →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="终端里的脚本列出它保存的截图，最后一个文件路径下方显示商店页面的预览，旁边的图像查看器显示一张日落群山的图片及其尺寸、拍摄日期和相机"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -188,7 +199,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
 - 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
 - 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
-- 代理面板显示 Claude Code 和 Codex 加载的规则、技能、子代理、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
+- 代理面板为在电脑或项目中找到的每个代理显示一个标签页，列出其加载的规则、技能、子代理、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
 - 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
 
 **拉取请求与议题**（[详情](docs/wiki/GitHub.md)）

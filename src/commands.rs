@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::agent_cli;
 use crate::browser::Device;
 use crate::ipc::{Reply, Request};
 
@@ -358,6 +359,65 @@ fn check_direction(args: &Args) -> Result<(), String> {
     }
 }
 
+fn unknown_agent(id: &str) -> String {
+    let ids: Vec<&str> = agent_cli::ALL.iter().map(|c| c.id).collect();
+    format!("unknown agent {id}: use one of {}", ids.join(", "))
+}
+
+/// `cozzle agent list|config|sessions [agent]`: what the Agent panel shows.
+fn agent_json(
+    root: &Path,
+    what: Option<&str>,
+    only: Option<&str>,
+    running: &[crate::agent_config::Tool],
+) -> Result<Value, String> {
+    use crate::{agent_config, agent_files};
+    if let Some(id) = only
+        && agent_cli::by_id(id).is_none()
+    {
+        return Err(unknown_agent(id));
+    }
+    let secs = |at: std::time::SystemTime| {
+        at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    };
+    let allowed = |id: &str| crate::policy::current().agent_allowed(id);
+    let list: Vec<Value> = match what {
+        Some("config") => agent_config::load_for_cli(root, only, running)
+            .iter()
+            .map(agent_config::Item::to_json)
+            .collect(),
+        Some("sessions") => agent_files::load(&[root.to_path_buf()])
+            .iter()
+            .filter(|s| allowed(s.agent) && only.is_none_or(|id| id == s.agent))
+            .map(|s| {
+                json!({
+                    "agent": s.agent,
+                    "id": s.id,
+                    "title": s.title,
+                    "branch": s.branch,
+                    "modified": secs(s.modified),
+                    "cwd": s.cwd.display().to_string(),
+                    "resume": s.resume_command().map(|c| c.trim_end().to_owned()),
+                })
+            })
+            .collect(),
+        Some("list") => {
+            let used = agent_files::Homes::new()
+                .map(|homes| agent_files::last_used(&homes, root))
+                .unwrap_or_default();
+            agent_config::tabs(&agent_config::load(root), &used, running, allowed)
+                .iter()
+                .map(|tool| {
+                    let last = used.iter().find(|(t, _)| t == tool).map(|(_, at)| secs(*at));
+                    json!({ "agent": tool.0, "running": running.contains(tool), "last_session": last })
+                })
+                .collect()
+        }
+        _ => return Err("agent <list|config|sessions> [agent]".into()),
+    };
+    Ok(Value::Array(list))
+}
+
 fn parse_panel(name: &str) -> Option<Panel> {
     Some(match name {
         "files" | "파일" => Panel::Files,
@@ -626,27 +686,36 @@ impl CozzleApp {
                 Err(error) => Answer::Now(Err(error)),
             },
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
+                Some(Panel::Agent) if args.word(2).is_some_and(|id| agent_cli::by_id(id).is_none()) => {
+                    Err(unknown_agent(args.word(2).unwrap_or_default()))
+                }
                 Some(panel) => {
                     // The old name `sessions` opens the Agent panel's Sessions section.
                     if matches!(args.word(1), Some("sessions" | "세션")) {
                         self.agent_section = AgentSection::Sessions;
+                    }
+                    if panel == Panel::Agent
+                        && let Some(cli) = args.word(2).and_then(agent_cli::by_id)
+                    {
+                        self.agent_tool = Some(crate::agent_config::Tool(cli.id));
                     }
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))
                 }
                 None => Err("panel <files|scm|search|debug|agent|notifications|settings>".into()),
             }),
-            Some("agent") => Answer::Now(match args.word(1) {
-                Some("config") => {
-                    let root = self.workspaces[self.caller_workspace(caller)].root.clone();
-                    let items: Vec<Value> = crate::agent_config::load(&root)
-                        .iter()
-                        .map(crate::agent_config::Item::to_json)
-                        .collect();
-                    Ok(Value::Array(items))
-                }
-                _ => Err("agent config".into()),
-            }),
+            // Reads many files, so it answers from a background thread.
+            Some("agent") => {
+                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                let running = self.open_agents(cx);
+                let what = args.word(1).map(str::to_owned);
+                let only = args.word(2).map(str::to_owned);
+                later(
+                    move || agent_json(&root, what.as_deref(), only.as_deref(), &running),
+                    &reply,
+                    cx,
+                )
+            }
             // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
             // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {

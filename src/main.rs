@@ -13,6 +13,7 @@ mod agent_ask;
 mod agent_bin;
 mod agent_cli;
 mod agent_config;
+mod agent_files;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
 mod agent_skill;
@@ -105,6 +106,7 @@ mod remote_fs;
 mod scm;
 mod search;
 mod session;
+mod session_db;
 mod sessions;
 mod settings;
 mod shell_front;

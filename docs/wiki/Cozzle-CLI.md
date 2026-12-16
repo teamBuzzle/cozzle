@@ -110,7 +110,7 @@ Terminal tabs:
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
 - An agent types without asking into tabs it created with `tab new` in the same workspace. If another agent runs in that tab and does not tell cozzle its state, you are asked. Typing into its own tab also asks you, because an agent could use it to answer its own prompt. A command you type at the shell yourself does not ask, except on Windows, where cozzle cannot tell that shell from another program.
-- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
+- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. That answer also holds after cozzle restarts, as long as both terminals kept running. After a computer restart cozzle asks again. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.
 - An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A call without the matching key counts as an unknown agent and always gets the card. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so its terminals still get the card until the host restarts (it stops when its last terminal closes).
@@ -331,10 +331,12 @@ Relative paths start from the working folder of the shell that ran the command. 
 
 ```
 cozzle agents [id|self]     # subagents started by that tab's Claude Code or Codex: id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
-cozzle agent config         # Claude Code and Codex configuration of this workspace
+cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
+cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
+cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each
 ```
 
-Columns of `agent config`: `tool` (claude, codex), `kind` (instructions, settings, skill, command, prompt, agent, output-style, workflow, agent-memory, rule, mcp, plugin), `scope` (project, parent, user, managed for an administrator's policy, plugin), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).
+Columns of `agent config`: `tool` (the agent's ID: claude, codex, gemini, opencode, cursor-agent, amp, aider, copilot, qwen, goose, crush, kiro-cli), `kind` (instructions, settings, skill, command, prompt, agent, output-style, workflow, agent-memory, rule, mcp, plugin), `scope` (project, parent, user, managed for an administrator's policy, plugin), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).
 
 ## Read settings
 
@@ -367,6 +369,7 @@ cozzle checkpoint restore <id>         # asks you on the request card first (wit
 cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change)
 cozzle git log [--limit 20] [--repo <path>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle panel agent [agent]  # the Agent panel, on that agent's tab
 cozzle debug status|stack|vars          # your debug session, read only
 cozzle debug eval <expression>         # asks you first
 cozzle notify <title> [body]           # cozzle notification + operating system notification

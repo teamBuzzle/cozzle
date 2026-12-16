@@ -245,12 +245,16 @@ pub struct CozzleApp {
     agent_section: AgentSection,
     /// The Agent panel's search field: filters configuration items or sessions.
     agent_search: Entity<InputState>,
-    /// 보고 있는 워크스페이스의 Claude Code·Codex 구성. 읽기 전이면 `None`.
+    /// The agents' configuration in the workspace in view. `None` until it is read.
     agent_config: Option<(PathBuf, Vec<agent_config::Item>)>,
     /// A read of `agent_config` is running.
     agent_config_busy: bool,
-    /// The tool the Agent panel shows (Claude Code or Codex).
-    agent_tool: agent_config::Tool,
+    /// The Agent panel's tabs (`agent_config::tabs`), read together with `agent_config`.
+    agent_tabs: Vec<agent_config::Tool>,
+    /// When each agent last wrote a session. A change reads the session list again.
+    agent_used: Vec<(agent_config::Tool, std::time::SystemTime)>,
+    /// The tab the user picked, or the first one found (`shown_agent`).
+    agent_tool: Option<agent_config::Tool>,
     /// 가려진 같은 이름 항목까지 펼친 줄(도구, 묶음, 이름).
     agent_shadow_open: std::collections::HashSet<(agent_config::Tool, &'static str, String)>,
     usage: Usage,
@@ -436,8 +440,6 @@ pub struct CozzleApp {
     split_ui: split::PaneUi,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
     bell_flash: Option<usize>,
-    /// "Allow for This Tab" answers: (agent tab, tab it may type into). See `tab_control`.
-    tab_grants: std::collections::HashSet<(usize, usize)>,
     /// Short message in the bottom-right corner, and when it was shown.
     toast: Option<(String, std::time::Instant)>,
     /// 설정의 셸 인자 칸.
@@ -768,7 +770,9 @@ impl CozzleApp {
             agent_search,
             agent_config: None,
             agent_config_busy: false,
-            agent_tool: agent_config::Tool::Claude,
+            agent_tabs: Vec::new(),
+            agent_used: Vec::new(),
+            agent_tool: None,
             agent_shadow_open: Default::default(),
             usage: Usage::default(),
             agent_states: Default::default(),
@@ -871,7 +875,6 @@ impl CozzleApp {
             term_scroll: Default::default(),
             split_ui: Default::default(),
             bell_flash: None,
-            tab_grants: Default::default(),
             toast: None,
             shell_args_input,
             container_image_input,
@@ -1186,9 +1189,10 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 에이전트 패널의 구성 탭이 보일 때만 읽는다. 바뀐 게 없으면 다시 그리지 않는다.
+    /// Reads the agents' configuration and which of them have a tab, only while the Agent panel is
+    /// in view. Draws again only when something changed.
     fn reload_agent_config(&mut self, cx: &mut Context<Self>) {
-        if self.panel != Panel::Agent || self.agent_section == AgentSection::Sessions {
+        if self.panel != Panel::Agent {
             return;
         }
         let root = self.workspaces[self.active_workspace].root.clone();
@@ -1202,8 +1206,12 @@ impl CozzleApp {
         }
         cx.spawn(async move |this, cx| {
             let scan_root = root.clone();
-            let items = cx
-                .background_spawn(async move { agent_config::load_panel(&scan_root) })
+            let (items, used) = cx
+                .background_spawn(async move {
+                    let used = crate::agent_files::Homes::new()
+                        .map(|homes| crate::agent_files::last_used(&homes, &scan_root));
+                    (agent_config::load_panel(&scan_root), used.unwrap_or_default())
+                })
                 .await;
             this.update(cx, |this, cx| {
                 this.agent_config_busy = false;
@@ -1211,10 +1219,20 @@ impl CozzleApp {
                 if this.workspaces[this.active_workspace].root != root {
                     return this.reload_agent_config(cx);
                 }
+                let tabs = agent_config::tabs(&items, &used, &this.open_agents(cx), |id| {
+                    crate::policy::current().agent_allowed(id)
+                });
                 let next = Some((root, items));
-                if this.agent_config != next {
+                if this.agent_config != next || this.agent_tabs != tabs {
                     this.agent_config = next;
+                    this.agent_tabs = tabs;
                     cx.notify();
+                }
+                // Keep the tab in view when another agent becomes the first one.
+                this.agent_tool = this.shown_agent();
+                if this.agent_used != used {
+                    this.agent_used = used;
+                    this.reload_sessions(cx);
                 }
             })
             .ok();
@@ -1272,7 +1290,7 @@ impl CozzleApp {
         let seq = self.sessions_seq;
         cx.spawn(async move |this, cx| {
             let loaded = cx
-                .background_spawn(async move { sessions::load(&roots) })
+                .background_spawn(async move { crate::agent_files::load(&roots) })
                 .await;
             this.update(cx, |this, cx| {
                 // A read started earlier can finish later; only the newest one counts.
@@ -8713,12 +8731,12 @@ impl CozzleApp {
         }
     }
 
-    /// Past sessions of the picked tool whose title, folder or branch contains `query`.
-    fn render_sessions(&self, query: &str, cx: &Context<Self>) -> impl IntoElement {
+    /// Past sessions of `tool` whose title, folder or branch contains `query`.
+    fn render_sessions(&self, tool: agent_config::Tool, query: &str, cx: &Context<Self>) -> impl IntoElement {
         let shown: Vec<&Session> = self
             .sessions
             .iter()
-            .filter(|s| agent_view::session_matches(s, self.agent_tool, query))
+            .filter(|s| agent_view::session_matches(s, tool, query))
             .collect();
         div()
             .flex()
@@ -8733,11 +8751,8 @@ impl CozzleApp {
     /// Agent icon, title and the resume mark; below, when, where and how long. Click or Enter
     /// resumes; the right-click menu keeps resume and the copy actions.
     fn session_row(&self, session: &Session, cx: &Context<Self>) -> AnyElement {
-        let program = match session.agent {
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-        };
-        let (icon_name, color) = crate::icons::program(program).unwrap_or(("terminal", 0x8E8E93));
+        let (icon_name, color) =
+            crate::agent_cli::by_id(session.agent).map_or(("terminal", 0x8E8E93), |cli| cli.icon);
         let mut meta = format!("{} · {}", sessions::time_ago(session.modified), session.workspace);
         if let Some(branch) = &session.branch {
             meta.push_str(" · ");
@@ -8969,6 +8984,7 @@ impl CozzleApp {
                             restore: Default::default(),
                             pty: Self::host_session(tab),
                             spawned_by: tab.spawned_by,
+                            grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
                         }
                     })
@@ -9276,6 +9292,7 @@ impl CozzleApp {
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
                         tab.spawned_by = saved.spawned_by;
+                        tab.grants = saved.grants.clone();
                         tab.agents = saved.agents.clone();
                         ids.insert(index, tab.id);
                         tab
@@ -10029,6 +10046,7 @@ mod tests {
             restore: Default::default(),
             pty: None,
             spawned_by: None,
+            grants: Vec::new(),
             agents: Vec::new(),
         };
         crate::session::Saved {
