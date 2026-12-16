@@ -241,6 +241,10 @@ fn plan(
             if matches!(kind, Kind::Text) && read.as_str() != Some(text.trim()) {
                 return Err(format!("{key} does not take {text}"));
             }
+            // `audit::configure` drops any other path.
+            if *key == "auditLogPath" && !Path::new(text.trim()).is_absolute() {
+                return Err("auditLogPath takes an absolute path".into());
+            }
             read
         }
         None if project => mine,
@@ -304,17 +308,17 @@ impl CozzleApp {
         let caller = self.caller_id(me);
         let agent = self.asker(caller, cx);
         if !change.asks {
-            return Answer::Now(self.save_setting(&root, &change, &agent, cx));
+            return Answer::Now(self.save_setting(&root, &change, &agent, window, cx));
         }
         let what = format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key);
         let title = tr_args("app.ask.card_setting", &[("agent", &agent)]);
         let lines = change.lines(&root);
-        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, _, cx| {
+        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, window, cx| {
             this.reload_settings(cx);
             Answer::Now(match this.plan_setting(&root, &key, value.as_deref(), project) {
                 // The card showed another old value, or the policy changed meanwhile.
                 Ok(now) if now != change => Err(format!("{key} changed while the user was asked; try again")),
-                Ok(now) => this.save_setting(&root, &now, &agent, cx),
+                Ok(now) => this.save_setting(&root, &now, &agent, window, cx),
                 Err(error) => Err(error),
             })
         })
@@ -327,7 +331,14 @@ impl CozzleApp {
     }
 
     /// Saves a checked change, applies it and records it in the notifications.
-    fn save_setting(&mut self, root: &Path, change: &Change, agent: &str, cx: &mut Context<Self>) -> Result<Value, String> {
+    fn save_setting(
+        &mut self,
+        root: &Path,
+        change: &Change,
+        agent: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
         let w = self.ws_index(root).ok_or("the workspace was closed")?;
         let before = self.user_settings.clone();
         match (change.unset, change.project) {
@@ -353,6 +364,17 @@ impl CozzleApp {
             self.user_settings = before;
             self.apply_settings(cx);
             return Err(error);
+        }
+        // The Settings screen's text fields save what they show when the user leaves them.
+        let field = match change.key {
+            "terminalShellArgs" => Some((&self.shell_args_input, self.user_settings.shell_args.clone())),
+            "containerImage" => {
+                Some((&self.container_image_input, self.user_settings.container_image.clone().unwrap_or_default()))
+            }
+            _ => None,
+        };
+        if let Some((input, value)) = field {
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
         }
         if change.old != change.new {
             let title = tr_args("app.alert.agent_setting", &[("agent", &agent)]);
@@ -466,6 +488,7 @@ mod tests {
         assert!(refused("terminalShellArgs", "-l\n\n\n-c /tmp/x", false).contains("line break"));
         assert!(refused("containerImage", "a\u{2028}b", false).contains("hidden"));
         assert!(refused("auditLogPath", "/tmp/\u{202e}gol", false).contains("hidden"));
+        assert!(refused("auditLogPath", "logs/a.jsonl", false).contains("absolute"));
         assert!(refused("updateCheck", "true", false).contains("policy"));
         assert!(refused("terminalShell", "/bin/sh", true).contains("--scope user"));
         assert!(refused("bypassPermissions", "true", true).contains("only set bypassPermissions to false"));
@@ -544,6 +567,25 @@ mod ui_tests {
             assert_eq!(rx.try_recv().expect("answered").is_ok(), saved);
             assert_eq!(app.read(cx, |a, _| a.settings.bypass_permissions), saved);
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_settings_screen_does_not_write_an_old_value_back(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("set-field");
+        let (app, tab) = open(cx, &repo);
+        for (key, value) in [("containerImage", "alpine:3"), ("terminalShellArgs", "-l")] {
+            let rx = app.command_later(cx, Some(tab), &["settings", "set", key, value]);
+            let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+            app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+            test_ui::settle(cx, app.window);
+            assert!(rx.try_recv().expect("answered").is_ok());
+        }
+        app.act(cx, |a, _, cx| {
+            for field in [&a.container_image_input, &a.shell_args_input] {
+                field.update(cx, |_, cx| cx.emit(component::input::InputEvent::Blur));
+            }
+        });
+        assert_eq!((&user_file()["containerImage"], &user_file()["terminalShellArgs"]), (&json!("alpine:3"), &json!("-l")));
     }
 
     #[gpui_kit::test]
