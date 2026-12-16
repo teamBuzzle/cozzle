@@ -2990,9 +2990,12 @@ impl Browser {
     /// server or certificate.
     #[cfg(all(debug_assertions, target_os = "macos"))]
     pub(crate) fn load_test_html(&self, url: &str, html: &str, cx: &App) {
-        let Some(view) = self.native_view(cx) else {
+        // Another engine's view does not take the message below.
+        #[cfg_attr(not(chromium), allow(irrefutable_let_patterns))]
+        let PageView::System(view) = &self.view else {
             return;
         };
+        let view = webview(view, cx);
         let (url, html) = (objc2_foundation::NSString::from_str(url), objc2_foundation::NSString::from_str(html));
         let Some(url) = objc2_foundation::NSURL::URLWithString(&url) else {
             return;

@@ -1192,6 +1192,8 @@ wrap_load_handler! {
             if reason != ABORTED {
                 // The engine's error page took the document's place, under the address that failed.
                 url.clone_into(&mut page.0.url.borrow_mut());
+                // The move is no sign that a submitted sign-in worked, so no save bar follows it.
+                self.shared.send(Notice::SignIn(super::SignIn::Unclear));
                 self.shared.send(Notice::Moved);
             }
             page.fail_navigation(Some(&url), &load_error(&reason, &url));
