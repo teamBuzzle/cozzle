@@ -484,7 +484,8 @@ fn plain_name(name: &str) -> bool {
 fn gemini_chat(path: &Path) -> Option<(String, String)> {
     let lines = if path.extension().is_some_and(|e| e == "json") {
         let mut chat = small_json(path, MAX_INDEX)?;
-        let messages = chat["messages"].take();
+        // Indexing a document that is no object would panic here.
+        let messages = chat.get_mut("messages").map(Value::take).unwrap_or_default();
         std::iter::once(chat)
             .chain(messages.as_array().cloned().unwrap_or_default())
             .collect()
@@ -760,17 +761,25 @@ mod tests {
     /// The fixtures are sessions recorded with Gemini CLI 0.73.0, Qwen Code 0.30.2 and Copilot CLI
     /// 1.0.127 against a stand-in model, with the paths replaced.
     #[test]
-    fn reads_recorded_session_files() {
-        let home = Temp::new("recorded");
+    fn contract_recorded_session_files() {
+        recorded("recorded", |jsonl| jsonl);
+        recorded("recorded-unknowns", |jsonl| sessions::fixtures::with_unknowns(&jsonl));
+    }
+
+    fn recorded(name: &str, change: impl Fn(String) -> String) {
+        let home = Temp::new(name);
         home.write(".gemini/projects.json", r#"{"projects":{"{ROOT}":"shop","/other":"../x"}}"#);
-        home.write(".gemini/tmp/shop/chats/session-1.jsonl", &fixture("gemini/chat.jsonl"));
+        home.write(".gemini/tmp/shop/chats/session-1.jsonl", &change(fixture("gemini/chat.jsonl")));
         // A subagent's chat is in a folder of its own; one at the top level is still no session.
         home.write(
             ".gemini/tmp/shop/chats/session-2.jsonl",
-            &fixture("gemini/chat.jsonl").replace("\"main\"", "\"subagent\""),
+            &change(fixture("gemini/chat.jsonl").replace("\"main\"", "\"subagent\"")),
         );
-        home.write(".qwen/projects/-work-shop/chats/2f19efc8.jsonl", &fixture("qwen/chat.jsonl"));
-        home.write(".copilot/session-state/693b860b/workspace.yaml", &fixture("copilot/workspace.yaml"));
+        home.write(".qwen/projects/-work-shop/chats/2f19efc8.jsonl", &change(fixture("qwen/chat.jsonl")));
+        home.write(
+            ".copilot/session-state/693b860b/workspace.yaml",
+            &format!("future_field: 1\n{}", fixture("copilot/workspace.yaml")),
+        );
         assert_eq!(
             found(&home, &roots()),
             [
@@ -896,5 +905,58 @@ mod tests {
         home.write(".cursor/chats/a/b/meta.json", "[]");
         home.write(".local/share/opencode/opencode.db", "not a database");
         assert!(found(&home, &roots()).is_empty());
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::{collection::vec, prelude::*, sample::select};
+
+        /// JSON built from the field names and values the readers look for, in any wrong place.
+        fn record() -> impl Strategy<Value = Value> {
+            const KEYS: &[&str] = &[
+                "sessionId", "kind", "type", "content", "text", "messages", "message", "parts", "cwd",
+                "projects", "title", "displayName", "updatedAtMs", "hasConversation", "/work/shop",
+            ];
+            let leaf = prop_oneof![
+                Just(Value::Null),
+                any::<bool>().prop_map(Value::from),
+                any::<u64>().prop_map(Value::from),
+                select(&["user", "shop", "/work/shop"][..]).prop_map(Value::from),
+                "[ -~가\u{0}]{0,12}".prop_map(Value::from),
+            ];
+            leaf.prop_recursive(4, 24, 5, |inner| {
+                prop_oneof![
+                    vec(inner.clone(), 0..4).prop_map(Value::from),
+                    vec((select(KEYS), inner), 0..6).prop_map(|fields| {
+                        Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+                    }),
+                ]
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            /// Session files are written by other programs and may hold anything.
+            #[test]
+            fn session_files_never_panic(records in vec(record(), 1..4), text in "[ -~가\n]{0,80}") {
+                let home = Temp::new("prop");
+                let project = Temp::new("prop-project");
+                let jsonl: String = records.iter().map(|r| format!("{r}\n")).collect();
+                let json = records[0].to_string();
+                home.write(".gemini/projects.json", r#"{"projects":{"{ROOT}":"shop"}}"#);
+                home.write(".gemini/tmp/shop/chats/session-1.jsonl", &jsonl);
+                home.write(".gemini/tmp/shop/chats/session-2.json", &json);
+                home.write(".qwen/projects/-work-shop/chats/a.jsonl", &jsonl);
+                home.write(".qwen/projects/-work-shop/chats/a.title.json", &json);
+                home.write(".copilot/session-state/a/workspace.yaml", &format!("cwd: {text}\nname: {text}"));
+                home.write(".cursor/chats/a/b/meta.json", &json);
+                project.write(AIDER_HISTORY, &format!("#### {text}"));
+                found(&home, &["/work/shop".into(), project.0.clone()]);
+                // The index itself may be anything too.
+                home.write(".gemini/projects.json", &json);
+                found(&home, &roots());
+            }
+        }
     }
 }

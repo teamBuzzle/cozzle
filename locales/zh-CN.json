@@ -234,6 +234,7 @@
   "app.palette.placeholder": "搜索命令",
   "app.paste.confirm": "要粘贴 {lines} 行吗？",
   "app.paste.detail": "每一行都可能立即运行",
+  "app.paste.unsafe_name": "此文件名无法安全地输入到 {shell}。请重命名文件后重试。",
   "app.scope_words.created": "已创建 .cozzle/settings.json",
   "app.scope_words.read_failed": "无法读取文件，已忽略",
   "app.scope_words.reset": "使用全局值",

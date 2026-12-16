@@ -588,6 +588,10 @@ fn the_terminal_menu_copies_and_pastes_text_files_and_images(cx: &mut TestAppCon
     pick_terminal_menu(&app, cx, id, tr("common.paste"));
     test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("echo one"));
     // Copied files paste as quoted paths.
+    test_ui::shell_runs(id, Some((4300, "zsh")));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().is_some_and(|t| t.read(cx).foreground().is_some()))
+    });
     let files = ClipboardItem::from(ClipboardEntry::ExternalPaths(ExternalPaths(
         ["/tmp/a b.png".into()].into_iter().collect(),
     )));

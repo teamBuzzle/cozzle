@@ -336,7 +336,7 @@ impl CozzleApp {
     }
 
     /// 칸 영역 전체(창 좌표, 정수 픽셀). 아직 그리지 않았으면 흔한 창 크기로 어림한다.
-    fn pane_area(&self) -> Rect {
+    pub(super) fn pane_area(&self) -> Rect {
         let area = area_of(self.split_ui.bounds.get());
         if area.w > 0. && area.h > 0. {
             area
