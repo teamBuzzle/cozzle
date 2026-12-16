@@ -10,6 +10,7 @@
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
 //! - `ime-mark text` / `ime-commit text` (macOS) what an input method sends the focused view: composed text (empty ends it) / committed text
+//! - `load-html url file` (macOS) show the file in the active browser tab as if `url` had served it
 //! - `wait ms` 쉬기
 //! - `open path [line]` open a file in an editor tab
 //! - `sh 명령` 셸 명령 실행
@@ -338,6 +339,15 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     #[cfg(target_os = "macos")]
                     Some(word @ ("ime-mark" | "ime-commit")) => {
                         native::compose(line[word.len()..].trim(), word == "ime-commit");
+                    }
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("load-html") if words.len() == 3 => {
+                        let html = std::fs::read_to_string(words[2]).unwrap_or_default();
+                        let _ = this.update(cx, |app, cx| {
+                            if let Some(browser) = app.active_browser() {
+                                browser.read(cx).load_test_html(words[1], &html, cx);
+                            }
+                        });
                     }
                     // 화면을 찍지 않고 터미널 설정 화면·열린 터미널의 상태를 JSON으로 남긴다.
                     Some("dump-terminal") => {

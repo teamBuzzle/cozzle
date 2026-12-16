@@ -56,7 +56,7 @@ const WORLD_POST: &str = "((handler) => (message) => handler.postMessage(JSON.st
 fn world_notice(private: bool, login: bool, body: String, frame_url: &str, main: bool) -> Option<Notice> {
     if login {
         let body = zeroize::Zeroizing::new(body);
-        return submitted(&body, frame_url, main).map(Notice::Submitted);
+        return sign_in(&body, frame_url, main).map(Notice::SignIn);
     }
     let from = if private {
         Source::Private { trusted: true }
@@ -217,19 +217,82 @@ enum Notice {
     Dialog,
     /// The user clicked an element in Design Mode.
     Design(crate::browser_design::Pick),
-    /// A sign-in submitted in the top-level document (login world only).
+    /// From `login_capture.js` in the top-level document (login world only).
     #[cfg_attr(not(script_world), allow(dead_code))]
-    Submitted(Submitted),
+    SignIn(SignIn),
 }
 
-/// A sign-in the user submitted, from `login_capture.js`. The password stays in app memory only and
+/// What `login_capture.js` saw the user do.
+enum SignIn {
+    Submitted(Submitted),
+    /// A submit whose passwords do not agree, or a closed form. It takes the place of an older submit.
+    Unclear,
+    /// The submitted fields left a page that stayed.
+    Worked,
+    /// A new page shows a sign-up form that already holds this username: the site sent it back.
+    SentBack(zeroize::Zeroizing<String>),
+    /// The account typed on a step before the password; None when an agent may have typed it.
+    Username(Option<TypedUsername>),
+}
+
+struct TypedUsername {
+    origin: String,
+    username: zeroize::Zeroizing<String>,
+    at: std::time::Instant,
+}
+
+/// What a tab remembers of the user's sign-in. In memory only, and wiped when it is answered, too old or
+/// left behind, or when the tab closes.
+#[derive(Default)]
+struct SignInMemory {
+    /// Waiting for a sign that it worked.
+    submitted: Option<Submitted>,
+    typed: Option<TypedUsername>,
+    offer: Option<SaveOffer>,
+}
+
+impl SignInMemory {
+    /// The tab moved to `url` (`commit`: a new document). Returns the submit that led there.
+    fn moved(&mut self, commit: bool, url: &str, now: std::time::Instant) -> Option<Submitted> {
+        self.expire(now);
+        if let Some(offer) = &mut self.offer
+            && (commit || offer.url != url)
+            && !offer.keeps(now.duration_since(offer.shown), url)
+        {
+            self.offer = None;
+        }
+        self.submitted.take_if(|s| commit || s.url != url)
+    }
+
+    /// Forgets a name typed on another site than `url`. After `moved`, whose submit may still need it.
+    fn leave_site(&mut self, url: &str) {
+        let origin = crate::logins::origin_of(url);
+        self.typed.take_if(|t| origin.as_ref() != Some(&t.origin));
+    }
+
+    /// The user answers the bar: takes it, and forgets the rest.
+    fn answer(&mut self) -> Option<SaveOffer> {
+        std::mem::take(self).offer
+    }
+
+    /// Drops what is too old. Runs on a timer too, so nothing stays in a tab nobody touches.
+    fn expire(&mut self, now: std::time::Instant) {
+        self.submitted.take_if(|s| now.duration_since(s.at) >= SUBMIT_FRESH);
+        self.typed.take_if(|t| now.duration_since(t.at) >= REMEMBERED);
+        self.offer.take_if(|o| now.duration_since(o.shown) >= REMEMBERED);
+    }
+
+}
+
+/// A sign-in, sign-up or password change the user submitted, from `login_capture.js`. The password stays in app memory only and
 /// is wiped on drop; it is never logged, dumped or sent to agents.
 struct Submitted {
     origin: String,
     /// The tab's address at submit time, to tell when the page has moved on.
     url: String,
-    username: String,
+    username: zeroize::Zeroizing<String>,
     password: zeroize::Zeroizing<String>,
+    form: crate::logins::Form,
     /// An agent acted on or scripted the document: the script sent no secrets.
     agent: bool,
     at: std::time::Instant,
@@ -238,32 +301,44 @@ struct Submitted {
 /// Reads a login-world message. Only https top-level documents count, and the origin comes from the
 /// frame that really sent it.
 #[cfg_attr(not(script_world), allow(dead_code))]
-fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
+fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
     let serde_json::Value::Object(mut value) = serde_json::from_str(body).ok()? else {
         return None;
     };
     let origin = crate::logins::origin_of(frame_url).filter(|o| o.starts_with("https://"))?;
-    if !main || value.get("kind")?.as_str()? != "submitted" {
+    if !main {
         return None;
     }
+    let kind = value.get("kind")?.as_str()?.to_owned();
     // Moved out of the parsed value, so the only copy is wiped on drop.
     let mut text = |key: &str| match value.remove(key) {
         Some(serde_json::Value::String(text)) => zeroize::Zeroizing::new(text),
         _ => zeroize::Zeroizing::default(),
     };
     let (username, password) = (text("username"), text("password"));
-    let agent = value.get("agent") == Some(&serde_json::Value::Bool(true));
-    if !agent && password.is_empty() {
-        return None;
+    let is_short = username.chars().count() <= USERNAME_MAX;
+    let username = zeroize::Zeroizing::new(if is_short { username.trim().to_owned() } else { String::new() });
+    let at = std::time::Instant::now();
+    let is = |key: &str| value.get(key) == Some(&serde_json::Value::Bool(true));
+    let agent = is("agent");
+    match kind.as_str() {
+        "submitted" if agent || !password.is_empty() => Some(SignIn::Submitted(Submitted {
+            origin,
+            url: String::new(),
+            username,
+            password,
+            form: crate::logins::Form { is_new: is("isNew"), is_change: is("isChange"), bare: is("bare") },
+            agent,
+            at,
+        })),
+        "unclear" => Some(SignIn::Unclear),
+        "worked" => Some(SignIn::Worked),
+        "sentback" => Some(SignIn::SentBack(username)),
+        "username" => {
+            Some(SignIn::Username((!username.is_empty()).then_some(TypedUsername { origin, username, at })))
+        }
+        _ => None,
     }
-    Some(Submitted {
-        origin,
-        url: String::new(),
-        username: username.trim().to_owned(),
-        password,
-        agent,
-        at: std::time::Instant::now(),
-    })
 }
 
 /// Whether an update can still be offered for a sign-in of `age` that ended on `before`, now that the store
@@ -275,17 +350,41 @@ fn still_offered(age: std::time::Duration, before: &str, now: &str) -> bool {
 
 /// The save-password bar under the address bar.
 struct SaveOffer {
-    offer: crate::logins::Offer,
     origin: String,
-    username: String,
+    /// What the username field on the bar holds.
+    username: zeroize::Zeroizing<String>,
+    /// The field, which goes away with the bar. None only in tests without a window.
+    field: Option<(Entity<InputState>, Subscription)>,
+    /// Usernames saved for the site, which tell a new login from an update.
+    saved: Vec<String>,
     password: zeroize::Zeroizing<String>,
     url: String,
+    /// How many pages of the site the user went on to since.
+    steps: u32,
     shown: std::time::Instant,
     /// Why the last Save or Never failed. The bar stays with it, so a failure is never silent.
     error: Option<String>,
 }
 
 impl SaveOffer {
+    fn kind(&self) -> crate::logins::Offer {
+        crate::logins::Offer::of(&self.username, &self.saved)
+    }
+
+    /// Whether the bar stays when the tab moves to `url`. A sign-up may go on with steps of its own, such
+    /// as a code from an e-mail.
+    fn keeps(&mut self, age: std::time::Duration, url: &str) -> bool {
+        let is_redirect = age <= OFFER_REDIRECTS;
+        let is_same_page = self.url == url;
+        self.url = url.to_owned();
+        if is_redirect || is_same_page {
+            return true;
+        }
+        self.steps += 1;
+        let is_same_site = crate::logins::origin_of(url).as_ref() == Some(&self.origin);
+        is_same_site && self.steps <= OFFER_STEPS
+    }
+
     /// The bar after Save or Never: gone when it worked, kept with the reason when it failed.
     fn answered(self, result: Result<(), String>) -> Option<Self> {
         result.err().map(|error| Self {
@@ -309,6 +408,14 @@ impl EventEmitter<LoginSaved> for Browser {}
 const SUBMIT_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 /// Moves within this time after the bar shows are the sign-in's own redirects; later ones close it.
 const OFFER_REDIRECTS: std::time::Duration = std::time::Duration::from_secs(5);
+/// The bar stays for this many further pages of the same site.
+const OFFER_STEPS: u32 = 2;
+/// Saved accounts the bar names as choices; others can be typed.
+const OFFER_CHOICES: usize = 3;
+/// How long an open bar and a username typed before the password step are kept.
+const REMEMBERED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Longer than any username or email address; more is not one.
+const USERNAME_MAX: usize = 254;
 
 /// 브라우저가 시작한 이동 하나. 에이전트 명령이 그 이동이 끝났는지·실패했는지 기다릴 때 쓴다.
 pub struct Navigation {
@@ -916,9 +1023,7 @@ pub struct Browser {
     /// Without a separate script world the filled and eval marks live here, per document.
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
-    /// A sign-in the user submitted, waiting for the page to move.
-    submitted: Option<Submitted>,
-    save_offer: Option<SaveOffer>,
+    sign_in: SignInMemory,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1325,7 +1430,7 @@ impl Browser {
                             this.page_tools.new_document();
                             // The page's own notice may have come before this one.
                             this.read_page_tools(cx);
-                            this.page_moved(true, cx);
+                            this.page_moved(true, window, cx);
                         }
                         Notice::PageEnded => {
                             this.page_ended = true;
@@ -1335,12 +1440,7 @@ impl Browser {
                             }
                             this.sync_address(window, cx);
                         }
-                        Notice::Submitted(mut sign_in) => {
-                            // The address the tab shows, which follows in-page moves; the frame's
-                            // request address may lag behind it and look like a move.
-                            sign_in.url = this.url(cx);
-                            this.submitted = Some(sign_in);
-                        }
+                        Notice::SignIn(sign_in) => this.signed_in(sign_in, window, cx),
                         Notice::Moved => {
                             // 이동 요청 주소가 아니라 실제로 연 문서 주소를 쓴다. 요청은 iframe 이동이거나
                             // 취소·실패할 수 있어, 그 주소를 쓰면 문서는 그대로인데 주소만 바뀐다.
@@ -1355,7 +1455,7 @@ impl Browser {
                             }
                             this.page_tools.keep_for(&url);
                             this.sync_address(window, cx);
-                            this.page_moved(false, cx);
+                            this.page_moved(false, window, cx);
                             this.sync_drawings(false, cx);
                             // 같은 문서 안 이동(#)은 이동을 정한 뒤에 주소가 바뀌고 commit 소식이 없어 조금 뒤 한 번 더 맞춘다.
                             cx.spawn_in(window, async move |this, cx| {
@@ -1470,8 +1570,7 @@ impl Browser {
             design_card: None,
             #[cfg(not(script_world))]
             marks: Default::default(),
-            submitted: None,
-            save_offer: None,
+            sign_in: SignInMemory::default(),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2101,54 +2200,110 @@ impl Browser {
         drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
     }
 
-    /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar
-    /// shown a while ago closes, since the user went on.
-    fn page_moved(&mut self, commit: bool, cx: &mut Context<Self>) {
+    /// Takes in what the user did on a sign-in or sign-up form. The newest submit counts, so a bar for an
+    /// older one closes.
+    fn signed_in(&mut self, sign_in: SignIn, window: &mut Window, cx: &mut Context<Self>) {
+        match sign_in {
+            SignIn::Submitted(mut sign_in) => {
+                // The address the tab shows, which follows in-page moves; the frame's
+                // request address may lag behind it and look like a move.
+                sign_in.url = self.url(cx);
+                self.sign_in.offer = None;
+                self.sign_in.submitted = Some(sign_in);
+                self.forget_after(SUBMIT_FRESH, cx);
+            }
+            SignIn::Unclear => {
+                self.sign_in.offer = None;
+                self.sign_in.submitted = None;
+            }
+            SignIn::Worked => {
+                if let Some(sign_in) = self.sign_in.submitted.take() {
+                    self.offer_to_save(sign_in, window, cx);
+                }
+            }
+            SignIn::SentBack(username) => {
+                self.sign_in.offer.take_if(|o| o.steps == 0 && o.username == username);
+            }
+            SignIn::Username(typed) => {
+                self.sign_in.typed = typed;
+                self.forget_after(REMEMBERED, cx);
+            }
+        }
+    }
+
+    /// Drops what is too old once `time` has passed.
+    fn forget_after(&self, time: std::time::Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(time + std::time::Duration::from_secs(1)).await;
+            this.update(cx, |this, cx| {
+                this.sign_in.expire(std::time::Instant::now());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar the user
+    /// went past closes.
+    fn page_moved(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.url(cx);
-        if self
-            .save_offer
-            .as_ref()
-            .is_some_and(|o| o.shown.elapsed() > OFFER_REDIRECTS && (commit || o.url != url))
-        {
-            self.save_offer = None;
+        if let Some(sign_in) = self.sign_in.moved(commit, &url, std::time::Instant::now()) {
+            self.offer_to_save(sign_in, window, cx);
         }
-        let Some(sign_in) = self
-            .submitted
-            .take_if(|s| commit || s.url != url || s.at.elapsed() > SUBMIT_FRESH)
-        else {
-            return;
-        };
-        if sign_in.at.elapsed() > SUBMIT_FRESH {
+        self.sign_in.leave_site(&url);
+    }
+
+    /// Shows the save bar for a submit that seems to have worked, unless there is nothing to save.
+    fn offer_to_save(&mut self, mut sign_in: Submitted, window: &mut Window, cx: &mut Context<Self>) {
+        if sign_in.at.elapsed() > SUBMIT_FRESH || !crate::policy::current().saved_logins() {
             return;
         }
+        let url = self.url(cx);
         // Pages with user or extension scripts get no fill, and no save either.
         let agent = sign_in.agent || crate::extensions::injects_into(&sign_in.url);
-        if !crate::policy::current().saved_logins() || !crate::logins::unlocked() {
-            return;
-        }
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
+        let typed = self.sign_in.typed.as_ref();
+        let earlier = typed.filter(|t| t.origin == sign_in.origin).map(|t| t.username.as_str());
+        let account =
+            crate::logins::account_of(&sign_in.origin, &sign_in.username, earlier, sign_in.form, &saved);
+        let Some(account) = account.map(zeroize::Zeroizing::new) else {
+            return;
+        };
+        // A locked vault names no saved account the user did not type.
+        let is_unlocked = crate::logins::unlocked();
+        let is_typed = account == sign_in.username || earlier == Some(account.as_str());
+        sign_in.username = if is_unlocked || is_typed { account } else { Default::default() };
         let offer = |same: Option<bool>| {
             crate::logins::offer(&sign_in.origin, &sign_in.username, agent, &saved, &never, |_| same)
         };
         // Only a saved login whose password may differ needs the store.
         if offer(Some(false)) != Some(crate::logins::Offer::Update) {
-            let offer = offer(None);
-            self.show_offer(offer, sign_in, url);
+            if offer(None).is_some() {
+                self.show_offer(sign_in, url, window, cx);
+            }
+            return;
+        }
+        if !is_unlocked {
+            // The saved password cannot be compared. Asking after every sign-in would be noise.
+            if sign_in.form.is_new {
+                self.show_offer(sign_in, url, window, cx);
+            }
             return;
         }
         let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(saved) = read.await else {
                 return;
             };
             let is_new = saved.password != *sign_in.password;
             drop(saved);
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 // The page may have its own sign-in or bar by now.
-                let is_free = this.save_offer.is_none() && this.submitted.is_none();
+                let is_free = this.sign_in.offer.is_none() && this.sign_in.submitted.is_none();
                 if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
-                    this.show_offer(Some(crate::logins::Offer::Update), sign_in, url);
+                    this.show_offer(sign_in, url, window, cx);
                     cx.notify();
                 }
             })
@@ -2157,31 +2312,63 @@ impl Browser {
         .detach();
     }
 
-    fn show_offer(&mut self, offer: Option<crate::logins::Offer>, sign_in: Submitted, url: String) {
-        self.save_offer = offer.map(|offer| SaveOffer {
-            offer,
+    fn show_offer(&mut self, sign_in: Submitted, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = crate::logins::usernames(&sign_in.origin, &crate::logins::load());
+        let name = sign_in.username.to_string();
+        // Never focused here: the user may be typing in the page.
+        let field = cx.new(|cx| {
+            let mut field = InputState::new(window, cx).placeholder(tr("logins.placeholder.username"));
+            field.set_value(name, window, cx);
+            field
+        });
+        let typing = cx.subscribe_in(&field, window, |this: &mut Self, field, event, window, cx| {
+            if let Some(offer) = &mut this.sign_in.offer {
+                offer.username = zeroize::Zeroizing::new(field.read(cx).value().trim().to_owned());
+            }
+            if let InputEvent::PressEnter { .. } = event {
+                this.save_offered(cx);
+                this.focus.focus(window, cx);
+            }
+            cx.notify();
+        });
+        self.sign_in.offer = Some(SaveOffer {
             origin: sign_in.origin,
             username: sign_in.username,
+            field: Some((field, typing)),
+            saved,
             password: sign_in.password,
             url,
+            steps: 0,
             shown: std::time::Instant::now(),
             error: None,
         });
+        self.forget_after(REMEMBERED, cx);
     }
 
     /// Save or Update on the save bar: through the same store as Settings (Keychain or vault).
     fn save_offered(&mut self, cx: &mut Context<Self>) {
-        let Some(offer) = self.save_offer.take() else {
+        let Some(offer) = self.sign_in.answer() else {
             return;
         };
-        let updated = offer.offer == crate::logins::Offer::Update;
+        // Both keep the bar: the user fills in the name, or unlocks the vault and saves again.
+        let missing = if offer.username.is_empty() {
+            Some("logins.error.need_username")
+        } else {
+            (!crate::logins::unlocked()).then_some("logins.vault.locked")
+        };
+        if let Some(missing) = missing {
+            self.sign_in.offer = offer.answered(Err(tr(missing).to_owned()));
+            cx.notify();
+            return;
+        }
+        let updated = offer.kind() == crate::logins::Offer::Update;
         let mut secret = crate::logins::Secret::default();
         secret.password.push_str(&offer.password);
         let saving =
-            crate::logins::save_offered(offer.origin.clone(), offer.username.clone(), secret, updated);
+            crate::logins::save_offered(offer.origin.clone(), offer.username.to_string(), secret, updated);
         cx.spawn(async move |this, cx| {
             let result = saving.await;
-            let (origin, username) = (offer.origin.clone(), offer.username.clone());
+            let (origin, username) = (offer.origin.clone(), offer.username.to_string());
             if result.is_ok() {
                 crate::audit::event(
                     None,
@@ -2191,8 +2378,10 @@ impl Browser {
             }
             let error = result.as_ref().err().cloned();
             this.update(cx, |this, cx| {
-                if this.save_offer.is_none() {
-                    this.save_offer = offer.answered(result);
+                if this.sign_in.offer.is_none() {
+                    this.sign_in.offer = offer.answered(result);
+                    // The store may have kept the user waiting past the time.
+                    this.sign_in.expire(std::time::Instant::now());
                 }
                 cx.emit(LoginSaved { origin, username, updated, error });
                 cx.notify();
@@ -2203,12 +2392,29 @@ impl Browser {
         cx.notify();
     }
 
+    fn choose_account(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(offer) = &mut self.sign_in.offer {
+            offer.username = zeroize::Zeroizing::new(name.to_owned());
+            if let Some((field, _)) = &offer.field {
+                // `set_value` sends no Change.
+                field.update(cx, |field, cx| field.set_value(name.to_owned(), window, cx));
+            }
+            cx.notify();
+        }
+    }
+
     /// "Save password for <host>?" with its buttons, under the address bar.
     fn render_save_offer(&self, cx: &mut Context<Self>) -> Option<Div> {
         use crate::logins::Offer;
-        let offer = self.save_offer.as_ref()?;
+        let offer = self.sign_in.offer.as_ref()?;
         let host = offer.origin.trim_start_matches("https://");
-        let (message, primary) = match offer.offer {
+        let kind = offer.kind();
+        let (message, primary) = match kind {
+            // Nothing to name yet.
+            _ if offer.username.is_empty() => (
+                crate::i18n::tr_args("browser.save.ask", &[("host", &host)]),
+                tr("common.save"),
+            ),
             Offer::Save => (
                 crate::i18n::tr_args("browser.save.ask", &[("host", &host)]),
                 tr("common.save"),
@@ -2216,12 +2422,12 @@ impl Browser {
             Offer::AddAccount => (
                 crate::i18n::tr_args(
                     "browser.save.add",
-                    &[("username", &offer.username), ("host", &host)],
+                    &[("username", &offer.username.as_str()), ("host", &host)],
                 ),
                 tr("common.save"),
             ),
             Offer::Update => (
-                crate::i18n::tr_args("browser.save.update", &[("username", &offer.username)]),
+                crate::i18n::tr_args("browser.save.update", &[("username", &offer.username.as_str())]),
                 tr("browser.save.update_button"),
             ),
         };
@@ -2264,6 +2470,28 @@ impl Browser {
                         .child(error.clone()),
                     None => div().flex_1().min_w(px(0.)).truncate().child(message),
                 })
+                // Several accounts and no name: the user picks one or types another.
+                .when(offer.username.is_empty() && crate::logins::unlocked(), |d| {
+                    d.children(offer.saved.iter().take(OFFER_CHOICES).enumerate().map(|(ix, name)| {
+                        let name = name.clone();
+                        div()
+                            .id(("save-offer-account", ix))
+                            .flex_shrink_0()
+                            .max_w(px(140.))
+                            .truncate()
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(theme::border()))
+                            .child(name.clone())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose_account(&name, window, cx);
+                            }))
+                    }))
+                })
+                .children(offer.field.as_ref().map(|(field, _)| {
+                    div().w(px(180.)).flex_shrink_0().child(Input::new(field))
+                }))
                 .child(
                     action("save-offer-save", primary)
                         .bg(theme::accent())
@@ -2272,16 +2500,16 @@ impl Browser {
                 )
                 .child(action("save-offer-later", tr("browser.save.not_now")).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.save_offer = None;
+                        drop(this.sign_in.answer());
                         cx.notify();
                     }),
                 ))
-                .when(offer.offer != Offer::Update, |d| {
+                .when(kind != Offer::Update, |d| {
                     d.child(action("save-offer-never", tr("browser.save.never")).on_click(
                         cx.listener(|this, _, _, cx| {
-                            if let Some(offer) = this.save_offer.take() {
+                            if let Some(offer) = this.sign_in.answer() {
                                 let result = crate::logins::set_never(&offer.origin, true);
-                                this.save_offer = offer.answered(result);
+                                this.sign_in.offer = offer.answered(result);
                             }
                             cx.notify();
                         }),
@@ -2675,6 +2903,24 @@ impl Browser {
         self.shown
     }
 
+    /// `COZZLE_TEST_INPUT` `load-html`: shows `html` as if `url` had served it, so an https page needs no
+    /// server or certificate.
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    pub(crate) fn load_test_html(&self, url: &str, html: &str, cx: &App) {
+        let Some(view) = self.native_view(cx) else {
+            return;
+        };
+        let (url, html) = (objc2_foundation::NSString::from_str(url), objc2_foundation::NSString::from_str(html));
+        let Some(url) = objc2_foundation::NSURL::URLWithString(&url) else {
+            return;
+        };
+        // SAFETY: WKWebView public API on the main thread.
+        unsafe {
+            let _: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
+                objc2::msg_send![&*view, loadHTMLString: &*html, baseURL: &*url];
+        }
+    }
+
     /// 화면 확인용(`COZZLE_TEST_INPUT` `dump`): 운영체제 웹뷰가 보이는지와 그 자리.
     #[cfg(debug_assertions)]
     pub(crate) fn page_state(&self, window: &Window, cx: &App) -> serde_json::Value {
@@ -2692,7 +2938,8 @@ impl Browser {
                 || self.address.read(cx).focus_handle(cx).is_focused(window),
             "native": self.native_frame(cx),
             "passkey_notice": self.passkey_notice.map(|b| format!("{b:?}")),
-            "save_offer": self.save_offer.as_ref().map(|o| o.origin.clone()),
+            "save_offer": self.sign_in.offer.as_ref().map(|o| o.origin.clone()),
+            "save_offer_username": self.sign_in.offer.as_ref().map(|o| o.username.to_string()),
             "page_tools": self.page_tools.dump(),
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
@@ -4769,20 +5016,136 @@ mod tests {
 
     #[test]
     fn reads_submitted_sign_ins_only_from_https_top_documents() {
+        use super::SignIn;
+        let submitted = |body: &str, url: &str, main: bool| match super::sign_in(body, url, main) {
+            Some(SignIn::Submitted(sign_in)) => Some(sign_in),
+            _ => None,
+        };
         let body = r#"{"kind":"submitted","username":" me ","password":"pw"}"#;
-        let sign_in = super::submitted(body, "https://Bank.test/login", true).unwrap();
+        let sign_in = submitted(body, "https://Bank.test/login", true).unwrap();
         assert_eq!(sign_in.origin, "https://bank.test");
         assert_eq!((sign_in.username.as_str(), sign_in.password.as_str()), ("me", "pw"));
         assert!(!sign_in.agent);
         // http, a subframe, another kind or no password: nothing.
-        assert!(super::submitted(body, "http://bank.test/login", true).is_none());
-        assert!(super::submitted(body, "https://bank.test/login", false).is_none());
-        assert!(super::submitted(r#"{"kind":"focus","password":"pw"}"#, "https://a.test", true).is_none());
-        assert!(super::submitted(r#"{"kind":"submitted","username":"me"}"#, "https://a.test", true).is_none());
+        assert!(submitted(body, "http://bank.test/login", true).is_none());
+        assert!(submitted(body, "https://bank.test/login", false).is_none());
+        assert!(submitted(r#"{"kind":"focus","password":"pw"}"#, "https://a.test", true).is_none());
+        assert!(submitted(r#"{"kind":"submitted","username":"me"}"#, "https://a.test", true).is_none());
         // An agent-touched document reports no secrets and still counts, to suppress the bar.
-        let agent = super::submitted(r#"{"kind":"submitted","agent":true}"#, "https://a.test", true);
+        let agent = submitted(r#"{"kind":"submitted","agent":true}"#, "https://a.test", true);
         let agent = agent.unwrap();
         assert!(agent.agent && agent.password.is_empty());
+        // The other messages carry no password, and obey the same frame rules.
+        let page = "https://a.test/join";
+        assert!(matches!(super::sign_in(r#"{"kind":"worked"}"#, page, true), Some(SignIn::Worked)));
+        assert!(matches!(super::sign_in(r#"{"kind":"unclear"}"#, page, true), Some(SignIn::Unclear)));
+        assert!(super::sign_in(r#"{"kind":"worked"}"#, page, false).is_none());
+        let typed = |body: &str| match super::sign_in(body, page, true) {
+            Some(SignIn::Username(typed)) => typed,
+            _ => panic!("username"),
+        };
+        let name = typed(r#"{"kind":"username","username":"a@b.c"}"#).expect("a typed username");
+        assert_eq!((name.origin.as_str(), name.username.as_str()), ("https://a.test", "a@b.c"));
+        // An agent typed it, or it is no username.
+        assert!(typed(r#"{"kind":"username"}"#).is_none());
+        let long = format!(r#"{{"kind":"username","username":"{}"}}"#, "a".repeat(super::USERNAME_MAX + 1));
+        assert!(typed(&long).is_none());
+    }
+
+    /// Runs the capture script against a table of form shapes. node runs it; skipped without node.
+    #[test]
+    fn captures_the_login_of_each_form_shape() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::process::Command::new("node")
+            .arg(root.join("tests/fixtures/login_capture.test.js"))
+            .arg(root.join("src/login_capture.js"))
+            .output()
+            .expect("node just ran");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn bar(username: &str, saved: &[&str]) -> super::SaveOffer {
+        super::SaveOffer {
+            origin: "https://a.test".into(),
+            username: zeroize::Zeroizing::new(username.into()),
+            field: None,
+            saved: saved.iter().map(|s| s.to_string()).collect(),
+            password: zeroize::Zeroizing::new("pw".into()),
+            url: "https://a.test/join".into(),
+            steps: 0,
+            shown: std::time::Instant::now(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn the_save_bar_outlives_the_next_steps_of_the_same_site() {
+        use std::time::Duration;
+        let (soon, later) = (Duration::from_secs(1), Duration::from_secs(30));
+        let mut offer = bar("me", &[]);
+        // The sign-up's own redirects, then a code step and a welcome page. The next page is another matter.
+        assert!(offer.keeps(soon, "https://a.test/joined"));
+        assert!(offer.keeps(later, "https://a.test/code"));
+        assert!(offer.keeps(later, "https://a.test/code"), "a reload is no step");
+        assert!(offer.keeps(later, "https://a.test/welcome"));
+        assert!(!offer.keeps(later, "https://a.test/shop"));
+        assert!(!bar("me", &[]).keeps(later, "https://b.test/"), "another site");
+    }
+
+    /// Nothing of a sign-in stays behind: not after its time, and not on another site. An answered bar and
+    /// a closed tab drop the same values, and dropping wipes them (`Zeroizing`).
+    #[test]
+    fn a_tab_forgets_the_sign_in() {
+        use super::{REMEMBERED, SUBMIT_FRESH, SignIn, SignInMemory};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let full = || {
+            let body = r#"{"kind":"submitted","username":"me","password":"pw"}"#;
+            let Some(SignIn::Submitted(mut submitted)) = super::sign_in(body, "https://a.test/join", true) else {
+                panic!("a submit");
+            };
+            submitted.url = "https://a.test/join".into();
+            let body = r#"{"kind":"username","username":"me"}"#;
+            let Some(SignIn::Username(typed)) = super::sign_in(body, "https://a.test/join", true) else {
+                panic!("a username");
+            };
+            SignInMemory { submitted: Some(submitted), typed, offer: Some(bar("me", &[])) }
+        };
+        let held = |m: &SignInMemory| (m.submitted.is_some(), m.typed.is_some(), m.offer.is_some());
+        // All of them were made after `start`, so add a little for the time in between.
+        let slack = Duration::from_secs(30);
+        let mut memory = full();
+        memory.expire(start);
+        assert_eq!(held(&memory), (true, true, true));
+        memory.expire(start + SUBMIT_FRESH + slack);
+        assert_eq!(held(&memory), (false, true, true));
+        memory.expire(start + REMEMBERED + slack);
+        assert_eq!(held(&memory), (false, false, false));
+
+        // The submit is handed over once, to become the bar.
+        let mut memory = full();
+        assert!(memory.moved(false, "https://a.test/join", Instant::now()).is_none(), "the page stayed");
+        assert!(memory.moved(true, "https://a.test/join", Instant::now()).is_some());
+        assert!(memory.moved(true, "https://a.test/join", Instant::now()).is_none());
+        // A second try on the same site still knows the name.
+        memory.leave_site("https://a.test/join");
+        assert_eq!(held(&memory), (false, true, true));
+        // Another site, past the sign-in's own redirects.
+        memory.moved(true, "https://b.test/", start + slack);
+        memory.leave_site("https://b.test/");
+        assert_eq!(held(&memory), (false, false, false));
+        // An answer takes the bar and leaves nothing.
+        let mut memory = full();
+        assert!(memory.answer().is_some());
+        assert_eq!(held(&memory), (false, false, false));
+        // An old submit offers nothing.
+        assert!(full().moved(true, "https://a.test/", start + SUBMIT_FRESH + slack).is_none());
     }
 
     // Parking a hidden page outside the window (and the AppKit rect types) exists only on macOS.
@@ -5329,20 +5692,16 @@ mod tests {
     /// A failed Save or Never keeps the bar and shows why; one that worked closes it.
     #[test]
     fn save_bar_stays_with_the_error_when_saving_fails() {
-        let offer = || super::SaveOffer {
-            offer: crate::logins::Offer::Save,
-            origin: "https://example.test".into(),
-            username: "me".into(),
-            password: zeroize::Zeroizing::new("pw".into()),
-            url: "https://example.test/".into(),
-            shown: std::time::Instant::now(),
-            error: None,
-        };
+        let offer = || bar("me", &["you"]);
         assert!(offer().answered(Ok(())).is_none());
         let kept = offer().answered(Err("Keychain said no".into())).unwrap();
         assert_eq!(kept.error.as_deref(), Some("Keychain said no"));
-        assert_eq!(kept.username, "me");
+        assert_eq!(kept.username.as_str(), "me");
         assert_eq!(*kept.password, "pw");
+        // The name in the field decides between a new login and an update.
+        use crate::logins::Offer;
+        let named = |username: &str| bar(username, &["you"]).kind();
+        assert_eq!((named("me"), named("you"), named("")), (Offer::AddAccount, Offer::Update, Offer::AddAccount));
     }
 
     #[test]
