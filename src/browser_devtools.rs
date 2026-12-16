@@ -82,6 +82,8 @@ fn world_script(binding: &str, source: &str) -> String {
 /// One execution context of a cozzle world.
 struct WorldContext {
     id: i64,
+    /// Unlike `id`, never used again by another document or process.
+    unique: Option<String>,
     world: String,
     frame: String,
     /// The address of the document this context belongs to, fixed when it was created and moved
@@ -193,11 +195,18 @@ impl Contexts {
         if is_our_world {
             self.worlds.push(WorldContext {
                 id,
+                unique: context["uniqueId"].as_str().map(str::to_owned),
                 world: name.to_owned(),
                 frame: frame.to_owned(),
                 url: self.frames.get(frame).cloned(),
             });
         }
+    }
+
+    /// The unique id of context `id`, if it is a context of `world` in `frame`.
+    fn unique_id(&self, id: i64, world: &str, frame: &str) -> Option<&str> {
+        let is_wanted = |c: &&WorldContext| c.id == id && c.world == world && c.frame == frame;
+        self.worlds.iter().find(is_wanted)?.unique.as_deref()
     }
 
     fn binding(&self, params: &Value) -> Option<Message> {
@@ -308,6 +317,8 @@ pub trait DevTools: Clone + 'static {
 }
 
 /// The events `handle_event` needs.
+#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 pub const EVENTS: [&str; 7] = [
     "Runtime.executionContextCreated",
     "Runtime.executionContextDestroyed",
@@ -373,16 +384,24 @@ fn refresh_top<D: DevTools>(page: &D, contexts: &Rc<RefCell<Contexts>>) -> bool 
 }
 
 /// Runs `js` in the top-level document of the named script world and answers with its text.
+///
+/// `contexts` makes sure of the world. Context ids are used again by other documents, so without it
+/// a script sent while the page moves to another site could run among that site's own scripts, and
+/// `js` may carry a password.
+/// ponytail: WebView2 (`browser_world_win`) passes None; keep its `Contexts` with the tab to close
+/// that gap there too.
 pub fn eval_in_world<D: DevTools>(
     page: &D,
+    contexts: Option<&Rc<RefCell<Contexts>>>,
     js: &str,
     world: &'static str,
 ) -> smol::channel::Receiver<String> {
     let (sender, receiver) = smol::channel::bounded(1);
     let (view, js, answer) = (page.clone(), js.to_owned(), sender.clone());
+    let contexts = contexts.cloned();
     let started = page.call("Page.getFrameTree", &json!({}), move |tree| {
         match tree.ok().as_deref().and_then(top_frame) {
-            Some(frame) => eval_in_frame(&view, &frame, world, js, answer),
+            Some(frame) => eval_in_frame(&view, contexts, &frame, world, js, answer),
             None => reply(&answer, failure("no top-level document")),
         }
     });
@@ -451,6 +470,7 @@ fn reply(answer: &smol::channel::Sender<String>, text: String) {
 
 fn eval_in_frame<D: DevTools>(
     page: &D,
+    contexts: Option<Rc<RefCell<Contexts>>>,
     frame: &str,
     world: &str,
     js: String,
@@ -458,12 +478,20 @@ fn eval_in_frame<D: DevTools>(
 ) {
     let (view, failed) = (page.clone(), answer.clone());
     // Answers with the context of the existing world of that name in the frame.
-    let params = json!({ "frameId": frame, "worldName": world_name(world) });
+    let (world, frame) = (world_name(world), frame.to_owned());
+    let params = json!({ "frameId": frame, "worldName": world });
     let started = page.call("Page.createIsolatedWorld", &params, move |created| {
         let Some(id) = created.ok().as_deref().and_then(world_context) else {
             return reply(&answer, failure("the script world is not available"));
         };
-        let params = json!({ "expression": js, "contextId": id, "returnByValue": true });
+        let mut params = json!({ "expression": js, "returnByValue": true });
+        match &contexts {
+            None => params["contextId"] = id.into(),
+            Some(contexts) => match contexts.borrow().unique_id(id, world, &frame) {
+                Some(unique) => params["uniqueContextId"] = unique.into(),
+                None => return reply(&answer, failure("the page changed before the script could run")),
+            },
+        }
         let failed = answer.clone();
         let started = view.call("Runtime.evaluate", &params, move |result| {
             let text = match result {
@@ -677,11 +705,35 @@ mod tests {
     #[test]
     fn scripts_run_in_the_top_frame_of_the_named_world() {
         let page = FakePage::default();
-        assert_eq!(eval_in_world(&page, "1", LOGIN_WORLD).try_recv().unwrap(), "hi");
+        assert_eq!(eval_in_world(&page, None, "1", LOGIN_WORLD).try_recv().unwrap(), "hi");
         let calls = page.0.borrow();
         assert_eq!(calls[1].1["frameId"], "TOP");
         assert_eq!(calls[1].1["worldName"], world_name(LOGIN_WORLD));
         assert_eq!(calls[2].1["contextId"], 7);
+    }
+
+    #[test]
+    fn a_script_for_a_known_world_runs_only_in_that_context() {
+        let contexts = Contexts::shared();
+        let page = FakePage::default();
+        let run = || eval_in_world(&page, Some(&contexts), "secret", LOGIN_WORLD).try_recv().unwrap();
+        let context = |world: &str, kind: &str, frame: &str| {
+            let aux = json!({ "isDefault": kind == "default", "type": kind, "frameId": frame });
+            let context = json!({ "id": 7, "uniqueId": "u7", "name": world, "auxData": aux });
+            contexts.borrow_mut().apply("Runtime.executionContextCreated", &json!({ "context": context }));
+        };
+        // Id 7 now names another page's own scripts, our other world or another frame.
+        context("", "default", "TOP");
+        context(world_name(WORLD), "isolated", "TOP");
+        context(world_name(LOGIN_WORLD), "isolated", "CHILD");
+        assert!(run().contains("the page changed"));
+        assert!(!page.0.borrow().iter().any(|(method, _)| method == "Runtime.evaluate"));
+        context(world_name(LOGIN_WORLD), "isolated", "TOP");
+        assert_eq!(run(), "hi");
+        let calls = page.0.borrow();
+        let (_, sent) = calls.last().unwrap();
+        assert_eq!(sent["uniqueContextId"], "u7");
+        assert!(sent.get("contextId").is_none());
     }
 
     #[test]

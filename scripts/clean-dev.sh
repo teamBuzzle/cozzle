@@ -93,10 +93,13 @@ if [ -d "$root/target/debug" ]; then
 fi
 
 # Agent sessions share one build dir across worktrees (.claude/settings.json). Old dependency
-# builds pile up there, so clear it whole once it grows past the same limit.
+# builds pile up there, so clear it whole once it grows past twice the limit.
 echo "[c2] shared build dir"
 shared="${CARGO_HOME:-$HOME/.cargo}/build/cozzle"
 if [ -d "$shared" ]; then
+  if [ -n "$yes" ]; then "$(dirname "$0")/prune-build-dir.py" "$shared"; else "$(dirname "$0")/prune-build-dir.py" --dry-run "$shared"; fi
+  # One set of dependencies (about 12 GB) and up to 10 GB of cozzle's own files are normal here.
+  max_gb=$((max_gb * 2))
   kb=$(du -sk "$shared" 2>/dev/null | cut -f1)
   gb=$((kb / 1024 / 1024))
   if [ "$gb" -ge "$max_gb" ]; then

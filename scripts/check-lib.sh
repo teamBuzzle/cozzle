@@ -22,6 +22,9 @@ check_cleanup() {
 # COZZLE_TEST_INPUT), ZDOTDIR and HISTFILE stay in `$tmp`, and PATH starts with stubs for `claude` and
 # `codex`, then only system folders, then links to the few tools the check scripts call.
 bin=${CARGO_TARGET_DIR:-$root/target}/debug
+# CHECK_CHROMIUM=<cozzle.app>: use this app bundle and open its browser tabs in Chromium
+# (scripts/chromium-runtime.sh puts the engine in).
+[ -z "${CHECK_CHROMIUM:-}" ] || bin=$(cd "$CHECK_CHROMIUM" && pwd)/Contents/MacOS
 mkdir -p "$tmp/stub" "$tmp/tools" "$tmp/zdot" "$tmp/home/.config/cozzle"
 # Every agent CLI cozzle knows (src/agent_cli.rs) is a stub, so a test never starts a real one.
 for agent in claude codex gemini opencode cursor-agent agent amp aider copilot qwen goose crush kiro-cli kiro; do
@@ -38,6 +41,7 @@ done
 # Run from a cozzle terminal, this shell holds that app's COZZLE_ADDR and COZZLE_TOKEN, and an app keeps
 # variables it finds set. Without this the test's `cozzle` commands would drive the user's real app.
 for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
+[ -z "${CHECK_CHROMIUM:-}" ] || export COZZLE_CHROMIUM=1
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"

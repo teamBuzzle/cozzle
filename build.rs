@@ -16,6 +16,8 @@ fn main() {
     let template = "assets/macos/Info.plist";
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={template}");
+    // Another checkout wrote to the shared build directory last (.cargo/config.toml).
+    println!("cargo:rerun-if-env-changed=COZZLE_CHECKOUT");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     // Browser features that need the web view's help, named once so the code says what it needs:
     // `script_world`, a script world page scripts cannot reach (`browser_world*`), and
@@ -26,8 +28,13 @@ fn main() {
         println!("cargo::rustc-cfg=script_world");
         println!("cargo::rustc-cfg=page_dialogs");
     }
+    // The optional Chromium engine (`cef_runtime`).
+    println!("cargo::rustc-check-cfg=cfg(chromium)");
     if os != "macos" {
         return;
+    }
+    if std::env::var_os("CARGO_FEATURE_CHROMIUM_ENGINE").is_some() {
+        println!("cargo::rustc-cfg=chromium");
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let plist: String = std::fs::read_to_string(template)

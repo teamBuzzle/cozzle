@@ -932,6 +932,9 @@ impl CozzleApp {
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::pty_client::shutdown();
             }
+            // Last, and before the run loop ends: the engine needs it to close its pages.
+            #[cfg(chromium)]
+            crate::cef_runtime::shut_down();
             async {}
         })
         .detach();
@@ -4458,6 +4461,7 @@ impl CozzleApp {
                 inner: test_ui::FakePty(id),
             };
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
+                .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
             cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
         };

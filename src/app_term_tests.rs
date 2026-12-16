@@ -89,8 +89,6 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
     let dir = Folder::new("term-exit");
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
-    // Past the time under which an exit counts as a failed start.
-    std::thread::sleep(std::time::Duration::from_millis(300));
     test_ui::shell_exits(first, 0);
     wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs.len() == 1));
     assert!(app.read(cx, |a, _| a.alerts.is_empty()), "a normal exit says nothing");
@@ -99,6 +97,8 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
     let dir = Folder::new("term-fail");
+    // Far longer than the app takes to notice the exit, also on a loaded machine.
+    test_ui::set_failed_start_time(std::time::Duration::from_secs(3600));
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     test_ui::shell_exits(first, 3);
