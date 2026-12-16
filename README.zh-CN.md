@@ -81,7 +81,7 @@ brew install --cask teambuzzle/cozzle/cozzle
       <p>在仓库的右键菜单里，直接让 Claude Code、Codex 或普通终端在自己的 git worktree 和分支中启动。<b>用多个智能体尝试…</b> 把同一个任务同时交给最多四个代理。它们完成后，<b>并排比较</b> 为每次尝试显示一列，包括改动和页面预览，再用 <b>合并此项并关闭其他</b> 留下你选中的那个。</p>
       <ul>
         <li><b>采用此文件</b> 从另一次尝试中只复制一个文件。</li>
-        <li><b>合并并关闭 worktree</b> 把分支合并回来并清理；<b>关闭 worktree</b> 则保留分支。</li>
+        <li><b>合并并关闭 worktree</b> 把分支合并回来并清理；<b>关闭 worktree</b> 则保留分支。含有 <code>.env</code> 等被 Git 忽略的文件的文件夹会移到废纸篓。</li>
         <li>遇到冲突会停下并打开 Git 图。未提交的工作不会不经询问就被丢掉。</li>
         <li>代理也能通过 cozzle CLI 自己创建和合并 worktree。</li>
       </ul>
@@ -116,6 +116,7 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>检出、建分支、打标签、cherry-pick、revert、合并、rebase、reset、squash、丢弃提交、编辑提交信息、比较提交，以及在代码托管平台上打开。</li>
         <li>工具栏提供 fetch、pull、push、发布分支、新建分支和 stash；stash 显示在图上。</li>
         <li>冲突栏提供 <b>采用当前</b>、<b>采用传入</b> 和 <b>两者都采用</b>。答案确定的冲突会自动解决，你解决过一次的冲突下次直接复用。</li>
+        <li>当 Git 要覆盖本地 <code>.env</code> 这类被忽略的文件时，cozzle 会先停下来并指出是哪个文件。</li>
         <li>搜索，以及可拖动调整宽度的列；标签页较窄时可横向滚动。</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">更多 →</a></p>
@@ -145,8 +146,8 @@ brew install --cask teambuzzle/cozzle/cozzle
   </tr>
   <tr>
     <td valign="top">
-      <h3>图像</h3>
-      <p>不用离开 cozzle 就能查看图像。图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。</p>
+      <h3>图像和视频</h3>
+      <p>不用离开 cozzle 就能查看图像和视频。图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。</p>
       <ul>
         <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>SVG 可在图像与文本之间切换。</li>
@@ -177,7 +178,7 @@ brew install --cask teambuzzle/cozzle/cozzle
   <tr>
     <td valign="top">
       <h3>审查代理的改动</h3>
-      <p>文件树下方的 <b>AI 正在编辑</b> 列出代理此刻正在编辑的文件，并标明是哪个代理。每个代理回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在源代码管理面板中，可以给改动的行写评论，发给最后编辑该文件的代理。</p>
+      <p>文件树下方的 <b>AI 正在编辑</b> 列出代理此刻正在编辑的文件，并标明是哪个代理。Claude Code、Gemini CLI、Qwen Code 和 GitHub Copilot CLI 的每个回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在源代码管理面板中，可以给改动的行写评论，发给最后编辑该文件的代理。</p>
       <ul>
         <li>按仓库暂存、取消暂存、放弃、提交、修改上次提交、<b>提交并推送</b> 和 <b>提交并同步</b>。</li>
         <li>拉取请求卡片显示检查、审查结论和未解决的评论，一键就能把失败日志或评论发给代理。</li>
@@ -185,6 +186,18 @@ brew install --cask teambuzzle/cozzle/cozzle
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">更多 →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="检查点列出某个代理回合改动的文件，并把文件恢复到该处"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>每个代理加载的内容</h3>
+      <p>代理面板为在电脑或项目中找到的每个代理显示一个标签页，交代任务之前就能看到它依据什么工作。</p>
+      <ul>
+        <li>列出指令、规则、技能、子代理、命令、MCP 服务器和钩子，以及它们各自所在的文件。</li>
+        <li><b>会话</b> 列出之前的会话，点击即可恢复。</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">更多 →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="代理面板为五个代理各显示一个标签页，正在显示 Claude Code 在项目中加载的技能"></td>
   </tr>
 </table>
 
@@ -195,13 +208,12 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 每个代理的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
 - 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。卡片显示请求的全部内容；在 macOS、Linux 和 Windows 上，系统通知里有 **拒绝** 按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
 - 代理的提示尚未出现在终端时，卡片上的按钮不可用，并显示 **请在终端中回答**。提示出现后按钮恢复可用。
-- 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。
+- 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。在 macOS 上，通知可按工作区、按标签页分组，或全部归为一组。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
-- 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
+- 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。**在此标签页允许** 在 cozzle 重启后仍然有效。
 - 智能体在打开新标签页之前，会先接着用自己闲置的标签页。你打开的、正在看的或操作过的标签页不受影响（[详情](docs/wiki/Cozzle-CLI.md#reused-tabs)）。
 - 代理可以用 `cozzle settings set` 更改设置。关闭粘贴确认等削弱保护的更改，要等你选择 **允许** 才会生效（[详情](docs/wiki/Cozzle-CLI.md#change-settings)）。
 - 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
-- 代理面板为在电脑或项目中找到的每个代理显示一个标签页，列出其加载的规则、技能、子代理、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
 - 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
 
 **拉取请求与议题**（[详情](docs/wiki/GitHub.md)）

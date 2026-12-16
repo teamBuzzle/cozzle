@@ -2,6 +2,16 @@
 
 ## 2026-12-16
 
+* **Update**: README (8 languages) has a row for the Agent panel with a picture, names videos next to images, and says which agents get checkpoints. Platform Support (EN and KO) lists the video player and notification grouping.
+* **Update**: Git Graph, GitHub, Workspaces and Tabs, Cozzle CLI (EN and KO): Git actions stop before they replace a file Git ignores, a closed worktree with ignored files goes to the Trash, and **Create PR** stops when the push went to another repository (#148).
+* **Update**: Cozzle CLI and For Organizations (EN and KO): agents reuse tabs they left behind (**Reused tabs**) (#146), **Allow for This Tab** holds after a restart (#135), every command has `--help`, and agents change settings with `cozzle settings` (**Change settings**) (#139).
+* **Update**: File Editor, Terminal and Cozzle CLI (EN and KO): videos play in the viewer tab (**Play a video**), and web addresses and paths open with a click while a program uses the mouse (#138).
+* **Update**: Side Panels, AI Agents, Cozzle CLI and Security and Privacy (EN and KO): the Agent panel has a tab for every agent found, with sessions (#126). Gemini CLI, Qwen Code and GitHub Copilot CLI get checkpoints, and the Gemini CLI extension carries the state hooks (#141).
+* **Update**: Security and Privacy and AI Agents (EN and KO): only the card can allow a request; system notifications offer **Deny** only (#123). The install script accepts only files of the release's own version (#145).
+* **Update**: Settings and Side Panels (EN and KO): macOS groups notifications per workspace, per tab or together (#137).
+* **Update**: Terminal (EN and KO): terminals set `TERM=xterm-256color`, so prompts over `ssh` stay in place when the size changes, with what that costs and how to go back (#140).
+* **Update**: Keyboard Shortcuts and Workspaces and Tabs (EN and KO): shortcut hints show after 0.3 seconds and go once used (#143).
+* **Note**: no page changed. The app no longer ends on Windows while it opens a page (#149), and a dropped browser read deletes only the screenshot cozzle saved itself (#142).
 * **Update**: feat(terminal): preview an image when the pointer rests on its path (#128) [0b09ec30](https://github.com/teamBuzzle/cozzle/commit/0b09ec30a2d09f9b1a447ed61192f666a08334a6)
 * **Update**: fix(terminal): quote dropped paths only for the shell in front (#127) [f2cf535b](https://github.com/teamBuzzle/cozzle/commit/f2cf535b95145dbf9b83adc420aee9cf53b5124d)
 * **Fix**: Getting Started (EN and KO) has a troubleshooting row for x86_64 Linux. The builds from v0.24.0 to v0.29.0 need glibc 2.43, because their build machine moved to a newer Ubuntu, while the pages promise 2.39, so cozzle did not start on Ubuntu 24.04 and Debian 13. The release workflow now builds on Ubuntu 24.04 again, and packaging stops when a program needs a newer glibc than promised.

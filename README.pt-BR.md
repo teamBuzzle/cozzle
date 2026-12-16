@@ -81,7 +81,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <p>Inicie o Claude Code, o Codex ou um terminal comum no próprio git worktree e branch, direto do menu de contexto de um repositório. <b>Testar com vários agentes…</b> dá a mesma tarefa para até quatro agentes de uma vez. Quando terminam, <b>Comparar lado a lado</b> mostra uma coluna por tentativa, com as alterações e uma prévia da página, e <b>Mesclar este e fechar os outros</b> fica com a vencedora.</p>
       <ul>
         <li><b>Pegar este arquivo</b> copia um único arquivo de outra tentativa.</li>
-        <li><b>Mesclar e fechar worktree</b> traz o branch de volta e limpa tudo; <b>Fechar worktree</b> mantém o branch.</li>
+        <li><b>Mesclar e fechar worktree</b> traz o branch de volta e limpa tudo; <b>Fechar worktree</b> mantém o branch. Uma pasta com arquivos que o Git ignora, como <code>.env</code>, vai para a lixeira.</li>
         <li>Um conflito interrompe a operação e abre o grafo do Git. Trabalho não commitado nunca é descartado sem perguntar.</li>
         <li>Os agentes podem criar worktrees e fazer o merge deles por conta própria com a CLI do cozzle.</li>
       </ul>
@@ -116,6 +116,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Checkout, branch, tag, cherry-pick, revert, merge, rebase, reset, squash, remover um commit, editar uma mensagem, comparar commits e abrir no host de código.</li>
         <li>Barra de ferramentas para fetch, pull, push, publicar, novo branch e stash; os stashes aparecem no grafo.</li>
         <li>Uma barra de conflitos com <b>Aceitar atual</b>, <b>Aceitar recebido</b> e <b>Aceitar ambos</b>. Conflitos com resposta certa se resolvem sozinhos, e uma resolução que você já fez uma vez é reaproveitada.</li>
+        <li>Antes que o Git substitua um arquivo que ele ignora, como um <code>.env</code> local, o cozzle para e diz qual é.</li>
         <li>Busca e colunas que você redimensiona arrastando; numa aba estreita, tudo rola para o lado.</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">Mais →</a></p>
@@ -145,8 +146,8 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
   </tr>
   <tr>
     <td valign="top">
-      <h3>Imagens</h3>
-      <p>Veja uma imagem sem sair do cozzle. As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local.</p>
+      <h3>Imagens e vídeos</h3>
+      <p>Veja uma imagem ou um vídeo sem sair do cozzle. As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local.</p>
       <ul>
         <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Um SVG alterna entre imagem e texto.</li>
@@ -177,7 +178,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
   <tr>
     <td valign="top">
       <h3>Revise o que os agentes mudaram</h3>
-      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada turno do agente, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que um turno mudou e voltar os arquivos para qualquer turno anterior. No painel Controle de Código-Fonte, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
+      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada turno do Claude Code, Gemini CLI, Qwen Code e GitHub Copilot CLI, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que um turno mudou e voltar os arquivos para qualquer turno anterior. No painel Controle de Código-Fonte, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
       <ul>
         <li>Stage, unstage, descartar, commit, amend, <b>Commit e enviar</b> e <b>Commit e sincronizar</b> por repositório.</li>
         <li>O cartão do pull request mostra os checks, a decisão de revisão e os comentários em aberto, e envia ao agente, com um clique, o log de um check com falha ou os comentários.</li>
@@ -185,6 +186,18 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Mais →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Os pontos de restauração listam os arquivos que um turno do agente alterou e os restauram até ali"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>O que cada agente carrega</h3>
+      <p>O painel Agente tem uma aba para cada agente encontrado no computador ou no projeto, para você ver com o que ele trabalha antes de pedir algo.</p>
+      <ul>
+        <li>Suas instruções, regras, skills, subagentes, comandos, servidores MCP e hooks, com o arquivo de onde cada um vem.</li>
+        <li><b>Sessões</b> lista as sessões anteriores, e um clique retoma uma.</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">Mais →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="O painel Agente com uma aba para cada um de cinco agentes, mostrando as skills que o Claude Code carrega no projeto"></td>
   </tr>
 </table>
 
@@ -195,13 +208,12 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - A aba de cada agente mostra o branch e um selo **Trabalhando**, **Aguardando Resposta** ou **Concluído**. As abas contam as notificações não lidas, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
 - Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. O cartão mostra o pedido inteiro, e no macOS, no Linux e no Windows a notificação do sistema tem **Negar** ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Enquanto o pedido do agente não está visível no terminal dele, os botões do cartão ficam desligados e ele mostra **Responda no terminal**. Eles voltam quando o pedido aparece.
-- Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa.
+- Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa. No macOS, elas são agrupadas por espaço de trabalho, por aba ou todas juntas.
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder.
-- Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir nesta aba** continua valendo depois que o cozzle reinicia.
 - Os agentes reaproveitam uma aba que deixaram parada antes de abrir outra. As abas que você abriu, está vendo ou usou continuam suas ([detalhes](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Os agentes alteram ajustes com `cozzle settings set`. Uma alteração que enfraquece uma proteção, como o aviso ao colar, espera você escolher **Permitir** ([detalhes](docs/wiki/Cozzle-CLI.md#change-settings)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
-- O painel Agente mostra as regras, skills, subagentes, comandos, servidores MCP e hooks que cada agente carrega, com uma aba para cada agente encontrado no computador ou no projeto, e a lista Sessões retoma uma sessão anterior.
 - O computador não entra em repouso enquanto um agente trabalha. Pular pedidos de permissão é uma chave opcional, desligada por padrão.
 
 **Pull requests e issues** ([detalhes](docs/wiki/GitHub.md))

@@ -35,9 +35,11 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
 | Prevent sleep while agents work | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | Delete to the Trash | ✓ | ✓ | ✓ | Trash, `gio trash`, Recycle Bin |
+| Video player | ✓ | ✓ | ✓ | The system's web view plays the video, so the formats differ. See [Play a video](File-Editor.md#play-a-video). The player was not checked by hand on Linux and Windows |
 | Notifications | ✓ | ✓ | ✓ | Notification center, `notify-send`, a system toast |
 | Notification click-through and Deny button | ✓ | ✓ | ✓ | Linux uses notification actions. A Windows toast opens a `cozzle:` link that cozzle registers for your user only, which needs no installer. See [Side panels](Side-Panels.md#notifications) |
 | Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
+| Notification grouping | ✓ | — | — | The system arranges notifications there. See [Side panels](Side-Panels.md#notifications) |
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
 | Terminals survive an app restart | ✓ | ✓ | ✓ | The terminal host holds the shells. On Windows it holds their ConPTYs and listens on an AF_UNIX socket (Windows 10 1803 or later). See [Terminal](Terminal.md#terminals-survive-restarts) |
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |

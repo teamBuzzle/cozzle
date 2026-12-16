@@ -80,7 +80,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p>Start Claude Code, Codex or a plain terminal in its own git worktree and branch, straight from a repository's right-click menu. <b>Try with Several Agents…</b> gives the same task to up to four agents at once. When they finish, <b>Compare Side by Side</b> shows one column per attempt with its changes and a preview of its page, and <b>Merge This and Close the Others</b> keeps the winner.</p>
       <ul>
         <li><b>Take This File</b> copies a single file from another attempt.</li>
-        <li><b>Merge and Close Worktree</b> brings a branch home and cleans up; <b>Close Worktree</b> keeps the branch.</li>
+        <li><b>Merge and Close Worktree</b> brings a branch home and cleans up; <b>Close Worktree</b> keeps the branch. A folder with files Git ignores, such as <code>.env</code>, goes to the Trash.</li>
         <li>A conflict stops and opens the Git graph. Uncommitted work is never thrown away without asking.</li>
         <li>Agents can start and merge worktrees themselves through the cozzle CLI.</li>
       </ul>
@@ -115,6 +115,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Check out, branch, tag, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on the code host.</li>
         <li>Toolbar for fetch, pull, push, publish, new branch and stash; stashes sit on the graph.</li>
         <li>A conflicts bar with <b>Accept Current</b>, <b>Accept Incoming</b> and <b>Accept Both</b>. Conflicts with a certain answer resolve themselves, and a resolution you made once is reused.</li>
+        <li>Before Git would replace a file it ignores, such as a local <code>.env</code>, cozzle stops and names the file.</li>
         <li>Search, and columns you resize by dragging; a narrow tab scrolls sideways.</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">More →</a></p>
@@ -144,8 +145,8 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   </tr>
   <tr>
     <td valign="top">
-      <h3>Images</h3>
-      <p>Check a picture without leaving cozzle. Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place.</p>
+      <h3>Images and videos</h3>
+      <p>Check a picture or a video without leaving cozzle. Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place.</p>
       <ul>
         <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>An SVG switches between picture and text.</li>
@@ -176,7 +177,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   <tr>
     <td valign="top">
       <h3>Review what agents changed</h3>
-      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each agent turn, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Source Control panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
+      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each turn of Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Source Control panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
       <ul>
         <li>Stage, unstage, discard, commit, amend, <b>Commit &amp; Push</b> and <b>Commit &amp; Sync</b> per repository.</li>
         <li>The pull request card shows checks, the review decision and open comments, and sends a failing log or the comments to the agent in one click.</li>
@@ -184,6 +185,18 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">More →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints list the files an agent turn changed, and Restore Files to Here brings them back"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>What each agent loads</h3>
+      <p>The Agent panel has one tab for every agent found on your computer or in the project, so you see what it works with before you ask.</p>
+      <ul>
+        <li>Its instructions, rules, skills, subagents, commands, MCP servers and hooks, with the file each one comes from.</li>
+        <li><b>Sessions</b> lists earlier sessions, and a click resumes one.</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">More →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="The Agent panel with a tab for each of five agents, showing the skills Claude Code loads in the project"></td>
   </tr>
 </table>
 
@@ -194,13 +207,12 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Each agent's tab shows its branch and a **Working**, **Needs Input** or **Done** badge. Tabs count unread notifications, and **Needs You** collects every open request at the top of Notifications.
 - Permission requests, questions and plan approvals show as a card with **Allow**, **Allow for Session**, **Deny** or the options, and **Go to Terminal** jumps to the tab that asked. The card shows the whole request, and the system notification has **Deny**, on macOS, Linux and Windows ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - While the agent's prompt isn't up in its terminal, the card's buttons are off and it says **Answer in the terminal**. They turn on again when the prompt comes up.
-- System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports.
+- System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports. On macOS they are grouped per workspace, per tab or all together.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
-- Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Allow for This Tab** still holds after cozzle restarts.
 - Agents take over a tab they left idle before they open another one. A tab you opened, look at or touched stays yours ([details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agents change settings with `cozzle settings set`. A change that weakens a safeguard, such as the paste warning, waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
-- The Agent panel shows the rules, skills, subagents, commands, MCP servers and hooks each agent loads, with one tab for every agent found on your computer or in the project, and the Sessions list resumes an earlier session.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
 
 **Pull requests and issues** ([details](docs/wiki/GitHub.md))

@@ -81,7 +81,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <p>Starte Claude Code, Codex oder ein einfaches Terminal in einem eigenen git worktree und Branch, direkt aus dem Rechtsklick-Menü eines Repositorys. <b>Mit mehreren Agenten versuchen…</b> gibt dieselbe Aufgabe an bis zu vier Agenten gleichzeitig. Sind sie fertig, zeigt <b>Nebeneinander vergleichen</b> eine Spalte pro Versuch mit dessen Änderungen und einer Vorschau seiner Seite, und <b>Diesen mergen und die anderen schließen</b> behält den Gewinner.</p>
       <ul>
         <li><b>Diese Datei übernehmen</b> kopiert eine einzelne Datei aus einem anderen Versuch.</li>
-        <li><b>Mergen und Worktree schließen</b> holt einen Branch zurück und räumt auf; <b>Worktree schließen</b> behält den Branch.</li>
+        <li><b>Mergen und Worktree schließen</b> holt einen Branch zurück und räumt auf; <b>Worktree schließen</b> behält den Branch. Ein Ordner mit Dateien, die Git ignoriert, etwa <code>.env</code>, kommt in den Papierkorb.</li>
         <li>Bei einem Konflikt hält alles an und der Git-Graph öffnet sich. Nicht committete Arbeit wird nie ohne Nachfrage verworfen.</li>
         <li>Agenten können Worktrees über die cozzle-CLI auch selbst anlegen und mergen.</li>
       </ul>
@@ -116,6 +116,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Auschecken, Branch, Tag, Cherry-Pick, Revert, Merge, Rebase, Reset, Squash, Commit entfernen, Nachricht bearbeiten, Commits vergleichen und beim Code-Host öffnen.</li>
         <li>Werkzeugleiste für Fetch, Pull, Push, Veröffentlichen, neuen Branch und Stash; Stashes erscheinen im Graph.</li>
         <li>Eine Konfliktleiste mit <b>Aktuell übernehmen</b>, <b>Eingehend übernehmen</b> und <b>Beide übernehmen</b>. Konflikte mit eindeutiger Antwort lösen sich selbst, und eine einmal getroffene Lösung wird wiederverwendet.</li>
+        <li>Bevor Git eine ignorierte Datei wie eine lokale <code>.env</code> ersetzt, hält cozzle an und nennt die Datei.</li>
         <li>Suche und Spalten, deren Breite du per Ziehen änderst; ein schmaler Tab scrollt seitlich.</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">Mehr →</a></p>
@@ -145,8 +146,8 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
   </tr>
   <tr>
     <td valign="top">
-      <h3>Bilder</h3>
-      <p>Sieh dir ein Bild an, ohne cozzle zu verlassen. Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort.</p>
+      <h3>Bilder und Videos</h3>
+      <p>Sieh dir ein Bild oder Video an, ohne cozzle zu verlassen. Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort.</p>
       <ul>
         <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Ein SVG wechselt zwischen Bild und Text.</li>
@@ -177,7 +178,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
   <tr>
     <td valign="top">
       <h3>Prüfen, was Agenten geändert haben</h3>
-      <p><b>KI bearbeitet</b> unter dem Dateibaum listet die Dateien, die ein Agent gerade bearbeitet, mit dem Namen des Agenten. Vor jedem Agent-Durchlauf sichert cozzle einen Checkpoint der Workspace-Dateien, getrennt von deiner Git-Historie. So siehst du, was ein Durchlauf geändert hat, und kannst die Dateien auf jeden früheren Durchlauf zurücksetzen. Im Panel Versionskontrolle kommentierst du Zeilen einer Änderung und schickst die Kommentare an den Agenten, der die Datei zuletzt bearbeitet hat.</p>
+      <p><b>KI bearbeitet</b> unter dem Dateibaum listet die Dateien, die ein Agent gerade bearbeitet, mit dem Namen des Agenten. Vor jedem Durchlauf von Claude Code, Gemini CLI, Qwen Code und GitHub Copilot CLI sichert cozzle einen Checkpoint der Workspace-Dateien, getrennt von deiner Git-Historie. So siehst du, was ein Durchlauf geändert hat, und kannst die Dateien auf jeden früheren Durchlauf zurücksetzen. Im Panel Versionskontrolle kommentierst du Zeilen einer Änderung und schickst die Kommentare an den Agenten, der die Datei zuletzt bearbeitet hat.</p>
       <ul>
         <li>Stagen, Unstagen, Verwerfen, Committen, Amend, <b>Commit und Push</b> und <b>Commit und Sync</b> pro Repository.</li>
         <li>Die Pull-Request-Karte zeigt Checks, die Review-Entscheidung und offene Kommentare und schickt ein fehlgeschlagenes Log oder die Kommentare mit einem Klick an den Agenten.</li>
@@ -185,6 +186,18 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Mehr →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints listen die Dateien, die ein Agent-Durchlauf geändert hat, und stellen sie auf diesen Stand zurück"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Was jeder Agent lädt</h3>
+      <p>Das Agent-Panel hat einen Tab für jeden Agenten, der auf deinem Computer oder im Projekt gefunden wurde. So siehst du, womit er arbeitet, bevor du ihn beauftragst.</p>
+      <ul>
+        <li>Seine Anweisungen, Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, jeweils mit der Datei, aus der sie stammen.</li>
+        <li><b>Sitzungen</b> listet frühere Sitzungen, und ein Klick setzt eine fort.</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">Mehr →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="Das Agent-Panel mit einem Tab für jeden von fünf Agenten zeigt die Skills, die Claude Code im Projekt lädt"></td>
   </tr>
 </table>
 
@@ -195,13 +208,12 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - Der Tab jedes Agenten zeigt seinen Branch und ein Badge **Arbeitet**, **Wartet auf Eingabe** oder **Fertig**. Tabs zählen ungelesene Benachrichtigungen, und **Wartet auf dich** sammelt alle offenen Anfragen oben in den Benachrichtigungen.
 - Berechtigungsanfragen, Fragen und Planfreigaben erscheinen als Karte mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder den angebotenen Optionen, und **Zum Terminal** springt zu dem Tab, der gefragt hat. Die Karte zeigt die ganze Anfrage, und die Systembenachrichtigung hat unter macOS, Linux und Windows **Ablehnen** ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Solange die Abfrage des Agenten nicht in seinem Terminal steht, sind die Buttons der Karte aus, und sie zeigt **Im Terminal antworten**. Sobald die Abfrage erscheint, sind sie wieder an.
-- Systembenachrichtigungen für fertige Durchläufe, Anfragen und Fehler; jede Art und ihr Ton lassen sich einzeln abschalten ([Details](docs/wiki/Settings.md#general)). Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, meldet sich nur der neueste.
+- Systembenachrichtigungen für fertige Durchläufe, Anfragen und Fehler; jede Art und ihr Ton lassen sich einzeln abschalten ([Details](docs/wiki/Settings.md#general)). Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, meldet sich nur der neueste. Unter macOS werden sie pro Workspace, pro Tab oder alle zusammen gruppiert.
 - Subagenten erscheinen mit ihrem Zustand unter dem Tab, der sie gestartet hat, und ein Klick zeigt ihr Live-Protokoll, nur lesbar, neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)). Mitglieder eines Agenten-Teams öffnen sich als Tabs neben ihrem Lead.
-- Agenten steuern jeden Tab über seine ID: Sie tippen, senden Tasten wie Strg+C, warten auf Ausgaben, lesen den ungespeicherten Text eines Editors und speichern, laden neu oder verschieben Tabs. Bevor ein Agent in ein Terminal tippt, das er nicht selbst geöffnet hat, wählst du **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Agenten steuern jeden Tab über seine ID: Sie tippen, senden Tasten wie Strg+C, warten auf Ausgaben, lesen den ungespeicherten Text eines Editors und speichern, laden neu oder verschieben Tabs. Bevor ein Agent in ein Terminal tippt, das er nicht selbst geöffnet hat, wählst du **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Für diesen Tab erlauben** gilt auch nach einem Neustart von cozzle.
 - Agenten nutzen einen Tab weiter, den sie nicht mehr brauchen, bevor sie einen neuen öffnen. Tabs, die du geöffnet hast, ansiehst oder benutzt hast, bleiben unberührt ([Details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agenten ändern Einstellungen mit `cozzle settings set`. Eine Änderung, die einen Schutz schwächt, etwa die Warnung beim Einfügen, wartet auf dein **Erlauben** ([Details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - Die Statusleiste zeigt für jeden laufenden Agenten Modell, verbleibenden Kontext und Plan-Limits: 5 Stunden, Woche, Woche pro Modell und Zusatznutzung.
-- Das Agent-Panel zeigt die Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, die jeder Agent lädt, mit einem Tab für jeden auf deinem Computer oder im Projekt gefundenen Agenten, und über die Sitzungsliste setzt du eine frühere Sitzung fort.
 - Der Rechner bleibt wach, solange ein Agent arbeitet. Berechtigungsabfragen zu überspringen ist ein optionaler Schalter, standardmäßig aus.
 
 **Pull Requests und Issues** ([Details](docs/wiki/GitHub.md))
