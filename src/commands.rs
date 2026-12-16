@@ -567,26 +567,31 @@ impl CozzleApp {
                     later(move || search_json(&root, &query), &reply, cx)
                 }
             },
-            Some("media") => {
-                // A change needs the tab that proved itself, not one that is only named.
-                let from = if args.word(1) == Some("info") { caller } else { me };
-                let root = self.workspaces[self.caller_workspace(from)].root.clone();
-                let words = args.words[1..].to_vec();
-                let flags = args.flags.clone();
-                let is_for_good = flags.contains_key(crate::media_edit::FOR_GOOD);
-                let what = format!("media {}", args.words.get(1).map_or("", String::as_str));
-                let mut options: Vec<&str> = flags.keys().map(String::as_str).collect();
-                options.sort_unstable();
-                let lines = vec![args.words.join(" "), options.join(" ")];
-                let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash);
-                if !is_for_good {
-                    return later(work, &reply, cx);
-                }
-                // Without a copy in the Trash, nothing brings the original back.
-                let caller = self.caller_id(me);
-                let title = tr_args("app.ask.card_media", &[("agent", &self.asker(caller, cx))]);
-                self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |_, reply, _, cx| later(work, reply, cx))
+            Some("media") if args.word(1) == Some("info") => {
+                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                let (words, flags) = (args.words[1..].to_vec(), args.flags.clone());
+                later(move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash), &reply, cx)
             }
+            // Like a checkpoint restore: a change comes only from a tab that proved itself.
+            Some("media") => match self.caller_id(me).and_then(|tab| Some((tab, self.tab_root(tab)?))) {
+                None => Answer::Now(Err("run it in a local workspace terminal; nothing was changed".into())),
+                Some((tab, root)) => {
+                    let (words, flags) = (args.words[1..].to_vec(), args.flags.clone());
+                    let what = format!("media {}", args.word(1).unwrap_or_default());
+                    let mut options: Vec<&str> = args.flags.keys().map(String::as_str).collect();
+                    options.sort_unstable();
+                    let lines = vec![args.words.join(" "), options.join(" ")];
+                    let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash);
+                    if args.has(crate::media_edit::FOR_GOOD) {
+                        // Without a copy in the Trash, nothing brings the original back.
+                        let title = tr_args("app.ask.card_media", &[("agent", &self.asker(Some(tab), cx))]);
+                        let run = move |_: &mut Self, reply: &Reply, _: &mut Window, cx: &mut Context<Self>| later(work, reply, cx);
+                        self.ask_first(what, title, lines, Some(tab), reply.clone(), window, cx, run)
+                    } else {
+                        later(work, &reply, cx)
+                    }
+                }
+            },
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
                 args.flags.get("--file").map(String::as_str),
