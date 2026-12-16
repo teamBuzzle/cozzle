@@ -186,12 +186,13 @@ fn tab_select_focus_rename_and_close(cx: &mut TestAppContext) {
     app.command(cx, None, &["tab", "rename", &id]).unwrap();
     assert_eq!(title(&app, cx), None, "an empty name restores the default");
 
+    app.at_prompt(cx, second);
     app.command(cx, None, &["tab", "close", &id]).unwrap();
     assert_eq!(app.read(cx, |a, _| a.find_tab(second)), None);
 }
 
 #[gpui_kit::test]
-fn an_agent_closes_a_running_terminal_without_asking_but_the_user_is_asked(
+fn a_command_never_prompts_for_a_running_terminal_but_the_user_is_asked(
     cx: &mut TestAppContext,
 ) {
     let repo = Repo::new("cmd-close-busy");
@@ -204,8 +205,10 @@ fn an_agent_closes_a_running_terminal_without_asking_but_the_user_is_asked(
     };
 
     let agent_closes = busy_terminal(&app, cx);
-    app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap();
-    assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_none()), "closed at once");
+    app.front(cx, agent_closes, "vim");
+    let error = app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap_err();
+    assert!(error.contains(&format!("tab {agent_closes}")), "{error}");
+    assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_some()), "the user's program runs on");
     assert!(app.read(cx, |a, _| a.close_prompt.is_none()));
     assert!(!cx.has_pending_prompt(), "the user is not asked");
 
@@ -221,7 +224,7 @@ fn an_agent_close_refuses_unsaved_edits(cx: &mut TestAppContext) {
     let app = test_ui::open_app(cx, &[&repo.work]);
     let id = ids(&app, cx, 0)[0];
     app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty = true);
-    assert!(app.command(cx, None, &["tab", "close", &id.to_string()]).is_err());
+    assert!(app.command(cx, None, &["tab", "close", &id.to_string()]).unwrap_err().contains("unsaved changes"));
     assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "the edits stay");
 }
 
@@ -235,6 +238,156 @@ fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
     assert!(app.command(cx, None, &["tab", "close", "self"]).is_err(), "no calling tab");
     assert!(app.command(cx, None, &["tab", "select", "abc"]).is_err());
     assert!(app.command(cx, None, &["tab", "dance"]).unwrap_err().contains("dance"));
+}
+
+#[gpui_kit::test]
+fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabnoid");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    for op in [
+        "close", "select", "focus", "split", "rename", "run", "send", "clear", "read", "status", "cwd",
+        "save", "reload", "move",
+    ] {
+        for args in [&["tab", op][..], &["tab", op, ""], &["tab", op, "", "x"]] {
+            let error = app.command(cx, Some(me), args).unwrap_err();
+            assert!(error.contains(&format!("tab {op} <id")), "{args:?}: {error}");
+        }
+    }
+    assert_eq!(ids(&app, cx, 0), [me], "the calling tab stays");
+    assert!(app.command(cx, Some(me), &["workspace", "close", ""]).is_err());
+    let error = app.command(cx, Some(me), &["browser", "open", "--tab", "", "https://example.com"]).unwrap_err();
+    assert!(error.contains("--tab <id>"), "{error}");
+    assert_eq!(ids(&app, cx, 0), [me], "no new tab either");
+}
+
+#[gpui_kit::test]
+fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeother");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    let key = Some(input_key(&app, cx, me));
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let user = *ids(&app, cx, 0).last().expect("the user's tab");
+    app.started(cx, user);
+    let close = |cx: &mut TestAppContext, id: usize, caller: Option<usize>, key: Option<String>| {
+        let rx = send(&app, cx, &["tab", "close", &id.to_string()], caller, None, key);
+        answer(cx, &app, rx)
+    };
+    // The exception for the command itself is only for the caller's own tab.
+    for name in ["cozzle", "vim"] {
+        app.front(cx, user, name);
+        // Proven, unknown, and only claiming to be the tab itself.
+        for (caller, key) in [(Some(me), key.clone()), (None, None), (Some(user), None)] {
+            let error = close(cx, user, caller, key).unwrap_err();
+            assert!(error.contains(name) && error.contains(&format!("tab {user}")), "{error}");
+        }
+    }
+    // Only the tab's own shell at its prompt counts as nothing running: not a shell with a script, not
+    // one started in it, and not one cozzle knows nothing about.
+    let own = std::process::id();
+    for (pid, argv) in [(own, &["zsh", "deploy.sh"][..]), (own, &["zsh", "-c", "deploy"]), (42, &["zsh"])] {
+        app.front_shell(cx, user, pid, argv);
+        assert!(close(cx, user, Some(me), key.clone()).is_err(), "{pid} {argv:?}");
+    }
+    app.at_prompt(cx, user);
+    crate::shell_front::set_root(user, None);
+    assert!(close(cx, user, Some(me), key.clone()).is_err(), "an unknown shell");
+    app.front(cx, user, "vim");
+    assert!(!test_ui::shell_closed(user));
+    // "Allow for This Tab" covers closing it, for the proven caller only.
+    app.act(cx, move |a, _, _| a.tab_grants.insert((me, user)));
+    assert!(close(cx, user, Some(me), None).is_err());
+    close(cx, user, Some(me), key.clone()).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));
+    // A tab at its prompt closes for anyone.
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let idle = *ids(&app, cx, 0).last().expect("the new tab");
+    app.at_prompt(cx, idle);
+    close(cx, idle, None, None).unwrap();
+}
+
+#[gpui_kit::test]
+fn closing_a_leader_spares_the_programs_of_its_teammates(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeleader");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let leader = ids(&app, cx, 0)[0];
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let other = *ids(&app, cx, 0).last().expect("the other tab");
+    let call = |cx: &mut TestAppContext, args: &[&str], caller: usize| {
+        let key = Some(input_key(&app, cx, caller));
+        let rx = send(&app, cx, args, Some(caller), None, key);
+        answer(cx, &app, rx)
+    };
+    let mate = call(cx, &["team", "split"], leader).unwrap();
+    let mate: usize = mate.as_str().unwrap()[1..].parse().unwrap();
+    app.started(cx, mate);
+    app.front(cx, mate, "claude");
+    app.at_prompt(cx, leader);
+    let target = leader.to_string();
+    for caller in [other, mate] {
+        let error = call(cx, &["tab", "close", &target], caller).unwrap_err();
+        assert!(error.contains("claude") && error.contains(&mate.to_string()), "{error}");
+    }
+    assert!(!test_ui::shell_closed(mate));
+    // The leader opened its teammates, so they may end with it.
+    call(cx, &["tab", "close", "self"], leader).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(mate));
+}
+
+#[gpui_kit::test]
+fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeself");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    app.started(cx, me);
+    let made = app.command(cx, Some(me), &["tab", "new"]).unwrap();
+    assert_eq!(made["tab"], made["id"], "the id under the name `browser open` uses");
+    let own = made["tab"].as_u64().unwrap() as usize;
+    app.started(cx, own);
+    app.front(cx, me, "claude");
+    app.front(cx, own, "make");
+    for id in ["self".to_owned(), me.to_string()] {
+        let error = app.command(cx, Some(me), &["tab", "close", &id]).unwrap_err();
+        assert!(error.contains("claude"), "{error}");
+    }
+    assert!(app.read(cx, |a, _| a.find_tab(me).is_some()));
+    // A tab the agent opened closes without a question, and its shell is ended.
+    app.command(cx, Some(me), &["tab", "close", &own.to_string()]).unwrap();
+    assert!(app.read(cx, |a, _| a.find_tab(own).is_none()));
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(own));
+    assert!(!test_ui::shell_closed(me));
+    app.at_prompt(cx, me);
+    app.command(cx, Some(me), &["tab", "close", "self"]).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(me));
+}
+
+#[gpui_kit::test]
+fn closing_a_workspace_ends_its_shells(cx: &mut TestAppContext) {
+    let (a, b) = (Repo::new("cmd-wsend-a"), Repo::new("cmd-wsend-b"));
+    let app = test_ui::open_app(cx, &[&a.work, &b.work]);
+    let id = ids(&app, cx, 1)[0];
+    app.command(cx, None, &["workspace", "select", "2"]).unwrap();
+    // Refused as a whole while the user's program runs in one of its tabs.
+    app.front(cx, id, "vim");
+    let error = app.command(cx, None, &["workspace", "close", "2"]).unwrap_err();
+    assert!(error.contains("vim") && error.contains(&format!("tab {id}")), "{error}");
+    assert!(!test_ui::shell_closed(id));
+    app.at_prompt(cx, id);
+    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(id));
+}
+
+#[gpui_kit::test]
+fn workspace_close_leaves_unsaved_edits_to_the_save_prompt(cx: &mut TestAppContext) {
+    let (a, b) = (Repo::new("cmd-wsdirty-a"), Repo::new("cmd-wsdirty-b"));
+    let app = test_ui::open_app(cx, &[&a.work, &b.work]);
+    let id = ids(&app, cx, 1)[0];
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty = true);
+    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    test_ui::settle(cx, app.window);
+    assert!(cx.has_pending_prompt(), "the user is asked");
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "the edits stay");
 }
 
 #[gpui_kit::test]
@@ -254,6 +407,8 @@ fn workspace_open_select_list_and_close(cx: &mut TestAppContext) {
     assert_eq!(list[0]["active"], true);
     assert_eq!(list[1]["root"], json!(b.work.display().to_string()));
 
+    let shell = ids(&app, cx, 1)[0];
+    app.at_prompt(cx, shell);
     app.command(cx, None, &["workspace", "close", "2"]).unwrap();
     assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
 }
@@ -559,6 +714,7 @@ fn team_commands_act_only_for_a_proven_leader(cx: &mut TestAppContext) {
     let me = leader.to_string();
     for op in ["title", "kill", "keys", "respawn"] {
         assert!(team(&app, cx, &["team", op, &me], key.clone()).is_err(), "{op}");
+        assert!(team(&app, cx, &["team", op], key.clone()).unwrap_err().contains("missing tab id"), "{op}");
     }
     assert!(team(&app, cx, &["team", "respawn", &target], key.clone()).is_err(), "needs --run");
     app.started(cx, mate_id);
@@ -704,10 +860,7 @@ fn tabs_an_agent_opens_name_that_agent_as_their_owner(cx: &mut TestAppContext) {
     run_claude(&app, cx, agent);
     let made = app.command(cx, Some(agent), &["tab", "new", "--name", "server"]).unwrap();
     let server = made["id"].as_u64().unwrap() as usize;
-    // No web view starts in tests: the tab `browser open` makes next has a failed page.
-    app.act(cx, |a, _, _| {
-        a.browser_failed.insert(crate::workspace::Tab::next_id(), "no webview".into());
-    });
+    // No web view starts in tests: the tab stays and shows a failed page.
     assert!(app.command(cx, Some(agent), &["browser", "open", "https://example.com/"]).is_err());
     let list = app.command(cx, None, &["tab", "list"]).unwrap();
     let tabs = list.as_array().unwrap();
@@ -740,4 +893,180 @@ fn tabs_the_user_opens_have_no_owner(cx: &mut TestAppContext) {
     let list = app.command(cx, None, &["tab", "list"]).unwrap();
     assert!(list.as_array().unwrap().iter().all(|t| t["owner"].is_null()));
     assert_eq!(menu_labels(&app, cx, id)[0], crate::i18n::tr("app.tab.rename"));
+}
+
+/// The store holds its answer back, as macOS does while it asks the user for keychain access.
+#[gpui_kit::test]
+fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut TestAppContext) {
+    use crate::logins::{Login, Secret, fake_store};
+    let repo = Repo::new("cmd-login-wait");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let account = "https://wait.test a";
+    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new() }).unwrap();
+    let read = |cx: &mut TestAppContext, page: Option<&'static str>| {
+        let login =
+            Login { origin: "https://wait.test".into(), username: "a".into(), note: String::new(), totp: false };
+        let (tx, rx) = smol::channel::bounded(1);
+        cx.spawn(async move |mut cx| {
+            let result = super::read_login(&login, 1000, |_| page.map(str::to_owned), &mut cx).await;
+            tx.try_send(result.map(|s| s.password == "hidden-word")).ok();
+        })
+        .detach();
+        rx
+    };
+    let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<bool, String>>| {
+        let mut got = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            got = rx.try_recv().ok();
+            got.is_some()
+        });
+        got.unwrap()
+    };
+
+    // No answer: the window keeps working, and the caller hears why in time.
+    fake_store::hold(account, true);
+    let late = read(cx, Some("https://wait.test/login"));
+    app.command(cx, None, &["status"]).expect("the window answers");
+    assert!(late.try_recv().is_err());
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    let error = answer(cx, &late).unwrap_err();
+    assert_eq!(error, crate::i18n::tr("logins.waiting"));
+    assert!(error.contains("macOS") && !error.contains("hidden-word"));
+    // The secret that comes after that reaches nobody.
+    fake_store::hold(account, false);
+    test_ui::settle(cx, app.window);
+    assert!(late.try_recv().is_err());
+
+    // In time, for the site it belongs to.
+    let rx = read(cx, Some("https://wait.test/login"));
+    assert_eq!(answer(cx, &rx), Ok(true));
+    // The page went to another site during the wait, or the tab was closed.
+    for page in [Some("https://evil.test/login"), Some("http://wait.test/login"), Some("https://sub.wait.test/"), None] {
+        let rx = read(cx, page);
+        assert!(answer(cx, &rx).is_err(), "{page:?}");
+    }
+}
+
+/// `browser login save`: the caller hears in time, and the save the user allowed still finishes.
+#[gpui_kit::test]
+fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
+    use crate::logins::{Secret, fake_store, for_origin};
+    let repo = Repo::new("cmd-login-save");
+    let settings = r#"{ "systemNotifications": false, "keepAwake": false, "browser": { "agentLoginConfirm": false } }"#;
+    let app = test_ui::open_app_with(cx, &[&repo.work], settings);
+    let (tab, key) = app.read(cx, |a, _| (a.workspaces[0].tabs[0].id, a.workspaces[0].tabs[0].input_key.clone()));
+    let save_from = |cx: &mut TestAppContext, user: &str, tab_key: Option<String>| {
+        let (tx, rx) = smol::channel::unbounded();
+        let args = ["browser", "login", "save", "--site", "https://save.test", "--username", user, "--timeout", "1000"];
+        let request = crate::ipc::Request {
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            tab: Some(tab),
+            term: None,
+            secret: Some(Secret { password: "hidden-word".into(), totp: String::new() }),
+            scope: None,
+            tab_key,
+        };
+        app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+        rx
+    };
+    let save = |cx: &mut TestAppContext, user: &str| save_from(cx, user, Some(key.clone()));
+    let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<Value, String>>| {
+        let mut got = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            got = rx.try_recv().ok();
+            got.is_some()
+        });
+        got.unwrap()
+    };
+    let rx = save(cx, "quick");
+    let saved = answer(cx, &rx).expect("saved");
+    assert!(saved["saved"] == true && !saved.to_string().contains("hidden-word"), "{saved}");
+
+    fake_store::hold("https://save.test slow", true);
+    let rx = save(cx, "slow");
+    app.command(cx, None, &["tab", "list"]).expect("the window answers");
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    assert_eq!(answer(cx, &rx).unwrap_err(), crate::i18n::tr("logins.waiting"));
+    assert_eq!(for_origin("https://save.test").len(), 1);
+    fake_store::hold("https://save.test slow", false);
+    test_ui::wait_until(cx, app.window, |_| for_origin("https://save.test").len() == 2);
+
+    // A caller that only names the tab does not get its setting: the user is asked.
+    let rx = save_from(cx, "named", None);
+    assert!(answer(cx, &rx).is_err());
+    assert_eq!(for_origin("https://save.test").len(), 2);
+
+    // An agent still cannot replace a saved login.
+    let rx = save(cx, "quick");
+    assert!(answer(cx, &rx).is_err());
+}
+
+/// The save bar: an update keeps the note and the two-factor secret, and says why it failed.
+#[gpui_kit::test]
+fn the_save_bar_updates_only_the_password(cx: &mut TestAppContext) {
+    use crate::logins::{Login, Secret, fake_store, for_origin, save_offered, upsert};
+    cx.executor().allow_parking();
+    let site = || "https://bar.test".to_owned();
+    let secret = |password: &str, totp: &str| Secret { password: password.into(), totp: totp.into() };
+    let login = Login { origin: site(), username: "a".into(), note: "mine".into(), totp: true };
+    smol::block_on(async {
+        upsert(None, login, Some(secret("old", "code"))).await.unwrap();
+        save_offered(site(), "a".into(), secret("new", ""), true).await.unwrap();
+        assert_eq!(fake_store::get("", "https://bar.test a").unwrap(), secret("new", "code"));
+        assert!(for_origin(&site()).iter().all(|l| l.note == "mine" && l.totp));
+        save_offered(site(), "b".into(), secret("other", ""), false).await.unwrap();
+        assert_eq!(for_origin(&site()).len(), 2);
+        // The old secret cannot be read: nothing is overwritten.
+        fake_store::delete("", "https://bar.test a").unwrap();
+        assert!(save_offered(site(), "a".into(), secret("lost", ""), true).await.is_err());
+        assert!(fake_store::get("", "https://bar.test a").is_err());
+    });
+}
+
+#[gpui_kit::test]
+fn a_read_that_overlaps_a_fill_is_dropped(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fills = Arc::new(AtomicU64::new(3));
+    let dir = test_ui::config_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let shot = dir.join("shot.png");
+    for fills_during in [false, true] {
+        std::fs::write(&shot, "png").unwrap();
+        let (tx, rx) = smol::channel::bounded(1);
+        let count = fills.clone();
+        let reply = cx.update(|cx| super::unless_filled(tx, move |_| count.load(Ordering::Relaxed), cx));
+        if fills_during {
+            fills.fetch_add(1, Ordering::Relaxed);
+        }
+        reply.try_send(Ok(json!({ "path": shot, "html": "hidden-word" }))).unwrap();
+        cx.run_until_parked();
+        let answer = rx.try_recv().expect("answered");
+        assert_eq!(answer.is_err(), fills_during);
+        assert_eq!(shot.exists(), !fills_during);
+        assert!(answer.err().is_none_or(|e| !e.contains("hidden-word")));
+    }
+}
+
+/// The window reads the list while the store thread writes it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_login_list_is_replaced_whole_and_keeps_its_permissions(cx: &mut TestAppContext) {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    use crate::logins::{Login, Secret, load, upsert};
+    cx.executor().allow_parking();
+    let file = test_ui::config_dir().join("logins.json");
+    let add = |user: &str| {
+        let login = Login { origin: "https://list.test".into(), username: user.into(), note: String::new(), totp: false };
+        smol::block_on(upsert(None, login, Some(Secret { password: "x".into(), totp: String::new() }))).unwrap();
+    };
+    add("a");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let before = std::fs::metadata(&file).unwrap();
+    add("b");
+    let after = std::fs::metadata(&file).unwrap();
+    assert_ne!(before.ino(), after.ino(), "a new file took its place");
+    assert_eq!(after.permissions().mode() & 0o777, 0o600);
+    assert_eq!(load().len(), 2);
 }

@@ -156,7 +156,7 @@ fn a_notification_click_and_an_option_digit_go_where_they_point(cx: &mut TestApp
     crate::notify::simulate_click(crate::notify::Click {
         alert: Some(id),
         target: Some(crate::notify::Target::Workspace(one.clone())),
-        answer: None,
+        deny: None,
     });
     test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.active_workspace == 0));
     assert!(app.read(cx, |a, _| a.alerts[0].read), "the clicked alert is read");

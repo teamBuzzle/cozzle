@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/cozzle/releases). O app não é assinado com um Apple Developer ID, então o macOS bloqueia a primeira abertura, e a partir do macOS 15 clicar com o botão direito → Abrir não resolve mais. O comando de instalação e o Homebrew evitam isso porque removem o atributo de quarentena do download. Com o `.dmg`, tente abrir o cozzle uma vez, depois vá em Ajustes do Sistema → Privacidade e Segurança e clique em **Abrir Mesmo Assim**, ou rode `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1). O mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode de novo ou clique em **Atualizar Agora** no cartão de atualização, que substitui os dois arquivos no lugar.
+**Linux** (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1). O mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode de novo ou clique em **Atualizar Agora** no cartão de atualização, que substitui os dois arquivos no lugar. Para instalar para todos os usuários com o gerenciador de pacotes, baixe o `.deb` (Ubuntu 24.04 ou mais recente, Debian 13) ou o `.rpm` (Fedora 44 ou mais recente) em [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) e rode `sudo apt install ./cozzle_*.deb` ou `sudo dnf install ./cozzle-*.rpm` ([detalhes](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
 
 **Windows** (x86_64). Baixe `cozzle-v<versão>-windows-x86_64.zip` em [Releases](https://github.com/teamBuzzle/cozzle/releases), descompacte e rode `cozzle.exe`. Os binários não têm assinatura de código, então o SmartScreen pode avisar na primeira execução (Mais informações → Executar assim mesmo).
 
@@ -96,7 +96,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <ul>
         <li>Os desenhos continuam na página depois de recarregar ou reiniciar, até a aba ir para outro endereço ou o agente apagá-los.</li>
         <li><b>Modo Design</b>: clique em um elemento e descreva a mudança; seu agente recebe o seletor, os estilos e uma captura.</li>
-        <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes.</li>
+        <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes, com um selo WebMCP na barra de endereço que mostra a lista.</li>
         <li>Formulários que um site marca para agentes também viram ferramentas de página: o agente preenche o formulário, e você confere e envia, a menos que o site permita o envio. Se as ferramentas de página de um site estiverem mal configuradas, o cozzle mostra os problemas ao agente e no console da página.</li>
         <li>Os logins salvos ficam nas Chaves do macOS, ou em um cofre criptografado no Linux e no Windows. Os agentes podem preenchê-los no site exato, mas nunca os veem, e quando você entra à mão uma barra oferece salvar a senha.</li>
         <li>Só você pode iniciar um pedido de chave-senha, nunca um agente. No macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm.</li>
@@ -138,6 +138,8 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
+        <li>As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local. Um SVG alterna entre imagem e texto.</li>
+        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Os erros vêm em linguagem simples e com uma saída: <b>Recarregar do disco</b> ou <b>Manter minhas alterações</b> quando um arquivo mudou no disco, <b>Tentar novamente</b> quando um salvamento falha. Abas não salvas ficam marcadas e perguntam antes de fechar.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mais →</a></p>
@@ -180,7 +182,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Rode `claude` ou `codex` em um terminal do cozzle, como sempre. O cozzle explica ao agente como usar o navegador, os terminais e o editor; não há nada para configurar.
 - A aba de cada agente mostra o branch e um selo **Trabalhando**, **Aguardando Resposta** ou **Concluído**. As abas contam as notificações não lidas, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
-- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. No macOS, no Linux e no Windows, a notificação do sistema também tem os botões ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. O cartão mostra o pedido inteiro, e no macOS, no Linux e no Windows a notificação do sistema tem **Negar** ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Enquanto o pedido do agente não está visível no terminal dele, os botões do cartão ficam desligados e ele mostra **Responda no terminal**. Eles voltam quando o pedido aparece.
 - Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa.
 - Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder.

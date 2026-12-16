@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않아요. 위 설치 명령과 Homebrew는 내려받은 파일의 격리 표시를 지우니 이 단계가 필요 없어요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
 
-**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요.
+**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치하려면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `.deb`(Ubuntu 24.04 이상, Debian 13)나 `.rpm`(Fedora 44 이상)을 받아 `sudo apt install ./cozzle_*.deb` 또는 `sudo dnf install ./cozzle-*.rpm`을 실행하세요([자세히](docs/wiki/Getting-Started-ko.md#deb-rpm으로-설치하기-linux)).
 
 **Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
@@ -96,7 +96,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       <ul>
         <li>그린 표시는 페이지를 새로 고치거나 cozzle을 다시 켜도 남아요. 탭이 다른 주소로 가거나 에이전트가 지우면 사라져요.</li>
         <li><b>디자인 모드</b>: 요소를 누르고 바꿀 내용을 적으면 에이전트가 그 요소의 선택자·스타일·스크린샷을 받아요.</li>
-        <li>모바일·태블릿·PC·TV 화면 크기, 그리고 사이트가 에이전트용 도구를 내놓으면 쓰는 페이지 도구(WebMCP).</li>
+        <li>모바일·태블릿·PC·TV 화면 크기, 그리고 사이트가 에이전트용 도구를 내놓으면 쓰는 페이지 도구(WebMCP). 도구가 있으면 주소 칸에 WebMCP 배지가 뜨고, 누르면 목록이 나와요.</li>
         <li>사이트가 에이전트용으로 표시한 폼도 페이지 도구가 돼요. 에이전트가 폼을 채우면 내가 확인하고 제출해요. 사이트가 허락한 폼만 에이전트가 바로 제출해요. 사이트의 페이지 도구 설정이 잘못되면 cozzle이 그 문제를 에이전트와 페이지 콘솔에 알려 줘요.</li>
         <li>저장한 로그인은 macOS에서는 키체인에, Linux와 Windows에서는 암호화한 보관함에 있어요. 에이전트는 정확히 그 사이트에서 채우기만 하고 비밀번호를 보지 못해요. 직접 로그인하면 비밀번호를 저장할지 묻는 막대가 떠요.</li>
         <li>패스키 요청은 사용자만 시작할 수 있고 에이전트는 못 해요. macOS에서는 Apple의 패스키 권한이 든 빌드가 필요한데, 지금 릴리스에는 없어요.</li>
@@ -138,6 +138,8 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
         <li>선택해서 켜는 Vim 키, 그리고 Python과 C·C++·Rust·Swift 디버거.</li>
         <li>커서 줄을 누가, 언제, 어느 커밋에서 바꿨는지 보여 줘요.</li>
         <li>20MB까지 편집하고 50MB까지 읽기 전용으로 열어요. 입력이 느려질 만한 곳에서는 긴 줄 바꿈과 언어 서버를 꺼요.</li>
+        <li>이미지는 확대·축소와 애니메이션을 지원하는 뷰어로 열려요. 크기, 색상, 카메라, 촬영일, 위치 같은 세부사항도 보여요. SVG는 그림과 글을 오가며 볼 수 있어요.</li>
+        <li>터미널에 나온 이미지 경로에 포인터를 잠시 두면 옆에 그림이 보이고, ⌘클릭하면 뷰어로 열려요.</li>
         <li>오류는 쉬운 말과 할 일로 알려 줘요. 파일이 디스크에서 바뀌면 <b>디스크에서 다시 읽기</b>나 <b>내 변경 유지</b>, 저장에 실패하면 <b>다시 시도</b>. 저장하지 않은 탭은 표시가 붙고 닫을 때 먼저 물어요.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md">더 보기 →</a></p>
@@ -180,7 +182,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 **에이전트와 알림** ([자세히](docs/wiki/AI-Agents-ko.md))
 - cozzle 터미널에서 평소처럼 `claude`나 `codex`를 실행하세요. 브라우저·터미널·편집기 쓰는 법은 cozzle이 에이전트에게 알려 주니 따로 설정할 것이 없어요.
 - 에이전트 탭에 브랜치와 **작업 중**, **입력 대기**, **마침** 표시가 붙어요. 탭마다 읽지 않은 알림 수가 붙고, 알림 맨 위 **확인할 것**에 답을 기다리는 요청이 모두 모여요.
-- 권한 요청, 질문, 계획 승인은 **허용**, **세션 동안 허용**, **거부**나 선택지가 있는 카드로 뜨고, **터미널로 이동**을 누르면 물어 온 탭으로 가요. macOS, Linux, Windows 모두 시스템 알림에도 단추가 있어요([자세히](docs/wiki/AI-Agents-ko.md#권한과-질문에-앱에서-답하기)).
+- 권한 요청, 질문, 계획 승인은 **허용**, **세션 동안 허용**, **거부**나 선택지가 있는 카드로 뜨고, **터미널로 이동**을 누르면 물어 온 탭으로 가요. 카드는 요청을 끝까지 보여 주고, macOS, Linux, Windows의 시스템 알림에는 **거부** 단추가 있어요([자세히](docs/wiki/AI-Agents-ko.md#권한과-질문에-앱에서-답하기)).
 - 터미널에 에이전트의 물음이 떠 있지 않은 동안에는 카드 단추가 꺼지고 **터미널에서 답하세요**가 보여요. 물음이 뜨면 단추가 다시 켜져요.
 - 차례를 마쳤을 때, 요청이 왔을 때, 실패했을 때 시스템 알림이 오고, 종류별로 알림과 소리를 끌 수 있어요([자세히](docs/wiki/Settings-ko.md#일반)). 여러 탭이 같은 Claude Code 세션을 이어 받으면 가장 나중 탭만 알려요.
 - 서브에이전트는 자신을 띄운 탭 아래에 상태와 함께 보이고, 누르면 읽기 전용 실시간 기록이 리드 옆에 열려요([자세히](docs/wiki/AI-Agents-ko.md#서브에이전트)). 에이전트 팀의 팀원은 리드 옆 탭으로 열려요.

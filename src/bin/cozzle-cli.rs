@@ -49,6 +49,10 @@ mod pty_proto;
 #[path = "../pty_host.rs"]
 mod pty_host;
 
+#[path = "../process_info.rs"]
+#[allow(dead_code)]
+mod process_info;
+
 #[path = "../program_status.rs"]
 mod program_status;
 
@@ -663,6 +667,15 @@ fn absolute_open_path(args: &[String]) -> Vec<String> {
                 }
             }
             i += 1;
+        }
+        return out;
+    }
+    // `media info <file>` too.
+    if args.first().map(String::as_str) == Some("media") {
+        if let Some(path) = out.get_mut(2)
+            && let Ok(full) = std::path::absolute(&*path)
+        {
+            *path = full.to_string_lossy().into_owned();
         }
         return out;
     }
@@ -1384,6 +1397,7 @@ fn hold_in_app(ask: &agent_ask::Ask, limit_secs: u64) -> Held {
     let mut body = json!({
         "tab": std::env::var("COZZLE_TAB").ok(),
         "term": std::env::var("COZZLE_TERM").ok(),
+        "tab_key": std::env::var("COZZLE_TAB_KEY").ok(),
         "args": ["ask", ask.to_json().to_string()],
     });
     // 앱이 `HOLD`마다 "다시 물어라"로 놓아준다. 같은 열쇠로 다시 물어 같은 카드를 잇는다.
@@ -1681,6 +1695,8 @@ mod tests {
             absolute_open_path(&args(&["tab", "x"])),
             args(&["tab", "x"])
         );
+        let out = absolute_open_path(&args(&["media", "info", "a.png"]));
+        assert!(std::path::Path::new(&out[2]).is_absolute());
         let out = absolute_open_path(&args(&["diagnostics", "--severity", "error", "--file", "src/a.ts"]));
         assert_eq!(&out[..4], &args(&["diagnostics", "--severity", "error", "--file"])[..]);
         let path = std::path::Path::new(&out[4]);

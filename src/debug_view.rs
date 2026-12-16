@@ -8,6 +8,7 @@ use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState, Rop
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::approval::{Approval, Decision};
 use super::asks::DEBUG_EVAL_KEY;
 use super::commands::{Answer, Args};
 use super::{CozzleApp, Panel, ROW_HEIGHT, icon, section_label, tip};
@@ -758,7 +759,6 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         me: Option<(usize, usize)>,
-        caller: Option<(usize, usize)>,
         reply: &crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -779,8 +779,8 @@ impl CozzleApp {
                 let alive: HashSet<usize> =
                     self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
                 self.debug.eval_grants.retain(|c| alive.contains(c));
-                let root = self.workspaces[caller.map_or(self.active_workspace, |(w, _)| w)].root.clone();
-                let (actor, _) = crate::audit::caller();
+                let root = self.workspaces[me.map_or(self.active_workspace, |(w, _)| w)].root.clone();
+                let actor = super::approval::proved_actor(me_id);
                 // The expression stays out of the log, like typed text for `tab.input`.
                 let audit = move |decision: &str| {
                     let detail = serde_json::json!({ "session": session_name(&root), "decision": decision });
@@ -807,55 +807,31 @@ impl CozzleApp {
         audit: impl Fn(&str) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let ask = serde_json::json!({
-            "key": format!("{DEBUG_EVAL_KEY}{}:{}", caller_id.unwrap_or(usize::MAX), &crate::ipc::token()[..8]),
-            "tool": tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
-            // Escaped like the launch prompt: hidden characters and line breaks show.
-            "detail": config::shown(&expression),
-            "questions": [],
-            "rule": false,
-            // Answered through the reply channel, not by typing into a terminal.
-            "background": true,
-        })
-        .to_string();
-        let (tx, rx) = smol::channel::unbounded();
-        self.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
+        let approval = Approval {
+            kind: DEBUG_EVAL_KEY,
+            title: tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
+            lines: vec![expression.clone()],
+        };
+        let asking = reply.clone();
+        let decision = self.ask_user(approval, caller_id, move || !asking.is_closed(), cx);
         cx.spawn(async move |this, cx| {
-            loop {
-                let answer = rx.recv().await.ok().and_then(Result::ok);
-                let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
-                let go_on = this
-                    .update(cx, |this, cx| match answer {
-                        Some("allow" | "allow_tab") if reply.is_closed() => false,
-                        Some(choice @ ("allow" | "allow_tab")) => {
-                            if choice == "allow_tab"
-                                && let Some(caller) = caller_id
-                            {
-                                this.debug.eval_grants.insert(caller);
-                            }
-                            audit(if choice == "allow_tab" { "allowed_tab" } else { "allowed_once" });
-                            run_eval(session.clone(), expression.clone(), reply.clone());
-                            false
-                        }
-                        Some("wait") if !reply.is_closed() => {
-                            this.receive_ask(Some(&ask), caller_id, tx.clone(), cx);
-                            true
-                        }
-                        Some("deny") => {
-                            audit("denied");
-                            reply.try_send(Err("the user declined the evaluation".into())).ok();
-                            false
-                        }
-                        _ => {
-                            reply.try_send(Err("not answered".into())).ok();
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !go_on {
-                    break;
+            let error = match decision.await {
+                allowed @ (Decision::Allowed | Decision::AllowedForTab) => {
+                    let for_tab = allowed == Decision::AllowedForTab;
+                    if let Some(caller) = caller_id.filter(|_| for_tab) {
+                        this.update(cx, |this, _| this.debug.eval_grants.insert(caller)).ok();
+                    }
+                    audit(if for_tab { "allowed_tab" } else { "allowed_once" });
+                    run_eval(session, expression, reply);
+                    return;
                 }
-            }
+                Decision::Denied => {
+                    audit("denied");
+                    "the user declined the evaluation"
+                }
+                Decision::Unanswered => "not answered",
+            };
+            reply.try_send(Err(error.into())).ok();
         })
         .detach();
     }

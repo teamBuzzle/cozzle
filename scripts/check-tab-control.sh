@@ -12,6 +12,8 @@
 #     (e) the audit log has tab.input events with their decisions and none of the typed text
 #     (f) a call that names tab A without A's COZZLE_TAB_KEY is not A: typing into A's tab B asks
 #     (g) `tab new --run` with the same command does not rerun it in an idle tab B may not type into
+#     (h) B may not close A's tab while a script runs in its shell, but may at the prompt; a missing id
+#         closes nothing; closing a tab ends the program in it
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,7 +49,7 @@ dump() { send 'wait 300' 'draw' 'wait 300' 'draw' "dump $tmp/out/$1.json"; wait_
 press() {
   x=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .x + .w / 2 | floor" "$tmp/out/$1.json")
   y=$(jq -r "[.asks.corner[] | select(.name == \"$2\")][0] | .y + .h / 2 | floor" "$tmp/out/$1.json")
-  send "down $x $y" "up $x $y"
+  send 'wait 800' "down $x $y" "up $x $y"
 }
 # Waits for a background CLI call to end and returns its exit status (in this shell, so `wait` works).
 finish() {
@@ -138,6 +140,24 @@ r2=$(as "$b" tab new terminal --name r --run 'echo r-ran' | id_of)
 [ -n "$r1" ] && [ -n "$r2" ] && [ "$r1" != "$r2" ] && ok "g: B got a new tab ($r1, $r2)" || no "g: B reused $r1 ($r2)"
 r3=$(as "$a" tab new terminal --name r --run 'echo r-ran' | id_of)
 [ "$r3" = "$r1" ] && ok "g: A reruns its own tab" || no "g: A did not reuse $r1 ($r3)"
+
+# (h) Closing tabs.
+printf 'echo $$ > %s\nsleep 600\n' "$tmp/script-pid" > "$tmp/script.sh"
+as "$a" tab run "$r1" "sh $tmp/script.sh" > /dev/null
+wait_file "$tmp/script-pid"
+sleep 1
+as "$b" tab close "$r1" > "$tmp/out/h.txt" && no "h: B closed a tab with a running script" || ok "h: refused ($(cat "$tmp/out/h.txt"))"
+as "$a" tab send "$r1" --keys ctrl-c > /dev/null
+sleep 2
+as "$b" tab close "$r1" > "$tmp/out/h.txt" && ok "h: closed at the prompt" || no "h: $(cat "$tmp/out/h.txt")"
+as "$b" tab close > "$tmp/out/h.txt" && no "h: closed without an id" || ok "h: a missing id is an error"
+rm "$tmp/script-pid"
+as "$a" tab run "$c" "sh $tmp/script.sh" > /dev/null
+wait_file "$tmp/script-pid"
+as "$a" tab close "$c" > /dev/null && ok "h: A closed its own tab" || no "h: A could not close its own tab"
+n=0
+while kill -0 "$(cat "$tmp/script-pid")" 2>/dev/null && [ $n -lt 10 ]; do n=$((n + 1)); sleep 1; done
+kill -0 "$(cat "$tmp/script-pid")" 2>/dev/null && no "h: the program still runs" || ok "h: its program ended"
 
 # (e) Audit log.
 log=$tmp/home/.config/cozzle/audit.jsonl

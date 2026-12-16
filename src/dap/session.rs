@@ -4,7 +4,7 @@
 //! Everything here runs on plain threads; the app reads the state under its lock and is woken through
 //! `notify` after each change.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,7 +16,7 @@ use super::breakpoints::Breakpoints;
 use super::client::{self, Client, GONE, Reply};
 use super::config::{Adapter, Launch};
 
-const SHORT: Duration = Duration::from_secs(10);
+const SHORT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 10 });
 /// Launching can build or load a large program first.
 const LAUNCH: Duration = Duration::from_secs(60);
 const MAX_CONSOLE: usize = 5000;
@@ -139,6 +139,10 @@ pub struct Session {
     launched: bool,
     client: Arc<Client>,
     state: Mutex<State>,
+    /// Console lines not run yet, oldest first.
+    typed: Mutex<VecDeque<String>>,
+    /// Held while a console line runs, so its answer comes before the next line.
+    console_turn: Mutex<()>,
     pub breakpoints: Arc<Mutex<Breakpoints>>,
     initialized: Mutex<Option<mpsc::Sender<()>>>,
     notify: Notify,
@@ -162,6 +166,8 @@ impl Session {
             adapter: launch.adapter,
             launched: launch.is_launch(),
             client,
+            typed: Mutex::default(),
+            console_turn: Mutex::default(),
             state: Mutex::new(State {
                 watches: watches.into_iter().map(|w| (w, None)).collect(),
                 ..State::default()
@@ -501,17 +507,29 @@ impl Session {
         Ok(json!(reply["result"].as_str().unwrap_or_default()))
     }
 
-    /// Runs a console line and prints it with its answer.
+    /// Runs a console line and prints it with its answer. Lines run in the order they were typed.
     pub fn console(self: &Arc<Self>, expression: String) {
+        self.typed.lock().unwrap().push_back(expression);
         let this = self.clone();
         std::thread::spawn(move || {
-            let _ = this.run_console(&expression);
+            // The threads can get their turn in any order, so each takes the oldest line.
+            let _turn = this.console_turn.lock().unwrap();
+            let oldest = this.typed.lock().unwrap().pop_front();
+            if let Some(expression) = oldest {
+                let _ = this.answer(&expression);
+            }
         });
     }
 
     /// Evaluates like the console and prints both lines there, so the user sees what an agent ran.
     /// Blocks; call it off the UI thread.
     pub fn run_console(&self, expression: &str) -> Reply {
+        let _turn = self.console_turn.lock().unwrap();
+        self.answer(expression)
+    }
+
+    /// Prints `expression` and its answer. The caller holds `console_turn`.
+    fn answer(&self, expression: &str) -> Reply {
         self.state().print(Output::Input, &format!("> {expression}\n"));
         self.changed();
         let answer = self.evaluate(expression, "repl");

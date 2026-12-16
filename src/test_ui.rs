@@ -264,6 +264,42 @@ impl AppWindow {
         });
     }
 
+    /// Puts program `name` in front of the fake shell of tab `id`.
+    pub fn front(&self, cx: &mut TestAppContext, id: usize, name: &str) {
+        self.started(cx, id);
+        shell_runs(id, Some((42, name)));
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
+            })
+        });
+    }
+
+    /// Puts a shell with process `pid` and `argv` in front of tab `id`, whose own shell is the test
+    /// process.
+    pub fn front_shell(&self, cx: &mut TestAppContext, id: usize, pid: u32, argv: &[&str]) {
+        self.started(cx, id);
+        crate::shell_front::set_root(id, Some(std::process::id()));
+        let shell = gpui_cn::terminal::ForegroundProcess::new(pid, "zsh");
+        let shell = shell.with_shell(true).with_argv(argv.iter().copied());
+        fake(id, |io| io.foreground = Some(shell.clone()));
+        shell_says(id, " ");
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground() == Some(&shell)
+            })
+        });
+    }
+
+    /// The shell of tab `id` waits at its prompt.
+    pub fn at_prompt(&self, cx: &mut TestAppContext, id: usize) {
+        self.front_shell(cx, id, std::process::id(), &["-zsh"]);
+    }
+
     /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would) and
     /// returns the answer. Panics when the request is left unanswered.
     pub fn command(
@@ -308,7 +344,10 @@ impl AppWindow {
 struct FakeIo {
     sink: Option<gpui_cn::terminal::ByteSink>,
     typed: Vec<u8>,
+    /// (columns, rows) of every resize.
+    sizes: Vec<(u16, u16)>,
     exit: Option<i32>,
+    closed: bool,
     foreground: Option<gpui_cn::terminal::ForegroundProcess>,
 }
 
@@ -319,6 +358,20 @@ static FAKES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usi
 fn fake<R>(tab: usize, f: impl FnOnce(&mut FakeIo) -> R) -> R {
     let mut fakes = FAKES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     f(fakes.entry(tab).or_default())
+}
+
+thread_local! {
+    static FAILED_START: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Fake shells started from now on count as failed when they end within `time`. Without this, none
+/// does, however slow the machine is.
+pub(crate) fn set_failed_start_time(time: std::time::Duration) {
+    FAILED_START.set(time);
+}
+
+pub(crate) fn failed_start_time() -> std::time::Duration {
+    FAILED_START.get()
 }
 
 /// The terminal of tab `tab` in tests: no program runs; a test writes its output with `shell_says`
@@ -344,7 +397,8 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
         Ok(bytes.len())
     }
 
-    fn resize(&self, _: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
+    fn resize(&self, size: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
+        fake(self.0, |io| io.sizes.push((size.columns(), size.rows())));
         Ok(())
     }
 
@@ -353,12 +407,18 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
         Ok(code.map(|c| gpui_cn::terminal::ExitStatus::new(Some(c), None::<String>)))
     }
 
-    fn close(&self) {}
+    fn close(&self) {
+        fake(self.0, |io| io.closed = true);
+    }
 
     fn foreground(&self) -> Option<gpui_cn::terminal::ForegroundProcess> {
         fake(self.0, |io| io.foreground.clone())
     }
 }
+
+/// How long to wait for another thread or process. Only a hang gets this far: a busy machine needs
+/// many seconds for what usually takes milliseconds.
+pub(crate) const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The sink of tab `tab`'s fake terminal. The engine starts the source on its own thread, so the
 /// sink can come a moment after the tab.
@@ -368,7 +428,7 @@ fn sink(tab: usize) -> gpui_cn::terminal::ByteSink {
         if let Some(sink) = fake(tab, |io| io.sink.clone()) {
             return sink;
         }
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "the tab's terminal started");
+        assert!(start.elapsed() < LIMIT, "the tab's terminal started");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -388,9 +448,26 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     shell_says(tab, " ");
 }
 
+/// Like `shell_runs`, for a program whose folder matters.
+pub(crate) fn shell_runs_in(tab: usize, pid: u32, name: &str, cwd: &std::path::Path) {
+    let program = gpui_cn::terminal::ForegroundProcess::new(pid, name).with_argv([name]).with_cwd(cwd);
+    fake(tab, |io| io.foreground = Some(program));
+    shell_says(tab, " ");
+}
+
 /// Everything the app typed into the fake shell of tab `tab`.
 pub(crate) fn typed(tab: usize) -> String {
     fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())
+}
+
+/// Whether the app ended the fake shell of tab `tab`.
+pub(crate) fn shell_closed(tab: usize) -> bool {
+    fake(tab, |io| io.closed)
+}
+
+/// Every size the fake shell of tab `tab` was given, oldest first.
+pub(crate) fn sizes(tab: usize) -> Vec<(u16, u16)> {
+    fake(tab, |io| io.sizes.clone())
 }
 
 /// Ends the fake shell of tab `tab` with `code`.
@@ -406,7 +483,6 @@ pub(crate) fn wait_until(
     window: AnyWindowHandle,
     mut done: impl FnMut(&mut TestAppContext) -> bool,
 ) {
-    const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
     let start = std::time::Instant::now();
     loop {
         settle(cx, window);

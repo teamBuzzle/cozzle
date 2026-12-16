@@ -38,7 +38,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and since macOS 15 right-click → Open no longer gets past it. The install command and Homebrew avoid this because they clear the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place.
+**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place. To install for every user with your package manager instead, download the `.deb` (Ubuntu 24.04 or later, Debian 13) or `.rpm` (Fedora 44 or later) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) and run `sudo apt install ./cozzle_*.deb` or `sudo dnf install ./cozzle-*.rpm` ([details](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
 
 **Windows** (x86_64). Download `cozzle-v<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
 
@@ -95,7 +95,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <ul>
         <li>Drawings stay on the page through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
         <li><b>Design Mode</b>: click an element and describe the change; your agent gets its selector, styles and a screenshot.</li>
-        <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents.</li>
+        <li>Device sizes for mobile, tablet, PC and TV, and page tools (WebMCP) when a site offers them to agents, with a WebMCP badge in the address bar that lists them.</li>
         <li>Page tools also come from forms a site marks for agents: the agent fills the form, and you check it and press submit yourself unless the site lets it submit. When a site's page tools are set up wrong, cozzle lists the problems for the agent and in the page console.</li>
         <li>Saved logins stay in the macOS Keychain, or in an encrypted vault on Linux and Windows. Agents can fill them on the exact site but never see them, and after you sign in by hand a bar offers to save the password.</li>
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
@@ -137,6 +137,8 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Optional Vim keys, and a debugger for Python and for C, C++, Rust and Swift.</li>
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>
+        <li>Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place. An SVG switches between picture and text.</li>
+        <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>Errors come in plain words with a fix: <b>Reload from Disk</b> or <b>Keep My Changes</b> when a file changed on disk, <b>Retry</b> when a save fails. Unsaved tabs are marked and ask before closing.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">More →</a></p>
@@ -179,7 +181,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 **Agents and attention** ([details](docs/wiki/AI-Agents.md))
 - Run `claude` or `codex` in a cozzle terminal as usual. cozzle tells the agent how to use the browser, terminals and editor; there is nothing to set up.
 - Each agent's tab shows its branch and a **Working**, **Needs Input** or **Done** badge. Tabs count unread notifications, and **Needs You** collects every open request at the top of Notifications.
-- Permission requests, questions and plan approvals show as a card with **Allow**, **Allow for Session**, **Deny** or the options, and **Go to Terminal** jumps to the tab that asked. The system notification has the buttons too, on macOS, Linux and Windows ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Permission requests, questions and plan approvals show as a card with **Allow**, **Allow for Session**, **Deny** or the options, and **Go to Terminal** jumps to the tab that asked. The card shows the whole request, and the system notification has **Deny**, on macOS, Linux and Windows ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - While the agent's prompt isn't up in its terminal, the card's buttons are off and it says **Answer in the terminal**. They turn on again when the prompt comes up.
 - System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.

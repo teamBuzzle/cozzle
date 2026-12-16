@@ -31,12 +31,12 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 |---|---|---|---|---|
 | 터미널, 에이전트, Git, 파일, 편집기, 찾기, 브라우저 탭, 에이전트 브라우저 명령 | ✓ | ✓ | ✓ | |
 | 관리 정책과 감사 기록 | ✓ | ✓ | ✓ | 구성 프로필, `/etc/cozzle/policy.json`(root 소유), `HKLM\Software\Policies\Buzzle\cozzle` |
-| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를 열어요 |
+| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를, `.deb`·`.rpm`으로 설치했으면 릴리스 페이지를 열어요 |
 | 로그인 정보 저장 | ✓ | ✓ | ✓ | macOS는 키체인, 그 밖에는 암호화한 보관함을 써요. 그곳의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문이에요. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요[^vault] |
 | 에이전트 작업 중 잠자기 막기 | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | 휴지통으로 지우기 | ✓ | ✓ | ✓ | 휴지통, `gio trash`, 휴지통(Recycle Bin) |
 | 알림 | ✓ | ✓ | ✓ | 알림 센터, `notify-send`, 시스템 토스트 |
-| 알림을 눌러 이동, 허용·거부 단추 | ✓ | ✓ | ✓ | Linux는 알림 동작을 써요. Windows 토스트는 cozzle이 내 사용자에게만 등록한 `cozzle:` 링크를 열고, 설치 프로그램이 필요 없어요. [사이드 패널](Side-Panels-ko.md#알림) 참고 |
+| 알림을 눌러 이동, 거부 단추 | ✓ | ✓ | ✓ | Linux는 알림 동작을 써요. Windows 토스트는 cozzle이 내 사용자에게만 등록한 `cozzle:` 링크를 열고, 설치 프로그램이 필요 없어요. [사이드 패널](Side-Panels-ko.md#알림) 참고 |
 | 알림 소리 스위치 | ✓ | — | — | 필요 없음: 그곳에서는 운영체제 알림 설정이 소리를 정해요 |
 | 권한 페이지(카메라, 마이크, 디스크) | ✓ | — | — | 필요 없음: 앱마다 묻는 것은 macOS뿐이에요 |
 | 앱을 다시 켜도 터미널 유지 | ✓ | ✓ | ✓ | 터미널 호스트가 셸을 쥐어요. Windows에서는 셸의 ConPTY를 쥐고 AF_UNIX 소켓(Windows 10 1803 이상)으로 들어요. [터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널) 참고 |
@@ -56,7 +56,7 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 ## 필요한 것
 
 - macOS: 12 이상. 브라우저 별도 세션은 macOS 14, 브라우저 확장은 macOS 15.4부터 돼요.
-- Linux: glibc 2.39 이상과 WebKitGTK 4.1. 앱이 WebKitGTK에 링크되어 있어 없으면 켜지지 않고, 설치 스크립트가 먼저 확인해요. [시작하기](Getting-Started-ko.md)를 보세요.
+- Linux: glibc 2.39 이상과 WebKitGTK 4.1. 앱이 WebKitGTK에 링크되어 있어 없으면 켜지지 않고, 설치 스크립트가 먼저 확인해요. `.deb`는 Ubuntu 24.04·26.04와 Debian 13에서, `.rpm`은 Fedora 44·45에서 시험해요. [시작하기](Getting-Started-ko.md#deb-rpm으로-설치하기-linux)를 보세요.
 - 에이전트 통합에는 zsh, bash, sh 중 하나가 필요해요.
 
 [^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)

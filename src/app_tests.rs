@@ -629,6 +629,8 @@ fn a_session_row_resumes_its_session_in_a_new_tab(cx: &mut TestAppContext) {
     let row = super::session_row_id(&session);
     app.act(cx, move |a, _, cx| {
         a.sessions = vec![session];
+        // The computer running the test may have no agent at all.
+        a.agent_tabs = vec![crate::agent_config::Tool::CLAUDE];
         cx.notify();
     });
     let before = ids(&app, cx, 0).len();

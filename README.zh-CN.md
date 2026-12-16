@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 还可以从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `.dmg`。应用没有 Apple Developer ID 签名，所以 macOS 会阻止首次启动，而且从 macOS 15 起，右键点按 → 打开 也绕不过去。安装命令和 Homebrew 都会清除下载的隔离标记，因此不会遇到这个问题。使用 `.dmg` 时，先尝试打开一次 cozzle，再前往 系统设置 → 隐私与安全性 点按 **仍要打开**，或者运行 `xattr -dr com.apple.quarantine /Applications/cozzle.app`。
 
-**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。
+**Linux**（x86_64 和 aarch64；需要 glibc 2.39 或更高版本，如 Ubuntu 24.04，以及 WebKitGTK 4.1）。同一条命令会把 `cozzle` 和 `cozzle-cli` 放进 `~/.local/bin`，并在 `~/.local/share/applications` 添加菜单项。再次运行即可更新，也可以点更新卡片上的 **立即更新**，它会就地替换这两个文件。要用包管理器为所有用户安装，请从 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) 下载 `.deb`（Ubuntu 24.04 或更高版本、Debian 13）或 `.rpm`（Fedora 44 或更高版本），然后运行 `sudo apt install ./cozzle_*.deb` 或 `sudo dnf install ./cozzle-*.rpm`（[详情](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)）。
 
 **Windows**（x86_64）。从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-v<version>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
 
@@ -96,7 +96,7 @@ brew install --cask teambuzzle/cozzle/cozzle
       <ul>
         <li>画出的标记在重新加载或重启后仍然保留，直到标签页转到其他地址或代理将其清除。</li>
         <li><b>设计模式</b>：点击一个元素并描述要改什么，代理会收到它的选择器、样式和截图。</li>
-        <li>手机、平板、PC 和 TV 的设备尺寸；网站向代理提供页面工具（WebMCP）时也能用上。</li>
+        <li>手机、平板、PC 和 TV 的设备尺寸；网站向代理提供页面工具（WebMCP）时也能用上，点击地址栏的 WebMCP 徽标可查看列表。</li>
         <li>网站为代理标记的表单也会成为页面工具：代理填写表单，由你检查后自己提交；只有网站允许的表单才由代理直接提交。网站的页面工具配置有误时，cozzle 会把问题告诉代理，并写到页面控制台。</li>
         <li>已保存的登录信息在 macOS 上存于钥匙串，在 Linux 和 Windows 上存于加密保险库。代理可以在完全匹配的网站上填入，但永远看不到内容；你手动登录后，会出现询问是否保存密码的提示条。</li>
         <li>通行密钥请求只能由你发起，代理不行。在 macOS 上这需要带有 Apple 通行密钥权限的版本，目前的发行版没有。</li>
@@ -138,6 +138,8 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>可选的 Vim 按键，以及 Python 和 C、C++、Rust、Swift 的调试器。</li>
         <li>光标所在行是谁、何时、在哪个提交中改的。</li>
         <li>不超过 20 MB 的文件可以编辑，不超过 50 MB 的以只读方式打开；会拖慢输入的场合会关闭长行换行和语言服务器。</li>
+        <li>图像在查看器中打开，可缩放、播放动画，并显示尺寸、颜色、相机、日期和位置等详细信息。SVG 可在图像与文本之间切换。</li>
+        <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>错误用通俗的话说明并给出办法：文件在磁盘上被改动时选 <b>从磁盘重新加载</b> 或 <b>保留我的更改</b>，保存失败时选 <b>重试</b>。未保存的标签页带有标记，关闭前会询问。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">更多 →</a></p>
@@ -180,7 +182,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 **代理与提醒**（[详情](docs/wiki/AI-Agents.md)）
 - 照常在 cozzle 终端里运行 `claude` 或 `codex`。cozzle 会告诉代理如何使用浏览器、终端和编辑器，无需任何设置。
 - 每个代理的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
-- 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。在 macOS、Linux 和 Windows 上，系统通知里也有这些按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
+- 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。卡片显示请求的全部内容；在 macOS、Linux 和 Windows 上，系统通知里有 **拒绝** 按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
 - 代理的提示尚未出现在终端时，卡片上的按钮不可用，并显示 **请在终端中回答**。提示出现后按钮恢复可用。
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。

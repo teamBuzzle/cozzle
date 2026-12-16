@@ -107,6 +107,7 @@ Every release signs `SHA256SUMS.txt` with the team's own Ed25519 key and uploads
 - **Update Now** downloads both files, checks the signature with the public key built into cozzle, and then checks the downloaded zip against the signed hash. If either check fails, it deletes the download, installs nothing and says why on the update card. A release without a signature is not installed either, and neither is an older signed release passed off as the latest: the signed file name must carry the advertised version, and that version must be newer than the running one.[^update]
 - The install script checks the signature too when `openssl` can read Ed25519 keys (OpenSSL 3, found on most Linux systems and in Homebrew). The `openssl` that comes with macOS cannot, so there the script checks only the SHA-256 checksum and says so.[^install]
 - Homebrew installs keep updating through `brew`.
+- cozzle never replaces the files of a `.deb` or `.rpm` install: **Update Now** opens the release page, and you install the new package with `apt` or `dnf`. The packages carry no signature of their own, but the signed `SHA256SUMS.txt` covers them.
 - Every release file also has GitHub build provenance: a signed statement that it was built by this repository's release workflow from the tagged commit. Your security team can check any download with `gh attestation verify <file> -R teamBuzzle/cozzle`.
 - The binaries are not yet signed with an Apple Developer ID or a Windows code-signing certificate. If your organization blocks unsigned programs, the provenance and the signed checksums above give your security team what it needs to approve cozzle, or you can build and sign your own copy from source.
 
@@ -146,6 +147,20 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 - Only what you choose in Settings → Extensions is installed. Agents have no command to install or turn on anything. They can only list items with `cozzle browser extensions`.[^extensions]
 - Because you chose the extension, cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
 - A user script runs only on pages that match its `@match` and none of its `@exclude` or `@exclude-match` lines, and only while the tab is still on the site that asked for it.
+
+## Permission requests
+
+Every request for your answer follows the same rules: an agent's permission, typing into a terminal tab, running code in a debugged program, restoring a checkpoint.
+
+- Only the buttons and keys of the card in the cozzle window can allow it. System notifications have only **Deny**. They name the command, file or host, never file contents or other arguments.
+- The card shows all of the request. When it is taller than the card, **Allow** works only after you scroll to its end. A request that was cut or could not be read in full has no **Allow**: answer it in the terminal.
+- Line breaks inside a value, hidden characters and characters that change the reading direction are written out, so a request cannot read as something else.
+- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
+- An agent cannot answer. No command types into a tab that waits for you, a request can be raised or ended only from the tab it belongs to, and a hook cannot raise one under cozzle's own name.
+- When two requests wait in one terminal, neither can be allowed from the card: cozzle cannot tell which one the terminal shows.
+- If what a request is about changes while the card waits, cozzle does nothing or asks again.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
 
 ## Workspace settings file
 

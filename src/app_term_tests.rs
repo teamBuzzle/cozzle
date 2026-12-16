@@ -89,8 +89,6 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
     let dir = Folder::new("term-exit");
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
-    // Past the time under which an exit counts as a failed start.
-    std::thread::sleep(std::time::Duration::from_millis(300));
     test_ui::shell_exits(first, 0);
     wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs.len() == 1));
     assert!(app.read(cx, |a, _| a.alerts.is_empty()), "a normal exit says nothing");
@@ -99,6 +97,8 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
     let dir = Folder::new("term-fail");
+    // Far longer than the app takes to notice the exit, also on a loaded machine.
+    test_ui::set_failed_start_time(std::time::Duration::from_secs(3600));
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     test_ui::shell_exits(first, 3);
@@ -113,6 +113,7 @@ fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
 fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
     let dir = Folder::new("term-send");
     let (app, id) = open(cx, &dir);
+    app.at_prompt(cx, id);
     app.command(cx, Some(id), &["tab", "send", "self", "make test", "--enter"]).expect("a tab types into itself");
     wait_until(cx, app.window, |_| typed(id).contains("make test\r"));
 }
@@ -168,6 +169,7 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     let rx = from_shell(&app, cx, agent, OLD_KEY, &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
     assert!(rx.try_recv().expect("answered at once").is_ok());
     wait_until(cx, app.window, |_| typed(made).contains('\u{3}'));
+    app.at_prompt(cx, agent);
     let status = from_shell(&app, cx, agent, OLD_KEY, &["tab", "status", "self"]);
     assert_eq!(status.try_recv().expect("answered").expect("status")["input"], "allowed");
 
@@ -309,6 +311,49 @@ fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| cx.has_active_drag()));
 }
 
+/// The sizes of tab `id` so far. Typing goes through the engine after a pending resize, so once the
+/// marker arrives no resize is on its way.
+fn settled_sizes(app: &AppWindow, cx: &mut TestAppContext, id: usize, marker: &str) -> Vec<(u16, u16)> {
+    app.act(cx, |a, _, cx| {
+        let (w, t) = a.find_tab(id).expect("open");
+        let terminal = a.workspaces[w].tabs[t].terminal.clone().expect("started");
+        terminal.update(cx, |state, cx| state.send_text(marker, cx));
+    });
+    wait_until(cx, app.window, |_| typed(id).ends_with(marker));
+    test_ui::sizes(id)
+}
+
+#[gpui_kit::test]
+fn switching_workspaces_or_tabs_never_resizes_a_split_terminal(cx: &mut TestAppContext) {
+    let (one, two) = (Folder::new("term-size-one"), Folder::new("term-size-two"));
+    let app = test_ui::open_app(cx, &[&one.0, &two.0]);
+    let left = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+    app.started(cx, left);
+    let whole = *settled_sizes(&app, cx, left, "m0").last().expect("a size");
+
+    // A real change of the visible size still reaches the program.
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    let right = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
+    app.started(cx, right);
+    let before = [left, right].map(|id| settled_sizes(&app, cx, id, "m1"));
+    assert!(before[0].last().expect("a size").0 < whole.0, "{before:?} after {whole:?}");
+
+    for _ in 0..3 {
+        app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+        app.dispatch(cx, crate::shortcuts::SelectWorkspace(0));
+    }
+    // Stay on the other workspace: a hidden terminal keeps its size too.
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+    let hidden = [left, right].map(|id| settled_sizes(&app, cx, id, "m2"));
+    assert_eq!(hidden, before);
+
+    // A tab covered by another tab of its pane.
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(0));
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let covered = [left, right].map(|id| settled_sizes(&app, cx, id, "m3"));
+    assert_eq!(covered, before);
+}
+
 #[gpui_kit::test]
 fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppContext) {
     let dir = Folder::new("term-drop-unsafe");
@@ -323,12 +368,51 @@ fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppConte
         cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
         assert_eq!(typed(id), before);
     }
-    // A program that is not a shell does not change the quoting to another shell's.
-    app.act(cx, |a, _, _| a.user_settings.shell = Some(r"C:\Windows\System32\cmd.exe".into()));
-    runs(&app, cx, id, "node.exe");
-    let at = over(&app, cx, id);
-    drop_files(&app, cx, at, &[r"C:\a&b.png"]);
-    wait_until(cx, app.window, |_| typed(id).ends_with(r#""C:\a&b.png""#));
+}
+
+/// Names that are active in some shell.
+const ACTIVE: [&str; 8] = ["it's$(calc).png", "a$(calc).png", "a`calc`.png", "a%x%.png", "it's.png", "a\".png", "a;calc.png", "a&calc.png"];
+
+/// Drops `name` on tab `id`; what was typed, or None when it was refused.
+fn dropped(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &str) -> Option<String> {
+    let before = typed(id).len();
+    let at = over(app, cx, id);
+    drop_files(app, cx, at, &[name]);
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
+        assert_eq!(typed(id).len(), before, "a refused name is not typed");
+        return None;
+    }
+    wait_until(cx, app.window, |_| typed(id).len() > before);
+    Some(typed(id)[before..].to_owned())
+}
+
+#[gpui_kit::test]
+fn a_drop_follows_only_the_shell_in_front(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop-front");
+    let (app, id) = open(cx, &dir);
+    // What the settings name says nothing about the program that reads the line.
+    for (set, front) in [
+        (Some("nu"), "node"), (Some("cmd.exe"), "node.exe"), (Some("zsh"), "ssh"), (None, "node.exe"), (None, "vim"),
+        (None, "elvish"), (None, "csh"), (None, "no-such-program"),
+    ] {
+        app.act(cx, |a, _, _| a.user_settings.shell = set.map(Into::into));
+        runs(&app, cx, id, front);
+        for name in ACTIVE {
+            assert_eq!(dropped(&app, cx, id, name), None, "{front}: {name}");
+        }
+        assert_eq!(dropped(&app, cx, id, "/내 사진 (1).png").as_deref(), Some("'/내 사진 (1).png'"), "{front}");
+    }
+    for (front, wanted) in [
+        ("zsh", r"'it'\''s$(calc).png'"), ("pwsh", "'it''s$(calc).png'"), ("nu", "\"it's$(calc).png\""),
+        ("cmd.exe", "\"it's$(calc).png\""),
+        ("claude", if cfg!(windows) { "'it''s$(calc).png'" } else { r"'it'\''s$(calc).png'" }),
+    ] {
+        // A changed setting does not matter here either.
+        app.act(cx, |a, _, _| a.user_settings.shell = Some("fish".into()));
+        runs(&app, cx, id, front);
+        assert_eq!(dropped(&app, cx, id, "it's$(calc).png").as_deref(), Some(wanted), "{front}");
+    }
 }
 
 /// What the two-second agent poll read for one tab.
@@ -442,7 +526,7 @@ fn alerts_about_a_closed_tab_are_marked_read(cx: &mut TestAppContext) {
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     let done = turn(&app, cx, 1);
     poll(&app, cx, vec![(id, report(Some(None), true, Some(done)), false, true, false)]);
-    app.act(cx, move |a, _, _| a.close_tabs_now(0, |_, t| t == id));
+    app.act(cx, move |a, _, cx| a.close_tabs_now(0, |_, t| t == id, cx));
     poll(&app, cx, Vec::new());
     assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| al.read)));
 }

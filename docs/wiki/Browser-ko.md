@@ -188,6 +188,9 @@ cozzle browser tools                                   # 지금 페이지의 도
 cozzle browser call search_flights '{"from":"ICN","to":"NRT"}'
 ```
 
+- 페이지에 도구가 하나라도 있으면 주소 칸 맨 앞에 렌치 아이콘과 함께 **WebMCP** 배지가 나타나요. 좁은 칸에서는 아이콘만 보여요. 마우스를 올리면 도구가 몇 개인지 알려 줘요.
+- 배지를 누르면 도구마다 이름, 제목이나 설명, 페이지가 밝힌 **읽기 전용**·**중요 작업** 표시를 볼 수 있어요. 보기만 하는 목록이에요. `Esc`를 누르거나 다른 곳을 누르면 닫혀요. Windows에서는 목록이 열려 있는 동안 페이지가 가려져요.
+- 배지는 페이지를 따라가요. 페이지가 도구를 더하거나 빼면 바뀌고, 다른 페이지가 나타나면 사라져요. 사이트가 안전하거나 검증됐다는 뜻은 아니에요.
 - 도구는 사이트의 단추를 누른 것처럼 페이지 안에서 돌아가요. cozzle은 먼저 입력이 도구 스키마에 맞는지 봐요.
 - `toolname`·`tooldescription` 속성이 있는 폼도 도구예요. 폼의 칸이 도구의 입력이 되고, 칸 설명은 `toolparamdescription`, 칸의 레이블, `aria-description` 순서로 가져와요. 에이전트가 부르면 칸을 채우고 제출 단추에 포커스를 둬요. 내용을 확인하고 제출은 내가 해요. `toolautosubmit`이 있는 폼만 호출이 바로 제출해요.
 - 페이지의 도구 스키마에 문제가 있으면 cozzle이 브라우저 점검 도구처럼 알려 줘요. `toolname`이나 `tooldescription`이 없는 폼, `name`이나 설명이 없는 칸, 잘못된 `pattern`, JSON 객체가 아닌 `registerTool` 스키마가 해당돼요. 에이전트는 `cozzle browser tools`의 `warnings`로 보고, 같은 내용이 페이지 콘솔(개발자 도구와 `cozzle browser console`)에 한 번씩 남아요.

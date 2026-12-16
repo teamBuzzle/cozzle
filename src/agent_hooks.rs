@@ -205,6 +205,8 @@ export const CozzleState = async ({{ client }}) => {{
           question: q?.question ?? q?.header }};
         if (event.type === "permission.asked" && typeof p.id === "string" && canReply) {{
           out.id = p.id;
+          out.patterns = p.patterns ?? [p.pattern];
+          out.metadata = p.metadata;
           out.reply = true;
           ask(out, p.id);
         }} else {{
@@ -243,13 +245,19 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
         ),
         // Only when the plugin can pass the answer on (`opencode_plugin`).
         "opencode" if input["type"] == "permission.asked" && input["reply"] == true => {
-            let id = input["id"].as_str().filter(|id| safe_id(id))?;
-            let pattern = input["pattern"].as_str().unwrap_or_default();
+            input["id"].as_str().filter(|id| safe_id(id))?;
+            // With nothing to show, OpenCode asks in its terminal only.
+            let shown = input["patterns"].as_array().filter(|p| !p.is_empty())?;
+            let text: Option<Vec<&str>> =
+                shown.iter().map(|p| p.as_str().filter(|p| !p.trim().is_empty())).collect();
+            let mut what = json!({ "pattern": text?.join("\n") });
+            if !input["metadata"].is_null() {
+                what["metadata"] = input["metadata"].clone();
+            }
             (
                 input["session_id"].as_str()?,
                 input["permission"].as_str()?,
-                // The request id keeps two asks with the same pattern apart.
-                json!({ "pattern": pattern, "request": id }),
+                what,
             )
         }
         _ => return None,
@@ -268,7 +276,9 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     {
         return None;
     }
-    if let Some(map) = tool_input.as_object_mut() {
+    if tool_input["requestSandboxBypass"] == false
+        && let Some(map) = tool_input.as_object_mut()
+    {
         map.remove("requestSandboxBypass");
     }
     let mut out = json!({
@@ -279,6 +289,10 @@ pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     });
     if let Some(id) = input["agent_id"].as_str().filter(|id| safe_id(id)) {
         out["agent_id"] = id.into();
+    }
+    // The request id keeps two asks with the same pattern apart.
+    if agent == "opencode" {
+        out["request_id"] = input["id"].clone();
     }
     Some(out)
 }
@@ -702,7 +716,7 @@ mod tests {
         let write = request("qwen", "PermissionRequestWrite").unwrap();
         assert_eq!(
             crate::agent_ask::summarize(&write, true).unwrap().detail,
-            "/home/dev/example-app/src/health.ts"
+            "/home/dev/example-app/src/health.ts\ncontent:\n  export const ok = true;"
         );
         // A subagent's request keeps its id; questions stay in the terminal.
         assert_eq!(request("qwen", "SubagentPermissionRequest").unwrap()["agent_id"], "agent-7");
@@ -713,7 +727,7 @@ mod tests {
         let edit = request("copilot", "PermissionRequestEdit").unwrap();
         assert_eq!(
             crate::agent_ask::summarize(&edit, true).unwrap().detail,
-            "/home/dev/example-app/src/app.ts"
+            "/home/dev/example-app/src/app.ts\nold_str: a\nnew_str: b"
         );
         // An allow cannot approve a sandbox escape, so no card offers one.
         assert_eq!(request("copilot", "SandboxBypass"), None);
@@ -738,6 +752,16 @@ mod tests {
         let mut bad = fixture("opencode")["permission_reply"].clone();
         bad["id"] = "a b".into();
         assert_eq!(permission_request("opencode", &bad), None);
+        // Nothing to show: no card.
+        for patterns in [json!(null), json!([]), json!([null]), json!(["ls", " "])] {
+            let mut bad = fixture("opencode")["permission_reply"].clone();
+            bad["patterns"] = patterns;
+            assert_eq!(permission_request("opencode", &bad), None);
+        }
+        let mut edit = fixture("opencode")["permission_reply"].clone();
+        edit["metadata"] = json!({"diff": "-a"});
+        let ask = crate::agent_ask::summarize(&permission_request("opencode", &edit).unwrap(), true).unwrap();
+        assert!(ask.detail.ends_with(r#"metadata: {"diff":"-a"}"#), "{}", ask.detail);
     }
 
     #[test]

@@ -86,8 +86,10 @@ getrandom = "0.4"
 ghostty-vt = { version = "0.9", features = ["png"] }
 toon-format = { version = "0.7.0", default-features = false }
 wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
-# `shot` 기능에서만 창이 그린 화면을 PNG로 쓴다. gpui가 이미 쓰는 판이다.
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+# Image viewer tabs (`media.rs`): the version and formats gpui already builds. `shot` writes PNGs with it.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+# Draws SVG files with no access to other files (`media_svg.rs`) and reads XMP. The version and features gpui builds.
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [dev-dependencies]
 # Property tests for parsers of outside input: they must never panic. Already in the tree.
@@ -112,10 +114,20 @@ harness = false
 name = "fake_dap"
 harness = false
 
+# The program behind the Chromium engine's helper processes.
+[[bin]]
+name = "cozzle-chromium-helper"
+path = "src/bin/cozzle-chromium-helper.rs"
+required-features = ["chromium-engine"]
+
 [features]
 # README 화면 사진용. 창이 그린 한 프레임을 화면 녹화 없이 PNG로 쓴다(`COZZLE_TEST_INPUT`의 `shot`).
 # 릴리스 빌드에는 넣지 않는다.
-shot = ["gpui-cn/test-support", "dep:image"]
+shot = ["gpui-cn/test-support"]
+# The optional Chromium engine for browser tabs (`src/cef_runtime.rs`), macOS only. Off by default and
+# in releases. Building it needs cmake, ninja and `CEF_PATH` (see scripts/chromium-runtime.sh);
+# `--features chromium-engine,cef/dox` type-checks without them.
+chromium-engine = ["dep:cef"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -131,7 +143,7 @@ gtk = "0.18"
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
 # process checks (`pty_proto::alive`, `pty_host::front`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
 # DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
 webview2-com = "0.38"
 windows = "0.61"
@@ -140,6 +152,7 @@ uds_windows = "1.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"], optional = true }
 # 페이지의 인쇄 요청을 다음 메인 큐 차례로 미룬다. 이미 다른 의존성이 쓰는 판이다.
 dispatch2 = "0.3"
 # 로그인 정보의 비밀번호를 키체인에 둔다. 이미 다른 의존성이 쓰는 판이다.

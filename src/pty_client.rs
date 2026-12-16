@@ -47,6 +47,12 @@ pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
 }
 
+/// The state a program in tab `tab` would report.
+#[cfg(test)]
+pub fn set_test_status(tab: usize, state: &str) {
+    set_status(tab, Some(&serde_json::json!({ "state": state })));
+}
+
 fn set_status(tab: usize, v: Option<&Value>) {
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -61,6 +67,12 @@ fn set_status(tab: usize, v: Option<&Value>) {
     }
 }
 
+/// Remembers the process the host started for tab `tab`, from its answer.
+fn set_root(tab: usize, v: &Value) {
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p != 0);
+    crate::shell_front::set_root(tab, pid);
+}
+
 fn set_session(tab: usize, id: Option<u64>) {
     let mut map = lock(&SESSIONS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -68,6 +80,7 @@ fn set_session(tab: usize, id: Option<u64>) {
         Some(id) => map.insert(tab, id),
         None => {
             set_shell_key(tab, None);
+            crate::shell_front::set_root(tab, None);
             map.remove(&tab)
         }
     };
@@ -475,9 +488,13 @@ impl ByteSource for HostPty {
                             let _ = std::fs::remove_file(file);
                         }
                         set_shell_key(self.tab, v["key"].as_str());
+                        set_root(self.tab, &v);
                         break self.attach;
                     }
-                    Some("spawned") => break v["id"].as_u64(),
+                    Some("spawned") => {
+                        set_root(self.tab, &v);
+                        break v["id"].as_u64();
+                    }
                     Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
                     Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
                     Some("status") => set_status(self.tab, Some(&v)),
@@ -676,10 +693,13 @@ impl ByteHandle for Handle {
         Ok(lock(&self.exit).clone())
     }
 
-    /// 탭을 닫으면 셸을 끝낸다. 업데이트로 다시 켜는 중이면 연결만 끊고 셸은 호스트에 둔다.
+    /// Closing the tab ends the shell. While restarting for an update it only disconnects, and the
+    /// shell stays in the host. A shell that already ended gets no `kill`: its pid may be reused.
     fn close(&self) {
         if !DETACH.load(Ordering::Relaxed) {
-            let _ = self.input.send(Frame::Json(json!({"t": "kill"})));
+            if lock(&self.exit).is_none() {
+                let _ = self.input.send(Frame::Json(json!({"t": "kill"})));
+            }
             set_session(self.tab, None);
         }
         self.input.close();
