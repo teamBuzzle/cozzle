@@ -149,7 +149,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <h3>Terminals, tabs and panes</h3>
       <p>Terminal tabs run on the Ghostty engine and can use your Ghostty font and colors. They keep running when cozzle restarts or updates, and each tab is named after what runs in it, such as Claude Code or <code>npm run dev</code>. Split the view into panes, drag tabs between them, and keep several projects open as workspaces.</p>
       <ul>
-        <li>Find in the scrollback, open a link in the cozzle browser or your default browser, and paste an image for the agent to read. Files paste as paths, and a multi-line paste asks first.</li>
+        <li>Find in the scrollback, open a link in the cozzle browser or your default browser, and paste an image for the agent to read. Files you paste or drop onto a terminal go in as paths, and a multi-line paste asks first.</li>
         <li>A right-click menu to copy, paste, clear, split or open a terminal in the same folder; macOS line-editing keys such as <code>⌘←</code> and <code>⌥⌫</code>; settings for font, theme, cursor, bell, scrolling and scrollback.</li>
         <li>Closing a tab with a running program asks first. When you quit with something running, choose <b>End All and Quit</b> or <b>Keep Running in Background</b>.</li>
         <li>Four kinds of tab: terminal, browser, Git graph and file editor. Rename, reorder, duplicate and close them; a tab's icon shows what runs in it. Resize or hide both sidebars.</li>
