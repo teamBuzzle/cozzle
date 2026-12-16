@@ -245,7 +245,7 @@ cozzle のターミナルで次のエージェントを実行すると、cozzle 
 | **Kiro CLI** | `kiro-cli` | 出力と、オンにした場合は通知 | ターミナル内 | — | 最新のセッション | — |
 | **Crush** | `crush` | 出力と、オンにした場合は通知 | ターミナル内 | — | 最新のセッション | — |
 
-サイドバーのサブエージェントは Claude Code と Codex で表示されます。cozzle は起動時に自前のファイルを通してフックを渡すだけで、エージェントの設定やリポジトリを書き換えることはありません。それぞれのつなぎ方は [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels) にあります。
+サイドバーのサブエージェントは Claude Code、Codex、Gemini CLI、Qwen Code、GitHub Copilot CLI、OpenCode で表示されます。cozzle は起動時に自前のファイルを通してフックを渡すだけで、エージェントの設定やリポジトリを書き換えることはありません。それぞれのつなぎ方は [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels) にあります。
 
 ## エージェント向け cozzle CLI
 

@@ -28,6 +28,8 @@
 //! A quiet transcript is never taken as finished. Codex uses the turn events of the rollout
 //! (`task_started`, `task_complete`, `turn_aborted`, `error`) the same way.
 //!
+//! Other agents: `other`.
+//!
 //! 기록 파일만 읽는다. 서브에이전트 프로세스를 만들거나 끄지 않는다.
 
 use std::collections::{HashMap, HashSet};
@@ -38,8 +40,13 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::agent_files::Homes;
+
 use crate::i18n::{tr, tr_args};
 use crate::sessions;
+
+mod other;
+pub use other::changing_file;
 
 /// 진행 보기가 기록 끝에서 읽는 크기.
 const LOG_TAIL: u64 = 512 << 10;
@@ -203,11 +210,13 @@ impl Pane {
 use sessions::shell_quote as quote;
 use sessions::newest_claim;
 
-/// 터미널 앞에서 도는 에이전트가 쓰는 세션 기록. Codex는 세션 내내 열어 둔 기록 파일로 찾는다.
-pub fn tab_session(agent: sessions::Agent, pid: u32, cwd: &Path) -> Option<PathBuf> {
+/// The session record of the agent (`agent_cli` id) in front of a terminal. Codex keeps its record
+/// open; the other agents' hooks report the session id.
+pub fn tab_session(agent: &str, pid: u32, cwd: &Path) -> Option<PathBuf> {
     match agent {
-        sessions::Agent::Claude => session_file(pid, cwd),
-        sessions::Agent::Codex => sessions::codex_pid_session(pid),
+        crate::agent_cli::CLAUDE => session_file(pid, cwd),
+        crate::agent_cli::CODEX => sessions::codex_pid_session(pid),
+        _ => other::session(&Homes::new()?, agent, &crate::agent_state::hook_session(pid)?, cwd),
     }
 }
 
@@ -494,7 +503,10 @@ fn parse_etime(text: &str) -> Option<u64> {
 /// `leader` is the live Claude Code or Codex process running this session.
 /// `session`이 Codex 세션 기록(`rollout-*.jsonl`)이면 Codex 하위 에이전트를 찾는다.
 pub fn list(session: &Path, leader: Option<Leader>) -> Vec<Subagent> {
-    let mut agents = if sessions::is_rollout(session) {
+    let others = Homes::new().and_then(|homes| other::list(&homes, session, leader));
+    let mut agents = if let Some(agents) = others {
+        agents
+    } else if sessions::is_rollout(session) {
         codex_list(session, leader)
     } else {
         claude_list(session, leader)
@@ -570,6 +582,9 @@ pub fn readable(path: &Path) -> bool {
     let Some(home) = sessions::home_dir() else {
         return false;
     };
+    if Homes::new().is_some_and(|homes| other::readable(&homes, path)) {
+        return true;
+    }
     readable_in(
         path,
         &sessions::claude_dir(&home).join("projects"),
@@ -606,6 +621,9 @@ fn readable_in(path: &Path, projects: &Path, codex: &Path) -> bool {
 
 /// 한 서브에이전트만 다시 읽는다. 진행 보기가 자주 읽는다.
 pub fn agent(path: &Path, leader: Option<Leader>) -> Option<Subagent> {
+    if let Some(homes) = Homes::new().filter(|homes| other::is_record(homes, path)) {
+        return other::agent(&homes, path, leader);
+    }
     if sessions::is_rollout(path) {
         return read_codex(path, SystemTime::now(), leader);
     }
@@ -1287,6 +1305,9 @@ pub enum Entry {
 
 /// 서브에이전트 기록의 진행. 맨 앞 요청과 기록 끝부분만 읽는다. Codex 기록도 같은 꼴로 푼다.
 pub fn log(path: &Path) -> Vec<Entry> {
+    if let Some(entries) = Homes::new().and_then(|homes| other::log(&homes, path)) {
+        return entries;
+    }
     let entries_of: fn(&Value) -> Vec<Entry> = if sessions::is_rollout(path) {
         codex_entries
     } else {
@@ -1556,7 +1577,7 @@ mod tests {
         let cwd = Path::new("/work/example-app");
         // No live process claims the session, so the pid file decides.
         assert_eq!(session_file(41001, cwd), Some(session.clone()));
-        assert_eq!(tab_session(sessions::Agent::Claude, 41001, cwd), Some(session));
+        assert_eq!(tab_session(crate::agent_cli::CLAUDE, 41001, cwd), Some(session));
         assert!(!disowned(41001));
         assert!(owns_session(41001, LEAD));
     }
