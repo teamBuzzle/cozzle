@@ -862,13 +862,44 @@ impl CozzleApp {
         }
     }
 
-    /// The program in front of a terminal tab's shell, if any. The `cozzle` command itself does not
-    /// count: it is in front while a user types `cozzle tab close self` at the prompt.
+    /// The program in front of a terminal tab's shell, if any.
     fn program_in_front(&self, w: usize, t: usize, cx: &App) -> Option<String> {
-        let terminal = self.workspaces[w].tabs[t].terminal.as_ref()?.read(cx);
-        let program = terminal.foreground().filter(|p| !p.is_shell())?;
-        let is_cozzle = matches!(program.name().trim_end_matches(".exe"), "cozzle" | "cozzle-cli");
-        (!is_cozzle).then(|| program.name().to_owned())
+        let tab = &self.workspaces[w].tabs[t];
+        let front = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
+        match front.filter(|p| !p.is_shell()) {
+            Some(program) => Some(program.name().to_owned()),
+            None => tab.busy.then(|| "a program".to_owned()),
+        }
+    }
+
+    /// Whether a command may close tab (w, t), which ends the programs in it and in the teammate tabs
+    /// that close with it. Programs end only in tabs `me`, the proven caller, opened or may type into,
+    /// and never in its own tab.
+    fn check_close(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
+        let tabs = &self.workspaces[w].tabs;
+        let me_id = self.caller_id(me);
+        for (i, tab) in tabs.iter().enumerate() {
+            if i != t && tab.leader != Some(tabs[t].id) {
+                continue;
+            }
+            let Some(program) = self.program_in_front(w, i, cx) else {
+                continue;
+            };
+            let id = tab.id;
+            if me == Some((w, i)) {
+                // The command itself is in front when the user types it at the prompt.
+                if !matches!(program.trim_end_matches(".exe"), "cozzle" | "cozzle-cli") {
+                    return Err(format!(
+                        "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
+                    ));
+                }
+            } else if !self.may_type(me, w, i) && (me_id.is_none() || tab.leader != me_id) {
+                return Err(format!(
+                    "{program} is running in tab {id}, which you did not open, and closing it would end {program}; ask the user to close it"
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn tab_command(
@@ -924,20 +955,14 @@ impl CozzleApp {
                 Value::Null
             }),
             // An agent's close never prompts the user (the prompt is for their own clicks and ⌘W),
-            // but it refuses unsaved edits instead of throwing them away.
+            // but it refuses unsaved edits instead of throwing them away, and other tabs' programs.
             Some("close") => self.resolve_tab(args, 2, caller).and_then(|(w, t)| {
                 let tab = &self.workspaces[w].tabs[t];
                 if tab.dirty {
                     return Err("the tab has unsaved changes; ask the user to save or close it".into());
                 }
                 let id = tab.id;
-                if caller == Some((w, t))
-                    && let Some(program) = self.program_in_front(w, t, cx)
-                {
-                    return Err(format!(
-                        "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
-                    ));
-                }
+                self.check_close(me, w, t, cx)?;
                 if let Some(browser) = &tab.browser {
                     browser.update(cx, |b, cx| b.set_shown(false, cx));
                 }

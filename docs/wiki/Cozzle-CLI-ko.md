@@ -100,7 +100,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요.
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
-- `tab close`는 프로그램이 도는 탭이어도 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
+- `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
 - 명령을 부른 탭(`self`나 그 id)에 에이전트 같은 프로그램이 돌고 있으면 `tab close`를 거절해요. 에이전트가 실수로 자기 세션을 끝내지 않게 해요. 셸 프롬프트에서는 닫혀요.
 - `tab new`는 탭 id를 `id:`와 `tab:`으로 출력해요. `browser open`은 `tab:`으로 출력해요.
 

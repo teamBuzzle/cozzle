@@ -191,7 +191,7 @@ fn tab_select_focus_rename_and_close(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_agent_closes_a_running_terminal_without_asking_but_the_user_is_asked(
+fn a_command_never_prompts_for_a_running_terminal_but_the_user_is_asked(
     cx: &mut TestAppContext,
 ) {
     let repo = Repo::new("cmd-close-busy");
@@ -204,8 +204,9 @@ fn an_agent_closes_a_running_terminal_without_asking_but_the_user_is_asked(
     };
 
     let agent_closes = busy_terminal(&app, cx);
-    app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap();
-    assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_none()), "closed at once");
+    let error = app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap_err();
+    assert!(error.contains(&format!("tab {agent_closes}")), "{error}");
+    assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_some()), "the user's program runs on");
     assert!(app.read(cx, |a, _| a.close_prompt.is_none()));
     assert!(!cx.has_pending_prompt(), "the user is not asked");
 
@@ -258,6 +259,80 @@ fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppCon
     assert_eq!(ids(&app, cx, 0), [me], "no new tab either");
 }
 
+/// Puts program `name` in front of the fake shell of tab `id`.
+fn front(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &'static str) {
+    test_ui::shell_runs(id, Some((42, name)));
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("tab exists");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeother");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    let key = Some(input_key(&app, cx, me));
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let user = *ids(&app, cx, 0).last().expect("the user's tab");
+    app.started(cx, user);
+    let close = |cx: &mut TestAppContext, id: usize, caller: Option<usize>, key: Option<String>| {
+        let rx = send(&app, cx, &["tab", "close", &id.to_string()], caller, None, key);
+        answer(cx, &app, rx)
+    };
+    // The exception for the command itself is only for the caller's own tab.
+    for name in ["cozzle", "vim"] {
+        front(&app, cx, user, name);
+        // Proven, unknown, and only claiming to be the tab itself.
+        for (caller, key) in [(Some(me), key.clone()), (None, None), (Some(user), None)] {
+            let error = close(cx, user, caller, key).unwrap_err();
+            assert!(error.contains(name) && error.contains(&format!("tab {user}")), "{error}");
+        }
+    }
+    assert!(!test_ui::shell_closed(user));
+    // "Allow for This Tab" covers closing it, for the proven caller only.
+    app.act(cx, move |a, _, _| a.tab_grants.insert((me, user)));
+    assert!(close(cx, user, Some(me), None).is_err());
+    close(cx, user, Some(me), key.clone()).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));
+    // A tab at its prompt closes for anyone.
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let idle = *ids(&app, cx, 0).last().expect("the new tab");
+    app.started(cx, idle);
+    close(cx, idle, None, None).unwrap();
+}
+
+#[gpui_kit::test]
+fn closing_a_leader_spares_the_programs_of_its_teammates(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeleader");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let leader = ids(&app, cx, 0)[0];
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let other = *ids(&app, cx, 0).last().expect("the other tab");
+    let call = |cx: &mut TestAppContext, args: &[&str], caller: usize| {
+        let key = Some(input_key(&app, cx, caller));
+        let rx = send(&app, cx, args, Some(caller), None, key);
+        answer(cx, &app, rx)
+    };
+    let mate = call(cx, &["team", "split"], leader).unwrap();
+    let mate: usize = mate.as_str().unwrap()[1..].parse().unwrap();
+    app.started(cx, mate);
+    front(&app, cx, mate, "claude");
+    let target = leader.to_string();
+    for caller in [other, mate] {
+        let error = call(cx, &["tab", "close", &target], caller).unwrap_err();
+        assert!(error.contains("claude") && error.contains(&mate.to_string()), "{error}");
+    }
+    assert!(!test_ui::shell_closed(mate));
+    // The leader opened its teammates, so they may end with it.
+    call(cx, &["tab", "close", "self"], leader).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(mate));
+}
+
 #[gpui_kit::test]
 fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-closeself");
@@ -268,16 +343,6 @@ fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) 
     assert_eq!(made["tab"], made["id"], "the id under the name `browser open` uses");
     let own = made["tab"].as_u64().unwrap() as usize;
     app.started(cx, own);
-    let front = |app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &'static str| {
-        test_ui::shell_runs(id, Some((42, name)));
-        test_ui::wait_until(cx, app.window, |cx| {
-            app.read(cx, |a, cx| {
-                let (w, t) = a.find_tab(id).expect("tab exists");
-                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
-                terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
-            })
-        });
-    };
     front(&app, cx, me, "claude");
     front(&app, cx, own, "make");
     for id in ["self".to_owned(), me.to_string()] {
