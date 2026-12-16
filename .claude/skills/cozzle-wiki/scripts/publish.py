@@ -2,6 +2,7 @@
 """Copy the OKF wiki bundle (docs/wiki) into a GitHub wiki checkout.
 
 Usage: python3 publish.py <bundle-dir> <wiki-checkout> [--dry-run]
+       python3 publish.py --log <bundle-dir>
        python3 publish.py --test
 
 For each page it:
@@ -16,13 +17,18 @@ For each page it:
 
 `index.md` and `log.md` are bundle files, not wiki pages, so they are not copied.
 Markdown files in the wiki checkout that the bundle no longer produces are deleted.
+
+`--log` adds the missing entries to `log.md`: one for each commit on origin/main that changed a page,
+unless the commit brought an entry written by hand. Run it again at any time; written entries stay.
 Standard library only.
 """
 
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SKIP = {"index.md", "log.md"}
@@ -31,6 +37,12 @@ BAD_NAME = re.compile(r'[\\/:*?"<>|#]')
 REPO_URL = "https://github.com/teamBuzzle/cozzle/blob/main/"
 # A link (not an image) whose target has no URL scheme: link text, target, optional anchor.
 LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()(?![a-z][a-z0-9+.-]*:|#|/)([^)\s#]+)(#[^)\s]*)?\)")
+
+COMMIT_URL = "https://github.com/teamBuzzle/cozzle/commit/"
+# Before this commit every entry was written by hand.
+LOG_START = "c21899367f8bb9628a539ae9c2d581fa6ad13df0"
+# A generated entry ends with a link to its commit.
+GENERATED = re.compile(r"^\* .*\]\(" + re.escape(COMMIT_URL) + r"([0-9a-f]{40})\)$")
 
 
 def split_frontmatter(text):
@@ -113,8 +125,53 @@ def build(bundle):
     return out
 
 
+def git(folder, *args):
+    run = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8")
+    if run.returncode:
+        raise SystemExit(f"git {args[0]}: {run.stderr.strip()}")
+    return run.stdout
+
+
+def complete_log(bundle, start=LOG_START, main="origin/main"):
+    """Return (log.md text with the missing entries, how many were added).
+
+    Reads `main`, not HEAD: a commit on a branch gets another hash when it is squashed.
+    """
+    log = bundle / "log.md"
+    # Entries that main has already and this branch does not yet count as known.
+    known = {m.group(1) for line in git(bundle, "show", f"{main}:./log.md").splitlines() if (m := GENERATED.match(line))}
+    lines, kept = [], set()
+    for line in log.read_text(encoding="utf-8").splitlines():
+        if m := GENERATED.match(line):
+            if m.group(1) in kept:  # two branches added the same entry
+                continue
+            kept.add(m.group(1))
+        lines.append(line)
+    added = 0
+    pages = ("--", ".", ":(exclude)log.md")
+    # Oldest first, and each entry goes to the top of its day, so the newest ends up first.
+    for row in git(bundle, "log", "--reverse", "--format=%H %cs %s", f"{start}..{main}", *pages).splitlines():
+        commit, date, subject = row.split(" ", 2)
+        diff = git(bundle, "show", "--format=", "--unified=0", commit, "--", "log.md").splitlines()
+        by_hand = any(line.startswith("+* ") and not GENERATED.match(line[1:]) for line in diff)
+        if by_hand or commit in known | kept:
+            continue
+        entry = f"* **Update**: {subject} [{commit[:8]}]({COMMIT_URL}{commit})"
+        days = [(i, line[3:].strip()) for i, line in enumerate(lines) if line.startswith("## ")]
+        same = [i for i, day in days if day == date]
+        if same:
+            lines.insert(same[0] + 2, entry)
+        else:
+            at = next((i for i, day in days if day < date), len(lines))
+            lines[at:at] = [f"## {date}", "", entry, ""]
+        added += 1
+    return "\n".join(lines).rstrip("\n") + "\n", added
+
+
 def publish(bundle, wiki, dry_run):
     pages = build(bundle)
+    if missing := complete_log(bundle)[1]:
+        print(f"log.md lacks {missing} entries; add them with --log")
     for old in sorted(wiki.glob("*.md")):
         if old.name not in pages:
             print(f"delete {old.name}")
@@ -152,13 +209,61 @@ def test():
             pass
         else:
             raise AssertionError(bad)
+    test_log()
     print("ok")
+
+
+def test_log():
+    with tempfile.TemporaryDirectory() as folder:
+        repo = Path(folder)
+        log, page = repo / "log.md", repo / "Home.md"
+
+        def commit(subject, day):
+            git(repo, "add", ".")
+            os.environ["GIT_COMMITTER_DATE"] = f"{day}T12:00:00+0000"
+            git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                "commit", "-q", "-m", subject)
+            return git(repo, "rev-parse", "HEAD").strip()
+
+        git(repo, "init", "-q", "-b", "main")
+        log.write_text("# Bundle history\n\n## 2026-01-02\n\n* **Update**: by hand.\n")
+        page.write_text("0")
+        start = commit("start", "2026-01-02")
+        page.write_text("1")
+        first = commit("docs: first (#1)", "2026-01-02")
+        page.write_text("2")
+        log.write_text(log.read_text().replace("* **Update**: by", "* **Fix**: new by hand.\n* **Update**: by"))
+        commit("docs: wrote its own entry (#2)", "2026-01-03")
+        page.write_text("3")
+        third = commit("docs: third (#3)", "2026-01-04")
+        (repo / "other.txt").write_text("x")
+        text, added = complete_log(repo, start, "main")
+        assert added == 2 and text == (
+            f"# Bundle history\n\n## 2026-01-04\n\n* **Update**: docs: third (#3) [{third[:8]}]({COMMIT_URL}{third})\n\n"
+            f"## 2026-01-02\n\n* **Update**: docs: first (#1) [{first[:8]}]({COMMIT_URL}{first})\n"
+            "* **Fix**: new by hand.\n* **Update**: by hand.\n"
+        ), text
+        # Again: nothing new. An entry that two branches added stays once.
+        log.write_text(text)
+        assert complete_log(repo, start, "main") == (text, 0)
+        log.write_text(text + text.splitlines()[4] + "\n")
+        assert complete_log(repo, start, "main") == (text, 0)
+        # A commit that brings only generated entries still gets its own entry for its page.
+        log.write_text(text)
+        page.write_text("4")
+        commit("docs: fourth (#4)", "2026-01-04")
+        text, added = complete_log(repo, start, "main")
+        assert added == 1 and text.index("(#4)") < text.index("(#3)"), text
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--test"]:
         test()
+    elif len(args) == 2 and args[0] == "--log":
+        content, count = complete_log(Path(args[1]))
+        (Path(args[1]) / "log.md").write_text(content, encoding="utf-8")
+        print(f"log.md: {count} entries added")
     elif len(args) in (2, 3) and args[2:] in ([], ["--dry-run"]):
         publish(Path(args[0]), Path(args[1]), dry_run=len(args) == 3)
     else:
