@@ -1155,7 +1155,8 @@ mod ui_tests {
         run(&["push", "-q", "origin", "HEAD~1:refs/tags/v1", "HEAD~1:refs/heads/old"]);
         let full = "refs/heads/old";
         let there = || run(&["ls-remote", "origin", full]);
-        run(&["push", "-q", "-f", &run(&["remote", "get-url", "origin"]), "HEAD:refs/heads/old"]);
+        // Moved inside the remote: newer Git also updates `origin/old` after a push to the remote's address.
+        run(&["-C", &run(&["remote", "get-url", "origin"]), "update-ref", "refs/heads/old", &theirs]);
         let words = ["delete-branch", "old", "--remote", "origin"];
         assert!(git(&app, cx, tab, &words, None).is_err(), "not what was fetched last");
         assert!(!there().is_empty());
