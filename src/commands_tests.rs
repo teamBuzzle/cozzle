@@ -897,3 +897,55 @@ fn tabs_the_user_opens_have_no_owner(cx: &mut TestAppContext) {
     assert!(list.as_array().unwrap().iter().all(|t| t["owner"].is_null()));
     assert_eq!(menu_labels(&app, cx, id)[0], crate::i18n::tr("app.tab.rename"));
 }
+
+/// The store holds its answer back, as macOS does while it asks the user for keychain access.
+#[gpui_kit::test]
+fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut TestAppContext) {
+    use crate::logins::{Login, Secret, fake_store};
+    let repo = Repo::new("cmd-login-wait");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let account = "https://wait.test a";
+    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new() }).unwrap();
+    let read = |cx: &mut TestAppContext, page: &'static str| {
+        let login =
+            Login { origin: "https://wait.test".into(), username: "a".into(), note: String::new(), totp: false };
+        let (tx, rx) = smol::channel::bounded(1);
+        cx.spawn(async move |mut cx| {
+            let result = super::read_login(&login, 1000, |_| page.to_owned(), &mut cx).await;
+            tx.try_send(result.map(|s| s.password == "hidden-word")).ok();
+        })
+        .detach();
+        rx
+    };
+    let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<bool, String>>| {
+        let mut got = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            got = rx.try_recv().ok();
+            got.is_some()
+        });
+        got.unwrap()
+    };
+
+    // No answer: the window keeps working, and the caller hears why in time.
+    fake_store::hold(account, true);
+    let late = read(cx, "https://wait.test/login");
+    app.command(cx, None, &["status"]).expect("the window answers");
+    assert!(late.try_recv().is_err());
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    let error = answer(cx, &late).unwrap_err();
+    assert_eq!(error, crate::i18n::tr("logins.waiting"));
+    assert!(error.contains("macOS") && !error.contains("hidden-word"));
+    // The secret that comes after that reaches nobody.
+    fake_store::hold(account, false);
+    test_ui::settle(cx, app.window);
+    assert!(late.try_recv().is_err());
+
+    // In time, for the site it belongs to.
+    let rx = read(cx, "https://wait.test/login");
+    assert_eq!(answer(cx, &rx), Ok(true));
+    // The page went to another site during the wait.
+    for page in ["https://evil.test/login", "http://wait.test/login", "https://sub.wait.test/"] {
+        let rx = read(cx, page);
+        assert!(answer(cx, &rx).is_err(), "{page}");
+    }
+}

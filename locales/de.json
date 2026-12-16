@@ -739,6 +739,7 @@
   "logins.vault.too_short": "Mindestens 8 Zeichen",
   "logins.vault.unlock": "Entsperren",
   "logins.vault.wrong": "Falsches Master-Passwort, oder die Tresordatei wurde geändert",
+  "logins.waiting": "Der Passwortspeicher hat noch nicht geantwortet. Vielleicht fragt macOS nach dem Zugriff auf den Schlüsselbund: Beantworte das Fenster und versuche es erneut",
   "logins.vault_note": "Passwörter und Zwei-Faktor-Geheimnisse liegen nur im verschlüsselten Tresor von cozzle und werden nur auf genau derselben Website eingetragen",
   "lsp.card.quick_fix": "Schnellkorrektur",
   "lsp.error.disconnected": "Verbindung zum Server verloren",

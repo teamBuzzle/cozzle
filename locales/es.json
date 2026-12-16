@@ -739,6 +739,7 @@
   "logins.vault.too_short": "Usa al menos 8 caracteres",
   "logins.vault.unlock": "Desbloquear",
   "logins.vault.wrong": "Contraseña maestra incorrecta o el archivo del almacén cambió",
+  "logins.waiting": "El almacén de contraseñas aún no ha respondido. Puede que macOS esté pidiendo acceso al llavero: responde a su ventana e inténtalo de nuevo",
   "logins.vault_note": "Las contraseñas y los secretos de doble factor se guardan solo en el almacén cifrado de cozzle y se rellenan solo en el mismo sitio exacto",
   "lsp.card.quick_fix": "Corrección rápida",
   "lsp.error.disconnected": "Se perdió la conexión con el servidor",

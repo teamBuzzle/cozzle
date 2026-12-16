@@ -739,6 +739,7 @@
   "logins.vault.too_short": "Utilisez au moins 8 caractères",
   "logins.vault.unlock": "Déverrouiller",
   "logins.vault.wrong": "Mot de passe principal incorrect, ou le fichier du coffre a été modifié",
+  "logins.waiting": "Le coffre de mots de passe n'a pas encore répondu. macOS demande peut-être l'accès au trousseau : répondez à sa fenêtre, puis réessayez",
   "logins.vault_note": "Les mots de passe et secrets à deux facteurs sont stockés uniquement dans le coffre chiffré de cozzle et remplis uniquement sur exactement le même site",
   "lsp.card.quick_fix": "Correction rapide",
   "lsp.error.disconnected": "Connexion au serveur perdue",

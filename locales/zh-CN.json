@@ -739,6 +739,7 @@
   "logins.vault.too_short": "至少使用 8 个字符",
   "logins.vault.unlock": "解锁",
   "logins.vault.wrong": "主密码错误，或保险库文件已被更改",
+  "logins.waiting": "密码存储尚未响应。macOS 可能正在请求访问钥匙串：请在其窗口中作答，然后重试",
   "logins.vault_note": "密码和双重验证密钥只保存在 cozzle 的加密保险库中，并且只在完全相同的网站上填写",
   "lsp.card.quick_fix": "快速修复",
   "lsp.error.disconnected": "与服务器的连接已断开",

@@ -1909,6 +1909,23 @@ impl Browser {
     fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
         self.login_menu = false;
         let secret = crate::logins::secret(&login.origin, &login.username);
+        let login = login.clone();
+        cx.spawn(async move |this, cx| {
+            let secret = secret.await;
+            this.update(cx, |this, cx| this.fill_read(&login, secret, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The second half of `fill_login`. The store may have kept the user waiting, so `fill_saved` checks the
+    /// page as it is now.
+    fn fill_read(
+        &mut self,
+        login: &crate::logins::Login,
+        secret: Result<crate::logins::Secret, String>,
+        cx: &mut Context<Self>,
+    ) {
         let answer = secret.and_then(|secret| {
             let fill = Fill::Login {
                 username: &login.username,
@@ -1963,7 +1980,7 @@ impl Browser {
 
     /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar
     /// shown a while ago closes, since the user went on.
-    fn page_moved(&mut self, commit: bool, cx: &App) {
+    fn page_moved(&mut self, commit: bool, cx: &mut Context<Self>) {
         let url = self.url(cx);
         if self
             .save_offer
@@ -1986,19 +2003,41 @@ impl Browser {
         if !crate::policy::current().saved_logins() || !crate::logins::unlocked() {
             return;
         }
-        let offer = crate::logins::offer(
-            &sign_in.origin,
-            &sign_in.username,
-            agent,
-            &crate::logins::load(),
-            &crate::logins::never_list(),
-            |login| {
-                let mut saved = crate::logins::secret(&login.origin, &login.username).ok()?;
-                let same = saved.password == *sign_in.password;
-                saved.wipe();
-                Some(same)
-            },
-        );
+        let saved = crate::logins::load();
+        let never = crate::logins::never_list();
+        let offer = |same: Option<bool>| {
+            crate::logins::offer(&sign_in.origin, &sign_in.username, agent, &saved, &never, |_| same)
+        };
+        // Only a saved login whose password may differ needs the store.
+        if offer(Some(false)) != Some(crate::logins::Offer::Update) {
+            let offer = offer(None);
+            self.show_offer(offer, sign_in, url);
+            return;
+        }
+        let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
+        cx.spawn(async move |this, cx| {
+            let Ok(saved) = read.await else {
+                return;
+            };
+            let is_new = saved.password != *sign_in.password;
+            drop(saved);
+            this.update(cx, |this, cx| {
+                // Too late, or the page moved on and has its own sign-in or bar.
+                let is_current = sign_in.at.elapsed() <= SUBMIT_FRESH
+                    && this.save_offer.is_none()
+                    && this.submitted.is_none()
+                    && crate::logins::origin_of(&this.url(cx)) == crate::logins::origin_of(&url);
+                if is_new && is_current {
+                    this.show_offer(Some(crate::logins::Offer::Update), sign_in, url);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_offer(&mut self, offer: Option<crate::logins::Offer>, sign_in: Submitted, url: String) {
         self.save_offer = offer.map(|offer| SaveOffer {
             offer,
             origin: sign_in.origin,
@@ -2016,53 +2055,31 @@ impl Browser {
             return;
         };
         let updated = offer.offer == crate::logins::Offer::Update;
-        let result = (|| {
-            let mut secret = crate::logins::Secret {
-                password: offer.password.to_string(),
-                totp: String::new(),
-            };
-            let saved = crate::logins::for_origin(&offer.origin)
-                .into_iter()
-                .find(|l| l.username == offer.username);
-            // An update keeps the note and the two-factor secret.
-            let Some(login) = saved.filter(|_| updated) else {
-                let login = crate::logins::Login {
-                    origin: offer.origin.clone(),
-                    username: offer.username.clone(),
-                    note: String::new(),
-                    totp: false,
-                };
-                return crate::logins::upsert(None, login, Some(secret));
-            };
-            match crate::logins::secret(&login.origin, &login.username) {
-                Ok(mut saved) => {
-                    secret.totp = std::mem::take(&mut saved.totp);
-                    saved.wipe();
-                }
-                Err(error) => {
-                    secret.wipe();
-                    return Err(error);
-                }
+        let mut secret = crate::logins::Secret::default();
+        secret.password.push_str(&offer.password);
+        let saving =
+            crate::logins::save_offered(offer.origin.clone(), offer.username.clone(), secret, updated);
+        cx.spawn(async move |this, cx| {
+            let result = saving.await;
+            let (origin, username) = (offer.origin.clone(), offer.username.clone());
+            if result.is_ok() {
+                crate::audit::event(
+                    None,
+                    "login.save",
+                    serde_json::json!({ "site": origin, "account": username }),
+                );
             }
-            let old = (login.origin.clone(), login.username.clone());
-            crate::logins::upsert(Some((&old.0, &old.1)), login, Some(secret))
-        })();
-        let (origin, username) = (offer.origin.clone(), offer.username.clone());
-        if result.is_ok() {
-            crate::audit::event(
-                None,
-                "login.save",
-                serde_json::json!({ "site": origin, "account": username }),
-            );
-        }
-        let error = result.as_ref().err().cloned();
-        self.save_offer = offer.answered(result);
-        cx.emit(LoginSaved {
-            origin,
-            username,
-            updated,
-            error,
-        });
+            let error = result.as_ref().err().cloned();
+            this.update(cx, |this, cx| {
+                if this.save_offer.is_none() {
+                    this.save_offer = offer.answered(result);
+                }
+                cx.emit(LoginSaved { origin, username, updated, error });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 

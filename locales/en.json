@@ -739,6 +739,7 @@
   "logins.vault.too_short": "Use at least 8 characters",
   "logins.vault.unlock": "Unlock",
   "logins.vault.wrong": "Wrong master password, or the vault file was changed",
+  "logins.waiting": "The password store has not answered yet. macOS may be asking for access to the keychain: look for its window, answer it and try again",
   "logins.vault_note": "Passwords and two-factor secrets are stored only in cozzle's encrypted vault and filled only on the exact same site",
   "lsp.card.quick_fix": "Quick Fix",
   "lsp.error.disconnected": "Lost the connection to the server",

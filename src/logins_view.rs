@@ -36,9 +36,52 @@ pub struct LoginsPanel {
     /// 지우기를 한 번 눌러 확인을 기다리는 항목 (origin, 아이디).
     confirm_delete: Option<(String, String)>,
     error: Option<String>,
+    /// Work the secret store has not finished. One at a time: the store may be asking the user.
+    waiting: Option<Task<()>>,
 }
 
 impl LoginsPanel {
+    /// Waits for the store without blocking the window, then hands its answer to `done`.
+    fn wait<T: 'static>(
+        &mut self,
+        work: impl Future<Output = Result<T, String>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.error = None;
+        self.waiting = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut work = Box::pin(work);
+            let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
+            let first = smol::future::or(async { Some((&mut work).await) }, async {
+                timer.await;
+                None
+            });
+            let result = match first.await {
+                Some(result) => result,
+                None => {
+                    let note = |this: &mut Self, cx: &mut Context<Self>| {
+                        this.error = Some(tr("logins.waiting").to_owned());
+                        cx.notify();
+                    };
+                    this.update(cx, note).ok();
+                    work.await
+                }
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.waiting = None;
+                this.error = None;
+                match result {
+                    Ok(value) => done(this, value, window, cx),
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn open_form(&mut self, login: Option<&Login>, window: &mut Window, cx: &mut Context<Self>) {
         let mut input = |placeholder: &str, masked: bool, cx: &mut Context<Self>| {
             let placeholder = placeholder.to_owned();
@@ -68,6 +111,8 @@ impl LoginsPanel {
             loaded: false,
         };
         self.error = None;
+        // An answer for another form must not land in this one.
+        self.waiting = None;
         if let Some(login) = login {
             let mut set = |state: &Entity<InputState>, value: String, cx: &mut Context<Self>| {
                 state.update(cx, |s, cx| s.set_value(value, window, cx));
@@ -76,24 +121,31 @@ impl LoginsPanel {
             set(&form.username, login.username.clone(), cx);
             set(&form.note, login.note.clone(), cx);
             // 고칠 때만 키체인에서 읽는다. 처음이면 macOS가 허락을 물을 수 있다.
-            match logins::secret(&login.origin, &login.username) {
-                Ok(secret) => {
-                    set(&form.password, secret.password, cx);
-                    set(&form.totp, secret.totp, cx);
-                    let mut form = form;
-                    form.loaded = true;
-                    self.form = Some(form);
-                    cx.notify();
+            self.form = Some(form);
+            let read = logins::secret(&login.origin, &login.username);
+            self.wait(read, window, cx, |this, mut secret, window, cx| {
+                let Some(form) = &mut this.form else {
                     return;
+                };
+                form.loaded = true;
+                // What the user typed meanwhile stays.
+                for (state, value) in [(&form.password, &mut secret.password), (&form.totp, &mut secret.totp)] {
+                    if state.read(cx).value().is_empty() {
+                        let value = std::mem::take(value);
+                        state.update(cx, |s, cx| s.set_value(value, window, cx));
+                    }
                 }
-                Err(error) => self.error = Some(error),
-            }
+            });
+            return;
         }
         self.form = Some(form);
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() {
+            return;
+        }
         let Some(form) = &self.form else {
             return;
         };
@@ -124,14 +176,10 @@ impl LoginsPanel {
                 note,
                 totp: !totp.is_empty(),
             };
-            let old = form.old.as_ref().map(|(o, u)| (o.as_str(), u.as_str()));
-            logins::upsert(old, login, secret)
+            Ok(logins::upsert(form.old.clone(), login, secret))
         })();
         match result {
-            Ok(()) => {
-                self.form = None;
-                self.error = None;
-            }
+            Ok(saving) => self.wait(saving, window, cx, |this, (), _, _| this.form = None),
             Err(error) => self.error = Some(error),
         }
         cx.notify();
@@ -144,23 +192,27 @@ impl LoginsPanel {
         };
         let vault = crate::login_vault::shared();
         let password = zeroize::Zeroizing::new(unlock.password.read(cx).value().to_string());
-        let result = if vault.exists() {
-            vault.unlock(&password)
-        } else if unlock.confirm.read(cx).value().as_ref() != password.as_str() {
-            Err(tr("logins.vault.mismatch").to_owned())
-        } else {
-            vault.create(&password)
-        };
+        let matches = unlock.confirm.read(cx).value().as_ref() == password.as_str();
         for field in [&unlock.password, &unlock.confirm] {
             field.update(cx, |s, cx| s.set_value("", window, cx));
         }
-        self.error = result.err();
-        cx.notify();
+        if !vault.exists() && !matches {
+            self.error = Some(tr("logins.vault.mismatch").to_owned());
+            cx.notify();
+            return;
+        }
+        // Deriving the key is slow on purpose.
+        let work = cx.background_executor().spawn(async move {
+            if vault.exists() { vault.unlock(&password) } else { vault.create(&password) }
+        });
+        self.wait(work, window, cx, |_, (), _, _| {});
     }
 
-    fn delete(&mut self, origin: &str, username: &str, cx: &mut Context<Self>) {
+    fn delete(&mut self, origin: &str, username: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_delete = None;
-        self.error = logins::remove(origin, username).err();
+        if self.waiting.is_none() {
+            self.wait(logins::remove(origin.into(), username.into()), window, cx, |_, (), _, _| {});
+        }
         cx.notify();
     }
 }
@@ -235,8 +287,8 @@ impl Render for LoginsPanel {
                         .child(
                             chip(("login-delete-confirm", i), tr("logins.delete"))
                                 .bg(theme::deleted())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.delete(&origin, &username, cx)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.delete(&origin, &username, window, cx)
                                 })),
                         )
                         .child(
@@ -317,7 +369,7 @@ impl Render for LoginsPanel {
                             .child(
                                 chip("login-save", tr("common.save"))
                                     .bg(theme::accent())
-                                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                             )
                             .child(chip("login-cancel", tr("common.cancel")).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -420,5 +472,52 @@ impl LoginsPanel {
                 .text_color(theme::deleted())
                 .child(e)
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::{Login, LoginsPanel, Secret, tr};
+    use crate::app::test_ui::{self, wait_until};
+    use crate::logins::fake_store;
+
+    #[gpui_kit::test]
+    fn the_form_opens_while_the_password_store_asks_the_user(cx: &mut TestAppContext) {
+        test_ui::init(cx);
+        // The store answers from its own thread.
+        cx.executor().allow_parking();
+        let login =
+            Login { origin: "https://form.test".into(), username: "a".into(), note: String::new(), totp: true };
+        let account = "https://form.test a";
+        fake_store::set("", account, &Secret { password: "from-store".into(), totp: "code".into() }).unwrap();
+        fake_store::hold(account, true);
+        let window = cx.add_window(|_, _| LoginsPanel::default());
+        window.update(cx, |panel, window, cx| panel.open_form(Some(&login), window, cx)).unwrap();
+        // The form is there and takes input while the store waits.
+        window
+            .update(cx, |panel, window, cx| {
+                let form = panel.form.as_ref().expect("open");
+                assert!(!form.loaded && panel.waiting.is_some());
+                form.totp.clone().update(cx, |s, cx| s.set_value("typed", window, cx));
+                panel.save(window, cx);
+                assert!(panel.form.is_some(), "nothing is saved before the old secret is known");
+            })
+            .unwrap();
+        cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        wait_until(cx, window.into(), |cx| {
+            window.update(cx, |p, _, _| p.error.as_deref() == Some(tr("logins.waiting"))).unwrap()
+        });
+        fake_store::hold(account, false);
+        wait_until(cx, window.into(), |cx| window.update(cx, |p, _, _| p.waiting.is_none()).unwrap());
+        window
+            .update(cx, |panel, _, cx| {
+                let form = panel.form.as_ref().expect("still open");
+                assert_eq!(form.password.read(cx).value().as_ref(), "from-store");
+                assert_eq!(form.totp.read(cx).value().as_ref(), "typed", "what the user typed stays");
+                assert!(form.loaded && panel.error.is_none());
+            })
+            .unwrap();
     }
 }

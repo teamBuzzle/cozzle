@@ -739,6 +739,7 @@
   "logins.vault.too_short": "Use pelo menos 8 caracteres",
   "logins.vault.unlock": "Desbloquear",
   "logins.vault.wrong": "Senha mestra errada, ou o arquivo do cofre foi alterado",
+  "logins.waiting": "O cofre de senhas ainda não respondeu. O macOS pode estar pedindo acesso às chaves: responda à janela dele e tente de novo",
   "logins.vault_note": "Senhas e segredos de dois fatores ficam só no cofre criptografado do cozzle e são preenchidos só no mesmo site exato",
   "lsp.card.quick_fix": "Correção rápida",
   "lsp.error.disconnected": "A conexão com o servidor caiu",

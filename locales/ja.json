@@ -739,6 +739,7 @@
   "logins.vault.too_short": "8 文字以上にしてください",
   "logins.vault.unlock": "ロック解除",
   "logins.vault.wrong": "マスターパスワードが違うか、保管庫ファイルが変更されました",
+  "logins.waiting": "パスワードの保存先からまだ応答がありません。macOS がキーチェーンへのアクセスを確認している可能性があります。そのウインドウに答えてから、もう一度お試しください",
   "logins.vault_note": "パスワードと 2 段階認証のシークレットは cozzle の暗号化された保管庫にのみ保存し、完全に同じサイトでのみ入力します",
   "lsp.card.quick_fix": "クイック修正",
   "lsp.error.disconnected": "サーバとの接続が切れました",
