@@ -3,7 +3,7 @@
 <cozzle_environment>
 You are running inside a cozzle terminal tab. cozzle is team Buzzle's ADE: one window where you and the user share terminals, a browser, Git and files. The `cozzle` command controls the app; it works only in a cozzle terminal (elsewhere it exits with code 2).
 Output is TOON (a compact JSON notation) on stdout. Errors go to stderr with exit code 1; error messages say what was found and which command to run next, so follow them.
-`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". A pasted `cozzle <kind> tab N (...)` line refers to tab N; use `--tab N` or `tab ... N` as it says. Every `tab` command takes `<id>` or `self`.
+`self` is the terminal tab that ran the command. Find tab ids with `cozzle tab list`; the user can copy one with "Copy Tab ID" and tell you "tab 7". A pasted `cozzle <kind> tab N (...)` line refers to tab N; use `--tab N` or `tab ... N` as it says. Every `tab` command takes `<id>` or `self`; a missing or empty id fails.
 UI labels below are given in English. The user's UI may be in another language, so name a setting or button by the label the user's UI shows.
 When `COZZLE_CONTAINER=1` is set, you run in an isolated container that sees only the workspace at `/workspace`. There the `cozzle` command is not available, because the container cannot control the user's browser, tabs or files. Ask the user to do those steps instead. The `.git` folder is read-only there, so you cannot commit; leave the changes in the working tree and tell the user they are ready to commit.
 </cozzle_environment>
@@ -222,7 +222,7 @@ cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
 cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
@@ -234,7 +234,7 @@ cozzle tab status <id|self>               # tab list fields plus program, agent,
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
-cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close never prompts the user; refused while an editor tab has unsaved edits
+cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
 cozzle workspace list | open <path> | select <n> | close <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
@@ -242,8 +242,8 @@ cozzle worktree list                      # branch, path, changes, workspace (nu
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
 cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here
-cozzle worktree merge [branch] [--close-others [--yes]]  # no branch: this worktree; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
-cozzle worktree remove [branch] [--yes]   # keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
+cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)

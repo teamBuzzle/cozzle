@@ -442,7 +442,7 @@ fn alerts_about_a_closed_tab_are_marked_read(cx: &mut TestAppContext) {
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     let done = turn(&app, cx, 1);
     poll(&app, cx, vec![(id, report(Some(None), true, Some(done)), false, true, false)]);
-    app.act(cx, move |a, _, _| a.close_tabs_now(0, |_, t| t == id));
+    app.act(cx, move |a, _, cx| a.close_tabs_now(0, |_, t| t == id, cx));
     poll(&app, cx, Vec::new());
     assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| al.read)));
 }

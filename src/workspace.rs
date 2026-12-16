@@ -266,7 +266,7 @@ fn base(word: &str) -> String {
         .to_owned()
 }
 
-fn is_shell_name(name: &str) -> bool {
+pub fn is_shell_name(name: &str) -> bool {
     matches!(
         name,
         "zsh" | "bash" | "fish" | "sh" | "dash" | "nu" | "login"

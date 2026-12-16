@@ -558,6 +558,13 @@ struct Alert {
 /// 알림을 이만큼만 남긴다.
 const MAX_ALERTS: usize = 100;
 
+/// Ends the shell of a closing tab. Dropping the terminal does not: its engine and shell run on.
+fn end_terminal(tab: &crate::workspace::Tab, cx: &mut App) {
+    if let Some(terminal) = &tab.terminal {
+        terminal.update(cx, |state, cx| state.close(cx));
+    }
+}
+
 impl CozzleApp {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let restored = roots.is_empty();
@@ -2374,13 +2381,13 @@ impl CozzleApp {
         }
     }
 
-    fn close_tab(&mut self, tab: usize) {
-        self.close_tabs(self.active_workspace, |i, _| i == tab);
+    fn close_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        self.close_tabs(self.active_workspace, |i, _| i == tab, cx);
     }
 
     /// 조건에 맞는 탭을 닫는다. 보던 탭이 닫히면 그 앞 탭을 본다.
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널이 있으면 먼저 묻는다.
-    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+    fn close_tabs(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get(workspace) else {
             return;
         };
@@ -2398,7 +2405,7 @@ impl CozzleApp {
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
         } else if let CloseThen::Tabs { ids, .. } = then {
-            self.close_tabs_now(workspace, |_, id| ids.contains(&id));
+            self.close_tabs_now(workspace, |_, id| ids.contains(&id), cx);
         }
     }
 
@@ -2533,7 +2540,7 @@ impl CozzleApp {
         match then {
             CloseThen::Tabs { root, ids } => {
                 if let Some(w) = self.ws_index(&root) {
-                    self.close_tabs_now(w, |_, id| ids.contains(&id));
+                    self.close_tabs_now(w, |_, id| ids.contains(&id), cx);
                 }
             }
             CloseThen::Workspace(root) => {
@@ -2677,8 +2684,8 @@ impl CozzleApp {
         }
     }
 
-    /// 조건에 맞는 탭을 묻지 않고 닫는다.
-    fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool) {
+    /// Closes the matching tabs without asking.
+    fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get_mut(workspace) else {
             return;
         };
@@ -2700,6 +2707,7 @@ impl CozzleApp {
                 && !tab.leader.is_some_and(|leader| closed.contains(&leader));
             if !keep {
                 first_closed.get_or_insert(index);
+                end_terminal(tab, cx);
             }
             index += 1;
             keep
@@ -3093,6 +3101,7 @@ impl CozzleApp {
             if let Some(browser) = &tab.browser {
                 browser.update(cx, |b, cx| b.set_shown(false, cx));
             }
+            end_terminal(tab, cx);
         }
         self.workspaces.remove(workspace);
         // These hold a position in the list, which has just shifted.
@@ -3151,7 +3160,7 @@ impl CozzleApp {
             tr("common.close_tab"),
             move |this: &mut Self, window, cx| {
                 if let Some((w, _)) = this.find_tab(id) {
-                    this.close_tabs(w, |_, tab| tab == id);
+                    this.close_tabs(w, |_, tab| tab == id, cx);
                     this.focus_active(window, cx);
                 }
             },
@@ -3161,7 +3170,7 @@ impl CozzleApp {
                 tr("app.tab.close_others"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, _)) = this.find_tab(id) {
-                        this.close_tabs(w, |_, tab| tab != id);
+                        this.close_tabs(w, |_, tab| tab != id, cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -3172,7 +3181,7 @@ impl CozzleApp {
                 tr("app.tab.close_right"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, t)) = this.find_tab(id) {
-                        this.close_tabs(w, |i, _| i > t);
+                        this.close_tabs(w, |i, _| i > t, cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -3562,7 +3571,7 @@ impl CozzleApp {
                     .map(|t| t.id)
                     .collect();
                 if !gone.is_empty() {
-                    self.close_tabs(w, |_, id| gone.contains(&id));
+                    self.close_tabs(w, |_, id| gone.contains(&id), cx);
                 }
             }
             if self
@@ -3851,7 +3860,7 @@ impl CozzleApp {
             tr("common.close_tab"),
             move |this: &mut Self, window, cx| {
                 if let Some((w, _)) = this.find_tab(tab) {
-                    this.close_tabs(w, |_, id| id == tab);
+                    this.close_tabs(w, |_, id| id == tab, cx);
                     this.focus_active(window, cx);
                 }
             },
@@ -4083,7 +4092,7 @@ impl CozzleApp {
                     format!("{} · {error}", display_path(&file)),
                     true,
                 );
-                self.close_tabs(self.active_workspace, |_, tab| tab == id);
+                self.close_tabs(self.active_workspace, |_, tab| tab == id, cx);
                 // This runs while the window draws, after the panes were matched to the tabs; match
                 // them again so the tab strip does not read the closed tab's place.
                 self.sync_split();
@@ -4975,7 +4984,7 @@ impl CozzleApp {
                 let previous = (self.active_workspace, self.active_tab);
                 self.active_workspace = workspace;
                 self.workspaces[workspace].tabs[index].busy = false;
-                self.close_tab(index);
+                self.close_tab(index, cx);
                 if previous.0 != workspace {
                     self.active_workspace = previous.0;
                     self.active_tab = previous.1;
@@ -5842,7 +5851,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.open_tab_here(TabKind::Graph, window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &CloseTab, window, cx| {
-        this.close_tab(this.active_tab);
+        this.close_tab(this.active_tab, cx);
         this.focus_active(window, cx);
         cx.notify();
     }))
@@ -6967,7 +6976,7 @@ impl CozzleApp {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         // 도는 프로그램·저장 안 한 글이 있으면 닫기 확인을 거친다.
-                                        this.close_tabs(index, |_, id| id == tab_id);
+                                        this.close_tabs(index, |_, id| id == tab_id, cx);
                                         this.focus_active(window, cx);
                                         cx.notify();
                                     }))
@@ -7499,7 +7508,7 @@ impl CozzleApp {
                                     .hover(|s| s.bg(theme::selection()))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
-                                        this.close_tab(index);
+                                        this.close_tab(index, cx);
                                         this.focus_active(window, cx);
                                         cx.notify();
                                     }))
