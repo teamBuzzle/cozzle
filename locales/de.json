@@ -232,6 +232,7 @@
   "app.palette.placeholder": "Befehle suchen",
   "app.paste.confirm": "{lines} Zeilen einsetzen?",
   "app.paste.detail": "Jede Zeile wird möglicherweise sofort ausgeführt",
+  "app.paste.unsafe_name": "Dieser Dateiname lässt sich in {shell} nicht sicher eingeben. Benenne die Datei um und versuche es erneut.",
   "app.scope_words.created": ".cozzle/settings.json erstellt",
   "app.scope_words.read_failed": "Datei nicht lesbar, wird ignoriert",
   "app.scope_words.reset": "Wert für alle Projekte verwenden",
