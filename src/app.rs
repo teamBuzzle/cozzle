@@ -9764,11 +9764,7 @@ fn quoting_shell(name: &str, argv: &[String]) -> String {
         return if cfg!(windows) { "pwsh" } else { "sh" }.into();
     }
     // A shell that runs a script or `-c` command does not read the line; what it started does.
-    let is_flag = |a: &String| {
-        let is_command = a.starts_with("--command") || !a.starts_with("--") && a.contains('c');
-        a.starts_with('-') && !is_command || a == "use ghostty *" // cozzle's own argument for Nushell
-    };
-    let reads_line = (cfg!(windows) || !argv.is_empty()) && rest.iter().all(is_flag);
+    let reads_line = cfg!(windows) && argv.is_empty() || crate::shell_front::interactive(argv);
     if reads_line && Quoting::of(name) != Quoting::Unknown { name.into() } else { String::new() }
 }
 

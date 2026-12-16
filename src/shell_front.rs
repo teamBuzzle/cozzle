@@ -49,7 +49,7 @@ fn front_is_shell(front: &ForegroundProcess, root: u32, process: impl Fn(u32) ->
 
 /// Whether a shell with these arguments reads commands from the user. Only known arguments count: the ones
 /// cozzle starts shells with, and the plain interactive and login options.
-fn interactive(argv: &[String]) -> bool {
+pub fn interactive(argv: &[String]) -> bool {
     let Some((_, mut rest)) = argv.split_first() else {
         return false;
     };
