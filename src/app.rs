@@ -89,6 +89,7 @@ mod split;
 mod subagent_view;
 #[path = "tab_control.rs"]
 mod tab_control;
+pub(crate) use tab_control::one_line;
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
@@ -4629,8 +4630,14 @@ impl CozzleApp {
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
-                    let shown = self.is_shown(w, t) && !covered;
-                    browser.update(cx, |b, cx| b.set_shown(shown, cx));
+                    let in_view = self.is_shown(w, t);
+                    browser.update(cx, |b, cx| {
+                        if !in_view {
+                            b.close_page_tools();
+                        }
+                        let under_list = !OVERLAYS_ABOVE_PAGE && b.page_tools_open();
+                        b.set_shown(in_view && !covered && !under_list, cx)
+                    });
                 }
                 if let Some(media) = &tab.media {
                     media.read(cx).set_shown(self.is_shown(w, t) && !covered, cx);
