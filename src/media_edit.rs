@@ -709,7 +709,7 @@ fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
                 new.resize(new.len().next_multiple_of(2), 0);
             }
             // The checksum, and copies of EXIF and XMP.
-            0x0425 | 0x0422..=0x0424 => {}
+            0x0422..=0x0425 => {}
             _ => new.extend_from_slice(item.get(..next).unwrap_or(item)),
         }
         at += next;
@@ -1129,7 +1129,7 @@ mod tests {
             let after = facts(&path);
             assert_eq!(after["title"], "Second", "{name}");
             assert!(!after.contains_key("author") && after["copyright"] == "2026", "{name}");
-            assert_eq!(after.get("camera").is_some(), matches!(name, "a.png" | "a.jpg"), "{name}");
+            assert_eq!(after.contains_key("camera"), matches!(name, "a.png" | "a.jpg"), "{name}");
             apply(&path, &remove(&["all"])).expect("removes all");
             let after = facts(&path);
             let left: Vec<_> = FIELDS.iter().chain(&["camera", "exposure"]).filter(|f| after.contains_key(**f)).collect();
