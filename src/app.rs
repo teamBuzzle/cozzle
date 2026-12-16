@@ -10020,7 +10020,6 @@ impl CozzleApp {
 
     /// Clears all site data, then tells the result in the app and answers `reply`.
     fn clear_site_data(&mut self, reply: Option<crate::ipc::Reply>, cx: &mut Context<Self>) -> Result<(), String> {
-        const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
         self.confirm_clear_site_data = false;
         cx.notify();
         let problems = match self.clear_stores(cx) {
@@ -10031,22 +10030,9 @@ impl CozzleApp {
             }
         };
         cx.spawn(async move |this, cx| {
-            let timer = cx.background_executor().timer(CLEAR_TIMEOUT);
-            let all = async {
-                let mut left = Vec::new();
-                while let Ok(problem) = problems.recv().await {
-                    left.push(problem);
-                }
-                if left.is_empty() { Ok(()) } else { Err(left.join("; ")) }
-            };
-            let late = async {
-                timer.await;
-                Err("the web view did not say in time that its site data is gone, so some may be left".to_owned())
-            };
-            let cleared = smol::future::or(all, late).await;
-            // A page that was still open may have had its old session cookies saved in the meantime.
-            crate::browser_data::forget_session_cookies(None);
-            crate::browser_data::forget_all_session_cookies();
+            let timer = cx.background_executor().timer(crate::browser_session::DELETE_TIMEOUT);
+            let forget = crate::browser_data::forget_all_session_cookies;
+            let cleared = crate::browser_session::finish(problems, timer, forget).await;
             this.update(cx, |this, cx| {
                 match cleared.clone() {
                     Ok(()) => this.alert(tr("app.site_data.cleared"), tr("app.site_data.cleared_detail"), false),

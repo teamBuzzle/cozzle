@@ -61,30 +61,44 @@ static LAST_WRITTEN: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
 /// A save is already scheduled (`save_soon`).
 static SAVE_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// Deletes the session cookie file of a store. Called when its site data is cleared.
-pub fn forget_session_cookies(session: Option<&str>) {
+/// Deletes the session cookie file of a store. Called when its site data is cleared, and again when that is
+/// done, because a page that was still open may have had its cookies saved in between.
+pub fn forget_session_cookies(session: Option<&str>) -> Result<(), String> {
     GENERATION.fetch_add(1, Ordering::SeqCst);
     let Some(path) = session_cookies_path(session) else {
-        return;
+        return Ok(());
     };
     LAST_WRITTEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|(p, _)| *p != path);
-    let _ = std::fs::remove_file(path);
+    gone(std::fs::remove_file(&path), &path)
 }
 
-/// Deletes the session cookie file of every named session. Called when all site data is cleared.
-pub fn forget_all_session_cookies() {
+/// The result of deleting `path`; that it was not there is fine too.
+fn gone(result: std::io::Result<()>, path: &std::path::Path) -> Result<(), String> {
+    match result {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("could not delete {}: {error}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Deletes the session cookie files of the default store and of every named session, as
+/// `forget_session_cookies` does for one.
+pub fn forget_all_session_cookies() -> Result<(), String> {
+    let default = forget_session_cookies(None);
     GENERATION.fetch_add(1, Ordering::SeqCst);
     let Some(dir) = session_cookies_path(Some("x")).and_then(|p| p.parent().map(PathBuf::from)) else {
-        return;
+        return default;
     };
     LAST_WRITTEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|(p, _)| !p.starts_with(&dir));
-    let _ = std::fs::remove_dir_all(dir);
+    let named = gone(std::fs::remove_dir_all(&dir), &dir);
+    default.and(named)
 }
 
 /// Whether a cookie list read in `generation` should be written: site data was not cleared since,
@@ -190,22 +204,22 @@ mod mac {
 
     /// Removes every kind of website data from a store, then calls `done`. Removing a store alone
     /// left its session cookies alive in the running network process.
-    pub fn clear_store(session: Option<&str>, done: impl FnOnce() + 'static) {
+    pub fn clear_store(session: Option<&str>, done: impl FnOnce(Result<(), String>) + 'static) {
         clear_store_id(session.map(crate::browser_session::store_id), done);
     }
 
     /// `clear_store` for a store known only by its identifier.
-    pub fn clear_store_id(id: Option<[u8; 16]>, done: impl FnOnce() + 'static) {
+    pub fn clear_store_id(id: Option<[u8; 16]>, done: impl FnOnce(Result<(), String>) + 'static) {
         let (Some(store), Some(store_class), Some(date_class)) =
             (store_by_id(id), class(c"WKWebsiteDataStore"), class(c"NSDate"))
         else {
-            done();
+            done(Err("could not open the web view's site data, so it is still there".into()));
             return;
         };
         let done = std::cell::Cell::new(Some(done));
         let block = RcBlock::new(move || {
             if let Some(done) = done.take() {
-                done();
+                done(Ok(()));
             }
         });
         let block: &Block<dyn Fn()> = &block;
@@ -361,7 +375,7 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{GENERATION, claim_write, forget_all_session_cookies, session_cookies_path};
+    use super::{GENERATION, claim_write, forget_all_session_cookies, forget_session_cookies, session_cookies_path};
     use std::path::Path;
     use std::sync::atomic::Ordering;
 
@@ -393,9 +407,13 @@ mod tests {
         std::fs::create_dir_all(qa.parent().expect("has a folder")).expect("temp home is writable");
         std::fs::write(&default, b"d").expect("temp home is writable");
         std::fs::write(&qa, b"q").expect("temp home is writable");
-        forget_all_session_cookies();
-        // The default store's file goes with its own clearing (`forget_session_cookies`).
-        assert!(!qa.exists() && default.exists());
+        assert_eq!(forget_all_session_cookies(), Ok(()));
+        assert!(!qa.exists() && !default.exists());
+        assert_eq!(forget_session_cookies(Some("qa")), Ok(()), "nothing left to delete");
+        // A sign-in that stays on disk is told.
+        std::fs::create_dir_all(&qa).expect("temp home is writable");
+        let error = forget_session_cookies(Some("qa")).expect_err("a folder is no file");
+        assert!(error.contains("qa.plist"), "{error}");
     }
 
     #[test]

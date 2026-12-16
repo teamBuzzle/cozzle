@@ -5,7 +5,7 @@
 #     Two tabs on one local site: the default session signed in as "admin", session "qa" as "qa".
 #     Each keeps its own cookie and localStorage, also after a restart. Then `browser ask`: a condition
 #     already true fails at once, `ask --done` ends a pending ask, and stopping the shell that ran an ask
-#     removes it. Last, `browser session delete` empties the session. With shots-dir, writes the window
+#     removes it. Last, `browser session delete` and `browser clear-data` ask, and delete once allowed. With shots-dir, writes the window
 #     (the app draws its own frame) before and after the restart.
 #     Stops only the app, the web server and the terminal host it started.
 set -eu
@@ -139,11 +139,26 @@ fi
 cli browser session delete qa > /dev/null 2>&1 && { echo "FAIL delete with an open tab" >&2; fail=1; } || echo "ok   delete waits for the tabs to close"
 cli tab close "$qa" > /dev/null
 sleep 1
-cli browser session delete qa > /dev/null
+# allowed <name> args...: sends a command that asks first, and clicks Allow on its card as the user would.
+allowed() {
+  name=$1; shift
+  cli "$@" > "$tmp/out/$name.txt" 2>&1 &
+  asking=$!
+  sleep 2
+  send 'wait 800' 'draw' "dump $tmp/out/$name.json"
+  wait_file "$tmp/out/$name.json"
+  at=$(jq -r '[.asks.corner[] | select(.name == "ask-allow")][0] | "\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"' "$tmp/out/$name.json")
+  send 'wait 800' "down $at" "up $at"
+  wait "$asking" || { echo "FAIL $name: $(cat "$tmp/out/$name.txt")" >&2; fail=1; }
+}
+allowed delete browser session delete qa
 qa=$(cli browser open "$site" --session qa | tab_of)
 expect "a deleted session starts empty" "none/none" "$(who --tab "$qa")"
 expect "the default session is untouched" "admin/admin" "$(who --tab "$admin")"
-cli tab close "$qa" > /dev/null
-cli browser session delete qa > /dev/null || true
+cli browser eval 'signIn("qa")' --tab "$qa" > /dev/null
+allowed clear browser clear-data
+grep -q "cleared" "$tmp/out/clear.txt" && echo "ok   clear-data says when it is done" || { echo "FAIL clear: $(cat "$tmp/out/clear.txt")" >&2; fail=1; }
+expect "clear-data signs the default session out" "none/none" "$(who --tab "$admin")"
+expect "clear-data signs the qa session out" "none/none" "$(who --tab "$qa")"
 
 [ "$fail" = 0 ] && echo "check-browser-sessions: ok" || { echo "check-browser-sessions: failed" >&2; exit 1; }

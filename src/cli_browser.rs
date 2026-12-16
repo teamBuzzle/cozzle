@@ -45,16 +45,22 @@ impl CozzleApp {
                     return Answer::Now(Err(error));
                 }
                 let lines = vec!["browser session delete".to_owned(), name.clone()];
-                self.ask_first("browser session delete".into(), title, lines, caller, reply, window, cx, move |this, reply, _, _| {
+                self.ask_first("browser session delete".into(), title, lines, caller, reply, window, cx, move |this, reply, _, cx| {
                     // A tab may have opened it while the card waited.
                     if let Err(error) = this.session_unused(&name) {
                         return Answer::Now(Err(error));
                     }
                     let reply = reply.clone();
-                    let deleted = name.clone();
-                    crate::browser_session::delete(&name, move |result| {
-                        reply.try_send(result.map(|()| json!({ "deleted": deleted }))).ok();
-                    });
+                    let (left, problems) = smol::channel::unbounded();
+                    crate::browser_session::delete(&name, left);
+                    let name = name.clone();
+                    cx.spawn(async move |_, cx| {
+                        let timer = cx.background_executor().timer(crate::browser_session::DELETE_TIMEOUT);
+                        let forget = || crate::browser_data::forget_session_cookies(Some(&name));
+                        let result = crate::browser_session::finish(problems, timer, forget).await;
+                        reply.try_send(result.map(|()| json!({ "deleted": name }))).ok();
+                    })
+                    .detach();
                     Answer::Later
                 })
             }

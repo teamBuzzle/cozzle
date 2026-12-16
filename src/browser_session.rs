@@ -89,29 +89,68 @@ pub fn supported() -> Result<(), String> {
     Ok(())
 }
 
+/// How long the web view may take to delete site data.
+pub const DELETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The result of `delete` or `clear_all`: every problem they told, once they are done or `timeout` ended.
+/// `forget` deletes the session cookie files again (`browser_data::forget_session_cookies`).
+pub async fn finish(
+    problems: smol::channel::Receiver<String>,
+    timeout: impl Future<Output = ()>,
+    forget: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut left = Vec::new();
+    let all = async {
+        while let Ok(problem) = problems.recv().await {
+            left.push(problem);
+        }
+        true
+    };
+    let late = async {
+        timeout.await;
+        false
+    };
+    if !smol::future::or(all, late).await {
+        left.push("the web view did not say in time that its site data is gone, so some may be left".to_owned());
+    }
+    left.extend(forget().err());
+    left.dedup();
+    if left.is_empty() { Ok(()) } else { Err(left.join("; ")) }
+}
+
 /// Deletes the stored data of a session. Its tabs must be closed first: a store in use cannot be
-/// removed. `done` gets the result on the main thread (macOS) or right away.
-pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-    crate::browser_data::forget_session_cookies(Some(name));
-    // A failure is told at the end, so it does not keep the other engine's data.
+/// removed. `left` gets each problem, and is dropped once everything is done.
+pub fn delete(name: &str, left: smol::channel::Sender<String>) {
+    // Each problem is told, and keeps nothing else from being deleted.
+    if let Err(error) = crate::browser_data::forget_session_cookies(Some(name)) {
+        left.try_send(error).ok();
+    }
     #[cfg(chromium)]
-    let chromium = crate::cef_runtime::delete_stores(|session| session == Some(name));
-    #[cfg(all(target_os = "macos", not(chromium)))]
-    let chromium = Ok(());
+    if let Err(error) = crate::cef_runtime::delete_stores(|session| session == Some(name)) {
+        left.try_send(error).ok();
+    }
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
+        // Before macOS 14 the web view has no separate stores, and asking for one ends the app.
+        if supported().is_err() {
+            return;
+        }
         let id = store_id(name);
         // Clearing is what signs the session out. Removing the emptied store also frees its folder,
         // but WebKit refuses while it still holds the store from this run ("currently opened"); the
         // empty store is then removed on a later delete, so that refusal is not an error.
-        crate::browser_data::clear_store(Some(name), move || {
+        crate::browser_data::clear_store(Some(name), move |cleared| {
             wry::WebView::remove_data_store(&id, |_| {});
-            done(chromium);
+            if let Err(error) = cleared {
+                left.try_send(error).ok();
+            }
         });
     }
     #[cfg(not(target_os = "macos"))]
-    done(delete_folder(name));
+    if let Err(error) = delete_folder(name) {
+        left.try_send(error).ok();
+    }
 }
 
 /// Deletes a session's data folder. Its tabs are closed by now, so nothing else uses its web
@@ -131,14 +170,19 @@ fn delete_folder(name: &str) -> Result<(), String> {
 /// the tab, because a data folder in use cannot be deleted. `left` gets each problem, and is dropped once
 /// everything is done.
 pub fn clear_all(open: &[String], left: smol::channel::Sender<String>) {
-    crate::browser_data::forget_session_cookies(None);
-    crate::browser_data::forget_all_session_cookies();
+    if let Err(error) = crate::browser_data::forget_all_session_cookies() {
+        left.try_send(error).ok();
+    }
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
         let _ = open;
         let clearing = left.clone();
-        crate::browser_data::clear_store(None, move || drop(clearing));
+        crate::browser_data::clear_store(None, move |cleared| {
+            if let Err(error) = cleared {
+                clearing.try_send(error).ok();
+            }
+        });
         // Before macOS 14 there are no separate stores to clear.
         if supported().is_err() {
             return;
@@ -148,10 +192,12 @@ pub fn clear_all(open: &[String], left: smol::channel::Sender<String>) {
         let listed = wry::WebView::fetch_data_store_identifiers(move |ids| {
             for id in ids {
                 let clearing = left.clone();
-                crate::browser_data::clear_store_id(Some(id), move || {
+                crate::browser_data::clear_store_id(Some(id), move |cleared| {
                     // Fails while a tab holds the store; the emptied store then stays for reuse.
                     wry::WebView::remove_data_store(&id, |_| {});
-                    drop(clearing);
+                    if let Err(error) = cleared {
+                        clearing.try_send(error).ok();
+                    }
                 });
             }
         });
@@ -170,7 +216,29 @@ pub fn clear_all(open: &[String], left: smol::channel::Sender<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_name, closed_sessions, drop_context, store_id};
+    use super::{check_name, closed_sessions, drop_context, finish, store_id};
+
+    #[test]
+    fn data_counts_as_deleted_only_when_every_part_said_so() {
+        use smol::future::{pending, ready};
+        let told = |problems: &[&str], is_done: bool, forgotten: Result<(), String>| {
+            let (left, receiver) = smol::channel::unbounded();
+            for problem in problems {
+                left.try_send((*problem).to_owned()).expect("the receiver lives");
+            }
+            let _open = (!is_done).then_some(left);
+            if is_done {
+                smol::block_on(finish(receiver, pending(), || forgotten))
+            } else {
+                smol::block_on(finish(receiver, ready(()), || forgotten))
+            }
+        };
+        assert_eq!(told(&[], true, Ok(())), Ok(()));
+        assert_eq!(told(&["a", "b"], true, Err("c".into())), Err("a; b; c".into()));
+        // A part that never answers keeps no other problem from being told.
+        let late = told(&["a"], false, Ok(())).expect_err("one part never answered");
+        assert!(late.starts_with("a; ") && late.contains("in time"), "{late}");
+    }
 
     #[test]
     fn session_names_are_short_plain_words() {

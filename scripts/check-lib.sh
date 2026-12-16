@@ -16,9 +16,9 @@ check_cleanup() {
   for h in $(host); do kill "$h" 2>/dev/null || true; done
   # The stores of this run's own app name (below), never those of another app.
   case ${own_name-} in
-    cozzle-test-?*)
+    cozzle-test-?* | test.cozzle.?*)
       rm -rf "$real_library/WebKit/$own_name" "$real_library/Caches/$own_name" "$real_library/HTTPStorages/$own_name" \
-        "$real_library/HTTPStorages/$own_name.binarycookies"
+        "$real_library/HTTPStorages/$own_name.binarycookies" "$real_library/Preferences/$own_name.plist"
       ;;
   esac
   rm -rf "$tmp"
@@ -47,6 +47,7 @@ else
   name=$(basename "$1")
 fi
 case $name in
+  */*) echo "check-store: $name is no app name" >&2; exit 1 ;;
   cozzle-test-?* | test.cozzle.?*) printf '%s\n' "$name" ;;
   *)
     echo "check-store: $1 would use the real site data in ~/Library/WebKit/$name. Build the bundle with COZZLE_BUNDLE_ID=test.cozzle.<name>" >&2
@@ -56,8 +57,9 @@ esac
 STORE
 chmod +x "$tmp/check-store"
 if [ -n "${CHECK_CHROMIUM:-}" ]; then
-  "$tmp/check-store" "$bin/cozzle" > /dev/null || exit 1
-elif [ "$(uname -s)" = Darwin ] && [ -x "$bin/cozzle" ]; then
+  own_name=$("$tmp/check-store" "$bin/cozzle") || exit 1
+elif [ "$(uname -s)" = Darwin ]; then
+  [ -x "$bin/cozzle" ] || { echo "check-lib: build cozzle before reading this file" >&2; rm -rf "$tmp"; exit 1; }
   # -c clones, so this takes no time and no space.
   own_name=cozzle-test-$(basename "$tmp" | tr -cd 'A-Za-z0-9')
   mkdir "$tmp/bin"
@@ -87,6 +89,8 @@ for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"
+# On Linux the web view's site data goes here before HOME, so an inherited value would be the user's own.
+export XDG_DATA_HOME="$tmp/home/.local/share"
 # When its app has ended, `cozzle-cli` looks for another running app below this folder. Without this it
 # finds the user's real app, and the rest of the test drives that one.
 export XDG_RUNTIME_DIR="$tmp/run"

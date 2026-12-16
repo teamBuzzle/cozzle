@@ -37,6 +37,8 @@ const DELETED: &str = "deleted.";
 static STOPPED: AtomicBool = AtomicBool::new(false);
 /// The result of loading the library, set by `preload`.
 static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
+/// Held from the engine's start to the end of the process (`lock`).
+static LOCK: OnceLock<std::fs::File> = OnceLock::new();
 /// Whether the slow fallback pump is running (`keep_pumping`).
 static TICKING: AtomicBool = AtomicBool::new(false);
 
@@ -99,6 +101,13 @@ pub fn preload() {
     {
         eprintln!("cozzle: {error}");
     }
+    // The engine does this when it starts, which may never happen again.
+    if !requested()
+        && let Some(profile) = profile_dir().filter(|profile| profile.is_dir())
+        && let Ok(_lock) = lock(&profile)
+    {
+        clean_up(&profile);
+    }
 }
 
 /// Whether engine objects may still be used.
@@ -130,9 +139,10 @@ fn try_start() -> Result<(), String> {
     LOADED.get().cloned().unwrap_or_else(|| Err("the Chromium engine was not loaded at startup".into()))?;
     let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
     make_private_dir(&profile)?;
+    let lock = lock(&profile).map_err(|_| crate::i18n::tr("chromium.error.start"))?;
+    clean_up(&profile);
     // With a link in the path the engine would silently keep the profile in memory.
     let profile = profile.canonicalize().map_err(|e| format!("no Chromium profile folder: {e}"))?;
-    clean_up(&profile);
     add_engine_app_protocol()?;
     let text = |path: &Path| CefString::from(path.to_string_lossy().as_ref());
     let helper = frameworks.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
@@ -160,7 +170,19 @@ fn try_start() -> Result<(), String> {
     if started != 1 {
         return Err(crate::i18n::tr("chromium.error.start").into());
     }
+    LOCK.set(lock).ok();
     Ok(())
+}
+
+/// Keeps every other cozzle with the same home folder away from the stores while the result lives. The
+/// engine refuses a second app too, but only after it opened files, and it does not guard a deletion.
+fn lock(profile: &Path) -> Result<std::fs::File, String> {
+    let file = std::fs::File::options().create(true).append(true).open(profile.join("cozzle.lock"));
+    let file = file.map_err(|e| format!("could not lock {}: {e}", profile.display()))?;
+    file.try_lock().map_err(|_| {
+        format!("another cozzle uses Chromium tabs, so the site data in {} is still there", profile.display())
+    })?;
+    Ok(file)
 }
 
 /// `Contents/Frameworks` of the running app bundle.
@@ -305,17 +327,19 @@ fn set_preference(context: &RequestContext, preference: &str, is_on: bool) -> Re
     Ok(())
 }
 
-/// The folder of a store: the newest one, or else one with a number no deleted folder had (`delete_store`).
+/// The folder of a store: the newest one that is not deleted, or else one with a number no deleted folder
+/// had (`delete_store`).
 fn store_dir(profile: &Path, session: Option<&str>) -> PathBuf {
     let (mut newest, mut next) = (None, 0);
-    for entry in std::fs::read_dir(profile).into_iter().flatten().flatten() {
-        let file = entry.file_name();
-        let Some((_, number)) = file.to_str().and_then(store_of_dir).filter(|(found, _)| *found == session)
-        else {
+    let files = files_in(profile).unwrap_or_default();
+    for file in &files {
+        let store = file.strip_prefix(DELETED).unwrap_or(file);
+        let Some((_, number)) = store_of_dir(store).filter(|(found, _)| *found == session) else {
             continue;
         };
         // A link is no folder here, so the engine never opens what is behind one.
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        let path = profile.join(store);
+        if path.is_dir() && !path.is_symlink() && !files.contains(&format!("{DELETED}{store}")) {
             newest = newest.max(Some(number));
         }
         next = next.max(number + 1);
@@ -336,6 +360,8 @@ fn store_of_dir(file: &str) -> Option<(Option<&str>, u32)> {
 /// The engine itself can clear a store only one site at a time, and then leaves what a site keeps apart
 /// for each page that embeds it. One store that cannot be deleted does not keep the others; the error
 /// names each one that is left.
+// ponytail: deletes on the main thread, as the engine's pages can only close there; a thread for the files
+// if a large store ever makes the window wait.
 pub fn delete_stores(is_deleted: impl Fn(Option<&str>) -> bool) -> Result<(), String> {
     let Some(profile) = profile_dir().filter(|profile| profile.symlink_metadata().is_ok()) else {
         return Ok(()); // No profile yet, so no stores.
@@ -343,9 +369,8 @@ pub fn delete_stores(is_deleted: impl Fn(Option<&str>) -> bool) -> Result<(), St
     if profile.is_symlink() {
         return Err(format!("{} is a link, so its site data is still there", profile.display()));
     }
-    if running() && !close_pages(&is_deleted) {
-        return Err(format!("a Chromium page did not close, so the site data in {} is still there", profile.display()));
-    }
+    let _lock = if running() { None } else { Some(lock(&profile)?) };
+    let is_closed = !running() || close_pages(&is_deleted);
     CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !is_deleted(key.as_deref())));
     let mut left = Vec::new();
     for file in files_in(&profile)? {
@@ -358,6 +383,8 @@ pub fn delete_stores(is_deleted: impl Fn(Option<&str>) -> bool) -> Result<(), St
             Err(format!("{} is a link, so it was not deleted", path.display()))
         } else if !path.is_dir() {
             Ok(()) // It marks a deleted store.
+        } else if !is_closed {
+            delete_later(&profile, store)
         } else if store == file {
             delete_store(&profile, store)
         } else {
@@ -375,27 +402,56 @@ fn delete_store(profile: &Path, store: &str) -> Result<(), String> {
     let dir = profile.join(store);
     let deleted = profile.join(format!("{DELETED}{store}"));
     let failed = |e: std::io::Error| format!("could not delete {}: {e}", dir.display());
+    if deleted.is_file() {
+        std::fs::remove_file(&deleted).map_err(failed)?; // From `delete_later`.
+    }
     std::fs::rename(&dir, &deleted).map_err(failed)?;
     let marked = std::fs::File::create_new(&dir).map(drop).map_err(failed);
     remove_deleted(&deleted).and(marked)
 }
 
+/// For a store with a page that does not close: the engine still writes there, so the folder stays until the
+/// next start. The mark also keeps new tabs out of it (`store_dir`).
+fn delete_later(profile: &Path, store: &str) -> Result<(), String> {
+    let (dir, mark) = (profile.join(store), profile.join(format!("{DELETED}{store}")));
+    if !mark.exists() {
+        std::fs::write(&mark, "").map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+    }
+    Err(format!(
+        "a Chromium page did not close, so {} is still there; cozzle deletes it when it next starts",
+        dir.display()
+    ))
+}
+
 fn remove_deleted(dir: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| {
-        format!("could not delete {}: {e}; cozzle tries again when it next starts Chromium", dir.display())
+        format!("could not delete {}: {e}; cozzle tries again when it next starts", dir.display())
     })
 }
 
-/// Deletes what earlier runs could not, and their marks. Only before the engine starts.
+/// Deletes what earlier runs could not, and their marks. Only under `lock` and before the engine starts.
 fn clean_up(profile: &Path) {
+    if profile.is_symlink() {
+        return; // As in `delete_stores`.
+    }
     for file in files_in(profile).unwrap_or_default() {
         let path = profile.join(&file);
-        let result = if file.starts_with(DELETED) {
-            remove_deleted(&path)
-        } else if store_of_dir(&file).is_some() && path.symlink_metadata().is_ok_and(|found| found.is_file()) {
-            std::fs::remove_file(&path).map_err(|e| format!("could not delete {}: {e}", path.display()))
-        } else {
-            Ok(())
+        let store = file.strip_prefix(DELETED).unwrap_or(&file);
+        if store_of_dir(store).is_none() || path.is_symlink() {
+            continue;
+        }
+        let remove_mark =
+            || std::fs::remove_file(&path).map_err(|e| format!("could not delete {}: {e}", path.display()));
+        let result = match (path.is_dir(), store == file) {
+            (true, true) => continue, // A store in use.
+            (true, false) => remove_deleted(&path),
+            (false, true) => remove_mark(),
+            // From `delete_later`.
+            (false, false) => {
+                let dir = profile.join(store);
+                let is_left = dir.is_dir() && !dir.is_symlink();
+                if is_left { remove_deleted(&dir).and_then(|()| remove_mark()) } else { remove_mark() }
+            }
         };
         if let Err(error) = result {
             eprintln!("cozzle: {error}");
@@ -752,6 +808,64 @@ mod tests {
     }
 
     #[test]
+    fn a_store_whose_page_stays_open_is_deleted_at_the_next_start() {
+        let profile = TestFolder::new("cef-late");
+        let profile = profile.0.as_path();
+        let store = store_dir(profile, None);
+        std::fs::create_dir(&store).unwrap();
+        for _ in 0..2 {
+            assert!(delete_later(profile, "default.0").unwrap_err().contains("when it next starts"));
+        }
+        assert!(store.exists(), "the engine still uses it");
+        assert_eq!(store_dir(profile, None), profile.join("default.1"), "new tabs stay out of it");
+        // The page closed after all, and the user clears again.
+        delete_store(profile, "default.0").unwrap();
+        assert!(store.is_file());
+        clean_up(profile);
+        std::fs::create_dir(&store).unwrap();
+        delete_later(profile, "default.0").unwrap_err();
+        clean_up(profile);
+        assert_eq!(files_in(profile).unwrap(), [""; 0]);
+    }
+
+    #[test]
+    fn a_folder_that_could_not_be_deleted_does_not_block_the_next_deletion() {
+        let profile = TestFolder::new("cef-stuck");
+        let profile = profile.0.as_path();
+        std::fs::create_dir(profile.join("deleted.default.0")).unwrap();
+        assert_eq!(store_dir(profile, None), profile.join("default.1"));
+        // Not cozzle's: neither the name of a store nor a folder of its own.
+        std::fs::create_dir(profile.join("deleted.mine")).unwrap();
+        std::os::unix::fs::symlink(profile.join("deleted.mine"), profile.join("deleted.default.2")).unwrap();
+        clean_up(profile);
+        let mut left = files_in(profile).unwrap();
+        left.sort();
+        assert_eq!(left, ["deleted.default.2", "deleted.mine"]);
+    }
+
+    #[test]
+    fn stores_another_cozzle_uses_are_not_deleted() {
+        let name = concat!(module_path!(), "::stores_another_cozzle_uses_are_not_deleted");
+        if crate::test_home::isolated(name).is_none() {
+            return;
+        }
+        let profile = profile_dir().unwrap();
+        let (store, old) = (profile.join("default.0"), profile.join("deleted.default.1"));
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        let other = lock(&profile).unwrap();
+        assert!(delete_stores(|_| true).unwrap_err().contains("another cozzle"));
+        preload();
+        assert!(store.exists() && old.exists());
+        drop(other);
+        // Also with Chromium tabs off, a start deletes what is left.
+        preload();
+        assert!(store.exists() && !old.exists());
+        delete_stores(|_| true).unwrap();
+        assert!(!store.is_dir());
+    }
+
+    #[test]
     fn a_link_is_neither_opened_nor_followed() {
         let name = concat!(module_path!(), "::a_link_is_neither_opened_nor_followed");
         if crate::test_home::isolated(name).is_none() {
@@ -766,7 +880,7 @@ mod tests {
         assert_eq!(store_dir(&profile, None), profile.join("default.1"));
         assert!(delete_stores(|_| true).unwrap_err().contains("default.0 is a link"));
         std::fs::remove_file(profile.join("default.0")).unwrap();
-        std::fs::remove_dir(&profile).unwrap();
+        std::fs::remove_dir_all(&profile).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &profile).unwrap();
         assert!(delete_stores(|_| true).unwrap_err().contains("is a link"));
         assert!(elsewhere.join("mine").exists());
