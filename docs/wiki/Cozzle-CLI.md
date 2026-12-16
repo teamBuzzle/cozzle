@@ -413,7 +413,7 @@ cozzle media remove photo.jpg all
 - The picture and the streams are copied as they are, without compressing them again. cozzle decodes an image before and after the change and refuses a change that would alter it.
 - The new file replaces the old one in one step, so an error leaves the original as it was. The original goes to the Trash as `photo original.jpg`, and the answer says `original: trash`.
 - **The original in the Trash still has the location** and everything else that was removed. Empty the Trash when you no longer need it.
-- When the original can't go to the Trash (a network drive, a drive without hard links such as exFAT, or Linux without `gio`), cozzle refuses the change. Add `--replace-for-good` to replace the original without a copy. That can't be undone.
+- When the original can't go to the Trash (a network drive, a drive without hard links such as exFAT, or Linux without `gio`), cozzle refuses the change. Add `--replace-for-good` to replace the original without a copy. cozzle then asks you on the request card first, because that can't be undone.
 - `remove all` keeps the rotation and the color profile, because they decide how the picture looks.
 - A file outside the workspace is refused.
 - Removing the location removes other details as well, because no check can tell which text names a place. The picture or the streams, the colors of the color profile and the date taken stay, and in images other than TIFF the exposure. Title, description, author, copyright, keywords, camera and lens go. The answer lists the old values in `also_removed`, so you can set the harmless ones again.

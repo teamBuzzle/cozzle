@@ -32,6 +32,8 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("search", Read),
         ("diagnostics", Read),
         ("media info", Read),
+        ("media set", Asks),
+        ("media remove", Asks),
         ("agent config", Read),
         ("agent list", Read),
         ("agent sessions", Read),

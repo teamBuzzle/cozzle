@@ -571,7 +571,17 @@ impl CozzleApp {
                 let root = self.workspaces[self.caller_workspace(caller)].root.clone();
                 let words = args.words[1..].to_vec();
                 let flags = args.flags.clone();
-                later(move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash), &reply, cx)
+                let is_for_good = flags.contains_key(crate::media_edit::FOR_GOOD);
+                let what = format!("media {}", args.words.get(1).map_or("", String::as_str));
+                let lines = vec![args.words.join(" ")];
+                let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash);
+                if !is_for_good {
+                    return later(work, &reply, cx);
+                }
+                // Without a copy in the Trash, nothing brings the original back.
+                let caller = self.caller_id(me);
+                let title = tr_args("app.ask.card_media", &[("agent", &self.asker(caller, cx))]);
+                self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |_, reply, _, cx| later(work, reply, cx))
             }
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
