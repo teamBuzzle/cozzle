@@ -37,15 +37,19 @@ fn reference_text(kind: TabKind, id: usize, title: &str, place: Option<&str>) ->
 const TITLE_MAX: usize = 60;
 const PLACE_MAX: usize = 100;
 
-/// Text from a page or file made safe to quote on one line: no control or invisible format
-/// characters (bidi overrides, zero-width marks), whitespace and line separators collapsed to one
-/// space, double quotes turned into single ones so the field cannot close early, and at most `max`
-/// characters.
+/// `one_line` text to put between double quotes: its own double quotes turn into single ones so the
+/// field cannot close early.
 fn label_field(text: &str, max: usize) -> String {
+    one_line(&text.replace('"', "'"), max)
+}
+
+/// Text from a page or file made safe to show on one line: no control or invisible format
+/// characters (bidi overrides, zero-width marks), whitespace and line separators collapsed to one
+/// space, and at most `max` characters.
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     let visible: String = text
         .chars()
-        .filter(|&c| !c.is_control() && !is_format_char(c))
-        .map(|c| if c == '"' { '\'' } else { c })
+        .filter(|&c| c.is_whitespace() || (!c.is_control() && !is_format_char(c)))
         .collect();
     let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     match one_line.char_indices().nth(max) {
