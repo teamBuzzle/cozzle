@@ -548,7 +548,7 @@ impl CozzleApp {
                 tr("agent.subagent.close_log"),
                 move |this: &mut Self, _, cx| {
                     if let Some((w, _)) = this.find_tab(id) {
-                        this.close_tabs(w, |_, tab| tab == id);
+                        this.close_tabs(w, |_, tab| tab == id, cx);
                     }
                     cx.notify();
                 },

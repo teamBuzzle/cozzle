@@ -826,6 +826,7 @@ mod ui_tests {
         let app = test_ui::open_app(cx, &[&repo.work]);
         app.dispatch(cx, SplitRight);
         let ids = tab_ids(&app, cx);
+        app.at_prompt(cx, ids[1]);
         app.command(cx, None, &["tab", "close", &ids[1].to_string()]).expect("close");
         assert_eq!(tab_ids(&app, cx), [ids[0]]);
         assert!(!app.read(cx, |a, _| a.is_split()));

@@ -126,6 +126,8 @@ pub struct SavedTab {
     /// `Tab::spawned_by`, so an agent may still type into the tabs it made after a restart. Kept only
     /// when that tab comes back with the same id.
     pub spawned_by: Option<usize>,
+    /// `Tab::grants`.
+    pub grants: Vec<String>,
     /// `Tab::agents`: agent tab ids and `agent_cli` ids, kept the same way as `spawned_by`.
     pub agents: Vec<(usize, &'static str)>,
     /// `Tab::used`; its agent tab is kept the same way as `spawned_by`.
@@ -241,6 +243,7 @@ fn to_json(saved: &Saved) -> Value {
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
                 "pty": tab.pty,
                 "spawnedBy": tab.spawned_by,
+                "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
                 "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
                 "used": tab.used.made.then(|| json!({
                     "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
@@ -338,6 +341,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             restore: Restore::default(),
                             pty: tab["pty"].as_u64(),
                             spawned_by: tab["spawnedBy"].as_u64().map(|id| id as usize),
+                            grants: tab["grants"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_owned)).collect(),
                             agents: tab["agents"]
                                 .as_array()
                                 .into_iter()
@@ -612,6 +616,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        grants: Vec::new(),
                         agents: Vec::new(),
                         used: Default::default(),
                     },
@@ -634,6 +639,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        grants: Vec::new(),
                         agents: Vec::new(),
                         used: Default::default(),
                     },
@@ -656,6 +662,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        grants: Vec::new(),
                         agents: Vec::new(),
                         used: Default::default(),
                     },
@@ -678,6 +685,7 @@ mod tests {
                         restore: Restore::default(),
                         pty: None,
                         spawned_by: None,
+                        grants: Vec::new(),
                         agents: Vec::new(),
                         used: Default::default(),
                     },
@@ -802,6 +810,7 @@ mod tests {
             restore,
             pty: Some(4),
             spawned_by: Some(7),
+            grants: vec!["digest".into()],
             agents: vec![(7, "claude"), (9, "no-such-agent")],
             used: crate::workspace::Use {
                 made: true,
@@ -857,7 +866,10 @@ mod tests {
         assert_eq!(tabs[0].spawned_by, Some(7), "the creating agent tab survives a restart");
         assert_eq!((tabs[0].used.made, tabs[0].used.user, tabs[0].used.by), (true, false, Some(7)));
         assert_eq!(tabs[0].used.held.as_deref(), Some("https://a.test/form"));
-        assert!(!tabs[1].used.made, "a tab without the record is the user's");
+        let old = json!({ "workspaces": [{ "root": "/", "tabs": [{ "kind": "terminal", "cwd": "/" }] }] });
+        let old = from_json(&old).expect("readable");
+        assert!(!old.workspaces[0].tabs[0].used.made, "a tab without the record is the user's");
+        assert_eq!(tabs[0].grants, ["digest"]);
         assert_eq!(tabs[0].agents, vec![(7, "claude")], "the owning agent survives; unknown agents drop");
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
         // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
@@ -925,6 +937,7 @@ mod tests {
                     },
                     pty: None,
                     spawned_by: None,
+                    grants: Vec::new(),
                     agents: Vec::new(),
                     used: Default::default(),
                 }],

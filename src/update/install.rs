@@ -6,6 +6,8 @@
 //! - Linux and Windows outside winget, from the release tar.gz or zip: downloads it, checks SHA256SUMS.txt and
 //!   renames the new `cozzle` and `cozzle-cli` over the old ones in their folder (`Binaries`).
 //!   A folder we cannot write to opens the release file instead (`Unknown`).
+//! - Linux system package (`Package`): never replaced here, because the files belong to dpkg or rpm.
+//!   The card offers the package manager's upgrade command in a terminal tab instead.
 //! - 소스 빌드(`target/` 아래 실행 파일): 자동으로 바꾸지 않는다. `git pull` 뒤 다시 빌드하라고 알린다.
 
 use std::path::{Path, PathBuf};
@@ -48,9 +50,63 @@ pub enum Method {
     Binaries {
         dir: PathBuf,
     },
+    /// Linux: the executable belongs to a system package, so only the package manager updates it.
+    Package(Package),
     Source,
-    /// 번들 밖의 실행 파일 등 자동으로 바꿀 수 없는 경우.
+    /// An executable outside a bundle, or anything else that cannot be replaced automatically.
     Unknown,
+}
+
+/// The Linux package database that owns the running executable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Package {
+    Apt,
+    Rpm,
+}
+
+impl Package {
+    /// The command typed into a terminal tab. The user answers the sudo prompt; the app never runs sudo.
+    pub fn upgrade_command(self) -> &'static str {
+        match self {
+            Package::Apt => "sudo apt update && sudo apt install --only-upgrade cozzle",
+            Package::Rpm => "sudo dnf upgrade --refresh cozzle",
+        }
+    }
+
+    /// The file that adds cozzle's package repository, under the name the install steps give it.
+    fn repository_file(self) -> &'static str {
+        match self {
+            Package::Apt => "/etc/apt/sources.list.d/cozzle.sources",
+            Package::Rpm => "/etc/yum.repos.d/cozzle.repo",
+        }
+    }
+
+    /// Whether the package manager can find new versions. A package installed from a downloaded
+    /// file has no repository, so the upgrade command would find nothing.
+    pub fn has_repository(self) -> bool {
+        Path::new(self.repository_file()).is_file()
+    }
+
+    /// The query (program, flag) that succeeds when a package of this database owns a file.
+    fn owner_query(self) -> (&'static str, &'static str) {
+        match self {
+            Package::Apt => ("dpkg-query", "-S"),
+            Package::Rpm => ("rpm", "-qf"),
+        }
+    }
+
+    /// Whether this database says a package owns `exe`. A missing tool counts as not owned.
+    fn owns(self, exe: &Path) -> bool {
+        let (program, flag) = self.owner_query();
+        crate::background::command(program)
+            .arg(flag)
+            .arg(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
 }
 
 fn home() -> PathBuf {
@@ -70,7 +126,7 @@ pub fn detect() -> Method {
     let Ok(exe) = std::env::current_exe() else {
         return Method::Unknown;
     };
-    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
+    let exe = dunce::canonicalize(&exe).unwrap_or_else(|_| before_replacement(exe));
     if cfg!(windows) {
         let listed = crate::background::command("winget")
             .args(["list", "--id", WINGET_ID, "--exact"])
@@ -87,11 +143,9 @@ pub fn detect() -> Method {
         };
     }
     if !cfg!(target_os = "macos") {
-        return if is_source(&exe) {
-            Method::Source
-        } else {
-            binaries(&exe)
-        };
+        return detect_unix(&exe, |package| {
+            cfg!(target_os = "linux") && package.owns(&exe)
+        });
     }
     let marker = std::fs::read_to_string(install_json())
         .ok()
@@ -147,6 +201,27 @@ fn binaries(exe: &Path) -> Method {
             dir: dir.to_path_buf(),
         },
         _ => Method::Unknown,
+    }
+}
+
+/// Linux adds " (deleted)" to the path of a running executable whose file was replaced, as a package
+/// upgrade does. The install method is that of the file now in its place.
+fn before_replacement(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) => PathBuf::from(path),
+        None => exe,
+    }
+}
+
+/// The decision outside macOS and Windows. `owns` tells whether a package database owns `exe`.
+/// A package wins over a writable folder: renaming files over ones dpkg or rpm tracks breaks them.
+fn detect_unix(exe: &Path, owns: impl Fn(Package) -> bool) -> Method {
+    if is_source(exe) {
+        return Method::Source;
+    }
+    match [Package::Apt, Package::Rpm].into_iter().find(|p| owns(*p)) {
+        Some(package) => Method::Package(package),
+        None => binaries(exe),
     }
 }
 
@@ -271,7 +346,9 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
             Ok(installed)
         }
         Method::Binaries { dir } => replace_binaries(dir, release, tx),
-        Method::Source | Method::Unknown => Err(tr("update.error.manual_install").into()),
+        Method::Package(_) | Method::Source | Method::Unknown => {
+            Err(tr("update.error.manual_install").into())
+        }
     }
 }
 
@@ -739,7 +816,7 @@ impl Relaunch {
 
 #[cfg(test)]
 mod tests {
-    use super::{Method, Path, PathBuf, brew_command, detect_from, json, winget_command};
+    use super::{Method, Package, Path, PathBuf, brew_command, detect_from, json, winget_command};
 
     /// 옛 이름 `Cozzle.app`을 바꿔 넣으면 이름까지 `cozzle.app`이 된다(대소문자를 가리지 않는 볼륨에서도).
     #[cfg(target_os = "macos")]
@@ -893,11 +970,47 @@ mod tests {
 
     #[test]
     fn source_and_unknown_installs_are_never_replaced() {
-        let (tx, _rx) = smol::channel::unbounded();
-        for method in [Method::Source, Method::Unknown] {
+        let (tx, rx) = smol::channel::unbounded();
+        for method in [
+            Method::Source,
+            Method::Unknown,
+            Method::Package(Package::Apt),
+            Method::Package(Package::Rpm),
+        ] {
             let error = super::run(&method, &release(Some(1)), &tx).err().unwrap();
             assert_eq!(error, super::tr("update.error.manual_install"));
         }
+        assert!(rx.try_recv().is_err(), "nothing was downloaded or run");
+    }
+
+    #[test]
+    fn a_system_package_is_left_to_its_package_manager() {
+        use super::{EXES, detect_unix};
+        let root = std::env::temp_dir().join(format!("cozzle-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A writable folder with both binaries: `Binaries` unless a package owns them.
+        let exe = root.join(EXES[0]);
+        for name in EXES {
+            std::fs::write(root.join(name), "x").unwrap();
+        }
+        assert_eq!(detect_unix(&exe, |p| p == Package::Apt), Method::Package(Package::Apt));
+        assert_eq!(detect_unix(&exe, |p| p == Package::Rpm), Method::Package(Package::Rpm));
+        // Both databases present (rpm tools on a dpkg system): the first owner wins.
+        assert_eq!(detect_unix(&exe, |_| true), Method::Package(Package::Apt));
+        assert_eq!(detect_unix(&exe, |_| false), Method::Binaries { dir: root.clone() });
+        assert_eq!(
+            detect_unix(Path::new("/nonexistent/bin/cozzle"), |_| false),
+            Method::Unknown
+        );
+        // Still running the old file after an upgrade: the path is the installed one again.
+        let replaced = PathBuf::from("/usr/bin/cozzle (deleted)");
+        assert_eq!(super::before_replacement(replaced), Path::new("/usr/bin/cozzle"));
+        assert_eq!(super::before_replacement(exe.clone()), exe);
+        // A source build is never asked about, whatever the database would say.
+        let source = Path::new("/w/target/release/cozzle");
+        assert_eq!(detect_unix(source, |_| panic!("not asked")), Method::Source);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1144,5 +1257,12 @@ mod tests {
                 "--accept-source-agreements"
             ]
         );
+        assert_eq!(
+            Package::Apt.upgrade_command(),
+            "sudo apt update && sudo apt install --only-upgrade cozzle"
+        );
+        assert_eq!(Package::Rpm.upgrade_command(), "sudo dnf upgrade --refresh cozzle");
+        assert_eq!(Package::Apt.owner_query(), ("dpkg-query", "-S"));
+        assert_eq!(Package::Rpm.owner_query(), ("rpm", "-qf"));
     }
 }

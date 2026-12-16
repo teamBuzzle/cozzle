@@ -7,6 +7,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde_json::{Value, json};
+
 use super::commands::Args;
 use super::*;
 use crate::workspace::Tab;
@@ -228,6 +230,33 @@ impl CozzleApp {
         }
     }
 
+    /// Notes every key the user presses in a terminal: its echo is not the agent's work, and the tab
+    /// is the user's from then on.
+    pub(super) fn watch_typing(cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |_, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let focused = this
+                .read(cx)
+                .workspaces
+                .iter()
+                .flat_map(|ws| &ws.tabs)
+                .find(|t| {
+                    t.terminal
+                        .as_ref()
+                        .is_some_and(|term| term.read(cx).focus_handle().is_focused(window))
+                })
+                .map(|t| t.id);
+            if let Some(id) = focused {
+                crate::term_activity::note_input(id);
+                this.update(cx, |this, _| this.mark_user(id));
+            }
+        })
+        .detach();
+    }
+
     /// Records that the user typed or clicked in a tab.
     pub(super) fn mark_user(&mut self, tab: usize) {
         if let Some((w, t)) = self.find_tab(tab) {
@@ -339,8 +368,8 @@ mod ui_tests {
     use gpui_kit::TestAppContext;
     use serde_json::Value;
 
-    use super::super::test_ui::{self, AppWindow, shell_runs, shell_says, shell_waits, typed};
-    use super::Want;
+    use super::super::test_ui::{self, AppWindow, shell_runs, typed};
+    use super::{CozzleApp, Want};
     use crate::workspace::{Tab, TabKind, Use};
 
     /// The app with two terminal tabs, each running an agent.
@@ -358,15 +387,11 @@ mod ui_tests {
     }
 
     fn agent_runs(app: &AppWindow, cx: &mut TestAppContext, tab: usize, runs: bool) {
-        if runs {
-            shell_runs(tab, Some((900 + tab as u32, "claude")));
-        } else {
-            shell_waits(tab);
+        if !runs {
+            return app.at_prompt(cx, tab);
         }
-        shell_says(tab, "x");
-        test_ui::wait_until(cx, app.window, |cx| {
-            app.read(cx, |a, cx| a.at_shell(tab, cx) != runs)
-        });
+        shell_runs(tab, Some((900 + tab as u32, "claude")));
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.at_shell(tab, cx)));
     }
 
     fn new_tab(app: &AppWindow, cx: &mut TestAppContext, from: usize, more: &[&str]) -> (usize, Value) {
@@ -431,6 +456,10 @@ mod ui_tests {
         let (tab, _) = new_tab(&app, cx, agent, &["--focus"]);
         rest(&app, cx, tab);
         assert_ne!(new_tab(&app, cx, agent, &[]).0, tab, "the user is looking at it");
+        app.act(cx, |a, window, cx| {
+            CozzleApp::watch_typing(cx);
+            a.focus_active(window, cx);
+        });
         app.keys(cx, "l");
         app.act(cx, |a, _, _| a.select_tab(0, 0));
         rest(&app, cx, tab);

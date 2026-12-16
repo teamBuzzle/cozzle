@@ -68,7 +68,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 
 ## Common rules
 
-- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. An ID can change when cozzle restarts.
+- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. A missing or empty ID is an error, never `self`, so a script with an unset variable does not act on its own tab. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
 - Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
@@ -102,7 +102,9 @@ Terminal tabs:
 - `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). A finished program closes its tab, so there is no exit code to read.
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
-- `tab close` never asks you, even when the tab runs a program; the close confirmation is only for tabs you close yourself.
+- `tab close` never asks you; the close confirmation is only for tabs you close yourself. While a program runs in a tab, an agent can close it only if it opened the tab or you chose **Allow for This Tab** (see [Typing into other tabs](#typing-into-other-tabs)); otherwise the command fails and names the program. The same holds for teammate tabs that close with their lead's tab, and for every tab that `workspace close`, `worktree merge` (with `--close-others` too) and `worktree remove` would close: if one is refused, nothing changes. `worktree merge` and `worktree remove` also refuse while an editor tab they would close has unsaved edits, even with `--yes`; `workspace close` shows you the save prompt instead. Tabs opened by an agent that another agent started also count as opened by the first one. Only the tab's own shell waiting at its prompt counts as nothing running, so a shell running a script counts as a program. On Windows cozzle cannot tell, so there every tab an agent did not open counts as running. Closing ends the shell and its programs (see [Terminal](Terminal.md)).
+- `tab close` on the calling tab (`self` or its ID) is refused while a program such as an agent runs in it, so an agent cannot end its own session by mistake. At a shell prompt it works, except on Windows.
+- `tab new` prints the tab ID as `id:` and `tab:`. `browser open` prints `tab:`.
 
 ### Reused tabs
 
@@ -127,7 +129,7 @@ cozzle never closes these tabs on its own. They stay free for reuse after a rest
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
 - An agent types without asking into tabs it created with `tab new` in the same workspace. If another agent runs in that tab and does not tell cozzle its state, you are asked. Typing into its own tab also asks you, because an agent could use it to answer its own prompt. A command you type at the shell yourself does not ask, except on Windows, where cozzle cannot tell that shell from another program.
-- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. The command waits for your answer.
+- Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. That answer also holds after cozzle restarts, as long as both terminals kept running. After a computer restart cozzle asks again. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.
 - An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A call without the matching key counts as an unknown agent and always gets the card. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so its terminals still get the card until the host restarts (it stops when its last terminal closes).
@@ -184,8 +186,8 @@ cozzle worktree list                    # branch, path, changes, workspace, base
 cozzle worktree diff [branch] [--stat]  # changes since the base branch
 cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
 cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout
-cozzle worktree merge [branch] [--close-others [--yes]]  # merge into the repository's current branch, then remove the worktree and `branch -d`
-cozzle worktree remove [branch] [--yes] # remove the worktree, keep the branch
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree; merge into the repository's current branch, then remove the worktree and `branch -d`
+cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch
 ```
 
 Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.
@@ -230,8 +232,8 @@ Without `--tab`, only tabs of the `--session <name>` given count (tabs without a
 
 ```
 cozzle browser open <url> [--split] [--new] [--name name] [--session name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
-cozzle browser info                     # tab, url (the page shown, not one still loading), title, device
-cozzle browser tabs                     # every browser tab: id, url, title, visible, opener, session (null: your own tabs)
+cozzle browser info                     # tab, url (the page shown, not one still loading), title, device, tools (number of page tools)
+cozzle browser tabs                     # every browser tab: id, url, title, visible, opener, session (null: your own tabs), tools
 cozzle browser snapshot [--max 300]     # clickable and editable elements with refs (e1, e2...); --limit works too
 cozzle browser screenshot [--full] [--selector <ref|css>]  # prints the path of a PNG; --full: the whole page, up to 16000 px high
 cozzle browser click <ref|css|text:words>   # answers popup { tab, url } when the page opened a new window
@@ -407,6 +409,7 @@ Some changes wait for you on the request card, which shows the old and new value
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
+cozzle media info <file>               # details of an image in this workspace (format, dimensions, size, camera, location, ...)
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)

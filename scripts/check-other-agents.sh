@@ -119,12 +119,12 @@ check() { # name jq-expression dump
 }
 # Waits up to 20 seconds for the expression on the active tab's dump.
 until_true() { # name jq-expression dump
-  n=0
+  tries=0 # `dump` counts in n
   while :; do
     dump "$3"
     jq -e "$2" "$tmp/out/$3.json" >/dev/null && break
-    n=$((n + 1))
-    [ $n -le 20 ] || break
+    tries=$((tries + 1))
+    [ $tries -le 20 ] || break
     sleep 1
   done
   check "$@"

@@ -264,6 +264,42 @@ impl AppWindow {
         });
     }
 
+    /// Puts program `name` in front of the fake shell of tab `id`.
+    pub fn front(&self, cx: &mut TestAppContext, id: usize, name: &str) {
+        self.started(cx, id);
+        shell_runs(id, Some((42, name)));
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
+            })
+        });
+    }
+
+    /// Puts a shell with process `pid` and `argv` in front of tab `id`, whose own shell is the test
+    /// process.
+    pub fn front_shell(&self, cx: &mut TestAppContext, id: usize, pid: u32, argv: &[&str]) {
+        self.started(cx, id);
+        crate::shell_front::set_root(id, Some(std::process::id()));
+        let shell = gpui_cn::terminal::ForegroundProcess::new(pid, "zsh");
+        let shell = shell.with_shell(true).with_argv(argv.iter().copied());
+        fake(id, |io| io.foreground = Some(shell.clone()));
+        shell_says(id, " ");
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground() == Some(&shell)
+            })
+        });
+    }
+
+    /// The shell of tab `id` waits at its prompt.
+    pub fn at_prompt(&self, cx: &mut TestAppContext, id: usize) {
+        self.front_shell(cx, id, std::process::id(), &["-zsh"]);
+    }
+
     /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would) and
     /// returns the answer. Panics when the request is left unanswered.
     pub fn command(
@@ -308,7 +344,10 @@ impl AppWindow {
 struct FakeIo {
     sink: Option<gpui_cn::terminal::ByteSink>,
     typed: Vec<u8>,
+    /// (columns, rows) of every resize.
+    sizes: Vec<(u16, u16)>,
     exit: Option<i32>,
+    closed: bool,
     foreground: Option<gpui_cn::terminal::ForegroundProcess>,
 }
 
@@ -344,7 +383,8 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
         Ok(bytes.len())
     }
 
-    fn resize(&self, _: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
+    fn resize(&self, size: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
+        fake(self.0, |io| io.sizes.push((size.columns(), size.rows())));
         Ok(())
     }
 
@@ -353,7 +393,9 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
         Ok(code.map(|c| gpui_cn::terminal::ExitStatus::new(Some(c), None::<String>)))
     }
 
-    fn close(&self) {}
+    fn close(&self) {
+        fake(self.0, |io| io.closed = true);
+    }
 
     fn foreground(&self) -> Option<gpui_cn::terminal::ForegroundProcess> {
         fake(self.0, |io| io.foreground.clone())
@@ -388,18 +430,26 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     shell_says(tab, " ");
 }
 
-/// The shell tab `tab` started with waits at its prompt. The test process stands in for it.
-pub(crate) fn shell_waits(tab: usize) {
-    let pid = std::process::id();
-    crate::shell_front::set_root(tab, Some(pid));
-    let shell = gpui_cn::terminal::ForegroundProcess::new(pid, "zsh").with_shell(true).with_argv(["-zsh"]);
-    fake(tab, |io| io.foreground = Some(shell));
+/// Like `shell_runs`, for a program whose folder matters.
+pub(crate) fn shell_runs_in(tab: usize, pid: u32, name: &str, cwd: &std::path::Path) {
+    let program = gpui_cn::terminal::ForegroundProcess::new(pid, name).with_argv([name]).with_cwd(cwd);
+    fake(tab, |io| io.foreground = Some(program));
     shell_says(tab, " ");
 }
 
 /// Everything the app typed into the fake shell of tab `tab`.
 pub(crate) fn typed(tab: usize) -> String {
     fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())
+}
+
+/// Whether the app ended the fake shell of tab `tab`.
+pub(crate) fn shell_closed(tab: usize) -> bool {
+    fake(tab, |io| io.closed)
+}
+
+/// Every size the fake shell of tab `tab` was given, oldest first.
+pub(crate) fn sizes(tab: usize) -> Vec<(u16, u16)> {
+    fake(tab, |io| io.sizes.clone())
 }
 
 /// Ends the fake shell of tab `tab` with `code`.

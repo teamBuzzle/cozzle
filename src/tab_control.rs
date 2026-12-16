@@ -38,15 +38,19 @@ fn reference_text(kind: TabKind, id: usize, title: &str, place: Option<&str>) ->
 const TITLE_MAX: usize = 60;
 const PLACE_MAX: usize = 100;
 
-/// Text from a page or file made safe to quote on one line: no control or invisible format
-/// characters (bidi overrides, zero-width marks), whitespace and line separators collapsed to one
-/// space, double quotes turned into single ones so the field cannot close early, and at most `max`
-/// characters.
+/// `one_line` text to put between double quotes: its own double quotes turn into single ones so the
+/// field cannot close early.
 fn label_field(text: &str, max: usize) -> String {
+    one_line(&text.replace('"', "'"), max)
+}
+
+/// Text from a page or file made safe to show on one line: no control or invisible format
+/// characters (bidi overrides, zero-width marks), whitespace and line separators collapsed to one
+/// space, and at most `max` characters.
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     let visible: String = text
         .chars()
-        .filter(|&c| !c.is_control() && !is_format_char(c))
-        .map(|c| if c == '"' { '\'' } else { c })
+        .filter(|&c| c.is_whitespace() || (!c.is_control() && !is_format_char(c)))
         .collect();
     let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     match one_line.char_indices().nth(max) {
@@ -177,11 +181,33 @@ fn screen_tail(text: &str, keep: usize) -> String {
 }
 
 impl CozzleApp {
+    /// The record that the agent in tab `caller` may type into tab `target`: a digest of the secrets of
+    /// their two shells. A tab id comes back after a restart, but a secret only with the shell the terminal
+    /// host kept running, so a new shell never has the grant. The secrets themselves are never saved.
+    fn grant(&self, caller: usize, target: usize) -> Option<String> {
+        use sha2::Digest as _;
+        let secret = |id: usize| crate::pty_client::shell_key(id).or_else(|| Some(self.tab_ref(id)?.input_key.clone()));
+        let pair = format!("cozzle tab grant\n{}\n{}", secret(caller)?, secret(target)?);
+        Some(sha2::Sha256::digest(pair).iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// The user chose "Allow for This Tab".
+    pub(super) fn allow_tab(&mut self, caller: usize, target: usize) {
+        if let Some(grant) = self.grant(caller, target)
+            && let Some((w, t)) = self.find_tab(target)
+        {
+            let grants = &mut self.workspaces[w].tabs[t].grants;
+            if !grants.contains(&grant) {
+                grants.push(grant);
+            }
+        }
+    }
+
     /// Whether the verified caller `me` may type into tab (w, t), and why. An unverified caller is None.
     pub(super) fn input_gate(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Gate {
         let tab = &self.workspaces[w].tabs[t];
         let me_id = self.caller_id(me);
-        let granted = me_id.is_some_and(|c| self.tab_grants.contains(&(c, tab.id)));
+        let granted = me_id.and_then(|c| self.grant(c, tab.id)).is_some_and(|g| tab.grants.contains(&g));
         let policy_allows = crate::policy::current().agent_tab_input();
         let gate = gate(me.zip(me_id).map(|((cw, _), id)| (cw, id)), (w, tab.id), tab.spawned_by, granted, policy_allows);
         let sure = match gate {
@@ -263,7 +289,7 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let (w, t) = match self.resolve_tab(args.word(2), caller) {
+        let (w, t) = match self.resolve_tab(args, 2, caller) {
             Ok(at) => at,
             Err(error) => return Answer::Now(Err(error)),
         };
@@ -341,9 +367,6 @@ impl CozzleApp {
         // Grants, the card's agent name and the audit tab come only from a verified caller.
         let caller_id = self.caller_id(me);
         // "Allow for This Tab" ends when the tab closes; ids are not reused while the app runs.
-        let alive: std::collections::HashSet<usize> =
-            self.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(|t| t.id)).collect();
-        self.tab_grants.retain(|(c, t)| alive.contains(c) && alive.contains(t));
         let gate = self.input_gate(me, w, t, cx);
         let actor = super::approval::proved_actor(caller_id);
         let root = self.workspaces[me.map_or(w, |(mw, _)| mw)].root.clone();
@@ -419,7 +442,7 @@ impl CozzleApp {
                 Decision::Allowed | Decision::AllowedForTab => {
                     let for_tab = decision == Decision::AllowedForTab;
                     if let Some(caller) = caller_id.filter(|_| for_tab) {
-                        this.tab_grants.insert((caller, target));
+                        this.allow_tab(caller, target);
                     }
                     audit(if for_tab { "allowed_tab" } else { "allowed_once" });
                     this.send_input(target, text, cx)
