@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: File editor has a new section, **View an image**: image files open in a viewer with zoom and details, with a table of formats per system. Cozzle CLI lists `cozzle media info`. The mapped landing page (`docs/landing-map.md`) still needs the same facts.
 * **Update**: Browser and Cozzle CLI (EN and KO), README (8 languages): the address bar shows a **WebMCP** badge when the page offers tools to agents, and a click lists them. `cozzle browser info` and `tabs` answer the number of page tools as `tools`. The mapped landing pages (`/문서/사용-방법/브라우저로-화면-확인하기`, `/문서/사용-방법/에이전트에게-브라우저-맡기기`, `/문서/참조/cozzle-명령`) do not have this yet.
 * **Update**: Terminal (EN and KO) has a new section on dropping files onto a terminal: which terminal takes them, what a shell, Claude Code, Codex, a remote and a container terminal get, and how file names are quoted. Pasting copied files follows the same rules. The mapped landing page, `/문서/사용-방법/터미널-쓰기`, still needs these facts in Korean and English.
 * **Update**: Reliability and Supply Chain (EN and KO): one check, `ci`, sums up the others; macOS starts after Linux passed; a job without a runner starts again.
