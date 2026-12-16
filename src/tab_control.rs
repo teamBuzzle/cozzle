@@ -367,12 +367,12 @@ impl CozzleApp {
         let caller_id = self.caller_id(me);
         // "Allow for This Tab" ends when the tab closes; ids are not reused while the app runs.
         let gate = self.input_gate(me, w, t, cx);
-        let actor = super::approval::proved_actor(caller_id);
+        let by = super::approval::Caller::now(caller_id);
         let root = self.workspaces[me.map_or(w, |(mw, _)| mw)].root.clone();
         // Typed text stays out of the log, like the `cli` event's redacted arguments.
         let audit = move |decision: &str| {
             let detail = json!({ "target": target, "kind": kind, "decision": decision });
-            crate::audit::record(Some(&root), caller_id, actor.clone(), "tab.input", detail);
+            by.record(Some(&root), "tab.input", detail);
         };
         match gate {
             Gate::Own | Gate::Spawned | Gate::Granted => {

@@ -322,7 +322,8 @@ impl AppWindow {
         let tab = tab.or_else(|| {
             self.read(cx, |a, _| {
                 let tabs = &a.workspaces[a.active_workspace].tabs;
-                tabs.iter().find(|t| t.kind == crate::workspace::TabKind::Shell).map(|t| t.id)
+                let shell = tabs.iter().find(|t| t.kind == crate::workspace::TabKind::Shell).map(|t| t.id);
+                Some(shell.expect("a terminal tab in view; `command_with_key` sends a call without one"))
             })
         });
         let tab_key = tab.and_then(|id| {
@@ -353,6 +354,13 @@ impl AppWindow {
         self.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
     }
+}
+
+/// The actor and tab of every audit record of `event` so far.
+pub fn audited(event: &str) -> Vec<(serde_json::Value, serde_json::Value)> {
+    crate::audit::RECORDS.with_borrow(|all| {
+        all.iter().filter(|r| r["event"] == event).map(|r| (r["actor"].clone(), r["tab"].clone())).collect()
+    })
 }
 
 /// What a fake shell of one terminal tab has: the engine's output side, what the app typed into it

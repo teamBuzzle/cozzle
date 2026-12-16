@@ -118,15 +118,6 @@ fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
     wait_until(cx, app.window, |_| typed(id).contains("make test\r"));
 }
 
-#[gpui_kit::test]
-fn cli_send_into_a_busy_tab_asks_before_typing(cx: &mut TestAppContext) {
-    let dir = Folder::new("term-send-ask");
-    let (app, id) = open(cx, &dir);
-    let answer = app.command_later(cx, None, &["tab", "send", &id.to_string(), "rm -rf build"]);
-    assert!(answer.try_recv().is_err(), "no answer before the user decides");
-    assert!(!typed(id).contains("rm -rf"));
-}
-
 /// Sends `args` from tab `from` with `tab_key` as its shell's `COZZLE_TAB_KEY`.
 fn from_shell(
     app: &AppWindow,

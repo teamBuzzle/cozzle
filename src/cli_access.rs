@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::approval::{Approval, Decision, proved_actor};
+use super::approval::{Approval, Caller, Decision};
 use super::commands::Answer;
 use super::*;
 
@@ -227,34 +227,32 @@ impl CozzleApp {
     /// Runs `run` only after the user allows it on the request card. Nothing runs when the user declines,
     /// does not answer in time, or the command that asked is gone. `run` must check its subject again,
     /// because it can change while the card waits. `what` names the action in the audit log, so it holds no
-    /// user text. `caller` is the tab the command proved to come from (`proves_tab`), never the one it only
-    /// names.
+    /// user text.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_first(
         &mut self,
         what: String,
         title: String,
         lines: Vec<String>,
-        caller: Option<usize>,
+        caller: Caller,
         reply: crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut Self, &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
     ) -> Answer {
-        let actor = proved_actor(caller);
-        let root = caller.and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
+        let root = caller.tab().and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
+        let by = caller.clone();
         let audit = move |decision: &str| {
-            let detail = json!({ "what": what, "decision": decision });
-            crate::audit::record(root.as_deref(), caller, actor.clone(), "cli.approval", detail);
+            by.record(root.as_deref(), "cli.approval", json!({ "what": what, "decision": decision }));
         };
         let asking = reply.clone();
         let approval = Approval { kind: APPROVE_KEY, title, lines };
-        let decision = self.ask_user(approval, caller, move || !asking.is_closed(), cx);
+        let decision = self.ask_user(approval, caller.tab(), move || !asking.is_closed(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = match decision.await {
                 Decision::Allowed | Decision::AllowedForTab => {
                     audit("allowed_once");
-                    match this.update_in(cx, |this, window, cx| run(this, &reply, window, cx)) {
+                    match this.update_in(cx, |this, window, cx| caller.acts(|| run(this, &reply, window, cx))) {
                         Ok(Answer::Now(result)) => result,
                         _ => return,
                     }
@@ -347,8 +345,20 @@ mod ui_tests {
         let clear = app.command_with_key(cx, Some(tab), None, &["browser", "console", "--clear"]);
         assert_eq!(clear.try_recv().expect("answered at once"), Err(super::NO_TAB.to_owned()));
         let hook = app.command_with_key(cx, Some(tab), None, &["checkpoint", "take"]);
-        assert!(hook.try_recv().expect("answered at once").is_err());
+        assert!(hook.try_recv().expect("answered at once").unwrap_err().contains("terminal"));
         assert_eq!(state(cx), before);
+        // Reading needs no proof. Some of it needs other things, such as a page or a debug session.
+        for (name, _) in COMMANDS.iter().filter(|(_, access)| *access == Access::Read) {
+            let rx = app.command_with_key(cx, Some(tab), None, &words(name));
+            test_ui::settle(cx, app.window);
+            let answer = rx.try_recv().unwrap_or(Ok(serde_json::Value::Null));
+            assert_ne!(answer, Err(super::NO_TAB.to_owned()), "{name}");
+        }
+        for args in [["git", "branches"], ["git", "conflicts"]] {
+            let rx = app.command_with_key(cx, None, None, &args);
+            test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+            rx.try_recv().expect("answered").expect("reads");
+        }
         // The key of a shell that outlived a restart of the app is as good as a new one.
         crate::pty_client::set_shell_key(tab, Some("kept by the terminal host"));
         let rx = app.command_with_key(cx, Some(tab), Some("kept by the terminal host".into()), &["tab", "rename", "self", "mine"]);
@@ -385,7 +395,33 @@ mod ui_tests {
         // Except this one, which always needed the key.
         assert_eq!(from_term(cx, &["checkpoint", "restore", "x"]).expect("answered"), Err(super::NO_TAB.to_owned()));
         let rx = app.command_with_key(cx, Some(tab), None, &["tab", "rename", "self", "no"]);
-        assert!(rx.try_recv().expect("answered").is_err(), "a tab id alone is no proof");
+        assert_eq!(rx.try_recv().expect("answered"), Err(super::NO_TAB.to_owned()), "a tab id alone is no proof");
+        // What changes a repository is refused with the way out.
+        for args in [&["git", "push"][..], &["pr", "create", "--title", "t"]] {
+            assert_eq!(from_term(cx, args).expect("answered"), Err(super::NO_TAB.to_owned()), "{args:?}");
+        }
+        // What asks gets its card, from nobody in particular, also where the tab was allowed before.
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let other = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+        app.started(cx, tab);
+        app.started(cx, other);
+        app.act(cx, move |a, _, _| a.allow_tab(tab, other));
+        let (own, other) = (tab.to_string(), other.to_string());
+        for args in [
+            &["tab", "send", &own, "ls"][..],
+            &["tab", "send", &other, "ls"],
+            &["settings", "set", "bypassPermissions", "true"],
+        ] {
+            let before = app.read(cx, |a, _| a.asks.len());
+            assert!(from_term(cx, args).is_err(), "{args:?} waits");
+            app.read(cx, |a, _| {
+                assert_eq!(a.asks.len(), before + 1, "{args:?}");
+                let card = a.asks.last().expect("a card");
+                assert_eq!(card.tab, None, "{args:?}");
+                assert!(card.ask.tool.contains(crate::i18n::tr("app.ask.the_agent")), "{}", card.ask.tool);
+            });
+        }
+        assert!(test_ui::typed(tab).is_empty());
         crate::pty_client::set_session(tab, None);
     }
 

@@ -122,7 +122,7 @@ fn tab_new_reuses_an_idle_tab_of_the_same_name_unless_new(cx: &mut TestAppContex
     let fresh = app.command(cx, me, &["tab", "new", "graph", "--name", "log", "--new"]).unwrap();
     assert_ne!(fresh["id"], first["id"]);
     let unproven = app.command_with_key(cx, None, None, &["tab", "new", "graph", "--name", "log"]);
-    assert!(unproven.try_recv().expect("answered").is_err(), "nobody's tab is taken for an unknown caller");
+    assert_eq!(unproven.try_recv().expect("answered"), Err(super::super::cli_access::NO_TAB.to_owned()));
     assert_eq!(ids(&app, cx, 0).len(), 3);
 }
 
@@ -238,7 +238,8 @@ fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
     let me = ids(&app, cx, 0)[0];
     app.command(cx, Some(me), &["tab", "rename", "self", "mine"]).unwrap();
     assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs[0].title.clone()).as_deref(), Some("mine"));
-    assert!(app.command(cx, None, &["tab", "close", "self"]).is_err(), "no calling tab");
+    let nobody = app.command_with_key(cx, None, None, &["tab", "close", "self"]);
+    assert_eq!(nobody.try_recv().expect("answered"), Err(super::super::cli_access::NO_TAB.to_owned()));
     assert!(app.command(cx, None, &["tab", "select", "abc"]).is_err());
     assert!(app.command(cx, None, &["tab", "dance"]).unwrap_err().contains("dance"));
 }
@@ -301,7 +302,7 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     assert!(!test_ui::shell_closed(user));
     // "Allow for This Tab" covers closing it, for the proven caller only.
     app.act(cx, move |a, _, _| a.allow_tab(me, user));
-    assert!(close(cx, user, Some(me), None).is_err());
+    assert_eq!(close(cx, user, Some(me), None), Err(super::super::cli_access::NO_TAB.to_owned()));
     close(cx, user, Some(me), key.clone()).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));
     // A tab at its prompt closes for any proven caller.
@@ -466,6 +467,9 @@ fn open_url_takes_only_web_addresses_and_drops_repeats(cx: &mut TestAppContext) 
     assert_eq!(first["url"], "https://example.com/");
     let again = app.command(cx, None, &["open-url", "https://example.com/"]).unwrap();
     assert_eq!(again["repeated"], true);
+    // A program in any terminal may show the menu: nothing opens before the user picks.
+    let nobody = app.command_with_key(cx, None, None, &["open-url", "https://example.org/"]);
+    assert_eq!(nobody.try_recv().expect("answered").expect("shown")["url"], "https://example.org/");
 }
 
 #[gpui_kit::test]
@@ -961,13 +965,13 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
     let settings = r#"{ "systemNotifications": false, "keepAwake": false, "browser": { "agentLoginConfirm": false } }"#;
     let app = test_ui::open_app_with(cx, &[&repo.work], settings);
     let (tab, key) = app.read(cx, |a, _| (a.workspaces[0].tabs[0].id, a.workspaces[0].tabs[0].input_key.clone()));
-    let save_from = |cx: &mut TestAppContext, user: &str, tab_key: Option<String>| {
+    let save_from = |cx: &mut TestAppContext, user: &str, tab_key: Option<String>, term: Option<u64>| {
         let (tx, rx) = smol::channel::unbounded();
         let args = ["browser", "login", "save", "--site", "https://save.test", "--username", user, "--timeout", "1000"];
         let request = crate::ipc::Request {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
             tab: Some(tab),
-            term: None,
+            term,
             secret: Some(Secret { password: "hidden-word".into(), totp: String::new() }),
             scope: None,
             tab_key,
@@ -975,7 +979,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
         app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
     };
-    let save = |cx: &mut TestAppContext, user: &str| save_from(cx, user, Some(key.clone()));
+    let save = |cx: &mut TestAppContext, user: &str| save_from(cx, user, Some(key.clone()), None);
     let answer = |cx: &mut TestAppContext, rx: &smol::channel::Receiver<Result<Value, String>>| {
         let mut got = None;
         test_ui::wait_until(cx, app.window, |_| {
@@ -997,9 +1001,17 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
     fake_store::hold("https://save.test slow", false);
     test_ui::wait_until(cx, app.window, |_| for_origin("https://save.test").len() == 2);
 
-    // A caller that only names the tab does not get its setting: the user is asked.
-    let rx = save_from(cx, "named", None);
-    assert!(answer(cx, &rx).is_err());
+    // A caller that only names the tab is refused.
+    let rx = save_from(cx, "named", None, None);
+    assert_eq!(answer(cx, &rx), Err(super::super::cli_access::NO_TAB.to_owned()));
+    // A shell of an old terminal host, which has no key, does not get the tab's setting: it needs the user.
+    let term = u64::MAX - tab as u64;
+    crate::pty_client::set_session(tab, Some(term));
+    crate::pty_client::shell_attached(tab, None);
+    let rx = save_from(cx, "named", None, Some(term));
+    assert!(answer(cx, &rx).unwrap_err().contains("허락"));
+    crate::pty_client::set_session(tab, None);
+    crate::pty_client::set_shell_key(tab, None);
     assert_eq!(for_origin("https://save.test").len(), 2);
 
     // An agent still cannot replace a saved login.

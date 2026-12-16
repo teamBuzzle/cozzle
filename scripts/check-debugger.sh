@@ -118,14 +118,23 @@ finish() {
     sleep 1
   done
 }
+# Denied: it does not run.
+press asking ask-deny
+finish "$eval_pid"
+grep -q 'declined' "$tmp/out/cli-eval.txt" || { cat "$tmp/out/cli-eval.txt" >&2; fail "denied eval" asking; }
 # Allow for This Tab: this tab's next eval runs without a card.
-press asking ask-session
+"$app_cli" debug eval 'n * 2' > "$tmp/out/cli-eval.txt" 2>&1 &
+eval_pid=$!
+sleep 2
+dump again
+press again ask-session
 finish "$eval_pid"
 grep -q '^result: "*42"*$' "$tmp/out/cli-eval.txt" || { cat "$tmp/out/cli-eval.txt" >&2; fail "eval result" asking; }
 "$app_cli" debug eval 'n + 1' > "$tmp/out/cli-eval2.txt" 2>&1
 grep -q '^result: "*22"*$' "$tmp/out/cli-eval2.txt" || { cat "$tmp/out/cli-eval2.txt" >&2; fail "granted eval" asking; }
 # A caller that only names the tab, without its input key, is refused.
 ! COZZLE_TAB_KEY= "$app_cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 || fail "unproven caller ran" asking
+grep -q 'cannot prove' "$tmp/out/cli-eval3.txt" || { cat "$tmp/out/cli-eval3.txt" >&2; fail "unproven caller" asking; }
 
 printf 'key f5\nwait 3000\n' >> "$tmp/input"
 dump ended
@@ -134,7 +143,7 @@ jq -e '.debug.status.state == "ended" and any(.debug.console[]; . == "total 42")
   "$tmp/out/ended.json" >/dev/null || fail "program did not finish" ended
 # The audit log has each decision and none of the expressions.
 log=$tmp/home/.config/cozzle/audit.jsonl
-for decision in allowed_tab granted; do
+for decision in denied allowed_tab granted; do
   jq -se --arg d "$decision" 'any(.[]; .event == "debug.eval" and .detail.decision == $d)' "$log" >/dev/null \
     || fail "no audit $decision" ended
 done

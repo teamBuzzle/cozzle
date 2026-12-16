@@ -588,7 +588,7 @@ impl CozzleApp {
             Some("git") if matches!(args.word(1), None | Some("status" | "log")) => {
                 self.git_command(&args, caller, reply.clone(), cx)
             }
-            Some("git") => self.git_action(&args, me, reply.clone(), window, cx),
+            Some("git") => self.git_action(&args, caller, me, reply.clone(), window, cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
                 args.flags.get("--file").map(String::as_str),
                 args.flags.get("--severity").map(String::as_str),

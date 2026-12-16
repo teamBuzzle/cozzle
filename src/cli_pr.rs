@@ -2,13 +2,13 @@
 
 use serde_json::json;
 
+use super::approval::Caller;
 use super::cli_git::{Push, rev};
 use super::commands::{Answer, Args};
 use super::*;
 use crate::github::{self as gh, Pr, PrState};
 
 const PR: &str = "pr create --title <text> [--body <text>] [--base <branch>] [--draft] | merge";
-const OWN_TAB: &str = "works only from a cozzle terminal tab in that workspace";
 
 /// What the card shows before a pull request is merged.
 fn merge_lines(repo: &str, pr: &Pr, method: gh::Merge) -> Vec<String> {
@@ -35,7 +35,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         if me.is_none() {
-            return Answer::Now(Err(OWN_TAB.into()));
+            return Answer::Now(Err(super::cli_access::NO_TAB.into()));
         }
         let create = args.word(1) == Some("create");
         let text = |flag: &str| args.flags.get(flag).map(|t| t.trim().to_owned()).unwrap_or_default();
@@ -47,8 +47,8 @@ impl CozzleApp {
             Ok(found) => found,
             Err(error) => return Answer::Now(Err(error)),
         };
-        let caller = self.caller_id(me);
-        let agent = self.asker(caller, cx);
+        let caller = Caller::now(self.caller_id(me));
+        let agent = self.asker(caller.tab(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let (at, on) = (root.clone(), branch.clone());
             let found = cx
@@ -104,11 +104,10 @@ impl CozzleApp {
                 };
                 let what = format!("pr {}", if create { "create" } else { "merge" });
                 let name = tr_args("app.ask.card_action", &[("agent", &agent)]);
-                this.ask_first(what.clone(), name, lines, caller, reply, window, cx, move |this, reply, _, cx| {
-                    let actor = super::approval::proved_actor(caller);
+                this.ask_first(what.clone(), name, lines, caller.clone(), reply, window, cx, move |this, reply, _, cx| {
                     let number = open.as_ref().map(|pr| pr.number);
                     let event = if create { "github.create" } else { "github.merge" };
-                    crate::audit::record(Some(&root), caller, actor, event, json!({ "pr": number, "draft": draft }));
+                    caller.record(Some(&root), event, json!({ "pr": number, "draft": draft }));
                     let told = tr_args("app.alert.agent_action", &[("agent", &agent)]);
                     this.push_alert(Some(crate::notify::Target::Git(root.clone())), told, what, false);
                     let reply = reply.clone();
@@ -210,6 +209,7 @@ mod ui_tests {
         assert!(refused.contains("acme/widgets"), "{refused}");
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
         git(&["config", "--unset", "remote.pushDefault"]);
+        app.front(cx, tab, "claude");
         let rx = app.command_later(cx, Some(tab), &create);
         test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| !a.asks.is_empty()));
         let (seq, card) = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, format!("{:?}", a.ask)))).expect("a card");
@@ -223,5 +223,9 @@ mod ui_tests {
         assert_eq!(out.expect("answered").expect("opens")["url"], url);
         assert!(git(&["ls-remote", &bare, "refs/heads/feature"]).starts_with(&git(&["rev-parse", "HEAD"])));
         assert_eq!(fake.calls_with("gh", &["create"]).len(), 1);
+        let agent = (json!({ "kind": "agent", "agent": "claude" }), json!(tab));
+        for event in ["cli.approval", "github.create"] {
+            assert_eq!(test_ui::audited(event), std::slice::from_ref(&agent), "{event}");
+        }
     }
 }

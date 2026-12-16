@@ -314,7 +314,7 @@ impl CozzleApp {
         let what = format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key);
         let title = tr_args("app.ask.card_setting", &[("agent", &agent)]);
         let lines = change.lines(&root);
-        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, window, cx| {
+        self.ask_first(what, title, lines, super::approval::Caller::now(caller), reply.clone(), window, cx, move |this, _, window, cx| {
             this.reload_settings(cx);
             Answer::Now(match this.plan_setting(&root, &key, value.as_deref(), project) {
                 // The card showed another old value, or the policy changed meanwhile.

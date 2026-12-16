@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::approval::Caller;
 use super::commands::{Answer, Args};
 use super::*;
 use crate::conflicts::{self, Choice, Step};
@@ -675,22 +676,24 @@ fn locate(root: &Path, picked: Option<&str>) -> Result<PathBuf, String> {
 
 impl CozzleApp {
     /// Every `git` command but `status` and `log`. `me` is the tab the caller proved to be: a command
-    /// that only names a tab must not change another project's repository.
+    /// that only names a tab (`caller`) must not change another project's repository, but may read.
     pub(super) fn git_action(
         &mut self,
         args: &Args,
+        caller: Option<(usize, usize)>,
         me: Option<(usize, usize)>,
         reply: crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let Some((w, _)) = me else {
-            return Answer::Now(Err("works only from a cozzle terminal tab in that workspace".into()));
-        };
-        let ws = self.workspaces[w].root.clone();
-        let picked = args.flags.get("--repo").map(|r| r.trim_end_matches('/').to_owned());
         let verb = args.word(1).unwrap_or_default();
-        if matches!(verb, "branches" | "conflicts") {
+        let reads = matches!(verb, "branches" | "conflicts");
+        if me.is_none() && !reads {
+            return Answer::Now(Err(super::cli_access::NO_TAB.into()));
+        }
+        let ws = self.workspaces[self.caller_workspace(me.or(caller))].root.clone();
+        let picked = args.flags.get("--repo").map(|r| r.trim_end_matches('/').to_owned());
+        if reads {
             let branches = verb == "branches";
             cx.background_spawn(async move {
                 let found = locate(&ws, picked.as_deref());
@@ -704,8 +707,8 @@ impl CozzleApp {
             Ok(job) => job,
             Err(error) => return Answer::Now(Err(error)),
         };
-        let caller = self.caller_id(me);
-        let agent = self.asker(caller, cx);
+        let caller = Caller::now(self.caller_id(me));
+        let agent = self.asker(caller.tab(), cx);
         // The exact words, as the user would type them.
         let command = {
             let flags = args.flags.iter().map(|(k, v)| format!("{k} {v}").trim().to_owned());
@@ -724,7 +727,7 @@ impl CozzleApp {
         ws: PathBuf,
         picked: Option<String>,
         agent: String,
-        caller: Option<usize>,
+        caller: Caller,
         reply: crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -760,10 +763,10 @@ impl CozzleApp {
                     Some(seen) => lines(&command, &root, seen),
                     None => vec![command.clone(), root.display().to_string()],
                 };
-                this.ask_first(what, title, lines, caller, reply, window, cx, move |this, reply, window, cx| {
+                this.ask_first(what, title, lines, caller.clone(), reply, window, cx, move |this, reply, window, cx| {
                     let reply = reply.clone();
                     let (done, after) = smol::channel::bounded(1);
-                    this.run_git_job(job, command, root, seen, agent.clone(), caller, done, cx);
+                    this.run_git_job(job, command, root, seen, agent.clone(), &caller, done, cx);
                     cx.spawn_in(window, async move |this, cx| {
                         let Ok(out) = after.recv().await else { return };
                         if !out.as_ref().is_ok_and(|out| out["output"] == PULLED) {
@@ -793,7 +796,7 @@ impl CozzleApp {
         root: PathBuf,
         approved: Option<Seen>,
         agent: String,
-        caller: Option<usize>,
+        caller: &Caller,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
@@ -801,9 +804,8 @@ impl CozzleApp {
             reply.try_send(Err("another git action is running in this repository; try again".into())).ok();
             return;
         }
-        let actor = super::approval::proved_actor(caller);
         let verb = command.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-        crate::audit::record(Some(&root), caller, actor, "cli.git", json!({ "command": verb }));
+        caller.record(Some(&root), "cli.git", json!({ "command": verb }));
         let title = tr_args("app.alert.agent_action", &[("agent", &agent)]);
         self.push_alert(Some(crate::notify::Target::Git(root.clone())), title, super::approval::card_text(&command), false);
         // Any other command that fails has its own reason, also while a conflict is open.
@@ -1125,6 +1127,7 @@ mod ui_tests {
         let theirs = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs"]);
         run(&["push", "-q", "origin", &format!("{theirs}:refs/heads/main")]);
         repo.commit("b.txt", "mine\n", "mine");
+        app.front(cx, tab, "claude");
         let rx = app.command_later(cx, Some(tab), &["git", "sync"]);
         let mut first = None;
         for choice in [Choice::Allow, Choice::Deny] {
@@ -1143,6 +1146,10 @@ mod ui_tests {
             out.is_some()
         });
         assert!(out.expect("answered").unwrap_err().contains("declined"));
+        // Also what runs after the answer, and the second card, is the agent's and not the user's.
+        let agent = (serde_json::json!({ "kind": "agent", "agent": "claude" }), serde_json::json!(tab));
+        assert_eq!(test_ui::audited("cli.approval"), [agent.clone(), agent.clone()]);
+        assert_eq!(test_ui::audited("cli.git"), [agent]);
         assert!(run(&["ls-remote", "origin", "refs/heads/main"]).starts_with(&theirs), "the merge was not pushed");
         // A branch that moved at the remote stays there.
         run(&["push", "-q", "origin", "HEAD~1:refs/tags/v1", "HEAD~1:refs/heads/old"]);

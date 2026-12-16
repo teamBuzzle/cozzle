@@ -35,7 +35,8 @@ printf '#!/bin/sh\ncat >> "%s"\n' "$tmp/out/agent.txt" > "$tmp/agent/claude"
 chmod +x "$tmp/agent/claude"
 
 # The first terminal tab leaves its number and key: commands that change something need them.
-cat > "$tmp/home/.zshrc" <<RC
+mkdir -p "$tmp/zdot"
+cat > "$tmp/zdot/.zshrc" <<RC
 if [ -n "\${COZZLE_TAB_KEY:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
   print -r -- "\$COZZLE_TAB \$COZZLE_TAB_KEY" > "$tmp/key.tmp" && mv "$tmp/key.tmp" "$tmp/key"
 fi
