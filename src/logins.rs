@@ -38,7 +38,7 @@ pub struct Secret {
 }
 
 impl Secret {
-    /// 다 쓴 비밀값을 메모리에서 0으로 덮는다. 칸을 옮겨 쓰는 곳이 있어 Drop 대신 직접 부른다.
+    /// Overwrites the secret in memory. Dropping it does the same.
     pub fn wipe(&mut self) {
         use zeroize::Zeroize as _;
         self.password.zeroize();
@@ -46,7 +46,61 @@ impl Secret {
     }
 }
 
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// Runs `work` on the thread that owns the secret store. The store can wait for as long as the system asks
+/// the user for keychain access, so nothing here may run on the UI thread. One thread keeps writes in order.
+/// A `read` nobody waits for any more is skipped, and an answer nobody waits for is dropped (and wiped).
+fn in_store<T: Send + 'static>(
+    read: bool,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> impl Future<Output = Result<T, String>> + Send + 'static {
+    type Job = Box<dyn FnOnce() + Send>;
+    #[cfg(not(test))]
+    static JOBS: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+    let (sender, receiver) = smol::channel::bounded(1);
+    let job: Job = Box::new(move || {
+        if !(read && sender.is_closed()) {
+            sender.try_send(work()).ok();
+        }
+    });
+    // Tests run side by side, and one of them holds the store back.
+    #[cfg(test)]
+    {
+        let dir = crate::settings::test_dir();
+        std::thread::spawn(move || {
+            fake_store::DIR.set(Some(dir));
+            job();
+        });
+    }
+    #[cfg(not(test))]
+    {
+        let jobs = JOBS.get_or_init(|| {
+            let (jobs, queue) = std::sync::mpsc::channel::<Job>();
+            let run = move || {
+                for job in queue {
+                    // A panic must not take the store away from later jobs. Its caller gets an error.
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).ok();
+                }
+            };
+            std::thread::Builder::new().name("cozzle-logins".into()).spawn(run).ok();
+            jobs
+        });
+        jobs.send(job).ok();
+    }
+    async move { receiver.recv().await.unwrap_or_else(|_| Err(crate::i18n::tr("logins.waiting").into())) }
+}
+
 fn path() -> Option<PathBuf> {
+    // Tests never read or write the user's list. A store thread uses the folder of the test that asked.
+    #[cfg(test)]
+    if let Some(dir) = fake_store::DIR.with_borrow(Clone::clone).or_else(|| Some(crate::settings::test_dir())) {
+        return Some(dir.join("logins.json"));
+    }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config/cozzle/logins.json"))
 }
@@ -132,7 +186,12 @@ fn save(list: &[Login]) -> Result<(), String> {
         })
         .collect();
     let text = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())
+    if !path.exists() {
+        fs::write(&path, "[]").map_err(|e| e.to_string())?;
+    }
+    // The UI reads the list while the store thread writes it. A linked file stays a link.
+    let file = dunce::canonicalize(&path).map_err(|e| e.to_string())?;
+    crate::search::write_atomic(&file, &text)
 }
 
 /// 그 origin에 정확히 맞는 로그인들.
@@ -147,10 +206,31 @@ fn account(origin: &str, username: &str) -> String {
 /// 로그인을 더하거나 고친다. `old`는 고치기 전 (origin, 아이디)이다.
 /// `secret`이 None이면 키체인의 비밀값을 그대로 둔다(사이트·아이디가 바뀌면 옮긴다).
 pub fn upsert(
-    old: Option<(&str, &str)>,
+    old: Option<(String, String)>,
     login: Login,
     secret: Option<Secret>,
-) -> Result<(), String> {
+) -> impl Future<Output = Result<(), String>> + Send + 'static {
+    in_store(false, move || upsert_now(old.as_ref().map(|(o, u)| (o.as_str(), u.as_str())), login, secret))
+}
+
+/// Save or Update on the save bar. An update keeps the note and the two-factor secret.
+pub fn save_offered(
+    origin: String,
+    username: String,
+    mut secret: Secret,
+    update: bool,
+) -> impl Future<Output = Result<(), String>> + Send + 'static {
+    in_store(false, move || {
+        let saved = for_origin(&origin).into_iter().find(|l| update && l.username == username);
+        let Some(login) = saved else {
+            return upsert_now(None, Login { origin, username, note: String::new(), totp: false }, Some(secret));
+        };
+        secret.totp = std::mem::take(&mut secret_now(&origin, &username)?.totp);
+        upsert_now(Some((&origin, &username)), login, Some(secret))
+    })
+}
+
+fn upsert_now(old: Option<(&str, &str)>, login: Login, secret: Option<Secret>) -> Result<(), String> {
     if !crate::policy::current().saved_logins() {
         return Err(crate::i18n::tr("policy.off").into());
     }
@@ -161,13 +241,13 @@ pub fn upsert(
     let moved = old.filter(|(o, u)| (*o, *u) != (login.origin.as_str(), login.username.as_str()));
     let secret = match (secret, old) {
         (Some(secret), _) => Some(secret),
-        (None, Some((o, u))) if moved.is_some() => Some(keychain::get(&service(), &account(o, u))?),
+        (None, Some((o, u))) if moved.is_some() => Some(store::get(&service(), &account(o, u))?),
         _ => None,
     };
     let mut login = login;
     if let Some(mut secret) = secret {
         login.totp = !secret.totp.trim().is_empty();
-        let saved = keychain::set(
+        let saved = store::set(
             &service(),
             &account(&login.origin, &login.username),
             &secret,
@@ -176,7 +256,7 @@ pub fn upsert(
         saved?;
     }
     if let Some((o, u)) = moved {
-        keychain::delete(&service(), &account(o, u)).ok();
+        store::delete(&service(), &account(o, u)).ok();
     }
     match old.and_then(|(o, u)| list.iter().position(|l| l.origin == o && l.username == u)) {
         Some(i) => list[i] = login,
@@ -227,18 +307,22 @@ pub fn check_new(
 }
 
 /// 에이전트가 준 새 로그인을 저장한다. 묻는 사이 같은 항목이 생겼으면 `upsert`가 다시 거절한다.
-pub fn add_new(login: Login, secret: Secret) -> Result<(), String> {
+pub fn add_new(login: Login, secret: Secret) -> impl Future<Output = Result<(), String>> + Send + 'static {
     upsert(None, login, Some(secret))
 }
 
-pub fn remove(origin: &str, username: &str) -> Result<(), String> {
+pub fn remove(origin: String, username: String) -> impl Future<Output = Result<(), String>> + Send + 'static {
+    in_store(false, move || remove_now(&origin, &username))
+}
+
+fn remove_now(origin: &str, username: &str) -> Result<(), String> {
     // A locked vault would keep the secret after the row is gone.
     if !unlocked() {
         return Err(crate::i18n::tr("logins.vault.locked").into());
     }
     let mut list = load_file();
     list.retain(|l| !(l.origin == origin && l.username == username));
-    keychain::delete(&service(), &account(origin, username)).ok();
+    store::delete(&service(), &account(origin, username)).ok();
     save(&list)
 }
 
@@ -262,11 +346,17 @@ pub fn agent_allowed(origin: &str, username: &str) -> bool {
 }
 
 /// 키체인에서 비밀값을 읽는다. 처음 읽을 때 macOS가 허락을 물을 수 있다.
-pub fn secret(origin: &str, username: &str) -> Result<Secret, String> {
+/// Dropping the future gives up on the answer.
+pub fn secret(origin: &str, username: &str) -> impl Future<Output = Result<Secret, String>> + Send + 'static {
+    let (origin, username) = (origin.to_owned(), username.to_owned());
+    in_store(true, move || secret_now(&origin, &username))
+}
+
+fn secret_now(origin: &str, username: &str) -> Result<Secret, String> {
     if !crate::policy::current().saved_logins() {
         return Err(crate::i18n::tr("policy.off").into());
     }
-    keychain::get(&service(), &account(origin, username))
+    store::get(&service(), &account(origin, username))
 }
 
 /// 에이전트에게 보여 줄 목록. 비밀값과 메모는 넣지 않는다.
@@ -356,7 +446,62 @@ pub fn offer(
     }
 }
 
+/// The store in tests: never the user's. An account in `HELD` answers only once it is taken out, like a
+/// keychain that asks the user first.
+#[cfg(test)]
+pub(crate) mod fake_store {
+    use super::Secret;
+    use std::sync::Mutex;
+
+    thread_local! {
+        /// The test folder a store thread works for.
+        pub static DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+    static ITEMS: Mutex<Vec<(String, Secret)>> = Mutex::new(Vec::new());
+    static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub fn hold(account: &str, held: bool) {
+        let mut all = HELD.lock().unwrap();
+        all.retain(|a| a != account);
+        if held {
+            all.push(account.to_owned());
+        }
+    }
+
+    fn wait(account: &str) {
+        while HELD.lock().unwrap().iter().any(|a| a == account) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    pub fn set(_: &str, account: &str, secret: &Secret) -> Result<(), String> {
+        wait(account);
+        let mut items = ITEMS.lock().unwrap();
+        items.retain(|(a, _)| a != account);
+        items.push((account.to_owned(), secret.clone()));
+        Ok(())
+    }
+
+    pub fn get(_: &str, account: &str) -> Result<Secret, String> {
+        wait(account);
+        let items = ITEMS.lock().unwrap();
+        items.iter().find(|(a, _)| a == account).map(|(_, s)| s.clone()).ok_or("no such item".into())
+    }
+
+    pub fn delete(_: &str, account: &str) -> Result<(), String> {
+        wait(account);
+        ITEMS.lock().unwrap().retain(|(a, _)| a != account);
+        Ok(())
+    }
+}
+
+#[cfg(not(test))]
+use keychain as store;
+#[cfg(test)]
+use fake_store as store;
+
 #[cfg(target_os = "macos")]
+#[cfg_attr(test, allow(dead_code))]
 mod keychain {
     use super::Secret;
     use security_framework::passwords;
@@ -439,6 +584,7 @@ mod keychain {
 
 /// Linux and Windows: the encrypted vault, which must be unlocked with the master password first.
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(test, allow(dead_code))]
 mod keychain {
     use super::Secret;
     use crate::login_vault::shared;
@@ -458,7 +604,7 @@ mod keychain {
 
 /// Whether secrets can be read or written now: always on macOS, while the vault is open elsewhere.
 pub fn unlocked() -> bool {
-    cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
+    cfg!(test) || cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
 }
 
 /// 2단계 인증 비밀값(base32, 또는 `otpauth://` 주소)으로 지금 코드를 만든다(RFC 6238, HMAC-SHA1).
