@@ -147,13 +147,15 @@ pub fn check_prompt(prompt: &str) -> Result<(), String> {
 
 /// Shell line that starts `agent` with the prompt from `COZZLE_PROMPT` in the terminal environment.
 /// The prompt is expanded inside double quotes, so the shell does not parse it again; the words before
-/// it (`agent_cli::Cli::prompt`) keep a prompt that starts with `-` from being read as an option. None
-/// for shells where that is not true and for agents that cannot start with a prompt.
+/// it (`agent_cli::Cli::prompt`) keep a prompt that starts with `-` from being read as an option, and the
+/// space after it keeps a prompt such as `update` from being read as that subcommand: Claude Code 2.1
+/// looks for subcommands after `--` too. None for shells where the quoting does not hold and for agents
+/// that cannot start with a prompt.
 pub fn prompt_line(agent: &str, shell: &str) -> Option<String> {
     let start = crate::agent_cli::by_id(agent)?.prompt?;
     let name = Path::new(shell).file_name()?.to_str()?;
     matches!(name, "zsh" | "bash" | "sh" | "dash" | "ksh" | "fish")
-        .then(|| format!("{agent} {start}\"$COZZLE_PROMPT\""))
+        .then(|| format!("{agent} {start}\"$COZZLE_PROMPT \""))
 }
 
 /// How many more fan-out worktrees fit: per-request and per-repository caps.
@@ -552,9 +554,9 @@ mod tests {
                 let _ = fs::remove_file(&out);
                 // A stand-in agent that writes its arguments, NUL-separated.
                 let define = if fish {
-                    format!("function stand_in; printf '%s\\0' $argv > $OUT; end")
+                    "function stand_in; printf '%s\\0' $argv > $OUT; end"
                 } else {
-                    format!("stand_in() {{ printf '%s\\0' \"$@\" > \"$OUT\"; }}")
+                    "stand_in() { printf '%s\\0' \"$@\" > \"$OUT\"; }"
                 };
                 // sh takes no function name with a hyphen.
                 let line = prompt_line(agent, shell).unwrap().replacen(agent, "stand_in", 1);
@@ -571,7 +573,7 @@ mod tests {
                 let got = fs::read_to_string(&out).unwrap();
                 // Words of their own come first; an option that takes the prompt keeps it in one argument.
                 let words = cli.prompt.unwrap().replace(' ', "\0");
-                assert_eq!(got, format!("{words}{prompt}\0"), "{shell} {agent}");
+                assert_eq!(got, format!("{words}{prompt} \0"), "{shell} {agent}");
                 assert!(!canary.exists(), "{shell} ran text from the prompt");
             }
         }

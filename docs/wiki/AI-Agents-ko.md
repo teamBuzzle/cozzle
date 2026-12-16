@@ -284,7 +284,7 @@ cozzle에서 시작하기, 세션 목록, 체크포인트, cozzle 안내:
 | Qwen Code | `--prompt-interactive=<일>` | 있음 | 있음 | 있음 |
 | GitHub Copilot CLI | `--interactive=<일>` | 있음 | 있음 | 스킬(macOS·Linux) |
 | OpenCode | `--prompt=<일>` | 있음 | 없음 | 없음 |
-| Cursor CLI | `agent -- <일>` | 있음 | 없음 | 없음 |
+| Cursor CLI | `cursor-agent -- <일>` | 있음 | 없음 | 없음 |
 | Goose | `run --interactive --text=<일>` | 있음 | 없음 | 있음 |
 | Kiro CLI | `chat -- <일>` | 없음 | 없음 | 없음 |
 | Aider, Crush | 안 됨. 한 번 답하고 끝나는 실행만 있어요 | 있음 | 없음 | 없음 |

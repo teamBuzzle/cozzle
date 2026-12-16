@@ -43,8 +43,8 @@ pub struct Cli {
     /// Empty: none.
     pub resume_id: &'static str,
     /// Documented words that start an interactive session with a first task; the quoted task follows
-    /// them directly. A form that binds the task to its option keeps a task that starts with `-`, or
-    /// that is the name of a subcommand, from being read as one. None: the agent documents no way.
+    /// them directly. `--` or an option bound with `=` keeps a task that starts with `-` from being read
+    /// as an option (`worktree::prompt_line`). None: the agent documents no way.
     pub prompt: Option<&'static str>,
     /// Documented flag that skips all permission prompts, and options that already choose a mode.
     pub skip: Option<(&'static [&'static str], &'static [&'static str])>,
@@ -193,7 +193,7 @@ pub static ALL: &[Cli] = &[
         // `cursor-agent --help` lists the `resume` subcommand ("Resume the latest chat session").
         resume: &["resume"],
         resume_id: "--resume=",
-        prompt: Some("agent -- "),
+        prompt: Some("-- "),
         skip: Some((&["--force"], &["--force", "-f", "--yolo"])),
         env: &[],
         guide: Guide::None,
@@ -454,8 +454,7 @@ impl Cli {
     }
 
     /// Arguments cozzle puts before the user's. The skip flag is added only for an interactive start
-    /// (no subcommand or prompt word first, or the table's own way to start with a task) that has not
-    /// chosen a permission mode itself.
+    /// (no subcommand or prompt word first) that has not chosen a permission mode itself.
     #[allow(dead_code)] // Only `cozzle agent-args` launches agents.
     pub fn launch_args(&self, user: &[String], bypass: bool) -> Vec<String> {
         let Some((flags, own)) = self.skip.filter(|_| bypass) else {
@@ -466,12 +465,7 @@ impl Cli {
             own.iter()
                 .any(|o| a == o || a.strip_prefix(o).is_some_and(|r| r.starts_with('=')))
         });
-        let interactive = user.first().is_none_or(|a| {
-            a.starts_with('-')
-                || self
-                    .prompt
-                    .is_some_and(|p| p.split(' ').next() == Some(a.as_str()))
-        });
+        let interactive = user.first().is_none_or(|a| a.starts_with('-'));
         if chose || !interactive {
             return Vec::new();
         }
@@ -629,10 +623,10 @@ mod tests {
         let opencode = by_id("opencode").unwrap();
         assert_eq!(opencode.launch_args(&[], true), argv(&["--auto"]));
         assert!(opencode.launch_args(&argv(&["--yolo"]), true).is_empty());
-        // Starting with a task is interactive too, also where a subcommand takes it.
+        // Starting with a task is interactive too, and the task is no option.
         let cursor = by_id("cursor-agent").unwrap();
         assert_eq!(
-            cursor.launch_args(&argv(&["agent", "--", "--yolo"]), true),
+            cursor.launch_args(&argv(&["--", "--yolo"]), true),
             argv(&["--force"])
         );
         assert!(cursor.launch_args(&argv(&["mcp", "list"]), true).is_empty());

@@ -284,7 +284,7 @@ Starting an agent from cozzle, its session list, checkpoints and the cozzle note
 | Qwen Code | `--prompt-interactive=<task>` | Yes | Yes | Yes |
 | GitHub Copilot CLI | `--interactive=<task>` | Yes | Yes | Skill (macOS and Linux) |
 | OpenCode | `--prompt=<task>` | Yes | No | No |
-| Cursor CLI | `agent -- <task>` | Yes | No | No |
+| Cursor CLI | `cursor-agent -- <task>` | Yes | No | No |
 | Goose | `run --interactive --text=<task>` | Yes | No | Yes |
 | Kiro CLI | `chat -- <task>` | No | No | No |
 | Aider, Crush | No: only a run that answers once and exits | Yes | No | No |

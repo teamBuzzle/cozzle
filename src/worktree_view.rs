@@ -436,6 +436,12 @@ impl CozzleApp {
                     let with = if prompt.is_some() { " --prompt <text>" } else { "" };
                     return Err(format!("worktree new --agent {}{with}", crate::agent_cli::ids(usable)));
                 }
+                // Only agents the menu could offer, installed or not: a wrapper that keeps the policy is
+                // not there for every agent.
+                let policy = crate::policy::current();
+                if agent.is_some_and(|a| !agent_permitted(&policy, a)) {
+                    return Err(tr("policy.off").into());
+                }
                 let made = match (agent, prompt) {
                     (None, None) if !args.has("--count") => {
                         let run = args.flags.get("--run").cloned();
@@ -551,15 +557,30 @@ pub(super) struct FanOut {
     counts: Vec<(&'static crate::agent_cli::Cli, usize)>,
 }
 
-/// The agents a new worktree can start: installed here and allowed by the policy. A container runs
-/// only the two with deep support (`container_view`). Tests see every agent, whatever the machine has.
+/// The agents a new worktree can start: installed here and allowed by the policy. Tests see every
+/// agent, whatever the machine has.
 fn worktree_agents() -> Vec<&'static crate::agent_cli::Cli> {
     let policy = crate::policy::current();
     crate::agent_cli::ALL
         .iter()
-        .filter(|c| policy.agent_allowed(c.id) && (c.deep.is_some() || !policy.containers_required()))
-        .filter(|c| cfg!(test) || crate::agent_bin::find(c.id).is_some())
+        .filter(|c| agent_permitted(&policy, c.id))
+        .filter(|c| cfg!(test) || installed(c.id))
         .collect()
+}
+
+/// Whether the policy lets cozzle start the agent. A container runs only the two with deep support.
+fn agent_permitted(policy: &crate::policy::Policy, id: &str) -> bool {
+    let deep = crate::agent_cli::by_id(id).is_some_and(|c| c.deep.is_some());
+    policy.agent_allowed(id) && (deep || !policy.containers_required())
+}
+
+/// Whether the terminal's shell can find the agent. An app started from the Dock has a short PATH, so
+/// this also looks in the login shell's and in the usual install folders.
+fn installed(id: &str) -> bool {
+    use crate::lsp::servers;
+    servers::warm();
+    let windows = || [".exe", ".cmd"].iter().any(|ext| servers::find_tool(&format!("{id}{ext}")).is_some());
+    crate::agent_bin::find(id).is_some() || servers::find_tool(id).is_some() || (cfg!(windows) && windows())
 }
 
 impl CozzleApp {
@@ -1337,6 +1358,17 @@ mod ui_tests {
         assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
         assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "kept\n");
     }
+    #[test]
+    fn a_required_container_leaves_only_the_agents_it_can_run() {
+        let policy = |value| crate::policy::Policy::from_json(&value).0;
+        let required = policy(json!({ "agentContainers": "required" }));
+        assert!(super::agent_permitted(&required, "claude") && super::agent_permitted(&required, "codex"));
+        assert!(!super::agent_permitted(&required, "kiro-cli"));
+        let listed = policy(json!({ "allowedAgents": ["gemini"] }));
+        assert!(super::agent_permitted(&listed, "gemini") && !super::agent_permitted(&listed, "claude"));
+        assert!(super::agent_permitted(&policy(json!({})), "kiro-cli"));
+    }
+
     #[gpui_kit::test]
     fn new_checks_its_options(cx: &mut TestAppContext) {
         let repo = repo("wt-new-options");

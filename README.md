@@ -77,7 +77,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   <tr>
     <td width="50%" valign="top">
       <h3>Agents side by side</h3>
-      <p>Start any coding agent you have installed, or a plain terminal, in its own git worktree and branch, straight from a repository's right-click menu. <b>Try with Several Agents…</b> gives the same task to up to four agents at once. When they finish, <b>Compare Side by Side</b> shows one column per attempt with its changes and a preview of its page, and <b>Merge This and Close the Others</b> keeps the winner.</p>
+      <p>Start any supported coding agent you have installed, or a plain terminal, in its own git worktree and branch, straight from a repository's right-click menu. <b>Try with Several Agents…</b> gives the same task to up to four agents at once. When they finish, <b>Compare Side by Side</b> shows one column per attempt with its changes and a preview of its page, and <b>Merge This and Close the Others</b> keeps the winner.</p>
       <ul>
         <li><b>Take This File</b> copies a single file from another attempt.</li>
         <li><b>Merge and Close Worktree</b> brings a branch home and cleans up; <b>Close Worktree</b> keeps the branch.</li>

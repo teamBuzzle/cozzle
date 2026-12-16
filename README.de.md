@@ -78,7 +78,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
   <tr>
     <td width="50%" valign="top">
       <h3>Agenten nebeneinander</h3>
-      <p>Starte jeden installierten Coding-Agenten oder ein einfaches Terminal in einem eigenen git worktree und Branch, direkt aus dem Rechtsklick-Menü eines Repositorys. <b>Mit mehreren Agenten versuchen…</b> gibt dieselbe Aufgabe an bis zu vier Agenten gleichzeitig. Sind sie fertig, zeigt <b>Nebeneinander vergleichen</b> eine Spalte pro Versuch mit dessen Änderungen und einer Vorschau seiner Seite, und <b>Diesen mergen und die anderen schließen</b> behält den Gewinner.</p>
+      <p>Starte jeden unterstützten, installierten Coding-Agenten oder ein einfaches Terminal in einem eigenen git worktree und Branch, direkt aus dem Rechtsklick-Menü eines Repositorys. <b>Mit mehreren Agenten versuchen…</b> gibt dieselbe Aufgabe an bis zu vier Agenten gleichzeitig. Sind sie fertig, zeigt <b>Nebeneinander vergleichen</b> eine Spalte pro Versuch mit dessen Änderungen und einer Vorschau seiner Seite, und <b>Diesen mergen und die anderen schließen</b> behält den Gewinner.</p>
       <ul>
         <li><b>Diese Datei übernehmen</b> kopiert eine einzelne Datei aus einem anderen Versuch.</li>
         <li><b>Mergen und Worktree schließen</b> holt einen Branch zurück und räumt auf; <b>Worktree schließen</b> behält den Branch.</li>
