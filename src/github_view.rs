@@ -34,7 +34,8 @@ struct Entry {
     stale: bool,
     forced: bool,
     etag: Option<String>,
-    confirm_merge: bool,
+    /// What the open merge question named: number, head commit, base branch and method.
+    confirm_merge: Option<(u64, String, String, gh::Merge)>,
     files: Option<Result<Vec<String>, String>>,
     /// The last action's result.
     note: Option<Result<String, String>>,
@@ -52,7 +53,7 @@ impl Entry {
             stale: false,
             forced: false,
             etag: None,
-            confirm_merge: false,
+            confirm_merge: None,
             files: None,
             note: None,
             working: false,
@@ -67,6 +68,8 @@ impl Entry {
 /// The "Create PR" form.
 struct Form {
     repo: PathBuf,
+    /// The branch the title, body and base were written for.
+    branch: String,
     title: Entity<InputState>,
     body: Entity<TextareaState>,
     base: String,
@@ -423,7 +426,8 @@ impl CozzleApp {
         };
         let merge = (pr.state == PrState::Open).then(|| {
             let (a, b) = (p.clone(), p.clone());
-            if e.confirm_merge {
+            let asked = (pr.number, pr.head_oid.clone(), pr.base.clone(), status.merge);
+            if e.confirm_merge.as_ref() == Some(&asked) {
                 div()
                     .flex()
                     .items_center()
@@ -441,7 +445,7 @@ impl CozzleApp {
                     .child(chip(("pr-merge-no", ix), tr("common.cancel"), false).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if let Some(e) = this.github.prs.get_mut(&b) {
-                                e.confirm_merge = false;
+                                e.confirm_merge = None;
                             }
                             cx.notify();
                         },
@@ -450,7 +454,7 @@ impl CozzleApp {
                 div().flex().child(
                     chip(("pr-merge", ix), tr("github.merge"), false).on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(e) = this.github.prs.get_mut(&a) {
-                            e.confirm_merge = true;
+                            e.confirm_merge = Some(asked.clone());
                         }
                         cx.notify();
                     })),
@@ -632,7 +636,12 @@ impl CozzleApp {
             return;
         };
         let (number, method, head) = (pr.number, status.merge, pr.head_oid.clone());
-        (e.confirm_merge, e.working, e.note) = (false, true, None);
+        // A refresh can bring a new head between the question and this click.
+        let asked = (number, head.clone(), pr.base.clone(), method);
+        if e.confirm_merge.take() != Some(asked) {
+            return cx.notify();
+        }
+        (e.working, e.note) = (true, None);
         crate::audit::event(Some(path), "github.merge", json!({ "pr": number }));
         let key = path.to_path_buf();
         cx.spawn(async move |this, cx| {
@@ -652,6 +661,19 @@ impl CozzleApp {
         .detach();
     }
 
+    /// The innermost workspace that holds `repo`, or else one whose panel lists it (a workspace on a folder
+    /// inside the repository). Never just the active one: that can be another project by now.
+    fn workspace_of(&self, repo: &Path) -> Option<usize> {
+        let all = || self.workspaces.iter().enumerate();
+        let lists = |w: usize| self.workspaces.get(w).is_some_and(|ws| ws.repos.iter().any(|r| r.path == repo));
+        all()
+            .filter(|(_, ws)| repo.starts_with(&ws.root))
+            .max_by_key(|(_, ws)| ws.root.components().count())
+            .map(|(w, _)| w)
+            .or_else(|| Some(self.active_workspace).filter(|w| lists(*w)))
+            .or_else(|| all().map(|(w, _)| w).find(|w| lists(*w)))
+    }
+
     /// Types `prompt` into the agent working in `repo` (its worktree workspace), or else the
     /// workspace's focused agent, the same way diff line comments go. False when no agent took it.
     fn send_to_repo_agent(
@@ -666,13 +688,10 @@ impl CozzleApp {
             self.alert(tr("policy.off"), String::new(), false);
             return false;
         }
-        let w = self
-            .workspaces
-            .iter()
-            .position(|ws| ws.root == repo)
-            .or_else(|| self.workspaces.iter().position(|ws| repo.starts_with(&ws.root)))
-            .unwrap_or(self.active_workspace);
-        let Some(tab) = self.agent_sessions(w, cx).first().map(|(tab, _)| *tab) else {
+        let Some(tab) = self
+            .workspace_of(repo)
+            .and_then(|w| self.agent_sessions(w, cx).first().map(|(tab, _)| *tab))
+        else {
             self.alert(tr("app.git.no_agent"), String::new(), false);
             return false;
         };
@@ -767,6 +786,7 @@ impl CozzleApp {
         title_input.read(cx).focus_handle(cx).focus(window, cx);
         self.github.form = Some(Form {
             repo,
+            branch,
             title: title_input,
             body: body_input,
             base,
@@ -873,9 +893,11 @@ impl CozzleApp {
         let title = form.title.read(cx).value().trim().to_owned();
         let body = form.body.read(cx).value().to_string();
         let (repo, base, draft, issue) = (form.repo.clone(), form.base.clone(), form.draft, form.issue);
-        let Some((branch, false)) = ws_git::head_branch(&repo) else {
-            return;
-        };
+        let branch = form.branch.clone();
+        if let Err(error) = crate::as_shown::still_on(&repo, Some(&branch)) {
+            form.error = Some(error);
+            return cx.notify();
+        }
         let Some((_, slug)) = gh::resolve(&repo, &branch) else {
             return;
         };

@@ -226,15 +226,93 @@ fn merge_asks_first_then_merges_the_seen_head(cx: &mut TestAppContext) {
     );
     let (app, root) = open(cx, &repo);
     app.act(cx, |a, _, cx| {
-        a.github.prs.get_mut(&root).unwrap().confirm_merge = true;
+        a.github.prs.get_mut(&root).unwrap().confirm_merge = Some((12, HEAD.into(), "main".into(), gh::Merge::Squash));
         cx.notify();
     });
     app.act(cx, |a, _, cx| a.merge_pr(&root, cx));
-    let (note, confirm, working) = entry(&app, cx, &root, |e| (e.note.clone(), e.confirm_merge, e.working));
+    let (note, confirm, working) = entry(&app, cx, &root, |e| (e.note.clone(), e.confirm_merge.is_some(), e.working));
     assert_eq!((note, confirm, working), (Some(Ok("Merged #12".to_owned())), false, false));
     let merged = fake.calls_with("gh", &["merge", "--squash"]);
     assert_eq!(merged.len(), 1);
     assert!(merged[0].windows(2).any(|w| w == ["--match-head-commit", HEAD]), "{merged:?}");
+}
+
+#[gpui_kit::test]
+fn a_merge_question_ends_when_the_pull_request_moves(cx: &mut TestAppContext) {
+    let repo = repo("gh-merge-moved");
+    let fake = FakeCli::new(
+        "gh-merge-moved",
+        json!({"rules": [rule(&["graphql"], status(json!([open_pr()]))), rule(&["pr", "merge"], "Merged #12\n")]}),
+    );
+    let (app, root) = open(cx, &repo);
+    app.act(cx, |a, _, cx| {
+        let e = a.github.prs.get_mut(&root).unwrap();
+        e.confirm_merge = Some((12, HEAD.into(), "main".into(), gh::Merge::Squash));
+        // Somebody pushes, and a refresh brings the new head.
+        e.status.as_mut().unwrap().as_mut().unwrap().pr.as_mut().unwrap().head_oid = "beef".into();
+        a.merge_pr(&root, cx);
+    });
+    assert!(fake.calls_with("gh", &["merge"]).is_empty());
+    assert!(!entry(&app, cx, &root, |e| e.working || e.confirm_merge.is_some()));
+}
+
+#[gpui_kit::test]
+fn a_form_opened_on_one_branch_does_not_push_another(cx: &mut TestAppContext) {
+    let repo = repo("gh-create-moved");
+    let rules = [rule(&["graphql"], status_text_none()), rule(&["pr", "create"], "https://github.com/acme/widgets/pull/13\n")];
+    let fake = FakeCli::new("gh-create-moved", json!({"rules": rules}));
+    let (app, root) = open(cx, &repo);
+    app.act(cx, |a, window, cx| a.open_pr_form(root.clone(), None, window, cx));
+    repo.git(&["checkout", "-q", "-b", "other"]);
+    app.act(cx, |a, _, cx| a.submit_pr_form(cx));
+    let error = app.read(cx, |a, _| a.github.form.as_ref().expect("the form stays").error.clone());
+    assert_eq!(error, Some(tr_args("graph.error.branch_changed", &[("was", &"feature"), ("now", &"other")])));
+    assert!(fake.calls_with("gh", &["create"]).is_empty());
+    let bare = repo.git(&["config", "remote.origin.pushurl"]);
+    assert_eq!(repo.git(&["ls-remote", "--heads", &bare, "feature", "other"]), "");
+    // Back on its branch, which was pushed once before: the new commit goes out by name. A tag of the
+    // same name is no other branch.
+    repo.git(&["tag", "feature"]);
+    repo.git(&["checkout", "-q", "feature"]);
+    repo.git(&["push", "-q", "-u", "origin", "refs/heads/feature"]);
+    repo.commit("a.txt", "one\ntwo\nthree\n", "More");
+    app.act(cx, |a, _, cx| a.submit_pr_form(cx));
+    assert!(app.read(cx, |a, _| a.github.form.is_none()));
+    assert!(repo.git(&["ls-remote", "--heads", &bare, "feature"]).starts_with(&repo.git(&["rev-parse", "refs/heads/feature"])));
+}
+
+#[gpui_kit::test]
+fn a_push_setup_with_another_name_is_left_to_git(cx: &mut TestAppContext) {
+    let repo = repo("gh-create-name");
+    let rules = [rule(&["graphql"], status_text_none()), rule(&["pr", "create"], "https://github.com/acme/widgets/pull/13\n")];
+    let fake = FakeCli::new("gh-create-name", json!({"rules": rules}));
+    repo.git(&["branch", "-q", "--set-upstream-to=origin/main"]);
+    let (app, root) = open(cx, &repo);
+    app.act(cx, |a, window, cx| a.open_pr_form(root.clone(), None, window, cx));
+    app.act(cx, |a, _, cx| a.submit_pr_form(cx));
+    assert!(app.read(cx, |a, _| a.github.form.as_ref().expect("the form stays").error.is_some()));
+    assert!(fake.calls_with("gh", &["create"]).is_empty());
+    let bare = repo.git(&["config", "remote.origin.pushurl"]);
+    assert_eq!(repo.git(&["ls-remote", "--heads", &bare, "feature"]), "");
+}
+
+#[gpui_kit::test]
+fn failing_checks_go_to_no_other_project(cx: &mut TestAppContext) {
+    let (one, two) = (repo("gh-route-one"), Repo::new("gh-route-two"));
+    let inner = one.work.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let app = test_ui::open_app(cx, &[&one.work, &two.work, &inner]);
+    app.act(cx, |a, window, cx| {
+        let root = a.workspaces[0].root.clone();
+        let deep = a.workspaces[2].root.clone();
+        assert_eq!((a.workspace_of(&root), a.workspace_of(&deep.join("lib"))), (Some(0), Some(2)));
+        // The workspace closes while the logs load, and another project is in front.
+        a.workspaces.remove(0);
+        a.active_workspace = 0;
+        a.workspaces.iter_mut().for_each(|ws| ws.repos.clear());
+        assert_eq!(a.workspace_of(&root), None);
+        assert!(!a.send_to_repo_agent(&root, "checks", "logs".into(), window, cx));
+    });
 }
 
 #[gpui_kit::test]

@@ -56,20 +56,23 @@ impl CozzleApp {
             return Vec::new();
         }
         let mut entries = vec![separator()];
-        for (label, agent) in [
-            ("worktree.menu.claude", Some(Agent::Claude)),
-            ("worktree.menu.codex", Some(Agent::Codex)),
-            ("worktree.menu.shell", None),
-        ] {
+        let agents = worktree_agents();
+        let labels = agents
+            .iter()
+            .map(|c| (tr_args("worktree.menu.agent", &[("agent", &c.label)]), Some(c.id)))
+            .chain([(tr("worktree.menu.shell").to_owned(), None)]);
+        for (label, agent) in labels {
             let root = ws.root.clone();
-            entries.push(item(tr(label), move |this: &mut Self, window, cx| {
+            entries.push(item(label, move |this: &mut Self, window, cx| {
                 this.ask_worktree_branch(root.clone(), agent, window, cx)
             }));
         }
-        let root = ws.root.clone();
-        entries.push(item(tr("worktree.menu.fanout"), move |this: &mut Self, window, cx| {
-            this.ask_fanout(root.clone(), window, cx)
-        }));
+        if agents.iter().any(|c| c.prompt.is_some()) {
+            let root = ws.root.clone();
+            entries.push(item(tr("worktree.menu.fanout"), move |this: &mut Self, window, cx| {
+                this.ask_fanout(root.clone(), window, cx)
+            }));
+        }
         entries
     }
 
@@ -77,7 +80,7 @@ impl CozzleApp {
     fn ask_worktree_branch(
         &mut self,
         root: PathBuf,
-        agent: Option<Agent>,
+        agent: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -98,14 +101,10 @@ impl CozzleApp {
 
     /// 이름 칸에서 Enter: worktree를 만들고 그 폴더에서 고른 에이전트를 띄운다.
     pub(super) fn commit_worktree_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, origin, agent)) = self.worktree_ask.take() else {
+        let Some((_, origin, id)) = self.worktree_ask.take() else {
             return;
         };
         let branch = self.worktree_input.read(cx).value().trim().to_owned();
-        let id = agent.map(|a| match a {
-            Agent::Claude => crate::agent_cli::CLAUDE,
-            Agent::Codex => crate::agent_cli::CODEX,
-        });
         // When the organization requires containers, the worktree's agent starts in one.
         let contained = crate::policy::current().containers_required();
         let run = id.filter(|_| !contained).map(str::to_owned);
@@ -243,12 +242,19 @@ impl CozzleApp {
     }
 
     /// 닫기만: 커밋 안 한 변경이 있으면 묻고 폴더째 휴지통으로 보낸다. 브랜치는 남긴다.
+    /// Commits of a detached HEAD that nothing else holds are asked about too.
     fn ask_close_worktree(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(n) = worktree::changes(&root) else {
             self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
             return;
         };
-        if n == 0 {
+        if let Err(error) = worktree::check_closable(&root) {
+            self.alert(tr("worktree.failed"), error, true);
+            return;
+        }
+        let head = worktree::head(&root);
+        let unsaved = worktree::unsaved(&root);
+        if n == 0 && unsaved == Some(0) {
             if let Err(error) = self.drop_worktree(&root, false, cx) {
                 self.alert(tr("worktree.failed"), error, true);
             }
@@ -258,19 +264,44 @@ impl CozzleApp {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let message = tr_args("worktree.close_confirm", &[("name", &name)]);
-        let detail = tr_args("worktree.close_dirty", &[("n", &n)]);
-        let answers = [
-            PromptButton::ok(tr("worktree.menu.close")),
-            PromptButton::cancel(tr("common.cancel")),
-        ];
-        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &answers, cx);
+        let mut detail = Vec::new();
+        match unsaved {
+            Some(0) => {}
+            Some(commits) => detail.push(tr_args("worktree.close_unsaved", &[("n", &commits)])),
+            None => detail.push(tr("worktree.close_unknown").to_owned()),
+        }
+        let has_unsaved = unsaved != Some(0);
+        if n > 0 {
+            let key = if has_unsaved { "worktree.close_dirty_detached" } else { "worktree.close_dirty" };
+            detail.push(tr_args(key, &[("n", &n)]));
+        }
+        let mut answers = if has_unsaved {
+            vec![
+                PromptButton::ok(tr("worktree.close_branch")),
+                PromptButton::new(tr("worktree.close_anyway")),
+            ]
+        } else {
+            vec![PromptButton::ok(tr("worktree.menu.close"))]
+        };
+        answers.push(PromptButton::cancel(tr("common.cancel")));
+        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail.join("\n")), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if !matches!(answer.await, Ok(0)) {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = this.drop_worktree(&root, true, cx) {
-                    this.alert(tr("worktree.failed"), error, true);
+            let keeps_commits = match answer.await {
+                Ok(0) => has_unsaved,
+                Ok(1) if has_unsaved => false,
+                _ => return,
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // An agent may have gone on while the question was open.
+                if !keeps_commits && (worktree::head(&root), worktree::unsaved(&root)) != (head, unsaved) {
+                    return this.ask_close_worktree(root, window, cx);
+                }
+                let closed = if keeps_commits { worktree::keep_commits(&root).map(Some) } else { Ok(None) }
+                    .and_then(|branch| this.drop_worktree(&root, n > 0, cx).map(|_| branch));
+                match closed {
+                    Ok(Some(branch)) => this.alert(tr("worktree.commits_kept"), branch, false),
+                    Ok(None) => {}
+                    Err(error) => this.alert(tr("worktree.failed"), error, true),
                 }
                 cx.notify();
             });
@@ -533,8 +564,17 @@ impl CozzleApp {
                 if agent.is_some() || args.has("--count") {
                     worktree::fanout_room(0, count)?;
                 }
-                if agent.is_some_and(|a| !matches!(a, "claude" | "codex")) {
-                    return Err("worktree new --agent claude|codex".into());
+                // An agent is a table row; with a task, one that documents how to start with it.
+                let usable = |c: &crate::agent_cli::Cli| prompt.is_none() || c.prompt.is_some();
+                if agent.is_some_and(|a| !crate::agent_cli::by_id(a).is_some_and(usable)) {
+                    let with = if prompt.is_some() { " --prompt <text>" } else { "" };
+                    return Err(format!("worktree new --agent {}{with}", crate::agent_cli::ids(usable)));
+                }
+                // Only agents the menu could offer, installed or not: a wrapper that keeps the policy is
+                // not there for every agent.
+                let policy = crate::policy::current();
+                if agent.is_some_and(|a| !agent_permitted(&policy, a)) {
+                    return Err(tr("policy.off").into());
                 }
                 let made = match (agent, prompt) {
                     (None, None) if !args.has("--count") => {
@@ -559,7 +599,7 @@ impl CozzleApp {
                         let agents = vec![agent; count];
                         self.fan_out(&origin, args.word(2), &agents, prompt, true, window, cx)
                     }
-                    _ => Err("worktree new [branch] [--run <cmd> | --agent claude|codex [--prompt <text>] [--count N]]".into()),
+                    _ => Err("worktree new [branch] [--run <cmd> | --agent <id> [--prompt <text>] [--count N]]".into()),
                 }?;
                 // The caller may close what it opened (`check_end`).
                 let opener = self.caller_id(me);
@@ -670,14 +710,36 @@ fn closed_by_merge(path: &Path, args: &commands::Args) -> Vec<PathBuf> {
 pub(super) struct FanOut {
     root: PathBuf,
     origin: PathBuf,
-    /// Claude Code, Codex.
-    counts: [usize; 2],
+    counts: Vec<(&'static crate::agent_cli::Cli, usize)>,
 }
 
-const FANOUT_AGENTS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
+/// The agents a new worktree can start: installed here and allowed by the policy. Tests see every
+/// agent, whatever the machine has.
+fn worktree_agents() -> Vec<&'static crate::agent_cli::Cli> {
+    let policy = crate::policy::current();
+    crate::agent_cli::ALL
+        .iter()
+        .filter(|c| agent_permitted(&policy, c.id))
+        .filter(|c| cfg!(test) || installed(c.id))
+        .collect()
+}
+
+/// Whether the policy lets cozzle start the agent. A container runs only the two with deep support.
+fn agent_permitted(policy: &crate::policy::Policy, id: &str) -> bool {
+    let deep = crate::agent_cli::by_id(id).is_some_and(|c| c.deep.is_some());
+    policy.agent_allowed(id) && (deep || !policy.containers_required())
+}
+
+/// Whether the terminal's shell can find the agent. An app started from the Dock has a short PATH, so
+/// this also looks in the login shell's and in the usual install folders.
+fn installed(id: &str) -> bool {
+    use crate::lsp::servers;
+    let windows = || [".exe", ".cmd"].iter().any(|ext| servers::find_tool(&format!("{id}{ext}")).is_some());
+    crate::agent_bin::find(id).is_some() || servers::find_tool(id).is_some() || (cfg!(windows) && windows())
+}
 
 impl CozzleApp {
-    /// Opens the fan-out form under a repository workspace with two Claude Code agents.
+    /// Opens the fan-out form under a repository workspace with two of the first agent (Claude Code, if it is here).
     fn ask_fanout(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(origin) = worktree::origin_for(&root) else {
             self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
@@ -687,7 +749,12 @@ impl CozzleApp {
         self.fanout_ask = Some(FanOut {
             root,
             origin,
-            counts: [2, 0],
+            counts: worktree_agents()
+                .into_iter()
+                .filter(|c| c.prompt.is_some())
+                .enumerate()
+                .map(|(i, c)| (c, if i == 0 { 2 } else { 0 }))
+                .collect(),
         });
         self.fanout_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -701,10 +768,10 @@ impl CozzleApp {
         let Some(form) = &self.fanout_ask else {
             return;
         };
-        let agents: Vec<&str> = FANOUT_AGENTS
+        let agents: Vec<&str> = form
+            .counts
             .iter()
-            .zip(form.counts)
-            .flat_map(|((agent, _), n)| std::iter::repeat_n(*agent, n))
+            .flat_map(|(c, n)| std::iter::repeat_n(c.id, *n))
             .collect();
         let origin = form.origin.clone();
         let prompt = self.fanout_input.read(cx).value().to_string();
@@ -782,9 +849,9 @@ impl CozzleApp {
     /// The fan-out form under the repository row: task field, agent counts and Start.
     pub(super) fn fanout_row(&self, ws: &Workspace, cx: &Context<Self>) -> Option<AnyElement> {
         let form = self.fanout_ask.as_ref().filter(|f| f.root == ws.root)?;
-        let total: usize = form.counts.iter().sum();
+        let total: usize = form.counts.iter().map(|(_, n)| n).sum();
         let stepper = |i: usize, label: &str| {
-            let n = form.counts[i];
+            let n = form.counts[i].1;
             let button = |id: (&'static str, usize), name: &str, on: bool, step: isize| {
                 div()
                     .id(id)
@@ -799,7 +866,7 @@ impl CozzleApp {
                             .hover(|s| s.bg(theme::control_hover()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = &mut this.fanout_ask {
-                                    f.counts[i] = f.counts[i].saturating_add_signed(step);
+                                    f.counts[i].1 = f.counts[i].1.saturating_add_signed(step);
                                 }
                                 cx.notify();
                             }))
@@ -834,10 +901,10 @@ impl CozzleApp {
                 .text_size(px(theme::TEXT_SMALL))
                 .child(Input::new(&self.fanout_input))
                 .children(
-                    FANOUT_AGENTS
+                    form.counts
                         .iter()
                         .enumerate()
-                        .map(|(i, (_, label))| stepper(i, label)),
+                        .map(|(i, (c, _))| stepper(i, c.label)),
                 )
                 .child(
                     div()
@@ -1422,7 +1489,7 @@ mod ui_tests {
     fn the_menu_starts_an_agent_in_a_named_worktree(cx: &mut TestAppContext) {
         let repo = repo("wt-menu-agent");
         let app = test_ui::open_app(cx, &[&repo.work]);
-        pick(&app, cx, 0, crate::i18n::tr("worktree.menu.claude"));
+        pick(&app, cx, 0, &crate::i18n::tr_args("worktree.menu.agent", &[("agent", &"Gemini CLI")]));
         let suggested = app.read(cx, |a, cx| a.worktree_input.read(cx).value().to_string());
         assert!(!suggested.is_empty(), "a free name is filled in");
         app.act(cx, |a, window, cx| {
@@ -1433,7 +1500,7 @@ mod ui_tests {
         assert_eq!(count, 2);
         assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "the new worktree is shown");
         app.started(cx, tab);
-        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
+        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).trim_end().ends_with("gemini"));
     }
 
     #[gpui_kit::test]
@@ -1463,7 +1530,16 @@ mod ui_tests {
         let repo = repo("wt-fanout");
         let app = fanout_app(cx, &repo);
         pick(&app, cx, 0, crate::i18n::tr("worktree.menu.fanout"));
-        assert_eq!(app.read(cx, |a, _| a.fanout_ask.as_ref().map(|f| f.counts)), Some([2, 0]));
+        let counts = app.act(cx, |a, _, _| {
+            let form = a.fanout_ask.as_mut().expect("the form is open");
+            let counts: Vec<_> = form.counts.iter().map(|(c, n)| (c.id, *n)).collect();
+            // One of the two goes to another agent.
+            form.counts[0].1 = 1;
+            form.counts.iter_mut().find(|(c, _)| c.id == "qwen").expect("offered").1 = 1;
+            counts
+        });
+        assert_eq!(counts[..2], [("claude", 2), ("codex", 0)]);
+        assert!(counts.iter().all(|(id, _)| *id != "aider"), "Aider cannot start with a task");
         app.act(cx, |a, window, cx| {
             a.fanout_input.update(cx, |s, cx| s.set_value("add a test", window, cx));
             a.commit_fanout(window, cx);
@@ -1471,10 +1547,13 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.fanout_ask.is_none()));
         let worktrees = app.read(cx, |a, _| a.workspaces.iter().filter(|w| w.worktree_of.is_some()).count());
         assert_eq!(worktrees, 2);
-        let tab = app.read(cx, |a, _| a.workspaces[1].tabs[0].id);
-        app.started(cx, tab);
-        test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains("claude"));
-        assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
+        let tabs = app.read(cx, |a, _| [a.workspaces[1].tabs[0].id, a.workspaces[2].tabs[0].id]);
+        // The wrappers name every agent, so look for the started line.
+        for (tab, line) in tabs.into_iter().zip(["claude -- \"$C", "qwen --prompt-interactive=\"$C"]) {
+            app.started(cx, tab);
+            test_ui::wait_until(cx, app.window, |_| test_ui::typed(tab).contains(line));
+            assert!(!test_ui::typed(tab).contains("add a test"), "the task goes in the environment, not the typed line");
+        }
     }
 
     #[gpui_kit::test]
@@ -1506,6 +1585,100 @@ mod ui_tests {
         assert!(!dir.exists());
     }
 
+    /// A worktree on a detached HEAD, open as the second workspace.
+    fn detached(app: &AppWindow, cx: &mut TestAppContext) -> std::path::PathBuf {
+        let made = app.command(cx, None, &["worktree", "new", "loose"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["switch", "-q", "--detach"]).status();
+        assert!(ok.unwrap().success());
+        dir
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_offers_a_branch_for_its_own_commits(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-own");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "b.txt", "one\n");
+        commit_in(&dir, "b.txt", "two\n");
+        let head = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        let close = crate::i18n::tr("worktree.menu.close");
+
+        pick(&app, cx, 1, close);
+        let (_, detail) = cx.pending_prompt().expect("asked");
+        assert_eq!(detail, crate::i18n::tr_args("worktree.close_unsaved", &[("n", &2)]));
+        cx.simulate_prompt_answer(crate::i18n::tr("common.cancel"));
+        test_ui::settle(cx, app.window);
+        assert!(dir.exists(), "cancel keeps it");
+
+        // A commit made while the question is open is asked about again, also when the number stays.
+        pick(&app, cx, 1, close);
+        repo.git(&["-C", dir.to_str().unwrap(), "commit", "-q", "--amend", "-m", "again"]);
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_anyway"));
+        test_ui::settle(cx, app.window);
+        assert!(dir.exists() && cx.has_pending_prompt());
+        let last = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        assert_ne!(last, head);
+
+        // The first name is taken by another commit.
+        let name = format!("worktree-{}", repo.git(&["rev-parse", "--short", &last]));
+        repo.git(&["branch", &name, "HEAD"]);
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_branch"));
+        test_ui::settle(cx, app.window);
+        assert!(!dir.exists());
+        assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+        assert_eq!(repo.git(&["rev-parse", &format!("refs/heads/{name}-2")]), last);
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_on_a_branch_commit_does_not_ask(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-held");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        assert!(!cx.has_pending_prompt());
+        assert!(!dir.exists());
+    }
+
+    /// The commit the rebase began on is in no ref, so a branch on HEAD would not keep it.
+    #[gpui_kit::test]
+    fn a_rebase_stopped_on_a_detached_head_is_not_closed(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-rebase");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "a.txt", "theirs\n");
+        repo.commit("a.txt", "ours\n", "ours");
+        let onto = repo.git(&["rev-parse", "HEAD"]);
+        repo.git_may_fail(&["-C", dir.to_str().unwrap(), "rebase", "-q", &onto]);
+        assert_eq!(crate::worktree::unsaved(&dir), Some(0), "HEAD alone looks safe");
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        assert!(!cx.has_pending_prompt());
+        assert!(dir.exists());
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("worktree.failed"));
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_asks_when_git_cannot_tell(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-broken");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "b.txt", "one\n");
+        let parent = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        commit_in(&dir, "b.txt", "two\n");
+        // Git still reads the status, but cannot walk the history.
+        let object = repo.work.join(".git/objects").join(&parent[..2]).join(&parent[2..]);
+        std::fs::rename(&object, object.with_extension("gone")).unwrap();
+        assert_eq!(crate::worktree::changes(&dir), Some(0));
+        assert_eq!(crate::worktree::unsaved(&dir), None);
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        let (_, detail) = cx.pending_prompt().expect("asked");
+        assert_eq!(detail, crate::i18n::tr("worktree.close_unknown"));
+        assert!(dir.exists());
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_anyway"));
+        test_ui::settle(cx, app.window);
+        assert!(!dir.exists());
+    }
+
     #[gpui_kit::test]
     fn merge_closing_others_merges_one_and_closes_the_rest(cx: &mut TestAppContext) {
         let repo = repo("wt-merge-others");
@@ -1522,12 +1695,25 @@ mod ui_tests {
         assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
         assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "kept\n");
     }
+    #[test]
+    fn a_required_container_leaves_only_the_agents_it_can_run() {
+        use serde_json::json;
+        let policy = |value| crate::policy::Policy::from_json(&value).0;
+        let required = policy(json!({ "agentContainers": "required" }));
+        assert!(super::agent_permitted(&required, "claude") && super::agent_permitted(&required, "codex"));
+        assert!(!super::agent_permitted(&required, "kiro-cli"));
+        let listed = policy(json!({ "allowedAgents": ["gemini"] }));
+        assert!(super::agent_permitted(&listed, "gemini") && !super::agent_permitted(&listed, "claude"));
+        assert!(super::agent_permitted(&policy(json!({})), "kiro-cli"));
+    }
+
     #[gpui_kit::test]
     fn new_checks_its_options(cx: &mut TestAppContext) {
         let repo = repo("wt-new-options");
         let app = test_ui::open_app(cx, &[&repo.work]);
         for args in [
             &["worktree", "new", "--agent", "vim"][..],
+            &["worktree", "new", "--agent", "aider", "--prompt", "x"],
             &["worktree", "new", "named", "--agent", "claude", "--prompt", "x", "--count", "2"],
             &["worktree", "new", "--run", "ls", "--agent", "claude", "--prompt", "x"],
             &["worktree", "compare", "only-one"],

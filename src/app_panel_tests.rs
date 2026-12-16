@@ -1095,6 +1095,83 @@ fn state_shows_through_the_icon_itself() {
 }
 
 #[test]
+fn the_agent_panel_search_finds_rows_of_every_section() {
+    use super::agent_view::search_sections;
+    let p = std::path::Path::new("/x");
+    let items = [
+        item(Kind::Skill, Scope::Project, "review", "", p),
+        item(Kind::Command, Scope::User, "deploy", "Asks for a Review first", p),
+        item(Kind::Mcp, Scope::Project, "docs", "", p),
+    ];
+    let found = |tool, query: &str| {
+        search_sections(&items, tool, query)
+            .into_iter()
+            .map(|(section, rows)| (section, rows.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(Tool::CLAUDE, "review"), [(Section::Skills, 1), (Section::Commands, 1)]);
+    assert!(found(Tool::CLAUDE, "nothing like it").is_empty());
+    assert!(found(Tool::CODEX, "review").is_empty(), "only the shown agent");
+}
+
+#[test]
+fn a_query_searches_every_section_except_from_sessions() {
+    use super::agent_view::searches_sections;
+    let config = AgentSection::Config(Section::Mcp);
+    assert!(searches_sections(config, "review"));
+    assert!(!searches_sections(config, ""));
+    assert!(!searches_sections(AgentSection::Sessions, "review"));
+}
+
+#[test]
+fn a_card_shows_five_rows_until_show_all() {
+    use super::agent_view::rows_shown;
+    assert_eq!(rows_shown(5, false), 5, "five fit, so there is no Show all");
+    assert_eq!(rows_shown(6, false), 5);
+    assert_eq!(rows_shown(6, true), 6);
+    assert_eq!(rows_shown(0, false), 0);
+}
+
+#[gpui_kit::test]
+fn the_agent_panel_draws_a_search_and_a_long_card(cx: &mut TestAppContext) {
+    let dir = Folder::new("panel-agent-search");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let root = dir.0.clone();
+    app.act(cx, move |a, _, cx| {
+        let items = (0..7)
+            .map(|i| item(Kind::Skill, Scope::Project, &format!("skill-{i}"), "", &root.join("SKILL.md")))
+            .collect();
+        a.show_panel(Panel::Agent);
+        a.inspector_width = 480.;
+        a.agent_section = AgentSection::Config(Section::Mcp);
+        a.agent_config = Some((root, items));
+        a.agent_tabs = vec![Tool::CLAUDE];
+        cx.notify();
+    });
+    for query in ["skill", "nothing like it", ""] {
+        app.act(cx, move |a, window, cx| {
+            a.agent_search.update(cx, |s, cx| s.set_value(query, window, cx));
+        });
+        test_ui::settle(cx, app.window);
+    }
+    app.act(cx, |a, _, cx| {
+        a.agent_section = AgentSection::Config(Section::Skills);
+        a.agent_show_all.insert((Tool::CLAUDE, Section::Skills, Scope::Project));
+        cx.notify();
+    });
+    test_ui::settle(cx, app.window);
+}
+
+#[test]
+fn only_source_control_counts_changed_files() {
+    use super::bar_count;
+    assert_eq!(bar_count(Panel::SourceControl, 3), Some(3));
+    assert_eq!(bar_count(Panel::SourceControl, 0), None, "no badge for 0");
+    assert_eq!(bar_count(Panel::Files, 3), None);
+    assert_eq!(bar_count(Panel::Agent, 3), None);
+}
+
+#[test]
 fn the_session_search_matches_title_folder_or_branch_of_the_picked_tool() {
     use crate::sessions::Session;
     let session = Session {

@@ -59,11 +59,11 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `updateHour` | `0` to `23` | The automatic update check runs once a day in this hour of the computer's local time, while cozzle is open, instead of at launch and every 6 hours. The Settings row is locked. **Check for Updates…** still works at any time. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
-| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from source control, and sending failing checks or review comments to an agent, are turned off. |
+| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from the Changes panel, and sending failing checks or review comments to an agent, are turned off. |
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
 | `agentTabInput` | `false` | Agents cannot type into terminal tabs they did not create (`cozzle tab run`, `send`, `clear`); the request card is not offered and the command fails. Tabs they created stay usable. An agent cannot type into the tab it runs in. See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). |
-| `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals) refuse to run on the host. A command run another way, such as `command claude`, is not stopped. |
+| `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals with zsh or bash) refuse to run on the host. A command run another way is not stopped, such as `command claude`, or the second names `agent` (Cursor CLI) and `kiro` (Kiro CLI). Neither are commands in fish and other shells, nor `cursor-agent` and `kiro-cli` in sh. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
@@ -199,7 +199,7 @@ One JSON object per line:
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
 | `github.send` | `what` (`checks` or `review`), `route` (`session`) | Failing checks or review comments are sent to an agent tab |
 | `github.create` | `draft`, `issue` | **Create PR** or `cozzle pr create` |
-| `github.merge` | `pr` | A pull request is merged from the Git panel or with `cozzle pr merge` |
+| `github.merge` | `pr` | A pull request is merged from the Changes panel or with `cozzle pr merge` |
 | `issue.start` | `issue`, `agent` | An agent is started from an issue |
 | `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
 

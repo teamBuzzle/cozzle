@@ -61,7 +61,7 @@ macOS 밖에서는 `⌘`를 `Ctrl`로 바꿔요. 글자·기호 키의 `Ctrl` �
 | 왼쪽 사이드바 접기·펴기 | `⌘B` | `Ctrl+Shift+B` |
 | 오른쪽 패널 접기·펴기 | `⌥⌘B` | `Ctrl+Alt+B` |
 | 파일 | `⇧⌘E` | `Ctrl+Alt+Shift+E` |
-| 소스 제어 | `⇧⌘G` | `Ctrl+Alt+Shift+G` |
+| 변경 사항 | `⇧⌘G` | `Ctrl+Alt+Shift+G` |
 | 검색 | `⇧⌘F` | `Ctrl+Alt+Shift+F` |
 | 다음·이전 검색 결과(터미널 밖) | `F4`, `⇧F4` | `F4`, `Shift+F4` |
 | 에이전트 | `⇧⌘S` | `Ctrl+Alt+Shift+S` |
