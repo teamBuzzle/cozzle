@@ -112,36 +112,6 @@ pub fn load(path: &Path) -> Loaded {
     Loaded { details, picture }
 }
 
-/// `cozzle media info <file>`, for files inside the workspace at `root`.
-pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value, String> {
-    let [action, file] = words else { return Err("media info <file>".into()) };
-    if action != "info" {
-        return Err("media info <file>".into());
-    }
-    let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
-    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
-    if !path.starts_with(&root) {
-        return Err(format!("{file} is outside this workspace"));
-    }
-    if !is_media(&path) {
-        return Err(format!("{file} is not an image or video file cozzle can show"));
-    }
-    let (details, problem) = if is_video(&path) {
-        let (details, read) = load_video(&path);
-        (details, read.err())
-    } else {
-        let loaded = load(&path);
-        (loaded.details, loaded.picture.err())
-    };
-    let mut out = serde_json::Map::new();
-    out.insert("file".into(), path.to_string_lossy().into());
-    out.extend(details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
-    if let Some(problem) = problem {
-        out.insert("problem".into(), problem.text().into());
-    }
-    Ok(out.into())
-}
-
 /// Facts first, then what describes the picture, then how it was taken.
 const ORDER: [&str; 20] = [
     "format", "dimensions", "duration", "size", "modified", "title", "description", "author", "copyright", "keywords", "date_taken",
@@ -211,6 +181,8 @@ fn decode(path: &Path, mut bytes: Vec<u8>, details: &mut Fields) -> Result<Pictu
     };
     set_name(details);
     let Some(format) = format else {
+        // The converted picture lacks some of them, and not every system can convert.
+        meta::merge(details, crate::media_edit_heif::fields(&bytes));
         let picture = decode(path, system_png(path, &bytes)?, details);
         set_name(details);
         return picture;
@@ -318,7 +290,7 @@ fn animation(format: ImageFormat, bytes: &[u8], room: u64) -> Option<Vec<Frame>>
     Some(kept)
 }
 
-fn describe(decoder: &mut impl ImageDecoder, format: ImageFormat, bytes: &[u8], details: &mut Fields) {
+pub fn describe(decoder: &mut impl ImageDecoder, format: ImageFormat, bytes: &[u8], details: &mut Fields) {
     // A TIFF file is itself the structure EXIF uses, and its decoder refuses to read the others.
     let (exif, xmp, profile) = if format == ImageFormat::Tiff {
         let tag = |tag| meta::tiff_tag(bytes, tag).map(<[u8]>::to_vec);
@@ -386,6 +358,18 @@ fn system_png(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, Problem> {
         Ok(1..=MAX_FILE) => std::fs::read(&to).map_err(|_| Problem::Unsupported),
         _ => Err(Problem::Unsupported),
     }
+}
+
+/// Whether the system shows `new` as it shows `old`, two versions of the HEIC or AVIF file at `path`. Also
+/// true when it cannot show `old`.
+pub fn is_shown_alike(path: &Path, old: &[u8], new: &[u8]) -> bool {
+    let shown = |bytes: &[u8]| {
+        let png = system_png(path, bytes).ok()?;
+        let mut reader = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png);
+        reader.limits(limits());
+        reader.decode().ok()
+    };
+    shown(old).is_none_or(|old| shown(new) == Some(old))
 }
 
 /// A folder only this user can open, gone when dropped.
