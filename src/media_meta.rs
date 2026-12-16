@@ -365,8 +365,8 @@ pub fn directory(at: usize, entries: &[(u16, u16, Vec<u8>)]) -> Option<Vec<u8>> 
 pub const TIFF_HEAD: &[u8; 8] = b"II*\0\x08\0\0\0";
 
 /// A new EXIF block with what this code knows to be harmless in an old one: how the picture is turned
-/// and how bright it gets, and, unless only that is wanted, the exposure. Names of cameras and lenses are text, and text can
-/// tell a place.
+/// and how bright it gets, and, unless only that is wanted, the exposure. Names of cameras and lenses are
+/// text, and text can tell a place.
 pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
     let tiff = Tiff::new(old)?;
     let main = tiff.entries(tiff.u32(old, 4)? as usize);
@@ -567,7 +567,7 @@ pub mod tests {
             note.extend([tag.to_be_bytes(), kind.to_be_bytes()].concat());
             note.extend([count.to_be_bytes(), at.to_be_bytes()].concat());
         }
-        note.extend(b"\0\0Seoul\0\0\0");
+        note.extend(b"\0\0\0\0Seoul\0\0\0");
         note.extend([1_058_986u32, 1_048_501, 1349, 136_334].iter().flat_map(|n| n.to_be_bytes()));
         let shot = TIFF_HEAD.len() + 18;
         let main = directory(8, &[(EXIF_IFD, 4, (shot as u32).to_le_bytes().to_vec())]).expect("a directory");

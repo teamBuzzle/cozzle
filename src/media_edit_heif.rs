@@ -381,7 +381,12 @@ fn write_xmp(heif: &mut Heif, edit: &Edit) -> Result<()> {
         return Ok(());
     }
     let Some(data) = xmp(None, edit)? else { return Ok(()) };
-    let id = damaged(heif.items.iter().map(|item| item.id).max().and_then(|id| id.checked_add(1)))?;
+    // Groups of pictures take their ids from the same numbers, and a file with one id twice is not shown.
+    let mut ids: Vec<u32> = heif.items.iter().map(|item| item.id).collect();
+    for (_, groups) in heif.parts.iter().filter(|(kind, _)| *kind == b"grpl") {
+        ids.extend(all_boxes(groups)?.iter().filter_map(|(_, group)| Some(u32::from_be_bytes(group.get(4..8)?.try_into().ok()?))));
+    }
+    let id = damaged(ids.into_iter().max().and_then(|id| id.checked_add(1)))?;
     let words = [b"\0", XMP_TYPE, b"\0"].concat();
     heif.items.push(Item { id, kind: *b"mime", is_hidden: true, words, is_inside: Some(false), data });
     heif.links.push(Link { kind: *b"cdsc", from: id, to: vec![heif.primary] });
@@ -759,6 +764,18 @@ mod tests {
             assert!(contains(iprp, &[0, 3, 2, 0x81, 0x83]));
             assert_eq!(edit(&new, &remove(&["location"])).map(|again| pictures(&again)), Ok(pictures(&old)));
         }
+    }
+
+    #[test]
+    fn a_new_block_takes_no_id_of_a_group() {
+        let old = sample();
+        let group = boxed(b"altr", &[0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 1, 0, 0, 0, 3]);
+        let mut heif = Heif::parse(&old).expect("parses");
+        drop_items(&mut heif, |item| &item.kind == b"mime");
+        heif.parts.push((b"grpl", &group));
+        let new = edit(&heif.join().expect("joins"), &set(&["title=Hill"])).expect("edits");
+        let ids: Vec<u32> = Heif::parse(&new).expect("parses").items.iter().map(|item| item.id).collect();
+        assert!(ids.contains(&12) && !ids.contains(&11), "{ids:?}");
     }
 
     #[test]
