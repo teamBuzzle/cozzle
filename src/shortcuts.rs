@@ -469,6 +469,14 @@ pub fn list() -> Vec<(String, String)> {
 /// 눌린 키 조합에 걸린 동작. 웹뷰가 키보드를 쥐고 있을 때 앱이 대신 찾는다.
 /// `mods`는 "cmd"·"shift"·"alt"·"ctrl" 중 눌린 것, `key`는 "b"·"1"·"[" 같은 키.
 pub fn find(mods: &[&str], key: &str) -> Option<Box<dyn Action>> {
+    find_with(host_keys, mods, key)
+}
+
+fn find_with(host_keys: fn(&str) -> String, mods: &[&str], key: &str) -> Option<Box<dyn Action>> {
+    // Palette-only rows have an empty binding, and a page sends an empty key for a click or a scroll.
+    if key.is_empty() {
+        return None;
+    }
     let mut wanted: Vec<&str> = mods.to_vec();
     wanted.sort_unstable();
     let matches = |keys: &str| {
@@ -600,6 +608,19 @@ mod tests {
             assert!(find(&["cmd"], "j").is_none());
             assert!(find(&["cmd"], "\\").is_some());
         }
+    }
+
+    #[test]
+    fn an_empty_key_runs_nothing_on_any_system() {
+        // Windows and Linux share one table.
+        for convert in [str::to_owned as fn(&str) -> String, other_os_keys] {
+            for held in 0..16 {
+                let names = ["cmd", "shift", "alt", "ctrl"].into_iter().enumerate();
+                let mods: Vec<&str> = names.filter(|(bit, _)| held & (1 << bit) != 0).map(|(_, m)| m).collect();
+                assert!(find_with(convert, &mods, "").is_none(), "{mods:?}");
+            }
+        }
+        assert!(find_with(other_os_keys, &["ctrl"], "1").is_some(), "keys still work");
     }
 
     #[test]

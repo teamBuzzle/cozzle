@@ -411,7 +411,7 @@ cozzle settings unset terminalFontSize
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
-cozzle media info <파일>               # 이 워크스페이스에 있는 이미지의 세부사항 (형식, 크기, 카메라, 위치 등)
+cozzle media info <파일>               # 이 워크스페이스에 있는 이미지나 동영상의 세부사항 (형식, 크기, 길이, 카메라, 위치 등)
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)

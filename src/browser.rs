@@ -15,9 +15,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use smol::channel::unbounded;
 
+use crate::app::key_badge;
+use crate::key_hints::ShownHints;
 use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
-use crate::{shortcuts, theme};
+use crate::theme;
 
 #[cfg(chromium)]
 #[path = "browser_cef.rs"]
@@ -724,7 +726,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn page_key(value: &serde_json::Value) -> Option<PageKey> {
+pub(crate) fn page_key(value: &serde_json::Value) -> Option<PageKey> {
     let flag = |name: &str| value[name].as_bool().unwrap_or(false);
     Some(PageKey {
         key: (value["kind"] == "key")
@@ -898,9 +900,8 @@ pub struct Browser {
     pub touched: bool,
     /// Address of the page whose login form shows.
     pub login_form: Option<String>,
-    /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
-    /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
-    hints: Option<&'static str>,
+    /// The held modifier whose shortcuts show on the buttons.
+    hints: Option<ShownHints>,
     /// 지금 페이지에 로그인 폼이 보일 때, 그 origin에 저장한 로그인들. 있으면 주소 줄에 열쇠 단추를 띄운다.
     logins: Vec<crate::logins::Login>,
     /// 로그인이 여럿이라 고를 아이디를 주소 줄에 펼쳤는지.
@@ -2641,7 +2642,7 @@ impl Browser {
         same_origin(&self.url(cx), origin).then(|| image.clone())
     }
 
-    pub fn set_hints(&mut self, hints: Option<&'static str>, cx: &mut Context<Self>) {
+    pub fn set_hints(&mut self, hints: Option<ShownHints>, cx: &mut Context<Self>) {
         if self.hints != hints {
             self.hints = hints;
             cx.notify();
@@ -2763,24 +2764,6 @@ impl Browser {
             };
         }
     }
-}
-
-/// 버튼 위에 단축키를 띄우는 작은 이름표.
-fn key_badge(label: &str, held: Option<&str>) -> Option<Div> {
-    shortcuts::held_hint(label, held?).map(|keys| {
-        div()
-            .whitespace_nowrap()
-            .absolute()
-            .top(px(1.))
-            .right(px(1.))
-            .px(px(4.))
-            .rounded(px(4.))
-            .bg(theme::accent())
-            .text_color(theme::text())
-            .text_size(px(10.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(keys)
-    })
 }
 
 /// 탭 위에 보이는 페이지 대화상자 카드와 prompt 글 칸.
@@ -3302,7 +3285,7 @@ impl Render for Browser {
                         .size(px(15.))
                         .text_color(theme::text_secondary()),
                 )
-                .children(key_badge(label, hints))
+                .children(hints.and_then(|held| key_badge(label, held)))
         };
 
         // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
@@ -3511,7 +3494,7 @@ impl Render for Browser {
                                     }),
                                 )
                                 .child(Input::new(&self.address).when_some(tools_badge, Input::prefix))
-                                .children(key_badge(tr("shortcuts.focus_address"), hints)),
+                                .children(hints.and_then(|held| key_badge(tr("shortcuts.focus_address"), held))),
                         )
                     })
                     .when(!self.logins.is_empty(), |bar| {
@@ -3655,7 +3638,7 @@ fn webview(view: &Entity<WebView>, cx: &App) -> objc2::rc::Retained<wry::WryWebV
 /// Makes the web view. macOS uses the default store (kept on disk) or the named session's store,
 /// and puts back the last run's session cookies before the store's first tab.
 #[cfg(target_os = "macos")]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -4305,7 +4288,7 @@ pub fn forget_web_context(session: &str) {
 /// or keep no cookies, so default tabs share the cozzle data folder and each named session gets
 /// its own folder.
 #[cfg(not(target_os = "macos"))]
-fn build_view(
+pub(crate) fn build_view(
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>,
     session: Option<&str>,
     window: &mut Window,
@@ -4608,7 +4591,7 @@ fn may_navigate(url: &str, root: Option<&str>, frame: &Frame) -> bool {
     }
 }
 
-fn percent_encode(text: &str, keep: &[u8]) -> String {
+pub(crate) fn percent_encode(text: &str, keep: &[u8]) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -5103,6 +5086,61 @@ mod tests {
         assert_eq!(value["key"], "w");
     }
 
+    /// What the page script reports while a modifier is held. node runs it; skipped without node.
+    #[test]
+    fn page_script_reports_uses_of_a_held_modifier() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let stubs = "
+            const on = {};
+            const listen = (type, f) => (on[type] ||= []).push(f);
+            globalThis.window = globalThis;
+            window.top = window;
+            window.addEventListener = listen;
+            globalThis.document = { readyState: 'loading', addEventListener: () => {} };
+            const sent = [];
+            const fire = (type, e) => {
+                sent.length = 0;
+                const event = { isTrusted: true, timeStamp: 0, target: window, preventDefault() {}, stopPropagation() {}, ...e };
+                for (const f of on[type] || []) f(event);
+                return sent.map((m) => m.kind + ':' + (m.key ?? '') + ':' + ['cmd', 'alt', 'ctrl', 'shift'].filter((k) => m[k])).join(' ');
+            };";
+        let checks = "
+            const cmd = { metaKey: true };
+            console.log(JSON.stringify([
+                fire('keydown', { key: 'Meta', ...cmd }),
+                fire('keydown', { key: 'c', code: 'KeyC', ...cmd }),
+                fire('keydown', { key: 't', code: 'KeyT', ...cmd }),
+                fire('keydown', { key: 'x', code: 'KeyX', ctrlKey: true }),
+                fire('keydown', { key: 'x', code: 'KeyX' }),
+                fire('pointerdown', cmd),
+                fire('pointerdown', {}),
+                fire('pointerdown', { ...cmd, isTrusted: false }),
+                fire('pointermove', { ...cmd, buttons: 0, timeStamp: 1000 }),
+                fire('pointermove', { ...cmd, buttons: 1, timeStamp: 2000 }),
+                fire('wheel', { ...cmd, deltaX: 0, deltaY: 0, timeStamp: 3000 }),
+                fire('wheel', { ...cmd, deltaX: 0, deltaY: 4, timeStamp: 4000 }),
+                fire('wheel', { ...cmd, deltaX: 0, deltaY: 4, timeStamp: 4050 }),
+                fire('blur', {}),
+                fire('blur', { target: {} }),
+            ]));";
+        let script = format!("{stubs}{}{checks}", super::private_script("((m) => sent.push(m))"));
+        let out = std::process::Command::new("node").args(["-e", &script]).output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        let got: Vec<String> = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {error}"));
+        let used = "key::cmd";
+        assert_eq!(
+            got,
+            [
+                "mods::cmd", used, "key:t:cmd", "key::ctrl", "", used, "", "", "", used, "", used, "", "mods::", "",
+            ]
+        );
+    }
+
     #[test]
     fn fill_script_carries_values_only_as_json() {
         let fill = super::Fill::Login {
@@ -5550,10 +5588,10 @@ mod tests {
     fn shortcut_badges_show_only_for_the_held_key() {
         let label = crate::i18n::tr("shortcuts.focus_address");
         let (command, option) = crate::shortcuts::modifier_names();
-        assert!(super::key_badge(label, Some(command)).is_some());
-        assert!(super::key_badge(label, Some(option)).is_none());
-        assert!(super::key_badge(label, None).is_none());
-        assert!(super::key_badge("no such action", Some(command)).is_none());
+        let badge = |label: &str, modifier| super::key_badge(label, super::ShownHints { modifier, opacity: 1. });
+        assert!(badge(label, command).is_some());
+        assert!(badge(label, option).is_none());
+        assert!(badge("no such action", command).is_none());
     }
 
     /// WebKit hands script results back as Foundation objects; every kind becomes JSON text.

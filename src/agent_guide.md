@@ -258,7 +258,7 @@ cozzle settings describe [key]            # value, takes, project (allowed in pr
 cozzle settings set <key> <value> [--scope user|workspace]  # old, value; in_use: another file wins
 cozzle settings unset <key> [--scope user|workspace]  # back to default; workspace: drop project value
 cozzle search <query>                     # git grep in this workspace
-cozzle media info <file>                  # image in this workspace: format, dimensions, size, color, title, camera, location, ...; `problem` when it cannot be shown
+cozzle media info <file>                  # image or video in this workspace: format, dimensions, size, color, duration, codec, title, camera, location, ...; `problem` when it cannot be shown
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems the language servers and linters report for files open in editor tabs: file, line, column (1-based), severity, source, message; --severity: least severe level listed; --file errors when that file is not open
 cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab (a key, not a tab id), this_tab (taken in your tab), at_ms, prompt, files_changed_since, commit
 cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root

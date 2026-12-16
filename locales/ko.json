@@ -1347,7 +1347,7 @@
   "browser.session.tip": "별도 세션: {name}. 여기서 로그인해도 다른 탭에는 영향이 없어요.",
   "media.loading": "읽는 중…",
   "media.problem.empty": "빈 파일이에요",
-  "media.problem.corrupt": "파일이 손상됐거나 이미지가 아니에요",
+  "media.problem.corrupt": "파일이 손상됐거나 확장자와 다른 파일이에요",
   "media.problem.unsupported": "이 컴퓨터에서 열 수 없는 형식이에요",
   "media.problem.too_large": "여기서 보기에는 너무 큰 이미지예요",
   "media.problem.too_complex": "미리 보기에는 너무 복잡한 SVG예요",
@@ -1368,6 +1368,10 @@
   "media.field.camera": "카메라",
   "media.field.lens": "렌즈",
   "media.field.exposure": "노출",
+  "media.field.duration": "길이",
+  "media.field.codec": "코덱",
+  "media.field.frame_rate": "프레임 속도",
+  "media.field.bit_rate": "비트레이트",
   "media.field.color": "색상",
   "media.field.profile": "색상 프로파일"
 }
