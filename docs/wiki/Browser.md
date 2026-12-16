@@ -121,6 +121,8 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
 
 [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows) explains why cozzle does not use the system password store there.
 
+> **Known problem**: On Windows, cozzle can refuse to fill a saved login, or not offer to save one. A refused fill names an extension script even when you have none. Type the login yourself until this is fixed.
+
 - An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. The agent can only add new logins. It cannot change, delete or read existing ones; do that yourself in Settings.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.

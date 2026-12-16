@@ -303,6 +303,8 @@ cozzle browser otp [--submit]           # generate and fill the two-factor code
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <name> --password-stdin [--totp-secret-stdin]
 ```
 
+> **Known problem**: on Windows, `login` can refuse to fill a saved login and name an extension script even when there is none. Ask the user to sign in with `cozzle browser ask` until this is fixed.
+
 - `login --submit` signs in with one call. It waits for the page to load, and on forms that ask for the username first it fills the username, goes to the next screen, waits for the password field on the same site, fills it and submits. `result` is `submitted` or `needs-2fa` (then run `otp --submit`); without `--submit` it is `filled` or `username-only`.
 - `login` and `otp` never return the password or code. They refuse pages where an agent ran `eval`; reload the page and call `login` before any `eval` or `html`.
 - After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused.

@@ -121,6 +121,8 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 
 그곳에서 운영체제 비밀번호 저장소를 쓰지 않는 까닭은 [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)에 있어요.
 
+> **알려진 문제**: Windows에서는 cozzle이 저장한 로그인을 채우지 않거나, 저장할지 묻지 않을 때가 있어요. 채우기를 거절할 때는 확장이 없어도 확장 스크립트 때문이라고 나와요. 고칠 때까지는 로그인을 직접 입력하세요.
+
 - 에이전트는 `cozzle browser login --submit`으로 저장한 로그인을 채워요. 탭의 사이트(scheme·host·port)가 저장한 사이트와 정확히 같을 때만 채우고, 에이전트는 비밀번호를 보지 못해요. 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`ask`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요. 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘겨 비밀번호까지 한 번에 채워요.
 - 사이트·아이디·비밀번호를 에이전트에게 주고 로그인하거나 저장해 달라고 하면, 에이전트가 `cozzle browser login save`로 저장해요. 에이전트는 새 로그인만 더할 수 있고, 있는 로그인을 고치거나 지우거나 읽지 못해요. 그런 일은 설정에서 직접 하세요.
 - 채울 때와 저장할 때마다 알림에 남아요. 저장하면 "에이전트가 로그인을 저장했어요: <사이트> · <아이디>"가 뜨고, 누르면 로그인 정보 목록이 열려요.

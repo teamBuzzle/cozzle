@@ -104,6 +104,7 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 **Operating systems**
 - On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows).
+- On Windows, cozzle can refuse to fill a saved login, or not offer to save one. A refused fill names an extension script even when you have none. Type the login yourself until this is fixed. See [Browser](Browser.md#saved-logins).
 - On Linux, the leave-page question (`beforeunload`) is the web view engine's own dialog. `alert`, `confirm` and `prompt` are cozzle cards on every system.
 - Browser extensions need macOS 15.4 or later, or Windows. The Linux web view cannot load them.
 - The info panel (About cozzle) and the menu bar exist only on macOS.

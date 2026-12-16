@@ -32,7 +32,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Terminals, agents, Git, files, editor, search, browser tab, agent browser commands | ✓ | ✓ | ✓ | |
 | Managed policy and audit log | ✓ | ✓ | ✓ | Configuration profile, `/etc/cozzle/policy.json` (root-owned), `HKLM\Software\Policies\Buzzle\cozzle` |
 | **Update Now** (signed checksum and version check) | ✓ | ✓ | ✓ | Replaces the app, or both binaries.[^install] A folder cozzle cannot write to opens the download instead, and a `.deb` or `.rpm` install opens the release page |
-| Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
+| Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault]. On Windows a fill can be refused; see [the known problem](Browser.md#saved-logins) |
 | Prevent sleep while agents work | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | Delete to the Trash | ✓ | ✓ | ✓ | Trash, `gio trash`, Recycle Bin |
 | Video player | ✓ | ✓ | ✓ | The system's web view plays the video, so the formats differ. See [Play a video](File-Editor.md#play-a-video). The player was not checked by hand on Linux and Windows |
@@ -44,7 +44,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Terminals survive an app restart | ✓ | ✓ | ✓ | The terminal host holds the shells. On Windows it holds their ConPTYs and listens on an AF_UNIX socket (Windows 10 1803 or later). See [Terminal](Terminal.md#terminals-survive-restarts) |
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
 | Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView's UI delegate, WebKitGTK's `script-dialog` signal, WebView2's `ScriptDialogOpening` with its own dialogs off. On Linux the leave-page question stays the engine's |
-| Save-password bar | ✓ | ✓ | ✓ | It reads the typed password in a separate script world (a WebKitGTK script world on Linux, a DevTools isolated world on Windows), never in the page world that page scripts and agent `eval` share |
+| Save-password bar | ✓ | ✓ | ✓ | It reads the typed password in a separate script world (a WebKitGTK script world on Linux, a DevTools isolated world on Windows), never in the page world that page scripts and agent `eval` share. On Windows the bar can stay away; see [the known problem](Browser.md#saved-logins) |
 | Design Mode | ✓ | ✓ | ✓ | It runs in the separate script world; in the page world a page could forge its picks |
 | `browser screenshot` | ✓ | ✓ | ✓ | WKWebView's and WebKitGTK's snapshot calls, WebView2's DevTools capture. On Linux `--full` joins captures of the visible page |
 | Browser extensions | ✓ (15.4+) | ✗ | ✓ | WKWebExtension, WebView2 profile extensions (the **Open** button for a toolbar popup is macOS only: WebView2 has no call to open one). WebKitGTK cannot load browser extensions: its only extensions are native libraries loaded into the page process |

@@ -301,6 +301,8 @@ cozzle browser otp [--submit]           # 2단계 인증 코드를 만들어 채
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <아이디> --password-stdin [--totp-secret-stdin]
 ```
 
+> **알려진 문제**: Windows에서는 `login`이 저장한 로그인을 채우지 않고, 확장이 없어도 확장 스크립트 때문이라고 할 때가 있어요. 고칠 때까지는 `cozzle browser ask`로 사용자에게 로그인을 부탁하세요.
+
 - `login --submit`은 한 번 불러 로그인을 끝내요. 페이지가 다 열리기를 기다리고, 아이디를 먼저 받는 폼이면 아이디를 넣고 다음 화면으로 넘긴 뒤 같은 사이트에 비밀번호 칸이 나오면 채워 제출해요. `result`는 `submitted`나 `needs-2fa`(이때 `otp --submit`)이고, `--submit`이 없으면 `filled`나 `username-only`예요.
 - `login`·`otp`는 비밀번호와 코드를 돌려주지 않아요. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 불러요.
 - 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`ask`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.

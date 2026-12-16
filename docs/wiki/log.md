@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: Browser, Cozzle CLI, FAQ and Platform Support (EN and KO): known problem on Windows, where cozzle can refuse to fill a saved login or not offer to save one.
 * **Update**: README (8 languages) has a row for the Agent panel with a picture, names videos next to images, and says which agents get checkpoints. Platform Support (EN and KO) lists the video player and notification grouping.
 * **Update**: Git Graph, GitHub, Workspaces and Tabs, Cozzle CLI (EN and KO): Git actions stop before they replace a file Git ignores, a closed worktree with ignored files goes to the Trash, and **Create PR** stops when the push went to another repository (#148).
 * **Update**: Cozzle CLI and For Organizations (EN and KO): agents reuse tabs they left behind (**Reused tabs**) (#146), **Allow for This Tab** holds after a restart (#135), every command has `--help`, and agents change settings with `cozzle settings` (**Change settings**) (#139).
