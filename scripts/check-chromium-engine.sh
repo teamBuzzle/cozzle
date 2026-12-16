@@ -23,6 +23,7 @@ framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 store="$tmp/home/Library/Application Support/cozzle/chromium-engine"
 fresh_app() { rm -rf "$app"; cp -Rc "$source_app" "$app"; }
 fresh_app
+"$tmp/check-store" "$bin/cozzle" > /dev/null || exit 1
 [ ! -e "$framework" ] || fail "$source_app has the engine in it already"
 mkdir -p "$tmp/ws" "$tmp/web"
 check_settings '{"systemNotifications": false, "language": "en"}'

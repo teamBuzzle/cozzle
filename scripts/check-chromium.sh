@@ -16,6 +16,7 @@ app=$(cd "$1" && pwd)
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 bin=$app/Contents/MacOS
+"$tmp/check-store" "$bin/cozzle" > /dev/null || exit 1
 results=${2:-$tmp/results}
 mkdir -p "$tmp/ws" "$results"
 check_settings '{"systemNotifications": false, "language": "en"}'

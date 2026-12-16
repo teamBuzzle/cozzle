@@ -6,6 +6,8 @@
 #     번들로 돌아야 알림·권한 창·Dock에 cozzle 이름과 아이콘이 보인다. 실행 파일만 띄우면 macOS가
 #     아이콘 없는 실행 파일로 권한을 묻고 운영체제 알림은 띄울 수 없다.
 #     With CEF_PATH set (scripts/chromium-runtime.sh sdk) the app gets the optional Chromium engine.
+#     COZZLE_BUNDLE_ID=test.cozzle.<name> gives the app its own bundle id, which the check scripts ask for: with
+#     the normal id it shares cookies and site data with the installed cozzle.
 #     COZZLE_BUNDLE_NO_OPEN=1이면 열지 않는다. COZZLE_BUNDLE_OPEN_ARGS로 open 인자(-g 등)를 더한다.
 #
 #   scripts/bundle-dev.sh assemble <cozzle.app> <버전> <실행 파일 폴더>...
@@ -58,6 +60,7 @@ target=${CARGO_TARGET_DIR:-$root/target}/$profile
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 app=$target/cozzle.app
 assemble "$app" "$version" "$target"
+[ -z "${COZZLE_BUNDLE_ID:-}" ] || plutil -replace CFBundleIdentifier -string "$COZZLE_BUNDLE_ID" "$app/Contents/Info.plist"
 if [ -n "${CEF_PATH:-}" ]; then
   scripts/chromium-runtime.sh helpers "$app" "$target/cozzle-chromium-helper"
   for helper in "$app/Contents/Frameworks/"*.app; do codesign --force --sign - "$helper"; done

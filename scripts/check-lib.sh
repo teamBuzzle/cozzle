@@ -14,6 +14,13 @@ check_cleanup() {
   fi
   if [ -n "${server-}" ]; then kill $server 2>/dev/null || true; fi
   for h in $(host); do kill "$h" 2>/dev/null || true; done
+  # The stores of this run's own app name (below), never those of another app.
+  case ${own_name-} in
+    cozzle-test-?*)
+      rm -rf "$real_library/WebKit/$own_name" "$real_library/Caches/$own_name" "$real_library/HTTPStorages/$own_name" \
+        "$real_library/HTTPStorages/$own_name.binarycookies"
+      ;;
+  esac
   rm -rf "$tmp"
 }
 # Isolation for the app under test. On macOS a terminal normally starts through `/usr/bin/login`, which
@@ -25,6 +32,41 @@ bin=${CARGO_TARGET_DIR:-$root/target}/debug
 # CHECK_CHROMIUM=<cozzle.app>: use this app bundle and open its browser tabs in Chromium
 # (scripts/chromium-runtime.sh puts the engine in).
 [ -z "${CHECK_CHROMIUM:-}" ] || bin=$(cd "$CHECK_CHROMIUM" && pwd)/Contents/MacOS
+# On macOS WebKit keeps cookies and site data in the real home, whatever HOME says, in a folder named after
+# the bundle id, or after the program when there is no bundle. So the app under test needs a name of its own:
+# with the user's bundle id a test would change or delete what the user's app keeps.
+# `check-store <program>` prints that name, and fails for every name that is not a test's.
+real_library=$HOME/Library
+cat > "$tmp/check-store" <<'STORE'
+#!/bin/sh
+[ "$(uname -s)" = Darwin ] || exit 0
+plist=$(dirname "$1")/../Info.plist
+if [ -f "$plist" ]; then
+  name=$(plutil -extract CFBundleIdentifier raw "$plist") || name=
+else
+  name=$(basename "$1")
+fi
+case $name in
+  cozzle-test-?* | test.cozzle.?*) printf '%s\n' "$name" ;;
+  *)
+    echo "check-store: $1 would use the real site data in ~/Library/WebKit/$name. Build the bundle with COZZLE_BUNDLE_ID=test.cozzle.<name>" >&2
+    exit 1
+    ;;
+esac
+STORE
+chmod +x "$tmp/check-store"
+if [ -n "${CHECK_CHROMIUM:-}" ]; then
+  "$tmp/check-store" "$bin/cozzle" > /dev/null || exit 1
+elif [ "$(uname -s)" = Darwin ] && [ -x "$bin/cozzle" ]; then
+  # -c clones, so this takes no time and no space.
+  own_name=cozzle-test-$(basename "$tmp" | tr -cd 'A-Za-z0-9')
+  mkdir "$tmp/bin"
+  cp -c "$bin/cozzle" "$tmp/bin/$own_name"
+  cp -c "$bin/cozzle-cli" "$tmp/bin/cozzle-cli"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$tmp/bin/$own_name" > "$tmp/bin/cozzle"
+  chmod +x "$tmp/bin/cozzle"
+  bin=$tmp/bin
+fi
 mkdir -p "$tmp/stub" "$tmp/tools" "$tmp/zdot" "$tmp/home/.config/cozzle"
 # Every agent CLI cozzle knows (src/agent_cli.rs) is a stub, so a test never starts a real one.
 for agent in claude codex gemini opencode cursor-agent agent amp aider copilot qwen goose crush kiro-cli kiro; do
@@ -85,6 +127,8 @@ done
 case $(ps -o stat= -p "$target" 2>/dev/null) in
   '' | *Z*) refuse "the test app has ended" ;;
 esac
+# Also for a script that started another app than the one checked above.
+[ "$(uname -s)" != Darwin ] || "$tmp/check-store" "$(ps -o comm= -p "$target")" > /dev/null || refuse "the app uses real site data"
 export COZZLE_PID="$target"
 exec "$cli" "$@"
 CLI
