@@ -50,6 +50,12 @@ confidence-threshold = 0.9
 crate = "damascene-fonts-jetbrains-mono"
 allow = ["OFL-1.1"]
 
+[[licenses.exceptions]]
+# Permissive BSD-style license. Only the build script of the optional Chromium tabs uses it, to
+# unpack the engine; it is in no binary.
+crate = "libbz2-rs-sys"
+allow = ["bzip2-1.0.6"]
+
 [bans]
 # Two versions of one crate are common in a tree this size; report them without failing.
 multiple-versions = "warn"
