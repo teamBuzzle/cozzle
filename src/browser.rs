@@ -19,6 +19,9 @@ use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
+#[path = "browser_tools.rs"]
+mod page_tools;
+
 const BAR_HEIGHT: f32 = 32.;
 
 /// cozzle's private page script (`browser_private.js`) with `post`, a JS expression for the function
@@ -134,18 +137,21 @@ fn page_on_top(page: &objc2::runtime::AnyObject) -> bool {
 
 /// Turns one page message into a notice. Origins and addresses come from the frame that really
 /// sent it (`frame_url`), never from the message. Private messages count only from the top-level
-/// document; the page world may only report a blocked passkey request, which is harmless to fake.
+/// document; the page world may only report a blocked passkey request or a changed tool list, which
+/// are harmless to fake.
 fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -> Option<Notice> {
     let kind = value["kind"].as_str()?;
     let trusted = match from {
         Source::Page => {
-            return (kind == "passkey").then(|| {
-                Notice::Passkey(if value["reason"] == "unsigned" {
+            return match kind {
+                "passkey" => Some(Notice::Passkey(if value["reason"] == "unsigned" {
                     PasskeyBlock::Unsigned
                 } else {
                     PasskeyBlock::Agent
-                })
-            });
+                })),
+                "tools" => Some(Notice::ToolsChanged),
+                _ => None,
+            };
         }
         Source::Private { .. } if !main => return None,
         Source::Private { trusted } => trusted,
@@ -200,6 +206,8 @@ enum Notice {
     LoginForm(String, bool),
     /// 패스키 요청을 막았다.
     Passkey(PasskeyBlock),
+    /// The page's WebMCP tools may have changed; the app reads the list again.
+    ToolsChanged,
     /// 페이지의 alert·confirm·prompt가 뜨거나 닫혔다(`js_dialogs`).
     Dialog,
     /// The user clicked an element in Design Mode.
@@ -870,6 +878,8 @@ pub struct Browser {
     login_menu: bool,
     /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
     passkey_notice: Option<PasskeyBlock>,
+    /// WebMCP tools of the page, for the address bar badge.
+    page_tools: page_tools::PageTools,
     /// Agent login requests waiting for the user, oldest first; the card shows the first.
     login_asks: LoginAsks,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
@@ -1214,10 +1224,14 @@ impl Browser {
                         // Sign-ins usually end in a new page, so save session cookies then.
                         Notice::Committed => {
                             crate::browser_data::save_soon(cx);
+                            this.page_tools.new_document();
+                            // The page's own notice may have come before this one.
+                            this.read_page_tools(cx);
                             this.page_moved(true, cx);
                         }
                         Notice::PageEnded => {
                             this.page_ended = true;
+                            this.page_tools.new_document();
                             if this.shown {
                                 this.restore_lost_page(cx);
                             }
@@ -1241,6 +1255,7 @@ impl Browser {
                                 this.logins.clear();
                                 this.login_menu = false;
                             }
+                            this.page_tools.keep_for(&url);
                             this.sync_address(window, cx);
                             this.page_moved(false, cx);
                             this.sync_drawings(false, cx);
@@ -1293,6 +1308,7 @@ impl Browser {
                             this.login_menu = false;
                         }
                         Notice::Passkey(block) => this.passkey_notice = Some(block),
+                        Notice::ToolsChanged => this.read_page_tools(cx),
                         #[cfg(page_dialogs)]
                         Notice::Dialog => this.sync_dialog(window, cx),
                         #[cfg(not(page_dialogs))]
@@ -1303,6 +1319,7 @@ impl Browser {
                         Notice::Design(_) => {}
                         Notice::PageFocused => {
                             this.device_menu = false;
+                            this.close_page_tools();
                             this.focus.focus(window, cx);
                         }
                         Notice::Cursor(cursor) => this.cursor = cursor,
@@ -1345,6 +1362,7 @@ impl Browser {
             logins: Vec::new(),
             login_menu: false,
             passkey_notice: None,
+            page_tools: page_tools::PageTools::new(cx.focus_handle()),
             login_asks: LoginAsks::default(),
             #[cfg(page_dialogs)]
             dialog_focus: cx.focus_handle(),
@@ -2484,6 +2502,7 @@ impl Browser {
             "native": self.native_frame(cx),
             "passkey_notice": self.passkey_notice.map(|b| format!("{b:?}")),
             "save_offer": self.save_offer.as_ref().map(|o| o.origin.clone()),
+            "page_tools": self.page_tools.dump(),
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
         })
@@ -3179,6 +3198,7 @@ impl Render for Browser {
         #[cfg(not(page_dialogs))]
         let dialog: Option<Stateful<Div>> = None;
         let design_card = self.design_view(cx);
+        let tools_badge = self.page_tools_badge(area_w, cx);
 
         div()
             .track_focus(&self.focus)
@@ -3186,6 +3206,13 @@ impl Render for Browser {
             .relative()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.page_tools_open() && event.keystroke.key == "escape" {
+                    this.close_page_tools();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .h(px(BAR_HEIGHT))
@@ -3248,6 +3275,7 @@ impl Render for Browser {
                                 .relative()
                                 .mx(px(6.))
                                 .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                    this.note_tools_press();
                                     this.select_address_on_up =
                                         !this.address.read(cx).focus_handle(cx).is_focused(window);
                                 }))
@@ -3271,7 +3299,7 @@ impl Render for Browser {
                                         }
                                     }),
                                 )
-                                .child(Input::new(&self.address))
+                                .child(Input::new(&self.address).when_some(tools_badge, Input::prefix))
                                 .children(key_badge(tr("shortcuts.focus_address"), hints)),
                         )
                     })
@@ -3391,6 +3419,7 @@ impl Render for Browser {
             .children(self.login_ask_view(cx))
             .children(dialog)
             .children(design_card)
+            .children(self.page_tools_list(cx))
             .child(
                 div()
                     .flex_1()
@@ -5142,6 +5171,11 @@ mod tests {
         assert!(matches!(
             route(&v(r#"{"kind":"passkey","reason":"agent"}"#), url, false, Source::Page),
             Some(Notice::Passkey(_))
+        ));
+        // A page may say its tools changed, from any frame; the notice carries nothing else.
+        assert!(matches!(
+            route(&v(r#"{"kind":"tools","tools":[{"name":"x"}]}"#), url, false, Source::Page),
+            Some(Notice::ToolsChanged)
         ));
         assert!(route(&v(r#"{"kind":"other"}"#), url, true, Source::Private { trusted: true }).is_none());
     }
