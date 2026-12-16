@@ -200,7 +200,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - Agenten nutzen einen Tab weiter, den sie nicht mehr brauchen, bevor sie einen neuen öffnen. Tabs, die du geöffnet hast, ansiehst oder benutzt hast, bleiben unberührt ([Details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agenten ändern Einstellungen mit `cozzle settings set`. Eine Änderung, die einen Schutz schwächt, etwa die Warnung beim Einfügen, wartet auf dein **Erlauben** ([Details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - Die Statusleiste zeigt für jeden laufenden Agenten Modell, verbleibenden Kontext und Plan-Limits: 5 Stunden, Woche, Woche pro Modell und Zusatznutzung.
-- Das Agent-Panel zeigt die Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, die Claude Code und Codex laden, und über die Sitzungsliste setzt du eine frühere Sitzung fort.
+- Das Agent-Panel zeigt die Regeln, Skills, Subagenten, Befehle, MCP-Server und Hooks, die jeder Agent lädt, mit einem Tab für jeden auf deinem Computer oder im Projekt gefundenen Agenten, und über die Sitzungsliste setzt du eine frühere Sitzung fort.
 - Der Rechner bleibt wach, solange ein Agent arbeitet. Berechtigungsabfragen zu überspringen ist ein optionaler Schalter, standardmäßig aus.
 
 **Pull Requests und Issues** ([Details](docs/wiki/GitHub.md))

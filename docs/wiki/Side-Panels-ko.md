@@ -62,7 +62,7 @@ sources:
 | 검색 | `⇧⌘F` | 워크스페이스 안 글자 찾기 |
 | 문제(**⋯**) | | 열린 파일의 문제, 파일별 |
 | 디버그(**⋯**) | | [디버거](File-Editor-ko.md#디버거) 참고 |
-| 에이전트 | `⇧⌘S` | Claude Code·Codex 구성과 세션 기록 |
+| 에이전트 | `⇧⌘S` | 쓰는 코딩 에이전트의 구성과 세션 기록 |
 | 알림(종 버튼) | `⇧⌘N` | 알림 모음 |
 | 설정(톱니 버튼) | `⌘,` | [설정](Settings-ko.md) |
 
@@ -235,21 +235,40 @@ sources:
 
 에이전트 구역은 [설정](Settings-ko.md)과 같은 모양이에요. 왼쪽에 항목 목록이 있고, 고른 항목이 오른쪽에 보여요.
 
-1. 위에서 **Claude Code**나 **Codex**를 골라요.
+1. 위에서 에이전트를 골라요. 컴퓨터와 프로젝트에 따라 [보이는 탭](#탭이-보이는-에이전트)이 달라요.
 2. 왼쪽에서 항목을 골라요. **세션**은 맨 아래에 따로 있어요.
 3. 찾기 칸에 입력하면 지금 항목 안에서 걸러요.
 
+### 탭이 보이는 에이전트
+
+cozzle은 [지원 표](AI-Agents-ko.md#에이전트별-지원-수준)에 있는 에이전트를 찾아, 찾은 것만 탭으로 보여요.[^agent-files] 아래 중 하나만 있으면 돼요.
+
+| 근거 | 예 |
+|---|---|
+| cozzle 터미널에서 돌고 있어요 | |
+| 이 컴퓨터에 세션을 남겼어요 | `~/.claude/projects/`, `~/.codex/sessions/`, `~/.copilot/session-state/`, `~/.gemini/tmp/`, `opencode.db` |
+| 프로젝트에 그 에이전트만의 파일이 있어요 | `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `opencode.json`, `.github/copilot-instructions.md` |
+| 홈 폴더에 설정이 있어요 | `~/.gemini/settings.json`, `~/.cursor/cli-config.json`, `~/.config/goose/config.yaml` |
+
+아래는 근거로 치지 않아요.
+
+- 프로젝트의 `AGENTS.md`와 `.agents/`: 여러 에이전트가 함께 읽어요. 탭이 있는 에이전트에서는 그대로 보여요.
+- 홈 폴더의 스킬: 스킬 설치 도구가 쓰지 않는 에이전트 폴더까지 채워요.
+- 비었거나 남겨진 폴더
+
+돌고 있는 에이전트가 먼저 오고, 그다음은 최근에 쓴 순서예요. 패널이 좁으면 탭이 여러 줄로 나뉘어요. 관리자가 허용하지 않은 에이전트([정책](For-Organizations-ko.md))는 탭이 없어요. 하나도 없으면 **찾은 에이전트 없음**이 나와요.
+
 ### 구성
 
-구성 항목은 이 워크스페이스에서 Claude Code나 Codex가 무엇을 읽는지 보여요.[^agent-config]
+구성 항목은 고른 에이전트가 이 워크스페이스에서 무엇을 읽는지 보여요.[^agent-config]
 
 | 항목 | 담는 것 |
 |---|---|
-| 지침 | `CLAUDE.md`·`AGENTS.md` 파일 |
-| 규칙 | `rules/` 안 파일 |
+| 지침 | `CLAUDE.md`·`AGENTS.md`·`GEMINI.md`와 다른 에이전트의 지침 파일 |
+| 규칙 | `rules/`·`.kiro/steering/`·`.github/instructions/` 안 파일 |
 | 스킬 | 스킬 |
 | 명령 | 슬래시 명령, Codex 프롬프트, 워크플로 |
-| 서브에이전트 | Claude Code 서브에이전트 |
+| 서브에이전트 | 서브에이전트 정의 |
 | MCP | MCP 서버 |
 | 훅·설정 | 훅 사건마다 한 줄(matcher를 설명으로), 설정 파일, 출력 스타일, 플러그인, 에이전트 메모리 |
 
@@ -266,13 +285,20 @@ sources:
 
 ### 세션
 
-열린 워크스페이스 폴더에서 돌았던 Claude Code·Codex 세션을 최근 순으로 50개까지 보여요.[^sessions] 위에서 고른 도구의 세션만 보여요. 줄마다 도구 아이콘, 제목, ▷ 표시가 있고, 그 아래 시각, 워크스페이스, 브랜치, 메시지 수가 나와요.
+고른 에이전트가 열린 워크스페이스 폴더에서 돌았던 세션을 최근 순으로 50개까지 보여요.[^sessions] 줄마다 도구 아이콘, 제목, ▷ 표시가 있고, 그 아래 시각, 워크스페이스, 브랜치, 메시지 수가 나와요.
 
-지난 세션을 이어 하려면 줄을 눌러요(Tab으로 옮겨 Enter를 눌러도 돼요). 그 세션 폴더에서 새 터미널 탭이 열리고 `claude --resume <번호>` 또는 `codex resume <번호>`가 실행돼요. 우클릭하면 **이 세션 이어서 열기**, **제목 복사**, **세션 번호 복사**가 나와요.
+지난 세션을 이어 하려면 줄을 눌러요(Tab으로 옮겨 Enter를 눌러도 돼요). 그 세션 폴더에서 새 터미널 탭이 열리고 `claude --resume <번호>`, `codex resume <번호>`, `gemini --resume <번호>`처럼 그 에이전트의 이어 열기 명령이 실행돼요. 우클릭하면 **이 세션 이어서 열기**, **제목 복사**, **세션 번호 복사**가 나와요.
 
 cozzle이 읽는 곳:
 - Claude Code: `~/.claude/projects/<폴더 경로>/<세션>.jsonl`
 - Codex: `~/.codex/sessions/` 아래 `rollout-*.jsonl`
+- Gemini CLI: `~/.gemini/tmp/<프로젝트>/chats/`
+- Qwen Code: `~/.qwen/projects/<폴더 경로>/chats/`
+- GitHub Copilot CLI: `~/.copilot/session-state/<세션>/workspace.yaml`
+- Cursor CLI: `~/.cursor/chats/<폴더>/<대화>/meta.json`. 새 버전만 써요.
+- OpenCode·Goose·Crush: 각자의 SQLite 파일(`opencode.db`, `sessions.db`, `.crush/crush.db`). `sqlite3` 명령으로 시간과 크기를 제한해 읽기만 해요. `sqlite3`가 없는 컴퓨터에서는 세션이 보이지 않아요. Crush 파일은 프로젝트 안에 있어서 받은 저장소에 섞여 있을 수 있어요. 그래서 신뢰한 폴더([언어 기능](File-Editor-ko.md))에서만 읽어요.
+- Aider: 프로젝트의 `.aider.chat.history.md`. 세션 번호가 없어서 기록을 이어 여는 줄 하나만 보여요.
+- Amp·Kiro CLI: 목록이 없어요. Amp는 서버에 보관하고, Kiro CLI는 파일 형식을 문서로 밝히지 않아요.
 
 ## 알림
 
@@ -297,7 +323,10 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄워요.[^notify]
 - 보고 있는 탭(cozzle 창이 앞에 있고 그 탭이 어느 칸이든 보임)의 알림은 읽음으로 목록에만 남고 운영체제 알림·소리가 없어요. 그 밖에는 읽지 않음으로 남고 운영체제 알림으로도 떠요.
 - [설정](Settings-ko.md) → 일반 → **시스템 알림**으로 꺼요. 기본값은 켜짐이에요. 바로 아래 **알림 테스트** 줄의 **보내기**로 운영체제 알림이 뜨는지 확인해요.
 - macOS 앱 꾸러미로 돌면 알림 센터를 써요. 빌드 스크립트가 서명 식별자를 번들 id로 맞춰 서명하므로 ad-hoc 서명 빌드도 알림 센터가 받아 줘요. 그래도 서명을 거절하면 예전 알림 센터로 띄워요. 처음 켤 때 알림 권한을 물어요.
-- 알림 센터에서 알림은 탭마다 묶여요. 권한 알림에는 **거부** 단추가 있어 cozzle을 앞으로 가져오지 않고 답해요. 허용하려면 알림을 누르고 cozzle에서 요청을 읽어요.
+- 알림 센터는 알림을 워크스페이스마다 묶어요. 업데이트 알림과 워크스페이스가 없는 알림은 공통 묶음 하나에 모여요. 탭마다 묶거나 하나로 모으려면 설정 → 일반 → **묶기**를 바꿔요.
+  - macOS 시스템 설정 → 알림에서 cozzle의 [**알림 그룹화**](https://support.apple.com/ko-kr/guide/mac-help/mh40583/mac)가 **자동**일 때만 적용돼요.
+  - 묶기는 macOS에서만 돼요. Linux와 Windows에서는 시스템이 알림을 정리해요. 예전 macOS 알림 센터에도 적용되지 않아요.
+- 권한 알림에는 **거부** 단추가 있어 cozzle을 앞으로 가져오지 않고 답해요. 허용하려면 알림을 누르고 cozzle에서 요청을 읽어요.
 - macOS에서 꾸러미가 아닌 실행 파일로 돌면 운영체제 알림을 띄우지 않고 목록에만 남겨요.
 - Linux는 `notify-send`를 써요. macOS처럼 알림을 누르면 그 알림이 가리키는 곳으로 가고, 권한 알림에는 **거부** 단추가 있어요(동작을 모르는 `notify-send`면 일반 알림만 떠요). Windows에서도 토스트를 누르면 그 알림이 가리키는 곳으로 가고, 권한 토스트에는 **거부** 단추가 있어요. 토스트는 `cozzle:` 링크를 열어요. cozzle은 켤 때마다 이 링크를 내 사용자에게만 등록하고(`HKEY_CURRENT_USER\Software\Classes\cozzle`, 관리자 권한 불필요), Windows가 링크와 함께 띄운 `cozzle.exe`가 켜져 있는 cozzle에 넘겨요. 링크마다 그번 실행의 비밀값이 들어 있어 웹 페이지나 다른 링크가 대신 누르거나 답할 수 없고, 지난 실행의 토스트는 cozzle만 열어요. cozzle을 지워도 이 레지스트리 키는 남으니, 링크까지 없애려면 지워요.
 
@@ -328,7 +357,8 @@ cozzle 안 알림을 모으고, 운영체제 알림으로도 띄워요.[^notify]
 [^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
 [^checkpoints]: [src/checkpoints.rs](../../src/checkpoints.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
-[^sessions]: [src/sessions.rs](../../src/sessions.rs)
+[^sessions]: [src/sessions.rs](../../src/sessions.rs), [src/agent_files.rs](../../src/agent_files.rs)
+[^agent-files]: [src/agent_files.rs](../../src/agent_files.rs), [src/agent_config.rs](../../src/agent_config.rs)의 `tabs`
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [locales/ko.json](../../locales/ko.json)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)

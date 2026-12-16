@@ -18,7 +18,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 
 - **Window and UI**: `src/app.rs` (whole window), `src/*_view.rs` (split-out views), `src/menubar.rs`, `src/shortcuts.rs`, `src/theme.rs`. UI text comes from `src/i18n.rs` and `locales/*.json` (8 languages).
 - **Terminal**: the Ghostty engine through `gpui-cn`; the app side is `src/pty_client.rs`, the wire format `src/pty_proto.rs`, and helpers such as `src/term_link.rs`, `src/term_find.rs`, `src/program_status.rs`.
-- **Agents**: `src/sessions.rs` (finding session records), `src/subagents.rs`, `src/agent_state.rs`, `src/ai_edits.rs`, `src/usage.rs` (usage from the status line), `src/agent_hooks.rs`, `src/agent_guide.md` (text injected into agents), `src/worktree.rs`.
+- **Agents**: `src/sessions.rs` (finding session records), `src/agent_files.rs` (session records of the other agents), `src/session_db.rs` (reading their SQLite files with bounds), `src/agent_config.rs` (each agent's files for the Agent panel), `src/subagents.rs`, `src/agent_state.rs`, `src/ai_edits.rs`, `src/usage.rs` (usage from the status line), `src/agent_hooks.rs`, `src/agent_guide.md` (text injected into agents), `src/worktree.rs`.
 - **Git**: `src/workspace.rs` (status, hardened git calls), `src/git_ops.rs` (graph actions), `src/graph*.rs`, `src/scm.rs`, `src/avatar.rs`.
 - **Browser**: `src/browser*.rs` (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows through `wry`), saved logins in `src/logins*.rs` and `src/login_vault.rs`, WebMCP in `src/webmcp.rs`.
 - **Files and editor**: `src/file_ops.rs`, `src/code_editor.rs`, `src/search.rs`, `src/lsp/`, `src/dap/`.
@@ -32,7 +32,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 1. **User input**: window events go to `app.rs`, which updates the active tab (terminal, browser, editor, Git or agent view).
 2. **Terminal**: the app sends keystrokes to the terminal host over a Unix socket (`pty_proto` frames), the host writes them to the shell's pty and sends output back; the app renders it with the Ghostty engine. The host keeps the last 2 MiB of output per terminal in memory, so a restarted app can reattach.
 3. **Agents control the app**: a program in a cozzle terminal runs `cozzle <command>`. The CLI reads the app's address and token from environment variables (or the app file for terminals that outlived a restart) and sends one JSON request to `127.0.0.1`. `ipc.rs` checks the token and hands the request to `commands.rs`.
-4. **Agents report state to the app**: the agent CLI calls `cozzle-cli statusline` or `cozzle-cli agent-hook`, which write small state files for the app to read. The app also reads agent session records on disk (`sessions.rs`). Parsers ignore unknown fields.
+4. **Agents report state to the app**: the agent CLI calls `cozzle-cli statusline` or `cozzle-cli agent-hook`, which write small state files for the app to read. The app also reads agent session records on disk (`sessions.rs`, `agent_files.rs`). Parsers ignore unknown fields.
 5. **Network**: the app itself makes only avatar requests and the update check through `curl`. Everything else comes from what the user or an agent asked for (browser pages, `git push`, the agents' own traffic). Every request is listed in [Security and privacy](wiki/Security-and-Privacy.md#outbound-network-requests).
 6. **Updates**: the app downloads the release archive, `SHA256SUMS.txt` and its signature, verifies the signature with the built-in public key, then the archive hash, then swaps the program (`update/install.rs`).
 
@@ -57,6 +57,7 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 | Terminal host | App | Other local users | Mode 700 folder, mode 600 socket and token, token as first message |
 | Web pages | App UI | Page scripts, extensions the user installed | Separate script world on macOS, per-tab secret elsewhere, navigation limits |
 | Agent content | The user and the injected guide | Web pages, files, issue text, other agents' output | Guide rule (advisory) plus the hard limits on what a request can do |
+| Agent session files | App | Session files and databases of any agent, and those in an opened project | Size and entry limits, no links out of the folder, `sqlite3 -safe -readonly` with a time and output limit, a project's database only in a trusted folder |
 | Network | The signed release | Everything on the wire | HTTPS, Ed25519-signed checksums, version rollback refused |
 | Container and SSH tabs | Host app | The agent in the container or the remote host | Only the workspace mounted, capabilities dropped, scoped token that may send only `hook` and `notify` |
 | Organization policy | Policy source (managed preferences, registry, root-owned file) | The user | Policy only makes the app stricter |

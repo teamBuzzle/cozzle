@@ -33,6 +33,8 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("diagnostics", Read),
         ("media info", Read),
         ("agent config", Read),
+        ("agent list", Read),
+        ("agent sessions", Read),
         ("git", Read),
         ("git status", Read),
         ("git log", Read),
