@@ -50,7 +50,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 
 ## Highlights
 
-- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at.
+- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at. You don't have to ask for it.
 - **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
 - **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
 - **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.

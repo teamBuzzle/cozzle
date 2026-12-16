@@ -10,6 +10,7 @@
 * **Update**: AI Agents and Terminal (EN and KO): Claude Code draws a mod's `Image` in cozzle terminals (`CLAUDE_CODE_FORCE_TERMINAL_IMAGES`), and agent team tabs keep working. New section **Pictures in Claude Code** says when Claude Code draws a picture and when it prints a path. New section **Pictures** on the Terminal page has the limits: only pixels in the output, 10 MB for each terminal, and the last 2 MB of output after a restart. The landing pages `/문서/사용-방법/터미널-쓰기` and `/문서/사용-방법/서브에이전트와-에이전트-구성-보기` still need the same facts.
 * **Fix**: no page text changed. On macOS the app blocked every `http://` page with App Transport Security (`NSURLErrorDomain -1022`) and left the browser tab blank, while Browser (EN and KO) already says `http://` addresses open as typed. `assets/macos/Info.plist` now exempts web content.
 * **Fix**: Terminal (EN and KO): composed text (Korean, Japanese, Chinese, dead keys) is drawn by cozzle's own layer over the terminal, `src/terminal_ime.rs`, which the page now cites for the `⌫` rule. Composed text has its full width and covers what is under it, shows in programs that hide the cursor, and stays until the program prints it. The text of the page did not change, so the landing page needs no edit.
+* **Update**: agents point at the page with `cozzle browser draw` on their own when an answer is about something visible there. Browser and AI Agents (EN and KO) and the README (8 languages) say so. The mapped landing pages are still to be updated.
 
 ## 2026-12-15
 

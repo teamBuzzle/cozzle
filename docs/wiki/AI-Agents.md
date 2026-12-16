@@ -76,7 +76,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 - Do not keep adding tabs. Reuse a tab for the same purpose with the same `--name`.
 - Show what the user needs to see now in the next pane with `--split`. For things the user does not need to watch, such as logs and builds, only create the tab.
 - Start dev servers and builds in their own terminal with `cozzle tab new terminal --name <name> --run <command>`, and read the log with `tab read`.
-- To point at a problem, draw a box and a label on the page and send `cozzle notify`.
+- When the answer is about something visible on a page, point at it with a box and a label without being asked.
 - Show file locations by opening them with `cozzle open <file> --line N` instead of writing the path.
 - When a page needs a sign-in, do not ask for the password. Ask the user to sign in in the cozzle browser.
 - Do not close the browser tab the user is looking at or move it to another address.
