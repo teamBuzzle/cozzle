@@ -168,7 +168,7 @@ A `.cozzle/settings.json` in a repository can be written by someone else. cozzle
 
 ## Agent configuration list
 
-The Agent section and `cozzle agent config` show only names, descriptions and counts of the Claude Code and Codex configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
+The Agent section and `cozzle agent config` show only names, descriptions and counts of the agents' configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
 
 ## Content that agents read
 

@@ -329,10 +329,12 @@ cozzle open <파일> [--line N] [--focus]
 
 ```
 cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
-cozzle agent config         # 이 워크스페이스의 Claude Code·Codex 구성
+cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
+cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
+cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
 ```
 
-`agent config`의 열: `tool`(claude·codex), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
+`agent config`의 열: `tool`(에이전트 ID: claude·codex·gemini·opencode·cursor-agent·amp·aider·copilot·qwen·goose·crush·kiro-cli), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.
 
 ## 설정 읽기
 
@@ -365,6 +367,7 @@ cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔
 cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle panel agent [에이전트] # 그 에이전트 탭으로 에이전트 패널 열기
 cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
 cozzle debug eval <식>                 # 먼저 사용자에게 물음
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림

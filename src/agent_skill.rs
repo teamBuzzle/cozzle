@@ -67,6 +67,8 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "issue queue",
     "agents",
     "agent config",
+    "agent list",
+    "agent sessions",
     "settings",
     "notify",
     "browser ask",

@@ -197,7 +197,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
 - Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
-- The Agent panel shows the rules, skills, subagents, commands, MCP servers and hooks Claude Code and Codex load, and the Sessions list resumes an earlier session.
+- The Agent panel shows the rules, skills, subagents, commands, MCP servers and hooks each agent loads, with one tab for every agent found on your computer or in the project, and the Sessions list resumes an earlier session.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
 
 **Pull requests and issues** ([details](docs/wiki/GitHub.md))
