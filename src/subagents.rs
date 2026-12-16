@@ -23,7 +23,8 @@
 //! 3. otherwise it is Running only while the agent process that owns it is alive and it is really
 //!    working: the tab's turn is active, or it can outlive that turn (background, or started by
 //!    another subagent) and wrote its transcript within `QUIET_LIMIT` or waits on its own background
-//!    job. Else it is Unknown.
+//!    job. Else it is Unknown. So is one cut off while it waited for the model: its last record is
+//!    the request, and `MODEL_LIMIT` later the one that started it still got answers of its own.
 //!
 //! A quiet transcript is never taken as finished. Codex uses the turn events of the rollout
 //! (`task_started`, `task_complete`, `turn_aborted`, `error`) the same way.
@@ -63,6 +64,10 @@ const CODEX_SCAN_SLACK: Duration = Duration::from_secs(60);
 /// One shell command times out at 10 minutes at most, so a working subagent writes at least that
 /// often; longer waits go through a background job, which `Tail::pending` covers.
 const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How long a subagent may wait for the model while its parent gets answers. A request times out after
+/// 10 minutes, so this leaves room for retries. Without an answer to the parent nothing is decided: the
+/// computer may be offline or asleep. A tool may run for hours and has no limit.
+const MODEL_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// The live agent process of a tab, which owns the subagents of its session.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -787,16 +792,18 @@ fn read(path: PathBuf, now: SystemTime, leader: Option<Leader>) -> Option<Subage
     let id = stem.trim_start_matches("agent-");
     let background = meta["requestShape"] == "background";
     let nested = meta["spawnDepth"].as_u64() > Some(1);
+    let tail = transcript_tail(&path);
     let state = resolve(&Signals {
         finished: meta["finished"] == true,
         stopped_by_user: meta["stoppedByUser"] == true,
         meta_at: meta_file.as_ref().and_then(|m| m.modified().ok()),
         hook_stop: hook_stopped(id),
-        tail: transcript_tail(&path),
+        tail,
         owned: owned(leader.map(|l| l.start), started, modified),
         turn: leader.is_some_and(|l| l.turn),
         outlives_turn: background || nested,
         quiet: now.duration_since(modified).unwrap_or_default() > QUIET_LIMIT,
+        cut_off: cut_off(&path, meta["parentAgentId"].as_str(), &tail),
     });
     let end = if state == State::Running {
         now
@@ -850,6 +857,11 @@ struct Tail {
     end: End,
     /// Background work (shell, agent, monitor) it started has not reported back.
     pending: bool,
+    /// The last turn's input went to the model, which has written nothing since. The request record
+    /// comes after the results of all tools, so none is running.
+    asked: bool,
+    /// When the model last answered.
+    answered: Option<SystemTime>,
     /// When the last turn line was written. A finish mark older than this is stale.
     last_turn: Option<SystemTime>,
 }
@@ -872,6 +884,8 @@ struct Signals {
     outlives_turn: bool,
     /// Its transcript was not written for `QUIET_LIMIT`.
     quiet: bool,
+    /// See `cut_off`.
+    cut_off: bool,
 }
 
 /// The state, from explicit signals only. Without one, a subagent runs while its owner lives and
@@ -894,7 +908,7 @@ fn resolve(s: &Signals) -> State {
     let hook = fresh(s.hook_stop) && !s.tail.pending;
     if hook || (s.finished && meta) || s.tail.end == End::Finished {
         State::Done
-    } else if s.owned && working(s.turn, s.outlives_turn, s.quiet, s.tail.pending) {
+    } else if s.owned && !s.cut_off && working(s.turn, s.outlives_turn, s.quiet, s.tail.pending) {
         State::Running
     } else {
         State::Unknown
@@ -905,6 +919,24 @@ fn resolve(s: &Signals) -> State {
 /// outlive the turn and either wrote lately or waits on a background job of its own.
 fn working(turn: bool, outlives_turn: bool, quiet: bool, pending: bool) -> bool {
     turn || (outlives_turn && (!quiet || pending))
+}
+
+/// Whether the subagent at `path` was cut off in the middle of a request: it waits for the model, and the
+/// agent that started it (`parent`, or the session) got an answer `MODEL_LIMIT` or more after that request.
+fn cut_off(path: &Path, parent: Option<&str>, tail: &Tail) -> bool {
+    let Some(asked) = tail.last_turn.filter(|_| tail.asked) else {
+        return false;
+    };
+    let parent = match parent.filter(|id| !id.is_empty()) {
+        Some(id) if sessions::safe_id(id) => path.with_file_name(format!("agent-{id}.jsonl")),
+        Some(_) => return false,
+        // `<session>/subagents/…` sits next to `<session>.jsonl`.
+        None => match path.ancestors().find(|p| p.ends_with("subagents")).and_then(Path::parent) {
+            Some(session) => session.with_extension("jsonl"),
+            None => return false,
+        },
+    };
+    transcript_tail(&parent).answered.is_some_and(|at| at > asked + MODEL_LIMIT)
 }
 
 /// Whether the tab's live agent process (started at `leader`) owns this subagent: it started
@@ -982,6 +1014,11 @@ fn tail_of(lines: &[Value]) -> Tail {
     Tail {
         end,
         pending,
+        asked: last["type"] == "user" && lines[at + 1..].iter().any(|v| v["type"] == "api-request"),
+        answered: lines
+            .iter()
+            .rfind(|v| v["type"] == "assistant" && v["isApiErrorMessage"] != true)
+            .and_then(|v| sessions::parse_time(v["timestamp"].as_str()?)),
         last_turn: last["timestamp"].as_str().and_then(sessions::parse_time),
     }
 }
@@ -1972,6 +2009,7 @@ mod tests {
             turn: true,
             outlives_turn: false,
             quiet: false,
+            cut_off: false,
         }
     }
 
@@ -2154,6 +2192,46 @@ mod tests {
         ];
         for (name, meta, lines, now, leader, want) in cases {
             assert_eq!(state(name, meta, lines, now, leader), want, "{name}");
+        }
+    }
+
+    /// The user report: two subagents cut off in the middle of a request still said "running, 9h 38m",
+    /// because the turn of their tab went on.
+    #[test]
+    fn a_request_that_was_cut_off_is_not_running() {
+        let request = serde_json::json!({"type": "api-request"});
+        let asked = [tool_use(T0), tool_result("ok", T0), request.clone()];
+        // One tool of two is back; the other, a build of hours, still runs. No request goes out before that.
+        let building = [request.clone(), tool_use(T0), tool_use(T0), tool_result("ok", T0)];
+        let job = tool_result("Command running in background with ID: b7x. Output is being written to: /t", T0);
+        let waits_for_job = [job, request, reply(Some("end_turn"), T0)];
+        let late = "2020-01-01T01:00:00.000Z";
+        let went_on = [reply(None, late)];
+        let cases = [
+            ("parent went on", &asked[..], &went_on[..], State::Unknown),
+            ("parent just now", &asked[..], &[reply(None, T1)][..], State::Running),
+            ("offline", &asked[..], &[reply(None, T0), api_error(late)][..], State::Running),
+            ("no parent record", &asked[..], &[][..], State::Running),
+            ("long tool", &building[..], &went_on[..], State::Running),
+            ("background job", &waits_for_job[..], &went_on[..], State::Running),
+        ];
+        for (name, lines, parent, want) in cases {
+            let root = temp_dir("cut-off");
+            let dir = root.join("s1/subagents");
+            fs::create_dir_all(&dir).unwrap();
+            for (id, meta, above) in [
+                ("a1", r#"{"requestShape":"background"}"#, root.join("s1.jsonl")),
+                ("a2", r#"{"spawnDepth":2,"parentAgentId":"p1"}"#, dir.join("agent-p1.jsonl")),
+            ] {
+                let path = dir.join(format!("agent-{id}.jsonl"));
+                fs::write(&path, jsonl(lines)).unwrap();
+                fs::write(path.with_extension("meta.json"), meta).unwrap();
+                fs::write(above, jsonl(parent)).unwrap();
+                let now = SystemTime::now() + Duration::from_secs(9 * 3600);
+                let found = read(path, now, busy(SystemTime::now() - Duration::from_secs(60))).unwrap();
+                assert_eq!(found.state, want, "{name}, {id}");
+            }
+            fs::remove_dir_all(&root).unwrap();
         }
     }
 
