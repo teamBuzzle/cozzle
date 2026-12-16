@@ -582,7 +582,7 @@ mod ui_tests {
         }
         app.act(cx, |a, _, cx| {
             for field in [&a.container_image_input, &a.shell_args_input] {
-                field.update(cx, |_, cx| cx.emit(component::input::InputEvent::Blur));
+                field.update(cx, |_, cx| cx.emit(super::super::InputEvent::Blur));
             }
         });
         assert_eq!((&user_file()["containerImage"], &user_file()["terminalShellArgs"]), (&json!("alpine:3"), &json!("-l")));
