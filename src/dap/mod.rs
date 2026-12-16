@@ -72,6 +72,7 @@ mod live_tests {
         .unwrap();
         until(&session, "stop", |s| s.phase == Phase::Stopped && !s.scopes.is_empty());
         until(&session, "locals", |s| s.scopes.first().is_some_and(|f| s.children.contains_key(&f.reference)));
+        until(&session, "watch", |s| s.watches.first().is_some_and(|w| w.1.is_some()));
         {
             let state = session.state();
             let top = state.top().unwrap();

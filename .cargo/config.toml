@@ -1,0 +1,6 @@
+# Worktrees can share one cargo build directory (.claude/settings.json), where cargo tells checkouts
+# of the same package apart only by file times: it took another worktree's result for this one.
+# build.rs watches this variable, so a change of checkout compiles cozzle's own code again.
+# scripts/check-build-dir.sh tests it.
+[env]
+COZZLE_CHECKOUT = { value = ".", relative = true }

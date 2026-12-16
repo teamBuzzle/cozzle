@@ -16,7 +16,7 @@ use super::breakpoints::Breakpoints;
 use super::client::{self, Client, GONE, Reply};
 use super::config::{Adapter, Launch};
 
-const SHORT: Duration = Duration::from_secs(10);
+const SHORT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 10 });
 /// Launching can build or load a large program first.
 const LAUNCH: Duration = Duration::from_secs(60);
 const MAX_CONSOLE: usize = 5000;

@@ -23,7 +23,7 @@ use super::rpc::Client;
 use super::{Doc, convert, trust, with_open, with_registry};
 use crate::app::test_ui;
 
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = test_ui::LIMIT;
 
 /// The fake server (`tests/fake_lsp.rs`), which `cargo test` builds with this test binary.
 fn fake_server() -> PathBuf {

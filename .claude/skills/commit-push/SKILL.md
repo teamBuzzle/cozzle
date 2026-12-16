@@ -17,15 +17,14 @@ Commit the current changes with a Conventional Commit message and push the branc
    - On `main`, or the branch's PR is `MERGED`: run the `new` skill first, then continue. If the PR is still `OPEN`, extra commits and pushes to the same branch are fine.
    - Inside a subagent worktree: commit only. Do not push and do not open a PR; the main session cherry-picks the commits onto a branch, pushes and opens the PR (`.claude/rules/git-release.md`).
 2. **Look at the state.** Run `git status`, `git diff`, `git diff --cached` and `git log --oneline -10`. With no changes, say so and stop.
-3. **Run the checks** (details in `.claude/rules/testing.md`). Run them in parallel where possible. Any error blocks the commit, including errors that were there before your change.
+3. **Run the checks** (details in `.claude/rules/testing.md`) after staging the change (step 4) or committing it. Any error blocks the push, including errors that were there before your change.
    ```sh
+   scripts/check-push.sh     # Clippy for macOS, Windows and Linux, the tests, workflow lint; skips itself for docs
    cargo build --release
-   cargo test --release
-   cargo clippy --release --locked --all-targets -- -D warnings
    scripts/clean-dev.sh      # list only; it must show no leftover process of yours
    ```
-   - Docs-only changes can skip the cargo checks; say that you skipped them.
-   - Fix failures and run only the failed check again. After 3 failed attempts, stop and tell the user.
+   - check-push.sh records the tree it passed, and the `pre-push` hook refuses any other (`git config core.hooksPath .githooks` installs it). Merging main changes the tree, so run it again after a merge or rebase.
+   - After 3 failed attempts, stop and tell the user.
 4. **Check the content rules** on what will be committed.
    - Stage specific files with `git add <file>...`. Never use `git add -A` or `git add .`. Never stage `.env`, keys or tokens; warn instead.
    - Read `git diff --cached` for newly added brand names of other products (`.claude/rules/naming.md`) and for text that is not English (`.claude/rules/language.md`).
@@ -41,7 +40,7 @@ Commit the current changes with a Conventional Commit message and push the branc
    - English, imperative, lowercase after the prefix, subject under 100 characters. Scope is the area (`browser`, `terminal`, `files`, `agents`).
    - No `Co-Authored-By` line. No issue numbers.
 6. **Commit.** Use a HEREDOC for the message. If a hook fails, fix the cause and make a new commit. Never use `--no-verify`, `core.hooksPath` overrides or environment switches to skip hooks, and do not `--amend` a pushed commit.
-7. **Push** with `git pull --rebase origin main` first if the branch is behind, then `git push -u origin <branch>`.
+7. **Push** with `git pull --rebase origin main` first if the branch conflicts with main (then run step 3 again), then `git push -u origin <branch>`.
 8. **Report** the branch, short hash, message and push result.
 
 ## Rules

@@ -54,6 +54,8 @@ jobs:
           code=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then code=$(scripts/code-changed.sh HEAD^1 HEAD); fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Worktrees that share a build directory do not take each other's results
+        run: scripts/check-build-dir.sh
 
   # Build, Clippy and the tests of one system (test-system.yml). Windows splits its tests over the
   # most jobs, because they run many times slower there (they start git and helper programs thousands

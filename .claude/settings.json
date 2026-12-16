@@ -1,5 +1,6 @@
 {
   "env": {
-    "CARGO_BUILD_BUILD_DIR": "{cargo-cache-home}/build/cozzle"
+    "CARGO_BUILD_BUILD_DIR": "{cargo-cache-home}/build/cozzle",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": "../../../../../../../../../../../../../../../../usr/bin/env"
   }
 }

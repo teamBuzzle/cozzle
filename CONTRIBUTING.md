@@ -16,7 +16,7 @@ Anyone can open a pull request. To make one:
 
 1. Fork the repository and make a branch.
 2. Make the change. Follow the rules in `.claude/rules/`: no other product names, English for code, comments and docs, UI text in all 8 locales (`locales/*.json`), the wiki in English and Korean and the README in 8 languages when behavior changes, and one unit test for a change with logic.
-3. Make sure `cargo build --release`, `cargo test --release` and `cargo clippy --all-targets -- -D warnings` pass.
+3. Run `git config core.hooksPath .githooks` once. Then commit and run `scripts/check-push.sh` before each push: it runs Clippy for macOS, Windows and Linux and the tests, and the hook refuses a push it has not passed. It is written for macOS and Linux; on Windows run `cargo test --release` and `cargo clippy --all-targets -- -D warnings`, and leave the hook out.
 4. Open the pull request and fill in the template. The title uses the Conventional Commits format with an English description (`fix(terminal): ...`), because it becomes the squash commit message.
 5. Never commit secrets: tokens, keys, passwords or personal data.
 

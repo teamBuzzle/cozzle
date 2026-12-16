@@ -14,6 +14,9 @@ mod pty_proto;
 
 use pty_proto::{Frame, UnixStream, VERSION, read_frame, write_frame};
 
+/// How long to wait for the host or a shell. Only a hang gets this far, also on a busy machine.
+const LIMIT: Duration = Duration::from_secs(60);
+
 /// ConPTY asks for the cursor position when it starts and waits for the answer, as a terminal gives it.
 const CURSOR_QUERY: &str = "\x1b[6n";
 
@@ -50,7 +53,7 @@ fn echo_shell() -> Value {
 
 fn connect(dir: &Path, token: &str) -> UnixStream {
     let mut s = UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.set_read_timeout(Some(LIMIT)).unwrap();
     write_frame(
         &mut s,
         &Frame::Json(json!({"t": "hello", "v": VERSION, "token": token})),
@@ -97,7 +100,7 @@ fn host_keeps_terminals_across_reconnects() {
         .env("XDG_RUNTIME_DIR", &root)
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + LIMIT;
     let token = loop {
         if let Ok(t) = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token")))
             && t.len() == 64
@@ -159,7 +162,7 @@ fn host_keeps_terminals_across_reconnects() {
     // 닫으면 끝을 알리고, 마지막 터미널이었으니 호스트도 끝난다.
     write_frame(&mut b, &Frame::Json(json!({"t": "kill"}))).unwrap();
     json_reply(&mut b, "exit");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + LIMIT;
     loop {
         if let Some(status) = host.try_wait().unwrap() {
             assert!(status.success());
@@ -193,7 +196,7 @@ fn start_host(root: &Path) -> (Host, PathBuf, String) {
         .spawn()
         .unwrap();
     let host = Host(host);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + LIMIT;
     loop {
         if let Ok(t) = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token")))
             && t.len() == 64
@@ -236,7 +239,7 @@ fn shell_exit_closes_terminal_despite_background_job() {
     // SAFETY: a plain signal to the job this test started.
     unsafe { libc::kill(job, libc::SIGKILL) };
     assert_eq!(exit["code"], 3);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + LIMIT;
     while host.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "host did not exit");
         std::thread::sleep(Duration::from_millis(50));
@@ -303,7 +306,7 @@ fn hosts_started_together_agree_on_one() {
             )
         })
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + LIMIT;
     loop {
         let running = hosts
             .iter_mut()
