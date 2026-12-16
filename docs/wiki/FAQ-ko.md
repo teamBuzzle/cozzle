@@ -49,6 +49,14 @@ xattr -dr com.apple.quarantine /Applications/cozzle.app
 
 cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 사라진 셸이에요(`sudo -i`, `env -i`, 원격 접속 등). cozzle 터미널 탭에서 다시 실행하세요.
 
+### "this terminal cannot prove which cozzle tab it is"
+
+무언가를 바꾸는 `cozzle` 명령은 어느 탭에서 왔는지 증명해야 해요. 이 터미널에 탭의 키(`COZZLE_TAB_KEY`)가 없거나, 키를 받은 탭이 이미 닫혔어요. 읽기만 하는 명령은 그대로 돼요.
+
+- **tmux 안이라면**: tmux 서버를 처음 켠 탭이 닫힌 거예요. tmux에서 하던 일을 마치고 `tmux kill-server`로 끝낸 뒤(그 서버의 세션이 모두 끝나요), 새 cozzle 터미널 탭에서 tmux를 다시 켜세요.
+- **에이전트에서만 그렇다면**: 이름에 `TOKEN`이나 `KEY`가 든 환경 변수를 빼는 에이전트 설정을 찾아, `COZZLE_TAB_KEY`와 `COZZLE_TOKEN`은 통과시키세요. `COZZLE_TOKEN`까지 빠지면 "cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요"가 나와요.
+- **그 밖에는**: 새 cozzle 터미널 탭에서 다시 실행하세요.
+
 ### `claude`를 켰는데 에이전트가 `cozzle` 명령을 모른다
 
 - 셸이 zsh·bash·sh가 아니면(fish, nu 등) 안내를 붙이는 셸 함수가 정의되지 않아요. 셸을 바꾸거나 `cozzle guide` 내용을 직접 알려 주세요.

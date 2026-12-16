@@ -49,6 +49,14 @@ The install script (`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/coz
 
 You are in a terminal outside cozzle, or in a shell that lost the `COZZLE_ADDR` and `COZZLE_TOKEN` environment variables (`sudo -i`, `env -i`, a remote session and so on). Run the command again in a cozzle terminal tab.
 
+### "this terminal cannot prove which cozzle tab it is"
+
+A `cozzle` command that changes something has to prove which tab it comes from. This terminal does not have the tab's key (`COZZLE_TAB_KEY`), or the tab that got the key is closed. Commands that only read still work.
+
+- **In tmux**: the tab that started the tmux server is closed. Finish your work in tmux, end it with `tmux kill-server` (this ends every session of that server), and start tmux again in a new cozzle terminal tab.
+- **Only in an agent**: look for an agent setting that removes environment variables with `TOKEN` or `KEY` in the name, and let `COZZLE_TAB_KEY` and `COZZLE_TOKEN` through. Without `COZZLE_TOKEN` the message is "Works only in a terminal opened in the cozzle app".
+- **Otherwise**: run the command again in a new cozzle terminal tab.
+
 ### The agent does not know the `cozzle` command
 
 - If the shell is not zsh, bash or sh (fish, nu and so on), the shell functions that add the guide are not defined. Switch shells, or give the agent the output of `cozzle guide` yourself.

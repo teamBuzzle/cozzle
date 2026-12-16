@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: FAQ and Git Graph (EN and KO): what to do when a `cozzle` command cannot prove its tab (tmux, or an agent setting that removes `TOKEN` and `KEY` variables), and how to update submodules, which Fetch and Pull leave alone.
 * **Update**: AI Agents (EN and KO): on Windows the update card lies at the bottom of the left sidebar when that is open and at least as wide as at the start (240 px), so the web page stays in view. Otherwise the page hides while the card is up, as it does for a toast.
 * **Update**: Workspaces and Tabs (EN and KO): **Close Worktree** asks when a detached `HEAD` has commits on no branch, tag or remote, with **Create Branch and Close** and **Close Anyway**. It does not close a worktree where a rebase or bisect begun on a detached `HEAD` is stopped.
 * **Update**: Right panel (EN and KO): **Source Control**, also called the Git panel, is now **Changes** in the UI, the README (8 languages) and the wiki (Home, index, Side Panels, Keyboard Shortcuts, Git Graph, GitHub, Getting Started, For Organizations, Security and Privacy, File Editor, Workspaces and Tabs, Agent Containers, Cozzle CLI). The Agent panel search looks through every configuration section at once and lists matches under each section's name; a card with more than five entries shows five and a **Show all** row; a wide panel shows each section's count.
