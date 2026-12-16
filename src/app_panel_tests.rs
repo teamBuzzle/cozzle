@@ -901,6 +901,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         cursor: None,
         restore: Default::default(),
         pty: None,
+        size: Some((111, 45)),
         spawned_by: None,
         agents: Vec::new(),
     };
@@ -926,6 +927,8 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
     assert!(app.read(cx, |a, _| a.is_split()), "the old split comes back");
     let panes = app.read(cx, |a, _| a.layout().pane_of(base + 2) != a.layout().pane_of(base));
     assert!(panes, "the third tab is in the second pane");
+    let sizes = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.size).collect::<Vec<_>>());
+    assert_eq!(sizes, [Some((111, 45)); 3], "each terminal can start at its last size");
 }
 
 #[gpui_kit::test]

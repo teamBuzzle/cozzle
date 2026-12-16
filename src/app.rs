@@ -548,6 +548,16 @@ impl Render for NoPreview {
     }
 }
 
+/// What every terminal tab starts from.
+fn terminal_options(cwd: PathBuf, engine: gpui_cn::terminal::EngineOptions) -> LocalTerminalOptions {
+    LocalTerminalOptions::default()
+        .with_cwd(WorkingDirectory::Path(cwd))
+        .with_engine(engine)
+        // `ssh` passes TERM on, and few servers know this engine's own entry. A shell there then prints its
+        // prompt once more, further right, at every resize.
+        .with_env("TERM", "xterm-256color")
+}
+
 /// 끌어서 정한 넓이. `room`은 다른 쪽과 가운데 최소 폭을 빼고 남은 폭이다.
 /// 너무 좁게 끌면 `None`(닫기).
 fn side_width(raw: f32, min: f32, room: f32) -> Option<f32> {
@@ -4404,18 +4414,14 @@ impl CozzleApp {
         } else {
             (env, persistent)
         };
-        let mut options = LocalTerminalOptions::default()
-            .with_cwd(WorkingDirectory::Path(tab.cwd.clone()))
-            .with_engine(engine);
+        let mut options = terminal_options(tab.cwd.clone(), engine);
         if let Some(script) = container {
             options = options.with_program(PathBuf::from("/bin/sh"), ["-c".to_owned(), script]);
         } else if let Some(target) = &remote {
             let (program, args) = crate::remote::terminal_command(target);
             options = options
                 .with_program(program, args)
-                .with_cwd(WorkingDirectory::Home)
-                // The remote host rarely has this terminal's own terminfo entry.
-                .with_env("TERM", "xterm-256color");
+                .with_cwd(WorkingDirectory::Home);
         } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
         }
@@ -4472,7 +4478,7 @@ impl CozzleApp {
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                 .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
@@ -4480,7 +4486,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4489,7 +4495,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
@@ -6622,7 +6628,8 @@ impl CozzleApp {
         })
     }
 
-    /// 좌·우 사이드바 자리. 접고 펴는 동안은 넓이만 줄고 늘며, 내용은 제 넓이 그대로 밀려난다.
+    /// The place of the left or right sidebar. While it slides, it keeps its full width in the layout and
+    /// only its content moves: a width that changes each frame would resize every terminal each frame.
     fn side_slot(&self, left: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let (hidden, width, fold) = if left {
             (self.sidebar_hidden, self.sidebar_width, self.anim.sides[0])
@@ -6647,12 +6654,19 @@ impl CozzleApp {
         }
         Some(
             div()
-                .w(px(width * amount))
+                .w(px(width))
                 .flex_shrink_0()
                 .flex()
-                .overflow_hidden()
-                .when(left, |d| d.justify_end())
-                .child(side)
+                .when(!left, |d| d.justify_end())
+                .child(
+                    div()
+                        .w(px(width * amount))
+                        .flex_shrink_0()
+                        .flex()
+                        .overflow_hidden()
+                        .when(left, |d| d.justify_end())
+                        .child(side),
+                )
                 .into_any_element(),
         )
     }
@@ -8949,6 +8963,7 @@ impl CozzleApp {
                             }),
                             restore: Default::default(),
                             pty: Self::host_session(tab),
+                            size: crate::term_activity::times(tab.id).size.or(tab.size),
                             spawned_by: tab.spawned_by,
                             agents: tab.agents.clone(),
                         }
@@ -9256,6 +9271,7 @@ impl CozzleApp {
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
+                        tab.size = saved.size;
                         tab.spawned_by = saved.spawned_by;
                         tab.agents = saved.agents.clone();
                         ids.insert(index, tab.id);
@@ -10009,6 +10025,7 @@ mod tests {
             cursor: None,
             restore: Default::default(),
             pty: None,
+            size: None,
             spawned_by: None,
             agents: Vec::new(),
         };
