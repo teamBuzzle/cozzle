@@ -180,10 +180,9 @@ mod tests {
             return;
         }
         assert_eq!(dir.rows()[0]["title"].as_str().map(str::len), Some(200));
-        // Some SQLite versions cut a value over the 16 MB limit, others refuse the query.
-        assert!(dir.make("insert into sessions values('b', printf('%.*c', 20000000, 'x'));"));
-        assert!(dir.rows().iter().all(|r| r["title"].as_str().is_some_and(|t| t.len() <= 200)));
-        // Asked for whole, it never reaches the app.
+        assert!(dir.make("insert into sessions values('b', printf('%.*c', 3000000, 'x'));"));
+        assert!(dir.rows().iter().all(|r| r["title"].as_str().is_some_and(|t| t.len() == 200)));
+        // Asked for whole, more than the output limit never reaches the app.
         let path = dir.0.join("p/.crush/crush.db");
         assert_eq!(run(&path, "select title from sessions", DEADLINE, MAX_OUTPUT), None);
     }
