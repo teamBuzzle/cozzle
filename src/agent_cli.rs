@@ -478,11 +478,11 @@ impl Cli {
 /// policy that requires containers refuses the host. Names come from the table, which holds only plain
 /// command names.
 /// The text is typed into a starting shell, so one helper keeps each wrapper short.
-pub fn shell_functions() -> String {
+pub fn shell_functions(sh: bool) -> String {
     let mut out = String::from(
         " __cza() { __ct=0; [ -t 0 ] && [ -t 1 ] && __ct=1; __cz=$(COZZLE_AGENT_TTY=$__ct \"$COZZLE_CLI\" agent-args \"$@\") || __cz='command \"$@\"'; eval \"$__cz\"; };",
     );
-    for c in ALL {
+    for c in ALL.iter().filter(|c| !(sh && c.id.contains('-'))) {
         out.push_str(&format!(" {0}() {{ __cza {0} \"$@\"; }};", c.id));
     }
     out
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn wraps_every_agent() {
         // A required container is refused in the wrapper, so an agent without one would run on the host.
-        let functions = shell_functions();
+        let functions = shell_functions(false);
         for c in ALL {
             assert!(
                 functions.contains(&format!(" {0}() {{ __cza {0} ", c.id)),
@@ -689,5 +689,11 @@ mod tests {
                 c.id
             );
         }
+        let plain = shell_functions(true);
+        assert!(
+            plain.contains(" claude() {")
+                && !plain.contains("-agent()")
+                && !plain.contains("-cli()")
+        );
     }
 }

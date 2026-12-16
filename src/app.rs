@@ -519,7 +519,7 @@ fn agent_functions() -> &'static str {
                 "{}{}{} clear\n",
                 " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
                 " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
-                crate::agent_cli::shell_functions(),
+                crate::agent_cli::shell_functions(shell.ends_with("/sh")),
             )
         })
     } else {
