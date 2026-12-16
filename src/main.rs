@@ -25,6 +25,8 @@ mod agent_state;
 mod ai_edits;
 mod audit;
 mod app;
+#[cfg(target_os = "windows")]
+mod app_messages_win;
 mod checkpoints;
 mod avatar;
 mod background;
@@ -65,6 +67,7 @@ mod file_ops;
 mod forge;
 mod ghostty;
 mod git_gutter;
+mod git_guard;
 mod git_ops;
 mod gitea;
 mod github;
@@ -77,6 +80,7 @@ mod ipc;
 mod js_dialogs;
 #[cfg(target_os = "windows")]
 mod js_dialogs_win;
+mod key_hints;
 mod key_route;
 mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -257,6 +261,9 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
+            // Before anything can make a web view.
+            #[cfg(target_os = "windows")]
+            app_messages_win::install(cx);
             // 화면 글의 언어. 메뉴 막대·창을 그리기 전에 정한다.
             i18n::set(settings::Settings::load().language);
             gpui_kit::init(cx);

@@ -1,0 +1,14 @@
+<!doctype html>
+<title>log in</title>
+<form id="form">
+  <input name="mb_id" placeholder="아이디">
+  <input type="password" placeholder="비밀번호">
+  <button>로그인</button>
+</form>
+<script>
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const [id, password] = form.querySelectorAll("input");
+    document.title = id.value === "hong" && password.value === "test-Pass1" ? "logged in" : "wrong login";
+  };
+</script>

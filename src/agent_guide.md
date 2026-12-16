@@ -29,7 +29,7 @@ Local, reversible actions (reading, editing workspace files, builds, tests, open
 - When the user needs to see something now (a result page, a reproduction, something to review), show it beside their current view with `--split` (`browser open <url> --split`, `tab split <id>`, `open <file>`); their view stays. If the result has `listed: true`, there was no room for another pane and the tab is only in a tab bar, so tell the user its name.
 - When the user does not need to see it (server logs, builds, tests), create the tab without `--split` or `--focus`; it goes into a tab bar and does not change what the user sees.
 - Use `--focus` only when the user asks you to switch to that tab, because it replaces their view and takes their keyboard. Without it, the keyboard stays where the user is typing.
-- Keep the tab count down: reuse tabs by giving the same `--name` to the same purpose (`tab new terminal --name dev-server`, `browser open <url> --name preview`), and close temporary tabs when done.
+- Reuse tabs first: `tab new` and `browser open` take over idle tab agent opened, never one user touched or views (`reused`, `id` in answer). Candidates: `cozzle tab list --reusable [--kind terminal|browser] [--url <origin>]`. Tab to keep: give `--name`. Close temporary tabs when done.
 - cozzle places `--split` tabs itself and leaves the user's pane and your terminal's pane in place; `--direction` is accepted but ignored.
 - Browser tabs are shared with the user. Keep the tab they are looking at open; use another with `--name` or `--new` when you need a different page.
 - To sign in with a test or QA account, open the site in a named session: `cozzle browser open <url> --session qa`. A session's tabs keep their own cookies, localStorage and IndexedDB, so the user's own sign-ins in other tabs stay intact. Never sign out of, or sign in with another account on, the default session (tabs without `--session`): it holds the user's accounts.
@@ -226,8 +226,8 @@ cozzle browser design [on|off]            # Design Mode: the user clicks an elem
 cozzle browser extensions                 # name, version, enabled, @match
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; same command and folder is reused (reused: running|rerun); same name and kind too (terminals only when idle, and with --run only ones you may type into without a card; idle|rerun); --new forces a new tab
+cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace)
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command

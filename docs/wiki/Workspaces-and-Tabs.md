@@ -89,7 +89,7 @@ Right-click a worktree workspace for:
 | **Compare Side by Side** | Shown when the worktree came from **Try with Several Agents…**, or when you picked two or more worktrees with `⌘`-click (`Ctrl`-click on Linux and Windows). See below. |
 | **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
 | **Merge This and Close the Others** | Shown for a worktree from **Try with Several Agents…** that still has siblings. Merges it like **Merge and Close Worktree**, then closes the other worktrees of the same run like **Close Worktree**: their branches stay, and one with uncommitted changes asks first. Nothing is closed when the merge stops. |
-| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
+| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. A folder with ignored files, such as `.env` or `target`, goes there too; empty the Trash to free the disk. |
 
 cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
 
@@ -198,7 +198,7 @@ Menus, the command palette and tooltips slide in briefly, and the sidebars shrin
 
 ## Shortcut hints and the command palette
 
-- Hold `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for 3 seconds to show shortcut hints on buttons and tabs. Release the key to hide them.
+- Hold `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for 0.3 seconds to show shortcut hints on buttons and tabs. Release the key, or use it in a shortcut or click, to hide them.
 - Press `⇧⌘P` to open the command palette. Find any action in the shortcut table by name and press Enter to run it. If you type several words separated by spaces, only items that contain all of them remain.
 
 The full list is in [Keyboard shortcuts](Keyboard-Shortcuts.md).

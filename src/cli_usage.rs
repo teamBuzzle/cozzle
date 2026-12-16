@@ -8,6 +8,7 @@ use std::collections::HashMap;
 /// Options followed by a value.
 const VALUE_FLAGS: &[&str] = &[
     "--tab",
+    "--kind",
     "--cwd",
     "--name",
     "--run",
@@ -49,6 +50,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("git", &["--repo"]),
     ("git log", &["--repo", "--limit"]),
     ("issue list", &["--mine", "--search"]),
+    ("tab list", &["--reusable", "--kind", "--url"]),
     ("tab new", &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction"]),
     ("tab split", &["--direction"]),
     ("tab run", &["--keys"]),

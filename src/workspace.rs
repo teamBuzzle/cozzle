@@ -47,6 +47,20 @@ pub enum FileNotice {
     SaveFailed { reason: String, raw: String },
 }
 
+/// How a tab has been used, saved with the session.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Use {
+    /// A `cozzle` command opened it, not the user.
+    pub made: bool,
+    /// The user typed or clicked in it.
+    pub user: bool,
+    /// Agent terminal tab that used it last, and when (milliseconds since 1970).
+    pub by: Option<usize>,
+    pub at: u64,
+    /// Page address where an agent left a form or a sign-in unfinished.
+    pub held: Option<String>,
+}
+
 pub struct Tab {
     /// 탭을 닫아 순서가 바뀌어도 같은 탭을 찾을 수 있게 붙이는 번호.
     pub id: usize,
@@ -125,6 +139,8 @@ pub struct Tab {
     /// first, with the agent's `agent_cli` id. Saved like `spawned_by`, kept only for agent tabs that
     /// come back under the same id.
     pub agents: Vec<(usize, &'static str)>,
+    /// Who opened, used and touched the tab. Decides whether an agent may take it over (`tab_reuse`).
+    pub used: Use,
     /// `tab new --run`으로 띄운 명령. 같은 폴더·같은 명령의 `tab new`가 이 탭을 다시 쓴다.
     pub run: Option<String>,    /// Extra environment for the shell, such as the fan-out prompt (`COZZLE_PROMPT`). Not saved.
     pub env: Vec<(String, String)>,
@@ -186,6 +202,7 @@ impl Tab {
             grants: Vec::new(),
             input_key: crate::ipc::token(),
             agents: Vec::new(),
+            used: Use::default(),
             run: None,
             env: Vec::new(),
             container: None,

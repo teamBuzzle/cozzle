@@ -170,16 +170,6 @@ pub(super) fn key_bytes(names: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
-/// `tab new --run` found a terminal started with the same command: reuse it as is while it runs, rerun
-/// it when idle only if the caller may type there, else None (a new tab opens).
-pub(super) fn run_reuse(idle: bool, may_type: bool) -> Option<&'static str> {
-    match (idle, may_type) {
-        (false, _) => Some("running"),
-        (true, true) => Some("rerun"),
-        (true, false) => None,
-    }
-}
-
 fn waits(tab: usize) -> String {
     format!("tab {tab} waits for the user's answer; only the user can type there now")
 }
@@ -258,7 +248,7 @@ impl CozzleApp {
 
     /// Whether the shell of tab `tab` is in front, or a `cozzle` command run from it. An agent that was killed
     /// while it waited leaves its state behind, but no prompt.
-    fn at_shell(&self, tab: usize, cx: &App) -> bool {
+    pub(super) fn at_shell(&self, tab: usize, cx: &App) -> bool {
         self.tab_ref(tab)
             .and_then(|t| t.terminal.as_ref()?.read(cx).foreground())
             .is_some_and(|p| crate::shell_front::at_shell(tab, p))
@@ -362,8 +352,9 @@ impl CozzleApp {
         reply: &crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) -> Answer {
+        let target = self.workspaces[w].tabs[t].id;
+        self.mark_used(target, self.caller_id(me));
         let tab = &self.workspaces[w].tabs[t];
-        let target = tab.id;
         if tab.terminal.is_none() {
             return Answer::Now(Err(format!(
                 "tab {target} is not a terminal tab ({})",
@@ -591,6 +582,7 @@ impl CozzleApp {
         let tab = &self.workspaces[w].tabs[t];
         let id = tab.id;
         if let Some(browser) = &tab.browser {
+            browser.read(cx).note_agent_move();
             browser.read(cx).reload(cx);
             return Ok(Value::Null);
         }
@@ -704,7 +696,7 @@ impl CozzleApp {
 #[cfg(test)]
 mod tests {
     // `super::*` would bring the app module's test macro and shadow `#[test]`.
-    use super::{Gate, gate, key_bytes, run_reuse, screen_tail};
+    use super::{Gate, gate, key_bytes, screen_tail};
 
     #[test]
     fn gate_exempts_own_and_spawned_tabs_only() {
@@ -732,14 +724,6 @@ mod tests {
             .map(Gate::name)
             .collect();
         assert_eq!(names, ["own", "spawned", "granted", "ask", "policy"]);
-    }
-
-    #[test]
-    fn rerun_needs_input_permission() {
-        assert_eq!(run_reuse(false, false), Some("running"));
-        assert_eq!(run_reuse(true, true), Some("rerun"));
-        // An idle terminal the caller may not type into is never rerun (a new tab opens instead).
-        assert_eq!(run_reuse(true, false), None);
     }
 
     #[test]

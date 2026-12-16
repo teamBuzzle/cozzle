@@ -1,0 +1,18 @@
+<!doctype html>
+<title>sign up</title>
+<style>input, button { position: absolute; left: 20px; width: 200px; height: 24px; margin: 0 }</style>
+<form id="form">
+  <input style="top: 20px" name="mb_id" placeholder="아이디">
+  <input style="top: 60px" type="password" placeholder="비밀번호">
+  <input style="top: 100px" type="password" placeholder="비밀번호 확인">
+  <input style="top: 140px" name="mb_name" placeholder="이름">
+  <button style="top: 180px">가입하기</button>
+</form>
+<script>
+  // A single-page sign-up: the address stays, the form makes room for a text.
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    document.title = "signed up";
+    form.remove();
+  };
+</script>
