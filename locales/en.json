@@ -708,6 +708,7 @@
   "logins.error.agent_exists": "This site already has a login with that username. Agents can't change or delete it; ask the user",
   "logins.error.duplicate": "This site already has a login with that username",
   "logins.error.injected": "A user script or browser extension may run on this page, so saved logins aren't filled here. Turn it off for this site in Settings › Extensions",
+  "logins.error.reload": "A user script or extension that is now off may still run on this page. Reload the page, then fill again",
   "logins.error.unknown_extension": "WebView2 runs a browser extension cozzle doesn't know ({id}), so saved logins aren't filled. Report this ID to cozzle",
   "browser.error.no_answer": "The browser engine didn't answer. Close other cozzle windows, then open the tab again",
   "logins.error.keychain_read": "Couldn't read from the Keychain: {error}",

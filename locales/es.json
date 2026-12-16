@@ -708,6 +708,7 @@
   "logins.error.agent_exists": "Este sitio ya tiene un inicio de sesión con ese usuario. Los agentes no pueden cambiarlo ni borrarlo; pídeselo al usuario",
   "logins.error.duplicate": "Este sitio ya tiene un inicio de sesión con ese nombre de usuario",
   "logins.error.injected": "En esta página puede ejecutarse un script de usuario o una extensión, así que no se rellenan los inicios de sesión guardados. Desactívalo para este sitio en Ajustes › Extensiones",
+  "logins.error.reload": "Un script de usuario o una extensión ya desactivados pueden seguir activos en esta página. Recarga la página y vuelve a intentarlo",
   "logins.error.unknown_extension": "WebView2 ejecuta una extensión que cozzle no conoce ({id}), por eso no se rellenan los inicios de sesión guardados. Comunica este ID a cozzle",
   "browser.error.no_answer": "El motor del navegador no responde. Cierra otras ventanas de cozzle y vuelve a abrir la pestaña",
   "logins.error.keychain_read": "No se pudo leer del llavero: {error}",

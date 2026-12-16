@@ -15,7 +15,7 @@ use webview2_com::{
 };
 use windows::core::{HSTRING, Interface as _, PWSTR};
 
-use crate::extensions::Left;
+use crate::extensions::{Left, once};
 
 /// The profile of `webview`, where extensions are added. Fails on a WebView2 runtime without
 /// extension support.
@@ -25,18 +25,19 @@ pub fn profile(webview: &ICoreWebView2) -> windows::core::Result<ICoreWebView2Pr
 }
 
 /// Removes every extension of the profile, also ones a past run left, then calls `then`: Ok when only
-/// WebView2's own are left, else the ids of the others (none when WebView2 gave no list). Its own refuse
-/// to go (`super::is_built_in`), so a second, fresh list must say the same.
+/// WebView2's own are left, with whether any other was there, else the ids of the others (none when
+/// WebView2 gave no list). Its own refuse to go (`super::is_built_in`), so a second, fresh list must say the same.
 pub fn clear(
     profile: &ICoreWebView2Profile7,
-    then: impl FnOnce(Result<(), Vec<String>>) + 'static,
+    then: impl FnOnce(Result<bool, Vec<String>>) + 'static,
 ) -> windows::core::Result<()> {
-    clear_pass(profile, false, Box::new(then))
+    clear_pass(profile, None, Box::new(then))
 }
 
-type Cleared = Box<dyn FnOnce(Result<(), Vec<String>>)>;
+type Cleared = Box<dyn FnOnce(Result<bool, Vec<String>>)>;
 
-fn clear_pass(profile: &ICoreWebView2Profile7, is_second: bool, then: Cleared) -> windows::core::Result<()> {
+/// `first` is what the first pass removed, None for that pass itself.
+fn clear_pass(profile: &ICoreWebView2Profile7, first: Option<bool>, then: Cleared) -> windows::core::Result<()> {
     let again = profile.clone();
     let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |listed, list| {
         let Some(list) = list.filter(|_| listed.is_ok()) else {
@@ -54,20 +55,12 @@ fn clear_pass(profile: &ICoreWebView2Profile7, is_second: bool, then: Cleared) -
             return Ok(());
         };
         remove_each(extensions, move |left| {
-            if let Some(verdict) = left.verdict(is_second) {
+            if let Some(verdict) = left.verdict(first) {
                 then(verdict);
             } else {
-                // Shared, so that `then` also hears when the second list cannot be asked for.
-                let then = Rc::new(Cell::new(Some(then)));
-                let answer = then.clone();
-                let done = Box::new(move |left| {
-                    if let Some(then) = answer.take() {
-                        then(left);
-                    }
-                });
-                if clear_pass(&again, true, done).is_err()
-                    && let Some(then) = then.take()
-                {
+                // `then` also hears when the second list cannot be asked for.
+                let then = once(then);
+                if clear_pass(&again, Some(left.removed), Box::new(then.clone())).is_err() {
                     then(Err(Vec::new()));
                 }
             }
@@ -98,6 +91,8 @@ fn remove_each(extensions: Vec<ICoreWebView2BrowserExtension>, then: impl FnOnce
                     eprintln!("cozzle: WebView2 did not remove the extension {id:?}: {error}");
                     left.borrow_mut().others.push(id);
                 }
+            } else {
+                left.borrow_mut().removed = true;
             }
             open.set(open.get() - 1);
             if open.get() == 0
@@ -122,38 +117,34 @@ pub fn add(
     folder: &Path,
     done: impl FnOnce(Result<ICoreWebView2BrowserExtension, String>) + 'static,
 ) {
-    let done = Rc::new(Cell::new(Some(done)));
+    let done = once(done);
     let answer = done.clone();
     let handler =
         ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
             let added = result
                 .map_err(|e| e.message())
                 .and_then(|()| extension.ok_or_else(|| "WebView2 added nothing".to_owned()));
-            if let Some(done) = answer.take() {
-                done(added);
-            }
+            answer(added);
             Ok(())
         }));
     // SAFETY: WebView2 public API on the UI thread.
     let started = unsafe { profile.AddBrowserExtension(&HSTRING::from(folder), &handler) };
-    if let (Err(error), Some(done)) = (started, done.take()) {
+    if let Err(error) = started {
         done(Err(error.message()));
     }
 }
 
 /// Removes one extension. `done` gets whether WebView2 removed it, or its reason.
 pub fn remove(extension: &ICoreWebView2BrowserExtension, done: impl FnOnce(windows::core::Result<()>) + 'static) {
-    let done = Rc::new(Cell::new(Some(done)));
+    let done = once(done);
     let answer = done.clone();
     let handler = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |result| {
-        if let Some(done) = answer.take() {
-            done(result);
-        }
+        answer(result);
         Ok(())
     }));
     // SAFETY: WebView2 public API on the UI thread.
     let started = unsafe { extension.Remove(&handler) };
-    if let (Err(error), Some(done)) = (started, done.take()) {
+    if let Err(error) = started {
         done(Err(error));
     }
 }

@@ -708,6 +708,7 @@
   "logins.error.agent_exists": "Ce site a déjà un identifiant avec ce nom d'utilisateur. Les agents ne peuvent pas le modifier ni le supprimer ; demandez à l'utilisateur",
   "logins.error.duplicate": "Ce site a déjà un identifiant avec ce nom d’utilisateur",
   "logins.error.injected": "Un script utilisateur ou une extension peut s’exécuter sur cette page, donc les identifiants enregistrés n’y sont pas remplis. Désactivez-le pour ce site dans Réglages › Extensions",
+  "logins.error.reload": "Un script utilisateur ou une extension désactivés peuvent encore s’exécuter sur cette page. Rechargez la page, puis réessayez",
   "logins.error.unknown_extension": "WebView2 exécute une extension que cozzle ne connaît pas ({id}) ; les identifiants enregistrés ne sont donc pas remplis. Signalez cet ID à cozzle",
   "browser.error.no_answer": "Le moteur du navigateur ne répond pas. Fermez les autres fenêtres cozzle, puis rouvrez l’onglet",
   "logins.error.keychain_read": "Impossible de lire le trousseau : {error}",

@@ -7,11 +7,12 @@
 //! 페이지 문서가 다 읽히면(DOMContentLoaded) `@match`가 맞는 것을 넣는다.
 //! 꺼 둔 것은 `~/.config/cozzle/extensions.json`에 적는다.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[cfg(any(target_os = "windows", test))]
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -236,6 +237,18 @@ pub fn apply_policy() {
 #[cfg(any(target_os = "windows", test))]
 const BUILT_IN: [&str; 2] = ["dgiklkfkllikcanfonkcabmbdfmgleag", "mhjfbmdgcfjbbpaeojofohoefgiehjai"];
 
+/// `done` for both ends of a WebView2 call: its answer, and a call that never starts. The first one to
+/// speak runs it; keeping a clone, or a call that starts well, does not use it up.
+#[cfg(any(target_os = "windows", test))]
+pub fn once<T>(done: impl FnOnce(T) + 'static) -> impl Fn(T) + Clone + 'static {
+    let done = std::rc::Rc::new(Cell::new(Some(done)));
+    move |value| {
+        if let Some(done) = done.take() {
+            done(value);
+        }
+    }
+}
+
 /// Whether an extension that answered its removal with the error `code` is WebView2's own. WebView2
 /// refuses those with E_FAIL and removes every other one, also one whose manifest copies such an id, so
 /// the id alone says nothing.
@@ -249,6 +262,8 @@ pub fn is_built_in(id: &str, code: i32) -> bool {
 #[cfg(any(target_os = "windows", test))]
 #[derive(Default)]
 pub struct Left {
+    /// Whether any went.
+    pub removed: bool,
     /// WebView2's own, which it refuses to remove.
     pub built_in: bool,
     /// Ids of all others.
@@ -257,13 +272,14 @@ pub struct Left {
 
 #[cfg(any(target_os = "windows", test))]
 impl Left {
-    /// Ok when only WebView2's own are left, Err with the ids of the others. None asks for a second pass:
-    /// one refusal is not enough, as E_FAIL names no reason.
-    pub fn verdict(&self, is_second: bool) -> Option<Result<(), Vec<String>>> {
+    /// Ok when only WebView2's own are left, with whether any other was removed; Err with the ids of the
+    /// others. None asks for a second pass: one refusal is not enough, as E_FAIL names no reason. `first`
+    /// is what the first pass removed, None for that pass itself.
+    pub fn verdict(&self, first: Option<bool>) -> Option<Result<bool, Vec<String>>> {
         if !self.others.is_empty() {
             return Some(Err(self.others.clone()));
         }
-        (is_second || !self.built_in).then_some(Ok(()))
+        (first.is_some() || !self.built_in).then_some(Ok(self.removed || first == Some(true)))
     }
 }
 
@@ -277,8 +293,8 @@ struct ProfileGate {
     /// Ids that stayed after the clean-up and that cozzle does not know, so fills stay off.
     unknown: Vec<String>,
     pending: usize,
-    /// Adds without an answer, and whether each is still wanted when it lands.
-    adding: HashMap<String, bool>,
+    /// Adds without an answer: how many, and whether the extension is still wanted when one lands.
+    adding: HashMap<String, (usize, bool)>,
     /// Loaded extensions and the pages they reach.
     loaded: HashMap<String, Vec<String>>,
 }
@@ -298,44 +314,53 @@ impl ProfileGate {
         self.pending = self.pending.saturating_sub(1);
     }
 
-    fn cleared(&mut self, left: Result<(), Vec<String>>) {
+    fn cleared(&mut self, left: Result<bool, Vec<String>>) {
         self.answered();
         self.cleared = left.is_ok();
         match left {
-            Ok(()) => self.loaded.clear(),
+            Ok(_) => self.loaded.clear(),
             Err(unknown) => self.unknown = unknown,
         }
     }
 
     fn adding(&mut self, id: String) {
-        self.adding.insert(id, true);
+        let add = self.adding.entry(id).or_default();
+        *add = (add.0 + 1, true);
     }
 
     /// An unload or a policy came while the add was out: the extension goes once it lands.
     fn withdraw(&mut self, id: &str) {
-        if let Some(wanted) = self.adding.get_mut(id) {
+        if let Some((_, wanted)) = self.adding.get_mut(id) {
             *wanted = false;
         }
     }
 
     fn withdraw_all(&mut self) {
-        self.adding.values_mut().for_each(|wanted| *wanted = false);
+        self.adding.values_mut().for_each(|(_, wanted)| *wanted = false);
     }
 
     /// `reach` is None when WebView2 did not add it. Returns whether to keep it; an extension added
     /// but no longer wanted stays counted until its removal answers.
     fn added(&mut self, id: String, reach: Option<Vec<String>>) -> bool {
-        let wanted = self.adding.remove(&id).unwrap_or(false);
+        let (open, wanted) = self.adding.remove(&id).unwrap_or((1, false));
+        if open > 1 {
+            self.adding.insert(id.clone(), (open - 1, wanted));
+        }
         let Some(reach) = reach else {
+            // Its files are new, but the old one may still be loaded and read them at any time.
+            if let Some(old) = self.loaded.get_mut(&id) {
+                *old = vec!["<all_urls>".to_owned()];
+            }
             return false;
         };
         self.loaded.insert(id, reach);
         wanted
     }
 
-    fn removed(&mut self, id: &str, ok: bool) {
+    /// `is_back`: it was added again before its removal answered, so the new one still counts.
+    fn removed(&mut self, id: &str, ok: bool, is_back: bool) {
         self.answered();
-        if ok {
+        if ok && !is_back {
             self.loaded.remove(id);
         }
     }
@@ -407,6 +432,22 @@ pub fn injects_into(_session: Option<&str>, url: &str) -> bool {
 #[cfg(target_os = "windows")]
 pub fn injects_into(session: Option<&str>, url: &str) -> bool {
     user_script_code(url).is_some() || (environment_allows() && webview2::reaches(session, url))
+}
+
+thread_local! {
+    /// When an extension last went. Its scripts live on in the open documents until those reload.
+    static WENT: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn went() {
+    WENT.set(Some(Instant::now()));
+}
+
+/// Whether the document `committed` at that time may still run the code of an extension that went since,
+/// or of a user script that ran at `script`. None: no document was reported yet.
+pub fn needs_reload(committed: Option<Instant>, script: Option<Instant>) -> bool {
+    [WENT.get(), script].into_iter().flatten().any(|at| committed.is_none_or(|from| from <= at))
 }
 
 /// Ids of extensions in the WebView2 profile of `session` that cozzle neither loaded nor knows, for the
@@ -1179,6 +1220,9 @@ mod webview2 {
         let answered = this.clone();
         let cleared = profile::clear(&this.webview, move |left| {
             let ok = left.is_ok();
+            if matches!(left, Ok(true)) {
+                super::went();
+            }
             answered.gate.borrow_mut().cleared(left);
             if !ok {
                 eprintln!("cozzle: could not clear the browser extensions; fills stay off");
@@ -1258,9 +1302,11 @@ mod webview2 {
                 answered.loaded.borrow_mut().entry(id.clone()).or_insert(kept);
                 eprintln!("cozzle: WebView2 did not remove the extension {id}");
             }
-            // Added again before this answer came: the new one still counts.
-            let is_gone = ok && !answered.loaded.borrow().contains_key(&id);
-            answered.gate.borrow_mut().removed(&id, is_gone);
+            if ok {
+                super::went();
+            }
+            let is_back = answered.loaded.borrow().contains_key(&id);
+            answered.gate.borrow_mut().removed(&id, ok, is_back);
         });
     }
 
@@ -1418,6 +1464,7 @@ mod webkit {
         };
         // SAFETY: 이 controller에 올린 context다.
         unsafe { controller.unloadExtensionContext_error(&context).ok() };
+        super::went();
     }
 
     /// 툴바 단추를 누른 것처럼. 팝업이 있으면 웹킷이 읽은 뒤 delegate로 보여 달라고 한다.
@@ -1493,6 +1540,8 @@ mod webkit {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use std::time::Instant;
+
     use super::{
         STORE, Store, applies, crx_zip, install_user_script, list_json, match_pattern,
         ProfileGate, parse_header, reach, read_manifest, slug, tr, unpack, user_script_code,
@@ -1522,16 +1571,75 @@ mod tests {
     }
 
     #[test]
+    fn a_document_from_before_a_removal_counts_until_it_reloads() {
+        use super::needs_reload;
+        let old = Some(Instant::now());
+        let new = Some(Instant::now() + std::time::Duration::from_secs(1));
+        assert!(!needs_reload(old, None) && !needs_reload(None, None), "nothing went");
+        // A user script that ran in this document, also when it was turned off since.
+        assert!(needs_reload(old, old) && needs_reload(None, old));
+        assert!(!needs_reload(new, old), "a new document");
+        super::went();
+        assert!(needs_reload(old, None) && needs_reload(None, None));
+        assert!(!needs_reload(new, None));
+    }
+
+    #[test]
+    fn an_answer_after_a_good_start_is_heard_once() {
+        let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let log = heard.clone();
+        let done = once(move |value: Result<(), &str>| log.borrow_mut().push(value));
+        let answer = done.clone();
+        let started: Result<(), &str> = Ok(());
+        if let Err(error) = started {
+            done(Err(error));
+        }
+        drop(done);
+        assert!(heard.borrow().is_empty());
+        answer(Ok(()));
+        answer(Err("again"));
+        assert_eq!(*heard.borrow(), [Ok(())]);
+    }
+
+    #[test]
+    fn a_reinstall_never_counts_less_than_what_may_run() {
+        let page = "https://a.test/login";
+        let other = || Some(vec!["https://b.test/*".to_owned()]);
+        let mut gate = ProfileGate::default();
+        gate.cleared(Ok(false));
+        gate.adding("x".into());
+        assert!(gate.added("x".into(), other()));
+        assert!(!gate.reaches(page));
+        // Neither the removal nor the add of the new files worked: the reach is unknown.
+        gate.started();
+        gate.removed("x", false, true);
+        gate.adding("x".into());
+        assert!(!gate.added("x".into(), None));
+        assert!(gate.reaches(page));
+        // Two adds are out: one answer does not settle the other.
+        let mut gate = ProfileGate::default();
+        gate.cleared(Ok(false));
+        gate.adding("x".into());
+        gate.adding("x".into());
+        assert!(gate.added("x".into(), other()));
+        assert!(gate.reaches(page));
+        assert!(gate.added("x".into(), other()));
+        assert!(!gate.reaches(page));
+    }
+
+    #[test]
     fn the_clean_up_accepts_built_ins_only_after_a_second_pass() {
         let left = |built_in, others: &[&str]| super::Left {
+            removed: false,
             built_in,
             others: others.iter().map(|id| id.to_string()).collect(),
         };
-        assert_eq!(left(false, &[]).verdict(false), Some(Ok(())));
-        assert_eq!(left(true, &[]).verdict(false), None);
-        assert_eq!(left(true, &[]).verdict(true), Some(Ok(())));
-        for is_second in [false, true] {
-            assert_eq!(left(true, &["abc"]).verdict(is_second), Some(Err(vec!["abc".to_owned()])));
+        assert_eq!(left(false, &[]).verdict(None), Some(Ok(false)));
+        assert_eq!(left(true, &[]).verdict(None), None);
+        assert_eq!(left(true, &[]).verdict(Some(false)), Some(Ok(false)));
+        assert_eq!(left(true, &[]).verdict(Some(true)), Some(Ok(true)), "the first pass removed one");
+        for first in [None, Some(false), Some(true)] {
+            assert_eq!(left(true, &["abc"]).verdict(first), Some(Err(vec!["abc".to_owned()])));
         }
     }
 
@@ -1741,7 +1849,7 @@ mod tests {
         assert!(gate.reaches(page));
         gate.started();
         assert!(gate.reaches(page));
-        gate.cleared(Ok(()));
+        gate.cleared(Ok(false));
         assert!(!gate.reaches(page));
         // An add without an answer counts; a refused add does not load anything.
         gate.adding("other".into());
@@ -1758,7 +1866,7 @@ mod tests {
         assert!(!gate.added("late".into(), Some(vec!["<all_urls>".into()])));
         assert!(gate.reaches(page), "counted until the removal answers");
         gate.started();
-        gate.removed("late", true);
+        gate.removed("late", true, false);
         assert!(!gate.reaches(page));
         gate.adding("one".into());
         gate.withdraw("one");
@@ -1766,10 +1874,10 @@ mod tests {
         // A failed removal keeps the extension counted; a working one drops it.
         gate.started();
         assert!(gate.reaches(page));
-        gate.removed("other", false);
+        gate.removed("other", false, false);
         assert!(gate.reaches("https://b.test/x"));
         gate.started();
-        gate.removed("other", true);
+        gate.removed("other", true, false);
         assert!(!gate.reaches("https://b.test/x"));
         // A failed clear stays closed.
         let mut failed = ProfileGate::default();

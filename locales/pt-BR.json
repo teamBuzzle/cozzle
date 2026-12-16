@@ -708,6 +708,7 @@
   "logins.error.agent_exists": "Este site já tem um login com esse usuário. Agentes não podem alterá-lo nem excluí-lo; peça ao usuário",
   "logins.error.duplicate": "Este site já tem um login com esse nome de usuário",
   "logins.error.injected": "Um script de usuário ou uma extensão pode rodar nesta página, então os logins salvos não são preenchidos aqui. Desative-o para este site em Configurações › Extensões",
+  "logins.error.reload": "Um script de usuário ou uma extensão já desativados ainda podem estar em execução nesta página. Recarregue a página e tente de novo",
   "logins.error.unknown_extension": "O WebView2 executa uma extensão que o cozzle não conhece ({id}), por isso os logins salvos não são preenchidos. Informe este ID ao cozzle",
   "browser.error.no_answer": "O mecanismo do navegador não respondeu. Feche outras janelas do cozzle e abra a aba novamente",
   "logins.error.keychain_read": "Não foi possível ler das Chaves: {error}",

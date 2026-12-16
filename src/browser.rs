@@ -1088,6 +1088,9 @@ pub struct Browser {
     /// The named session whose profile `extensions` checks.
     #[cfg(target_os = "windows")]
     session: Option<String>,
+    /// When the document shown was committed, and when a user script last ran in the tab.
+    committed: std::rc::Rc<Cell<Option<Instant>>>,
+    user_script_at: Option<Instant>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1134,6 +1137,8 @@ impl Browser {
         let marks = Arc::new(DocMarks::default());
         #[cfg(not(script_world))]
         let (load_marks, nav_marks) = (marks.clone(), marks.clone());
+        let committed = std::rc::Rc::new(Cell::new(None));
+        let load_committed = committed.clone();
         let view = build_view(
             move |builder| {
                 let builder = crate::extensions::with_extensions(builder, session)
@@ -1209,6 +1214,7 @@ impl Browser {
                             // A new document: counted here, synchronously, so no fill can slip between.
                             #[cfg(not(script_world))]
                             load_marks.committed();
+                            load_committed.set(Some(Instant::now()));
                             loads.try_send(Notice::Committed).ok();
                         }
                         // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -1333,18 +1339,32 @@ impl Browser {
             }
             cx.notify();
         });
-        #[cfg(target_os = "windows")]
-        browser.update(cx, |b, _| b.session = session.map(str::to_owned));
+        browser.update(cx, |b, _| {
+            #[cfg(target_os = "windows")]
+            {
+                b.session = session.map(str::to_owned);
+            }
+            b.committed = committed;
+        });
         Ok(browser)
     }
 
     /// Whether a user script or extension may run on `url` in this tab and read what is filled.
     fn injects_into(&self, url: &str) -> bool {
+        crate::extensions::injects_into(self.profile(), url) || self.needs_reload()
+    }
+
+    /// The named session whose extensions count for this tab. Only Windows keeps them apart.
+    fn profile(&self) -> Option<&str> {
         #[cfg(target_os = "windows")]
-        let session = self.session.as_deref();
+        return self.session.as_deref();
         #[cfg(not(target_os = "windows"))]
-        let session = None;
-        crate::extensions::injects_into(session, url)
+        None
+    }
+
+    /// Turning a script or extension off does not end what it already started in the page.
+    fn needs_reload(&self) -> bool {
+        crate::extensions::needs_reload(self.committed.get(), self.user_script_at)
     }
 
     #[cfg_attr(target_os = "linux", allow(dead_code))]
@@ -1356,7 +1376,11 @@ impl Browser {
                 return Err(crate::i18n::tr_args("logins.error.unknown_extension", &[("id", &unknown)]));
             }
         }
-        no_injected_scripts(self.injects_into(url))
+        no_injected_scripts(crate::extensions::injects_into(self.profile(), url))?;
+        if self.needs_reload() {
+            return Err(tr("logins.error.reload").into());
+        }
+        Ok(())
     }
 
     /// `open` with the Chromium engine.
@@ -1514,6 +1538,10 @@ impl Browser {
                     match notice {
                         // Sign-ins usually end in a new page, so save session cookies then.
                         Notice::Committed => {
+                            #[cfg(chromium)]
+                            if matches!(this.view, PageView::Chromium(_)) {
+                                this.committed.set(Some(Instant::now()));
+                            }
                             crate::browser_data::save_soon(cx);
                             this.page_tools.new_document();
                             // The page's own notice may have come before this one.
@@ -1580,6 +1608,7 @@ impl Browser {
                                 && let Some(js) = crate::extensions::user_script_code(&now)
                             {
                                 let guarded = format!("if ({guard}) {{\n{js}\n}}");
+                                this.user_script_at = Some(Instant::now());
                                 this.run_script(&guarded, cx);
                             }
                         }
@@ -1670,6 +1699,8 @@ impl Browser {
             agent_acted: Cell::new(None),
             #[cfg(target_os = "windows")]
             session: None,
+            committed: Default::default(),
+            user_script_at: None,
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -4641,6 +4672,7 @@ struct BoundedWait {
 
 #[cfg(target_os = "windows")]
 thread_local! {
+    static IS_WAITING: Cell<bool> = const { Cell::new(false) };
     static WAIT_IS_OVER: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -4651,6 +4683,7 @@ impl BoundedWait {
     fn start() -> Self {
         use windows::Win32::UI::WindowsAndMessaging::SetTimer;
         WAIT_IS_OVER.set(false);
+        IS_WAITING.set(true);
         // SAFETY: a timer of this thread without a window; the callback is a plain function.
         Self { timer: unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) } }
     }
@@ -4661,6 +4694,10 @@ impl BoundedWait {
 
     /// Runs inside the message loop that waits, so the quit message reaches that loop.
     unsafe extern "system" fn end(_: windows::Win32::Foundation::HWND, _: u32, _: usize, _: u32) {
+        // `KillTimer` leaves a message that is already queued, which the app's own loop then gets.
+        if !IS_WAITING.get() {
+            return;
+        }
         WAIT_IS_OVER.set(true);
         // SAFETY: posts to this thread's own queue.
         unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
@@ -4671,6 +4708,7 @@ impl BoundedWait {
 impl Drop for BoundedWait {
     fn drop(&mut self) {
         use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
+        IS_WAITING.set(false);
         // SAFETY: this thread's own timer and queue. WebView2 may have answered just as the time was over;
         // a quit message left behind would end the app.
         unsafe {
