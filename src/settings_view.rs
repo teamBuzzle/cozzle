@@ -2304,7 +2304,8 @@ mod ui_tests {
         for (key, _) in super::SECTIONS.iter().flat_map(|s| s.rows) {
             // The language changes every test's text; system-only rows are not drawn elsewhere.
             let shown_here = !matches!(*key, "notificationSound" if !cfg!(target_os = "macos"))
-                && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"));
+                && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"))
+                && !matches!(*key, "browser.engine" if !crate::chromium_engine::IS_AVAILABLE);
             if super::ACTIONS.contains(key) || *key == "language" || !shown_here {
                 continue;
             }
