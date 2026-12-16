@@ -5,6 +5,7 @@
 //! Copied as they are when the place goes, because the picture needs them, so data hidden there on purpose
 //! stays: the packed pictures, the setup of their decoder, and numbers on size, color, depth and brightness.
 
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use resvg::usvg::roxmltree::NodeType;
@@ -18,6 +19,11 @@ const UNKNOWN: &str = "this picture has parts cozzle does not know, which may ho
 const XMP_TYPE: &[u8] = b"application/rdf+xml";
 /// Boxes that hold the places of items, or nothing.
 const STORES: [&[u8]; 3] = [b"mdat", b"free", b"skip"];
+
+/// Cameras stay far below: a large photo has a few hundred tiles.
+const MAX_ITEMS: usize = 4096;
+const MAX_LINKS: usize = 4096;
+const MAX_TARGETS: usize = 16_384;
 
 /// Big-endian numbers, one after the other.
 struct Numbers<'a>(&'a [u8]);
@@ -51,9 +57,24 @@ struct Item {
 
 impl Item {
     fn is_xmp(&self) -> bool {
-        // Behind the type, an encoding may follow. Packed text cannot be read here.
-        let mut words = self.words.split(|b| *b == 0).skip(1);
-        &self.kind == b"mime" && words.next() == Some(XMP_TYPE) && words.all(<[u8]>::is_empty)
+        &self.kind == b"mime" && self.words.split(|b| *b == 0).nth(1) == Some(XMP_TYPE)
+    }
+
+    /// Behind the type, an encoding may follow. Packed text cannot be read here.
+    fn is_packed(&self) -> bool {
+        &self.kind == b"mime" && self.words.split(|b| *b == 0).skip(2).any(|word| !word.is_empty())
+    }
+
+    fn fields(&self) -> meta::Fields {
+        match &self.kind {
+            b"mime" if self.is_xmp() => meta::xmp(&self.data),
+            b"Exif" => exif_start(&self.data).map_or_else(Vec::new, |at| meta::exif(&self.data[at..])),
+            _ => Vec::new(),
+        }
+    }
+
+    fn is_picture(&self) -> bool {
+        !matches!(&self.kind, b"Exif" | b"mime" | b"uri " | b"iptc")
     }
 }
 
@@ -99,7 +120,8 @@ impl<'a> Heif<'a> {
         let mut items = item_list(only(&parts, b"iinf")??)?;
         place_items(&mut items, only(&parts, b"iloc")??, only(&parts, b"idat")?.unwrap_or_default(), old)?;
         let links = only(&parts, b"iref")?.map_or_else(|| Some(Vec::new()), link_list)?;
-        let has = |id: &u32| items.iter().any(|item| item.id == *id);
+        let ids: HashSet<u32> = items.iter().map(|item| item.id).collect();
+        let has = |id: &u32| ids.contains(id);
         if !main.0.is_empty() || !has(&primary) || !links.iter().all(|l| has(&l.from) && l.to.iter().all(has)) {
             return None;
         }
@@ -107,24 +129,24 @@ impl<'a> Heif<'a> {
         Some(Self { head, others, parts, primary, items, links })
     }
 
-    /// Whether an item describes the picture that is shown.
-    fn is_about_primary(&self, id: u32) -> bool {
-        let mut links = self.links.iter().filter(|l| l.from == id && &l.kind == b"cdsc").peekable();
-        links.peek().is_none() || links.any(|l| l.to.contains(&self.primary))
+    /// The items that describe the picture that is shown, or do not say which one.
+    fn about_primary(&self) -> HashSet<u32> {
+        let mut about: HashSet<u32> = self.items.iter().filter(|item| !item.is_picture()).map(|item| item.id).collect();
+        let links = || self.links.iter().filter(|link| &link.kind == b"cdsc");
+        for link in links() {
+            about.remove(&link.from);
+        }
+        about.extend(links().filter(|link| link.to.contains(&self.primary)).map(|link| link.from));
+        about
     }
 
     fn fields(&self) -> meta::Fields {
         let mut fields = meta::Fields::new();
-        let mut about = self.items.iter().filter(|item| self.is_about_primary(item.id)).collect::<Vec<_>>();
+        let ids = self.about_primary();
+        let mut about = self.items.iter().filter(|item| ids.contains(&item.id)).collect::<Vec<_>>();
         about.sort_by_key(|item| !item.is_xmp());
         for item in about {
-            if item.is_xmp() {
-                meta::merge(&mut fields, meta::xmp(&item.data));
-            } else if &item.kind == b"Exif"
-                && let Some(at) = exif_start(&item.data)
-            {
-                meta::merge(&mut fields, meta::exif(&item.data[at..]));
-            }
+            meta::merge(&mut fields, item.fields());
         }
         fields
     }
@@ -199,6 +221,10 @@ fn item_list(list: &[u8]) -> Option<Vec<Item>> {
     let head = if *list.first()? == 0 { 6 } else { 8 };
     let count = Numbers(list.get(4..head)?).next(head - 4)?;
     let mut items: Vec<Item> = Vec::new();
+    let mut ids = HashSet::new();
+    if count > MAX_ITEMS as u64 {
+        return None;
+    }
     for (kind, body) in all_boxes(&list[head..]).ok()? {
         let mut entry = Numbers(body);
         let flags = entry.next(4)?;
@@ -213,7 +239,7 @@ fn item_list(list: &[u8]) -> Option<Vec<Item>> {
             is_inside: None,
             data: Vec::new(),
         };
-        if kind != b"infe" || !matches!(version, 2 | 3) || !is_open || items.iter().any(|i| i.id == id) {
+        if kind != b"infe" || !matches!(version, 2 | 3) || !is_open || !ids.insert(id) || items.len() == MAX_ITEMS {
             return None;
         }
         items.push(item);
@@ -232,6 +258,8 @@ fn place_items(items: &mut [Item], list: &[u8], inside: &[u8], file: &[u8]) -> O
     }
     // Items may share their data, so a small file could ask for a lot.
     let mut room = file.len().checked_mul(2)?;
+    let places: HashMap<u32, usize> = items.iter().enumerate().map(|(n, item)| (item.id, n)).collect();
+    let mut seen = HashSet::new();
     for _ in 0..list.id(version == 2)? {
         let id = list.id(version == 2)?;
         let is_inside = version > 0 && match list.next(2)? & 15 {
@@ -250,7 +278,7 @@ fn place_items(items: &mut [Item], list: &[u8], inside: &[u8], file: &[u8]) -> O
             room = room.checked_sub(length)?;
             data.extend_from_slice(source.get(from..from.checked_add(length)?)?);
         }
-        let item = items.iter_mut().find(|item| item.id == id).filter(|item| is_here && item.is_inside.is_none())?;
+        let item = items.get_mut(*places.get(&id)?).filter(|_| is_here && seen.insert(id))?;
         if !data.is_empty() {
             (item.is_inside, item.data) = (Some(is_inside), data);
         }
@@ -264,10 +292,14 @@ fn link_list(list: &[u8]) -> Option<Vec<Link>> {
         1 => true,
         _ => return None,
     };
-    let links = all_boxes(list.get(4..)?).ok()?.into_iter().map(|(kind, body)| {
+    let list = all_boxes(list.get(4..)?).ok().filter(|list| list.len() <= MAX_LINKS)?;
+    let mut room = MAX_TARGETS;
+    let links = list.into_iter().map(|(kind, body)| {
         let mut body = Numbers(body);
         let from = body.id(is_wide)?;
-        let to = (0..body.next(2)?).map(|_| body.id(is_wide)).collect::<Option<_>>()?;
+        let count = body.next(2)?;
+        room = room.checked_sub(count as usize)?;
+        let to = (0..count).map(|_| body.id(is_wide)).collect::<Option<_>>()?;
         body.0.is_empty().then_some(Link { kind: kind.try_into().ok()?, from, to })
     });
     links.collect()
@@ -294,11 +326,14 @@ pub fn edit(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     if heif.others.iter().any(|(kind, _)| matches!(*kind, b"moov" | b"moof")) {
         return Err("this file holds a sequence of pictures, which cozzle cannot change; nothing was changed".into());
     }
+    if heif.items.iter().any(|item| item.is_xmp() && item.is_packed()) {
+        return Err("this picture has packed details, which cozzle cannot change; nothing was changed".into());
+    }
     if !edit.drops_place() {
         describe_again(&mut heif, edit)?;
         write_xmp(&mut heif, edit)?;
         let new = heif.join()?;
-        check(old, &new, false)?;
+        check(old, &new, edit, false)?;
         return Ok(new);
     }
     if heif.others.iter().any(|(_, body)| contains(body, b"ftyp")) {
@@ -312,13 +347,13 @@ pub fn edit(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut heif = Heif { head: &head, others: Vec::new(), parts, ..heif };
     write_xmp(&mut heif, edit)?;
     let new = heif.join()?;
-    check(old, &new, true)?;
+    check(old, &new, edit, true)?;
     Ok(new)
 }
 
 /// Writes the changed fields into the blocks about the picture that is shown, except XMP.
 fn describe_again(heif: &mut Heif, edit: &Edit) -> Result<()> {
-    let about: Vec<u32> = heif.items.iter().map(|item| item.id).filter(|id| heif.is_about_primary(*id)).collect();
+    let about = heif.about_primary();
     for item in heif.items.iter_mut().filter(|item| about.contains(&item.id)) {
         match &item.kind {
             b"Exif" => {
@@ -333,13 +368,18 @@ fn describe_again(heif: &mut Heif, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
+/// Writes the new values into the first packet, and takes the old ones out of every other.
 fn write_xmp(heif: &mut Heif, edit: &Edit) -> Result<()> {
-    let at = heif.items.iter().position(|item| item.is_xmp() && heif.is_about_primary(item.id));
-    if let Some(at) = at {
-        let item = &mut heif.items[at];
-        if let Some(new) = xmp(Some(&item.data), edit)? {
+    let about = heif.about_primary();
+    let removals = edit.removals();
+    let mut packets = heif.items.iter_mut().filter(|item| item.is_xmp() && about.contains(&item.id)).peekable();
+    let has_packet = packets.peek().is_some();
+    for (n, item) in packets.enumerate() {
+        if let Some(new) = xmp(Some(&item.data), if n == 0 { edit } else { &removals })? {
             item.data = new;
         }
+    }
+    if has_packet {
         return Ok(());
     }
     let Some(data) = xmp(None, edit)? else { return Ok(()) };
@@ -352,7 +392,8 @@ fn write_xmp(heif: &mut Heif, edit: &Edit) -> Result<()> {
 
 fn drop_items(heif: &mut Heif, is_dropped: impl Fn(&Item) -> bool) {
     heif.items.retain(|item| !is_dropped(item));
-    let has = |id: &u32| heif.items.iter().any(|item| item.id == *id);
+    let ids: HashSet<u32> = heif.items.iter().map(|item| item.id).collect();
+    let has = |id: &u32| ids.contains(id);
     for link in &mut heif.links {
         link.to.retain(has);
     }
@@ -364,15 +405,18 @@ fn drop_items(heif: &mut Heif, is_dropped: impl Fn(&Item) -> bool) {
 fn strip_items(heif: &mut Heif, is_all: bool) -> Result<()> {
     /// How two pictures make one that is brighter: up to three colors, each with a few numbers.
     const MAX_TONES: usize = 200;
-    let about: Vec<u32> = heif.items.iter().map(|item| item.id).filter(|id| heif.is_about_primary(*id)).collect();
-    let pieces = |id: u32| heif.links.iter().filter(|l| l.from == id && &l.kind == b"dimg").map(|l| l.to.len()).sum::<usize>();
+    let about = heif.about_primary();
+    let mut pieces: HashMap<u32, usize> = HashMap::new();
+    for link in heif.links.iter().filter(|link| &link.kind == b"dimg") {
+        *pieces.entry(link.from).or_default() += link.to.len();
+    }
     for item in &mut heif.items {
         let length = item.data.len();
         let is_wide = usize::from(item.data.get(1).is_some_and(|flags| flags & 1 == 1));
         let is_known = match &item.kind {
             b"hvc1" | b"av01" => length > 0,
             b"grid" => length == 8 + 4 * is_wide,
-            b"iovl" => length == 10 + (pieces(item.id) + 1) * (4 + 4 * is_wide),
+            b"iovl" => length == 10 + (pieces.get(&item.id).copied().unwrap_or_default() + 1) * (4 + 4 * is_wide),
             b"iden" => length == 0,
             b"tmap" => length <= MAX_TONES,
             b"jpeg" if item.id != heif.primary => {
@@ -570,21 +614,32 @@ fn bare_uses(old: &[u8], is_kept: &[bool]) -> Option<Vec<u8>> {
     list.0.is_empty().then_some(new)
 }
 
-/// Reads the new file and compares it with the old one: each picture has the same data.
-fn check(old: &[u8], new: &[u8], is_bare: bool) -> Result<()> {
+/// Reads the new file and compares it with the old one: each picture has the same data, and no block has a
+/// field that went, or a second value for a changed one.
+fn check(old: &[u8], new: &[u8], edit: &Edit, is_bare: bool) -> Result<()> {
     const ALTERED: &str = "the change would alter the picture; nothing was changed";
     let (old, new) = (damaged(Heif::parse(old))?, Heif::parse(new).ok_or(ALTERED)?);
-    let is_picture = |item: &&Item| !matches!(&item.kind, b"Exif" | b"mime" | b"uri " | b"iptc");
+    let pictures: HashMap<u32, &Item> = new.items.iter().filter(|item| item.is_picture()).map(|item| (item.id, item)).collect();
     let is_same = |item: &Item| {
-        let mut others = new.items.iter().filter(|other| other.id == item.id && other.kind == item.kind);
-        others.any(|other| other.data == item.data || (is_bare && &item.kind == b"jpeg"))
+        let other = pictures.get(&item.id).filter(|other| other.kind == item.kind);
+        other.is_some_and(|other| other.data == item.data || (is_bare && &item.kind == b"jpeg"))
     };
-    if old.primary != new.primary || !old.items.iter().filter(is_picture).all(is_same) {
+    if old.primary != new.primary || !old.items.iter().filter(|item| item.is_picture()).all(is_same) {
         return Err(ALTERED.into());
+    }
+    let about = new.about_primary();
+    let mut packets = 0;
+    for item in new.items.iter().filter(|item| about.contains(&item.id)) {
+        packets += usize::from(item.is_xmp());
+        let is_first_packet = item.is_xmp() && packets == 1;
+        let is_old = |name: &str| edit.get(name).is_some_and(|value| value.is_none() || (item.is_xmp() && !is_first_packet));
+        if item.fields().iter().any(|(name, _)| is_old(name)) {
+            return Err("an old value would stay in this file; nothing was changed".into());
+        }
     }
     let is_clean = || {
         let is_item_clean = |item: &Item| {
-            if is_picture(&item) { !names_place_in(&item.data, true) } else { !holds_place(&item.data) }
+            if item.is_picture() { !names_place_in(&item.data, true) } else { !holds_place(&item.data) }
         };
         let has_field = new.fields().iter().any(|(name, _)| *name == "location");
         !has_field && new.others.is_empty() && new.parts.iter().all(|(_, body)| !holds_place(body)) && new.items.iter().all(is_item_clean)
@@ -722,17 +777,55 @@ mod tests {
     }
 
     #[test]
+    fn no_second_block_keeps_an_old_value() {
+        let old = sample();
+        let mut heif = Heif::parse(&old).expect("parses");
+        let copy = |from: usize, id| Item { id, words: heif.items[from].words.clone(), data: heif.items[from].data.clone(), ..item(id, &heif.items[from].kind, b"", b"") };
+        let more = [copy(4, 20), copy(5, 21), copy(5, 22)];
+        heif.items.extend(more);
+        heif.links.push(Link { kind: *b"cdsc", from: 21, to: vec![3] });
+        let old = heif.join().expect("joins");
+        assert!(!contains(&edit(&old, &remove(&["location"])).expect("edits"), b"Seou"));
+        let new = edit(&old, &set(&["title=Hill", "date_taken="])).expect("edits");
+        let found: Vec<_> = Heif::parse(&new).expect("parses").items.iter().flat_map(Item::fields).filter(|(n, _)| matches!(*n, "title" | "date_taken")).collect();
+        // The other title belongs to the brightness picture.
+        assert_eq!(found, [("title", "Hill".to_owned()), ("title", "Seoul".to_owned())]);
+
+        heif.items.iter_mut().filter(|i| i.id == 22).for_each(|i| i.words = b"\0application/rdf+xml\0deflate\0".to_vec());
+        for change in [set(&["title=Hill"]), remove(&["location"])] {
+            assert!(edit(&heif.join().expect("joins"), &change).unwrap_err().contains("packed"));
+        }
+    }
+
+    #[test]
+    fn files_with_too_many_parts_are_refused_at_once() {
+        let build = |items: u32, links: usize, targets: usize| {
+            let tiles = (1..=items).map(|id| item(id, b"hvc1", b"\0", b"tile"));
+            let link = |n: usize| Link { kind: *b"dimg", from: 1, to: vec![2; if n == 0 { targets - (links - 1) } else { 1 }] };
+            let parts: Boxes = vec![(b"hdlr", b"\0\0\0\0\0\0\0\0pict"), (b"pitm", &[0, 0, 0, 0, 0, 1])];
+            let heif = Heif { head: b"heic\0\0\0\0", others: Vec::new(), parts, primary: 1, items: tiles.collect(), links: (0..links).map(link).collect() };
+            heif.join().expect("joins")
+        };
+        let started = std::time::Instant::now();
+        let most = build(MAX_ITEMS as u32, MAX_LINKS, MAX_TARGETS);
+        assert!(edit(&most, &remove(&["location"])).is_ok());
+        for (items, links, targets) in [(1, 0, 0), (0, 1, 1), (0, 0, 1)] {
+            let over = build(MAX_ITEMS as u32 + items, MAX_LINKS + links, MAX_TARGETS + targets);
+            assert_eq!(edit(&over, &remove(&["location"])), Err(DAMAGED.into()));
+        }
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    }
+
+    #[test]
     fn data_in_several_pieces_is_found() {
         let file = b"..abc..def..";
         // Version 0, four bytes a place and length, and four for a start that both count from.
         let head = [0, 0, 0, 0, 0x44, 0x40, 0, 1, 0, 1, 0, 0, 0, 0, 0, 2, 0, 2];
         let list = |second: [u8; 8]| [&head[..], &[0, 0, 0, 0, 0, 0, 0, 3], &second].concat();
         let mut items = [item(1, b"hvc1", b"\0", b"")];
-        items[0].is_inside = None;
         assert!(place_items(&mut items, &list([0, 0, 0, 5, 0, 0, 0, 3]), b"", file).is_some());
         assert_eq!(items[0].data, b"abcdef");
         for bad in [[0, 0, 0, 5, 0, 0, 0, 9], [0xff; 8], [0; 8]] {
-            items[0].is_inside = None;
             assert!(place_items(&mut items, &list(bad), b"", file).is_none());
         }
     }
