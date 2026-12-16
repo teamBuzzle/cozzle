@@ -107,6 +107,19 @@ pub fn commit(root: &Path, message: &str, amend: bool) -> Result<String, String>
     if nothing_staged && !amend {
         user_git(root, &["add", "--all"])?;
     }
+    commit_staged(root, message, amend)
+}
+
+/// Commits what is staged and adds nothing.
+pub fn commit_staged(root: &Path, message: &str, amend: bool) -> Result<String, String> {
+    if !amend {
+        let staged = ws_git::quiet_git(root).args(["diff", "--cached", "--quiet"]).output().map_err(|e| e.to_string())?;
+        match staged.status.code() {
+            Some(1) => {}
+            Some(0) => return Err("nothing is staged".into()),
+            _ => return Err(String::from_utf8_lossy(&staged.stderr).trim().to_owned()),
+        }
+    }
     let mut args = vec!["commit"];
     if amend {
         args.push("--amend");
@@ -201,7 +214,12 @@ pub fn ignore(root: &Path, rel: &str) -> Result<String, String> {
     if fs::symlink_metadata(&file).is_ok_and(|m| !m.is_file()) {
         return Err(tr("app.git.gitignore_not_file").into());
     }
-    let mut text = fs::read_to_string(&file).unwrap_or_default();
+    let mut text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // Else one that cannot be read would be replaced by this one line.
+        Err(e) => return Err(format!(".gitignore: {e}")),
+    };
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }

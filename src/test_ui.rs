@@ -300,8 +300,8 @@ impl AppWindow {
         self.front_shell(cx, id, std::process::id(), &["-zsh"]);
     }
 
-    /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would) and
-    /// returns the answer. Panics when the request is left unanswered.
+    /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would; None: the first
+    /// terminal tab in view) and returns the answer. Panics when the request is left unanswered.
     pub fn command(
         &self,
         cx: &mut TestAppContext,
@@ -319,12 +319,30 @@ impl AppWindow {
         tab: Option<usize>,
         args: &[&str],
     ) -> smol::channel::Receiver<Result<serde_json::Value, String>> {
-        let (tx, rx) = smol::channel::unbounded();
+        let tab = tab.or_else(|| {
+            self.read(cx, |a, _| {
+                let tabs = &a.workspaces[a.active_workspace].tabs;
+                let shell = tabs.iter().find(|t| t.kind == crate::workspace::TabKind::Shell).map(|t| t.id);
+                Some(shell.expect("a terminal tab in view; `command_with_key` sends a call without one"))
+            })
+        });
         let tab_key = tab.and_then(|id| {
             self.read(cx, |a, _| {
                 a.find_tab(id).map(|(w, t)| a.workspaces[w].tabs[t].input_key.clone())
             })
         });
+        self.command_with_key(cx, tab, tab_key, args)
+    }
+
+    /// The request as it arrives: the tab it names, and the key it sends for it.
+    pub fn command_with_key(
+        &self,
+        cx: &mut TestAppContext,
+        tab: Option<usize>,
+        tab_key: Option<String>,
+        args: &[&str],
+    ) -> smol::channel::Receiver<Result<serde_json::Value, String>> {
+        let (tx, rx) = smol::channel::unbounded();
         let request = crate::ipc::Request {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
             tab,
@@ -336,6 +354,13 @@ impl AppWindow {
         self.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
     }
+}
+
+/// The actor and tab of every audit record of `event` so far.
+pub fn audited(event: &str) -> Vec<(serde_json::Value, serde_json::Value)> {
+    crate::audit::RECORDS.with_borrow(|all| {
+        all.iter().filter(|r| r["event"] == event).map(|r| (r["actor"].clone(), r["tab"].clone())).collect()
+    })
 }
 
 /// What a fake shell of one terminal tab has: the engine's output side, what the app typed into it
@@ -565,6 +590,12 @@ impl FakeCli {
         fake.script(config);
         FAKE_CLI.with(|d| *d.borrow_mut() = Some(fake.dir.clone()));
         fake
+    }
+
+    /// An agent that counts as installed while this lives.
+    pub fn agent(&self, name: &str) {
+        let path = self.dir.join(name).with_extension(std::env::consts::EXE_EXTENSION);
+        std::fs::write(path, "").expect("temp dir is writable");
     }
 
     /// Replaces the answers.

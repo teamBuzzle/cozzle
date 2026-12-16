@@ -86,6 +86,10 @@ mod app_media_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "cli_git.rs"]
+mod cli_git;
+#[path = "cli_pr.rs"]
+mod cli_pr;
 #[path = "settings_cli.rs"]
 mod settings_cli;
 #[path = "settings_view.rs"]
@@ -524,6 +528,8 @@ struct Palette {
     input: Entity<InputState>,
     selected: usize,
     list: PaletteList,
+    /// What an empty list says.
+    empty: &'static str,
 }
 
 /// 파일 목록에서 이름을 적는 일.
@@ -4735,13 +4741,15 @@ impl CozzleApp {
     /// macOS·Linux는 창 합성으로 gpui 메뉴·팔레트(deferred)가 웹뷰 위에 그려지고 누름도 받으므로
     /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
     /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
-    /// 업데이트 카드는 오래 떠 있을 수 있어 페이지를 비우지 않는다(운영체제 알림이 따로 간다).
-    /// A request card waits for an answer, so the page makes room for it there too.
+    /// The request cards and the toast in the corner (`render_corner`) hide it there too, until they close. So
+    /// does the update card, but only when the sidebar has no place for it (`update_in_sidebar`).
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
         let covered = !OVERLAYS_ABOVE_PAGE
             && (self.strip_menu
                 || self.menu.is_some()
                 || self.palette.is_some()
+                || self.toast.is_some()
+                || (self.updater.read(cx).shown() && !self.update_in_sidebar())
                 || self.asks.iter().any(|a| self.ask_card_shown(a)));
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
@@ -5680,7 +5688,7 @@ impl Render for CozzleApp {
             .children(context_menu)
             .children(leaving_palette)
             .children(palette)
-            .child(self.render_corner(cx))
+            .children(self.render_corner(cx))
     }
 }
 
@@ -5738,7 +5746,7 @@ impl CozzleApp {
                     .flex_col()
                     .overflow_y_scroll()
                     .when(matches.is_empty(), |d| {
-                        d.child(note(tr("app.palette.empty")))
+                        d.child(note(palette.empty))
                     })
                     .children(matches.into_iter().enumerate().map(|(i, s)| {
                         let keys = s.detail;

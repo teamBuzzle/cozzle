@@ -322,7 +322,7 @@ impl CozzleApp {
         let what = format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key);
         let title = tr_args("app.ask.card_setting", &[("agent", &agent)]);
         let lines = change.lines(&root);
-        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, window, cx| {
+        self.ask_first(what, title, lines, super::approval::Caller::now(caller), reply.clone(), window, cx, move |this, _, window, cx| {
             this.reload_settings(cx);
             Answer::Now(match this.plan_setting(&root, &key, value.as_deref(), project) {
                 // The card showed another old value, or the policy changed meanwhile.
@@ -636,7 +636,7 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
-    fn a_tab_that_is_only_named_gets_no_name_and_no_project(cx: &mut TestAppContext) {
+    fn a_tab_that_is_only_named_gets_no_card_and_no_project(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("set-claimed");
         let (app, tab) = open(cx, &repo);
         let claimed = |cx: &mut TestAppContext, args: &[&str]| {
@@ -652,15 +652,12 @@ mod ui_tests {
             app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
             rx
         };
-        let project = claimed(cx, &["settings", "set", "terminalFontSize", "11", "--scope", "workspace"]);
-        assert!(project.try_recv().expect("answered").unwrap_err().contains("--scope workspace"));
+        for args in [&["terminalFontSize", "11", "--scope", "workspace"][..], &["bypassPermissions", "true"]] {
+            let refused = claimed(cx, &[&["settings", "set"], args].concat());
+            assert_eq!(refused.try_recv().expect("answered"), Err(crate::app::cli_access::NO_TAB.to_owned()));
+        }
         assert!(!repo.work.join(".cozzle/settings.json").exists());
-        let _rx = claimed(cx, &["settings", "set", "bypassPermissions", "true"]);
-        app.read(cx, |a, _| {
-            let card = a.asks.last().expect("a card");
-            assert_eq!(card.tab, None);
-            assert!(card.ask.tool.contains(crate::i18n::tr("app.ask.the_agent")), "{}", card.ask.tool);
-        });
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
     }
 
     #[gpui_kit::test]

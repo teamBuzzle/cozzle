@@ -39,6 +39,14 @@ const VALUE_FLAGS: &[&str] = &[
     "--severity",
     "--session",
     "--scope",
+    "--message",
+    "--mode",
+    "--remote",
+    "--at",
+    "--with",
+    "--title",
+    "--body",
+    "--base",
 ];
 
 /// Options of each command. The longest entry that starts the command decides, and a command without an
@@ -51,6 +59,25 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("media remove", &["--replace-for-good", "--drop-hdr"]),
     ("git", &["--repo"]),
     ("git log", &["--repo", "--limit"]),
+    ("git stage", &["--repo", "--all"]),
+    ("git unstage", &["--repo", "--all"]),
+    ("git discard", &["--repo", "--all"]),
+    ("git commit", &["--repo", "--message", "--amend"]),
+    ("git pull", &["--repo", "--mode"]),
+    ("git push", &["--repo", "--force"]),
+    ("git push-ref", &["--repo", "--remote", "--tag"]),
+    ("git switch", &["--repo", "--create", "--detach", "--track"]),
+    ("git branch", &["--repo", "--at"]),
+    ("git tag", &["--repo", "--at", "--annotate"]),
+    ("git delete-branch", &["--repo", "--force", "--remote"]),
+    ("git delete-tag", &["--repo", "--remote"]),
+    ("git cherry-pick", &["--repo", "--mainline"]),
+    ("git revert", &["--repo", "--mainline"]),
+    ("git reset", &["--repo", "--mode"]),
+    ("git reword", &["--repo", "--message"]),
+    ("git squash", &["--repo", "--message"]),
+    ("git resolve", &["--repo", "--with"]),
+    ("pr create", &["--title", "--body", "--base", "--draft"]),
     ("issue list", &["--mine", "--search"]),
     ("tab list", &["--reusable", "--kind", "--url"]),
     ("tab new", &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction"]),
@@ -372,9 +399,12 @@ mod tests {
             });
             parts
                 .map(|part| {
+                    // `stage|unstage <path>`: both take the same options, so the first stands for both.
+                    let part: Vec<&str> = part.split(' ').map(|w| if w.starts_with(char::is_lowercase) { w.split('|').next().unwrap() } else { w }).collect();
+                    let part = part.join(" ");
                     let is_name = |w: &&str| w.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !w.starts_with('-');
                     let name: Vec<String> = part.split(' ').take_while(is_name).take(3).map(str::to_owned).collect();
-                    let options = part.split([' ', '[', ']', '(', ')', '`', '/']).filter(|w| w.starts_with("--") && w.len() > 2);
+                    let options = part.split(['|', ' ', '[', ']', '(', ')', '`', '/']).filter(|w| w.starts_with("--") && w.len() > 2);
                     (Args::parse(&name), options.map(str::to_owned).collect())
                 })
                 .collect()

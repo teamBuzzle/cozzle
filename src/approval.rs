@@ -70,12 +70,36 @@ pub(super) fn card_text(text: &str) -> String {
     out
 }
 
-/// Who the audit log names for a request from proved tab `caller`. A command that did not prove its tab
-/// is nobody's, not the user's and not the tab's it names.
-pub(super) fn proved_actor(caller: Option<usize>) -> Value {
-    match caller {
-        Some(_) => crate::audit::caller().0,
-        None => json!({ "kind": "unknown" }),
+/// Where a command comes from, and who the audit log names for it. Only `now` makes one, while the command is
+/// handled; what runs later (a task, the answer to a card) gets it handed on. Asking later who acts would
+/// name the user.
+#[derive(Clone)]
+pub(super) struct Caller {
+    tab: Option<usize>,
+    actor: Value,
+}
+
+impl Caller {
+    /// `tab` is the tab the command proved to come from (`proves_tab`), never one it only names: without proof
+    /// it is nobody's, not the user's and not that tab's.
+    pub(super) fn now(tab: Option<usize>) -> Self {
+        let actor = tab.and_then(|_| crate::audit::command_actor());
+        #[cfg(test)]
+        assert!(tab.is_none() || actor.is_some(), "too late: take the caller while its command is handled");
+        Self { tab, actor: actor.unwrap_or_else(|| json!({ "kind": "unknown" })) }
+    }
+
+    pub(super) fn tab(&self) -> Option<usize> {
+        self.tab
+    }
+
+    pub(super) fn record(&self, root: Option<&Path>, event: &str, detail: Value) {
+        crate::audit::record(root, self.tab, self.actor.clone(), event, detail);
+    }
+
+    /// Runs `f` as this caller, so that the events it causes name it.
+    pub(super) fn acts<R>(&self, f: impl FnOnce() -> R) -> R {
+        crate::audit::acting((self.actor.clone(), self.tab), f)
     }
 }
 

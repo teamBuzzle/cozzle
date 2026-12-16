@@ -776,19 +776,19 @@ fn references_symbols_rename_and_format_go_through_the_server(cx: &mut TestAppCo
     std::fs::write(root.dir.join("fake-lsp.json"), config.to_string()).unwrap();
     let w = open_editor(cx, &root, "fn a() {}\na();\n");
     let refs = act(cx, &w, |e, _, cx| super::nav::find(e, false, cx)).expect("a server is ready");
-    let refs = resolve(cx, &w, refs);
+    let refs = resolve(cx, &w, refs).expect("answered");
     assert_eq!((refs.len(), refs[0].line), (1, 1));
     assert_eq!(
         root.wait_for("textDocument/references")["params"]["context"]["includeDeclaration"],
         true
     );
     let imps = act(cx, &w, |e, _, cx| super::nav::find(e, true, cx)).unwrap();
-    assert_eq!(resolve(cx, &w, imps)[0].column, 3);
+    assert_eq!(resolve(cx, &w, imps).expect("answered")[0].column, 3);
     let symbols = act(cx, &w, |e, _, cx| {
         super::nav::workspace_symbols(e, "a".into(), cx)
     })
     .unwrap();
-    let symbols = resolve(cx, &w, symbols);
+    let symbols = resolve(cx, &w, symbols).expect("answered");
     assert_eq!((symbols[0].0.as_str(), symbols[0].1.as_str()), ("a", "m"));
     assert_eq!(root.wait_for("workspace/symbol")["params"]["query"], "a");
     act(cx, &w, |e, _, cx| {
@@ -796,7 +796,7 @@ fn references_symbols_rename_and_format_go_through_the_server(cx: &mut TestAppCo
     });
     assert_eq!(cx.update(|cx| super::nav::word_at_cursor(&w.2, cx)), "a");
     let rename = act(cx, &w, |e, _, cx| super::nav::rename(e, "b".into(), cx)).unwrap();
-    let edit = resolve(cx, &w, rename).expect("the rename changes one file");
+    let edit = resolve(cx, &w, rename).expect("answered").expect("the rename changes one file");
     assert_eq!(edit.count(), 1);
     assert_eq!(
         root.wait_for("textDocument/rename")["params"]["newName"],

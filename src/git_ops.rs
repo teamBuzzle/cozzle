@@ -6,7 +6,7 @@
 //! 이름표·입력한 이름 같은 값이 `-`로 시작하면 git이 옵션으로 읽으므로 막는다.
 
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::i18n::{tr, tr_args};
@@ -178,7 +178,7 @@ impl Op {
     pub fn args(&self) -> Result<Vec<String>, String> {
         let tag_ref;
         match self {
-            Op::Fetch => build(&[Opt("fetch"), Opt("--all"), Opt("--prune")]),
+            Op::Fetch => build(&[Opt("fetch"), Opt("--all"), Opt("--prune"), Opt("--no-recurse-submodules")]),
             Op::Pull(mode) => build(&[
                 Opt("pull"),
                 Opt(match mode {
@@ -320,6 +320,38 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
+        .stdin(Stdio::null())
+        .output();
+    finish(output)
+}
+
+/// What `name` (`refs/…`) holds at a push address. With the transports and the hardening of `quiet_fetch`.
+pub fn remote_hash(root: &Path, url: &str, name: &str) -> Result<String, String> {
+    remote_hash_over(root, url, name, AUTO_TRANSPORTS)
+}
+
+fn remote_hash_over(root: &Path, url: &str, name: &str, transports: &[&str]) -> Result<String, String> {
+    let mut command = quiet_remote(root, transports)?;
+    command.args(build(&[Opt("ls-remote"), Opt("--upload-pack=git-upload-pack"), Val(url), Val(name)])?);
+    let output = command.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let found = String::from_utf8_lossy(&output.stdout).into_owned();
+    finish(Ok(output))?;
+    // A pattern also matches the end of longer names.
+    let held = found.lines().filter_map(|l| l.split_once('\t')).find(|(_, n)| *n == name);
+    held.map(|(hash, _)| hash.to_owned()).ok_or_else(|| format!("the remote has no {name}"))
+}
+
+/// Pushes one commit or tag to `name` (`refs/…`) of a remote, and nothing else the config may add. `lease` forces
+/// it, while the remote still holds that commit. No commit (`""`) deletes the name.
+pub fn push_commit(root: &Path, remote: &str, hash: &str, name: &str, lease: Option<&str>) -> Result<String, String> {
+    let spec = format!("{hash}:{name}");
+    let lease = lease.map(|old| format!("--force-with-lease={name}:{old}"));
+    let mut args = vec!["push".to_owned(), "--no-follow-tags".into(), "--no-recurse-submodules".into()];
+    args.extend(lease);
+    args.extend(build(&[Val(remote), Val(&spec)])?);
+    let output = ws_git::git_at(root)
+        .args(&args)
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .output();
     finish(output)
@@ -599,6 +631,23 @@ pub fn quiet_fetch(root: &Path) -> Result<(), String> {
 /// `file`·`ext`는 저장소 설정이 가리키는 로컬 경로·명령을 따라가므로 열지 않는다.
 const AUTO_TRANSPORTS: &[&str] = &["https", "ssh"];
 
+/// `quiet_git` that may talk to a remote over `transports`, with nothing the repository's config could run.
+fn quiet_remote(root: &Path, transports: &[&str]) -> Result<Command, String> {
+    let found = ws_git::quiet_git(root)
+        .args(["config", "--show-scope", "-z", "--get-regexp", EXEC_KEYS])
+        .output()
+        .map_err(|e| e.to_string())?;
+    // 1 is "no such key". Anything else could hide one that has to be turned off.
+    if !matches!(found.status.code(), Some(0 | 1)) {
+        return finish(Ok(found)).and_then(|_| Err("git could not read its config".into()));
+    }
+    let mut command = ws_git::quiet_git(root);
+    for pair in fetch_overrides(&String::from_utf8_lossy(&found.stdout), transports) {
+        command.arg("-c").arg(pair);
+    }
+    Ok(command)
+}
+
 fn quiet_fetch_over(root: &Path, transports: &[&str]) -> Result<(), String> {
     let remotes = ws_git::quiet_git(root)
         .arg("remote")
@@ -612,20 +661,11 @@ fn quiet_fetch_over(root: &Path, transports: &[&str]) -> Result<(), String> {
     if remotes.is_empty() {
         return Ok(());
     }
-    let config = ws_git::quiet_git(root)
-        .args(["config", "--show-scope", "-z", "--get-regexp", EXEC_KEYS])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let overrides = fetch_overrides(&config, transports);
     // 원격마다 따로 가져온다. `remote.<이름>.uploadpack`은 여러 값이 쌓이고 git이 첫 값(저장소 것)을 쓰므로
     // `-c`로는 못 이긴다. 명령줄의 `--upload-pack`은 설정을 이긴다.
     let mut first_error = None;
     for remote in remotes {
-        let mut command = ws_git::quiet_git(root);
-        for pair in &overrides {
-            command.arg("-c").arg(pair);
-        }
+        let mut command = quiet_remote(root, transports)?;
         command
             .args([
                 "fetch",
@@ -1071,6 +1111,28 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_name_is_read_and_deleted_only_as_it_was() {
+        let repo = crate::app::test_ui::Repo::new("ops-remote-hash");
+        repo.commit("a.txt", "one\n", "first");
+        let run = |args: &[&str]| repo.git_ok(args).unwrap_or_else(|| panic!("{args:?}"));
+        let (url, name) = (run(&["remote", "get-url", "origin"]), "refs/tags/v1");
+        run(&["push", "-q", "origin", "HEAD:refs/tags/v1", "HEAD:refs/heads/refs/tags/v1"]);
+        let read = |name: &str, transports: &[&str]| remote_hash_over(&repo.work, &url, name, transports);
+        let held = read(name, &["file"]).expect("reads");
+        assert_eq!(held, run(&["rev-parse", "HEAD"]));
+        assert!(read("refs/tags/v2", &["file"]).is_err());
+        assert!(read(name, AUTO_TRANSPORTS).is_err(), "a local path is not opened by itself");
+        // Git refuses to push to a name that fits two.
+        run(&["push", "-q", "origin", ":refs/heads/refs/tags/v1"]);
+        repo.commit("a.txt", "two\n", "second");
+        run(&["push", "-q", "-f", "origin", "HEAD:refs/tags/v1"]);
+        assert!(push_commit(&repo.work, "origin", "", name, Some(&held)).is_err(), "it moved");
+        let held = read(name, &["file"]).expect("reads");
+        push_commit(&repo.work, "origin", "", name, Some(&held)).expect("deletes");
+        assert!(read(name, &["file"]).is_err());
+    }
+
+    #[test]
     fn overrides_keep_only_user_commands() {
         let config = "command\0credential.helper\n\0unknown\0credential.helper\nosxkeychain\0\
             local\0credential.helper\n!evil\0local\0credential.https://x.helper\n!evil\0\
@@ -1464,7 +1526,7 @@ mod tests {
 
     #[test]
     fn builds_the_remaining_arguments() {
-        assert_eq!(args(Op::Fetch), ["fetch", "--all", "--prune"]);
+        assert_eq!(args(Op::Fetch), ["fetch", "--all", "--prune", "--no-recurse-submodules"]);
         assert_eq!(args(Op::Pull(PullMode::Rebase)), ["pull", "--rebase"]);
         assert_eq!(args(Op::Push), ["push"]);
         assert_eq!(args(Op::Track("origin/x".into())), ["switch", "--track", "origin/x"]);

@@ -20,8 +20,15 @@ cargo build --manifest-path "$root/Cargo.toml" --bins
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/home" "$tmp/run" "$tmp/ws" "$tmp/out"
+# The first terminal tab leaves its number and key: commands that change something need them.
+mkdir -p "$tmp/zdot"
+cat > "$tmp/zdot/.zshrc" <<RC
+if [ -n "\${COZZLE_TAB_KEY:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
+  print -r -- "\$COZZLE_TAB \$COZZLE_TAB_KEY" > "$tmp/key.tmp" && mv "$tmp/key.tmp" "$tmp/key"
+fi
+RC
 : > "$tmp/input"
-HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
+HOME=$tmp/home SHELL=/bin/zsh XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
   "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 # 앱이 띄운 터미널 호스트는 앱이 끝나도 남는다. 이 임시 폴더의 소켓을 쥔 것만 끈다.
@@ -112,9 +119,16 @@ both_ways b0 "아래로 나눔"
 
 # App control commands, with the address and token this test's app wrote.
 cli() {
+  n=0
+  until [ -s "$tmp/key" ]; do
+    n=$((n + 1))
+    [ $n -le 30 ] || { echo "check-split-resize: the terminal left no key" >&2; exit 1; }
+    sleep 1
+  done
+  read -r tab key < "$tmp/key"
   ep=$tmp/run/cozzle/app-$pid.json
   COZZLE_ADDR=$(jq -r .addr "$ep") COZZLE_TOKEN=$(jq -r .token "$ep") COZZLE_PID=$pid \
-    "$app_cli" "$@" > /dev/null
+    COZZLE_TAB=$tab COZZLE_TAB_KEY=$key "$app_cli" "$@" > /dev/null
 }
 state() { dump "$1"; wait_for "$1"; }
 browsers() { jq -c '[.tabs[] | select(.kind == "browser") | .id]' "$tmp/out/$1.json"; }

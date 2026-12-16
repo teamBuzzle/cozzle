@@ -5814,6 +5814,13 @@ mod tests {
         assert!(js.contains("if (entry.href !== location.href) return null;"));
     }
 
+    /// `type` and `press` send the key events of a real keyboard (`tests/browser_keys.js`). "." used to
+    /// arrive as Delete. Skipped like `draw_label_layout`.
+    #[test]
+    fn typed_keys_have_their_own_codes() {
+        node_test("browser_keys.js");
+    }
+
     #[test]
     fn lost_drawing_targets_are_not_searched_every_frame() {
         let js = include_str!("browser_runtime.js");
@@ -5867,25 +5874,30 @@ mod tests {
         assert!(js.contains("    shown: (on) => {\n      tabShown = !!on;\n      paint();"));
     }
 
-    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
-    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
-    /// It needs Node.js; CI runners have it, so only a local run without it skips.
-    #[test]
-    fn draw_label_layout() {
+    /// Runs a script of `tests/` on the runtime.
+    fn node_test(script: &str) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = std::process::Command::new("node")
-            .arg(root.join("tests/draw_labels.js"))
+            .arg(root.join("tests").join(script))
             .arg(root.join("src/browser_runtime.js"))
             .output();
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() => {
-                eprintln!("draw_label_layout: skipped, node not found");
+                eprintln!("{script}: skipped, node not found");
                 return;
             }
             Err(e) => panic!("node could not run: {e}"),
         };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
+    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
+    /// It needs Node.js; CI runners have it, so only a local run without it skips.
+    #[test]
+    fn draw_label_layout() {
+        node_test("draw_labels.js");
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box))"));
     }

@@ -10,7 +10,7 @@
 #         answer, "Allow for This Tab" types it, and the next input from B goes in without a card
 #     (d) B types into tab C (created by A): Deny refuses it and nothing is typed
 #     (e) the audit log has tab.input events with their decisions and none of the typed text
-#     (f) a call that names tab A without A's COZZLE_TAB_KEY is not A: typing into A's tab B asks
+#     (f) a call that names tab A without A's COZZLE_TAB_KEY is refused
 #     (g) `tab new --run` with the same command does not rerun it in an idle tab B may not type into
 #     (h) B may not close A's tab while a script runs in its shell, but may at the prompt; a missing id
 #         closes nothing; closing a tab ends the program in it
@@ -123,15 +123,10 @@ press d0 ask-deny
 sleep 1
 as "$a" tab read "$c" | grep -q '42xc' && no "d: typed after Deny" || ok "d: nothing typed"
 
-# (f) Naming A without A's key is an unknown caller.
-COZZLE_TAB=$a COZZLE_TAB_KEY= "$app_cli" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 &
-typing=$!
-sleep 2
-dump f0
-jq -e "[.asks.pending[] | select(.tool | test(\"type into tab $b\"))] | length == 1" "$tmp/out/f0.json" > /dev/null \
-  && ok "f: forged caller asks" || no "f: forged caller typed without a card"
-press f0 ask-deny
-! finish $typing && ok "f: denied" || no "f: not denied ($(cat "$tmp/out/f.txt"))"
+# (f) Naming A without A's key is refused.
+COZZLE_TAB=$a COZZLE_TAB_KEY= "$app_cli" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 \
+  && no "f: forged caller typed" || true
+grep -q 'cannot prove' "$tmp/out/f.txt" && ok "f: refused" || no "f: another answer ($(cat "$tmp/out/f.txt"))"
 
 # (g) A rerun only where the caller may type.
 r1=$(as "$a" tab new terminal --name r --run 'echo r-ran' | id_of)

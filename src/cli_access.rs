@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::approval::{Approval, Decision, proved_actor};
+use super::approval::{Approval, Caller, Decision};
 use super::commands::Answer;
 use super::*;
 
@@ -15,13 +15,25 @@ use super::*;
 pub(super) enum Access {
     /// Only reads.
     Read,
-    /// Ordinary or reversible; runs directly.
+    /// Ordinary or reversible; runs directly. Never for what writes the user's files or runs a program: an
+    /// agent could use it to get around its own permission prompts.
     Act,
     /// Its handler asks on a card for the cases that weaken a safeguard, lose work or are visible to others.
     Asks,
     /// Sent by cozzle's own hooks and shims, not by agents. Left out of the guide.
     Internal,
 }
+
+impl Access {
+    pub(super) fn is_read(self) -> bool {
+        self == Access::Read
+    }
+}
+
+/// The answer to a command that changes something and does not prove its tab (`proves_tab`). Naming a tab is
+/// not enough, and falling back to the workspace in view would change whatever the user looks at. The key
+/// comes with the address and the token, so whoever has those in a terminal tab has it too.
+pub(super) const NO_TAB: &str = "this terminal cannot prove which cozzle tab it is; open a new cozzle terminal tab and run the command there (in tmux, start a new tmux server from it). If that fails too, a filter for environment variables may remove COZZLE_TAB_KEY";
 
 /// Every command the app takes. The longest entry that starts the command decides.
 pub(super) const COMMANDS: &[(&str, Access)] = {
@@ -40,6 +52,41 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("git", Read),
         ("git status", Read),
         ("git log", Read),
+        // All of these also run the hooks and filters of the repository.
+        ("git stage", Asks),
+        ("git unstage", Asks),
+        ("git discard", Asks),
+        ("git commit", Asks),
+        ("git fetch", Asks),
+        ("git pull", Asks),
+        ("git push", Asks),
+        ("git sync", Asks),
+        ("git init", Asks),
+        ("git ignore", Asks),
+        ("git branches", Read),
+        ("git switch", Asks),
+        ("git branch", Asks),
+        ("git tag", Asks),
+        ("git rename-branch", Asks),
+        ("git delete-branch", Asks),
+        ("git delete-tag", Asks),
+        ("git push-ref", Asks),
+        ("git upstream", Asks),
+        ("git merge", Asks),
+        ("git rebase", Asks),
+        ("git cherry-pick", Asks),
+        ("git revert", Asks),
+        ("git reset", Asks),
+        ("git reword", Asks),
+        ("git squash", Asks),
+        ("git drop", Asks),
+        ("git stash", Asks),
+        ("git conflicts", Read),
+        ("git resolve", Asks),
+        ("git resolved", Asks),
+        ("git continue", Asks),
+        ("git skip", Asks),
+        ("git abort", Asks),
         ("open", Act),
         ("panel", Act),
         ("notify", Act),
@@ -85,6 +132,8 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("pr status", Read),
         ("pr checks", Read),
         ("pr comments", Read),
+        ("pr create", Asks),
+        ("pr merge", Asks),
         ("issue list", Read),
         ("issue queue", Read),
         ("issue start", Act),
@@ -185,51 +234,277 @@ impl CozzleApp {
     /// Runs `run` only after the user allows it on the request card. Nothing runs when the user declines,
     /// does not answer in time, or the command that asked is gone. `run` must check its subject again,
     /// because it can change while the card waits. `what` names the action in the audit log, so it holds no
-    /// user text. `caller` is the tab the command proved to come from (`proves_tab`), never the one it only
-    /// names.
+    /// user text.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_first(
         &mut self,
         what: String,
         title: String,
         lines: Vec<String>,
-        caller: Option<usize>,
+        caller: Caller,
         reply: crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut Self, &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
     ) -> Answer {
-        let actor = proved_actor(caller);
-        let root = caller.and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
+        let root = caller.tab().and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
+        let by = caller.clone();
         let audit = move |decision: &str| {
-            let detail = json!({ "what": what, "decision": decision });
-            crate::audit::record(root.as_deref(), caller, actor.clone(), "cli.approval", detail);
+            by.record(root.as_deref(), "cli.approval", json!({ "what": what, "decision": decision }));
         };
         let asking = reply.clone();
         let approval = Approval { kind: APPROVE_KEY, title, lines };
-        let decision = self.ask_user(approval, caller, move || !asking.is_closed(), cx);
+        let decision = self.ask_user(approval, caller.tab(), move || !asking.is_closed(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = match decision.await {
                 Decision::Allowed | Decision::AllowedForTab => {
                     audit("allowed_once");
-                    match this.update_in(cx, |this, window, cx| run(this, &reply, window, cx)) {
+                    match this.update_in(cx, |this, window, cx| caller.acts(|| run(this, &reply, window, cx))) {
                         Ok(Answer::Now(result)) => result,
                         _ => return,
                     }
                 }
                 Decision::Denied => {
                     audit("denied");
-                    Err("the user declined; nothing changed".into())
+                    Err("the user declined; it did not run".into())
                 }
                 Decision::Unanswered => {
                     audit("unanswered");
-                    Err("the user did not answer; nothing changed".into())
+                    Err("the user did not answer; it did not run".into())
                 }
             };
             reply.try_send(result).ok();
         })
         .detach();
         Answer::Later
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, Repo};
+    use super::{Access, COMMANDS};
+    use crate::agent_ask::Choice;
+
+    /// What each command needs to get as far as its card.
+    fn words(name: &str) -> Vec<&str> {
+        let more = match name {
+            "git stage" | "git unstage" | "git discard" => &["--all"][..],
+            "git commit" => &["--message", "m"],
+            "git ignore" => &["new.txt"],
+            "git switch" | "git merge" | "git rebase" => &["side"],
+            "git cherry-pick" | "git revert" | "git drop" => &["HEAD"],
+            "git branch" | "git tag" => &["fresh", "--at", "HEAD"],
+            "git rename-branch" => &["side", "other"],
+            "git delete-branch" => &["side", "--remote", "origin"],
+            "git delete-tag" => &["v1", "--remote", "origin"],
+            "git push-ref" => &["side", "--remote", "origin"],
+            "git upstream" => &["side", "origin/side"],
+            "git reset" => &["HEAD", "--mode", "hard"],
+            "git reword" | "git squash" => &["HEAD", "--message", "m"],
+            "git resolve" => &["a.txt", "--with", "ours"],
+            "git resolved" => &["a.txt"],
+            "pr create" => &["--title", "t"],
+            "worktree take" => &["side", "a.txt"],
+            "worktree merge" | "worktree diff" | "worktree compare" => &["side"],
+            "worktree remove" => &["side", "--yes"],
+            "files new" => &["fresh.txt"],
+            "files rename" => &["a.txt", "b.txt"],
+            "files copy" | "files move" => &["a.txt", "dir"],
+            "files trash" => &["a.txt"],
+            "files replace" => &["one", "two"],
+            "search" => &["one"],
+            _ => &[],
+        };
+        name.split(' ').chain(more.iter().copied()).collect()
+    }
+
+    /// A command that changes something takes its workspace from the tab it comes from, never from a tab it
+    /// names or the one in view.
+    #[gpui_kit::test]
+    fn what_changes_something_needs_the_tab_it_comes_from(cx: &mut TestAppContext) {
+        let repo = Repo::new("access-tab");
+        repo.commit("a.txt", "one\n", "first");
+        std::fs::write(repo.work.join("a.txt"), "two\n").expect("writes");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let state = |cx: &mut TestAppContext| {
+            let git = ["status", "stash list", "for-each-ref", "worktree list"].map(|c| repo.git_ok(&c.split(' ').collect::<Vec<_>>()));
+            let app = app.read(cx, |a, cx| {
+                let tabs: Vec<_> = a.workspaces.iter().map(|w| w.tabs.iter().map(|t| (t.id, t.title.clone())).collect::<Vec<_>>()).collect();
+                (a.status_json(cx).to_string(), tabs, a.asks.len(), a.alerts.len(), a.active_tab_id())
+            });
+            (git, app)
+        };
+        let mut before = state(cx);
+        let mut tried = 0;
+        for (name, _) in COMMANDS.iter().filter(|(_, access)| matches!(access, Access::Act | Access::Asks)) {
+            let keys = [(Some(tab), Some("not the key")), (Some(tab), Some("")), (Some(tab), None), (None, Some("not the key")), (None, None)];
+            for (from, key) in keys {
+                let rx = app.command_with_key(cx, from, key.map(str::to_owned), &words(name));
+                assert_eq!(rx.try_recv().expect("answered at once"), Err(super::NO_TAB.to_owned()), "{name} {from:?} {key:?}");
+            }
+            tried += 1;
+        }
+        assert!(tried > 50);
+        let clear = app.command_with_key(cx, Some(tab), None, &["browser", "console", "--clear"]);
+        assert_eq!(clear.try_recv().expect("answered at once"), Err(super::NO_TAB.to_owned()));
+        for _ in 0..2 {
+            let hook = app.command_with_key(cx, Some(tab), None, &["checkpoint", "take"]);
+            assert!(hook.try_recv().expect("answered at once").unwrap_err().contains("terminal"));
+        }
+        // The checkpoint hook drops its answer, so the app says once per tab that a turn has no checkpoint.
+        before.1.3 += 1;
+        assert_eq!(state(cx), before);
+        // Reading needs no proof. Some of it needs other things, such as a page or a debug session.
+        for (name, _) in COMMANDS.iter().filter(|(_, access)| *access == Access::Read) {
+            let rx = app.command_with_key(cx, Some(tab), None, &words(name));
+            test_ui::settle(cx, app.window);
+            let answer = rx.try_recv().unwrap_or(Ok(serde_json::Value::Null));
+            assert_ne!(answer, Err(super::NO_TAB.to_owned()), "{name}");
+        }
+        for args in [["git", "branches"], ["git", "conflicts"]] {
+            let rx = app.command_with_key(cx, None, None, &args);
+            test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+            rx.try_recv().expect("answered").expect("reads");
+        }
+        // The key of a shell that outlived a restart of the app is as good as a new one.
+        crate::pty_client::set_shell_key(tab, Some("kept by the terminal host"));
+        let rx = app.command_with_key(cx, Some(tab), Some("kept by the terminal host".into()), &["tab", "rename", "self", "mine"]);
+        assert!(rx.try_recv().expect("answered").is_ok());
+        let term = u64::MAX - tab as u64;
+        crate::pty_client::set_session(tab, Some(term));
+        let from_term = |cx: &mut TestAppContext, args: &[&str]| {
+            let (tx, rx) = smol::channel::unbounded();
+            let request = crate::ipc::Request {
+                args: args.iter().map(|s| (*s).to_owned()).collect(),
+                tab: None,
+                term: Some(term),
+                secret: None,
+                scope: None,
+                tab_key: None,
+            };
+            app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
+            rx.try_recv()
+        };
+        // Naming the terminal without its key is refused: for a shell of this run, and for one that outlived a
+        // restart with its key.
+        for kept in [None, Some("kept by the terminal host")] {
+            if kept.is_some() {
+                crate::pty_client::shell_attached(tab, kept);
+            }
+            for (name, _) in COMMANDS.iter().filter(|(_, access)| matches!(access, Access::Act | Access::Asks)) {
+                assert_eq!(from_term(cx, &words(name)).expect("answered at once"), Err(super::NO_TAB.to_owned()), "{name} {kept:?}");
+            }
+        }
+        // Only where the app itself saw an old terminal host return the shell without one. It loses nothing it
+        // could do.
+        crate::pty_client::shell_attached(tab, None);
+        assert!(from_term(cx, &["tab", "rename", "self", "again"]).expect("answered").is_ok());
+        // Except this one, which always needed the key.
+        assert_eq!(from_term(cx, &["checkpoint", "restore", "x"]).expect("answered"), Err(super::NO_TAB.to_owned()));
+        let rx = app.command_with_key(cx, Some(tab), None, &["tab", "rename", "self", "no"]);
+        assert_eq!(rx.try_recv().expect("answered"), Err(super::NO_TAB.to_owned()), "a tab id alone is no proof");
+        // What changes a repository is refused with the way out.
+        for args in [&["git", "push"][..], &["pr", "create", "--title", "t"]] {
+            assert_eq!(from_term(cx, args).expect("answered"), Err(super::NO_TAB.to_owned()), "{args:?}");
+        }
+        // What asks gets its card, from nobody in particular, also where the tab was allowed before.
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let other = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+        app.started(cx, tab);
+        app.started(cx, other);
+        app.act(cx, move |a, _, _| a.allow_tab(tab, other));
+        let (own, other) = (tab.to_string(), other.to_string());
+        for args in [
+            &["tab", "send", &own, "ls"][..],
+            &["tab", "send", &other, "ls"],
+            &["settings", "set", "bypassPermissions", "true"],
+        ] {
+            let before = app.read(cx, |a, _| a.asks.len());
+            assert!(from_term(cx, args).is_err(), "{args:?} waits");
+            app.read(cx, |a, _| {
+                assert_eq!(a.asks.len(), before + 1, "{args:?}");
+                let card = a.asks.last().expect("a card");
+                assert_eq!(card.tab, None, "{args:?}");
+                assert!(card.ask.tool.contains(crate::i18n::tr("app.ask.the_agent")), "{}", card.ask.tool);
+            });
+        }
+        assert!(test_ui::typed(tab).is_empty());
+        crate::pty_client::set_session(tab, None);
+    }
+
+    /// The config of a repository can name programs. Reading it, and showing a card, must run none.
+    #[gpui_kit::test]
+    fn nothing_of_a_repository_runs_before_the_user_allows_it(cx: &mut TestAppContext) {
+        for is_stopped in [false, true] {
+            let repo = Repo::new(if is_stopped { "hostile-stopped" } else { "hostile" });
+            let run = |args: &[&str]| repo.git_may_fail(args);
+            repo.commit("a.txt", "one\n", "first");
+            repo.commit(".gitattributes", "* filter=x diff=x merge=x\n", "attributes");
+            run(&["push", "-q", "-u", "origin", "main"]);
+            run(&["push", "-q", "origin", "main:side"]);
+            run(&["switch", "-q", "-c", "side"]);
+            repo.commit("a.txt", "theirs\n", "theirs");
+            run(&["switch", "-q", "main"]);
+            repo.commit("a.txt", "mine\n", "mine");
+            if is_stopped {
+                run(&["merge", "side"]);
+            } else {
+                std::fs::write(repo.work.join("a.txt"), "one more\n").expect("writes");
+            }
+            std::fs::write(repo.work.join("new.txt"), "one\n").expect("writes");
+            let mark = repo.work.parent().expect("a parent").join("ran");
+            let touch = format!("touch '{}' #", mark.display());
+            let hook = repo.work.join(".git/hooks/post-index-change");
+            std::fs::create_dir_all(hook.parent().expect("a folder")).expect("makes");
+            std::fs::write(&hook, format!("#!/bin/sh\n{touch}\n")).expect("writes");
+            #[cfg(unix)]
+            std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("sets");
+            for key in [
+                "core.fsmonitor", "core.sshCommand", "core.gitProxy", "core.pager", "core.editor", "core.askPass",
+                "diff.external", "diff.x.command", "diff.x.textconv", "filter.x.clean", "filter.x.smudge", "filter.x.process",
+                "merge.x.driver", "credential.helper", "gpg.program", "remote.origin.uploadpack", "remote.origin.receivepack",
+            ] {
+                run(&["config", key, &touch]);
+            }
+            for (key, value) in [
+                ("log.showSignature", "true"),
+                ("protocol.ext.allow", "always"),
+                ("remote.origin.url", "ssh://git@github.com/o/r.git"),
+                ("remote.origin.pushurl", &format!("ext::sh -c {}", touch.replace(' ', "% "))),
+            ] {
+                run(&["config", key, value]);
+            }
+            std::fs::remove_file(&mark).ok();
+            let app = test_ui::open_app(cx, &[&repo.work]);
+            let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+            let mut cards = Vec::new();
+            for (name, class) in COMMANDS.iter().filter(|(name, _)| !name.starts_with("browser")) {
+                if !matches!(class, Access::Read | Access::Asks) {
+                    continue;
+                }
+                let rx = app.command_later(cx, Some(tab), &words(name));
+                test_ui::wait_until(cx, app.window, |cx| !rx.is_empty() || app.read(cx, |a, _| !a.asks.is_empty()));
+                assert!(!mark.exists(), "{name} ran a program of the repository");
+                if let Some(seq) = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)) {
+                    cards.push(*name);
+                    app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
+                    test_ui::settle(cx, app.window);
+                }
+            }
+            // Else the names above are out of date and nothing was tried.
+            let tried: &[&str] = if is_stopped {
+                &["git resolve", "git resolved", "git continue", "git skip", "git abort"]
+            } else {
+                &["git commit", "git discard", "git reset", "git push", "git sync", "git delete-branch", "git delete-tag", "git merge"]
+            };
+            for name in tried {
+                assert!(cards.contains(name), "{name} showed no card: {cards:?}");
+            }
+        }
     }
 }
 
@@ -252,6 +527,28 @@ mod tests {
         assert!(access(&["tab", "explode"]).unwrap_err().contains("tab takes: list"));
         assert!(access(&["settings"]).is_err());
         assert!(access(&["explode"]).is_err());
+    }
+
+    /// What agents may run without their own prompt must not change anything, but for what the user chose.
+    #[test]
+    fn commands_allowed_ahead_only_read() {
+        for command in crate::agent_skill::ALLOWED_COMMANDS {
+            let words: Vec<&str> = command.split(' ').collect();
+            // The CLI answers these itself.
+            if matches!(*command, "guide" | "settings list" | "settings get") {
+                continue;
+            }
+            let chosen = matches!(*command, "notify" | "browser ask" | "browser press");
+            assert_eq!(access(&words), Ok(if chosen { Access::Act } else { Access::Read }), "{command}");
+        }
+    }
+
+    /// Each of these writes files or runs the repository's hooks.
+    #[test]
+    fn no_git_or_files_command_changes_anything_unasked() {
+        for (name, class) in COMMANDS.iter().filter(|(n, _)| n.starts_with("git") || n.starts_with("files")) {
+            assert!(matches!(class, Access::Read | Access::Asks) || *name == "files reveal", "{name}");
+        }
     }
 
     /// Commands the guide shows must exist, so a new one cannot skip the table.

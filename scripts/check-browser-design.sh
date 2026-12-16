@@ -34,8 +34,15 @@ server=$!
 printf '#!/bin/sh\ncat >> "%s"\n' "$tmp/out/agent.txt" > "$tmp/agent/claude"
 chmod +x "$tmp/agent/claude"
 
+# The first terminal tab leaves its number and key: commands that change something need them.
+mkdir -p "$tmp/zdot"
+cat > "$tmp/zdot/.zshrc" <<RC
+if [ -n "\${COZZLE_TAB_KEY:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
+  print -r -- "\$COZZLE_TAB \$COZZLE_TAB_KEY" > "$tmp/key.tmp" && mv "$tmp/key.tmp" "$tmp/key"
+fi
+RC
 : > "$tmp/input"
-HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
+HOME=$tmp/home SHELL=/bin/zsh XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input \
   "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 
@@ -51,9 +58,11 @@ wait_file() {
 state() { send 'draw' 'wait 300' 'draw' "dump $tmp/out/$1.json"; wait_file "$tmp/out/$1.json"; }
 ep=$tmp/run/cozzle/app-$pid.json
 wait_file "$ep"
+wait_file "$tmp/key"
 cli() {
+  read -r tab key < "$tmp/key"
   COZZLE_ADDR=$(jq -r .addr "$ep") COZZLE_TOKEN=$(jq -r .token "$ep") COZZLE_PID=$pid \
-    "$app_cli" "$@"
+    COZZLE_TAB=$tab COZZLE_TAB_KEY=$key "$app_cli" "$@"
 }
 fail=0
 check() { # name, condition

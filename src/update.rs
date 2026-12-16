@@ -1328,7 +1328,7 @@ impl Render for Updater {
         let card = div()
             .id("update-card")
             .occlude()
-            .w(px(420.))
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -1372,7 +1372,7 @@ impl Render for Updater {
             .children(notes)
             .children(self.render_interrupted(cx))
             .child(buttons);
-        // The app places it in the bottom-right stack with the other cards (`render_corner`).
+        // The app gives it its place and width (`render_corner`).
         crate::motion::rise_in(card, "update-in").into_any_element()
     }
 }
