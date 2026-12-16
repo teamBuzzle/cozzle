@@ -3,7 +3,7 @@
 //! in the index move along.
 
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{BufRead as _, Read as _, Seek as _, SeekFrom, Write as _};
 
 use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, text, xmp};
 use crate::media_meta::names_place;
@@ -11,6 +11,9 @@ use crate::media_video::{self as video, Top, ITEMS, KEYS, KEY_PREFIX, boxes, chi
 
 /// The id of a top-level box that holds XMP.
 const XMP_ID: [u8; 16] = [0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac];
+
+/// A larger `free` box stays where it is, because the space kept is written from memory.
+const MAX_SPARE: u64 = 1024 * 1024;
 
 fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
     [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
@@ -31,13 +34,14 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
             return Err("this video is stored in pieces, and each may hold the place; nothing was changed".into());
         }
         check_tracks(&body)?;
-        index(&bare(&body, b"moov", b"", edit.is_all)?, &edit.after_strip(video::described(&body)))?
+        check_streams(original, &tops, &body)?;
+        index(&bare(&body, b"moov", b"", edit.is_all)?, &edit.after_strip(video::described(&body))?)?
     } else {
         index(&body, edit)?
     };
 
     // Room the new index may use before anything behind it has to move.
-    let spare = tops.get(place + 1).filter(|t| &t.kind == b"free").map_or(0, |t| t.size);
+    let spare = tops.get(place + 1).filter(|t| &t.kind == b"free" && t.size <= MAX_SPARE).map_or(0, |t| t.size);
     let room = old.size + spare;
     let size = index.len() as u64 + 8;
     let is_last = place + 1 + usize::from(spare > 0) == tops.len();
@@ -48,7 +52,7 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
         if !tops[place + 1..].iter().all(is_movable) || contains(&body, b"saio") || contains(&body, b"mvex") {
             return Err("the streams of this file cannot be moved to make room; nothing was changed".into());
         }
-        damaged(move_streams(&mut index, old.start, shift))?;
+        damaged(move_streams(&mut index, &[b"trak", b"mdia", b"minf", b"stbl"], old.start, shift))?;
     }
 
     copy.seek(SeekFrom::Start(old.start)).map_err(text)?;
@@ -82,17 +86,93 @@ fn contains(data: &[u8], part: &[u8]) -> bool {
     data.windows(part.len()).any(|w| w == part)
 }
 
-/// Other kinds of tracks are data, and cameras write the place of every second there in many forms.
+/// Other kinds of tracks are data or text, and cameras write the place of every second there in many
+/// forms.
 fn check_tracks(index: &[u8]) -> Result<()> {
-    const KNOWN: [&[u8]; 7] = [b"vide", b"soun", b"tmcd", b"text", b"sbtl", b"subt", b"clcp"];
+    const KNOWN: [&[u8]; 3] = [b"vide", b"soun", b"tmcd"];
     for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
         let kind = child(track, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12)).unwrap_or(b"none");
         if !KNOWN.contains(&kind) {
             let kind = String::from_utf8_lossy(kind);
             return Err(format!("this video has a data track ({kind}) that may record the place; nothing was changed"));
         }
+        if boxes(track).any(|(kind, _)| kind == b"uuid") {
+            return Err(UNKNOWN_PART.into());
+        }
     }
     Ok(())
+}
+
+const UNKNOWN_PART: &str = "this video has parts cozzle does not know, which may hold the place or decide how it plays; nothing was changed";
+
+/// Refuses a video with data among its streams that no track owns: some cameras hide the place of every
+/// second there.
+fn check_streams(file: &mut File, tops: &[Top], index: &[u8]) -> Result<()> {
+    let mut parts = Vec::new();
+    for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
+        parts.extend(stream_parts(track).ok_or(UNKNOWN_PART)?);
+    }
+    parts.sort_unstable();
+    for top in tops.iter().filter(|t| &t.kind == b"mdat") {
+        let end = top.start + top.size;
+        let mut at = top.start + top.header;
+        for (from, to) in parts.iter().copied().chain([(end, end)]) {
+            if from > at && !is_zero(file, at, from.min(end))? {
+                return Err("this video has hidden data between its streams that may hold the place; nothing was changed".into());
+            }
+            at = at.max(to);
+            if at >= end {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_zero(file: &mut File, from: u64, to: u64) -> Result<bool> {
+    file.seek(SeekFrom::Start(from)).map_err(text)?;
+    let mut rest = std::io::BufReader::new(file.take(to - from));
+    loop {
+        let part = rest.fill_buf().map_err(text)?;
+        if part.is_empty() {
+            return Ok(true);
+        }
+        if part.iter().any(|b| *b != 0) {
+            return Ok(false);
+        }
+        let read = part.len();
+        rest.consume(read);
+    }
+}
+
+/// Where in the file the samples of a track are. None when its tables do not say it in a known way.
+fn stream_parts(track: &[u8]) -> Option<Vec<(u64, u64)>> {
+    let table = child(track, &[b"mdia", b"minf", b"stbl"])?;
+    let places: Vec<u64> = match child(table, &[b"stco"]) {
+        Some(list) => list.get(8..)?.as_chunks::<4>().0.iter().map(|b| u64::from(u32::from_be_bytes(*b))).collect(),
+        None => child(table, &[b"co64"])?.get(8..)?.as_chunks::<8>().0.iter().map(|b| u64::from_be_bytes(*b)).collect(),
+    };
+    let sizes = child(table, &[b"stsz"])?;
+    let (one_size, count) = (u64::from(u32_at(sizes, 4)?), u32_at(sizes, 8)? as usize);
+    let runs = child(table, &[b"stsc"])?.get(8..)?.as_chunks::<12>().0;
+    let mut run = 0;
+    let mut sample = 0_usize;
+    let mut parts = Vec::with_capacity(places.len());
+    for (chunk, start) in places.into_iter().enumerate() {
+        while runs.get(run + 1).and_then(|r| u32_at(r, 0)).is_some_and(|first| first as usize <= chunk + 1) {
+            run += 1;
+        }
+        let next = sample.saturating_add(u32_at(runs.get(run)?, 4)? as usize).min(count);
+        let size = if one_size > 0 {
+            one_size.checked_mul((next - sample) as u64)?
+        } else {
+            let list = sizes.get(12 + sample * 4..12 + next * 4)?;
+            list.as_chunks::<4>().0.iter().map(|b| u64::from(u32::from_be_bytes(*b))).sum()
+        };
+        parts.push((start, start.checked_add(size)?));
+        sample = next;
+    }
+    Some(parts)
 }
 
 /// What a video needs to play, by the box it is in. Everything else goes with the place.
@@ -138,14 +218,19 @@ fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
     const HEAD: usize = 8;
     /// Size, color depth and the name of the encoder.
     const FORMAT_HEAD: usize = 78;
-    const KNOWN: [&[u8]; 23] = [
+    const KNOWN: [&[u8]; 27] = [
         b"avcC", b"hvcC", b"av1C", b"vpcC", b"d263", b"esds", b"dvcC", b"dvvC", b"dvwC", b"hvcE", b"lhvC", b"colr", b"pasp",
-        b"clap", b"btrt", b"fiel", b"gama", b"mdcv", b"clli", b"amve", b"cclv", b"vexu", b"hfov",
+        b"clap", b"btrt", b"fiel", b"gama", b"mdcv", b"clli", b"amve", b"cclv", b"vexu", b"hfov", b"st3d",
+        b"sv3d", b"vvcC", b"chrm",
     ];
     let mut new = damaged(old.get(..HEAD))?.to_vec();
     for (format, body) in all_boxes(&old[HEAD..])? {
         let mut kept = damaged(body.get(..FORMAT_HEAD))?.to_vec();
-        for (kind, body) in all_boxes(&body[FORMAT_HEAD..])?.into_iter().filter(|(kind, _)| KNOWN.contains(kind)) {
+        for (kind, body) in all_boxes(&body[FORMAT_HEAD..])? {
+            // Without it the video may not play, or play in another way.
+            if !KNOWN.contains(&kind) {
+                return Err(UNKNOWN_PART.into());
+            }
             kept.extend(boxed(kind, body));
         }
         new.extend(boxed(format, &kept));
@@ -161,7 +246,7 @@ fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
     let start = top.start + top.header;
     let mut id = [0; 16];
     file.seek(SeekFrom::Start(start)).map_err(text)?;
-    let is_xmp = &top.kind == b"uuid" && file.read_exact(&mut id).is_ok() && id == XMP_ID;
+    let is_xmp = &top.kind == b"uuid" && top.size - top.header >= 16 && file.read_exact(&mut id).is_ok() && id == XMP_ID;
     if !edit.drops_place() {
         if is_xmp {
             let body = damaged(video::body(file, top))?;
@@ -185,6 +270,8 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
     const PART: usize = 4 * 1024 * 1024;
     /// Longer than any text looked at for one word.
     const OVERLAP: usize = 64;
+    /// What dashcams put in front of each place they hide among the streams.
+    const MARKS: [&[u8]; 2] = [b"freeGPS ", b"LIGOGPSINFO"];
     let is_known = |t: &Top| matches!(&t.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin" | b"free");
     let index = damaged(tops.iter().find(|t| &t.kind == b"moov").and_then(|t| video::body(file, t)))?;
     // The fields themselves are in a `meta` box of the film.
@@ -197,7 +284,7 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
     let mut part = Vec::new();
     loop {
         let read = (&*file).take(PART as u64).read_to_end(&mut part).map_err(text)?;
-        if names_place(&part) {
+        if names_place(&part) || MARKS.iter().any(|mark| contains(&part, mark)) {
             return Ok(true);
         }
         if read == 0 {
@@ -268,8 +355,7 @@ fn user_data(old: &[u8], edit: &Edit, is_film: bool) -> Result<Vec<u8>> {
     let mut new = Vec::new();
     for (kind, body) in all_boxes(old)? {
         if kind == b"meta" {
-            let is_prefixed = meta_children(body).len() != body.len();
-            let mut inner = if is_prefixed { body[..4].to_vec() } else { Vec::new() };
+            let mut inner = body[..body.len() - meta_children(body).len()].to_vec();
             let mut has_list = false;
             for (kind, body) in all_boxes(meta_children(body))? {
                 if kind != b"ilst" {
@@ -334,16 +420,16 @@ fn named_items(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     Ok(boxed(b"meta", &new))
 }
 
-/// Adds `shift` to every place in the index that lies behind `from`.
-fn move_streams(index: &mut [u8], from: u64, shift: i64) -> Option<()> {
+/// Adds `shift` to every place behind `from` in the tables that `path` leads to.
+fn move_streams(index: &mut [u8], path: &[&[u8; 4]], from: u64, shift: i64) -> Option<()> {
     let mut at = 0;
     while at + 8 <= index.len() {
         let size = u32_at(index, at)? as usize;
         let kind: [u8; 4] = index.get(at + 4..at + 8)?.try_into().ok()?;
         let body = index.get_mut(at + 8..at.checked_add(size)?)?;
         match &kind {
-            b"trak" | b"mdia" | b"minf" | b"stbl" => move_streams(body, from, shift)?,
-            b"stco" | b"co64" => {
+            kind if path.first() == Some(&kind) => move_streams(body, &path[1..], from, shift)?,
+            b"stco" | b"co64" if path.is_empty() => {
                 let width = if &kind == b"stco" { 4 } else { 8 };
                 let count = u32_at(body, 4)? as usize;
                 let list = body.get_mut(8..8usize.checked_add(count.checked_mul(width)?)?)?;
@@ -382,8 +468,10 @@ mod tests {
         let kind = boxed(b"ftyp", b"isom\0\0\0\0");
         let index = |start: u32| {
             let places = boxed(b"stco", &words(&[0, 2, start, start + 26]));
+            let runs = boxed(b"stsc", &words(&[0, 1, 1, 1, 1]));
+            let sizes = boxed(b"stsz", &words(&[0, 0, 2, 26, 11]));
             let sound = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 13]].concat());
-            let table = boxed(b"minf", &boxed(b"stbl", &places));
+            let table = boxed(b"minf", &boxed(b"stbl", &[places, runs, sizes].concat()));
             let track = boxed(b"trak", &boxed(b"mdia", &[sound, table].concat()));
             let free = if spare > 0 { boxed(b"free", &vec![0; spare]) } else { Vec::new() };
             [boxed(b"moov", &[sample_index(), track].concat()), free].concat()
@@ -426,7 +514,7 @@ mod tests {
     fn parts(bytes: &[u8]) -> Vec<Vec<u8>> {
         let (_, index) = boxes(bytes).find(|(kind, _)| *kind == b"moov").expect("an index");
         let mut tracks = boxes(index).filter(|(kind, _)| *kind == b"trak").map(|(_, body)| body);
-        let places = tracks.find_map(|t| child(t, &[b"mdia", b"minf", b"stbl", b"stco"])).expect("places");
+        let places = tracks.find_map(|t| child(t, &[b"mdia", b"minf", b"stbl", b"stco"]).filter(|p| p.len() > 8)).expect("places");
         let at = |n: usize| u32_at(places, 8 + n * 4).expect("a place") as usize;
         vec![bytes[at(0)..at(0) + 26].to_vec(), bytes[at(1)..at(1) + 11].to_vec()]
     }
@@ -505,8 +593,10 @@ mod tests {
 
         let picture = |more: &[u8]| boxed(b"avc1", &[&[0; 78][..], &boxed(b"avcC", b"setup"), more, &[0; 4]].concat());
         let list = |entry: &[u8]| [&words(&[0, 1])[..], entry].concat();
-        let clean = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).expect("edits");
-        assert!(has(&clean, b"setup") && !has(&clean, b"126.9"));
+        let round = super::bare_samples(&list(&picture(&boxed(b"sv3d", b"round")))).expect("edits");
+        assert!(has(&round, b"setup") && has(&round, b"round"));
+        let error = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).unwrap_err();
+        assert_eq!(error, super::UNKNOWN_PART);
 
         let twice = [in_index.clone(), boxed(b"moov", b"")].concat();
         assert!(edited(&twice, &place).unwrap_err().contains("more than one index"));
@@ -517,16 +607,48 @@ mod tests {
         let around = [with_boxes(&maker), boxed(b"free", b"126.9"), boxed(b"skip", b"126.9"), boxed(b"meta", b"126.9")].concat();
         assert!(!has(&edited(&around, &place).expect("edits"), b"126.9"));
 
-        for kind in [b"meta", b"camm", b"rtmd", b"djmd"] {
+        for kind in [b"meta", b"camm", b"rtmd", b"djmd", b"text", b"sbtl", b"subt"] {
             let handler = boxed(b"hdlr", &[&[0; 8][..], kind, &[0; 13]].concat());
             let bytes = with_boxes(&boxed(b"trak", &boxed(b"mdia", &handler)));
             let error = edited(&bytes, &place).unwrap_err();
             assert!(error.contains("data track") && error.contains("nothing was changed"), "{error}");
             assert!(edited(&bytes, &change(&["title=a"])).is_ok(), "other fields can still change");
         }
-        // Subtitles of a camera that flies.
-        let spoken = [video(false, 0), boxed(b"mdat", b"[latitude: 37.5] [longtitude: 126.9]")].concat();
-        assert_eq!(edited(&spoken, &place).unwrap_err(), crate::media_edit::PLACE_LEFT);
+        // What no track owns. Zeros are room some cameras leave.
+        for hidden in [&b"\0\0@\0freeGPS L\0\0\0\x12\x34"[..], b"\x01"] {
+            let bytes = [video(false, 0), boxed(b"mdat", hidden)].concat();
+            assert!(edited(&bytes, &place).unwrap_err().contains("hidden data"));
+            assert!(edited(&bytes, &change(&["title=a"])).is_ok());
+        }
+        assert!(edited(&[video(false, 0), boxed(b"mdat", &[0; 9])].concat(), &place).is_ok());
+    }
+
+    #[test]
+    fn a_place_inside_a_stream_is_refused() {
+        for mark in [&b"latitude: 37.5"[..], b"\0freeGPS L\0\0\0", b"\0LIGOGPSINFO\0"] {
+            let mut bytes = video(true, 0);
+            let at = bytes.windows(STREAMS.len()).position(|w| w == STREAMS).expect("streams");
+            bytes[at..at + mark.len()].copy_from_slice(mark);
+            assert_eq!(edited(&bytes, &change(&["location="])).unwrap_err(), crate::media_edit::PLACE_LEFT);
+        }
+    }
+
+    #[test]
+    fn hostile_boxes_neither_panic_nor_overflow_the_stack() {
+        let mut nested = Vec::new();
+        for _ in 0..20_000 {
+            nested = boxed(b"trak", &nested);
+        }
+        let kind = boxed(b"ftyp", b"isom\0\0\0\0");
+        let index = boxed(b"moov", &[sample_index(), nested].concat());
+        let _ = edited(&[kind, index, boxed(b"mdat", STREAMS)].concat(), &change(&["title=a longer title"]));
+        for length in 0..17 {
+            let meta = boxed(b"udta", &boxed(b"meta", &vec![0; length]));
+            let _ = edited(&with_boxes(&meta), &change(&["title=a"]));
+            let _ = edited(&with_boxes(&boxed(b"trak", &meta)), &change(&["title=a"]));
+            let short = boxed(b"uuid", &super::XMP_ID[..length.min(16)]);
+            let _ = edited(&[video(false, 0), short].concat(), &change(&["title=a"]));
+        }
     }
 
     #[test]

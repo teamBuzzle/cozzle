@@ -89,13 +89,19 @@ impl Edit {
 
     /// What to write into a file that was stripped to its harmless parts, when it said `old` before.
     /// Texts that mention a place stay out.
-    pub fn after_strip(&self, old: meta::Fields) -> Self {
+    pub fn after_strip(&self, old: meta::Fields) -> Result<Self> {
         let mut changes: Vec<_> = self.changes.iter().filter(|(_, value)| value.is_some()).cloned().collect();
         let is_kept = |name: &str, value: &str| {
-            !self.is_all && FIELDS.contains(&name) && self.get(name).is_none() && !meta::names_place(value.as_bytes())
+            !self.is_all && FIELDS.contains(&name) && self.get(name).is_none() && !meta::mentions_place(value)
         };
-        changes.extend(old.into_iter().filter(|(name, value)| is_kept(name, value)).map(|(name, value)| (name, Some(value))));
-        Self { changes, is_all: false }
+        for (name, value) in old.into_iter().filter(|(name, value)| is_kept(name, value)) {
+            // Reading cuts longer text, and the rest would be lost.
+            if value.chars().count() >= meta::MAX_FIELD {
+                return Err(format!("{name} is too long to keep; shorten or remove it first; nothing was changed"));
+            }
+            changes.push((name, Some(value)));
+        }
+        Ok(Self { changes, is_all: false })
     }
 }
 
@@ -159,9 +165,14 @@ fn apply(path: &Path, edit: &Edit) -> Result<()> {
         let hint = if kind == "SVG" { "; edit its <title> and <desc> as text" } else { "" };
         return Err(format!("cozzle cannot change metadata in {kind} files (only JPEG, PNG, WebP, TIFF, MP4, MOV){hint}"));
     }
+    if edit.drops_place() && has_other_names(path) {
+        return Err("this file has other names (hard links) that would keep the place; nothing was changed".into());
+    }
     if crate::media::is_video(path) {
-        let mut original = std::fs::File::open(path).map_err(text)?;
-        return replace(path, |copy| crate::media_edit_video::edit(&mut original, copy, edit));
+        return replace(path, |copy| {
+            let mut original = std::fs::File::open(path).map_err(text)?;
+            crate::media_edit_video::edit(&mut original, copy, edit)
+        });
     }
     replace(path, |temp| {
         let mut old = Vec::new();
@@ -175,6 +186,18 @@ fn apply(path: &Path, edit: &Edit) -> Result<()> {
         temp.set_len(0).map_err(text)?;
         temp.write_all(&new).map_err(text)
     })
+}
+
+/// The new file takes one name; the others stay with the old content.
+fn has_other_names(path: &Path) -> bool {
+    #[cfg(unix)]
+    return std::fs::metadata(path).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1);
+    // ponytail: Windows needs a system call for the count; add it if people link media files there.
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 pub fn text(error: std::io::Error) -> String {
@@ -211,7 +234,7 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
     let new = if edit.drops_place() {
         let (fields, block) = harmless(old, format, edit.is_all)?;
-        write(&bare(old, format, block)?, format, &edit.after_strip(fields))?
+        write(&bare(old, format, block)?, format, &edit.after_strip(fields)?)?
     } else {
         write(old, format, edit)?
     };
@@ -219,7 +242,7 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     if pixels(old, format)? != pixels(&new, format)? {
         return Err("the change would alter the picture; nothing was changed".into());
     }
-    if edit.drops_place() && holds_place(&new) {
+    if edit.drops_place() && (holds_place(&new) || profile_names_place(&new, format)?) {
         return Err(PLACE_LEFT.into());
     }
     Ok(new)
@@ -264,6 +287,15 @@ fn holds_place(bytes: &[u8]) -> bool {
     let is_head = |at: &usize| matches!(&bytes[*at..at + 4], b"II*\0" | b"MM\0*");
     let mut heads = (0..bytes.len().saturating_sub(8)).filter(is_head).enumerate();
     meta::names_place(bytes) || heads.any(|(n, at)| n > MAX_HEADERS || meta::has_place(&bytes[at..]))
+}
+
+/// PNG packs its color profile, and the texts in one use two bytes a letter.
+fn profile_names_place(bytes: &[u8], format: ImageFormat) -> Result<bool> {
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(crate::media::limits());
+    let profile = reader.into_decoder().map_err(|_| DAMAGED)?.icc_profile().ok().flatten().unwrap_or_default();
+    let letters: Vec<u8> = profile.iter().copied().filter(|b| *b != 0).collect();
+    Ok(meta::names_place(&profile) || meta::names_place(&letters))
 }
 
 /// The decoded picture with the facts that decide how it looks.
@@ -505,7 +537,8 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
             "copyright" => main.push((0x8298, ascii(value))),
             "keywords" => main.push((0x9c9e, None)),
             "date_taken" => {
-                let value = value.map(|v| v.replace('-', ":"));
+                // Without a time zone, which other formats write behind the time.
+                let value = value.map(|v| v.chars().take(19).collect::<String>().replace('-', ":"));
                 // The fraction and the time zone belong to the old date.
                 shot.extend([(0x9003, ascii(value.as_deref())), (0x9291, None), (0x9011, None)]);
             }
@@ -747,12 +780,20 @@ fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>) -> Result<Vec<u8>> {
     if streams[end..].iter().any(|b| *b != 0) {
         return Err("a second picture or a clip is attached to this file and may hold the place; nothing was changed".into());
     }
-    segments.retain(|(marker, body)| match marker {
+    segments.retain_mut(|(marker, body)| match marker {
         // The tables and the size of the picture.
         0xc0..=0xdf => true,
-        0xe0 => body.starts_with(b"JFIF\0"),
+        0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 14 => {
+            body.truncate(14);
+            // No small picture behind it.
+            body[12..].fill(0);
+            true
+        }
         0xe2 => body.starts_with(b"ICC_PROFILE\0"),
-        0xee => body.starts_with(b"Adobe"),
+        0xee if body.starts_with(b"Adobe") => {
+            body.truncate(12);
+            true
+        }
         _ => false,
     });
     if let Some(block) = block {
@@ -1215,6 +1256,39 @@ mod tests {
                 assert_eq!(decoded(&new), decoded(&bytes), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_place_in_a_packed_color_profile_is_refused() {
+        let picture = [9; 4 * 4 * 3];
+        let wide: Vec<u8> = "GPSLatitude 37.5".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for (profile, is_fine) in [(b"GPSLatitude 37.5".to_vec(), false), (wide, false), (b"A plain profile".to_vec(), true)] {
+            let mut png = Vec::new();
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+            encoder.set_icc_profile(profile).expect("PNG holds a profile");
+            encoder.write_image(&picture, 4, 4, image::ExtendedColorType::Rgb8).expect("encodes");
+            assert_eq!(image(&png, &remove(&["location"])).is_ok(), is_fine);
+        }
+    }
+
+    #[test]
+    fn what_stays_after_removing_a_place_stays_whole() {
+        let (_, jpeg) = samples().remove(1);
+        let long = image(&jpeg, &set(&[&format!("description={}", "a".repeat(MAX_VALUE))])).expect("edits");
+        assert!(image(&long, &remove(&["location"])).unwrap_err().contains("too long to keep"));
+        let zoned = Edit { changes: vec![("date_taken", Some("2026-12-16 09:30:00-05:00".to_owned()))], is_all: false };
+        let new = image(&jpeg, &zoned).expect("edits");
+        assert!(contains(&new, b"2026:12:16 09:30:00\0"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_place_stays_out_of_reach_behind_another_name() {
+        let dir = Folder::new();
+        let path = dir.put("a.png", &samples()[0].1);
+        std::fs::hard_link(&path, dir.0.join("b.png")).expect("links");
+        assert!(apply(&path, &remove(&["location"])).unwrap_err().contains("other names"));
+        assert!(apply(&path, &set(&["title=a"])).is_ok());
     }
 
     #[test]

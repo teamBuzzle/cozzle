@@ -18,7 +18,7 @@ const MAX_XMP: usize = 4 * 1024 * 1024;
 const MAX_NAMESPACES: usize = 256;
 const MAX_ATTRIBUTES: usize = 10_000;
 /// Characters of one field that are shown.
-const MAX_FIELD: usize = 4000;
+pub const MAX_FIELD: usize = 4000;
 
 pub const EXIF_IFD: u16 = 0x8769;
 pub const GPS_IFD: u16 = 0x8825;
@@ -229,6 +229,20 @@ pub fn exif(data: &[u8]) -> Fields {
 
 /// Words that go with a place. The fourth is how some cameras write the third.
 const PLACE_WORDS: [&[u8]; 7] = [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag"];
+/// Whether a short text a person may have written mentions a place: one of the words, `geo:` as photo
+/// sites write it, degrees, or two numbers that can be a latitude and a longitude.
+pub fn mentions_place(text: &str) -> bool {
+    /// About a kilometer.
+    const DECIMALS: usize = 2;
+    let low = text.to_lowercase();
+    let is_word = PLACE_WORDS.iter().filter_map(|w| std::str::from_utf8(w).ok()).any(|word| low.contains(word));
+    let numbers = low.split(|c: char| !c.is_ascii_digit() && c != '.').filter(|n| {
+        let decimals = n.split_once('.').map_or(0, |(_, behind)| behind.len());
+        decimals >= DECIMALS && n.parse::<f64>().is_ok_and(|n| n <= 180.)
+    });
+    is_word || low.contains("geo:") || low.contains(['°', 'º', '˚']) || numbers.count() > 1
+}
+
 /// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
 /// makers, which often repeat the place in a form of their own.
 const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, 0x927c, 0xa480];
@@ -475,6 +489,17 @@ pub mod tests {
         for bytes in [&b"A hill under a clear sky"[..], b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
             assert!(!names_place(bytes), "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn a_place_is_found_in_what_people_write() {
+        let places = [
+            "+37.5665+126.9780/", "geo:lat=37.5665, geo:lon=126.9780", "37°33'59.4\"N 126°58'40.8\"E", "제주 GPS 33.4",
+            "Location: Jeju", "37.5665, 126.9780", "Taken in geo:seoul",
+        ];
+        assert_eq!(places.into_iter().find(|text| !mentions_place(text)), None);
+        let others = ["A hill under a clear sky", "Version 1.25", "f/2.8 at 1.5 m", "2026.12.16", "하늘 아래", "3.14 and 2718.28"];
+        assert_eq!(others.into_iter().find(|text| mentions_place(text)), None);
     }
 
     #[test]

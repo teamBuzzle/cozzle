@@ -359,7 +359,10 @@ pub mod tests {
         let hdlr = boxed(b"hdlr", &[&[0; 8][..], b"vide", &[0; 13]].concat());
         let stsd = boxed(b"stsd", &[&words(&[0, 1, 86])[..], b"avc1", &[0; 78]].concat());
         let stts = boxed(b"stts", &words(&[0, 1, 75, 1000]));
-        let minf = boxed(b"minf", &boxed(b"stbl", &[stsd, stts].concat()));
+        // No samples of its own.
+        let empty = |kind, length| boxed(kind, &words(&vec![0; length]));
+        let places = [empty(b"stco", 2), empty(b"stsc", 2), empty(b"stsz", 3)].concat();
+        let minf = boxed(b"minf", &boxed(b"stbl", &[stsd, stts, places].concat()));
         let mdia = boxed(b"mdia", &[boxed(b"mdhd", &words(&[0, 0, 0, 30_000, 75_000])), hdlr, minf].concat());
         let trak = boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat());
         let item = boxed(b"\xa9nam", &boxed(b"data", &[&words(&[1, 0])[..], b"Clip"].concat()));
