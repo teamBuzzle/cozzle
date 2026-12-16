@@ -156,7 +156,8 @@ impl CozzleApp {
             session: tab.browser_session.as_deref() == want.session,
             named: tab.title.as_deref().map(|title| Some(title) == want.name),
         };
-        let typing = tab.kind != TabKind::Shell || mine || crate::policy::current().agent_tab_input();
+        // The same tabs that `tab send` may type into under that policy.
+        let typing = tab.kind != TabKind::Shell || tab.spawned_by == Some(me) || crate::policy::current().agent_tab_input();
         block(&facts).or((!typing).then_some("policy"))
     }
 
@@ -450,6 +451,23 @@ mod ui_tests {
         assert_ne!(a, b);
         let owner = app.read(cx, |a, _| a.find_tab(tab).map(|(w, t)| a.workspaces[w].tabs[t].spawned_by));
         assert_eq!(owner, Some(Some(two)), "the new agent may type into it");
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_send_does_not_make_the_tab_the_callers(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("reuse-refused");
+        let (app, one, two) = agents(cx, &repo);
+        let (tab, _) = new_tab(&app, cx, one, &[]);
+        let used = |cx: &mut TestAppContext| app.read(cx, |a, _| a.find_tab(tab).and_then(|(w, t)| a.workspaces[w].tabs[t].used.by));
+        let before = used(cx);
+        assert_ne!(before, Some(two));
+        let rx = app.command_later(cx, Some(two), &["tab", "send", &tab.to_string(), "ls"]);
+        assert_eq!(used(cx), before, "asked");
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+        app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Deny, cx));
+        test_ui::settle(cx, app.window);
+        assert!(rx.try_recv().expect("answered").is_err());
+        assert_eq!(used(cx), before, "refused");
     }
 
     #[gpui_kit::test]

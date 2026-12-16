@@ -2250,10 +2250,12 @@ mod ui_tests {
         assert!(app.command(cx, Some(other), &["tab", "send", &tab.to_string(), "1"]).is_err());
         let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
         app.command(cx, Some(other), &["ask-done", &done]).expect("ignored");
-        app.command(cx, None, &["ask-done", &done]).expect("ignored");
+        let unproved = app.command_with_key(cx, None, None, &["ask-done", &done]);
+        unproved.try_recv().expect("answered").expect("ignored");
         assert!(rx.try_recv().is_err() && typed(tab).is_empty());
         // Without a proved tab nothing may be typed for an answer.
-        assert!(app.command(cx, None, &["ask", &permission("s:claude:Bash:13").to_string()]).is_err());
+        let unproved = app.command_with_key(cx, None, None, &["ask", &permission("s:claude:Bash:13").to_string()]);
+        assert!(unproved.try_recv().expect("answered").is_err());
         assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
     }
 

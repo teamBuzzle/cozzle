@@ -29,7 +29,7 @@ page="http://127.0.0.1:$port/page.html"
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 CLI 환경을 남긴다.
 cat > "$tmp/zdot/.zshrc" <<RC
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
-  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
+  for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC

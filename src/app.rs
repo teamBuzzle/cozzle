@@ -86,6 +86,10 @@ mod app_media_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "cli_git.rs"]
+mod cli_git;
+#[path = "cli_pr.rs"]
+mod cli_pr;
 #[path = "settings_cli.rs"]
 mod settings_cli;
 #[path = "settings_view.rs"]

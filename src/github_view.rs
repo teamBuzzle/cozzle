@@ -7,6 +7,7 @@ use std::time::Instant;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use serde_json::{Value, json};
 
+use super::approval::Caller;
 use super::scm_view::{DiffView, Group};
 use super::*;
 use crate::github::{self as gh, CheckState, PrState, Refresh};
@@ -18,6 +19,8 @@ pub(super) struct GithubView {
     form: Option<Form>,
     issues: Issues,
     queue: gh::Queue,
+    /// The command that asked for a waiting issue, by number. Issues the user started have none.
+    asked_by: HashMap<u64, Caller>,
 }
 
 /// One repository's pull request, for the branch it is on.
@@ -1069,7 +1072,7 @@ impl CozzleApp {
                                 None => chip(SharedString::from(format!("issue-start-{n}")), tr("github.issues.start"), false)
                                     .tooltip(tip(tr("github.issues.start_tip")))
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_issue(start.clone(), window, cx).ok();
+                                        this.start_issue(start.clone(), None, window, cx).ok();
                                     }))
                                     .into_any_element(),
                             })
@@ -1167,8 +1170,15 @@ impl CozzleApp {
         self.open_pr_form(dir, Some((n, title)), window, cx);
     }
 
-    /// "Start" on an issue: queue it and start it now if a slot is free.
-    pub(super) fn start_issue(&mut self, issue: gh::Issue, window: &mut Window, cx: &mut Context<Self>) -> Result<bool, String> {
+    /// "Start" on an issue: queue it and start it now if a slot is free. `by` is the command that asked; without
+    /// it, the user did.
+    pub(super) fn start_issue(
+        &mut self,
+        issue: gh::Issue,
+        by: Option<Caller>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
         if worktree::max_agents() == 0 {
             self.alert(tr("policy.off"), String::new(), false);
             return Err(tr("policy.off").into());
@@ -1177,6 +1187,11 @@ impl CozzleApp {
         if !self.github.queue.push(issue) {
             return Err(tr_args("github.queue.already", &[("n", &n)]));
         }
+        // Also forgets who asked for an issue that was cancelled.
+        match by {
+            Some(by) => self.github.asked_by.insert(n, by),
+            None => self.github.asked_by.remove(&n),
+        };
         self.run_issue_queue(window, cx);
         cx.notify();
         Ok(self.github.queue.running.iter().any(|r| r.issue.number == n))
@@ -1186,7 +1201,12 @@ impl CozzleApp {
     /// frame, because starting a terminal needs the window.
     pub(super) fn run_issue_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(issue) = self.github.queue.next(worktree::max_agents()) {
-            match self.launch_issue(&issue, window, cx) {
+            // It may start long after the command that asked for it.
+            let launched = match self.github.asked_by.remove(&issue.number) {
+                Some(by) => by.acts(|| self.launch_issue(&issue, window, cx)),
+                None => self.launch_issue(&issue, window, cx),
+            };
+            match launched {
                 Ok(tab) => self.github.queue.started(issue, tab, Instant::now()),
                 Err(error) => self.alert(tr_args("github.issue.failed", &[("n", &issue.number)]), error, true),
             }
@@ -1204,7 +1224,10 @@ impl CozzleApp {
         if !crate::policy::current().agent_allowed(agent) {
             return Err(tr("policy.off").into());
         }
-        crate::agent_bin::find(agent).ok_or_else(|| tr("github.issue.no_agent").to_owned())?;
+        let found = crate::agent_bin::find(agent);
+        #[cfg(test)]
+        let found = test_ui::fake_program(agent).or(found);
+        found.ok_or_else(|| tr("github.issue.no_agent").to_owned())?;
         Ok(agent)
     }
 
@@ -1287,7 +1310,7 @@ impl CozzleApp {
 
     // ---------- `cozzle pr` and `cozzle issue` ----------
 
-    fn caller_repo(&self, caller: Option<(usize, usize)>, cx: &App) -> Result<(PathBuf, String), String> {
+    pub(super) fn caller_repo(&self, caller: Option<(usize, usize)>, cx: &App) -> Result<(PathBuf, String), String> {
         let w = caller.map_or(self.active_workspace, |(w, _)| w);
         let cwd = caller
             .and_then(|(w, t)| {
@@ -1324,7 +1347,7 @@ impl CozzleApp {
             .and_then(|e| e.status.clone()?.ok());
         let what = args.word(1).unwrap_or("status").to_owned();
         if !matches!(what.as_str(), "status" | "checks" | "comments") {
-            return Err("pr status|checks|comments".into());
+            return Err("pr status|checks|comments|create|merge".into());
         }
         cx.background_spawn(async move {
             let answer: Result<Value, String> = (|| {
@@ -1395,6 +1418,7 @@ impl CozzleApp {
                     .word(2)
                     .and_then(|w| w.trim_start_matches('#').parse().ok())
                     .ok_or("issue start <number>")?;
+                let by = Caller::now(self.caller_id(caller));
                 cx.spawn_in(window, async move |this, cx| {
                     let found = cx.background_spawn(async move { gh::view_issue(&slug, n) }).await;
                     let answer = match found {
@@ -1402,7 +1426,7 @@ impl CozzleApp {
                         Ok(issue) => this
                             .update_in(cx, |this, window, cx| {
                                 let issue = gh::Issue { origin, ..issue };
-                                this.start_issue(issue, window, cx).map(|started| {
+                                this.start_issue(issue, Some(by), window, cx).map(|started| {
                                     let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
                                     json!({ "issue": n, "started": started, "tab": tab })
                                 })
