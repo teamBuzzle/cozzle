@@ -162,7 +162,7 @@ pub fn limits() -> Limits {
     limits
 }
 
-fn decode(path: &Path, bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, Problem> {
+fn decode(path: &Path, mut bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, Problem> {
     let format = match image::guess_format(&bytes) {
         Ok(ImageFormat::Avif) => None,
         Ok(format) => Some(format),
@@ -186,6 +186,14 @@ fn decode(path: &Path, bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, 
         set_name(details);
         return picture;
     };
+    if format == ImageFormat::Ico {
+        bytes = icon_picture(bytes).ok_or(Problem::Corrupt)?;
+        if bytes.starts_with(PNG) {
+            let picture = decode(path, bytes, details);
+            set_name(details);
+            return picture;
+        }
+    }
     let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     reader.limits(limits());
     let mut decoder = reader.into_decoder()?;
@@ -211,6 +219,28 @@ fn decode(path: &Path, bytes: Vec<u8>, details: &mut Fields) -> Result<Picture, 
     let is_transparent = frames.iter().any(|f| f.buffer().pixels().any(|p| p[3] < 255));
     let frames: Vec<Frame> = frames.into_iter().map(to_bgra).collect();
     Ok(Picture { image: Arc::new(RenderImage::new(frames)), width: width as f32, height: height as f32, is_transparent })
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// The best picture of an icon: a PNG file, or an icon with that one picture. The icon decoder reads
+/// an embedded PNG with no limit on memory, so it must never see one.
+fn icon_picture(mut bytes: Vec<u8>) -> Option<Vec<u8>> {
+    const HEAD: usize = 6;
+    const ENTRY: usize = 16;
+    let count = usize::from(u16::from_le_bytes([*bytes.get(4)?, *bytes.get(5)?]));
+    let entries = bytes.get(HEAD..HEAD + count * ENTRY)?.as_chunks::<ENTRY>().0;
+    let side = |n: u8| if n == 0 { 256 } else { u32::from(n) };
+    let best = *entries.iter().max_by_key(|e| (u16::from_le_bytes([e[6], e[7]]), side(e[0]) * side(e[1])))?;
+    let start = u32::from_le_bytes([best[12], best[13], best[14], best[15]]) as usize;
+    // Inside the list of pictures, the change below could turn other data into a PNG.
+    let picture = bytes.get(start..).filter(|_| start >= HEAD + count * ENTRY)?;
+    if picture.starts_with(PNG) {
+        return Some(picture.to_vec());
+    }
+    bytes[4..HEAD].copy_from_slice(&[1, 0]);
+    bytes[HEAD..HEAD + ENTRY].copy_from_slice(&best);
+    Some(bytes)
 }
 
 fn reduced(image: DynamicImage) -> DynamicImage {
@@ -674,6 +704,71 @@ pub mod tests {
         let mut gif = encoded(ImageFormat::Gif, 1, 1);
         gif[6..10].copy_from_slice(&[0xff; 4]);
         assert_eq!(dir.load("a.gif", &gif).picture.err(), Some(Problem::TooLarge));
+    }
+
+    /// An icon whose list names the size, depth and place of each picture.
+    fn icon(pictures: &[(u8, u16, &[u8])]) -> Vec<u8> {
+        let mut head = [&[0, 0, 1, 0][..], &(pictures.len() as u16).to_le_bytes()].concat();
+        let mut data: Vec<u8> = Vec::new();
+        for (side, depth, picture) in pictures {
+            let start = 6 + pictures.len() * 16 + data.len();
+            head.extend([*side, *side, 0, 0, 1, 0]);
+            head.extend(depth.to_le_bytes());
+            head.extend((picture.len() as u32).to_le_bytes());
+            head.extend((start as u32).to_le_bytes());
+            data.extend(*picture);
+        }
+        head.extend(data);
+        head
+    }
+
+    #[test]
+    fn a_png_in_an_icon_has_the_limits_of_a_png() {
+        // A color profile of zeros: each 13 bytes unpack to 2064. 4 MB, so the test stays fast.
+        const UNPACKED: u64 = 4 * 1024 * 1024;
+        let repeats = UNPACKED as usize / 2064 + 1;
+        let length = 1 + repeats * 2064;
+        // One zero, then "copy 258 bytes from one byte back" in the fixed code (RFC 1951), 13 bits each.
+        let mut bits = vec![true, true, false];
+        bits.extend([false, false, true, true, false, false, false, false]);
+        for _ in 0..repeats * 8 {
+            bits.extend([true, true, false, false, false, true, false, true, false, false, false, false, false]);
+        }
+        bits.extend([false; 7]);
+        let pack = |bits: &[bool]| bits.iter().rev().fold(0, |byte, bit| byte << 1 | u8::from(*bit));
+        let mut profile = b"a\0\0\x78\x01".to_vec();
+        profile.extend(bits.chunks(8).map(pack));
+        profile.extend((((length % 65521) as u32) << 16 | 1).to_be_bytes());
+        let mut chunk = (profile.len() as u32).to_be_bytes().to_vec();
+        chunk.extend(b"iCCP");
+        chunk.extend(&profile);
+        chunk.extend(crc(&chunk[4..]).to_be_bytes());
+        let mut bomb = encoded(ImageFormat::Png, 16, 16);
+        bomb.splice(33..33, chunk);
+
+        let profile_of = |limits| PngDecoder::with_limits(Cursor::new(&bomb), limits).ok()?.icc_profile().ok()?;
+        assert!(profile_of(Limits::no_limits()).is_some_and(|p| p.len() > UNPACKED as usize), "it unpacks");
+        let mut less = limits();
+        less.max_alloc = Some(UNPACKED);
+        assert_eq!(profile_of(less), None, "the limit covers the profile");
+
+        let small = encoded(ImageFormat::Png, 8, 8);
+        let file = icon(&[(8, 32, &small), (16, 32, &bomb)]);
+        assert_eq!(icon_picture(file.clone()).as_deref(), Some(&bomb[..]), "read as a PNG");
+        let loaded = Folder::new().load("a.ico", &file);
+        assert!(loaded.picture.is_ok_and(|p| p.width == 16.));
+        assert!(loaded.details.contains(&("format", "ICO".into())));
+
+        // The icon decoder gets a list of one, so it cannot choose the PNG by itself.
+        let plain = icon(&[(16, 8, &bomb), (16, 32, b"(\0\0\0 a bitmap")]);
+        let left = icon_picture(plain).expect("an icon");
+        assert_eq!((left[4], left[6 + 6]), (1, 32));
+        // A picture inside the list: copying the entry must not make a PNG of it.
+        let mut inside = icon(&[(16, 8, b"-"), (1, 1, b"-")]);
+        inside[22..30].copy_from_slice(PNG);
+        inside[34..38].copy_from_slice(&6u32.to_le_bytes());
+        assert_eq!(icon_picture(inside), None);
+        assert_eq!(icon_picture(b"\0\0\x01\0\x05\0".to_vec()), None);
     }
 
     fn crc(data: &[u8]) -> u32 {
