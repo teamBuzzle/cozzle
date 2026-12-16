@@ -134,3 +134,5 @@ rpm:
   group: Development/Tools
   packager: Buzzle team <teamBuzzle@users.noreply.github.com>
   compression: xz
+  # A fixed name instead of the build machine's, so the same files give the same .rpm bytes.
+  buildhost: cozzle
