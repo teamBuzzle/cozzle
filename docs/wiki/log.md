@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Note**: no page changed. The x86_64 Linux build of v0.29.0 needs glibc 2.43, because its build machine moved to a newer Ubuntu, while the pages promise 2.39. The release workflow now builds on Ubuntu 24.04 again, and packaging stops when a program needs a newer glibc than promised.
 * **Update**: releases carry a `.deb` and an `.rpm` for x86_64 and aarch64. Getting Started (EN and KO) has a section on installing, updating and removing them, with the tested systems. Platform Support, Security and Privacy, Releases and Versioning and Enterprise and Security Review say how such an install updates and how to check a package. The mapped landing pages (`/설치`, the install and update page, supported platforms, security, releases and organizations) need the same facts when the first release with packages is out. The apt and dnf repositories are not mentioned until they are live (`docs/MAINTAINING.md`, Linux package repositories).
 * **Update**: Terminal (EN and KO) has a new section on dropping files onto a terminal: which terminal takes them, what a shell, Claude Code, Codex, a remote and a container terminal get, and how file names are quoted. Pasting copied files follows the same rules. The mapped landing page, `/문서/사용-방법/터미널-쓰기`, still needs these facts in Korean and English.
 * **Update**: Reliability and Supply Chain (EN and KO): one check, `ci`, sums up the others; macOS starts after Linux passed; a job without a runner starts again; coverage and the full checks run daily.

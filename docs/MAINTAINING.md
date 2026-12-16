@@ -135,7 +135,7 @@ A release carries a `.deb` and an `.rpm` per architecture. A second repository, 
 | `src/update/install.rs` (`Method::Package`) | The app leaves updates of a package install to apt or dnf |
 
 - The rpm files in the repository are signed copies, so their checksums differ from the release files. The `.deb` files are the release files unchanged.
-- Supported: the images `scripts/check-linux-packages.sh` installs on (Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45). The floor is glibc 2.39, the build system's version. Change the wiki and READMEs when the list changes.
+- Supported: the images `scripts/check-linux-packages.sh` installs on (Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45). The floor is glibc 2.39, the build system's version. `scripts/package-linux.sh` refuses programs that need a newer one. Change the wiki and READMEs when the list changes.
 - The app offers the upgrade command in a terminal only when the repository file is there under the name in the install steps below (`repository_file` in `src/update/install.rs`). Otherwise it opens the release page.
 - Creating the hosting repository, once, from a cozzle checkout (the `gh` sign-in needs the `workflow` scope):
 

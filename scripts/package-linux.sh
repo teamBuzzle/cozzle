@@ -44,6 +44,13 @@ for file in cozzle cozzle-cli "cozzle-hook-linux-$arch" cozzle.desktop cozzle.pn
   [ -f "$src/$file" ] || fail "missing $file in $src"
 done
 
+# The packages promise glibc 2.39 (packaging/linux/nfpm.yaml). A newer build system would link newer
+# symbols, and the package would install where the app cannot start.
+for file in cozzle cozzle-cli; do
+  needs=$(LC_ALL=C grep -a -o 'GLIBC_2\.[0-9]*' "$src/$file" | cut -d. -f2 | sort -n | tail -n 1)
+  [ "${needs:-0}" -le 39 ] || fail "$file needs glibc 2.$needs, but the packages promise 2.39"
+done
+
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 

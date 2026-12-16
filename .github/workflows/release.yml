@@ -305,8 +305,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Never `-latest`: the build system's glibc is the oldest one the binaries run on.
           - arch: x86_64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
