@@ -68,7 +68,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 
 ## Common rules
 
-- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. An ID can change when cozzle restarts.
+- `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. A missing or empty ID is an error, never `self`, so a script with an unset variable does not act on its own tab. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
 - Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
@@ -102,7 +102,9 @@ Terminal tabs:
 - `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask` or `blocked`. A finished program closes its tab, so there is no exit code to read.
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
-- `tab close` never asks you, even when the tab runs a program; the close confirmation is only for tabs you close yourself.
+- `tab close` never asks you, even when the tab runs a program; the close confirmation is only for tabs you close yourself. It ends the shell and its programs (see [Terminal](Terminal.md)).
+- `tab close` on the calling tab (`self` or its ID) is refused while a program such as an agent runs in it, so an agent cannot end its own session by mistake. At a shell prompt it works.
+- `tab new` prints the tab ID as `id:` and `tab:`. `browser open` prints `tab:`.
 
 ### Typing into other tabs
 
@@ -162,8 +164,8 @@ cozzle worktree list                    # branch, path, changes, workspace, base
 cozzle worktree diff [branch] [--stat]  # changes since the base branch
 cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
 cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout
-cozzle worktree merge [branch] [--close-others [--yes]]  # merge into the repository's current branch, then remove the worktree and `branch -d`
-cozzle worktree remove [branch] [--yes] # remove the worktree, keep the branch
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree; merge into the repository's current branch, then remove the worktree and `branch -d`
+cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch
 ```
 
 Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.

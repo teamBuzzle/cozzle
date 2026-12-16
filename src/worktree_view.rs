@@ -403,11 +403,17 @@ impl CozzleApp {
         };
         let pick = |word: Option<&str>| -> Result<PathBuf, String> {
             match word {
+                None | Some("self") if worktree::origin_of(&here).is_some() => Ok(here.clone()),
+                None | Some("self") => Err("worktree merge|remove|diff <branch>".into()),
                 Some(branch) => find(branch),
-                None if worktree::origin_of(&here).is_some() => Ok(here.clone()),
-                None => Err("worktree merge|remove|diff <branch>".into()),
             }
         };
+        // These close a worktree, so an unset variable in a script must not mean this one.
+        if let Some(op @ ("merge" | "remove")) = args.word(1)
+            && args.word(2).is_none_or(str::is_empty)
+        {
+            return Err(format!("missing branch: worktree {op} <branch|self> (self: this worktree)"));
+        }
         match args.word(1) {
             Some("new") => {
                 let agent = args.flags.get("--agent").map(String::as_str);
@@ -1210,6 +1216,12 @@ mod ui_tests {
         let app = test_ui::open_app(cx, &[&repo.work]);
         let made = app.command(cx, None, &["worktree", "new", "self"]).unwrap();
         let tab = made["tab"].as_u64().unwrap() as usize;
+        for op in ["merge", "remove"] {
+            for args in [&["worktree", op][..], &["worktree", op, ""]] {
+                let error = app.command(cx, Some(tab), args).unwrap_err();
+                assert!(error.contains("<branch|self>"), "{error}");
+            }
+        }
         let refused = app.command(cx, Some(tab), &["worktree", "take", "self", "a.txt"]);
         assert!(refused.is_err_and(|e| e.contains("this worktree")));
         // Inside a worktree, merge without a branch means this one.

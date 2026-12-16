@@ -238,6 +238,76 @@ fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-tabnoid");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    for op in [
+        "close", "select", "focus", "split", "rename", "run", "send", "clear", "read", "status", "cwd",
+        "save", "reload", "move",
+    ] {
+        for args in [&["tab", op][..], &["tab", op, ""], &["tab", op, "", "x"]] {
+            let error = app.command(cx, Some(me), args).unwrap_err();
+            assert!(error.contains(&format!("tab {op} <id")), "{args:?}: {error}");
+        }
+    }
+    assert_eq!(ids(&app, cx, 0), [me], "the calling tab stays");
+    assert!(app.command(cx, Some(me), &["workspace", "close", ""]).is_err());
+    let error = app.command(cx, Some(me), &["browser", "open", "--tab", "", "https://example.com"]).unwrap_err();
+    assert!(error.contains("--tab <id>"), "{error}");
+    assert_eq!(ids(&app, cx, 0), [me], "no new tab either");
+}
+
+#[gpui_kit::test]
+fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) {
+    let repo = Repo::new("cmd-closeself");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let me = ids(&app, cx, 0)[0];
+    app.started(cx, me);
+    let made = app.command(cx, Some(me), &["tab", "new"]).unwrap();
+    assert_eq!(made["tab"], made["id"], "the id under the name `browser open` uses");
+    let own = made["tab"].as_u64().unwrap() as usize;
+    app.started(cx, own);
+    let front = |app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &'static str| {
+        test_ui::shell_runs(id, Some((42, name)));
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
+            })
+        });
+    };
+    front(&app, cx, me, "claude");
+    front(&app, cx, own, "make");
+    for id in ["self".to_owned(), me.to_string()] {
+        let error = app.command(cx, Some(me), &["tab", "close", &id]).unwrap_err();
+        assert!(error.contains("claude"), "{error}");
+    }
+    assert!(app.read(cx, |a, _| a.find_tab(me).is_some()));
+    // A tab the agent opened closes without a question, and its shell is ended.
+    app.command(cx, Some(me), &["tab", "close", &own.to_string()]).unwrap();
+    assert!(app.read(cx, |a, _| a.find_tab(own).is_none()));
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(own));
+    assert!(!test_ui::shell_closed(me));
+    // Typed at the prompt, only the command itself is in front.
+    front(&app, cx, me, "cozzle-cli");
+    app.command(cx, Some(me), &["tab", "close", "self"]).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(me));
+}
+
+#[gpui_kit::test]
+fn closing_a_workspace_ends_its_shells(cx: &mut TestAppContext) {
+    let (a, b) = (Repo::new("cmd-wsend-a"), Repo::new("cmd-wsend-b"));
+    let app = test_ui::open_app(cx, &[&a.work, &b.work]);
+    let id = ids(&app, cx, 1)[0];
+    app.command(cx, None, &["workspace", "select", "2"]).unwrap();
+    app.started(cx, id);
+    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(id));
+}
+
+#[gpui_kit::test]
 fn workspace_open_select_list_and_close(cx: &mut TestAppContext) {
     let (a, b) = (Repo::new("cmd-ws-a"), Repo::new("cmd-ws-b"));
     let app = test_ui::open_app(cx, &[&a.work]);
@@ -559,6 +629,7 @@ fn team_commands_act_only_for_a_proven_leader(cx: &mut TestAppContext) {
     let me = leader.to_string();
     for op in ["title", "kill", "keys", "respawn"] {
         assert!(team(&app, cx, &["team", op, &me], key.clone()).is_err(), "{op}");
+        assert!(team(&app, cx, &["team", op], key.clone()).unwrap_err().contains("missing tab id"), "{op}");
     }
     assert!(team(&app, cx, &["team", "respawn", &target], key.clone()).is_err(), "needs --run");
     app.started(cx, mate_id);

@@ -309,6 +309,7 @@ struct FakeIo {
     sink: Option<gpui_cn::terminal::ByteSink>,
     typed: Vec<u8>,
     exit: Option<i32>,
+    closed: bool,
     foreground: Option<gpui_cn::terminal::ForegroundProcess>,
 }
 
@@ -353,7 +354,9 @@ impl gpui_cn::terminal::ByteHandle for FakeHandle {
         Ok(code.map(|c| gpui_cn::terminal::ExitStatus::new(Some(c), None::<String>)))
     }
 
-    fn close(&self) {}
+    fn close(&self) {
+        fake(self.0, |io| io.closed = true);
+    }
 
     fn foreground(&self) -> Option<gpui_cn::terminal::ForegroundProcess> {
         fake(self.0, |io| io.foreground.clone())
@@ -391,6 +394,11 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
 /// Everything the app typed into the fake shell of tab `tab`.
 pub(crate) fn typed(tab: usize) -> String {
     fake(tab, |io| String::from_utf8_lossy(&io.typed).into_owned())
+}
+
+/// Whether the app ended the fake shell of tab `tab`.
+pub(crate) fn shell_closed(tab: usize) -> bool {
+    fake(tab, |io| io.closed)
 }
 
 /// Ends the fake shell of tab `tab` with `code`.

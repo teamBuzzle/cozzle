@@ -69,8 +69,9 @@ struct Host {
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
     next: AtomicU64,
     ever: AtomicBool,
-    /// Spawns not yet in `sessions`; the host must not exit under them. Changed with `sessions` locked.
-    spawning: AtomicUsize,
+    /// Spawns not yet in `sessions` (changed with `sessions` locked) and hang-ups still under way;
+    /// the host must not exit under them.
+    busy: AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -111,8 +112,22 @@ fn finish(host: &Host, id: u64, s: &Session, status: Option<portable_pty::ExitSt
     }
 }
 
+/// How long hung up programs may take to finish before `behind_login::hang_up` kills them.
+#[cfg(target_os = "macos")]
+const HANG_UP_GRACE: Duration = Duration::from_secs(5);
+
 /// Hangs up the shell's process group like a closed terminal, then makes sure the shell ends.
-fn hang_up(s: &Session) {
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn hang_up(host: &Arc<Host>, s: &Session) {
+    // Once the shell was waited for, its pid may belong to another program. A held lock means it is
+    // still being waited for.
+    if let Ok(mut child) = s.child.try_lock()
+        && matches!(child.try_wait(), Ok(Some(_)))
+    {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    behind_login::hang_up(host, s);
     // Windows has no process groups; closing the ConPTY in `finish` ends the console's programs.
     #[cfg(unix)]
     if let Ok(pgid) = libc::pid_t::try_from(s.pid)
@@ -122,6 +137,102 @@ fn hang_up(s: &Session) {
         unsafe { libc::killpg(pgid, libc::SIGHUP) };
     }
     let _ = lock(&s.child).kill();
+}
+
+/// The macOS login shell runs as a child of `/usr/bin/login`, in its own process group, so a signal to
+/// the group the host started reaches only `login`. This hangs up the shell (which hangs up its jobs)
+/// and the terminal's foreground program, and kills what is left of those after `HANG_UP_GRACE`.
+#[cfg(target_os = "macos")]
+mod behind_login {
+    use super::{Arc, HANG_UP_GRACE, Host, Instant, Ordering, Session, describe, lock};
+    use std::time::Duration;
+
+    const MAX_PIDS: usize = 1024;
+
+    pub(super) fn hang_up(host: &Arc<Host>, s: &Session) {
+        let Some(leader) = libc::pid_t::try_from(s.pid).ok().filter(|pid| *pid > 0) else {
+            return;
+        };
+        let groups = groups(s, leader);
+        for pid in members(&groups, leader) {
+            signal(pid, libc::SIGHUP);
+        }
+        host.busy.fetch_add(1, Ordering::Relaxed);
+        let host = host.clone();
+        std::thread::spawn(move || {
+            end_stragglers(&groups, leader);
+            host.busy.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+
+    fn end_stragglers(groups: &[libc::pid_t], leader: libc::pid_t) {
+        let deadline = Instant::now() + HANG_UP_GRACE;
+        while Instant::now() < deadline {
+            if members(groups, leader).is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // A program that ignores the hang-up (`nohup`) was meant to outlive the terminal.
+        for pid in members(groups, leader).into_iter().filter(|pid| !ignores_hang_up(*pid)) {
+            signal(pid, libc::SIGKILL);
+        }
+    }
+
+    /// The foreground group, and the shell's when `login` started it.
+    fn groups(s: &Session, leader: libc::pid_t) -> Vec<libc::pid_t> {
+        let mut groups: Vec<_> = lock(&s.master).as_ref().and_then(|m| m.process_group_leader()).into_iter().collect();
+        if describe(leader).is_some_and(|(name, ..)| name == "login") {
+            // SAFETY: the buffer and its size in bytes match; getpgid only reads.
+            let shells = pids(|buf, size| unsafe { libc::proc_listchildpids(leader, buf, size) });
+            groups.extend(shells.into_iter().map(|pid| unsafe { libc::getpgid(pid) }));
+        }
+        groups.retain(|group| *group > 0 && *group != leader);
+        groups.sort_unstable();
+        groups.dedup();
+        groups
+    }
+
+    /// Processes of `groups` that are in this terminal's session now, so a reused number is never hit.
+    fn members(groups: &[libc::pid_t], leader: libc::pid_t) -> Vec<libc::pid_t> {
+        groups
+            .iter()
+            // SAFETY: the buffer and its size in bytes match; getsid only reads.
+            .flat_map(|group| pids(|buf, size| unsafe { libc::proc_listpgrppids(*group, buf, size) }))
+            .filter(|pid| unsafe { libc::getsid(*pid) } == leader)
+            .collect()
+    }
+
+    fn pids(list: impl FnOnce(*mut libc::c_void, libc::c_int) -> libc::c_int) -> Vec<libc::pid_t> {
+        let mut pids: Vec<libc::pid_t> = vec![0; MAX_PIDS];
+        list(pids.as_mut_ptr().cast(), size_of_val(pids.as_slice()) as libc::c_int);
+        pids.retain(|pid| *pid > 0);
+        pids
+    }
+
+    fn signal(pid: libc::pid_t, signal: libc::c_int) {
+        // SAFETY: a plain signal; `members` just found the process in this terminal's session.
+        unsafe { libc::kill(pid, signal) };
+    }
+
+    /// Whether the process ignores SIGHUP. One that cannot be read counts as ignoring it.
+    fn ignores_hang_up(pid: libc::pid_t) -> bool {
+        // `struct kinfo_proc` (sys/sysctl.h), which the libc crate does not define: its size and the
+        // offsets of `p_pid` and `p_sigignore`.
+        const SIZE: usize = 648;
+        const PID: usize = 40;
+        const IGNORED: usize = 232;
+        let mut info = [0u8; SIZE];
+        let mut len = SIZE;
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+        // SAFETY: the kernel writes at most `len` bytes, the size of the buffer.
+        let result = unsafe {
+            libc::sysctl(mib.as_mut_ptr(), 4, info.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+        };
+        let word = |at: usize| u32::from_ne_bytes([info[at], info[at + 1], info[at + 2], info[at + 3]]);
+        let is_read = result == 0 && len == SIZE && i64::from(word(PID)) == i64::from(pid);
+        !is_read || word(IGNORED) & (1 << (libc::SIGHUP - 1)) != 0
+    }
 }
 
 pub fn run() -> ExitCode {
@@ -218,7 +329,7 @@ fn serve() -> std::io::Result<()> {
                 let ever = host.ever.load(Ordering::Relaxed);
                 let live = lock(&host.sessions);
                 if live.is_empty()
-                    && host.spawning.load(Ordering::Relaxed) == 0
+                    && host.busy.load(Ordering::Relaxed) == 0
                     && (ever || started.elapsed() > IDLE)
                 {
                     let _ = std::fs::remove_file(&socket);
@@ -321,7 +432,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 }
                 "kill" => {
                     if let Some(s) = &session {
-                        hang_up(s);
+                        hang_up(host, s);
                     }
                 }
                 "list" => {
@@ -331,7 +442,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                 "shutdown" => {
                     let all: Vec<_> = lock(&host.sessions).values().cloned().collect();
                     for s in all {
-                        hang_up(&s);
+                        hang_up(host, &s);
                     }
                 }
                 _ => {}
@@ -425,16 +536,16 @@ fn tab_key_of(m: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Runs a spawn counted in `spawning`, so the monitor does not exit while the shell is being started
+/// Runs a spawn counted in `busy`, so the monitor does not exit while the shell is being started
 /// (the session is listed only after it runs).
 fn spawning<T>(host: &Host, f: impl FnOnce() -> T) -> T {
     {
         let _sessions = lock(&host.sessions);
-        host.spawning.fetch_add(1, Ordering::Relaxed);
+        host.busy.fetch_add(1, Ordering::Relaxed);
     }
     let result = f();
     let _sessions = lock(&host.sessions);
-    host.spawning.fetch_sub(1, Ordering::Relaxed);
+    host.busy.fetch_sub(1, Ordering::Relaxed);
     result
 }
 
@@ -927,7 +1038,7 @@ mod tests {
         let (id, s, app) = start(&host, "printf 'ready:%s;' \"$COZZLE_TERM\"; read x; echo got:$x; exit 3");
         assert!(lock(&host.sessions).contains_key(&id));
         assert!(host.ever.load(Ordering::Relaxed));
-        assert_eq!(host.spawning.load(Ordering::Relaxed), 0);
+        assert_eq!(host.busy.load(Ordering::Relaxed), 0);
         let (text, _) = read_until(&app, |t, _| t.contains("ready:"));
         // The shell knows its own terminal number.
         assert!(text.contains(&format!("ready:{id};")), "{text:?}");
@@ -957,7 +1068,7 @@ mod tests {
         let fg = lock(&s.fg).clone().unwrap();
         assert_eq!((fg["t"].as_str(), fg["name"].as_str()), (Some("fg"), Some("sleep")));
         assert_eq!(fg["argv"], json!(["sleep", "100"]));
-        hang_up(&s);
+        hang_up(&host, &s);
         let (_, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "exit"));
         assert!(messages.contains(&fg), "{messages:?}");
         let exit = messages.iter().find(|v| v["t"] == "exit").unwrap();
@@ -979,7 +1090,7 @@ mod tests {
         assert_eq!(lock(&s.status).as_ref(), Some(&want));
         assert!(messages.contains(&want));
         assert!(!working(&s, Instant::now()), "a shell is no agent at work");
-        hang_up(&s);
+        hang_up(&host, &s);
     }
 
     #[test]
