@@ -860,10 +860,7 @@ fn tabs_an_agent_opens_name_that_agent_as_their_owner(cx: &mut TestAppContext) {
     run_claude(&app, cx, agent);
     let made = app.command(cx, Some(agent), &["tab", "new", "--name", "server"]).unwrap();
     let server = made["id"].as_u64().unwrap() as usize;
-    // No web view starts in tests: the tab `browser open` makes next has a failed page.
-    app.act(cx, |a, _, _| {
-        a.browser_failed.insert(crate::workspace::Tab::next_id(), "no webview".into());
-    });
+    // No web view starts in tests: the tab stays and shows a failed page.
     assert!(app.command(cx, Some(agent), &["browser", "open", "https://example.com/"]).is_err());
     let list = app.command(cx, None, &["tab", "list"]).unwrap();
     let tabs = list.as_array().unwrap();

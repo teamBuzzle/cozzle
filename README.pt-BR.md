@@ -94,7 +94,6 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <h3>Navegador integrado</h3>
       <p>As abas do navegador usam a visualização web do sistema, e os agentes controlam a mesma aba que você está olhando. Eles abrem páginas, clicam, digitam, leem o console e a rede, e desenham caixas, setas e rótulos para mostrar do que estão falando. Entre uma vez e todas as abas continuam conectadas, mesmo depois de reiniciar.</p>
       <ul>
-        <li>Os desenhos continuam na página depois de recarregar ou reiniciar, até a aba ir para outro endereço ou o agente apagá-los.</li>
         <li><b>Modo Design</b>: clique em um elemento e descreva a mudança; seu agente recebe o seletor, os estilos e uma captura.</li>
         <li>Tamanhos de dispositivo para celular, tablet, PC e TV, e ferramentas de página (WebMCP) quando um site as oferece para agentes, com um selo WebMCP na barra de endereço que mostra a lista.</li>
         <li>Formulários que um site marca para agentes também viram ferramentas de página: o agente preenche o formulário, e você confere e envia, a menos que o site permita o envio. Se as ferramentas de página de um site estiverem mal configuradas, o cozzle mostra os problemas ao agente e no console da página.</li>
@@ -107,7 +106,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       </ul>
       <p><a href="docs/wiki/Browser.md">Mais →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Um agente trabalha no terminal e recarrega uma página local na aba do navegador ao lado"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Um agente trabalha no terminal e recarrega uma página local na aba do navegador ao lado"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="O selo WebMCP na barra de endereço, aberto com a lista de duas ferramentas que a página oferece: search_flights e book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,24 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
-        <li>As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local. Um SVG alterna entre imagem e texto.</li>
-        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Os erros vêm em linguagem simples e com uma saída: <b>Recarregar do disco</b> ou <b>Manter minhas alterações</b> quando um arquivo mudou no disco, <b>Tentar novamente</b> quando um salvamento falha. Abas não salvas ficam marcadas e perguntam antes de fechar.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mais →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="O editor de arquivos mostra um problema na linha, e Corrigir com agente o envia para o agente"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Imagens</h3>
+      <p>Veja uma imagem sem sair do cozzle. As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local.</p>
+      <ul>
+        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
+        <li>Um SVG alterna entre imagem e texto.</li>
+        <li>As imagens que os mods do Claude Code desenham também aparecem no terminal.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">Mais →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="No terminal, um script lista as capturas de tela que salvou e a prévia de uma página de loja aparece abaixo do último caminho; ao lado, o visualizador mostra uma imagem de montanhas ao pôr do sol com seu tamanho, data da foto e câmera"></td>
   </tr>
   <tr>
     <td valign="top">
