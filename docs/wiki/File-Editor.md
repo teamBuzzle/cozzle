@@ -79,7 +79,7 @@ The bar under the image shows the file name, format, dimensions, size and date c
 
 ## Play a video
 
-Open an MP4, M4V, MOV or WebM file the same way as any file. It opens paused, with a play button, a seek bar, volume and full screen. `Space` plays and pauses. Sound stops when you switch to another tab.
+Open an MP4, M4V, MOV or WebM file the same way as any file. It opens paused, with a play button, a seek bar, volume and full screen. `Space` plays and pauses, `←` and `→` jump 5 seconds, `↑` and `↓` change the volume, and `F` switches full screen. Sound stops when you switch to another tab.
 
 | System | What plays |
 |---|---|

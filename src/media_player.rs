@@ -2,6 +2,7 @@
 //! read that file and nothing else, and it never starts playing by itself.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,12 +28,14 @@ const SOURCE: &str = "http://cozzle-media.localhost";
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 const SOURCE: &str = "cozzle-media:";
 
-/// What the page reports: `error:<MediaError code>`, or a key as JSON (`browser::page_key`).
+/// What the page reports: `error`, `no-picture` for a video of which only the sound plays, `full:true`
+/// and `full:false` when the player wants the whole window, or a key as JSON (`browser::page_key`).
 pub type Report = Box<dyn Fn(String)>;
 
 pub struct Player {
     pub view: Entity<WebView>,
     file: Arc<Mutex<PathBuf>>,
+    is_in_view: Cell<bool>,
 }
 
 impl Player {
@@ -41,7 +44,7 @@ impl Player {
         let view = crate::browser::build_view(|builder| page(builder, &file, report), None, window, cx)?;
         #[cfg(target_os = "macos")]
         allow_full_screen(&view);
-        let player = Self { view: gpui_kit::AppContext::new(cx, |_| view), file };
+        let player = Self { view: gpui_kit::AppContext::new(cx, |_| view), file, is_in_view: Cell::new(true) };
         #[cfg(target_os = "linux")]
         player.load(cx);
         Ok(player)
@@ -75,21 +78,21 @@ impl Player {
         self.view.read(cx).raw().webview().load_html(&html(&address, "file:"), Some(&address));
     }
 
-    pub fn play_or_pause(&self, cx: &App) {
-        let script = "{ const v = document.querySelector('video'); v?.paused ? v.play() : v?.pause(); }";
-        let _ = self.view.read(cx).raw().evaluate_script(script);
+    /// Does what the page does for a key of its `keys`.
+    pub fn press(&self, key: &str, cx: &App) {
+        let _ = self.view.read(cx).raw().evaluate_script(&format!("keys['{key}']()"));
     }
 
-    /// Hidden tabs fall silent.
-    pub fn set_shown(&self, shown: bool, cx: &App) {
+    /// Tabs out of view fall silent. A player under a menu (`is_covered`) only hides.
+    pub fn set_shown(&self, is_in_view: bool, is_covered: bool, cx: &App) {
         let view = self.view.read(cx);
-        if view.visible() == shown {
-            return;
+        if self.is_in_view.replace(is_in_view) && !is_in_view {
+            let _ = view.raw().evaluate_script("video.pause(); full(false)");
         }
-        if !shown {
-            let _ = view.raw().evaluate_script("document.querySelector('video')?.pause()");
+        let is_shown = is_in_view && !is_covered;
+        if view.visible() != is_shown {
+            let _ = view.set_visible(is_shown);
         }
-        let _ = view.set_visible(shown);
     }
 }
 
@@ -136,6 +139,51 @@ fn page<'a>(builder: wry::WebViewBuilder<'a>, file: &Arc<Mutex<PathBuf>>, report
     }
 }
 
+/// `keys` also serves `Player::press`. WebKit on macOS shows a full screen video in a window of its own;
+/// elsewhere, and where the system refuses, the app makes its window full screen.
+const SCRIPT: &str = r#"
+const video = document.querySelector("video");
+const send = (text) => window.ipc.postMessage(text);
+let isFilling = false;
+const fill = (on) => {
+  if (on !== isFilling) send("full:" + (isFilling = on));
+};
+const full = (on) => {
+  if (on) (video.requestFullscreen?.() ?? Promise.reject()).catch(() => fill(true));
+  else if (document.fullscreenElement) document.exitFullscreen();
+  else fill(false);
+};
+const turn = (by) => {
+  video.muted = false;
+  video.volume = Math.min(1, Math.max(0, video.volume + by));
+};
+const keys = {
+  " ": () => (video.paused ? video.play() : video.pause()),
+  arrowleft: () => (video.currentTime -= 5),
+  arrowright: () => (video.currentTime += 5),
+  arrowup: () => turn(0.1),
+  arrowdown: () => turn(-0.1),
+  f: () => full(!isFilling && !document.fullscreenElement),
+  escape: () => full(false),
+};
+if (!hasOwnWindow) document.addEventListener("fullscreenchange", () => fill(!!document.fullscreenElement));
+video.addEventListener("error", () => send("error"));
+video.addEventListener("loadedmetadata", () => video.videoWidth || send("no-picture"));
+addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  // The video's own controls know the other keys.
+  const isOurs = e.target !== video || key === "f" || key === "escape";
+  if (e.metaKey || e.ctrlKey) {
+    e.preventDefault();
+    const name = key.replace("arrow", "");
+    send(JSON.stringify({ kind: "key", key: name, cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey }));
+  } else if (isOurs && !e.altKey && !e.defaultPrevented && Object.hasOwn(keys, key)) {
+    e.preventDefault();
+    keys[key]();
+  }
+});
+"#;
+
 fn html(source: &str, allowed: &str) -> String {
     let back = u32::from(theme::background()) >> 8;
     let source = source.replace('&', "&amp;").replace('"', "&quot;");
@@ -144,21 +192,8 @@ fn html(source: &str, allowed: &str) -> String {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src {allowed}; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>html,body{{margin:0;height:100%;background:#{back:06x};overflow:hidden}}video{{width:100%;height:100%;outline:none}}</style>
 <video controls playsinline preload="metadata" src="{source}"></video>
-<script>
-const video = document.querySelector("video");
-const send = (text) => window.ipc.postMessage(text);
-video.addEventListener("error", () => send("error:" + (video.error ? video.error.code : 0)));
-addEventListener("keydown", (e) => {{
-  if (e.metaKey || e.ctrlKey) {{
-    e.preventDefault();
-    const key = e.key.toLowerCase().replace("arrow", "");
-    send(JSON.stringify({{ kind: "key", key, cmd: e.metaKey, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey }}));
-  }} else if (e.key === " " && e.target !== video) {{
-    e.preventDefault();
-    video.paused ? video.play() : video.pause();
-  }}
-}});
-</script>"#
+<script>const hasOwnWindow = {};{SCRIPT}</script>"#,
+        cfg!(target_os = "macos"),
     )
 }
 

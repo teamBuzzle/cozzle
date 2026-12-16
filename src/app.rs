@@ -4653,7 +4653,7 @@ impl CozzleApp {
                     });
                 }
                 if let Some(media) = &tab.media {
-                    media.read(cx).set_shown(self.is_shown(w, t) && !covered, cx);
+                    media.read(cx).set_shown(self.is_shown(w, t), covered, cx);
                 }
             }
         }
