@@ -162,6 +162,14 @@ Every request for your answer follows the same rules: an agent's permission, typ
 
 > **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
 
+## Settings changed by agents
+
+- `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
+- If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
+- With the audit log on, each answer is recorded as `cli.approval`.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can still edit your settings file itself, so keep the agent's own permission prompts on.
+
 ## Workspace settings file
 
 A `.cozzle/settings.json` in a repository can be written by someone else. cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only in your own settings (`~/.config/cozzle/settings.json`). cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#your-settings-and-project-overrides).

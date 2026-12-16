@@ -67,9 +67,11 @@ pub const ALLOWED_COMMANDS: &[&str] = &[
     "issue queue",
     "agents",
     "agent config",
+    "settings list",
+    "settings get",
+    "settings describe",
     "agent list",
     "agent sessions",
-    "settings",
     "notify",
     "browser ask",
 ];
@@ -348,7 +350,7 @@ mod tests {
         let risky = [
             "run", "send", "new", "close", "eval", "call", "login", "otp", "fill", "type",
             "click", "upload", "open", "storage", "cookies", "html", "dialog", "select",
-            "drag", "check", "workspace", "rebase",
+            "drag", "check", "workspace", "rebase", "set", "unset",
         ];
         for command in ALLOWED_COMMANDS {
             for word in command.split(' ') {
