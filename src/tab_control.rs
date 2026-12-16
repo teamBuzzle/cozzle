@@ -591,6 +591,7 @@ impl CozzleApp {
         let tab = &self.workspaces[w].tabs[t];
         let id = tab.id;
         if let Some(browser) = &tab.browser {
+            browser.read(cx).note_agent_move();
             browser.read(cx).reload(cx);
             return Ok(Value::Null);
         }

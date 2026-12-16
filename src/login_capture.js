@@ -38,12 +38,12 @@
   // Text next to a password that is none itself.
   const ABOUT_PASSWORD = /hint|question|answer|힌트|질문|답변|reset|find|찾기|mail|메일/i;
   const CODE =
-    /otp|2fa|mfa|one.?time|cvc|cvv|csc|card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)|暗証|カード|セキュリティ.?コード|認証.?(コード|番号)|验证码|驗證碼|支付|取款|银行卡|銀行卡|信用卡|安全码|tarjeta|c[oó]digo|pr[üu]fnummer|karte|code.de.s[ée]curit[ée]|carte|cart[ãa]o/i;
+    /otp|2fa|mfa|one.?time|cvc|cvv|csc|card.?(no($|[^a-z])|num|pin|pw|code)|card_?pass|(credit|debit|bank|gift).?card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|일회용|출금|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)|暗証|ワンタイム|使い捨て|一回限り|確認.?コード|カード|セキュリティ.?コード|認証.?(コード|番号)|验证码|驗證碼|校验码|校驗碼|一次性|动态|動態|交易密|支付.?密|取款|银行卡|銀行卡|信用卡|安全码|tarjeta|c[oó]digo(?!.?(de|do).?(usu|cliente))|un.solo.uso|din[áa]mica|pr[üu]fnummer|einmal-?(pass|kenn|code|pin)|geheimzahl|(sicherheits|best[äa]tigungs)code|(^|[^a-z])tan($|[^a-z])|(^|[^a-z])(kredit|bank|giro)?karten?($|n|[^a-z])|code.(de.(s[ée]curit|v[ée]rif)|secret|confid)|usage.unique|(^|[^a-z])carte($|[^a-z])|uso.[úu]nico|descart[áa]vel|cart[ãa]o/i;
   const CONFIRM =
     /confirm|again|repeat|re.?(type|enter)|verify|(pass\w*|pwd?)[-_]?(2|re|chk|check|ck|cf)($|[^a-z])|확인|재입력|다시|한번.?더/i;
   const CURRENT = /current|(^|[^a-z])old|old.?(pass|pw)|existing|현재|기존|이전/i;
   const NOT_ACCOUNT =
-    /name($|[^a-z])|nick|이름|성명|닉네임|별명|birth|생년|생일|addr|주소|street|zip|post.?code|우편|code|코드|인증.?번호|coupon|쿠폰|promo|추천|refer|recommend|invit|초대|search|검색|(^|[^a-z])q(uery)?($|[^a-z])|captcha|otp|card|카드|계좌|account.?n(o|um)|company|회사|상호/i;
+    /name($|[^a-z])|nick|이름|성명|닉네임|별명|birth|생년|생일|addr|주소|street|zip|post.?code|우편|code|코드|인증.?번호|coupon|쿠폰|promo|추천|refer|recommend|invit|초대|search|검색|(^|[^a-z])q(uery)?($|[^a-z])|card.?holder|계좌|account.?n(o|um)|company|회사|상호/i;
   const PHONE = /phone|mobile|(^|[^a-z])tel($|[^a-z])|휴대|전화|핸드폰|연락처/i;
   const ID = /아이디|계정|login|account|(user|member|mem|mb|cust).?id|(^|[^a-z])([a-z]{1,3}_)?id($|[^a-z])/i;
   const EMAIL = /e-?mail|메일/i;
@@ -80,7 +80,8 @@
   // Text fields with a value that could hold an account. Never a password shown as text.
   const accountFields = (inputs) =>
     inputs.filter(
-      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !saysPassword(i) && !saysCode(i) && i.value.trim()
+      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !saysPassword(i) &&
+        (i.value.includes("@") || !saysCode(i)) && i.value.trim()
     );
   // The field that surely holds the account: marked as username, then an id, then an email address.
   const accountField = (fields, password) => {

@@ -202,6 +202,27 @@ for (const code of [
   assert.strictEqual(submitted([code]), undefined, code.name);
   assert.strictEqual(submitted([text("login_id", "me"), code, pw("p")]).username, "me", code.name);
 }
+for (const label of [
+  "ワンタイムパスワード", "確認コード", "Einmalpasswort", "Geheimzahl", "Sicherheitscode", "Bestätigungscode", "TAN", "Kartennummer",
+  "一次性密码", "动态密码", "交易密码", "校验码", "일회용 비밀번호", "출금 비밀번호", "Contraseña de un solo uso", "Clave dinámica",
+  "Mot de passe à usage unique", "Code de vérification", "Code secret", "Numéro de carte", "Senha de uso único", "Gift card", "cardNumber",
+]) {
+  for (const code of [text("f1", "482913", { placeholder: label }), pw("482913", { placeholder: label })]) {
+    assert.strictEqual(submitted([code]), undefined, label);
+    const both = submitted([text("login_id", "me"), code, pw("p")]);
+    assert.deepStrictEqual([both.username, both.password], ["me", "p"], label);
+  }
+}
+// Names that only look like a code's.
+for (const account of [
+  text("signup-card-email", "me@a.test"), text("id", "me", { placeholder: "carter@example.com" }),
+  text("id", "me@a.test", { placeholder: "ricardo@example.com" }), text("id", "me", { placeholder: "支付宝账号" }),
+  text("id", "me", { placeholder: "Código de usuário" }),
+]) {
+  const m = submitted([account, pw("p", { name: "signup-card-password" }), pw("p", { name: "signup-card-password-confirm" })]);
+  assert.deepStrictEqual([m.username, m.password, m.isNew], [account.v, "p", true], `${account.name} ${account.placeholder}`);
+}
+assert.strictEqual(submitted([text("id", "me"), pw("p"), pw("p", { placeholder: "Passwort noch einmal eingeben" })]).password, "p");
 // An agent changed the page after the submit.
 {
   const p = page([text("id", "me"), pw("p"), pw("p")]);

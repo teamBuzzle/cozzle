@@ -247,7 +247,8 @@ struct TypedUsername {
 struct SignInMemory {
     /// Waiting for a sign that it worked.
     submitted: Option<Submitted>,
-    /// Seems to have worked, and the store is reading the saved password to compare it.
+    /// Seems to have worked, and the store is reading the saved password to compare it. Its `url` is the
+    /// page it led to.
     checking: Option<Submitted>,
     typed: Option<TypedUsername>,
     offer: Option<SaveOffer>,
@@ -305,10 +306,12 @@ impl SignInMemory {
         self.submitted.take_if(|s| commit || s.url != url)
     }
 
-    /// Forgets a name typed on another site than `url`. After `moved`, whose submit may still need it.
+    /// Forgets a name typed on another site than `url`, and a submit that led to another one. After
+    /// `moved`, whose submit may still need the name.
     fn leave_site(&mut self, url: &str) {
         let origin = crate::logins::origin_of(url);
         self.typed.take_if(|t| origin.as_ref() != Some(&t.origin));
+        self.checking.take_if(|s| origin != crate::logins::origin_of(&s.url));
     }
 
     /// The user answers the bar: takes it, and forgets the rest.
@@ -1072,8 +1075,8 @@ pub struct Browser {
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
     sign_in: SignInMemory,
-    /// An agent acted on the tab since the user's last submit, so a move may be the agent's.
-    agent_acted: Cell<bool>,
+    /// When an agent last acted on the tab: a move after that may be the agent's.
+    agent_acted: Cell<Option<Instant>>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1621,7 +1624,7 @@ impl Browser {
             #[cfg(not(script_world))]
             marks: Default::default(),
             sign_in: SignInMemory::default(),
-            agent_acted: Cell::new(false),
+            agent_acted: Cell::new(None),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2245,11 +2248,21 @@ impl Browser {
     /// 에이전트 명령이 이 탭을 다루기 직전에 부른다. 같은 웹뷰의 스크립트는 차례대로 돌아서
     /// 뒤따르는 에이전트 스크립트보다 먼저 페이지에 닿는다.
     pub fn mark_agent(&self, script: bool, cx: &App) {
-        self.agent_acted.set(true);
+        self.note_agent_move();
         self.run_script(&agent_mark_script(script), cx);
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
         #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
+    }
+
+    /// An agent is about to move the tab or answer its dialog. The next page is then no sign that the
+    /// user's submit worked.
+    pub fn note_agent_move(&self) {
+        self.agent_acted.set(Some(Instant::now()));
+    }
+
+    fn agent_acted_since(&self, at: Instant) -> bool {
+        self.agent_acted.get().is_some_and(|acted| acted >= at)
     }
 
     /// Takes in what the user did on a sign-in or sign-up form.
@@ -2259,7 +2272,6 @@ impl Browser {
                 // The address the tab shows, which follows in-page moves; the frame's
                 // request address may lag behind it and look like a move.
                 sign_in.url = self.url(cx);
-                self.agent_acted.set(false);
                 self.sign_in.submit(sign_in, &crate::logins::load());
                 self.forget_after(SUBMIT_FRESH, cx);
             }
@@ -2307,7 +2319,7 @@ impl Browser {
         }
         let url = self.url(cx);
         // Pages with user or extension scripts get no fill, and no save either.
-        let agent = sign_in.agent || self.agent_acted.get() || crate::extensions::injects_into(&sign_in.url);
+        let agent = sign_in.agent || self.agent_acted_since(sign_in.at) || crate::extensions::injects_into(&sign_in.url);
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
         let Some(account) = self.sign_in.account_for(&sign_in, &saved) else {
@@ -2337,6 +2349,7 @@ impl Browser {
         }
         let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
         let at = sign_in.at;
+        sign_in.url = url.clone();
         self.sign_in.checking = Some(sign_in);
         cx.spawn_in(window, async move |this, cx| {
             let saved = read.await;
@@ -2349,7 +2362,7 @@ impl Browser {
                 // The page may have its own sign-in or bar by now, or an agent acted on it.
                 let is_free = this.sign_in.offer.is_none()
                     && this.sign_in.submitted.is_none()
-                    && !this.agent_acted.get();
+                    && !this.agent_acted_since(at);
                 if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
                     this.show_offer(sign_in, url, window, cx);
                     cx.notify();
@@ -2426,8 +2439,10 @@ impl Browser {
             }
             let error = result.as_ref().err().cloned();
             this.update(cx, |this, cx| {
-                let is_same_site = crate::logins::origin_of(&this.url(cx)).as_ref() == Some(&offer.origin);
-                if this.sign_in.offer.is_none() && is_same_site {
+                // Back where the bar was, unless a newer submit came in.
+                let is_same_site = crate::logins::origin_of(&this.url(cx)) == crate::logins::origin_of(&offer.url);
+                let SignInMemory { submitted, checking, offer: newer, .. } = &this.sign_in;
+                if is_same_site && submitted.is_none() && checking.is_none() && newer.is_none() {
                     this.sign_in.offer = offer.answered(result);
                     // The store may have kept the user waiting past the time.
                     this.sign_in.expire(std::time::Instant::now());
@@ -5251,12 +5266,16 @@ mod tests {
         let reading = |call_off: CallOff| {
             let mut memory = full();
             memory.checking = memory.submitted.take();
+            // The sign-in led to another site, as with accounts.* and www.*.
+            memory.checking.as_mut().expect("a submit").url = "https://b.test/home".into();
             call_off(&mut memory, Instant::now());
             memory.checking.is_some()
         };
         assert!(reading(|_, _| ()));
         assert!(reading(|m, _| m.sent_back("another")));
         assert!(!reading(|m, _| m.sent_back("me")), "the site refused it");
+        assert!(reading(|m, _| m.leave_site("https://b.test/next")));
+        assert!(!reading(|m, _| m.leave_site("https://c.test/")), "another site");
         assert!(!reading(|m, _| m.cancel()), "the user closed the form");
         assert!(!reading(|m, now| m.expire(now + SUBMIT_FRESH)), "too old");
         assert!(!reading(|m, _| drop(m.answer())), "another bar was answered");

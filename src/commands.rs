@@ -1649,6 +1649,8 @@ impl CozzleApp {
         // 그 결과를 읽지 못하게 하려는 것이다(browser_passkeys.js). eval은 위에서 mark_scripted가 맡는다.
         if AGENT_ACTIONS.contains(&op) {
             browser.read(cx).mark_agent(false, cx);
+        } else if matches!(op, "open" | "goto" | "back" | "forward" | "reload" | "dialog" | "device") {
+            browser.read(cx).note_agent_move();
         }
         match op {
             "open" | "goto" => {

@@ -4,7 +4,7 @@
 #
 #   scripts/check-save-login.sh
 #     Builds debug and starts it in the background with a temp HOME. The pages are tests/fixtures/signup,
-#     shown as https://signup.test without a server. Clicks go through AppKit and text through the input
+#     shown as https://signup.test without a server. Clicks go to the web view and text through the input
 #     method path, both inside the app, so the page sees trusted input. The debug app keeps the secrets
 #     in memory (COZZLE_MEMORY_LOGINS) and touches no keychain. Stops only the app it started.
 set -eu
@@ -33,13 +33,12 @@ pid=$!
 kill -0 "${pid:?}" || fail "the app did not start"
 
 put() { printf '%s\n' "$@" >> "$tmp/input"; }
-shots=0
 # The browser tab as JSON: `page` and the tab's `label`.
 state() {
-  shots=$((shots + 1))
-  put draw "dump $tmp/out/$shots.json"
-  until [ -e "$tmp/out/$shots.json" ]; do sleep 1; done
-  jq -c '[.. | objects | select(.page? != null)][0]' "$tmp/out/$shots.json"
+  rm -f "$tmp/out/state.json"
+  put draw "dump $tmp/out/state.json"
+  # Until the file is there and whole.
+  until jq -ce '[.. | objects | select(.page? != null)][0]' "$tmp/out/state.json" 2> /dev/null; do sleep 0.2; done
 }
 # until_state '<jq condition>' '<what>': waits up to 60 s.
 until_state() {
@@ -58,7 +57,12 @@ wait_file() {
     sleep 1
   done
 }
-click() { put "os-move $1 $2" "os-down $1 $2" "wait 100" "os-up $1 $2" "wait 200"; }
+# The password must be nowhere on disk and in no log, but for the echo of the test input itself.
+no_password() {
+  found=$(grep -rs test-Pass1 "$tmp/home" "$tmp/run" "$tmp/ws" "$tmp/app.log" "$tmp/out" | grep -v "app.log:took [0-9.]* ms: page-click " || true)
+  [ -z "$found" ] || fail "the password was written out: $found"
+}
+click() { put "page-click $*" "wait 200"; }
 
 wait_file opened
 put "load-html https://signup.test/join $root/tests/fixtures/signup/signup.html"
@@ -66,7 +70,7 @@ until_state '.label == "sign up" and (.page.bounds[2] > 240)' "the sign-up page 
 left=$(echo "$now" | jq '.page.bounds[0] + 60')
 top=$(echo "$now" | jq '.page.bounds[1] + 12')
 at() { echo "$top + $1" | bc; }
-type_into() { click "$left" "$(at "$1")"; put "ime-commit $2" "wait 100"; }
+type_into() { click "$left" "$(at "$1")" "$2"; }
 type_into 20 hong
 type_into 60 test-Pass1
 type_into 100 test-Pass1
@@ -74,7 +78,7 @@ type_into 140 홍길동
 click "$left" "$(at 180)"
 until_state '.label == "signed up"' "the sign-up was not sent"
 until_state '.page.save_offer == "https://signup.test" and .page.save_offer_username == "hong"' "no save bar"
-grep -rqs test-Pass1 "$tmp/home/.config" "$tmp/home/.local" "$tmp/app.log" "$tmp/out" && fail "the password was written out"
+no_password
 [ ! -e "$tmp/home/.config/cozzle/logins.json" ] || fail "saved before Save"
 
 # From the left, a click reaches the username field before any button; Enter there saves.
@@ -93,7 +97,7 @@ until jq -e '.[0] | .origin == "https://signup.test" and .username == "hong"' "$
   [ $n -le 60 ] || fail "nothing was saved"
   sleep 1
 done
-grep -rqs test-Pass1 "$tmp/home/.config" "$tmp/app.log" "$tmp/out" && fail "the password was written out"
+no_password
 
 put "load-html https://signup.test/login $root/tests/fixtures/signup/login.html"
 until_state '.label == "log in"' "the sign-in page did not open"
