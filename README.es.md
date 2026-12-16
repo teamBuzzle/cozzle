@@ -152,7 +152,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Deja el puntero sobre la ruta de una imagen en el terminal para verla al lado, y haz ⌘-clic para abrirla en el visor.</li>
         <li>Un SVG alterna entre imagen y texto.</li>
         <li>Las imágenes que dibujan los mods de Claude Code también se ven en el terminal.</li>
-        <li>Los vídeos (MP4, MOV, WebM) se reproducen en el mismo visor, con duración, códec, fotogramas por segundo y tasa de bits.</li>
+        <li>Los vídeos (MP4, MOV, WebM) se reproducen en el mismo visor, con duración, códec, fotogramas por segundo y tasa de bits. <code>cozzle media</code> cambia el título, el autor, las palabras clave y la fecha, o elimina la ubicación.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Más →</a></p>
     </td>
