@@ -64,15 +64,28 @@ version=${name#cozzle-v}
 version=${version%-linux-"$arch"}
 case $arch in x86_64) deb_arch=amd64 ;; *) deb_arch=arm64 ;; esac
 
+# Put before the scripts that run in the containers. A mirror in the middle of a sync gives missing or
+# wrong files for a moment, so a download gets three tries. Error-Mode: a half update is a failure.
+# Our own package is only downloaded with it and installed without, so that it has to install at once.
+apt_get='apt_get() { # <options and packages>
+  try=1
+  until apt-get update -q -o APT::Update::Error-Mode=any \
+    && apt-get install -y -q --no-install-recommends "$@"; do
+    [ "$try" -lt 3 ] || return 1
+    echo "apt: try $try failed"
+    try=$((try + 1))
+    sleep 45
+  done
+}'
+
 docker network create "$id" >> "$log"
 # The builder: packages, signs and serves. Its tools are the ones the publish workflow installs.
 docker run -d --name "$id-repo" --network "$id" --network-alias repo \
   -v "$root:/src:ro" -v "$rel:/rel/$name:ro" -v "$work:/work" ubuntu:24.04 sleep infinity >> "$log"
-builder() { docker exec -i -e DEBIAN_FRONTEND=noninteractive "$id-repo" sh -eu >> "$log" 2>&1; }
+builder() { { echo "$apt_get"; cat; } | docker exec -i -e DEBIAN_FRONTEND=noninteractive "$id-repo" sh -eu >> "$log" 2>&1; }
 
 builder <<EOF || fail "could not prepare the builder container"
-apt-get update -q
-apt-get install -y -q --no-install-recommends apt-utils createrepo-c rpm gnupg python3 curl ca-certificates xz-utils
+apt_get apt-utils createrepo-c rpm gnupg python3 curl ca-certificates xz-utils
 /src/scripts/package-linux.sh /rel/$name $version $arch /work/pkg
 mkdir /work/both && cp /work/pkg/* /work/both/
 /src/scripts/package-linux.sh /rel/$name 99.0.0 $arch /work/both
@@ -81,8 +94,8 @@ EOF
   || fail "package-linux.sh did not write the expected file names"
 pass "built cozzle_$version-1_$deb_arch.deb ($(wc -c < "$work/pkg/cozzle_$version-1_$deb_arch.deb" | tr -d ' ') bytes) and cozzle-$version-1.$arch.rpm ($(wc -c < "$work/pkg/cozzle-$version-1.$arch.rpm" | tr -d ' ') bytes)"
 
-docker run --rm --name "$id-lintian" -v "$work/pkg:/pkg:ro" -e DEBIAN_FRONTEND=noninteractive debian:stable sh -euc '
-  apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends lintian >/dev/null 2>&1
+docker run --rm --name "$id-lintian" -v "$work/pkg:/pkg:ro" -e DEBIAN_FRONTEND=noninteractive debian:stable sh -euc "$apt_get"'
+  apt_get lintian >/dev/null 2>&1
   lintian --allow-root --fail-on error,warning /pkg/*.deb' >> "$log" 2>&1 || fail "lintian reported errors or warnings"
 pass "lintian: no errors or warnings (debian:stable)"
 docker run --rm --name "$id-rpmlint" -v "$work/pkg:/pkg:ro" -v "$root/packaging/linux:/cfg:ro" fedora:latest sh -euc '
@@ -118,7 +131,7 @@ serve() { docker exec "$id-repo" ln -sfn "$1" /work/www; }
 pass "built signed repositories (apt + rpm) with a throwaway RSA 4096 key; site with 2 versions: $(du -sk "$work/two" | cut -f1) KiB"
 
 # Runs a script in the image's container; its output goes to the log.
-in_box() { docker exec -i -e DEBIAN_FRONTEND=noninteractive "$box" sh -eu >> "$log" 2>&1; }
+in_box() { { echo "$apt_get"; cat; } | docker exec -i -e DEBIAN_FRONTEND=noninteractive "$box" sh -eu >> "$log" 2>&1; }
 # Prints one value from the container.
 ask() { docker exec "$box" sh -c "$1" 2>> "$log" | tr -d '\r'; }
 
@@ -164,8 +177,7 @@ check_apt() {
   serve one
   docker run -d --name "$box" --network "$id" "$image" sleep infinity >> "$log"
   in_box <<'EOF' || fail "$image: adding the repository or installing failed"
-apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl
+apt_get ca-certificates curl
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL http://repo/cozzle.asc -o /etc/apt/keyrings/cozzle.asc
 cat > /etc/apt/sources.list.d/cozzle.sources <<SRC
@@ -175,7 +187,7 @@ Suites: stable
 Components: main
 Signed-By: /etc/apt/keyrings/cozzle.asc
 SRC
-apt-get update -q
+apt_get --download-only cozzle
 apt-get install -y -q --no-install-recommends cozzle
 EOF
   got=$(ask "dpkg-query -W -f '\${Version}' cozzle")
@@ -184,7 +196,7 @@ EOF
   check_installed "dpkg -L cozzle | while read -r f; do [ -d \"\$f\" ] || echo \"\$f\"; done"
   serve two
   in_box <<'EOF' || fail "$image: upgrade failed"
-apt-get update -q
+apt_get --download-only --only-upgrade cozzle
 apt-get install -y -q --only-upgrade --no-install-recommends cozzle
 EOF
   got=$(ask "dpkg-query -W -f '\${Version}' cozzle")
