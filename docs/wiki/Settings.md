@@ -68,7 +68,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
 
-Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#read-settings).
+Agents read and change settings with `cozzle settings`. A change that weakens a safeguard or decides what runs waits for your answer on the request card, and every change by an agent appears in the notifications. See [cozzle CLI](Cozzle-CLI.md#change-settings).
 
 ## General
 

@@ -49,7 +49,7 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 
 - If the file is already open, cozzle switches to that tab instead of opening a new one.
 - The tab opens in the workspace that contains the file. If no workspace contains it, it opens in the current workspace.
-- Files up to 20 MB open for editing. Files from 20 MB to 50 MB open read-only, with a bar above the text that says so; language servers do not start for them. Bigger files and files that are not UTF-8 text do not open, except [images](#view-an-image). A notification gives the reason.[^readme]
+- Files up to 20 MB open for editing. Files from 20 MB to 50 MB open read-only, with a bar above the text that says so; language servers do not start for them. Bigger files and files that are not UTF-8 text do not open, except [images](#view-an-image) and [videos](#play-a-video). A notification gives the reason.[^readme]
 - Files over 1 MB open with soft wrap off, so they show at once; turn it on with `⌥Z` (`Alt+Z`) if you need it.
 
 ## View an image
@@ -76,6 +76,18 @@ The bar under the image shows the file name, format, dimensions, size and date c
 - When another program changes the file, the picture updates.
 - cozzle draws an image over 8192 pixels on a side from a reduced copy, and doesn't show one that needs more than 512 MB of memory. A longer animation plays as many of its first frames as fit in that.
 - An empty, damaged or unsupported file says so, with **Open in Default App**. Images in a [remote folder](Workspaces-and-Tabs.md) don't open yet.
+
+## Play a video
+
+Open an MP4, M4V, MOV or WebM file the same way as any file. It opens paused, with a play button, a seek bar, volume and full screen. `Space` plays and pauses, `←` and `→` jump 5 seconds, `↑` and `↓` change the volume, and `F` switches full screen. Sound stops when you switch to another tab.
+
+| System | What plays |
+|---|---|
+| macOS | What the system's web view plays, such as H.264 and HEVC in MP4 and MOV |
+| Windows | What the system's web view plays, such as H.264 in MP4, and WebM |
+| Linux | What the installed GStreamer plugins play |
+
+The bar under the video adds the duration. The details add codec, frame rate and bit rate. A video whose codec the system can't play says so, with **Open in Default App**.
 
 ## Move around
 

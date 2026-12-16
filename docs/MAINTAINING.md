@@ -132,7 +132,7 @@ A release carries a `.deb` and an `.rpm` per architecture. A second repository, 
 |---|---|
 | `packaging/linux/nfpm.yaml`, `scripts/package-linux.sh` | Build both packages from the files of the release tar.gz (job `build-linux` in `release.yml`). Dependencies are listed by hand in the config |
 | `scripts/package-repo.sh` | Builds the site: `apt/`, `rpm/`, `cozzle.asc`. Signs the apt `Release`, the rpm packages and `repomd.xml` |
-| `scripts/package-repo-fetch.sh` | Downloads the packages of the newest 2 releases and checks them against the signed `SHA256SUMS.txt`. Runs in a step without the signing key |
+| `scripts/package-repo-fetch.sh` | Downloads the packages of the 2 highest versions (`vX.Y.Z` tags only, whatever their dates) and checks them against the signed `SHA256SUMS.txt`. Every release must have exactly the 4 packages named after its tag's version, and the newest must not be older than the `VERSION` the site serves, so after a release is withdrawn publish a higher version. The verified newest version becomes the site's next `VERSION`. Runs in a step without the signing key. Test: `scripts/check-package-repo-fetch.sh` |
 | `teamBuzzle/cozzle-packages` `.github/workflows/publish.yml` | Hourly: when a newer release exists, runs the two scripts from cozzle `main` and deploys. Its source is `packaging/linux/repository/publish.yml`; copy changes over by hand. Holds the secrets `COZZLE_PACKAGES_GPG_KEY` and `COZZLE_PACKAGES_GPG_PASSPHRASE` |
 | `src/update/install.rs` (`Method::Package`) | The app leaves updates of a package install to apt or dnf |
 

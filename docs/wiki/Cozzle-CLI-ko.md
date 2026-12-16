@@ -69,13 +69,15 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 - `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id를 빠뜨리거나 빈 값을 주면 `self`로 보지 않고 오류를 내요. 그래서 변수가 빈 스크립트가 자기 탭을 건드리지 않아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받아요(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
+- 명령 뒤에 `--help`, `-h`, `help`를 붙이면 그 명령의 사용법만 보여 주고 아무것도 실행하지 않아요. cozzle 밖에서도 돼요. 자유 글 앞에서만 통해요: `cozzle tab run self ls --help`는 `ls --help`를 실행해요.
+- 명령이 받지 않는 옵션은 거절하고 아무것도 실행하지 않아요.
 - 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 써요.
 
 ## 탭
 
 ```
-cozzle tab list
+cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <사이트>]
 cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
 cozzle tab split <id>                            # 그 탭을 사용자 화면 옆 칸에 보입니다
 cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
@@ -104,6 +106,25 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - 명령을 부른 탭(`self`나 그 id)에 에이전트 같은 프로그램이 돌고 있으면 `tab close`를 거절해요. 에이전트가 실수로 자기 세션을 끝내지 않게 해요. 셸 프롬프트에서는 닫혀요(Windows 제외).
 - `tab new`는 탭 id를 `id:`와 `tab:`으로 출력해요. `browser open`은 `tab:`으로 출력해요.
 
+### 다시 쓰는 탭
+
+`tab new`와 `browser open`은 새 탭을 열기 전에, 같은 워크스페이스에서 에이전트가 쓰고 남긴 탭을 찾아요. 이름이 같은 탭, 같은 폴더나 같은 사이트의 탭, 자기가 쓰던 탭, 에이전트가 끝난 탭 순서로 골라요. `tab list --reusable`은 비어 있는 탭만 보여요. `reuse` 열은 `yes`거나 탭을 남겨 두는 까닭이에요.
+
+| `reuse` | 남겨 두는 까닭 |
+|---|---|
+| `user` | 사용자가 열었거나, 입력하거나 누른 탭 |
+| `viewed` | 사용자가 보고 있는 탭 |
+| `agent` | 아직 도는 다른 에이전트가 열었거나 쓰는 탭 |
+| `subagent` | 에이전트의 서브에이전트가 돌고 있어, 쓰고 있을 수 있는 탭 |
+| `busy` | 프로그램이 돌거나, 페이지를 읽는 중이거나, 5초 안에 쓴 탭 |
+| `form` | 양식을 채웠거나 로그인하는 중인 탭 |
+| `session` | 다른 브라우저 세션의 탭 |
+| `named` | 에이전트가 다시 오려고 이름을 붙인 탭 |
+| `policy` | 조직 정책이 입력을 막은 탭 |
+| `workspace` | 다른 워크스페이스의 탭 |
+
+cozzle이 이 탭을 스스로 닫지는 않아요. 다시 켠 뒤에도 이어서 쓸 수 있어요.
+
 ### 다른 탭에 입력하기
 
 터미널에 입력하면 사용자 권한으로 어떤 명령이든 돌 수 있어서, cozzle은 누가 어디에 입력하는지 봐요(`tab run`, `tab send`, `tab clear`).
@@ -123,8 +144,9 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - 탭만 만들고 사용자가 보는 화면과 키 입력 자리는 바꾸지 않아요. 탭은 다른 칸(없으면 에이전트 칸)의 탭 줄에 들어가요. 보지 않는 탭도 바로 돌기 시작해요.
 - `--run`을 주면 같은 폴더에서 같은 명령으로 띄운 터미널을 다시 써요. 그 명령이 아직 돌면(터미널 앞 프로세스 그룹이 셸이 아니면) 아무것도 치지 않고 `reused`가 `running`, 프롬프트로 돌아와 있으면 다시 치고 `rerun`이에요.
 - `--name`을 주면 같은 이름·종류의 탭을 다시 써요. 터미널은 셸이 놀고 있을 때만 다시 쓰고, `--run`은 그 탭에서 돌아가요(`rerun`, `--run`이 없으면 `idle`). `--run`을 주면 에이전트가 묻지 않고 입력할 수 있는 터미널만 다시 치고, 아니면 새 탭을 열어요.
+- 그 밖에는 비어 있는 터미널이 있으면 이어서 써요([다시 쓰는 탭](#다시-쓰는-탭) 참고). `--cwd` 폴더로 먼저 옮기고, `reused`는 `rerun`이나 `idle`이에요.
 - 새 탭이면 `reused`는 `false`예요.
-- `--new`는 같은 이름이 있어도 새로 만들어요.
+- `--new`는 언제나 새로 만들어요.
 - `--split`은 그 탭을 사용자 화면 옆 칸에 보여요. `--focus`는 그 탭으로 옮겨 가요. 사용자의 키보드 입력 자리는 `--focus`일 때만 옮겨 가고, 에이전트가 열거나 불러온 탭이 가져가지 않아요.
 - 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙어요.[^commands]
 
@@ -200,10 +222,11 @@ cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이
 
 1. `--tab <id>`를 주면 그 탭만(브라우저 탭이 아니면 오류)
 2. `--name <이름>`을 주면 이 워크스페이스에서 그 이름의 브라우저 탭(페이지 제목이 아니라 붙인 이름)
-3. 이 워크스페이스에서 보고 있는 브라우저 탭
-4. 이 워크스페이스의 마지막 브라우저 탭
+3. 부른 에이전트가 열어 마지막으로 쓴 브라우저 탭
+4. 이 워크스페이스에서 보고 있는 브라우저 탭
+5. 이 워크스페이스의 마지막 브라우저 탭
 
-대상이 없으면 `open`만 새 탭을 만들고(`--name`이 있으면 그 이름으로), 나머지는 오류를 내요.
+`--tab` 없는 `open`은 비어 있는 탭을 이어서 쓰거나 새로 만들어요([다시 쓰는 탭](#다시-쓰는-탭) 참고). 대상이 없으면 나머지 명령은 오류를 내요.
 
 `--tab`이 없으면 준 `--session <이름>`의 탭만 대상이 돼요(주지 않으면 세션 없는 탭만). 그래서 테스트 계정용 명령이 내 탭에 닿지 않아요. `open --session <이름>`은 쿠키·저장소를 따로 쓰는 그 세션에 탭을 만들어요. 이름은 영문 소문자·숫자·`-`·`_` 1~32자예요.
 
@@ -238,7 +261,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>  # 페이지의 CSS 너비를 �
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
 ```
 
-- `open`은 대상 탭을 다시 써요. `--new`면 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
+- `open`은 `--tab`으로 준 탭이나 비어 있는 탭에 열고, 답의 `reused`로 알려요. `--new`면 언제나 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
 - `wait --url <패턴>`은 패턴에 `*`가 있으면 주소 전체를 글롭으로 맞추고(`*/done`), 없으면 주소 일부만 맞아도 돼요. `wait --network-idle`은 페이지를 다 열고 fetch·XHR이 0.5초 동안 없으면 끝나요.
 - 페이지가 여는 새 창은 같은 워크스페이스의 브라우저 탭으로 뒤에서 열려요. `click`은 그 탭을 `popup`으로 답하고, `tabs`의 `opener`가 그 탭을 연 탭이에요. **새 창 링크를 기본 브라우저로 열기**를 켜면 운영체제 브라우저에서 열려 명령이 닿지 않아요.
 - `screenshot` 파일은 cozzle 캐시 폴더에 하루 동안 남아요.
@@ -346,20 +369,49 @@ cozzle settings [list|get <키>] [--scope user|workspace|policy]
 - `--scope policy`는 조직 정책만 보여요. [조직에서 쓰기](For-Organizations-ko.md)를 보세요.
 - `--scope user`는 사용자 파일 값, `--scope workspace`는 `.cozzle/settings.json`이 덮어쓰는 키만 보여요.
 - 키는 `settings.json`의 이름 그대로예요(`terminalFontSize`, `browser.zoom` 등).
-- 읽기만 해요. 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정해요.[^cli]
+- `list`와 `get`은 앱에 묻지 않고 설정 파일을 직접 읽으며, 워크스페이스는 터미널의 `COZZLE_WORKSPACE`(없으면 지금 폴더)로 정해요.[^cli]
 
 ```sh
 cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-에이전트 안내에는 설정 파일을 직접 고치지 말고 사용자에게 부탁하라고 적혀 있어요. 범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
+범위 규칙은 [설정](Settings-ko.md#내-설정과-프로젝트-값)에 있어요.
+
+## 설정 바꾸기
+
+```
+cozzle settings describe [키]
+cozzle settings set <키> <값> [--scope user|workspace]
+cozzle settings unset <키> [--scope user|workspace]
+```
+
+- `describe`는 설정마다 지금 값, 받는 값, 프로젝트 파일에 둘 수 있는 값(`project`), 언제 묻는지(`asks_user`), 조직이 정했는지(`managed`)를 보여요.
+- `set`과 `unset`은 설정 화면과 똑같이 저장해요. 값을 검사하고, 바로 적용하고, 알림에 남겨요. `--scope`를 빼면 모든 프로젝트에 저장해요. `--scope workspace`는 프로젝트의 `.cozzle/settings.json`에 저장하고, **프로젝트에 저장**과 같은 제한을 받아요. 그 프로젝트의 터미널 탭에서만 돼요.
+- `unset`은 기본값으로 되돌려요. `--scope workspace`를 붙이면 프로젝트 값을 지워요.
+- 답에는 `old`와 `value`가 있고, 다른 파일의 값이 아직 앞서면 `in_use`도 나와요.
+- 조직이 정한 설정은 거절해요.
+
+```sh
+cozzle settings describe terminalTheme
+cozzle settings set terminalFontSize 15
+cozzle settings set terminalTheme light --scope workspace
+cozzle settings unset terminalFontSize
+```
+
+몇몇 변경은 요청 카드에서 먼저 물어요. 카드에는 이전 값, 새 값, 파일이 나와요. **거부**를 누르거나 10분 동안 답하지 않으면 바꾸지 않고 끝나요. 에이전트는 이 카드에 답할 수 없어요.
+
+| 묻는 때 | 설정 |
+|---|---|
+| 보호를 약하게 할 때 | `bypassPermissions` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
+| 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 
 ## 그 밖
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
-cozzle media info <파일>               # 이 워크스페이스에 있는 이미지의 세부사항 (형식, 크기, 카메라, 위치 등)
+cozzle media info <파일>               # 이 워크스페이스에 있는 이미지나 동영상의 세부사항 (형식, 크기, 길이, 카메라, 위치 등)
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)

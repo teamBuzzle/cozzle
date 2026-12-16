@@ -238,7 +238,9 @@ impl CozzleApp {
             .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 this.hide_image(cx);
                 this.term_links.images.is_release_taken = false;
-                if event.button != MouseButton::Left || !event.modifiers.platform {
+                let is_mouse_read = down.read(cx).frame().modes.mouse_reporting;
+                let is_open = term_link::opens_directly(event.modifiers, is_mouse_read, cfg!(target_os = "macos"));
+                if event.button != MouseButton::Left || !is_open {
                     return;
                 }
                 if let Some(spot) = this.image_spot(&down, event.position, cx) {

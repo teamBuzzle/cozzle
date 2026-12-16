@@ -105,7 +105,7 @@ cozzle has no mobile app, relay server or device pairing for driving agents from
 Every release signs `SHA256SUMS.txt` with the team's own Ed25519 key and uploads the signature as `SHA256SUMS.txt.sig`. The release fails instead of publishing unsigned files when the key is missing.[^release]
 
 - **Update Now** downloads both files, checks the signature with the public key built into cozzle, and then checks the downloaded zip against the signed hash. If either check fails, it deletes the download, installs nothing and says why on the update card. A release without a signature is not installed either, and neither is an older signed release passed off as the latest: the signed file name must carry the advertised version, and that version must be newer than the running one.[^update]
-- The install script checks the signature too when `openssl` can read Ed25519 keys (OpenSSL 3, found on most Linux systems and in Homebrew). The `openssl` that comes with macOS cannot, so there the script checks only the SHA-256 checksum and says so.[^install]
+- The install script checks the signature too when `openssl` can read Ed25519 keys (OpenSSL 3, found on most Linux systems and in Homebrew). The `openssl` that comes with macOS cannot, so there the script checks only the SHA-256 checksum and says so. It installs only a file whose name carries the version of the release it comes from.[^install]
 - Homebrew installs keep updating through `brew`.
 - cozzle never replaces the files of a `.deb` or `.rpm` install: **Update Now** opens the release page, and you install the new package with `apt` or `dnf`. The packages carry no signature of their own, but the signed `SHA256SUMS.txt` covers them.
 - Every release file also has GitHub build provenance: a signed statement that it was built by this repository's release workflow from the tagged commit. Your security team can check any download with `gh attestation verify <file> -R teamBuzzle/cozzle`.
@@ -161,6 +161,14 @@ Every request for your answer follows the same rules: an agent's permission, typ
 - If what a request is about changes while the card waits, cozzle does nothing or asks again.
 
 > **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
+
+## Settings changed by agents
+
+- `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
+- If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
+- With the audit log on, each answer is recorded as `cli.approval`.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can still edit your settings file itself, so keep the agent's own permission prompts on.
 
 ## Workspace settings file
 

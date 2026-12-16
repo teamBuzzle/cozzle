@@ -262,6 +262,11 @@ const SECTIONS: &[Section] = &[
     },
 ];
 
+/// The name the Settings screen shows for `key`.
+pub(super) fn title_of(key: &str) -> Option<&'static str> {
+    SECTIONS.iter().flat_map(|s| s.rows).find(|(k, _)| *k == key).map(|(_, title)| tr(title))
+}
+
 /// 찾는 말에 맞는 설정 줄: 화면 이름이나 settings.json 키에 그 말이 들어 있으면(대소문자 무시).
 fn matching(query: &str) -> Vec<(SettingsTab, &'static str, &'static str)> {
     let query = query.to_lowercase();

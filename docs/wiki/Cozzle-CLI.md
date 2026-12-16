@@ -71,13 +71,15 @@ cozzle: Works only in a terminal opened in the cozzle app
 - `self` is the terminal tab that ran the command. Get tab IDs with `cozzle tab list`, or right-click a tab and choose **Copy Tab ID** (also in the command palette for the tab in front; the tab's tooltip shows its ID). Every `tab` command takes the same `<id>` or `self`. A missing or empty ID is an error, never `self`, so a script with an unset variable does not act on its own tab. An ID can change when cozzle restarts.
 - Unquoted words are joined into one text (`cozzle notify Build done all passed` → title `Build`, body `done all passed`).
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
+- `--help`, `-h` or `help` after any command prints the usage of that command and does nothing else. It works outside cozzle too. Before free text only: `cozzle tab run self ls --help` runs `ls --help`.
+- An option the command does not take is refused, and nothing runs.
 - Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
 ## Tabs
 
 ```
-cozzle tab list
+cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <site>]
 cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
 cozzle tab split <id>                            # show that tab beside the user's view
 cozzle tab unsplit                               # close the split (tabs stay open)
@@ -106,6 +108,25 @@ Terminal tabs:
 - `tab close` on the calling tab (`self` or its ID) is refused while a program such as an agent runs in it, so an agent cannot end its own session by mistake. At a shell prompt it works, except on Windows.
 - `tab new` prints the tab ID as `id:` and `tab:`. `browser open` prints `tab:`.
 
+### Reused tabs
+
+Before `tab new` and `browser open` open a tab, they look for one an agent left behind in the same workspace. They prefer a tab with the same name, then one in the same folder or on the same site, then the agent's own, then one whose agent has ended. `tab list --reusable` lists the free ones. The `reuse` column says `yes` or what keeps the tab:
+
+| `reuse` | The tab is kept because |
+|---|---|
+| `user` | You opened it, or you typed or clicked in it |
+| `viewed` | You are looking at it |
+| `agent` | Another agent that still runs opened or uses it |
+| `subagent` | The agent has running subagents, which may be using it |
+| `busy` | A program runs in it, the page is loading, or it was used in the last 5 seconds |
+| `form` | A form is filled in or a sign-in is going on |
+| `session` | It belongs to another browser session |
+| `named` | The agent gave it a name to come back to it |
+| `policy` | Your organization forbids typing into it |
+| `workspace` | It is in another workspace |
+
+cozzle never closes these tabs on its own. They stay free for reuse after a restart.
+
 ### Typing into other tabs
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
@@ -125,8 +146,9 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - It only creates the tab and does not change what the user sees or where they type. The tab goes into the tab bar of another pane (or the agent's pane when there is none). A tab you do not view still starts running at once.
 - With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
 - With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, a terminal is rerun only when the agent may type into it without asking; otherwise a new tab opens.
+- Otherwise it takes over an idle terminal when one is free (see [Reused tabs](#reused-tabs)). It moves to the `--cwd` folder first, and `reused` is `rerun` or `idle`.
 - `reused` is `false` for a new tab.
-- `--new` creates a new tab even if one with the same name exists.
+- `--new` always creates a new tab.
 - `--split` shows the tab beside the user's view. `--focus` switches to the tab. Only `--focus` moves the user's keyboard; a tab an agent opens or loads otherwise never takes it.
 - Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
 
@@ -202,10 +224,11 @@ cozzle picks the target tab in this order:[^commands]
 
 1. The tab given with `--tab <id>` (only that tab; if it is not a browser tab, the command fails)
 2. The browser tab named with `--name <name>` in this workspace (the name you gave it, not the page title)
-3. The browser tab you are viewing in this workspace
-4. The last browser tab in this workspace
+3. The browser tab the calling agent opened and used last
+4. The browser tab you are viewing in this workspace
+5. The last browser tab in this workspace
 
-If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
+`open` without `--tab` takes over a free tab or creates one (see [Reused tabs](#reused-tabs)). Without a target, other commands fail.
 
 Without `--tab`, only tabs of the `--session <name>` given count (tabs without a session when it is not given), so a command for a test account never lands in your own tabs. `open --session <name>` creates the tab in that session, with its own cookies and storage. A name is 1-32 lowercase letters, digits, `-` or `_`.
 
@@ -240,7 +263,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>  # prints the page's CSS width
 cozzle browser extensions               # installed extensions and user scripts
 ```
 
-- `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
+- `open` goes to the tab given with `--tab`, or to a free tab, and says so in `reused`. With `--new`, it always opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
 - `wait --url <pattern>` matches the whole address as a glob when the pattern has a `*` (`*/done`), and any part of the address otherwise. `wait --network-idle` ends when the page has loaded and no fetch or XHR ran for 0.5 seconds.
 - A new window that a page opens becomes a browser tab in the same workspace, in the background: `click` answers it as `popup`, and `tabs` shows the tab that opened it as `opener`. With **Open new-window links in default browser** on, it opens in the operating system's browser instead and no command reaches it.
@@ -348,20 +371,49 @@ cozzle settings [list|get <key>] [--scope user|workspace|policy]
 - `--scope policy` shows only the organization policy. See [For organizations](For-Organizations.md).
 - `--scope user` shows the user file values. `--scope workspace` shows only the keys that `.cozzle/settings.json` overrides.
 - Keys are the names in `settings.json`, such as `terminalFontSize` and `browser.zoom`.
-- It only reads. It reads the settings files directly instead of asking the app, and finds the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]
+- `list` and `get` read the settings files directly instead of asking the app, and find the workspace from the terminal's `COZZLE_WORKSPACE` (or the current folder).[^cli]
 
 ```sh
 cozzle settings get browser.zoom
 cozzle settings --scope workspace
 ```
 
-The agent guide tells agents not to edit settings files and to ask the user instead. The scope rules are in [Settings](Settings.md#your-settings-and-project-overrides).
+The scope rules are in [Settings](Settings.md#your-settings-and-project-overrides).
+
+## Change settings
+
+```
+cozzle settings describe [key]
+cozzle settings set <key> <value> [--scope user|workspace]
+cozzle settings unset <key> [--scope user|workspace]
+```
+
+- `describe` lists, for each setting, the value in use, what it takes, what a project file may hold (`project`), when a change asks you (`asks_user`) and whether your organization fixed it (`managed`).
+- `set` and `unset` save the way the Settings screen does: the value is checked, the change applies at once, and it appears in the notifications. Without `--scope` the change is saved for all projects. `--scope workspace` saves to the project's `.cozzle/settings.json`, with the same limits as **Save to project**, and works only from a terminal tab of that project.
+- `unset` puts a setting back at its default, or with `--scope workspace` removes the project's value.
+- The answer has `old` and `value`, and `in_use` when another file still wins.
+- A setting your organization fixed is refused.
+
+```sh
+cozzle settings describe terminalTheme
+cozzle settings set terminalFontSize 15
+cozzle settings set terminalTheme light --scope workspace
+cozzle settings unset terminalFontSize
+```
+
+Some changes wait for you on the request card, which shows the old and new value and the file. The command ends without a change when you choose **Deny** or do not answer for 10 minutes. Agents cannot answer the card.
+
+| Asks you | Settings |
+|---|---|
+| When it weakens a safeguard | `bypassPermissions` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
+| Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| Never | All other settings, and making a safeguard stricter |
 
 ## Other commands
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
-cozzle media info <file>               # details of an image in this workspace (format, dimensions, size, camera, location, ...)
+cozzle media info <file>               # details of an image or video in this workspace (format, dimensions, duration, camera, location, ...)
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)
 cozzle checkpoint list                 # agent turn checkpoints of this workspace (id, tab key, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # files changed since (status A|D|M, path)

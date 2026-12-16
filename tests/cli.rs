@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
@@ -138,6 +139,75 @@ fn guide_prints_outside_the_app() {
     let out = run(&root.0, &["guide"], None);
     assert!(out.status.success());
     assert!(stdout(&out).starts_with("# cozzle CLI for agents"), "{}", stdout(&out));
+}
+
+/// Every command agents may send, from the app's own table.
+fn commands() -> Vec<Vec<&'static str>> {
+    let table = include_str!("../src/cli_access.rs").split("pub(super) const COMMANDS").nth(1).unwrap();
+    let rows = table.split("\n};").next().unwrap().lines().filter_map(|l| l.trim().strip_prefix("(\""));
+    rows.filter(|row| !row.contains("Internal")).map(|row| row.split('"').next().unwrap().split(' ').collect()).collect()
+}
+
+/// Asking for help or mistyping an option must not act on the user's tabs, files or worktrees.
+#[test]
+fn help_and_unknown_options_never_reach_the_app() {
+    let root = Root::new("help");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let reached = Arc::new(AtomicUsize::new(0));
+    let count = reached.clone();
+    // Hangs up on every request, so a command that gets through fails instead of waiting.
+    std::thread::spawn(move || {
+        for _ in listener.incoming() {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let commands = commands();
+    assert!(commands.len() > 80, "{}", commands.len());
+    let check = |command: &Vec<&'static str>| {
+        for help in ["--help", "-h", "help"] {
+            let line = [&command[..], &[help]].concat();
+            // The next word of these is the user's text.
+            let text = ["search", "notify", "debug eval", "browser type", "browser eval", "browser ask"];
+            if help == "help" && text.contains(&command.join(" ").as_str()) {
+                continue;
+            }
+            let out = run(&root.0, &line, Some(&addr));
+            assert!(out.status.success(), "{line:?}: {}", stderr(&out));
+            assert!(stdout(&out).contains(&format!("cozzle {}", command[0])), "{line:?}: {}", stdout(&out));
+        }
+        let line = [&command[..], &["--no-such-option"]].concat();
+        let out = run(&root.0, &line, Some(&addr));
+        assert!(!out.status.success(), "{line:?}");
+        assert!(stderr(&out).contains("unknown option --no-such-option"), "{line:?}: {}", stderr(&out));
+        assert!(stdout(&out).is_empty(), "{line:?}");
+        assert_eq!(reached.load(Ordering::SeqCst), 0, "{command:?} reached the app");
+    };
+    std::thread::scope(|scope| {
+        for part in commands.chunks(commands.len().div_ceil(8)) {
+            scope.spawn(|| part.iter().for_each(&check));
+        }
+    });
+    // The counter works: a command that may run does reach it.
+    assert!(!run(&root.0, &["status"], Some(&addr)).status.success());
+    assert_eq!(reached.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn options_in_the_text_of_a_command_are_sent_on() {
+    let root = Root::new("free-text");
+    let lines: [&[&str]; 4] = [
+        &["tab", "run", "self", "ls", "--help"],
+        &["tab", "send", "self", "--", "--help"],
+        &["notify", "title", "body", "--no-such-option"],
+        &["search", "--", "-h"],
+    ];
+    let (addr, app) = fake_app(vec![json!({"ok": true}); lines.len()]);
+    for line in lines {
+        assert!(run(&root.0, line, Some(&addr)).status.success(), "{line:?}");
+    }
+    let sent: Vec<Value> = app.join().unwrap().into_iter().map(|r| r["args"].clone()).collect();
+    assert_eq!(sent, lines.map(|l| json!(l)));
 }
 
 #[test]
