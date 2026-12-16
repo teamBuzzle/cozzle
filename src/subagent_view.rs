@@ -89,6 +89,11 @@ fn at_bottom(scroll: &ScrollHandle) -> bool {
 }
 
 impl CozzleApp {
+    /// Whether the agent in terminal tab `tab` has subagents at work.
+    pub(super) fn runs_subagents(&self, tab: usize) -> bool {
+        self.sub.lists.get(&tab).is_some_and(|(_, agents)| agents.iter().any(|a| a.state.active()))
+    }
+
     /// 보이는 진행 탭은 짧게, 서브에이전트 목록은 몇 초마다 다시 읽는다.
     pub(super) fn watch_subagents(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {

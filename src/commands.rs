@@ -235,7 +235,7 @@ pub(super) fn kind_name(kind: TabKind) -> &'static str {
     }
 }
 
-fn parse_kind(name: &str) -> Option<TabKind> {
+pub(super) fn parse_kind(name: &str) -> Option<TabKind> {
     Some(match name {
         "terminal" | "shell" | "터미널" => TabKind::Shell,
         "browser" | "브라우저" => TabKind::Browser,
@@ -781,6 +781,7 @@ impl CozzleApp {
     /// Records the caller's agent on tab `target` when the caller is another terminal running an agent,
     /// so the tab's menu can say which agent works on it.
     pub(super) fn note_agent(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
+        self.mark_used(target, self.caller_id(caller));
         let Some((me, agent)) = self.caller_agent(caller, cx) else {
             return;
         };
@@ -944,14 +945,9 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let result = match args.word(1) {
-            Some("list") | None => Ok(Value::Array(
-                self.workspaces
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(w, ws)| (0..ws.tabs.len()).map(move |t| (w, t)))
-                    .map(|(w, t)| self.tab_json(w, t, cx))
-                    .collect(),
-            )),
+            Some("list") | None => {
+                self.tab_list(args, self.caller_id(me), self.caller_workspace(caller), cx)
+            }
             Some("new") => match args.word(2).map_or(Some(TabKind::Shell), parse_kind) {
                 None => Err("tab new <terminal|browser|graph>".into()),
                 Some(kind) => {
@@ -961,9 +957,19 @@ impl CozzleApp {
                         .get("--cwd")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| self.workspaces[w].root.clone());
-                    if let Some((t, reuse)) = self.reusable_tab(w, kind, &cwd, args, me, cx) {
+                    let want = super::tab_reuse::Want {
+                        name: args.flags.get("--name").map(String::as_str),
+                        run: args.flags.get("--run").map(String::as_str),
+                        cwd: Some(&cwd),
+                        ..Default::default()
+                    };
+                    if let Some((t, reuse)) = self.reusable_tab(w, kind, want, args, me, cx) {
+                        let cd = match self.caller_id(me) {
+                            Some(me) if reuse != "running" => self.take_tab(me, w, t, want, cx),
+                            _ => None,
+                        };
                         self.note_agent(self.workspaces[w].tabs[t].id, caller, cx);
-                        return Answer::Now(self.show_tab(w, t, Some(reuse), args, caller, window, cx));
+                        return Answer::Now(self.show_tab(w, t, Some(reuse), cd, args, caller, window, cx));
                     }
                     let mut tab = crate::workspace::Tab::new(kind, cwd);
                     tab.title = args.flags.get("--name").cloned();
@@ -972,10 +978,11 @@ impl CozzleApp {
                     tab.spawned_by = self.caller_id(me);
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
+                    self.mark_made(w, t, self.caller_id(caller));
                     // 사용자가 보지 않는 탭이어도 바로 돌게 만든다.
                     self.make_terminal(w, t, window, cx);
                     self.make_browser(w, t, window, cx);
-                    self.show_tab(w, t, None, args, caller, window, cx)
+                    self.show_tab(w, t, None, None, args, caller, window, cx)
                 }
             },
             Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "save" | "reload" | "move")) => {
@@ -1196,15 +1203,14 @@ impl CozzleApp {
         Ok(())
     }
 
-    /// `tab new`이 다시 쓸 탭과 다시 쓰는 방식. `--new`면 다시 쓰지 않는다.
-    /// - 같은 폴더에서 같은 `--run` 명령으로 띄운 터미널: 아직 돌면 그대로(`running`),
-    ///   프롬프트로 돌아왔으면 다시 친다(`rerun`). 도는지는 터미널 앞 프로세스 그룹이 셸인지로 안다.
-    /// - `--name`이 같고 종류가 같은 탭(터미널은 셸이 놀고 있을 때만): `--run`이 있으면 `rerun`, 없으면 `idle`.
+    /// The tab `tab new` uses instead of opening one, and how: `running` (the same command still runs in
+    /// that folder), `rerun` (type the command into an idle terminal) or `idle`. Never with `--new`.
+    /// `tab_reuse` decides which idle tabs qualify.
     fn reusable_tab(
         &self,
         w: usize,
         kind: TabKind,
-        cwd: &Path,
+        want: super::tab_reuse::Want,
         args: &Args,
         me: Option<(usize, usize)>,
         cx: &App,
@@ -1212,57 +1218,34 @@ impl CozzleApp {
         if args.has("--new") {
             return None;
         }
-        let tabs = &self.workspaces[w].tabs;
         if kind == TabKind::Shell
-            && let Some(run) = args.flags.get("--run")
-            && let Some(t) = tabs.iter().position(|tab| {
+            && want.run.is_some()
+            && let Some(t) = self.workspaces[w].tabs.iter().position(|tab| {
+                let idle = || {
+                    let front = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
+                    front.is_some_and(|p| p.is_shell())
+                };
                 tab.kind == TabKind::Shell
                     && tab.leader.is_none()
-                    && tab.run.as_ref() == Some(run)
-                    && tab.cwd == cwd
+                    && tab.run.as_deref() == want.run
+                    && Some(tab.cwd.as_path()) == want.cwd
+                    && !idle()
             })
         {
-            let idle = tabs[t]
-                .terminal
-                .as_ref()
-                .and_then(|terminal| terminal.read(cx).foreground())
-                .is_some_and(|p| p.is_shell());
-            // Rerunning types the command, so it needs what typing needs; otherwise a new tab opens.
-            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t, cx)) {
-                return Some((t, reuse));
-            }
+            return Some((t, "running"));
         }
-        let name = args.flags.get("--name")?;
-        let reuse = if args.flags.contains_key("--run") {
-            "rerun"
-        } else {
-            "idle"
-        };
-        tabs.iter()
-            .enumerate()
-            .position(|(t, tab)| {
-            tab.kind == kind
-                && tab.title.as_ref() == Some(name)
-                // Rerunning types a command: only into a tab the caller may type into without asking.
-                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t, cx))
-                && (kind != TabKind::Shell
-                    || match &tab.terminal {
-                        Some(terminal) => {
-                            terminal.read(cx).foreground().is_some_and(|p| p.is_shell())
-                        }
-                        // 아직 셸을 띄우지 않은 탭은 이어서 열 명령이 없을 때만 쓴다.
-                        None => tab.startup.is_none(),
-                    })
-            })
-            .map(|t| (t, reuse))
+        let t = self.reusable(self.caller_id(me)?, w, kind, want, cx)?;
+        Some((t, if want.run.is_some() { "rerun" } else { "idle" }))
     }
 
     /// `tab new`이 만들거나 다시 쓴 탭에 `--run`·`--split`·`--focus`를 적용하고 답을 만든다.
+    #[allow(clippy::too_many_arguments)]
     fn show_tab(
         &mut self,
         w: usize,
         t: usize,
         reused: Option<&'static str>,
+        cd: Option<String>,
         args: &Args,
         caller: Option<(usize, usize)>,
         window: &mut Window,
@@ -1271,14 +1254,18 @@ impl CozzleApp {
         check_direction(args)?;
         let id = self.workspaces[w].tabs[t].id;
         let caller = self.caller_id(caller);
-        // `reusable_tab` gives "rerun" only for a tab the caller may type into (`may_type`).
-        if reused == Some("rerun")
-            && let Some(command) = args.flags.get("--run")
-        {
-            self.workspaces[w].tabs[t].run = Some(command.clone());
+        // The tab was handed to the caller (`take_tab`), so it may type there.
+        let run = args.flags.get("--run").filter(|_| reused == Some("rerun"));
+        let line = cd.iter().chain(run).cloned().collect::<Vec<_>>().join(" && ");
+        if !line.is_empty() {
+            if let Some(command) = run {
+                self.workspaces[w].tabs[t].run = Some(command.clone());
+            }
             self.make_terminal(w, t, window, cx);
             if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
-                let text = format!("{command}\r");
+                // Ctrl-U drops text a command left at the prompt without sending it.
+                let clear = if cfg!(unix) { "\u{15}" } else { "" };
+                let text = format!("{clear}{line}\r");
                 terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
             }
         }
@@ -1300,7 +1287,7 @@ impl CozzleApp {
             // The same id under the name `browser open` prints.
             "tab": id,
             "kind": kind_name(self.workspaces[w].tabs[t].kind),
-            // false(새 탭), "running"(같은 명령이 아직 돎), "rerun"(다시 침), "idle"(이름이 같은 빈 탭).
+            // false (new tab), "running" (same command still runs), "rerun" (typed the command) or "idle".
             "reused": reused.map_or(Value::Bool(false), Value::from),
             "visible": self.visibility(w, t),
             "pane": self.pane_of(w, t).map(|pane| pane + 1),
@@ -1410,12 +1397,15 @@ impl CozzleApp {
         args: &Args,
         caller: Option<(usize, usize)>,
     ) -> Option<(usize, usize)> {
-        pick_browser(
-            &self.workspaces,
-            (self.active_workspace, self.active_tab),
-            self.caller_workspace(caller),
-            args,
-        )
+        let w = self.caller_workspace(caller);
+        if !args.flags.contains_key("--tab")
+            && !args.flags.contains_key("--name")
+            && let Some(me) = self.caller_id(caller)
+            && let Some(t) = self.own_browser(me, w, args.flags.get("--session").map(String::as_str))
+        {
+            return Some((w, t));
+        }
+        pick_browser(&self.workspaces, (self.active_workspace, self.active_tab), w, args)
     }
 
     /// `checked`: (tab id, whether a saved login was filled in its document), once the fill check
@@ -1467,11 +1457,25 @@ impl CozzleApp {
         {
             return Answer::Now(Err(error));
         }
-        // open은 대상 브라우저 탭을 다시 쓰고, 없거나 `--new`면 새로 만든다.
-        let target = if op == "open" && args.has("--new") {
-            None
-        } else {
+        let url = args.rest(2);
+        let want = super::tab_reuse::Want {
+            name: args.flags.get("--name").map(String::as_str),
+            url: Some(&url),
+            session: session.as_deref(),
+            ..Default::default()
+        };
+        // `open` takes over a tab only when `tab_reuse` allows it, else it opens one.
+        let target = if op != "open" || (args.flags.contains_key("--tab") && !args.has("--new")) {
             self.target_browser(args, caller)
+        } else if let Some(me) = self.caller_id(caller)
+            && !args.has("--new")
+            && let w = self.caller_workspace(caller)
+            && let Some(t) = self.reusable(me, w, TabKind::Browser, want, cx)
+        {
+            self.take_tab(me, w, t, want, cx);
+            Some((w, t))
+        } else {
+            None
         };
         let created = target.is_none();
         let place = match target {
@@ -1483,7 +1487,9 @@ impl CozzleApp {
                 tab.title = args.flags.get("--name").cloned();
                 tab.browser_session = session.clone();
                 self.workspaces[w].tabs.push(tab);
-                (w, self.workspaces[w].tabs.len() - 1)
+                let t = self.workspaces[w].tabs.len() - 1;
+                self.mark_made(w, t, self.caller_id(caller));
+                (w, t)
             }
             None => {
                 return Answer::Now(Err(
@@ -1562,6 +1568,7 @@ impl CozzleApp {
             return Answer::Now(Err(error));
         }
         self.note_agent(tab_id, caller, cx);
+        self.mark_held(place.0, place.1, op, cx);
         let caller = self.caller_id(caller);
         let mut listed = false;
         if args.has("--split") {
@@ -1662,7 +1669,8 @@ impl CozzleApp {
                 if !nav.started {
                     return Answer::Now(Err(format!("열 수 없는 주소입니다: {url}")));
                 }
-                self.nav_reply(&browser, nav, true, timeout, tab_id, listed, reply, cx);
+                let reused = (op == "open").then_some(!created);
+                self.nav_reply(&browser, nav, true, timeout, tab_id, listed, reused, reply, cx);
                 Answer::Later
             }
             "info" => Answer::Now(Ok(json!({
@@ -1685,13 +1693,13 @@ impl CozzleApp {
                 if !nav.started {
                     return Answer::Now(Err(format!("{op}: 방문 기록에 갈 페이지가 없습니다")));
                 }
-                self.nav_reply(&browser, nav, false, timeout, tab_id, false, reply, cx);
+                self.nav_reply(&browser, nav, false, timeout, tab_id, false, None, reply, cx);
                 Answer::Later
             }
             "reload" => {
                 drop(browser.read(cx).eval("window.__cozzleLeaving = true", cx));
                 let nav = browser.read(cx).reload(cx);
-                self.nav_reply(&browser, nav, true, timeout, tab_id, false, reply, cx);
+                self.nav_reply(&browser, nav, true, timeout, tab_id, false, None, reply, cx);
                 Answer::Later
             }
             "device" => match args.word(2).and_then(Device::parse) {
@@ -2088,6 +2096,12 @@ impl CozzleApp {
         let by_agent = self
             .agent_click
             .is_some_and(|(tab, at)| tab == opener && at.elapsed() < AGENT_POPUP_WINDOW);
+        if by_agent {
+            // Just older than the opener, so commands without `--tab` stay on the page the agent drove.
+            let from = self.workspaces[w].tabs[t].used.clone();
+            let tab = &mut self.workspaces[w].tabs[new];
+            tab.used = crate::workspace::Use { made: true, by: from.by, at: from.at.saturating_sub(1), ..Default::default() };
+        }
         if self.popup_takes_view(w, t, by_agent) {
             self.select_tab(w, new);
         }
@@ -2547,6 +2561,7 @@ impl CozzleApp {
         timeout: u64,
         tab_id: usize,
         listed: bool,
+        reused: Option<bool>,
         reply: Reply,
         cx: &mut Context<Self>,
     ) {
@@ -2598,6 +2613,9 @@ let mut value =                             json!({
                             // 옆 칸을 만들 자리가 없어 목록에만 넣었으면 에이전트에게 알린다.
                             if listed {
                                 value["listed"] = json!(true);
+                            }
+                            if let Some(reused) = reused {
+                                value["reused"] = json!(reused);
                             }
                             value
                         })
@@ -2701,7 +2719,7 @@ fn wait_condition(args: &Args, target: Option<String>) -> Option<String> {
 }
 
 /// The key `js_dialogs` keeps a tab's dialogs under (`Browser::webview_ptr`); 0 without page dialogs.
-fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
+pub(super) fn webview_key(browser: &Entity<Browser>, cx: &App) -> usize {
     #[cfg(page_dialogs)]
     return browser.read(cx).webview_ptr(cx);
     #[cfg(not(page_dialogs))]

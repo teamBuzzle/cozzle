@@ -96,6 +96,8 @@ mod split;
 mod subagent_view;
 #[path = "tab_control.rs"]
 mod tab_control;
+#[path = "tab_reuse.rs"]
+mod tab_reuse;
 pub(crate) use tab_control::one_line;
 #[path = "tab_motion.rs"]
 mod tab_motion;
@@ -1018,28 +1020,7 @@ impl CozzleApp {
             }
         })
         .detach();
-        // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
-        let weak = cx.weak_entity();
-        cx.intercept_keystrokes(move |_, window, cx| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            let focused = this
-                .read(cx)
-                .workspaces
-                .iter()
-                .flat_map(|ws| &ws.tabs)
-                .find(|t| {
-                    t.terminal
-                        .as_ref()
-                        .is_some_and(|term| term.read(cx).focus_handle().is_focused(window))
-                })
-                .map(|t| t.id);
-            if let Some(id) = focused {
-                crate::term_activity::note_input(id);
-            }
-        })
-        .detach();
+        Self::watch_typing(cx);
         // Vim keys run before any shortcut, so ⌘ and Ctrl shortcuts still reach the app.
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -9078,6 +9059,10 @@ impl CozzleApp {
                             spawned_by: tab.spawned_by,
                             grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
+                            used: crate::workspace::Use {
+                                user: tab.used.user || tab.browser.as_ref().is_some_and(|b| b.read(cx).touched),
+                                ..tab.used.clone()
+                            },
                         }
                     })
                     .collect(),
@@ -9387,6 +9372,7 @@ impl CozzleApp {
                         tab.spawned_by = saved.spawned_by;
                         tab.grants = saved.grants.clone();
                         tab.agents = saved.agents.clone();
+                        tab.used = saved.used.clone();
                         ids.insert(index, tab.id);
                         tab
                     })
@@ -9421,6 +9407,7 @@ impl CozzleApp {
         for tab in self.workspaces[first_restored..].iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
             tab.spawned_by = tab.spawned_by.filter(|id| used.contains(id));
             tab.agents.retain(|(id, _)| used.contains(id));
+            tab.used.by = tab.used.by.filter(|id| used.contains(id));
         }
         self.ensure_workspace();
         let kept = saved.workspaces.iter().map(restorable);
@@ -10142,6 +10129,7 @@ mod tests {
             spawned_by: None,
             grants: Vec::new(),
             agents: Vec::new(),
+            used: Default::default(),
         };
         crate::session::Saved {
             workspaces: vec![crate::session::SavedWorkspace {

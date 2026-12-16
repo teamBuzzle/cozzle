@@ -79,7 +79,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 ## Tabs
 
 ```
-cozzle tab list
+cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <site>]
 cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
 cozzle tab split <id>                            # show that tab beside the user's view
 cozzle tab unsplit                               # close the split (tabs stay open)
@@ -108,6 +108,25 @@ Terminal tabs:
 - `tab close` on the calling tab (`self` or its ID) is refused while a program such as an agent runs in it, so an agent cannot end its own session by mistake. At a shell prompt it works, except on Windows.
 - `tab new` prints the tab ID as `id:` and `tab:`. `browser open` prints `tab:`.
 
+### Reused tabs
+
+Before `tab new` and `browser open` open a tab, they look for one an agent left behind in the same workspace. They prefer a tab with the same name, then one in the same folder or on the same site, then the agent's own, then one whose agent has ended. `tab list --reusable` lists the free ones. The `reuse` column says `yes` or what keeps the tab:
+
+| `reuse` | The tab is kept because |
+|---|---|
+| `user` | You opened it, or you typed or clicked in it |
+| `viewed` | You are looking at it |
+| `agent` | Another agent that still runs opened or uses it |
+| `subagent` | The agent has running subagents, which may be using it |
+| `busy` | A program runs in it, the page is loading, or it was used in the last 5 seconds |
+| `form` | A form is filled in or a sign-in is going on |
+| `session` | It belongs to another browser session |
+| `named` | The agent gave it a name to come back to it |
+| `policy` | Your organization forbids typing into it |
+| `workspace` | It is in another workspace |
+
+cozzle never closes these tabs on its own. They stay free for reuse after a restart.
+
 ### Typing into other tabs
 
 Typing into a terminal can run any command as you, so cozzle checks who types where (`tab run`, `tab send`, `tab clear`):
@@ -127,8 +146,9 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - It only creates the tab and does not change what the user sees or where they type. The tab goes into the tab bar of another pane (or the agent's pane when there is none). A tab you do not view still starts running at once.
 - With `--run`, it reuses a terminal started with the same command in the same folder. If the command is still running (the terminal's foreground process group is not the shell), nothing is typed and `reused` is `running`; if it has returned to the prompt, the command runs again and `reused` is `rerun`.
 - With `--name`, it reuses a tab of the same name and type. A terminal is reused only when its shell is idle, and `--run` runs in that tab (`rerun`; `idle` without `--run`). With `--run`, a terminal is rerun only when the agent may type into it without asking; otherwise a new tab opens.
+- Otherwise it takes over an idle terminal when one is free (see [Reused tabs](#reused-tabs)). It moves to the `--cwd` folder first, and `reused` is `rerun` or `idle`.
 - `reused` is `false` for a new tab.
-- `--new` creates a new tab even if one with the same name exists.
+- `--new` always creates a new tab.
 - `--split` shows the tab beside the user's view. `--focus` switches to the tab. Only `--focus` moves the user's keyboard; a tab an agent opens or loads otherwise never takes it.
 - Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
 
@@ -204,10 +224,11 @@ cozzle picks the target tab in this order:[^commands]
 
 1. The tab given with `--tab <id>` (only that tab; if it is not a browser tab, the command fails)
 2. The browser tab named with `--name <name>` in this workspace (the name you gave it, not the page title)
-3. The browser tab you are viewing in this workspace
-4. The last browser tab in this workspace
+3. The browser tab the calling agent opened and used last
+4. The browser tab you are viewing in this workspace
+5. The last browser tab in this workspace
 
-If there is no target, only `open` creates a new tab (with the `--name` name, if given). Other commands fail.
+`open` without `--tab` takes over a free tab or creates one (see [Reused tabs](#reused-tabs)). Without a target, other commands fail.
 
 Without `--tab`, only tabs of the `--session <name>` given count (tabs without a session when it is not given), so a command for a test account never lands in your own tabs. `open --session <name>` creates the tab in that session, with its own cookies and storage. A name is 1-32 lowercase letters, digits, `-` or `_`.
 
@@ -242,7 +263,7 @@ cozzle browser device <fit|mobile|tablet|pc|tv>  # prints the page's CSS width
 cozzle browser extensions               # installed extensions and user scripts
 ```
 
-- `open` reuses the target tab. With `--new`, it opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
+- `open` goes to the tab given with `--tab`, or to a free tab, and says so in `reused`. With `--new`, it always opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
 - `wait --url <pattern>` matches the whole address as a glob when the pattern has a `*` (`*/done`), and any part of the address otherwise. `wait --network-idle` ends when the page has loaded and no fetch or XHR ran for 0.5 seconds.
 - A new window that a page opens becomes a browser tab in the same workspace, in the background: `click` answers it as `popup`, and `tabs` shows the tab that opened it as `opener`. With **Open new-window links in default browser** on, it opens in the operating system's browser instead and no command reaches it.
