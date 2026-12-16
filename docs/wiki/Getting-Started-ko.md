@@ -131,6 +131,7 @@ Linux에서는 앱이 브라우저 탭용 WebKitGTK 4.1에 링크되어 있어 �
 | `cozzle install: could not find the latest release` | `api.github.com`에 닿지 못했거나 GitHub가 요청을 거절했어요 | 네트워크나 프록시를 확인하고 나중에 다시 해 보거나, [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 파일을 직접 받아요 |
 | `cozzle install: signature check failed` 또는 `cozzle install: checksum mismatch` | 받은 파일이 릴리스의 서명된 `SHA256SUMS.txt`와 달라요. 아무것도 설치하지 않았어요 | 명령을 다시 실행해요. 또 실패하면 그 파일을 설치하지 말고 [이슈를 남겨](Feedback-and-Issues-ko.md) 주세요 |
 | `No openssl with Ed25519 support; checking the SHA-256 checksum only` | 오류가 아니에요. 이 컴퓨터의 `openssl`이 Ed25519 서명을 확인하지 못해(macOS에 들어 있는 것이 그래요) 체크섬만 확인해요 | 할 일이 없어요. 설치는 계속돼요 |
+| `cozzle`을 켤 때 ``version `GLIBC_2.43' not found`` | x86_64 Linux: v0.24.0부터 v0.29.0까지의 빌드는 Ubuntu 24.04와 Debian 13에 있는 것보다 새로운 glibc가 필요해서 앱이 켜지지 않아요 | v0.29.0 다음 릴리스를 설치하세요. 설치 명령을 다시 실행하면 되고, 앱이 켜지지 않아도 돼요 |
 | 앱이 `/Applications`가 아니라 `~/Applications`에 들어갔어요 | macOS: `/Applications`에 쓸 수 없어 내 응용 프로그램 폴더를 썼어요 | 그대로 쓰거나, `PREFIX`로 폴더를 정해요 |
 | `Add <폴더> to your PATH to run cozzle from a terminal` | Linux: `~/.local/bin`이 `PATH`에 없어요. 메뉴 항목은 그대로 돼요 | 셸 시작 파일에서 그 폴더를 `PATH`에 넣어요 |
 | macOS가 cozzle을 확인할 수 없다거나 확인되지 않은 개발자의 앱이라고 해요 | dmg나 zip으로 설치했어요. 앱에 Apple Developer ID 서명이 없어요 | 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**를 누르거나 `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행해요. 설치 스크립트는 이 표시를 지워 줘요 |
