@@ -224,7 +224,7 @@ fn an_agent_close_refuses_unsaved_edits(cx: &mut TestAppContext) {
     let app = test_ui::open_app(cx, &[&repo.work]);
     let id = ids(&app, cx, 0)[0];
     app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty = true);
-    assert!(app.command(cx, None, &["tab", "close", &id.to_string()]).is_err());
+    assert!(app.command(cx, None, &["tab", "close", &id.to_string()]).unwrap_err().contains("unsaved changes"));
     assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "the edits stay");
 }
 
@@ -376,6 +376,18 @@ fn closing_a_workspace_ends_its_shells(cx: &mut TestAppContext) {
     app.at_prompt(cx, id);
     app.command(cx, None, &["workspace", "close", "2"]).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(id));
+}
+
+#[gpui_kit::test]
+fn workspace_close_leaves_unsaved_edits_to_the_save_prompt(cx: &mut TestAppContext) {
+    let (a, b) = (Repo::new("cmd-wsdirty-a"), Repo::new("cmd-wsdirty-b"));
+    let app = test_ui::open_app(cx, &[&a.work, &b.work]);
+    let id = ids(&app, cx, 1)[0];
+    app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty = true);
+    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    test_ui::settle(cx, app.window);
+    assert!(cx.has_pending_prompt(), "the user is asked");
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_some()), "the edits stay");
 }
 
 #[gpui_kit::test]

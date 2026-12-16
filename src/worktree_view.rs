@@ -1065,6 +1065,51 @@ mod ui_tests {
         assert!(repo.work.join("b.txt").exists());
     }
 
+    /// Unsaved edits live only in the editor, so `--yes` (which sends files on disk to the Trash) does
+    /// not cover them.
+    #[gpui_kit::test]
+    fn closing_worktrees_refuses_unsaved_edits_before_anything_changes(cx: &mut TestAppContext) {
+        let repo = repo("wt-unsaved");
+        let app = fanout_app(cx, &repo);
+        let me = first_tab(&app, cx);
+        let made = app
+            .command(cx, Some(me), &["worktree", "new", "--agent", "claude", "--prompt", "try", "--count", "2"])
+            .unwrap();
+        let dirs = [0, 1].map(|i| std::path::PathBuf::from(made[i]["path"].as_str().unwrap()));
+        let branches = [0, 1].map(|i| made[i]["branch"].as_str().unwrap());
+        commit_in(&dirs[0], "b.txt", "kept\n");
+        let edit = |cx: &mut TestAppContext, dir: &std::path::Path, dirty: bool| {
+            let dir = dir.to_path_buf();
+            app.act(cx, move |a, _, _| {
+                let ws = a.workspaces.iter_mut().find(|ws| ws.root == dir).expect("open");
+                ws.tabs.retain(|t| t.kind != TabKind::Editor);
+                let mut tab = crate::workspace::Tab::new(TabKind::Editor, dir.clone());
+                tab.file = Some(dir.join("a.txt"));
+                tab.dirty = dirty;
+                ws.tabs.push(tab);
+            });
+        };
+        let refused = |cx: &mut TestAppContext, args: &[&str]| {
+            let error = app.command(cx, Some(me), args).unwrap_err();
+            assert!(error.contains("a.txt") && error.contains("unsaved"), "{args:?}: {error}");
+            assert!(!repo.work.join("b.txt").exists(), "{args:?} merged");
+            assert!(dirs.iter().all(|d| d.exists()), "{args:?} removed a worktree");
+            assert_eq!(roots(&app, cx).len(), 3, "{args:?}");
+        };
+        edit(cx, &dirs[0], true);
+        for op in ["merge", "remove"] {
+            refused(cx, &["worktree", op, branches[0]]);
+            refused(cx, &["worktree", op, branches[0], "--yes"]);
+        }
+        edit(cx, &dirs[0], false);
+        edit(cx, &dirs[1], true);
+        refused(cx, &["worktree", "merge", branches[0], "--close-others"]);
+        refused(cx, &["worktree", "merge", branches[0], "--close-others", "--yes"]);
+        edit(cx, &dirs[1], false);
+        app.command(cx, Some(me), &["worktree", "merge", branches[0], "--close-others"]).expect("merged");
+        assert!(repo.work.join("b.txt").exists());
+    }
+
     #[gpui_kit::test]
     fn merge_brings_the_work_home_and_closes_the_workspace(cx: &mut TestAppContext) {
         let repo = repo("wt-merge");

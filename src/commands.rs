@@ -488,6 +488,15 @@ fn pick_browser(
 /// 에이전트의 `browser click` 뒤 이 안에 열린 새 창은 에이전트가 연 것으로 본다.
 const AGENT_POPUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Refuses to close an editor tab whose edits would be lost.
+fn check_saved(tab: &crate::workspace::Tab) -> Result<(), String> {
+    if !tab.dirty {
+        return Ok(());
+    }
+    let file = tab.file.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| format!(" ({})", n.display()));
+    Err(format!("the tab{file} has unsaved changes; ask the user to save or close it"))
+}
+
 impl CozzleApp {
     pub(super) fn handle_command(
         &mut self,
@@ -911,7 +920,8 @@ impl CozzleApp {
         ))
     }
 
-    /// `check_end` for every tab of the workspaces open on `roots`.
+    /// `check_end` for every tab of the workspaces open on `roots`, which close without a save prompt, so
+    /// unsaved edits refuse too.
     pub(super) fn check_end_all(
         &self,
         me: Option<(usize, usize)>,
@@ -920,7 +930,8 @@ impl CozzleApp {
     ) -> Result<(), String> {
         let closing = self.workspaces.iter().enumerate().filter(|(_, ws)| roots.contains(&ws.root));
         for (w, ws) in closing {
-            for t in 0..ws.tabs.len() {
+            for (t, tab) in ws.tabs.iter().enumerate() {
+                check_saved(tab)?;
                 self.check_end(me, w, t, cx)?;
             }
         }
@@ -983,9 +994,7 @@ impl CozzleApp {
             // but it refuses unsaved edits instead of throwing them away, and other tabs' programs.
             Some("close") => self.resolve_tab(args, 2, caller).and_then(|(w, t)| {
                 let tab = &self.workspaces[w].tabs[t];
-                if tab.dirty {
-                    return Err("the tab has unsaved changes; ask the user to save or close it".into());
-                }
+                check_saved(tab)?;
                 let id = tab.id;
                 // Teammate tabs close with their leader.
                 for (i, other) in self.workspaces[w].tabs.iter().enumerate() {
@@ -1338,7 +1347,10 @@ impl CozzleApp {
                 Value::Null
             }),
             Some("close") => number(2).and_then(|w| {
-                self.check_end_all(me, std::slice::from_ref(&self.workspaces[w].root), cx)?;
+                // Unsaved edits are left to the save prompt of `remove_workspace`.
+                for t in 0..self.workspaces[w].tabs.len() {
+                    self.check_end(me, w, t, cx)?;
+                }
                 self.remove_workspace(w, cx);
                 Ok(Value::Null)
             }),
