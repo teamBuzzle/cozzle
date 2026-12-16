@@ -131,8 +131,12 @@ fn zone_at(x: f32, y: f32) -> Option<Edge> {
 
 /// 놓을 자리를 보이는 반투명 강조.
 fn drop_fill() -> Div {
-    div()
-        .absolute()
+    drop_look(div().absolute())
+}
+
+/// How a place that takes a drop is marked while something is dragged over it.
+pub(super) fn drop_look<S: Styled>(place: S) -> S {
+    place
         .rounded(px(6.))
         .bg(Rgba {
             a: 0.16,
