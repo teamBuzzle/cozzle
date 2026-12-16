@@ -587,7 +587,8 @@
     return KEY_NUMBERS[key] || (PUNCT[base] ? PUNCT[base][1] : /^[a-z0-9]$/i.test(base) ? base.toUpperCase().charCodeAt(0) : key.length === 1 && key.charCodeAt(0) > 127 ? 229 : 0);
   };
   const keyEvent = (el, type, key, mods = {}) => {
-    const keyCode = keyCodeOf(key);
+    // A keypress carries the character, not the key: "." is 46 there and 190 in the keydown.
+    const keyCode = type === "keypress" ? (key === "Enter" ? 13 : key.charCodeAt(0)) : keyCodeOf(key);
     const shiftKey = key in SHIFTED || /^[A-Z]$/.test(key);
     return el.dispatchEvent(
       new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, shiftKey, bubbles: true, cancelable: true, composed: true, ...mods })
@@ -769,6 +770,8 @@
       const parts = key.split("+");
       key = parts.pop();
       for (const m of parts) mods[{ ctrl: "ctrlKey", control: "ctrlKey", shift: "shiftKey", alt: "altKey", option: "altKey", meta: "metaKey", cmd: "metaKey" }[m.toLowerCase()] || "x"] = true;
+      // "Ctrl+A" names the key, not a capital letter: Shift is down only when it is named.
+      if (parts.length && /^[a-z]$/i.test(key)) mods.shiftKey = !!mods.shiftKey;
       const go = keyEvent(el, "keydown", key, mods);
       if (key.length === 1 || key === "Enter") keyEvent(el, "keypress", key, mods);
       keyEvent(el, "keyup", key, mods);

@@ -5811,45 +5811,11 @@ mod tests {
         assert!(js.contains("if (entry.href !== location.href) return null;"));
     }
 
-    /// `type` must insert every printable char. An editor treats a keydown with a navigation keyCode as
-    /// that key and cancels it (the old "." was 46, Delete), so the stub editor does the same. Runs the
-    /// real runtime in node with a stub DOM; skipped without node.
+    /// `type` and `press` send the key events of a real keyboard (`tests/browser_keys.js`). "." used to
+    /// arrive as Delete. Skipped like `draw_label_layout`.
     #[test]
-    fn type_inserts_every_printable_char() {
-        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
-            return;
-        };
-        if !node.status.success() {
-            return;
-        }
-        let runtime = include_str!("browser_runtime.js").replace("__SECRET_FIELD__", "(() => false)");
-        let script = format!(
-            "const vm = require('vm');
-             class KE {{ constructor(type, init) {{ this.type = type; Object.assign(this, init); }} }}
-             const doc = {{ out: '', body: {{}}, documentElement: {{ style: {{}} }}, defaultView: null, querySelectorAll: () => [],
-               execCommand: (c, u, ch) => {{ doc.out += ch; return true; }} }};
-             const el = {{ tagName: 'DIV', isContentEditable: true, ownerDocument: doc, innerText: '', getAttribute: () => null,
-               dispatchEvent: (e) => !(e.type === 'keydown' && ((e.keyCode >= 33 && e.keyCode <= 40) || e.keyCode === 45 || e.keyCode === 46)) }};
-             doc.activeElement = el;
-             const w = {{ location: {{ href: 'file:///x' }}, KeyboardEvent: KE, XMLHttpRequest: function () {{}}, addEventListener() {{}}, console, document: doc, performance: {{}} }};
-             w.XMLHttpRequest.prototype = {{ open() {{}}, send() {{}} }};
-             w.window = w; doc.defaultView = w;
-             vm.createContext(w);
-             vm.runInContext({runtime}, w);
-             const text = '있어요. 관리 화면, a? b! c: d; \\'e\\' \"f\" g-h_i/j (k) [l] {{m}} n=o+p *q& r%s#t@u$v^w|x~y`z \\\\ <>';
-             w.__cozzle.type(text);
-             if (doc.out !== text) throw new Error('typed ' + JSON.stringify(doc.out) + ' for ' + JSON.stringify(text));",
-            runtime = serde_json::Value::from(runtime),
-        );
-        let out = std::process::Command::new("node")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    fn typed_keys_have_their_own_codes() {
+        node_test("browser_keys.js");
     }
 
     #[test]
@@ -5905,25 +5871,30 @@ mod tests {
         assert!(js.contains("    shown: (on) => {\n      tabShown = !!on;\n      paint();"));
     }
 
-    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
-    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
-    /// It needs Node.js; CI runners have it, so only a local run without it skips.
-    #[test]
-    fn draw_label_layout() {
+    /// Runs a script of `tests/` on the runtime.
+    fn node_test(script: &str) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = std::process::Command::new("node")
-            .arg(root.join("tests/draw_labels.js"))
+            .arg(root.join("tests").join(script))
             .arg(root.join("src/browser_runtime.js"))
             .output();
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() => {
-                eprintln!("draw_label_layout: skipped, node not found");
+                eprintln!("{script}: skipped, node not found");
                 return;
             }
             Err(e) => panic!("node could not run: {e}"),
         };
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Draw labels wrap, stay on screen and do not cover each other (`tests/draw_labels.js` runs the
+    /// runtime's own layout functions). Long labels used to be one line cut off at the window edge.
+    /// It needs Node.js; CI runners have it, so only a local run without it skips.
+    #[test]
+    fn draw_label_layout() {
+        node_test("draw_labels.js");
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box))"));
     }
