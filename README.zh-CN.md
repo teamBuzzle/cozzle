@@ -178,7 +178,7 @@ brew install --cask teambuzzle/cozzle/cozzle
   <tr>
     <td valign="top">
       <h3>审查代理的改动</h3>
-      <p>文件树下方的 <b>AI 正在编辑</b> 列出代理此刻正在编辑的文件，并标明是哪个代理。Claude Code、Gemini CLI、Qwen Code 和 GitHub Copilot CLI 的每个回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在源代码管理面板中，可以给改动的行写评论，发给最后编辑该文件的代理。</p>
+      <p>文件树下方的 <b>AI 正在编辑</b> 列出代理此刻正在编辑的文件，并标明是哪个代理。Claude Code、Gemini CLI、Qwen Code 和 GitHub Copilot CLI 的每个回合开始前，cozzle 会独立于 Git 历史为工作区文件保存一个检查点，所以你能看到某一回合改了什么，也能把文件恢复到之前任意一个回合。在“更改”面板中，可以给改动的行写评论，发给最后编辑该文件的代理。</p>
       <ul>
         <li>按仓库暂存、取消暂存、放弃、提交、修改上次提交、<b>提交并推送</b> 和 <b>提交并同步</b>。</li>
         <li>拉取请求卡片显示检查、审查结论和未解决的评论，一键就能把失败日志或评论发给代理。</li>
@@ -218,13 +218,13 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
 
 **拉取请求与议题**（[详情](docs/wiki/GitHub.md)）
-- Git 面板通过你已登录的 `gh` 显示当前分支的拉取请求，提供 **创建 PR** 和 **合并**（就地确认）。
+- “更改”面板通过你已登录的 `gh` 显示当前分支的拉取请求，提供 **创建 PR** 和 **合并**（就地确认）。
 - **议题** 列出未关闭的议题；**开始** 会创建 worktree、打开 `#123` 标签页，并让你的代理处理该议题。超出代理上限的议题排队等待。
 - GitLab（gitlab.com 和自托管）通过 `glab`，Gitea 和 Forgejo 通过 `tea`，用法相同，只是没有审查评论和日志。Bitbucket 只有链接。自托管服务器在 `gitHosts` 设置中指定；其他远程按普通 git 处理。
 
 **远程文件夹与容器**
 - 在侧边栏拖动工作区即可调整顺序；worktree 会跟随所属仓库一起移动。
-- **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和源代码管理面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和“更改”面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
 
 **搜索**（[详情](docs/wiki/Side-Panels.md#search)）
@@ -276,7 +276,7 @@ cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中
 | 用新终端向右 / 向下拆分 | `⌘D` / `⇧⌘D` |
 | 下一个 / 上一个标签页 | `⇧⌘]` / `⇧⌘[` |
 | 跳到标签页 1–10 / 工作区 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| 文件 / 源代码管理 / 搜索 / 代理 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| 文件 / 更改 / 搜索 / 代理 | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | 询问智能体（在编辑器中） | `⇧⌘I` |
 | 设置 | `⌘,` |
 

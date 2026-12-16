@@ -178,7 +178,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
   <tr>
     <td valign="top">
       <h3>Revise o que os agentes mudaram</h3>
-      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada turno do Claude Code, Gemini CLI, Qwen Code e GitHub Copilot CLI, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que um turno mudou e voltar os arquivos para qualquer turno anterior. No painel Controle de Código-Fonte, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
+      <p><b>IA editando</b>, abaixo da árvore de arquivos, lista os arquivos que um agente está editando agora, com o nome do agente. Antes de cada turno do Claude Code, Gemini CLI, Qwen Code e GitHub Copilot CLI, o cozzle salva um ponto de restauração dos arquivos do workspace, separado do seu histórico do Git, para você ver o que um turno mudou e voltar os arquivos para qualquer turno anterior. No painel Alterações, você pode comentar linhas de uma alteração e enviar os comentários ao agente que editou o arquivo por último.</p>
       <ul>
         <li>Stage, unstage, descartar, commit, amend, <b>Commit e enviar</b> e <b>Commit e sincronizar</b> por repositório.</li>
         <li>O cartão do pull request mostra os checks, a decisão de revisão e os comentários em aberto, e envia ao agente, com um clique, o log de um check com falha ou os comentários.</li>
@@ -218,13 +218,13 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - O computador não entra em repouso enquanto um agente trabalha. Pular pedidos de permissão é uma chave opcional, desligada por padrão.
 
 **Pull requests e issues** ([detalhes](docs/wiki/GitHub.md))
-- O painel Git mostra o pull request do branch pelo seu `gh` já autenticado, com **Criar PR** e **Mesclar** (confirmado ali mesmo).
+- O painel Alterações mostra o pull request do branch pelo seu `gh` já autenticado, com **Criar PR** e **Mesclar** (confirmado ali mesmo).
 - **Issues** lista as issues abertas; **Iniciar** cria um worktree, abre uma aba `#123` e coloca o seu agente na issue. As que passam do limite de agentes esperam numa fila.
 - O GitLab (gitlab.com e auto-hospedado) funciona do mesmo jeito com `glab`, e o Gitea e o Forgejo com `tea`, sem comentários de revisão e logs. O Bitbucket tem só links. Um servidor auto-hospedado é definido na configuração `gitHosts`; qualquer outro remoto é git comum.
 
 **Pastas remotas e contêineres**
 - Arraste os workspaces na barra lateral para reordená-los; os worktrees acompanham o repositório.
-- **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema. Terminais e agentes rodam nesse host e se reconectam depois de reiniciar, e os painéis Arquivos, Busca e Controle de Código-Fonte, o editor de arquivos e o grafo do Git trabalham no servidor pela mesma conexão ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Abrir Pasta Remota…** abre `usuario@host:/caminho` pelo `ssh` do sistema. Terminais e agentes rodam nesse host e se reconectam depois de reiniciar, e os painéis Arquivos, Busca e Alterações, o editor de arquivos e o grafo do Git trabalham no servidor pela mesma conexão ([detalhes](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Novo agente em contêiner** roda o Claude Code ou o Codex em `docker` ou `podman` com só a pasta do workspace montada: sem pasta pessoal, chaves SSH ou outros repositórios, com todas as capabilities removidas, e o login guardado em um volume ([detalhes](docs/wiki/Agent-Containers.md)).
 
 **Busca** ([detalhes](docs/wiki/Side-Panels.md#search))
@@ -276,7 +276,7 @@ Todos os comandos estão na página [cozzle CLI](docs/wiki/Cozzle-CLI.md) da wik
 | Dividir à direita / abaixo com um novo terminal | `⌘D` / `⇧⌘D` |
 | Próxima aba / aba anterior | `⇧⌘]` / `⇧⌘[` |
 | Ir para a aba 1–10 / o workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Arquivos / Controle de Código-Fonte / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Arquivos / Alterações / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Perguntar ao agente (no editor) | `⇧⌘I` |
 | Configurações | `⌘,` |
 

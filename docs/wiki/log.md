@@ -2,6 +2,8 @@
 
 ## 2026-12-16
 
+* **Update**: Right panel (EN and KO): **Source Control**, also called the Git panel, is now **Changes** in the UI, the README (8 languages) and the wiki (Home, index, Side Panels, Keyboard Shortcuts, Git Graph, GitHub, Getting Started, For Organizations, Security and Privacy, File Editor, Workspaces and Tabs, Agent Containers, Cozzle CLI). The Agent panel search looks through every configuration section at once and lists matches under each section's name; a card with more than five entries shows five and a **Show all** row; a wide panel shows each section's count.
+* **Update**: Settings, File Editor, Terminal and Side Panels (EN and KO): icons replace colored dots. A project value has a folder icon and a Ghostty value a terminal icon; the editor gutter and problem cards show error, warning and info icons; a language server has no mark while it is fine and an error icon when it fails. The bell keeps its dot and an unsaved tab its `●`, and their tooltips say how many are unread and "Unsaved".
 * **Update**: Workspaces and Tabs, Cozzle CLI (EN and KO): reorder workspaces by dragging, with **Move Up**/**Move Down**, or with `cozzle workspace move`.
 * **Update**: Cozzle CLI, Git Graph, Side Panels and For Organizations (EN and KO): agents run Git and pull request actions with `cozzle git` and `cozzle pr`, and every change asks first.
 * **Update**: Cozzle CLI, Browser, Security and Privacy and For Organizations (EN and KO): commands for files, notifications, extensions, saved logins, language servers, updates and app actions.

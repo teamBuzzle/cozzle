@@ -178,7 +178,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
   <tr>
     <td valign="top">
       <h3>Relire ce que les agents ont changé</h3>
-      <p><b>Modifié par l’IA</b>, sous l'arborescence, liste les fichiers qu'un agent est en train de modifier, avec le nom de l'agent. Avant chaque tour de Claude Code, Gemini CLI, Qwen Code et GitHub Copilot CLI, cozzle enregistre un point de contrôle des fichiers de l'espace de travail, à part de votre historique Git : vous voyez ce qu'un tour a changé et pouvez restaurer les fichiers à n'importe quel tour précédent. Dans le panneau Contrôle de source, commentez des lignes d'une modification et envoyez les commentaires à l'agent qui a modifié le fichier en dernier.</p>
+      <p><b>Modifié par l’IA</b>, sous l'arborescence, liste les fichiers qu'un agent est en train de modifier, avec le nom de l'agent. Avant chaque tour de Claude Code, Gemini CLI, Qwen Code et GitHub Copilot CLI, cozzle enregistre un point de contrôle des fichiers de l'espace de travail, à part de votre historique Git : vous voyez ce qu'un tour a changé et pouvez restaurer les fichiers à n'importe quel tour précédent. Dans le panneau Modifications, commentez des lignes d'une modification et envoyez les commentaires à l'agent qui a modifié le fichier en dernier.</p>
       <ul>
         <li>Stage, unstage, annulation, commit, amend, <b>Commit et push</b> et <b>Commit et synchro</b> par dépôt.</li>
         <li>La carte de pull request affiche les checks, la décision de revue et les commentaires ouverts, et envoie en un clic un log en échec ou les commentaires à l'agent.</li>
@@ -218,13 +218,13 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 - L'ordinateur ne se met pas en veille pendant qu'un agent travaille. Ignorer les demandes d'autorisation est un interrupteur facultatif, désactivé par défaut.
 
 **Pull requests et tickets** ([détails](docs/wiki/GitHub.md))
-- Le panneau Git affiche la pull request de la branche via votre `gh` connecté, avec **Créer une PR** et **Fusionner** (confirmé sur place).
+- Le panneau Modifications affiche la pull request de la branche via votre `gh` connecté, avec **Créer une PR** et **Fusionner** (confirmé sur place).
 - **Tickets** liste les tickets ouverts ; **Démarrer** crée un worktree, ouvre un onglet `#123` et lance votre agent sur le ticket. Au-delà de la limite d'agents, les tickets attendent dans une file.
 - GitLab (gitlab.com et auto-hébergé) fonctionne de la même façon via `glab`, ainsi que Gitea et Forgejo via `tea`, sans commentaires de revue ni logs. Bitbucket n'a droit qu'aux liens. Un serveur auto-hébergé se déclare dans le réglage `gitHosts` ; tout autre dépôt distant est traité comme du git simple.
 
 **Dossiers distants et conteneurs**
 - Faites glisser les espaces de travail dans la barre latérale pour les réordonner ; les worktrees suivent leur dépôt.
-- **Ouvrir un dossier distant…** ouvre `utilisateur@hôte:/chemin` avec le `ssh` de votre système. Les terminaux et les agents tournent sur cet hôte et se reconnectent après un redémarrage ; les panneaux Fichiers, Recherche et Contrôle de source, l'éditeur de fichiers et le graphe Git travaillent sur le serveur par la même connexion ([détails](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Ouvrir un dossier distant…** ouvre `utilisateur@hôte:/chemin` avec le `ssh` de votre système. Les terminaux et les agents tournent sur cet hôte et se reconnectent après un redémarrage ; les panneaux Fichiers, Recherche et Modifications, l'éditeur de fichiers et le graphe Git travaillent sur le serveur par la même connexion ([détails](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Nouvel agent en conteneur** lance Claude Code ou Codex dans `docker` ou `podman` avec seulement le dossier de l'espace de travail monté : ni dossier personnel, ni clés SSH, ni autres dépôts, toutes les capabilities retirées, et la connexion gardée dans un volume ([détails](docs/wiki/Agent-Containers.md)).
 
 **Recherche** ([détails](docs/wiki/Side-Panels.md#search))
@@ -276,7 +276,7 @@ Toutes les commandes sont dans la page [cozzle CLI](docs/wiki/Cozzle-CLI.md) du 
 | Scinder à droite / en bas avec un nouveau terminal | `⌘D` / `⇧⌘D` |
 | Onglet suivant / précédent | `⇧⌘]` / `⇧⌘[` |
 | Aller à l'onglet 1–10 / à l'espace de travail 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Fichiers / Contrôle de source / Recherche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Fichiers / Modifications / Recherche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Demander à l'agent (dans l'éditeur) | `⇧⌘I` |
 | Réglages | `⌘,` |
 

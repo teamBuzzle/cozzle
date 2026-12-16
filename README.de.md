@@ -178,7 +178,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
   <tr>
     <td valign="top">
       <h3>Prüfen, was Agenten geändert haben</h3>
-      <p><b>KI bearbeitet</b> unter dem Dateibaum listet die Dateien, die ein Agent gerade bearbeitet, mit dem Namen des Agenten. Vor jedem Durchlauf von Claude Code, Gemini CLI, Qwen Code und GitHub Copilot CLI sichert cozzle einen Checkpoint der Workspace-Dateien, getrennt von deiner Git-Historie. So siehst du, was ein Durchlauf geändert hat, und kannst die Dateien auf jeden früheren Durchlauf zurücksetzen. Im Panel Versionskontrolle kommentierst du Zeilen einer Änderung und schickst die Kommentare an den Agenten, der die Datei zuletzt bearbeitet hat.</p>
+      <p><b>KI bearbeitet</b> unter dem Dateibaum listet die Dateien, die ein Agent gerade bearbeitet, mit dem Namen des Agenten. Vor jedem Durchlauf von Claude Code, Gemini CLI, Qwen Code und GitHub Copilot CLI sichert cozzle einen Checkpoint der Workspace-Dateien, getrennt von deiner Git-Historie. So siehst du, was ein Durchlauf geändert hat, und kannst die Dateien auf jeden früheren Durchlauf zurücksetzen. Im Panel Änderungen kommentierst du Zeilen einer Änderung und schickst die Kommentare an den Agenten, der die Datei zuletzt bearbeitet hat.</p>
       <ul>
         <li>Stagen, Unstagen, Verwerfen, Committen, Amend, <b>Commit und Push</b> und <b>Commit und Sync</b> pro Repository.</li>
         <li>Die Pull-Request-Karte zeigt Checks, die Review-Entscheidung und offene Kommentare und schickt ein fehlgeschlagenes Log oder die Kommentare mit einem Klick an den Agenten.</li>
@@ -218,13 +218,13 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - Der Rechner bleibt wach, solange ein Agent arbeitet. Berechtigungsabfragen zu überspringen ist ein optionaler Schalter, standardmäßig aus.
 
 **Pull Requests und Issues** ([Details](docs/wiki/GitHub.md))
-- Das Git-Panel zeigt den Pull Request des Branches über dein angemeldetes `gh`, mit **PR erstellen** und **Zusammenführen** (direkt bestätigt).
+- Das Panel Änderungen zeigt den Pull Request des Branches über dein angemeldetes `gh`, mit **PR erstellen** und **Zusammenführen** (direkt bestätigt).
 - **Issues** listet die offenen Issues; **Starten** legt einen Worktree an, öffnet einen Tab `#123` und setzt deinen Agenten auf das Issue an. Mehr Issues als das Agentenlimit warten in einer Warteschlange.
 - GitLab (gitlab.com und selbst gehostet) funktioniert genauso über `glab`, Gitea und Forgejo über `tea`, jeweils ohne Review-Kommentare und Logs. Bitbucket bekommt nur Links. Einen selbst gehosteten Server trägst du in der Einstellung `gitHosts` ein; jedes andere Remote ist einfaches git.
 
 **Remote-Ordner und Container**
 - Ziehe Workspaces in der Seitenleiste, um sie neu zu ordnen; Worktrees bleiben bei ihrem Repository.
-- **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` deines Systems. Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder, und die Panels Dateien, Suche und Versionskontrolle, der Dateieditor und der Git-Graph arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` deines Systems. Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder, und die Panels Dateien, Suche und Änderungen, der Dateieditor und der Git-Graph arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Neuer Agent im Container** führt Claude Code oder Codex in `docker` oder `podman` aus, nur mit dem Workspace-Ordner eingebunden: kein Home-Ordner, keine SSH-Schlüssel, keine anderen Repositorys, alle Capabilities entzogen, und die Anmeldung bleibt in einem Volume ([Details](docs/wiki/Agent-Containers.md)).
 
 **Suche** ([Details](docs/wiki/Side-Panels.md#search))
@@ -276,7 +276,7 @@ Alle Befehle stehen auf der Wiki-Seite [cozzle CLI](docs/wiki/Cozzle-CLI.md).
 | Nach rechts / unten teilen, mit neuem Terminal | `⌘D` / `⇧⌘D` |
 | Nächster / vorheriger Tab | `⇧⌘]` / `⇧⌘[` |
 | Zu Tab 1–10 / Workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Dateien / Versionskontrolle / Suche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Dateien / Änderungen / Suche / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Agent fragen (im Editor) | `⇧⌘I` |
 | Einstellungen | `⌘,` |
 

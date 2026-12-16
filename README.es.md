@@ -178,7 +178,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
   <tr>
     <td valign="top">
       <h3>Revisa lo que cambiaron los agentes</h3>
-      <p><b>Editando la IA</b>, bajo el árbol de archivos, lista los archivos que un agente está editando en ese momento, con el nombre del agente. Antes de cada turno de Claude Code, Gemini CLI, Qwen Code y GitHub Copilot CLI, cozzle guarda un punto de control de los archivos del espacio de trabajo aparte de tu historial de Git, así que puedes ver qué cambió en un turno y devolver los archivos a cualquier turno anterior. En el panel Control de código fuente puedes comentar líneas de un cambio y enviar los comentarios al agente que editó el archivo por última vez.</p>
+      <p><b>Editando la IA</b>, bajo el árbol de archivos, lista los archivos que un agente está editando en ese momento, con el nombre del agente. Antes de cada turno de Claude Code, Gemini CLI, Qwen Code y GitHub Copilot CLI, cozzle guarda un punto de control de los archivos del espacio de trabajo aparte de tu historial de Git, así que puedes ver qué cambió en un turno y devolver los archivos a cualquier turno anterior. En el panel Cambios puedes comentar líneas de un cambio y enviar los comentarios al agente que editó el archivo por última vez.</p>
       <ul>
         <li>Stage, unstage, descartar, commit, enmendar, <b>Commit y subir</b> y <b>Commit y sincronizar</b> por repositorio.</li>
         <li>La tarjeta del pull request muestra los checks, la decisión de revisión y los comentarios abiertos, y con un clic envía al agente el log de un check fallido o los comentarios.</li>
@@ -218,13 +218,13 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - El equipo no entra en reposo mientras un agente trabaja. Omitir las confirmaciones de permisos es un interruptor opcional, desactivado por defecto.
 
 **Pull requests e issues** ([detalles](docs/wiki/GitHub.md))
-- El panel de Git muestra el pull request de la rama a través de tu `gh` con sesión iniciada, con **Crear PR** y **Fusionar** (con confirmación en línea).
+- El panel Cambios muestra el pull request de la rama a través de tu `gh` con sesión iniciada, con **Crear PR** y **Fusionar** (con confirmación en línea).
 - **Issues** lista los issues abiertos; **Iniciar** crea un worktree, abre una pestaña `#123` y pone a tu agente con el issue. Los que superan el límite de agentes esperan en una cola.
 - GitLab (gitlab.com y autoalojado) funciona igual con `glab`, y Gitea y Forgejo con `tea`, sin comentarios de revisión ni logs. Bitbucket solo tiene enlaces. Un servidor autoalojado se indica en el ajuste `gitHosts`; cualquier otro remoto es git normal.
 
 **Carpetas remotas y contenedores**
 - Arrastra los espacios de trabajo en la barra lateral para reordenarlos; los worktrees se mueven con su repositorio.
-- **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Control de código fuente, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Cambios, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 
 **Búsqueda** ([detalles](docs/wiki/Side-Panels.md#search))
@@ -276,7 +276,7 @@ Todos los comandos están en la página [cozzle CLI](docs/wiki/Cozzle-CLI.md) de
 | Dividir a la derecha / abajo con una terminal nueva | `⌘D` / `⇧⌘D` |
 | Pestaña siguiente / anterior | `⇧⌘]` / `⇧⌘[` |
 | Ir a la pestaña 1–10 / al espacio de trabajo 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Archivos / Control de código fuente / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Archivos / Cambios / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Preguntar al agente (en el editor) | `⇧⌘I` |
 | Ajustes | `⌘,` |
 

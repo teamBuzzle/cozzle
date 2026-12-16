@@ -177,7 +177,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   <tr>
     <td valign="top">
       <h3>Review what agents changed</h3>
-      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each turn of Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Source Control panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
+      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each turn of Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Changes panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
       <ul>
         <li>Stage, unstage, discard, commit, amend, <b>Commit &amp; Push</b> and <b>Commit &amp; Sync</b> per repository.</li>
         <li>The pull request card shows checks, the review decision and open comments, and sends a failing log or the comments to the agent in one click.</li>
@@ -217,13 +217,13 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
 
 **Pull requests and issues** ([details](docs/wiki/GitHub.md))
-- The Git panel shows the branch's pull request through your signed-in `gh`, with **Create PR** and **Merge** (confirmed inline).
+- The Changes panel shows the branch's pull request through your signed-in `gh`, with **Create PR** and **Merge** (confirmed inline).
 - **Issues** lists open issues; **Start** creates a worktree, opens a `#123` tab and starts your agent on the issue. Issues beyond the agent limit wait in a queue.
 - GitLab (gitlab.com and self-hosted) works the same through `glab`, and Gitea and Forgejo through `tea`, without review comments and logs. Bitbucket gets links only. A self-hosted server is set in the `gitHosts` setting; any other remote is plain git.
 
 **Remote folders and containers**
 - Drag workspaces in the sidebar to reorder them; worktrees stay with their repository.
-- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Source Control panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Changes panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
 - **New Agent in Container** runs Claude Code or Codex in `docker` or `podman` with only the workspace folder mounted: no home folder, SSH keys or other repositories, all capabilities dropped, and the login kept in a volume ([details](docs/wiki/Agent-Containers.md)).
 
 **Search** ([details](docs/wiki/Side-Panels.md#search))
@@ -275,7 +275,7 @@ Every command is in the [cozzle CLI](docs/wiki/Cozzle-CLI.md) wiki page.
 | Split right / down with a new terminal | `⌘D` / `⇧⌘D` |
 | Next / previous tab | `⇧⌘]` / `⇧⌘[` |
 | Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Files / Source Control / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Files / Changes / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Ask Agent (in the editor) | `⇧⌘I` |
 | Settings | `⌘,` |
 
