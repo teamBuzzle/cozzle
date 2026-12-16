@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "Unexpected Keychain item format",
   "logins.error.need_password": "Enter a password",
   "logins.error.need_username": "Enter a username",
+  "logins.error.not_loaded": "The saved values could not be read, so saving only one would erase the other. Reopen the form and allow access",
   "logins.error.no_home": "Couldn't find HOME",
   "logins.error.scripted": "An agent ran `browser eval` on this page, so saved logins aren't filled here. Reload it first",
   "logins.error.totp_base32": "Two-factor secret isn't valid base32",

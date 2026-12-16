@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "Unerwartetes Format des Schlüsselbundeintrags",
   "logins.error.need_password": "Passwort eingeben",
   "logins.error.need_username": "Benutzernamen eingeben",
+  "logins.error.not_loaded": "Die gespeicherten Werte konnten nicht gelesen werden. Nur einen zu speichern würde den anderen löschen. Öffne das Formular erneut und erlaube den Zugriff",
   "logins.error.no_home": "HOME nicht gefunden",
   "logins.error.scripted": "Ein Agent hat auf dieser Seite `browser eval` ausgeführt, daher werden keine Logins eingetragen. Zuerst neu laden",
   "logins.error.totp_base32": "Das Zwei-Faktor-Geheimnis ist kein gültiges Base32",

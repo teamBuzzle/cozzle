@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "Formato inesperado del ítem del llavero",
   "logins.error.need_password": "Escribe una contraseña",
   "logins.error.need_username": "Escribe un nombre de usuario",
+  "logins.error.not_loaded": "No se pudieron leer los valores guardados. Guardar solo uno borraría el otro. Vuelve a abrir el formulario y permite el acceso",
   "logins.error.no_home": "No se encontró HOME",
   "logins.error.scripted": "Un agente ejecutó `browser eval` en esta página, así que no se rellenan los inicios de sesión. Recárgala primero",
   "logins.error.totp_base32": "El secreto de doble factor no es base32 válido",

@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "키체인 항목 모양이 달라요",
   "logins.error.need_password": "비밀번호를 적으세요",
   "logins.error.need_username": "아이디를 적으세요",
+  "logins.error.not_loaded": "저장된 값을 읽지 못해서 하나만 저장하면 다른 값이 지워져요. 폼을 다시 열고 접근을 허용하세요",
   "logins.error.no_home": "HOME을 찾지 못했어요",
   "logins.error.scripted": "에이전트가 이 페이지에 `browser eval`을 돌려 로그인 정보를 채우지 않아요. 먼저 다시 불러오세요",
   "logins.error.totp_base32": "2단계 인증 비밀값이 base32가 아니에요",

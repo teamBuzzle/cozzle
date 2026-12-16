@@ -261,6 +261,13 @@ fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
     })
 }
 
+/// Whether an update can still be offered for a sign-in of `age` that ended on `before`, now that the store
+/// answered and the tab is at `now`.
+fn still_offered(age: std::time::Duration, before: &str, now: &str) -> bool {
+    let site = crate::logins::origin_of(before);
+    age <= SUBMIT_FRESH && site.is_some() && site == crate::logins::origin_of(now)
+}
+
 /// The save-password bar under the address bar.
 struct SaveOffer {
     offer: crate::logins::Offer,
@@ -897,6 +904,8 @@ pub struct Browser {
     /// A sign-in the user submitted, waiting for the page to move.
     submitted: Option<Submitted>,
     save_offer: Option<SaveOffer>,
+    /// How many times a saved login was put into this tab, for reads that overlap a fill.
+    fills: u64,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -1374,6 +1383,7 @@ impl Browser {
             marks: Default::default(),
             submitted: None,
             save_offer: None,
+            fills: 0,
             _pump: pump,
             _address: address_sub,
         }
@@ -1721,6 +1731,10 @@ impl Browser {
         }
     }
 
+    pub fn fills(&self) -> u64 {
+        self.fills
+    }
+
     /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
     /// 별도 스크립트 세계에서 맨 위 문서에만 넣는다. 답(JSON 글)에는 비밀값이 없다.
     pub fn fill_saved(
@@ -1730,6 +1744,7 @@ impl Browser {
         submit: bool,
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
+        self.fills += 1;
         #[cfg(not(script_world))]
         {
             let url = self.url(cx);
@@ -2022,12 +2037,9 @@ impl Browser {
             let is_new = saved.password != *sign_in.password;
             drop(saved);
             this.update(cx, |this, cx| {
-                // Too late, or the page moved on and has its own sign-in or bar.
-                let is_current = sign_in.at.elapsed() <= SUBMIT_FRESH
-                    && this.save_offer.is_none()
-                    && this.submitted.is_none()
-                    && crate::logins::origin_of(&this.url(cx)) == crate::logins::origin_of(&url);
-                if is_new && is_current {
+                // The page may have its own sign-in or bar by now.
+                let is_free = this.save_offer.is_none() && this.submitted.is_none();
+                if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
                     this.show_offer(Some(crate::logins::Offer::Update), sign_in, url);
                     cx.notify();
                 }
@@ -4567,6 +4579,18 @@ mod tests {
         assert!(crate::logins::agent_allowed("https://ask.test", "a"));
         assert!(!crate::logins::agent_allowed("https://ask.test", "b"));
         assert!(!crate::logins::agent_allowed("https://other.ask.test", "a"));
+    }
+
+    #[test]
+    fn a_late_store_answer_offers_nothing_on_another_site() {
+        use std::time::Duration;
+        let now = Duration::from_secs(1);
+        assert!(super::still_offered(now, "https://a.test/in", "https://a.test/home"));
+        for page in ["https://b.test/", "http://a.test/", "https://x.a.test/", "about:blank"] {
+            assert!(!super::still_offered(now, "https://a.test/in", page), "{page}");
+        }
+        assert!(!super::still_offered(now, "about:blank", "about:blank"));
+        assert!(!super::still_offered(Duration::from_secs(61), "https://a.test/in", "https://a.test/"));
     }
 
     #[test]

@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "Format d’élément du trousseau inattendu",
   "logins.error.need_password": "Saisissez un mot de passe",
   "logins.error.need_username": "Saisissez un nom d’utilisateur",
+  "logins.error.not_loaded": "Les valeurs enregistrées n'ont pas pu être lues. N'en enregistrer qu'une effacerait l'autre. Rouvrez le formulaire et autorisez l'accès",
   "logins.error.no_home": "HOME introuvable",
   "logins.error.scripted": "Un agent a exécuté `browser eval` sur cette page, les identifiants n’y sont donc pas remplis. Rechargez-la d’abord",
   "logins.error.totp_base32": "Le secret à deux facteurs n’est pas en base32 valide",

@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "钥匙串项目格式异常",
   "logins.error.need_password": "请输入密码",
   "logins.error.need_username": "请输入用户名",
+  "logins.error.not_loaded": "无法读取已保存的值，只保存其中一个会清除另一个。请重新打开表单并允许访问",
   "logins.error.no_home": "找不到 HOME",
   "logins.error.scripted": "代理在此页面运行过 `browser eval`，因此不会填写已保存的登录。请先重新加载",
   "logins.error.totp_base32": "双重认证密钥不是有效的 base32",

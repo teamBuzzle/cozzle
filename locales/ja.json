@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "キーチェーン項目の形式が想定と異なります",
   "logins.error.need_password": "パスワードを入力してください",
   "logins.error.need_username": "ユーザ名を入力してください",
+  "logins.error.not_loaded": "保存済みの値を読み取れなかったため、片方だけを保存するともう片方が消えます。フォームを開き直してアクセスを許可してください",
   "logins.error.no_home": "HOME が見つかりませんでした",
   "logins.error.scripted": "エージェントがこのページで `browser eval` を実行したため、保存したログインは入力しません。先に再読み込みしてください",
   "logins.error.totp_base32": "2 ファクタ認証のシークレットが有効な base32 ではありません",

@@ -60,6 +60,7 @@ fn in_store<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> impl Future<Output = Result<T, String>> + Send + 'static {
     type Job = Box<dyn FnOnce() + Send>;
+    #[cfg(not(test))]
     static JOBS: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
     let (sender, receiver) = smol::channel::bounded(1);
     let job: Job = Box::new(move || {
@@ -68,9 +69,16 @@ fn in_store<T: Send + 'static>(
         }
     });
     // Tests run side by side, and one of them holds the store back.
-    if cfg!(test) {
-        std::thread::spawn(job);
-    } else {
+    #[cfg(test)]
+    {
+        let dir = crate::settings::test_dir();
+        std::thread::spawn(move || {
+            fake_store::DIR.set(Some(dir));
+            job();
+        });
+    }
+    #[cfg(not(test))]
+    {
         let jobs = JOBS.get_or_init(|| {
             let (jobs, queue) = std::sync::mpsc::channel::<Job>();
             let run = move || {
@@ -88,6 +96,11 @@ fn in_store<T: Send + 'static>(
 }
 
 fn path() -> Option<PathBuf> {
+    // Tests never read or write the user's list. A store thread uses the folder of the test that asked.
+    #[cfg(test)]
+    if let Some(dir) = fake_store::DIR.with_borrow(Clone::clone).or_else(|| Some(crate::settings::test_dir())) {
+        return Some(dir.join("logins.json"));
+    }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config/cozzle/logins.json"))
 }
@@ -173,7 +186,12 @@ fn save(list: &[Login]) -> Result<(), String> {
         })
         .collect();
     let text = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())
+    if !path.exists() {
+        fs::write(&path, "[]").map_err(|e| e.to_string())?;
+    }
+    // The UI reads the list while the store thread writes it. A linked file stays a link.
+    let file = dunce::canonicalize(&path).map_err(|e| e.to_string())?;
+    crate::search::write_atomic(&file, &text)
 }
 
 /// 그 origin에 정확히 맞는 로그인들.
@@ -435,6 +453,10 @@ pub(crate) mod fake_store {
     use super::Secret;
     use std::sync::Mutex;
 
+    thread_local! {
+        /// The test folder a store thread works for.
+        pub static DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
     static ITEMS: Mutex<Vec<(String, Secret)>> = Mutex::new(Vec::new());
     static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -582,7 +604,7 @@ mod keychain {
 
 /// Whether secrets can be read or written now: always on macOS, while the vault is open elsewhere.
 pub fn unlocked() -> bool {
-    cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
+    cfg!(test) || cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
 }
 
 /// 2단계 인증 비밀값(base32, 또는 `otpauth://` 주소)으로 지금 코드를 만든다(RFC 6238, HMAC-SHA1).

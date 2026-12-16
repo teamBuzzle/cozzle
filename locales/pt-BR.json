@@ -707,6 +707,7 @@
   "logins.error.keychain_shape": "Formato inesperado de item das Chaves",
   "logins.error.need_password": "Digite uma senha",
   "logins.error.need_username": "Digite um nome de usuário",
+  "logins.error.not_loaded": "Não foi possível ler os valores salvos. Salvar só um apagaria o outro. Reabra o formulário e permita o acesso",
   "logins.error.no_home": "Não foi possível encontrar HOME",
   "logins.error.scripted": "Um agente executou `browser eval` nesta página, então os logins não são preenchidos. Recarregue primeiro",
   "logins.error.totp_base32": "O segredo de dois fatores não é base32 válido",

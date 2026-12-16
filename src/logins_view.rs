@@ -38,6 +38,8 @@ pub struct LoginsPanel {
     error: Option<String>,
     /// Work the secret store has not finished. One at a time: the store may be asking the user.
     waiting: Option<Task<()>>,
+    /// What it waits for only fills the form, so closing the form ends the wait.
+    reading: bool,
 }
 
 impl LoginsPanel {
@@ -50,6 +52,7 @@ impl LoginsPanel {
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.error = None;
+        self.reading = false;
         self.waiting = Some(cx.spawn_in(window, async move |this, cx| {
             let mut work = Box::pin(work);
             let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
@@ -136,14 +139,34 @@ impl LoginsPanel {
                     }
                 }
             });
+            self.reading = true;
             return;
         }
         self.form = Some(form);
         cx.notify();
     }
 
+    fn close_form(&mut self, cx: &mut Context<Self>) {
+        self.form = None;
+        self.error = None;
+        if self.reading {
+            self.waiting = None;
+        }
+        cx.notify();
+    }
+
+    /// True while the store is busy with something else, which the panel then says.
+    fn refuses_while_waiting(&mut self, cx: &mut Context<Self>) -> bool {
+        let busy = self.waiting.is_some();
+        if busy {
+            self.error = Some(tr("logins.waiting").to_owned());
+            cx.notify();
+        }
+        busy
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.waiting.is_some() {
+        if self.refuses_while_waiting(cx) {
             return;
         }
         let Some(form) = &self.form else {
@@ -160,6 +183,10 @@ impl LoginsPanel {
             }
             if form.old.is_none() && password.is_empty() {
                 return Err(tr("logins.error.need_password").to_owned());
+            }
+            // One value alone would erase the saved other one, which the form could not show.
+            if form.old.is_some() && !form.loaded && password.is_empty() != totp.is_empty() {
+                return Err(tr("logins.error.not_loaded").to_owned());
             }
             if !totp.is_empty() {
                 logins::totp_now(&totp)?;
@@ -210,7 +237,7 @@ impl LoginsPanel {
 
     fn delete(&mut self, origin: &str, username: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_delete = None;
-        if self.waiting.is_none() {
+        if !self.refuses_while_waiting(cx) {
             self.wait(logins::remove(origin.into(), username.into()), window, cx, |_, (), _, _| {});
         }
         cx.notify();
@@ -264,9 +291,7 @@ impl Render for LoginsPanel {
                         d.child(chip("login-lock", tr("logins.vault.lock")).on_click(
                             cx.listener(|this, _, _, cx| {
                                 crate::login_vault::shared().lock();
-                                this.form = None;
-                                this.error = None;
-                                cx.notify();
+                                this.close_form(cx);
                             }),
                         ))
                     }),
@@ -372,11 +397,7 @@ impl Render for LoginsPanel {
                                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                             )
                             .child(chip("login-cancel", tr("common.cancel")).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.form = None;
-                                    this.error = None;
-                                    cx.notify();
-                                }),
+                                cx.listener(|this, _, _, cx| this.close_form(cx)),
                             )),
                     )
                     .child(muted(if cfg!(target_os = "macos") {
@@ -519,5 +540,58 @@ mod tests {
                 assert!(form.loaded && panel.error.is_none());
             })
             .unwrap();
+    }
+    fn login(site: &str) -> Login {
+        Login { origin: site.into(), username: "a".into(), note: String::new(), totp: true }
+    }
+
+    #[gpui_kit::test]
+    fn one_new_value_does_not_erase_the_other_unread_one(cx: &mut TestAppContext) {
+        test_ui::init(cx);
+        cx.executor().allow_parking();
+        // Nothing in the store for this login: the read fails, as when the user denies access.
+        let window = cx.add_window(|_, _| LoginsPanel::default());
+        for new_password in [true, false] {
+            window.update(cx, |p, window, cx| p.open_form(Some(&login("https://unread.test")), window, cx)).unwrap();
+            wait_until(cx, window.into(), |cx| window.update(cx, |p, _, _| p.waiting.is_none()).unwrap());
+            window
+                .update(cx, |panel, window, cx| {
+                    let form = panel.form.as_ref().expect("open");
+                    assert!(!form.loaded && panel.error.is_some());
+                    let (field, value) =
+                        if new_password { (&form.password, "new") } else { (&form.totp, "JBSWY3DPEHPK3PXP") };
+                    field.clone().update(cx, |s, cx| s.set_value(value, window, cx));
+                    panel.save(window, cx);
+                    assert_eq!(panel.error.as_deref(), Some(tr("logins.error.not_loaded")));
+                    assert!(panel.waiting.is_none() && panel.form.is_some(), "nothing is written");
+                })
+                .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn cancel_ends_a_pending_read_and_a_refused_delete_says_why(cx: &mut TestAppContext) {
+        test_ui::init(cx);
+        cx.executor().allow_parking();
+        let account = "https://cancel.test a";
+        fake_store::set("", account, &Secret { password: "x".into(), totp: String::new() }).unwrap();
+        fake_store::hold(account, true);
+        let window = cx.add_window(|_, _| LoginsPanel::default());
+        window
+            .update(cx, |panel, window, cx| {
+                panel.open_form(Some(&login("https://cancel.test")), window, cx);
+                panel.delete("https://other.test", "a", window, cx);
+                assert_eq!(panel.error.as_deref(), Some(tr("logins.waiting")));
+                panel.close_form(cx);
+                assert!(panel.waiting.is_none() && panel.form.is_none() && panel.error.is_none());
+                // A started delete goes on when a form closes.
+                panel.delete("https://cancel.test", "a", window, cx);
+                panel.close_form(cx);
+                assert!(panel.waiting.is_some());
+            })
+            .unwrap();
+        fake_store::hold(account, false);
+        wait_until(cx, window.into(), |cx| window.update(cx, |p, _, _| p.waiting.is_none()).unwrap());
+        assert!(fake_store::get("", account).is_err(), "deleted");
     }
 }
