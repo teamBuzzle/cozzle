@@ -42,6 +42,9 @@ mod ghostty;
 #[allow(dead_code)]
 mod agent_bin;
 
+#[path = "../process_info.rs"]
+#[allow(dead_code)]
+mod process_info;
 #[path = "../pty_proto.rs"]
 #[allow(dead_code)]
 mod pty_proto;
