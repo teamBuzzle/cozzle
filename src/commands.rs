@@ -1483,7 +1483,8 @@ impl CozzleApp {
         let mut lines = vec![what.clone()];
         lines.extend(self.chromium_json()["detail"].as_str().map(str::to_owned));
         let title = crate::i18n::tr_args("app.ask.card_engine", &[("agent", &self.asker(tab, cx))]);
-        self.ask_first(what, title, lines, tab, reply.clone(), window, cx, move |this, _, _, cx| {
+        let caller = super::approval::Caller::now(tab);
+        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, _, cx| {
             Answer::Now(this.change_engine(&verb, value.as_deref(), cx))
         })
     }
