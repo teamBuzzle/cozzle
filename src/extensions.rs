@@ -192,10 +192,12 @@ pub fn start() {
 #[cfg(target_os = "windows")]
 pub fn with_extensions<'a>(
     builder: wry::WebViewBuilder<'a>,
-    _session: Option<&str>,
+    session: Option<&str>,
 ) -> wry::WebViewBuilder<'a> {
     use wry::WebViewBuilderExtWindows as _;
-    builder.with_browser_extensions_enabled(environment_allows())
+    // A named session has a profile of its own, which the clean-up below does not reach.
+    // ponytail: no extensions in named sessions; give each profile its own gate if users need them.
+    builder.with_browser_extensions_enabled(environment_allows() && session.is_none())
 }
 
 /// Whether this run's web view environment allows extensions, fixed by the policy at the first tab:
@@ -214,9 +216,7 @@ pub fn attach(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebV
     if !environment_allows() {
         return;
     }
-    let on = crate::policy::current().extensions();
-    let wanted = if on { enabled_ids() } else { Vec::new() };
-    webview2::attach(webview, wanted, extensions_dir().ok());
+    webview2::attach(webview);
 }
 
 /// Applies a new policy to the tabs already open: Windows drops every loaded extension when it
@@ -239,6 +239,28 @@ const BUILT_IN: [&str; 2] = ["dgiklkfkllikcanfonkcabmbdfmgleag", "mhjfbmdgcfjbbp
 pub fn is_built_in(id: &str, code: i32) -> bool {
     const E_FAIL: i32 = 0x8000_4005_u32 as i32;
     code == E_FAIL && BUILT_IN.contains(&id)
+}
+
+/// What removing every extension of the profile left there.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Default)]
+pub struct Left {
+    /// WebView2's own, which it refuses to remove.
+    pub built_in: bool,
+    /// Ids of all others.
+    pub others: Vec<String>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl Left {
+    /// Ok when only WebView2's own are left, Err with the ids of the others. None asks for a second pass:
+    /// one refusal is not enough, as E_FAIL names no reason.
+    pub fn verdict(&self, is_second: bool) -> Option<Result<(), Vec<String>>> {
+        if !self.others.is_empty() {
+            return Some(Err(self.others.clone()));
+        }
+        (is_second || !self.built_in).then_some(Ok(()))
+    }
 }
 
 /// What the WebView2 profile may run, as far as cozzle has confirmed. Anything unconfirmed (the
@@ -1061,7 +1083,7 @@ pub fn settings_panel() -> Div {
 mod webview2 {
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2BrowserExtension, ICoreWebView2Profile7,
@@ -1075,6 +1097,23 @@ mod webview2 {
         static LOADED: RefCell<HashMap<String, ICoreWebView2BrowserExtension>> =
             RefCell::new(HashMap::new());
         static GATE: RefCell<ProfileGate> = RefCell::new(ProfileGate::default());
+        /// Held until the app ends.
+        static LOCK: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
+    }
+
+    /// Makes this the only cozzle that changes the extensions of the shared profile: another one could
+    /// add an extension that this one's gate does not see.
+    fn lock_profile() -> std::io::Result<()> {
+        let folder = crate::browser_data::data_dir().ok_or(std::io::ErrorKind::NotFound)?;
+        std::fs::create_dir_all(&folder)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(folder.join("cozzle-extensions.lock"))?;
+        file.try_lock()?;
+        LOCK.set(Some(file));
+        Ok(())
     }
 
     pub fn reaches(url: &str) -> bool {
@@ -1085,13 +1124,18 @@ mod webview2 {
         GATE.with_borrow(|gate| gate.unknown.clone())
     }
 
-    /// The first tab clears what a past run left in the profile and adds `wanted`; a later tab
-    /// only drops everything when `wanted` became empty under a policy.
-    pub fn attach(webview: &ICoreWebView2, wanted: Vec<String>, dir: Option<PathBuf>) {
+    /// The first tab clears what a past run left in the profile and adds the turned-on extensions; a
+    /// later tab only drops everything when there are none left under a policy.
+    pub fn attach(webview: &ICoreWebView2) {
         if PROFILE.with_borrow(Option::is_some) {
-            if wanted.is_empty() {
+            if wanted().is_empty() {
                 unload_all();
             }
+            return;
+        }
+        // The next tab tries again, so an app that was just ending does not block this one for good.
+        if let Err(error) = lock_profile() {
+            eprintln!("cozzle: another cozzle may use the browser extensions; fills stay off: {error}");
             return;
         }
         let found = match profile::profile(webview) {
@@ -1110,10 +1154,9 @@ mod webview2 {
                 eprintln!("cozzle: could not clear the browser extensions; fills stay off");
                 return;
             }
-            for id in wanted {
-                if let Some(dir) = &dir {
-                    load(&id, &dir.join(&id));
-                }
+            // Read now: the user may have turned one on or off while this ran, and `load` waited.
+            if let Ok(dir) = super::extensions_dir() {
+                wanted().iter().for_each(|id| load(id, &dir.join(id)));
             }
         });
         if let Err(error) = cleared {
@@ -1122,8 +1165,17 @@ mod webview2 {
         }
     }
 
-    /// Adds an extension. Before the first tab there is no profile; `attach` adds it then.
+    /// The turned-on extensions, none when a policy forbids them.
+    fn wanted() -> Vec<String> {
+        if crate::policy::current().extensions() { super::enabled_ids() } else { Vec::new() }
+    }
+
+    /// Adds an extension. Before the first tab there is no profile, and during the clean-up an add could
+    /// go uncounted; `attach` adds it once the profile is clear.
     pub fn load(id: &str, dir: &Path) {
+        if !GATE.with_borrow(|gate| gate.cleared) {
+            return;
+        }
         let Some(found) = PROFILE.with_borrow(Clone::clone) else {
             return;
         };
@@ -1426,6 +1478,20 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_clean_up_accepts_built_ins_only_after_a_second_pass() {
+        let left = |built_in, others: &[&str]| super::Left {
+            built_in,
+            others: others.iter().map(|id| id.to_string()).collect(),
+        };
+        assert_eq!(left(false, &[]).verdict(false), Some(Ok(())));
+        assert_eq!(left(true, &[]).verdict(false), None);
+        assert_eq!(left(true, &[]).verdict(true), Some(Ok(())));
+        for is_second in [false, true] {
+            assert_eq!(left(true, &["abc"]).verdict(is_second), Some(Err(vec!["abc".to_owned()])));
+        }
     }
 
     #[test]

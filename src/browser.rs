@@ -1085,6 +1085,9 @@ pub struct Browser {
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
+    /// A named session's web view was made without extensions, so only user scripts can run there.
+    #[cfg(target_os = "windows")]
+    without_extensions: bool,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1287,7 +1290,7 @@ impl Browser {
         }
         #[cfg(target_os = "windows")]
         {
-            install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
+            install_windows_hooks(&view, session.is_some(), &private_script(WORLD_POST), move |notice| {
                 world_notices.try_send(notice).ok();
             });
             let watched = on_page_end_windows(&view, move || {
@@ -1330,7 +1333,18 @@ impl Browser {
             }
             cx.notify();
         });
+        #[cfg(target_os = "windows")]
+        browser.update(cx, |b, _| b.without_extensions = session.is_some());
         Ok(browser)
+    }
+
+    /// Whether a user script or extension may run on `url` in this tab and read what is filled.
+    fn injects_into(&self, url: &str) -> bool {
+        #[cfg(target_os = "windows")]
+        if self.without_extensions {
+            return crate::extensions::user_script_code(url).is_some();
+        }
+        crate::extensions::injects_into(url)
     }
 
     /// `open` with the Chromium engine.
@@ -1642,6 +1656,8 @@ impl Browser {
             marks: Default::default(),
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
+            #[cfg(target_os = "windows")]
+            without_extensions: false,
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2028,7 +2044,7 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(crate::extensions::injects_into(&url))?;
+            no_injected_scripts(self.injects_into(&url))?;
             if self.marks.scripted() {
                 return Err(tr("logins.error.scripted").into());
             }
@@ -2054,7 +2070,7 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(crate::extensions::injects_into(&url))?;
+            no_injected_scripts(self.injects_into(&url))?;
             Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
         }
     }
@@ -2338,7 +2354,7 @@ impl Browser {
         }
         let url = self.url(cx);
         // Pages with user or extension scripts get no fill, and no save either.
-        let agent = sign_in.agent || self.agent_acted_since(sign_in.at) || crate::extensions::injects_into(&sign_in.url);
+        let agent = sign_in.agent || self.agent_acted_since(sign_in.at) || self.injects_into(&sign_in.url);
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
         let Some(account) = self.sign_in.account_for(&sign_in, &saved) else {
@@ -4540,7 +4556,12 @@ fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::c
 }
 
 #[cfg(target_os = "windows")]
-fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Notice) + 'static) {
+fn install_windows_hooks(
+    view: &WebView,
+    is_named_session: bool,
+    private_js: &str,
+    deliver: impl Fn(Notice) + 'static,
+) {
     use windows::core::Interface as _;
     use wry::WebViewExtWindows as _;
     let webview = view.raw().webview();
@@ -4553,7 +4574,9 @@ fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Noti
     if !worlds {
         eprintln!("cozzle: WebView2 refused the script world; shortcuts and sign-in capture are off in this tab");
     }
-    crate::extensions::attach(&webview);
+    if !is_named_session {
+        crate::extensions::attach(&webview);
+    }
     let key = webview.as_raw() as usize;
     let dialogs = crate::js_dialogs_win::install(&webview, &view.raw().controller(), move |d| {
         let origin = crate::js_dialogs::uri_origin(&d.uri);

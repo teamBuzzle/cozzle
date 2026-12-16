@@ -15,6 +15,8 @@ use webview2_com::{
 };
 use windows::core::{HSTRING, Interface as _, PWSTR};
 
+use crate::extensions::Left;
+
 /// The profile of `webview`, where extensions are added. Fails on a WebView2 runtime without
 /// extension support.
 pub fn profile(webview: &ICoreWebView2) -> windows::core::Result<ICoreWebView2Profile7> {
@@ -52,10 +54,8 @@ fn clear_pass(profile: &ICoreWebView2Profile7, is_second: bool, then: Cleared) -
             return Ok(());
         };
         remove_each(extensions, move |left| {
-            if !left.others.is_empty() {
-                then(Err(left.others));
-            } else if is_second || !left.built_in {
-                then(Ok(()));
+            if let Some(verdict) = left.verdict(is_second) {
+                then(verdict);
             } else {
                 // Shared, so that `then` also hears when the second list cannot be asked for.
                 let then = Rc::new(Cell::new(Some(then)));
@@ -76,15 +76,6 @@ fn clear_pass(profile: &ICoreWebView2Profile7, is_second: bool, then: Cleared) -
     }));
     // SAFETY: WebView2 public API on the UI thread. WebView2 keeps the handler until it answers.
     unsafe { profile.GetBrowserExtensions(&handler) }
-}
-
-/// What removing a list of extensions left in the profile.
-#[derive(Default)]
-struct Left {
-    /// WebView2's own, which it refuses to remove.
-    built_in: bool,
-    /// Ids of all others.
-    others: Vec<String>,
 }
 
 /// Removes `extensions`, then calls `then` after the last answer (at once when there are none).
