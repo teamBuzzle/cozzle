@@ -88,6 +88,34 @@ pub fn changes(dir: &Path) -> Option<usize> {
     .map(|out| out.lines().count())
 }
 
+/// Commits only this worktree's detached HEAD reaches: no branch, tag or remote has them, and their reflog
+/// goes with the worktree. None when git fails, which callers must not read as none.
+pub fn unsaved(dir: &Path) -> Option<usize> {
+    if ask(dir, &["symbolic-ref", "-q", "HEAD"]).is_some() {
+        return Some(0);
+    }
+    let args = ["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"];
+    ask(dir, &args)?.trim().parse().ok()
+}
+
+/// The commit HEAD is on.
+pub fn head(dir: &Path) -> Option<String> {
+    ask(dir, &["rev-parse", "--verify", "-q", "HEAD"])
+}
+
+/// Puts a detached HEAD on a new branch with a free name, `worktree-<short hash>`, and returns the name.
+pub fn keep_commits(dir: &Path) -> Result<String, String> {
+    let hash = ask(dir, &["rev-parse", "--short", "HEAD"]).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    let name = format!("worktree-{}", hash.trim());
+    let is_taken = |name: &str| ask(dir, &["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")]).is_some();
+    let free = std::iter::once(name.clone())
+        .chain((2..).map(|n| format!("{name}-{n}")))
+        .find(|name| !is_taken(name))
+        .unwrap_or(name);
+    user_git(dir, &["branch", "--no-track", &free, "HEAD"])?;
+    Ok(free)
+}
+
 /// The files and folders Git ignores there, such as a local `.env`. They are in no commit. None when git fails.
 pub fn ignored(dir: &Path) -> Option<Vec<String>> {
     let args = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty"];
@@ -382,6 +410,30 @@ pub fn list(origin: &Path) -> Vec<Entry> {
         .unwrap_or_default()
 }
 
+/// Refuses a worktree whose git folder holds something that would be lost with it.
+pub fn check_closable(worktree: &Path) -> Result<(), String> {
+    let git_dir = ask(worktree, &["rev-parse", "--absolute-git-dir"]).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\n', '\r']));
+    // Git refuses both. Pruning would delete commits that are only in the submodule.
+    if git_dir.join("locked").exists() {
+        return Err(tr("worktree.error.locked").into());
+    }
+    if git_dir.join("modules").exists() {
+        return Err(tr("worktree.error.submodules").into());
+    }
+    // A rebase or bisect begun on a detached HEAD keeps the commit it began on in a file only.
+    let read = |file: &str| fs::read_to_string(git_dir.join(file)).unwrap_or_default();
+    let is_loose_rebase = ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .iter()
+        .any(|file| read(file).trim() == "detached HEAD");
+    let bisect = read("BISECT_START");
+    let is_loose_bisect = bisect.trim().len() >= 40 && bisect.trim().chars().all(|c| c.is_ascii_hexdigit());
+    if is_loose_rebase || is_loose_bisect {
+        return Err(tr("worktree.error.stopped").into());
+    }
+    Ok(())
+}
+
 /// worktree를 떼어 낸다. 변경이 없으면 `git worktree remove`(강제 없이), 있으면 `discard`일 때만
 /// 폴더를 휴지통으로 보내고 기록을 정리한다. 브랜치는 남긴다.
 /// One with ignored files goes to the Trash too: `git worktree remove` would delete them for good. True when
@@ -396,15 +448,7 @@ fn remove_with(
     trash: impl Fn(&Path, &Path) -> Result<(), String>,
 ) -> Result<bool, String> {
     let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-    let git_dir = ask(worktree, &["rev-parse", "--absolute-git-dir"]).ok_or_else(|| tr("worktree.error.no_repo"))?;
-    let git_dir = Path::new(git_dir.trim_end_matches(['\n', '\r']));
-    // Git refuses both. Pruning would delete commits that are only in the submodule.
-    if git_dir.join("locked").exists() {
-        return Err(tr("worktree.error.locked").into());
-    }
-    if git_dir.join("modules").exists() {
-        return Err(tr("worktree.error.submodules").into());
-    }
+    check_closable(worktree)?;
     let n = changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?;
     if n == 0 && ignored(worktree).ok_or_else(|| tr("worktree.error.no_repo"))?.is_empty() {
         let path = worktree.to_string_lossy().into_owned();
@@ -463,7 +507,7 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
 pub struct Others {
     /// Removed worktrees (their branches stay).
     pub closed: Vec<PathBuf>,
-    /// Left open because they have uncommitted changes and `discard` was off.
+    /// Left open because they have uncommitted changes or unsaved commits and `discard` was off.
     pub dirty: Vec<PathBuf>,
 }
 
@@ -476,7 +520,7 @@ pub fn merge_and_close_others(worktree: &Path, discard: bool) -> Result<(Merged,
     let mut done = Others::default();
     if matches!(merged, Merged::Done { .. }) {
         for other in others {
-            if changes(&other.path) != Some(0) && !discard {
+            if (changes(&other.path) != Some(0) || unsaved(&other.path) != Some(0)) && !discard {
                 done.dirty.push(other.path);
             } else if remove(&other.path, discard).is_ok() {
                 done.closed.push(other.path);

@@ -239,12 +239,19 @@ impl CozzleApp {
     }
 
     /// 닫기만: 커밋 안 한 변경이 있으면 묻고 폴더째 휴지통으로 보낸다. 브랜치는 남긴다.
+    /// Commits of a detached HEAD that nothing else holds are asked about too.
     fn ask_close_worktree(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(n) = worktree::changes(&root) else {
             self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
             return;
         };
-        if n == 0 {
+        if let Err(error) = worktree::check_closable(&root) {
+            self.alert(tr("worktree.failed"), error, true);
+            return;
+        }
+        let head = worktree::head(&root);
+        let unsaved = worktree::unsaved(&root);
+        if n == 0 && unsaved == Some(0) {
             if let Err(error) = self.drop_worktree(&root, false, cx) {
                 self.alert(tr("worktree.failed"), error, true);
             }
@@ -254,19 +261,44 @@ impl CozzleApp {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let message = tr_args("worktree.close_confirm", &[("name", &name)]);
-        let detail = tr_args("worktree.close_dirty", &[("n", &n)]);
-        let answers = [
-            PromptButton::ok(tr("worktree.menu.close")),
-            PromptButton::cancel(tr("common.cancel")),
-        ];
-        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &answers, cx);
+        let mut detail = Vec::new();
+        match unsaved {
+            Some(0) => {}
+            Some(commits) => detail.push(tr_args("worktree.close_unsaved", &[("n", &commits)])),
+            None => detail.push(tr("worktree.close_unknown").to_owned()),
+        }
+        let has_unsaved = unsaved != Some(0);
+        if n > 0 {
+            let key = if has_unsaved { "worktree.close_dirty_detached" } else { "worktree.close_dirty" };
+            detail.push(tr_args(key, &[("n", &n)]));
+        }
+        let mut answers = if has_unsaved {
+            vec![
+                PromptButton::ok(tr("worktree.close_branch")),
+                PromptButton::new(tr("worktree.close_anyway")),
+            ]
+        } else {
+            vec![PromptButton::ok(tr("worktree.menu.close"))]
+        };
+        answers.push(PromptButton::cancel(tr("common.cancel")));
+        let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail.join("\n")), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if !matches!(answer.await, Ok(0)) {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = this.drop_worktree(&root, true, cx) {
-                    this.alert(tr("worktree.failed"), error, true);
+            let keeps_commits = match answer.await {
+                Ok(0) => has_unsaved,
+                Ok(1) if has_unsaved => false,
+                _ => return,
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // An agent may have gone on while the question was open.
+                if !keeps_commits && (worktree::head(&root), worktree::unsaved(&root)) != (head, unsaved) {
+                    return this.ask_close_worktree(root, window, cx);
+                }
+                let closed = if keeps_commits { worktree::keep_commits(&root).map(Some) } else { Ok(None) }
+                    .and_then(|branch| this.drop_worktree(&root, n > 0, cx).map(|_| branch));
+                match closed {
+                    Ok(Some(branch)) => this.alert(tr("worktree.commits_kept"), branch, false),
+                    Ok(None) => {}
+                    Err(error) => this.alert(tr("worktree.failed"), error, true),
                 }
                 cx.notify();
             });
@@ -1338,6 +1370,100 @@ mod ui_tests {
         let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
         pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
         assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+        assert!(!dir.exists());
+    }
+
+    /// A worktree on a detached HEAD, open as the second workspace.
+    fn detached(app: &AppWindow, cx: &mut TestAppContext) -> std::path::PathBuf {
+        let made = app.command(cx, None, &["worktree", "new", "loose"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["switch", "-q", "--detach"]).status();
+        assert!(ok.unwrap().success());
+        dir
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_offers_a_branch_for_its_own_commits(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-own");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "b.txt", "one\n");
+        commit_in(&dir, "b.txt", "two\n");
+        let head = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        let close = crate::i18n::tr("worktree.menu.close");
+
+        pick(&app, cx, 1, close);
+        let (_, detail) = cx.pending_prompt().expect("asked");
+        assert_eq!(detail, crate::i18n::tr_args("worktree.close_unsaved", &[("n", &2)]));
+        cx.simulate_prompt_answer(crate::i18n::tr("common.cancel"));
+        test_ui::settle(cx, app.window);
+        assert!(dir.exists(), "cancel keeps it");
+
+        // A commit made while the question is open is asked about again, also when the number stays.
+        pick(&app, cx, 1, close);
+        repo.git(&["-C", dir.to_str().unwrap(), "commit", "-q", "--amend", "-m", "again"]);
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_anyway"));
+        test_ui::settle(cx, app.window);
+        assert!(dir.exists() && cx.has_pending_prompt());
+        let last = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        assert_ne!(last, head);
+
+        // The first name is taken by another commit.
+        let name = format!("worktree-{}", repo.git(&["rev-parse", "--short", &last]));
+        repo.git(&["branch", &name, "HEAD"]);
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_branch"));
+        test_ui::settle(cx, app.window);
+        assert!(!dir.exists());
+        assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+        assert_eq!(repo.git(&["rev-parse", &format!("refs/heads/{name}-2")]), last);
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_on_a_branch_commit_does_not_ask(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-held");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        assert!(!cx.has_pending_prompt());
+        assert!(!dir.exists());
+    }
+
+    /// The commit the rebase began on is in no ref, so a branch on HEAD would not keep it.
+    #[gpui_kit::test]
+    fn a_rebase_stopped_on_a_detached_head_is_not_closed(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-rebase");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "a.txt", "theirs\n");
+        repo.commit("a.txt", "ours\n", "ours");
+        let onto = repo.git(&["rev-parse", "HEAD"]);
+        repo.git_may_fail(&["-C", dir.to_str().unwrap(), "rebase", "-q", &onto]);
+        assert_eq!(crate::worktree::unsaved(&dir), Some(0), "HEAD alone looks safe");
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        assert!(!cx.has_pending_prompt());
+        assert!(dir.exists());
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("worktree.failed"));
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_detached_worktree_asks_when_git_cannot_tell(cx: &mut TestAppContext) {
+        let repo = repo("wt-loose-broken");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let dir = detached(&app, cx);
+        commit_in(&dir, "b.txt", "one\n");
+        let parent = repo.git(&["-C", dir.to_str().unwrap(), "rev-parse", "HEAD"]);
+        commit_in(&dir, "b.txt", "two\n");
+        // Git still reads the status, but cannot walk the history.
+        let object = repo.work.join(".git/objects").join(&parent[..2]).join(&parent[2..]);
+        std::fs::rename(&object, object.with_extension("gone")).unwrap();
+        assert_eq!(crate::worktree::changes(&dir), Some(0));
+        assert_eq!(crate::worktree::unsaved(&dir), None);
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
+        let (_, detail) = cx.pending_prompt().expect("asked");
+        assert_eq!(detail, crate::i18n::tr("worktree.close_unknown"));
+        assert!(dir.exists());
+        cx.simulate_prompt_answer(crate::i18n::tr("worktree.close_anyway"));
+        test_ui::settle(cx, app.window);
         assert!(!dir.exists());
     }
 
