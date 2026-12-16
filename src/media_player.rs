@@ -98,7 +98,7 @@ impl Player {
 
 #[cfg(target_os = "linux")]
 fn address(file: &Path) -> String {
-    crate::browser::address_to_url(&file.to_string_lossy(), crate::settings::SearchEngine::default())
+    format!("file://{}", crate::browser::percent_encode(&file.to_string_lossy(), b"/"))
 }
 
 /// Other pages in the app stay inside their tab; a video may fill the screen when asked.

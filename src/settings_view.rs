@@ -109,6 +109,7 @@ const SECTIONS: &[Section] = &[
             ("notifyTurnDone", "app.settings.notify_turn_done"),
             ("notifyFailed", "app.settings.notify_failed"),
             ("notificationSound", "app.settings.notification_sound"),
+            ("notificationGrouping", "app.settings.notification_grouping"),
             (NOTIFY_TEST, "app.settings.notify_test"),
         ],
     },
@@ -260,6 +261,11 @@ const SECTIONS: &[Section] = &[
         )],
     },
 ];
+
+/// The name the Settings screen shows for `key`.
+pub(super) fn title_of(key: &str) -> Option<&'static str> {
+    SECTIONS.iter().flat_map(|s| s.rows).find(|(k, _)| *k == key).map(|(_, title)| tr(title))
+}
 
 /// 찾는 말에 맞는 설정 줄: 화면 이름이나 settings.json 키에 그 말이 들어 있으면(대소문자 무시).
 fn matching(query: &str) -> Vec<(SettingsTab, &'static str, &'static str)> {
@@ -954,14 +960,17 @@ impl CozzleApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let s = self.shown();
-        // Which notifications and their sound only matter while system notifications are on.
+        // Which notifications, their sound and their groups only matter while system notifications are on.
         if !s.system_notifications
-            && matches!(key, "notifyNeedsInput" | "notifyTurnDone" | "notifyFailed" | "notificationSound")
+            && matches!(
+                key,
+                "notifyNeedsInput" | "notifyTurnDone" | "notifyFailed" | "notificationSound" | "notificationGrouping"
+            )
         {
             return None;
         }
-        // The sound switch drives macOS's own notification sound; elsewhere the system decides.
-        if key == "notificationSound" && !cfg!(target_os = "macos") {
+        // Both drive macOS's own notifications; elsewhere the system decides.
+        if matches!(key, "notificationSound" | "notificationGrouping") && !cfg!(target_os = "macos") {
             return None;
         }
         // A WebKitGTK workaround; the other systems' web views do not read it.
@@ -1088,6 +1097,15 @@ impl CozzleApp {
                 s.notification_sound,
                 |s| s.notification_sound = !s.notification_sound,
                 cx,
+            ),
+            "notificationGrouping" => self.choices(
+                key,
+                title,
+                None,
+                settings::NOTIFICATION_GROUPINGS,
+                s.notification_grouping,
+                cx,
+                |s, v| s.notification_grouping = v,
             ),
             NOTIFY_TEST => row_frame(
                 key,
@@ -2246,7 +2264,7 @@ mod ui_tests {
         let mut unchanged = Vec::new();
         for (key, _) in super::SECTIONS.iter().flat_map(|s| s.rows) {
             // The language changes every test's text; system-only rows are not drawn elsewhere.
-            let shown_here = !matches!(*key, "notificationSound" if !cfg!(target_os = "macos"))
+            let shown_here = !matches!(*key, "notificationSound" | "notificationGrouping" if !cfg!(target_os = "macos"))
                 && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"));
             if super::ACTIONS.contains(key) || *key == "language" || !shown_here {
                 continue;

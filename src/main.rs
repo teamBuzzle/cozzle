@@ -13,9 +13,14 @@ mod agent_ask;
 mod agent_bin;
 mod agent_cli;
 mod agent_config;
+mod agent_files;
+// The app writes only the Gemini CLI extension's hooks; `cozzle` uses the rest.
+#[allow(dead_code)]
+mod agent_hooks;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
 mod agent_skill;
+mod cli_usage;
 mod agent_state;
 mod ai_edits;
 mod audit;
@@ -33,8 +38,8 @@ mod browser_nav;
 #[cfg(target_os = "macos")]
 mod browser_world;
 // Its protocol parsing is tested on every system.
-#[cfg(any(target_os = "windows", test))]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", chromium, test))]
+#[cfg_attr(not(any(target_os = "windows", chromium)), allow(dead_code))]
 mod browser_devtools;
 #[cfg(target_os = "windows")]
 mod browser_world_win;
@@ -42,6 +47,8 @@ mod browser_world_win;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod browser_world_gtk;
+#[cfg(chromium)]
+mod cef_runtime;
 mod code_editor;
 mod dap;
 mod editor_agent;
@@ -107,6 +114,7 @@ mod remote_fs;
 mod scm;
 mod search;
 mod session;
+mod session_db;
 mod sessions;
 mod settings;
 mod shell_front;
@@ -235,6 +243,9 @@ fn main() {
             unsafe { std::env::remove_var(&name) };
         }
     }
+    // Needs a process with one thread and the final environment.
+    #[cfg(chromium)]
+    cef_runtime::preload();
     #[cfg(target_os = "linux")]
     webkit_env::apply(settings::Settings::load().browser_safe_rendering);
     // Before any saved-login secret can be in memory.

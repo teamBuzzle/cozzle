@@ -89,8 +89,6 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
     let dir = Folder::new("term-exit");
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
-    // Past the time under which an exit counts as a failed start.
-    std::thread::sleep(std::time::Duration::from_millis(300));
     test_ui::shell_exits(first, 0);
     wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs.len() == 1));
     assert!(app.read(cx, |a, _| a.alerts.is_empty()), "a normal exit says nothing");
@@ -99,6 +97,8 @@ fn a_shell_that_ends_closes_its_tab(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
     let dir = Folder::new("term-fail");
+    // Far longer than the app takes to notice the exit, also on a loaded machine.
+    test_ui::set_failed_start_time(std::time::Duration::from_secs(3600));
     let (app, first) = open(cx, &dir);
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     test_ui::shell_exits(first, 3);
@@ -113,6 +113,7 @@ fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
 fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
     let dir = Folder::new("term-send");
     let (app, id) = open(cx, &dir);
+    app.at_prompt(cx, id);
     app.command(cx, Some(id), &["tab", "send", "self", "make test", "--enter"]).expect("a tab types into itself");
     wait_until(cx, app.window, |_| typed(id).contains("make test\r"));
 }
@@ -168,6 +169,7 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     let rx = from_shell(&app, cx, agent, OLD_KEY, &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
     assert!(rx.try_recv().expect("answered at once").is_ok());
     wait_until(cx, app.window, |_| typed(made).contains('\u{3}'));
+    app.at_prompt(cx, agent);
     let status = from_shell(&app, cx, agent, OLD_KEY, &["tab", "status", "self"]);
     assert_eq!(status.try_recv().expect("answered").expect("status")["input"], "allowed");
 
@@ -184,6 +186,55 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     assert!(rx.try_recv().is_err(), "waits for the user's answer");
     assert_eq!(app.read(cx, |a, _| a.asks.len()), 2);
     crate::pty_client::set_shell_key(agent, None);
+}
+
+/// "Allow for This Tab" after a restart: kept for the two shells it was given for, by nothing else.
+#[gpui_kit::test]
+fn an_allowed_tab_stays_allowed_only_for_the_same_shells(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-grant-restart");
+    let (app, agent) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let user = app.read(cx, |a, _| a.active_tab_id()).expect("a new tab");
+    let mut key = |id: usize| app.read(cx, |a, _| a.tab_ref(id).map(|t| t.input_key.clone())).expect("open");
+    let keys = [key(agent), key(user)];
+    // Asked with `key` from the first tab of the pair about the second.
+    let input = |app: &AppWindow, cx: &mut TestAppContext, key: &str, at: usize| {
+        let rx = from_shell(app, cx, agent + at, key, &["tab", "status", &(user + at).to_string()]);
+        rx.try_recv().expect("answered").expect("status")["input"].clone()
+    };
+    let before = input(&app, cx, &keys[0], 0);
+    assert_ne!(before, "allowed");
+    app.act(cx, |a, _, _| a.allow_tab(agent, user));
+    assert_eq!(input(&app, cx, &keys[0], 0), "allowed");
+
+    let mut saved = app.read(cx, |a, cx| a.saved_state(cx));
+    let text = format!("{:?}", saved.workspaces[0].tabs.iter().map(|t| &t.grants).collect::<Vec<_>>());
+    assert!(keys.iter().all(|k| !text.contains(k)), "no secret is saved");
+    // Ids this process has handed out do not come back.
+    const LATER: usize = 1000;
+    for tab in &mut saved.workspaces[0].tabs {
+        tab.id = tab.id.map(|id| id + LATER);
+    }
+    let again = test_ui::open_app(cx, &[&dir.0]);
+    again.act(cx, |a, _, _| {
+        a.workspaces.clear();
+        a.restore_session(&saved);
+    });
+    assert!(again.read(cx, |a, _| a.find_tab(agent + LATER).is_some() && a.find_tab(user + LATER).is_some()));
+    // New shells, as after a reboot: nothing is allowed.
+    let fresh = again.read(cx, |a, _| a.tab_ref(agent + LATER).map(|t| t.input_key.clone())).expect("restored");
+    assert_eq!(input(&again, cx, &fresh, LATER), before);
+    // The terminal host reattached the agent's shell only, then both, then the other tab got a new shell.
+    crate::pty_client::set_shell_key(agent + LATER, Some(&keys[0]));
+    assert_eq!(input(&again, cx, &keys[0], LATER), before);
+    crate::pty_client::set_shell_key(user + LATER, Some(&keys[1]));
+    assert_eq!(input(&again, cx, &keys[0], LATER), "allowed");
+    assert_eq!(input(&again, cx, "guessed", LATER), before);
+    crate::pty_client::set_shell_key(user + LATER, Some("another shell"));
+    assert_eq!(input(&again, cx, &keys[0], LATER), before);
+    for tab in [agent + LATER, user + LATER] {
+        crate::pty_client::set_shell_key(tab, None);
+    }
 }
 
 #[gpui_kit::test]
@@ -350,6 +401,61 @@ fn switching_workspaces_or_tabs_never_resizes_a_split_terminal(cx: &mut TestAppC
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     let covered = [left, right].map(|id| settled_sizes(&app, cx, id, "m3"));
     assert_eq!(covered, before);
+}
+
+#[test]
+fn every_terminal_tells_programs_a_terminal_type_servers_know() {
+    let options = super::terminal_options("/".into(), Default::default());
+    assert_eq!(options.env().get("TERM").map(String::as_str), Some("xterm-256color"));
+}
+
+/// Draws the window for longer than a side panel takes to slide.
+fn watch_the_slide(app: &AppWindow, cx: &mut TestAppContext) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < crate::motion::MOVE * 2 {
+        test_ui::settle(cx, app.window);
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+}
+
+#[gpui_kit::test]
+fn one_layout_change_sends_a_terminal_one_size(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-size-steps");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+    app.started(cx, id);
+    let mut seen = settled_sizes(&app, cx, id, "m").len();
+    let mut counts = Vec::new();
+    let mut count = |name: &'static str, cx: &mut TestAppContext| {
+        watch_the_slide(&app, cx);
+        let sizes = settled_sizes(&app, cx, id, "m");
+        counts.push((name, sizes[seen..].to_vec()));
+        seen = sizes.len();
+    };
+
+    app.dispatch(cx, crate::shortcuts::ToggleInspector);
+    count("right panel", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleInspector);
+    count("right panel back", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSidebar);
+    count("sidebar", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSidebar);
+    count("sidebar back", cx);
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    count("split", cx);
+    app.act(cx, |a, _, cx| {
+        let (_, dividers) = a.workspaces[0].layout.geometry(a.pane_area());
+        let d = &dividers[0];
+        a.workspaces[0].layout.drag_divider(d, d.rect.x - 100.);
+        cx.notify();
+    });
+    count("one step of a divider drag", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSplit);
+    count("split closed", cx);
+    app.command(cx, Some(id), &["tab", "new", "terminal", "--split"]).expect("opens");
+    count("an agent's tab beside it", cx);
+
+    assert!(counts.iter().all(|(_, sizes)| sizes.len() == 1), "{counts:#?}");
 }
 
 #[gpui_kit::test]

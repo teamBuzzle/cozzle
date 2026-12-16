@@ -14,7 +14,7 @@ use webview2_com::{
 use windows::core::{HSTRING, PWSTR};
 
 use crate::browser_devtools::{Contexts, DevTools, EVENTS, Message, handle_event};
-pub use crate::browser_devtools::{LOGIN_WORLD, WORLD, eval_in_world, full_page, screenshot};
+pub use crate::browser_devtools::{LOGIN_WORLD, WORLD, full_page, screenshot};
 
 /// Puts cozzle's script and the sign-in capture in their worlds (`browser_devtools::install`).
 /// Returns false when WebView2 refuses a DevTools call.
@@ -31,6 +31,15 @@ pub fn install(
         .all(|event| listen(webview, event, &contexts, &deliver).is_ok());
     let installed = crate::browser_devtools::install(webview, &contexts, private_js, login_js);
     listening && installed
+}
+
+/// Runs `js` in the top-level document of the named script world and answers with its text.
+pub fn eval_in_world(
+    webview: &ICoreWebView2,
+    js: &str,
+    world: &'static str,
+) -> smol::channel::Receiver<String> {
+    crate::browser_devtools::eval_in_world(webview, None, js, world)
 }
 
 fn listen(

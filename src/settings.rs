@@ -99,6 +99,12 @@ pub const BELLS: Choices = &[
     ("sound", "settings.bell.sound"),
     ("flash", "settings.bell.flash"),
 ];
+/// How Notification Center groups cozzle's notifications (`notify::thread`), macOS only.
+pub const NOTIFICATION_GROUPINGS: Choices = &[
+    ("workspace", "settings.notification_grouping.workspace"),
+    ("tab", "settings.notification_grouping.tab"),
+    ("app", "settings.notification_grouping.app"),
+];
 
 /// What a notification is about, for the per-kind switches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +170,8 @@ pub struct Settings {
     pub notify_failed: bool,
     /// Plays the notification sound.
     pub notification_sound: bool,
+    /// `notificationGrouping` (`NOTIFICATION_GROUPINGS`).
+    pub notification_grouping: &'static str,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
     /// 새 cozzle 버전을 켤 때와 몇 시간마다 확인한다.
@@ -634,8 +642,8 @@ pub fn route(
     out
 }
 
-/// 설정 JSON을 점으로 이은 키(`browser.zoom`) 한 줄씩으로 편다.
-fn flat(value: &Value) -> BTreeMap<String, Value> {
+/// Settings JSON as one entry per dotted key (`browser.zoom`).
+pub fn flat(value: &Value) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for (key, value) in value.as_object().into_iter().flatten() {
         match value {
@@ -923,6 +931,19 @@ impl Settings {
         Self::from_json(&nest(&all))
     }
 
+    /// These settings with `key` back at its default. A Ghostty-filled key goes back to the Ghostty value.
+    #[allow(dead_code)] // app only
+    pub fn without(&self, key: &str) -> Self {
+        let mut all = flat(&self.file_json());
+        if key == FOLLOW_KEY {
+            // Without this key the file reads as an old one, which changes what the others mean.
+            all.insert(key.to_owned(), Value::Null);
+        } else {
+            all.remove(key);
+        }
+        Self::from_json(&nest(&all))
+    }
+
     /// `self`에서 `other`로 바뀐 키와 새 값.
     /// 값이 같아도 새로 정한 키(`explicit`에 더한 키)는 바뀐 것으로 본다. Ghostty 값을 cozzle 값으로 굳힐 때다.
     pub fn changes(&self, other: &Settings) -> BTreeMap<String, Value> {
@@ -988,6 +1009,7 @@ impl Settings {
             notify_turn_done: flag("notifyTurnDone", true),
             notify_failed: flag("notifyFailed", true),
             notification_sound: flag("notificationSound", true),
+            notification_grouping: pick(&value["notificationGrouping"], NOTIFICATION_GROUPINGS),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_hour: hour(&value["updateHour"]),
@@ -1179,6 +1201,7 @@ impl Settings {
             FOLLOW_KEY: self.follow_ghostty,
         });
         // Set apart: one more key in the literal above passes the macro recursion limit.
+        all["notificationGrouping"] = json!(self.notification_grouping);
         all["updateHour"] = json!(self.update_hour);
         if let (Some(all_map), Some(more_map)) = (all.as_object_mut(), more.as_object_mut()) {
             all_map.append(more_map);
@@ -1574,6 +1597,20 @@ mod tests {
         assert!(all.iter().all(|k| !master_off.notifies(*k)));
         // User file only: a cloned repository cannot silence them.
         assert!(user_only("notifyNeedsInput") && user_only("notificationSound"));
+    }
+
+    #[test]
+    fn notification_grouping_defaults_to_the_workspace() {
+        assert_eq!(Settings::default().notification_grouping, "workspace");
+        let read = |value: Value| Settings::from_json(&json!({ "notificationGrouping": value }));
+        for choice in ["workspace", "tab", "app"] {
+            let s = read(json!(choice));
+            assert_eq!(s.notification_grouping, choice);
+            assert_eq!(Settings::from_json(&s.to_json()).notification_grouping, choice);
+        }
+        assert_eq!(read(json!("window")).notification_grouping, "workspace");
+        assert_eq!(read(json!(true)).notification_grouping, "workspace");
+        assert!(user_only("notificationGrouping"));
     }
 
     #[test]

@@ -62,7 +62,7 @@ The bar at the top has three parts:
 | Search | `⇧⌘F` | Text search in the workspace |
 | Problems (**⋯**) | | Problems of open files, by file |
 | Debug (**⋯**) | | See [Debugger](File-Editor.md#debugger) |
-| Agent | `⇧⌘S` | Claude Code and Codex configuration and session history |
+| Agent | `⇧⌘S` | Configuration and session history of the coding agents you use |
 | Notifications (bell button) | `⇧⌘N` | Notification list |
 | Settings (gear button) | `⌘,` | See [Settings](Settings.md) |
 
@@ -133,6 +133,7 @@ At the start of each agent turn, cozzle takes a checkpoint of the workspace file
 - **Changes Since** lists those files: `A` created, `D` deleted, `M` changed. Click one to open it.
 - **Restore Files to Here** asks **Restore N files?** in the row; click **Restore** to go on. cozzle first takes a **Before restore** checkpoint, so you can undo the restore the same way. Changed and deleted files come back, and files created since go to the Trash. Files that did not change are left alone.
 - Commits and branches are never rewritten. If you committed after the checkpoint, only the files go back and the notification says the commits were kept.
+- Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI get checkpoints: their [hooks](AI-Agents.md#agent-support-levels) tell cozzle that a turn starts. Codex, OpenCode and the other agents do not.
 - Only Git repositories get checkpoints. In other folders the section says so.
 - Ignored files and files over 5 MB are left out, and SSH workspaces have none.
 - Checkpoints follow the tab through restarts. Those of tabs that are gone (closed, or not restored) are listed under **Earlier sessions**, never under another tab.
@@ -235,21 +236,40 @@ Agents read the same list with `cozzle diagnostics` ([Cozzle CLI](Cozzle-CLI.md#
 
 The Agent section is laid out like [Settings](Settings.md): a list of sections on the left, and the chosen section on the right.
 
-1. Pick **Claude Code** or **Codex** at the top.
+1. Pick an agent at the top. [Which agents get a tab](#which-agents-get-a-tab) depends on your computer and the project.
 2. Pick a section on the left. **Sessions** sits apart at the bottom.
 3. Type in the search box to narrow the section you are on.
 
+### Which agents get a tab
+
+cozzle looks for the agents in its [support table](AI-Agents.md#agent-support-levels) and shows a tab for each one it finds.[^agent-files] One of these is enough:
+
+| Evidence | Examples |
+|---|---|
+| The agent runs in a cozzle terminal | |
+| It wrote a session on this computer | `~/.claude/projects/`, `~/.codex/sessions/`, `~/.copilot/session-state/`, `~/.gemini/tmp/`, `opencode.db` |
+| The project has a file of its own | `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `opencode.json`, `.github/copilot-instructions.md` |
+| Your home folder has its settings | `~/.gemini/settings.json`, `~/.cursor/cli-config.json`, `~/.config/goose/config.yaml` |
+
+These are no evidence:
+
+- `AGENTS.md` and `.agents/` in a project, because several agents read them. An agent that has a tab still lists them.
+- Skills in your home folder, because skill installers also fill the folders of agents you do not use.
+- An empty or leftover folder.
+
+Running agents come first, then the one used last. When the panel is narrow, the tabs wrap onto more lines. An agent your administrator does not allow ([policy](For-Organizations.md)) gets no tab. With no agent at all, the panel says **No agents found**.
+
 ### Configuration
 
-The configuration sections show what Claude Code or Codex loads in the workspace.[^agent-config]
+The configuration sections show what the picked agent loads in the workspace.[^agent-config]
 
 | Section | What it lists |
 |---|---|
-| Instructions | `CLAUDE.md` or `AGENTS.md` files |
-| Rules | Files in `rules/` |
+| Instructions | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and the other agents' own files |
+| Rules | Files in `rules/`, `.kiro/steering/` or `.github/instructions/` |
 | Skills | Skills |
 | Commands | Slash commands, Codex prompts and workflows |
-| Subagents | Claude Code subagents |
+| Subagents | Subagent definitions |
 | MCP | MCP servers |
 | Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
@@ -266,13 +286,20 @@ Agents read the full list, including settings summaries and plugins, with `cozzl
 
 ### Sessions
 
-**Sessions** lists up to 50 recent Claude Code and Codex sessions that ran in the open workspace folders, newest first.[^sessions] Only those of the tool picked at the top show. Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
+**Sessions** lists up to 50 recent sessions of the picked agent that ran in the open workspace folders, newest first.[^sessions] Each row shows the tool's icon, the title and a ▷ mark, and below them the time, workspace, branch and message count.
 
-To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs `claude --resume <id>` or `codex resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
+To continue an earlier session, click its row (or move to it with Tab and press Enter). cozzle opens a terminal tab in the session's folder and runs the agent's own resume command, such as `claude --resume <id>`, `codex resume <id>` or `gemini --resume <id>`. Right-click a row for **Resume this session**, **Copy title** and **Copy session ID**.
 
 cozzle reads:
 - Claude Code: `~/.claude/projects/<folder path>/<session>.jsonl`
 - Codex: `rollout-*.jsonl` under `~/.codex/sessions/`
+- Gemini CLI: `~/.gemini/tmp/<project>/chats/`
+- Qwen Code: `~/.qwen/projects/<folder path>/chats/`
+- GitHub Copilot CLI: `~/.copilot/session-state/<session>/workspace.yaml`
+- Cursor CLI: `~/.cursor/chats/<folder>/<chat>/meta.json`, which only newer versions write
+- OpenCode, Goose and Crush: their SQLite file (`opencode.db`, `sessions.db`, `.crush/crush.db`), read-only through the `sqlite3` command, with a time and size limit. A computer without `sqlite3` shows no sessions for them. Crush keeps its file in the project, where a cloned repository could bring its own, so cozzle reads it only in a folder you trust ([language features](File-Editor.md)).
+- Aider: `.aider.chat.history.md` in the project. Aider has no session IDs, so there is one row that continues the history.
+- Amp and Kiro CLI: no list. Amp keeps its threads on its server, and Kiro CLI does not document its file.
 
 ## Notifications
 
@@ -297,9 +324,12 @@ Operating system notifications:
 - A notification for a tab you are looking at (the cozzle window is in front and the tab is shown in any pane) goes into the list as read, with no operating system notification or sound. Otherwise it is unread and also appears as an operating system notification.
 - To turn them off, go to [Settings](Settings.md) → General → **System notifications**. They are on by default. Click **Send** on the **Test notification** row below it to check that operating system notifications appear.
 - When cozzle runs as a macOS app bundle, it uses Notification Center. The build scripts sign the app with the bundle ID as its signing identifier, which Notification Center needs to accept an ad-hoc signed build. If Notification Center still refuses the signature, cozzle uses the older notification center. cozzle asks for notification permission the first time it starts.
-- In Notification Center, notifications are grouped per tab. A permission notification has **Allow** and **Deny** buttons that answer without bringing cozzle to the front.
+- Notification Center groups notifications per workspace. Updates and notifications without a workspace share one general group. To group per tab or put everything in one group, change Settings → General → **Grouping**.
+  - This works only while [**Notification grouping**](https://support.apple.com/guide/mac-help/mh40583/mac) for cozzle in System Settings → Notifications is **Automatic**.
+  - Grouping is macOS only. On Linux and Windows, the system arranges the notifications. The older macOS notification center does not use this setting either.
+- A permission notification has a **Deny** button that answers without bringing cozzle to the front. To allow, click the notification and read the request in cozzle.
 - When cozzle runs as a plain executable on macOS (not an app bundle), it shows no operating system notification. The notification stays in the list.
-- Linux uses `notify-send`: clicking a notification goes where it points, and a permission notification has **Allow** and **Deny**, as on macOS (a `notify-send` without actions shows a plain notification). On Windows, clicking a toast goes where it points and a permission toast has **Allow** and **Deny** too. The toast opens a `cozzle:` link, which cozzle registers for your user each time it starts (`HKEY_CURRENT_USER\Software\Classes\cozzle`, no administrator needed); Windows starts `cozzle.exe` with the link, which hands it to the running cozzle. Each link carries a secret of that cozzle run, so a web page or another link cannot click or answer for you, and a toast from an earlier run only opens cozzle. Removing cozzle leaves that registry key; delete it to remove the link.
+- Linux uses `notify-send`: clicking a notification goes where it points, and a permission notification has **Deny**, as on macOS (a `notify-send` without actions shows a plain notification). On Windows, clicking a toast goes where it points and a permission toast has **Deny** too. The toast opens a `cozzle:` link, which cozzle registers for your user each time it starts (`HKEY_CURRENT_USER\Software\Classes\cozzle`, no administrator needed); Windows starts `cozzle.exe` with the link, which hands it to the running cozzle. Each link carries a secret of that cozzle run, so a web page or another link cannot click or answer for you, and a toast from an earlier run only opens cozzle. Removing cozzle leaves that registry key; delete it to remove the link.
 
 ### Clicking a notification
 
@@ -328,7 +358,8 @@ Unread notifications have an accent bar at the left and a bold title. Read ones 
 [^ai-edits]: [src/ai_edits.rs](../../src/ai_edits.rs)
 [^checkpoints]: [src/checkpoints.rs](../../src/checkpoints.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
-[^sessions]: [src/sessions.rs](../../src/sessions.rs)
+[^sessions]: [src/sessions.rs](../../src/sessions.rs), [src/agent_files.rs](../../src/agent_files.rs)
+[^agent-files]: [src/agent_files.rs](../../src/agent_files.rs), `tabs` in [src/agent_config.rs](../../src/agent_config.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^agent-state]: [src/agent_state.rs](../../src/agent_state.rs), [locales/en.json](../../locales/en.json)
 [^file-ops]: [src/file_ops.rs](../../src/file_ops.rs)

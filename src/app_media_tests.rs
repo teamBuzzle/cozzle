@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use gpui_kit::TestAppContext;
 use image::{DynamicImage, ImageFormat};
 
+use super::asks::Choice;
 use super::test_ui::{self, AppWindow};
 use crate::media::Problem;
 use crate::media_view::MediaView;
@@ -191,7 +192,13 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     let app = test_ui::open_app(cx, &[&dir.0]);
     let id = open(&app, cx, &file);
     let file = file.to_str().expect("utf-8 temp path");
-    let answer = app.command(cx, None, &["media", "set", file, "title=Hill", "--replace-for-good"]).expect("changes the file");
+    let set = ["media", "set", file, "title=Hill", "--replace-for-good"];
+    let rx = app.command_later(cx, None, &set);
+    assert!(rx.try_recv().is_err(), "the command waits for the user");
+    let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+    app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+    test_ui::settle(cx, app.window);
+    let answer = rx.try_recv().expect("answered").expect("changes the file");
     assert_eq!((&answer["title"], &answer["original"]), (&"Hill".into(), &"replaced".into()));
     let later = SystemTime::now() + Duration::from_secs(5);
     std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(later)).expect("own file");

@@ -47,6 +47,12 @@ pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
 }
 
+/// The state a program in tab `tab` would report.
+#[cfg(test)]
+pub fn set_test_status(tab: usize, state: &str) {
+    set_status(tab, Some(&serde_json::json!({ "state": state })));
+}
+
 fn set_status(tab: usize, v: Option<&Value>) {
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
@@ -793,8 +799,10 @@ mod tests {
             ("HOME".to_owned(), "/Users/a".to_owned()),
             ("HISTFILE".to_owned(), "/tmp/h".to_owned()),
         ];
-        let env = env_of(&build(&options.with_login(true), base, Path::new("/r"), Path::new("/t")));
+        let options = options.with_login(true).with_env("TERM", "xterm-256color");
+        let env = env_of(&build(&options, base, Path::new("/r"), Path::new("/t")));
         assert_eq!(env["HISTFILE"], "/tmp/h");
+        assert_eq!(env["TERM"], "xterm-256color", "a tab's own variables win");
         assert_eq!(env["GHOSTTY_BASH_INJECT"], "1 --login");
         assert!(!env.contains_key("GHOSTTY_BASH_UNEXPORT_HISTFILE"));
     }

@@ -43,7 +43,7 @@ pub fn damaged<T>(value: Option<T>) -> Result<T> {
 /// Lets a photo lose its further pictures together with the place.
 const DROP_HDR: &str = "--drop-hdr";
 /// Lets the original go without a copy in the Trash.
-const FOR_GOOD: &str = "--replace-for-good";
+pub const FOR_GOOD: &str = "--replace-for-good";
 
 /// Moves a file to the Trash.
 type Trash<'a> = &'a dyn Fn(&Path) -> Result<()>;

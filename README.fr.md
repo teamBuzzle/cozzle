@@ -94,7 +94,6 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       <h3>Navigateur intégré</h3>
       <p>Les onglets de navigateur utilisent la vue web du système, et les agents pilotent l'onglet même que vous regardez. Ils ouvrent des pages, cliquent, tapent du texte, lisent la console et le réseau, et dessinent des cadres, des flèches et des étiquettes pour montrer de quoi ils parlent. Connectez-vous une fois : tous les onglets restent connectés, même après un redémarrage.</p>
       <ul>
-        <li>Les dessins restent sur la page après un rechargement ou un redémarrage, jusqu'à ce que l'onglet change d'adresse ou que l'agent les efface.</li>
         <li><b>Mode design</b> : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents, avec un badge WebMCP dans la barre d'adresse qui en affiche la liste.</li>
         <li>Les formulaires qu'un site marque pour les agents deviennent aussi des outils de page : l'agent remplit le formulaire, et vous le vérifiez puis l'envoyez vous-même, sauf si le site autorise l'envoi. Si les outils de page d'un site sont mal configurés, cozzle signale les problèmes à l'agent et dans la console de la page.</li>
@@ -107,7 +106,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       </ul>
       <p><a href="docs/wiki/Browser.md">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agent travaille dans le terminal et recharge une page locale dans l'onglet de navigateur voisin"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="Le badge WebMCP de la barre d'adresse, ouvert sur la liste de deux outils proposés par la page : search_flights et book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,25 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
         <li>Touches Vim en option, et un débogueur pour Python ainsi que pour C, C++, Rust et Swift.</li>
         <li>Qui a modifié la ligne du curseur, quand et dans quel commit.</li>
         <li>Les fichiers jusqu'à 20 Mo s'ouvrent en modification, jusqu'à 50 Mo en lecture seule ; le retour à la ligne des lignes longues et les serveurs de langage se désactivent là où ils ralentiraient la saisie.</li>
-        <li>Les images s'ouvrent dans une visionneuse avec zoom, animation et détails : dimensions, couleur, appareil, date et lieu. Un SVG bascule entre image et texte. Les vidéos (MP4, MOV, WebM) se lisent dans la même visionneuse, avec durée, codec, fréquence d'images et débit. <code>cozzle media</code> modifie le titre, l'auteur, les mots-clés et la date, ou supprime le lieu.</li>
-        <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
         <li>Les erreurs sont expliquées en langage clair, avec une solution : <b>Recharger depuis le disque</b> ou <b>Garder mes modifications</b> quand un fichier a changé sur le disque, <b>Réessayer</b> quand un enregistrement échoue. Les onglets non enregistrés sont marqués et demandent confirmation avant de se fermer.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">En savoir plus →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="L'éditeur de fichiers affiche un problème dans la ligne, et Corriger avec l'agent l'envoie à l'agent"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Images</h3>
+      <p>Regardez une image sans quitter cozzle. Les images s'ouvrent dans une visionneuse avec zoom, animation et détails : dimensions, couleur, appareil, date et lieu.</p>
+      <ul>
+        <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
+        <li>Un SVG bascule entre image et texte.</li>
+        <li>Les images dessinées par les mods de Claude Code s'affichent aussi dans le terminal.</li>
+        <li>Les vidéos (MP4, MOV, WebM) se lisent dans la même visionneuse, avec durée, codec, fréquence d'images et débit. <code>cozzle media</code> modifie le titre, l'auteur, les mots-clés et la date, ou supprime le lieu.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">En savoir plus →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Dans le terminal, un script liste les captures qu'il a enregistrées et l'aperçu d'une page de boutique s'affiche sous le dernier chemin ; à côté, la visionneuse montre une image de montagnes au coucher du soleil avec sa taille, sa date de prise de vue et l'appareil photo"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -182,13 +193,14 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 **Agents et alertes** ([détails](docs/wiki/AI-Agents.md))
 - Lancez `claude` ou `codex` dans un terminal cozzle, comme d'habitude. cozzle explique à l'agent comment utiliser le navigateur, les terminaux et l'éditeur ; il n'y a rien à configurer.
 - L'onglet de chaque agent affiche sa branche et un badge **En cours**, **En attente de saisie** ou **Terminé**. Les onglets comptent les notifications non lues, et **À traiter** rassemble toutes les demandes ouvertes en haut des Notifications.
-- Les demandes d'autorisation, les questions et les approbations de plan s'affichent dans une carte avec **Autoriser**, **Autoriser pour la session**, **Refuser** ou les options proposées, et **Aller au terminal** vous amène à l'onglet qui a demandé. Sur macOS, Linux et Windows, la notification système porte aussi les boutons ([détails](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Les demandes d'autorisation, les questions et les approbations de plan s'affichent dans une carte avec **Autoriser**, **Autoriser pour la session**, **Refuser** ou les options proposées, et **Aller au terminal** vous amène à l'onglet qui a demandé. La carte montre la demande entière, et sur macOS, Linux et Windows la notification système propose **Refuser** ([détails](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Tant que la demande de l'agent n'est pas affichée dans son terminal, les boutons de la carte sont désactivés et elle indique **Répondez dans le terminal**. Ils se réactivent dès que la demande s'affiche.
 - Des notifications système pour les tours terminés, les demandes et les échecs ; chaque type et son son se désactivent séparément ([détails](docs/wiki/Settings.md#general)). Quand plusieurs onglets reprennent la même session Claude Code, seul le plus récent se signale.
 - Les sous-agents apparaissent sous l'onglet qui les a lancés, avec leur état ; un clic affiche leur journal en direct, en lecture seule, à côté de l'agent principal ([détails](docs/wiki/AI-Agents.md#subagents)). Les coéquipiers d'une équipe d'agents s'ouvrent en onglets à côté de leur responsable.
 - Les agents pilotent n'importe quel onglet par son ID : ils tapent du texte, envoient des touches comme Ctrl+C, attendent une sortie, lisent le texte non enregistré d'un éditeur, et enregistrent, rechargent ou déplacent des onglets. Avant qu'un agent écrive dans un terminal qu'il n'a pas ouvert, vous choisissez **Autoriser**, **Autoriser pour cet onglet** ou **Refuser** ([détails](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Les agents modifient les réglages avec `cozzle settings set`. Une modification qui affaiblit une protection, comme l'avertissement au collage, attend que vous choisissiez **Autoriser** ([détails](docs/wiki/Cozzle-CLI.md#change-settings)).
 - La barre d'état affiche, pour chaque agent en cours, le modèle, le contexte restant et les quotas : 5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire.
-- Le panneau Agent montre les règles, skills, sous-agents, commandes, serveurs MCP et hooks que chargent Claude Code et Codex, et la liste des sessions permet de reprendre une session antérieure.
+- Le panneau Agent montre les règles, skills, sous-agents, commandes, serveurs MCP et hooks que charge chaque agent, avec un onglet par agent trouvé sur votre ordinateur ou dans le projet, et la liste des sessions permet de reprendre une session antérieure.
 - L'ordinateur ne se met pas en veille pendant qu'un agent travaille. Ignorer les demandes d'autorisation est un interrupteur facultatif, désactivé par défaut.
 
 **Pull requests et tickets** ([détails](docs/wiki/GitHub.md))

@@ -18,11 +18,12 @@ pub fn set_root(tab: usize, pid: Option<u32>) {
     };
 }
 
-/// Whether the shell tab `tab` started with is in front, or a `cozzle` command run right from it. What is
+/// Whether the shell tab `tab` started with is in front, or a `cozzle` command run right from it. `front` can
+/// be old, and a program can share the shell's process group, so the terminal is asked again. What is
 /// unknown counts as no, so this is never true on Windows, which does not tell a program's arguments.
 pub fn at_shell(tab: usize, front: &ForegroundProcess) -> bool {
     let root = ROOTS.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|r| r.get(&tab).copied());
-    root.is_some_and(|root| front_is_shell(front, root, process))
+    root.is_some_and(|root| alone(front.pid()) && front_is_shell(front, root, process))
 }
 
 struct Process {
@@ -38,7 +39,10 @@ fn front_is_shell(front: &ForegroundProcess, root: u32, process: impl Fn(u32) ->
         })
     };
     if front.is_shell() {
-        return first_shell(front.pid()) && interactive(front.argv());
+        // `exec -a zsh agent` keeps the shell's process and shows its argument, but not its program.
+        return first_shell(front.pid())
+            && interactive(front.argv())
+            && process(front.pid()).is_some_and(|p| crate::workspace::is_shell_name(&p.name));
     }
     matches!(front.name(), "cozzle" | "cozzle-cli")
         && process(front.pid()).is_some_and(|p| {
@@ -62,8 +66,12 @@ pub fn interactive(argv: &[String]) -> bool {
     rest.iter().all(|a| matches!(a.as_str(), "-i" | "-l" | "-il" | "-li" | "--interactive" | "--login" | "--posix"))
 }
 
+fn alone(pid: u32) -> bool {
+    (cfg!(test) && pid == std::process::id()) || crate::process_info::alone_in_front(pid)
+}
+
 fn process(pid: u32) -> Option<Process> {
-    // The test process stands in for a tab's shell (`test_ui::shell_waits`).
+    // The test process stands in for a tab's shell (`AppWindow::at_prompt`).
     #[cfg(test)]
     if pid == std::process::id() {
         return Some(Process { parent: 1, name: "zsh".into(), argv: vec!["-zsh".into()] });
@@ -142,6 +150,8 @@ mod tests {
             assert_eq!(front_is_shell(&front, 10, table(login)), expected, "{front:?} login {login}");
         }
         assert!(!front_is_shell(&shell(10), 10, |_| None), "an unknown process is not the shell");
+        let renamed = |_| Some(Process { parent: 1, name: "claude".into(), argv: words(&["zsh"]) });
+        assert!(!front_is_shell(&shell(10), 10, renamed), "`exec -a zsh claude`");
         // `exec agent` takes the shell's place; a `cozzle` below it is no command of the user.
         let taken = |pid| {
             Some(Process { parent: if pid == 20 { 10 } else { 1 }, name: "claude".into(), argv: words(&["claude"]) })

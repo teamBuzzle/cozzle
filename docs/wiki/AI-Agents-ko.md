@@ -154,7 +154,7 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 ## 에이전트 구성 보기
 
-오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)에서 Claude Code나 Codex가 이 워크스페이스에서 읽는 지침, 규칙, 스킬, 명령, 서브에이전트, MCP 서버, 훅·설정을 항목별로 봐요. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 구역을 열어요.[^agent-config]
+오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)에서 컴퓨터나 프로젝트에서 찾은 에이전트마다 이 워크스페이스에서 읽는 지침, 규칙, 스킬, 명령, 서브에이전트, MCP 서버, 훅·설정을 항목별로 봐요. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 구역을 열어요.[^agent-config]
 
 ## 권한 확인 없이 실행
 
@@ -182,11 +182,12 @@ cozzle 터미널에서 Claude Code나 Codex가 일하는 동안 화면이 꺼지
 
 ## 권한과 질문에 앱에서 답하기
 
-Claude Code가 권한·질문(`AskUserQuestion`)·계획 승인을 물으면 cozzle은 `PermissionRequest` 훅으로 바로(Claude Code 자신의 알림보다 6초쯤 먼저) 받아, 그 터미널을 보고 있지 않을 때 오른쪽 아래에 카드로 보여요. 머리에 물은 워크스페이스와 탭이 나와요. 권한이면 명령·파일을 최대 여섯 줄까지 보이고 아래로 흐려지며, 질문이면 선택지를 설명과 함께 줄로 한 번만 보여요. 요청이 여럿이면 오래된 것부터 하나씩 보이고, [알림](Side-Panels-ko.md#알림) 맨 위 **확인할 것**에도 나와요. 운영체제 알림에는 **허용**·**거부** 단추가 있어요.[^cli]
+Claude Code가 권한·질문(`AskUserQuestion`)·계획 승인을 물으면 cozzle은 `PermissionRequest` 훅으로 바로(Claude Code 자신의 알림보다 6초쯤 먼저) 받아, 그 터미널을 보고 있지 않을 때 오른쪽 아래에 카드로 보여요. 머리에 물은 워크스페이스와 탭이 나와요. 권한이면 도구가 받는 내용을 모두 보여요. 명령 전체나, 파일과 바뀌는 내용이 나와요. 카드보다 길면 끝까지 내려 봐야 **허용**을 누를 수 있어요. 질문이면 선택지를 설명과 함께 줄로 한 번만 보여요. 요청이 여럿이면 오래된 것부터 하나씩 보이고, [알림](Side-Panels-ko.md#알림) 맨 위 **확인할 것**에도 나와요. 운영체제 알림에는 도구와 명령·파일·호스트만 나오고, 파일 내용이나 다른 인자는 나오지 않아요. 단추는 **거부**만 있어요. 알림을 누르면 cozzle이 열리고 거기서 답해요.[^cli]
 
 - **허용**, **세션 동안 허용**(Claude Code가 규칙을 제안할 때), **거부**, 선택지 줄. 여러 개 고르는 질문은 줄을 누르면 체크가 켜지고 꺼지며 **제출**이 체크한 것을 보내요. 카드를 누른 뒤 `1`–`9`는 선택지를 고르거나(여러 개면 켜고 끄기), `↑` `↓`는 옮기고, `Space`는 켜고 끄며, `Enter`는 고르거나 제출해요. cozzle은 그 터미널에 키를 0.15초 간격으로 하나씩 쳐서 답해요(`1`, `2`, `Esc`, 선택지 번호). Claude Code는 자기 프롬프트가 떠 있는 동안 훅의 답을 무시하기 때문이에요. 여러 문항, 번호 없는 선택지(10개 이상), 같은 터미널에 더 오래된 프롬프트가 떠 있는 요청은 카드에 선택지를 적고 **터미널로 이동**만 둬요.
 - **터미널로 이동**은 물은 탭을 보여 줘요(필요하면 워크스페이스도 바꿔요). **×**(카드를 누른 뒤 `Esc`도 같음)는 답하지 않고 카드만 숨겨요. Claude Code는 터미널에서 계속 기다리고 요청은 **확인할 것**에 남아요.
-- 이 카드와 업데이트 카드는 오른쪽 아래에 한 줄로 쌓여(요청이 위) 겹치지 않아요.
+- 이 카드와 업데이트 카드는 오른쪽 아래에 한 줄로 쌓여(요청이 위) 겹치지 않아요. 창이 낮으면 업데이트 카드는 요청에 답한 뒤에 나와요.
+- 16,000자가 넘는 요청은 잘려서 오므로 카드에 **허용**이 없어요. 터미널에서 답하세요. 방금 올라온 카드도 잠깐 **허용**을 받지 않아요. 요청에 든 보이지 않는 글자와 긴 공백은 눈에 보이게 적어요. Claude Code가 규칙을 제안하면 **세션 동안 허용**이 무엇까지 허용하는지 카드에 나와요. 세션 뒤에도 남는 규칙은 저장하는 곳이 대괄호로 붙어요.
 - 카드와 알림은 물은 탭에서 도는 에이전트(Claude Code, Codex 등)의 이름을 적고, 알 수 없으면 **에이전트**라고 적어요. 에이전트가 `cozzle checkpoint restore`로 [체크포인트 되돌리기](Side-Panels-ko.md#체크포인트)를 청할 때도 같은 카드를 써요.
 - 백그라운드로 도는 서브 에이전트는 훅으로만 묻고 터미널에 프롬프트가 없어, 키를 치면 입력칸에 들어가요. 이런 요청은 훅으로 답하고, 그 탭을 보고 있어도 카드를 보여요.
 - 요청이 더는 기다리는 중이 아니면 카드는 바로 사라져요. 터미널에서 답했거나 차례가 끝났을 때(그 도구의 다음 훅 이벤트, `Stop`, `UserPromptSubmit`, `SessionEnd`, 또는 OSC 7501로 더 기다리지 않는다고 알림), 훅이 끝났거나 연결이 끊겼을 때, 탭을 닫았을 때예요. 그 알림도 목록에서 사라져요. 사라진 요청의 훅이 아직 돌면 멈추라고 알리고, 30초쯤 안에 같은 요청으로 다시 물어도 새 카드를 띄우지 않아요. 훅은 한 번에 최대 20초 기다렸다가 같은 요청으로 다시 묻고, 8초 안에 다시 묻지 않는 카드는 거둬요. 그 사이에는 프롬프트가 바뀌었을 수 있어 단추를 끄고 **터미널에서 답하세요**를 보이며, 훅이 다시 물으면 단추가 살아나요. Claude Code가 프롬프트를 터미널에 띄우지 않았다고 알리는 동안에도(OSC 7501) 단추를 끄고 키를 치지 않아요. 프롬프트가 뜨면 단추가 켜져요. 지금 답할 수 있는 요청의 카드를 답할 수 없는 더 오래된 요청보다 먼저 보여요. 단추가 꺼진 카드가 눌리는 카드를 가리지 않아요. 알림 단추도 같은 검사를 거쳐요.
@@ -266,7 +267,7 @@ Gemini CLI, Qwen Code, OpenCode는 [cozzle 훅](#에이전트별-지원-수준)�
 
 cozzle이 훅을 넘기는 방법과, 나머지가 어림으로 남는 까닭:
 
-- **Gemini CLI**: `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘겨요. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있어요. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돌아가요. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정해요(Gemini 2.x·3은 1M). Gemini CLI에는 도구를 허용할 수 있는 훅이 없어요. `BeforeTool`은 거부하거나 확인 창을 띄우게 할 수만 있고 Gemini CLI 정책이 물을지 정하기 전에 돌며, `Notification` 훅은 지켜보기만 해요. 그래서 요청은 터미널에 남아요. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 써요.
+- **Gemini CLI**: 새 판(0.73.0에서 확인)은 root 소유가 아닌 폴더의 시스템 기본 설정 파일을 읽지 않아요. 이때 정확한 상태를 보려면 같은 훅이 든 **설정 → 에이전트 → Gemini CLI 확장**을 설치하세요. 확장이 없으면 `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`로 cozzle 설정 파일을 넘겨요. `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`(`ToolPermission`), `AfterAgent`, `SessionStart`, `SessionEnd` 훅이 들어 있어요. Gemini CLI는 설정 층마다의 훅 목록을 합치므로 사용자 훅도 그대로 돌아가요. 모델과 토큰 수는 `AfterAgent`가 알려 주는 대화 기록의 마지막 답에서 읽고, 컨텍스트 창은 모델 이름으로 정해요(Gemini 2.x·3은 1M). Gemini CLI에는 도구를 허용할 수 있는 훅이 없어요. `BeforeTool`은 거부하거나 확인 창을 띄우게 할 수만 있고 Gemini CLI 정책이 물을지 정하기 전에 돌며, `Notification` 훅은 지켜보기만 해요. 그래서 요청은 터미널에 남아요. 컴퓨터에 시스템 기본 설정 파일(`/Library/Application Support/GeminiCli/system-defaults.json`, `/etc/gemini-cli/system-defaults.json`)이 따로 있으면 그것을 그대로 두고, 그 탭은 예전처럼 알림을 써요.
 - **Qwen Code**: 같은 방식으로 `QWEN_CODE_SYSTEM_DEFAULTS_PATH`에 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `SessionStart`, `SessionEnd` 훅을 넘겨요. 남은 컨텍스트는 `Stop`의 `context_usage`로 알아요. Qwen Code는 거기에 모델을 넣지 않아요. `PermissionRequest` 훅(제한 960초)은 Qwen Code가 사용자에게 물을 요청을 받아요. cozzle은 카드를 보이고 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`(또는 `"deny"`)를 찍으며, 그러면 Qwen Code는 자기 확인 창을 띄우지 않아요. 질문(`ask_user_question`)은 터미널에 맡겨요.
 - **GitHub Copilot CLI**: `--plugin-dir`로 cozzle 플러그인을 넘겨요. 그 `hooks.json`은 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`(`permission_prompt`, `elicitation_dialog`), `Stop`, `SessionStart`, `SessionEnd`를 받아요. 대화형으로 시작할 때만, macOS와 Linux에서만 붙어요(훅이 셸 명령이라서). 모델과 컨텍스트는 사용자 설정의 상태 줄 명령에만 주어져서 보이지 않아요. `PermissionRequest` 훅(제한 960초)은 Copilot 자신의 규칙과 확인 창보다 먼저 모든 요청을 받아요. cozzle은 카드를 보이고 `{"behavior":"allow"}`(또는 `"deny"`, 같은 답을 `hookSpecificOutput` 꼴로도 함께)를 찍어요. 훅이 Copilot 규칙보다 먼저 돌기 때문에, Copilot을 `--allow-all`, `--yolo`, `--allow-all-tools`, `--allow-tool`, `--allow-all-paths`, `--allow-url`, `--allow-all-urls`로 시작했으면 cozzle은 묻지 않아요. 세션 안에서 준 허용(**세션 동안 허용**, `/allow-all`)은 cozzle이 알 수 없어서 그런 호출에도 카드가 뜰 수 있고, **터미널로 이동**하면 Copilot에 다시 맡겨요. 훅이 허용할 수 없는 샌드박스 밖 실행 요청(`requestSandboxBypass`)과 질문(`ask_user`)은 터미널에 남아요.
 - **OpenCode 1.x**: `OPENCODE_CONFIG_DIR`로 cozzle 폴더를 넘기고, 그 안의 `plugins/cozzle.js`가 최상위 세션의 `session.status`, `session.idle`, `permission.asked`·`replied`, `question.asked`·`replied`·`rejected`와 끝난 답을 보내요(서브에이전트 세션은 빼요). 컨텍스트 창은 OpenCode가 알려 주는 제공자 목록에서 읽어요. `permission.asked`이면 플러그인이 훅의 답을 기다렸다가 OpenCode가 플러그인에 주는 SDK 클라이언트의 답하기 호출(`postSessionIdPermissionsPermissionId`, `once`나 `reject`)로 넘겨요. 그동안 OpenCode 자신의 확인 창도 떠 있고, 거기서 답하면 플러그인이 훅을 멈춰 카드가 사라져요. 플러그인 클라이언트에 그 호출이 없는 OpenCode는 카드 없이 터미널에서 물어요. 질문(`question.asked`)은 터미널에 남아요.
@@ -302,10 +303,10 @@ cozzle 터미널에서 아래 에이전트를 돌려도 cozzle이 알아봐요. 
 
 - **명령**: 이 이름의 프로그램, 또는 인터프리터(`node`, `python`, 셸)가 돌리는 스크립트 이름으로 알아보므로 npm으로 깐 것도 돼요. 다른 명령의 인자에 같은 낱말이 있는 것은 치지 않아요. Cursor의 짧은 `agent` 명령은 너무 흔한 이름이라 알아보지 않아요.
 - **cozzle 안내**·**권한 확인 생략**: 이 표에서 붙일 것이 있을 때만 `claude`처럼 셸 함수로 감싸고, 옵션은 하위 명령이나 프롬프트 없이 대화로 켜면서 권한 방식을 직접 정하지 않은 실행에만 붙여요. 이미 정해 둔 환경 변수가 이겨요. 원래 명령은 `command <이름>`.
-- **Gemini CLI 확장**: Gemini CLI는 자기 프롬프트를 통째로 바꾸는 시스템 프롬프트나 사용자 폴더의 파일만 읽어서, 켤 때는 아무것도 넘기지 않아요. **설치**는 `~/.gemini/extensions/cozzle/`에 `gemini-extension.json`, `COZZLE_ADDR`가 있을 때만 따르라는 짧은 안내 `GEMINI.md`, cozzle 스킬 `skills/cozzle/SKILL.md`, 표시 파일 `.cozzle-managed`를 써요. **제거**는 그 파일만 지우고, cozzle이 만들지 않은 폴더는 건드리지 않아요.
+- **Gemini CLI 확장**: Gemini CLI는 자기 프롬프트를 통째로 바꾸는 시스템 프롬프트나 사용자 폴더의 파일만 읽어서, 켤 때는 아무것도 넘기지 않아요. **설치**는 `~/.gemini/extensions/cozzle/`에 `gemini-extension.json`, `COZZLE_ADDR`가 있을 때만 따르라는 짧은 안내 `GEMINI.md`, cozzle 스킬 `skills/cozzle/SKILL.md`, 표시 파일 `.cozzle-managed`를 써요. macOS와 Linux에서는 상태 훅 `hooks/hooks.json`도 써요. 이 훅은 cozzle 밖에서는 아무 일도 하지 않고, `~/.local/share/cozzle/agent-hooks/gemini/cozzle-cli`만 실행해요. cozzle 터미널에서 Gemini CLI를 켤 때 cozzle이 이 링크를 새로 맞춰요. **제거**는 그 파일만 지우고, cozzle이 만들지 않은 폴더는 건드리지 않아요.
 - **다시 켤 때**: 터미널 호스트 없이 다시 켜면 같은 탭에 이 문서화된 명령을 입력해요. Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode는 cozzle 훅이 그 탭에 알려 준 세션 ID를 이어 열어요. ID가 없으면(훅이 돌지 않았거나 세션이 끝났으면) `gemini --resume latest`, `qwen --continue`, `copilot --continue`, `opencode --continue`처럼 마지막 세션을 열어요. 다른 에이전트는 그 폴더·저장소의 마지막 세션을 이어 열므로, 같은 폴더에 같은 에이전트 탭이 둘이면 둘 다 마지막 세션을 열어요.
 - **cozzle 스킬**: GitHub Copilot CLI는 cozzle이 `--plugin-dir`로 넘기는 플러그인의 `skills/cozzle/SKILL.md`에서 cozzle 스킬을 읽어요(macOS, Linux). Qwen Code는 cozzle 시스템 기본값 파일 옆의 `skills/cozzle/SKILL.md`에서 읽고, 그 파일의 `skills.directories`가 이 폴더를 가리켜요. Gemini CLI는 설정에서 설치하는 확장에서 읽어요. Crush는 cozzle 안내를 받지 않아요. `CRUSH_SKILLS_DIR`가 스킬 폴더를 하나 더하지 않고 `~/.agents/skills`, `~/.claude/skills`를 포함한 전역 스킬 폴더를 모두 대신해, 사용자 스킬이 가려지기 때문이에요. 다른 스킬처럼 에이전트가 필요할 때까지 짧은 설명만 읽혀요. OpenCode는 `OPENCODE_CONFIG_DIR`에서 스킬 폴더를 읽는다고 문서화하지 않아 cozzle 안내를 받지 않아요.
-- 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`에 두고 그 실행에만 넘겨요.
+- 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(OpenCode는 판 대신 `current`)에 두고 그 실행에만 넘겨요.
 
 
 ## 에이전트에게 시켜 볼 것

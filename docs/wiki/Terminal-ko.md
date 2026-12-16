@@ -58,7 +58,7 @@ sources:
 - 파일 패널에서 폴더 우클릭 → **여기서 터미널 열기**
 - 셸이 끝나면(`exit`) 탭이 닫혀요. 비정상 종료면 [알림](Side-Panels-ko.md#알림)에 종료 코드가 남아요.
 - 프로그램이 돌고 있는 탭은 한 번 더 닫아야 닫혀요. 프롬프트에서 기다리는 셸은 프롬프트 도우미가 뒤에서 돌아도 여기에 들지 않아요. 설정 → 터미널 → **실행 중이면 닫기 확인**으로 꺼요. `cozzle tab close`는 확인 창을 띄우지 않지만, 에이전트는 자기가 열지 않은 탭에서 프로그램이 돌고 있으면 닫을 수 없어요.
-- 탭을 닫으면 셸과 앞에서 도는 프로그램에 종료 신호(SIGHUP)를 보내요. macOS에서는 5초 뒤에도 앞에서 돌고 있는 프로그램을 강제로 끝내요. 따로 떼어 낸 프로그램(`nohup`, `setsid`, `tmux`)은 계속 돌아요.
+- 탭을 닫으면 셸과 앞에서 도는 프로그램에 종료 신호(SIGHUP)를 보내요. macOS에서는 5초 뒤에도 앞에서 돌고 있는 프로그램을 강제로 끝내요. 따로 떼어 낸 프로그램(`nohup`, `setsid`, `tmux`)은 계속 돌아요. 0.29.0 이하에서 업데이트했으면 옛 [터미널 호스트](#다시-켜도-살아-있는-터미널)가 끝난 뒤부터 이렇게 동작해요. 호스트는 터미널을 모두 닫거나, cozzle을 끌 때 **모두 끝내고 종료**를 고르면 끝나요.
 
 보지 않는 터미널도 뒤에서 계속 돌아가요. 에이전트는 `cozzle tab read`로 백그라운드 터미널 화면도 읽어요.
 
@@ -171,6 +171,15 @@ macOS에서 흔히 쓰는 키를 셸이 아는 제어 문자로 바꿔 보내요
 
 Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동이에요. 그 밖의 `Ctrl` 조합(`Ctrl+W`, `Ctrl+L` 등)은 셸로 그대로 가요. 그래서 macOS 밖의 cozzle 단축키는 `Ctrl+Shift` 조합을 써요.
 
+### vim의 Option 매핑이 동작하지 않을 때
+
+macOS의 vim에서 `<M-x>`처럼 `Option`이나 `Ctrl+Option`에 글자를 더한 매핑이 동작하지 않고, `Option+x`를 누르면 `≈`가 입력돼요. vim은 키를 읽는 방식을 `TERM`으로 고르는데, cozzle의 `TERM`은 `xterm-256color`예요.
+
+1. `~/.vimrc`에 이 줄을 넣어요(vim 9.1 이상): `set keyprotocol=xterm:kitty`
+2. vim을 다시 켜요. 매핑이 동작해요.
+
+vim 설정을 바꿀 수 없으면 셸 시작 파일에 `export TERM=xterm-ghostty`를 넣고 터미널을 새로 여세요. 대신 이 종류를 모르는 서버에서는 `ssh` 프롬프트가 크기를 바꿀 때마다 겹쳐 보여요.
+
 ## 터미널 키
 
 | 동작 | macOS | Windows·Linux |
@@ -254,6 +263,9 @@ cozzle 터미널 안에서만 아래가 준비돼요.
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙여요. [AI 에이전트](AI-Agents-ko.md)
 
 - 셸 시작 파일(rc)을 읽은 뒤 cozzle 명령 폴더(`COZZLE_BIN`)를 다시 `PATH` 맨 앞에 둬요. 시작 파일이 다른 폴더를 앞에 붙여도 그래요. 시작 파일은 고치지 않아요.
+- 서버가 아는 터미널 종류인 `TERM=xterm-256color`. 그래서 `ssh`로 들어간 셸도 터미널 크기가 바뀔 때 프롬프트를 깨끗하게 다시 그려요. 이미 열려 있던 터미널은 다시 열 때까지 옛 `TERM`을 써요.
+  - 물결 밑줄과 색 밑줄은 보이지 않고, 진짜 tmux 안의 Codex는 그림을 보이지 않아요. vim의 `Option` 매핑은 [vim의 Option 매핑이 동작하지 않을 때](#vim의-option-매핑이-동작하지-않을-때)를 보세요.
+  - 셸 시작 파일에서 직접 정한 `TERM`은 그대로 둬요. `export TERM=xterm-ghostty`를 넣으면 위 기능이 돌아와요. 대신 이 종류를 모르는 서버에서는 `ssh` 프롬프트가 다시 겹쳐 보여요.
 - 진짜 tmux 밖이면 Claude Code가 그림을 보이게 하는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`. [AI 에이전트](AI-Agents-ko.md#claude-code의-그림)를 보세요.
 - 이어지는 터미널이 진짜 tmux 밖이면 `TMUX`, `TMUX_PANE`, `CLAUDE_CODE_TMUX_TRUECOLOR`와, 에이전트 팀 팀원을 탭으로 여는 `tmux` 명령. [AI 에이전트](AI-Agents-ko.md#cozzle-탭의-팀원)를 보세요. 시작 파일 뒤에 넣으므로 `TMUX`가 비었을 때 tmux를 켜는 시작 파일도 그대로 돌아가요.
 

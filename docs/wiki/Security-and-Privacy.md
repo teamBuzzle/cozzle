@@ -123,7 +123,7 @@ This uses no network. Codex usage is read from the Codex session log.
 
 The cozzle Claude Code plugin (`${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/`, folders mode 700, files mode 600; or the same `--settings` when the plugin cannot be written) adds a hook that runs `cozzle-cli agent-hook` (the quoted path of cozzle's own CLI) for the agent status in the sidebar. Claude Code passes it the hook JSON. The command keeps only the state (working, waiting, idle), the waiting message, the Claude Code process ids and the session log path, in `<session_id>.state` in the same folder (mode 600). For the AI Editing list it also appends to `<session_id>.edits` (mode 600) the paths that the edit tools changed and the start and end times and folder of each `Bash` command, never file contents or command text. That file keeps only its last 100 lines once it passes 16 KB. The command prints nothing, runs nothing else, and deletes both files when the session ends. On `UserPromptSubmit` it sends the first line of your prompt (up to 200 characters) to the running app over its local connection, which takes a [checkpoint](Side-Panels.md#checkpoints) and keeps that line as the checkpoint commit message under `refs/cozzle/checkpoints/` in that repository. `git push` does not send these refs unless you push them by name or mirror the repository.
 
-Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook from files cozzle writes to `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<agent>/<version>/` (folders mode 700, files mode 600) and names only for that launch: a settings file in the agent's system-defaults variable (Gemini CLI, Qwen Code; not when the machine has its own system defaults file), a plugin folder in `--plugin-dir` (GitHub Copilot CLI) or a plugin in `OPENCODE_CONFIG_DIR` (OpenCode). Your and the repository's configuration are not touched. They run `cozzle-cli agent-hook --agent <agent>`, which keeps in `<session_id>.state` only the state, the one-line waiting message, the first 200 characters of the last reply, the process ids, and the model name and context percent; for Gemini CLI it reads the end of the chat record that the hook names to find the last reply's model and token count. Records older than 7 days are removed. See [Agent support levels](AI-Agents.md#agent-support-levels).
+Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook from files cozzle writes to `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<agent>/<version>/` (`current` instead of the version for OpenCode) (folders mode 700, files mode 600) and names only for that launch: a settings file in the agent's system-defaults variable (Gemini CLI, Qwen Code; not when the machine has its own system defaults file), a plugin folder in `--plugin-dir` (GitHub Copilot CLI) or a plugin in `OPENCODE_CONFIG_DIR` (OpenCode). Your and the repository's configuration are not touched. They run `cozzle-cli agent-hook --agent <agent>`, which keeps in `<session_id>.state` only the state, the one-line waiting message, the first 200 characters of the last reply, the process ids, and the model name and context percent; for Gemini CLI it reads the end of the chat record that the hook names to find the last reply's model and token count. Records older than 7 days are removed. See [Agent support levels](AI-Agents.md#agent-support-levels).
 
 ## The cozzle CLI channel
 
@@ -148,13 +148,35 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 - Because you chose the extension, cozzle grants all the permissions and addresses it requests. Extensions apply to every browser tab, so install only extensions you trust.
 - A user script runs only on pages that match its `@match` and none of its `@exclude` or `@exclude-match` lines, and only while the tab is still on the site that asked for it.
 
+## Permission requests
+
+Every request for your answer follows the same rules: an agent's permission, typing into a terminal tab, running code in a debugged program, restoring a checkpoint.
+
+- Only the buttons and keys of the card in the cozzle window can allow it. System notifications have only **Deny**. They name the command, file or host, never file contents or other arguments.
+- The card shows all of the request. When it is taller than the card, **Allow** works only after you scroll to its end. A request that was cut or could not be read in full has no **Allow**: answer it in the terminal.
+- Line breaks inside a value, hidden characters and characters that change the reading direction are written out, so a request cannot read as something else.
+- A card that has just come up takes no **Allow** for a moment, so a click meant for the card before it does not land on it.
+- An agent cannot answer. No command types into a tab that waits for you, a request can be raised or ended only from the tab it belongs to, and a hook cannot raise one under cozzle's own name.
+- When two requests wait in one terminal, neither can be allowed from the card: cozzle cannot tell which one the terminal shows.
+- If what a request is about changes while the card waits, cozzle does nothing or asks again.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can get around it, so keep the agent's own permission prompts on.
+
+## Settings changed by agents
+
+- `cozzle settings set` and `unset` change settings the way the Settings screen does. A change that weakens a safeguard or decides what runs (permission prompts, paste warning, shell, updates, containers and similar) waits for you on the request card, which shows the old and new value. [The list](Cozzle-CLI.md#change-settings) names each setting.
+- If the value changes while the card waits, an **Allow** does nothing and the agent has to ask again.
+- With the audit log on, each answer is recorded as `cli.approval`.
+
+> **Note**: this protects against what an agent does through cozzle. An agent that may run any command as you can still edit your settings file itself, so keep the agent's own permission prompts on.
+
 ## Workspace settings file
 
 A `.cozzle/settings.json` in a repository can be written by someone else. cozzle accepts only appearance and convenience settings from it. Skip permission prompts can only be turned off, and the paste and close confirmations can only be turned on. The shell, start page, link handling, sleep prevention, system notifications and the automatic update check change only in your own settings (`~/.config/cozzle/settings.json`). cozzle neither reads nor writes the `.cozzle` folder or the file if it is a symbolic link, and it writes the file through a temporary file that replaces it.[^settings] The full list is in [Settings](Settings.md#your-settings-and-project-overrides).
 
 ## Agent configuration list
 
-The Agent section and `cozzle agent config` show only names, descriptions and counts of the Claude Code and Codex configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
+The Agent section and `cozzle agent config` show only names, descriptions and counts of the agents' configuration. Secret values, such as `env` values in settings and the `env` and `headers` of MCP servers, are read but never shown.[^agent-config]
 
 ## Content that agents read
 

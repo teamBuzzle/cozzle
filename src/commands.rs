@@ -1,47 +1,14 @@
 //! cozzle CLI 명령 처리. `agent_guide.md`에 적힌 명령과 짝이다.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+pub(super) use crate::cli_usage::Args;
 use super::*;
+use crate::agent_cli;
 use crate::browser::Device;
 use crate::ipc::{Reply, Request};
-
-/// 값을 받는 옵션. 나머지 `--무엇`은 켜고 끄는 옵션이다.
-const VALUE_FLAGS: &[&str] = &[
-    "--tab",
-    "--cwd",
-    "--name",
-    "--run",
-    "--timeout",
-    "--lines",
-    "--max",
-    "--limit",
-    "--search",
-    "--color",
-    "--label",
-    "--line",
-    "--direction",
-    "--repo",
-    "--url",
-    "--gone",
-    "--selector",
-    "--account",
-    "--text",
-    "--site",
-    "--username",
-    "--agent",
-    "--prompt",
-    "--count",
-    "--until",
-    "--pane",
-    "--index",
-    "--file",
-    "--severity",
-    "--session",
-];
 
 /// `browser upload`로 한 번에 넣을 수 있는 파일 크기 합. 파일은 base64 글로 페이지에 넘어간다.
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
@@ -155,78 +122,6 @@ fn scrub(result: Result<Value, String>, secrets: &[&str]) -> Result<Value, Strin
         Ok(_) => Err("페이지가 채우기에 알 수 없는 답을 했습니다".into()),
         Err(error) if leaks(&error) => Err("페이지가 채우기를 거부했습니다".into()),
         Err(error) => Err(error),
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct Args {
-    words: Vec<String>,
-    pub(super) flags: HashMap<String, String>,
-}
-
-impl Args {
-    fn parse(raw: &[String]) -> Self {
-        let mut words: Vec<String> = Vec::new();
-        let mut flags = HashMap::new();
-        let mut iter = raw.iter();
-        while let Some(arg) = iter.next() {
-            // `--` ends options, and so does the first word of free text, so `tab run self ls --color auto`
-            // keeps the command's own options.
-            let free = rest_start(&words).is_some_and(|start| words.len() > start);
-            if arg == "--" || free {
-                if arg != "--" {
-                    words.push(arg.clone());
-                }
-                words.extend(iter.by_ref().cloned());
-                // `tab send <id> <text> --enter` is documented with the option last.
-                if arg != "--" && words[..2] == ["tab", "send"] && words.last().is_some_and(|w| w == "--enter") {
-                    words.pop();
-                    flags.insert("--enter".to_owned(), String::new());
-                }
-                break;
-            }
-            if VALUE_FLAGS.contains(&arg.as_str()) {
-                flags.insert(arg.clone(), iter.next().cloned().unwrap_or_default());
-            } else if arg.starts_with("--") && arg.len() > 2 {
-                flags.insert(arg.clone(), String::new());
-            } else {
-                words.push(arg.clone());
-            }
-        }
-        Self { words, flags }
-    }
-
-    pub(super) fn word(&self, i: usize) -> Option<&str> {
-        self.words.get(i).map(String::as_str)
-    }
-
-    /// i번째부터 끝까지 이어 붙인 글. 따옴표 없이 쓴 문장도 받는다.
-    pub(super) fn rest(&self, i: usize) -> String {
-        self.words.get(i..).map(|w| w.join(" ")).unwrap_or_default()
-    }
-
-    pub(super) fn has(&self, flag: &str) -> bool {
-        self.flags.contains_key(flag)
-    }
-
-    pub(super) fn number(&self, flag: &str, default: u64) -> u64 {
-        self.flags
-            .get(flag)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    }
-}
-
-/// Index of the word where a command's free text (joined by `Args::rest`) starts.
-fn rest_start(words: &[String]) -> Option<usize> {
-    match words.first().map(String::as_str) {
-        Some("tab") if matches!(words.get(1).map(String::as_str), Some("run" | "send" | "rename")) => {
-            Some(3)
-        }
-        Some("notify") => Some(2),
-        Some("search") => Some(1),
-        Some("debug") if words.get(1).map(String::as_str) == Some("eval") => Some(2),
-        _ => None,
     }
 }
 
@@ -356,6 +251,65 @@ fn check_direction(args: &Args) -> Result<(), String> {
         None | Some("right" | "오른쪽" | "down" | "아래") => Ok(()),
         Some(other) => Err(format!("--direction은 right나 down입니다: {other}")),
     }
+}
+
+fn unknown_agent(id: &str) -> String {
+    let ids: Vec<&str> = agent_cli::ALL.iter().map(|c| c.id).collect();
+    format!("unknown agent {id}: use one of {}", ids.join(", "))
+}
+
+/// `cozzle agent list|config|sessions [agent]`: what the Agent panel shows.
+fn agent_json(
+    root: &Path,
+    what: Option<&str>,
+    only: Option<&str>,
+    running: &[crate::agent_config::Tool],
+) -> Result<Value, String> {
+    use crate::{agent_config, agent_files};
+    if let Some(id) = only
+        && agent_cli::by_id(id).is_none()
+    {
+        return Err(unknown_agent(id));
+    }
+    let secs = |at: std::time::SystemTime| {
+        at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    };
+    let allowed = |id: &str| crate::policy::current().agent_allowed(id);
+    let list: Vec<Value> = match what {
+        Some("config") => agent_config::load_for_cli(root, only, running)
+            .iter()
+            .map(agent_config::Item::to_json)
+            .collect(),
+        Some("sessions") => agent_files::load(&[root.to_path_buf()])
+            .iter()
+            .filter(|s| allowed(s.agent) && only.is_none_or(|id| id == s.agent))
+            .map(|s| {
+                json!({
+                    "agent": s.agent,
+                    "id": s.id,
+                    "title": s.title,
+                    "branch": s.branch,
+                    "modified": secs(s.modified),
+                    "cwd": s.cwd.display().to_string(),
+                    "resume": s.resume_command().map(|c| c.trim_end().to_owned()),
+                })
+            })
+            .collect(),
+        Some("list") => {
+            let used = agent_files::Homes::new()
+                .map(|homes| agent_files::last_used(&homes, root))
+                .unwrap_or_default();
+            agent_config::tabs(&agent_config::load(root), &used, running, allowed)
+                .iter()
+                .map(|tool| {
+                    let last = used.iter().find(|(t, _)| t == tool).map(|(_, at)| secs(*at));
+                    json!({ "agent": tool.0, "running": running.contains(tool), "last_session": last })
+                })
+                .collect()
+        }
+        _ => return Err("agent <list|config|sessions> [agent]".into()),
+    };
+    Ok(Value::Array(list))
 }
 
 fn parse_panel(name: &str) -> Option<Panel> {
@@ -519,12 +473,30 @@ impl CozzleApp {
         // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
-        self.audit_command(&request.args, caller, cx);
+        // A container tab proves itself with its own token.
+        self.audit_command(&request.args, me.or(caller.filter(|_| request.scope.is_some())), cx);
+        // Only commands with a class run (`cli_access`).
+        let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+        let answered = match cli_access::access(&words) {
+            _ if words.is_empty() => Ok(None),
+            Ok(cli_access::Access::Internal) => Ok(None),
+            // Options and `--help` are settled by the CLI; this covers older copies of it.
+            Ok(_) => args.review(crate::agent_skill::GUIDE),
+            Err(error) => Err(error),
+        };
+        if let Some(answer) = answered.map(|usage| usage.map(Value::String)).transpose() {
+            if let Some(mut secret) = secret {
+                secret.wipe();
+            }
+            crate::audit::set_caller(None);
+            reply.try_send(answer).ok();
+            return;
+        }
         let first_new = crate::workspace::Tab::next_id();
         let answer = match args.word(0) {
             Some("status") => Answer::Now(Ok(self.status_json(cx))),
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
-                self.agent_save_login(&args, caller, secret.take(), reply.clone(), cx)
+                self.agent_save_login(&args, caller, me.is_some(), secret.take(), reply.clone(), cx)
             }
             Some("tab") => self.tab_command(&args, caller, me, &reply, window, cx),
             // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
@@ -533,12 +505,14 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
+            // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
+            Some("settings") => self.settings_command(&args, me, &reply, window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
-            Some("debug") => {
-                self.debug_command(&args, me, caller, &reply, cx)
-            }
+            Some("debug") => self.debug_command(&args, me, &reply, cx),
             Some("browser") => {
-                self.browser_command(&args, caller, reply.clone(), None, window, cx)
+                // A caller that only names its tab could name one whose project asks for less.
+                let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
+                self.browser_command(&args, caller, confirm, reply.clone(), None, window, cx)
             }
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
@@ -597,7 +571,17 @@ impl CozzleApp {
                 let root = self.workspaces[self.caller_workspace(caller)].root.clone();
                 let words = args.words[1..].to_vec();
                 let flags = args.flags.clone();
-                later(move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash), &reply, cx)
+                let is_for_good = flags.contains_key(crate::media_edit::FOR_GOOD);
+                let what = format!("media {}", args.words.get(1).map_or("", String::as_str));
+                let lines = vec![args.words.join(" ")];
+                let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash);
+                if !is_for_good {
+                    return later(work, &reply, cx);
+                }
+                // Without a copy in the Trash, nothing brings the original back.
+                let caller = self.caller_id(me);
+                let title = tr_args("app.ask.card_media", &[("agent", &self.asker(caller, cx))]);
+                self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |_, reply, _, cx| later(work, reply, cx))
             }
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(
@@ -607,7 +591,9 @@ impl CozzleApp {
                 cx,
             )),
             Some("checkpoint") => {
-                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), caller, &reply, cx) {
+                // A restore changes the project's files, so it comes only from a tab that proved itself.
+                let from = if args.word(1) == Some("restore") { me } else { caller };
+                match self.checkpoint_command(&args.words, args.flags.get("--prompt"), from, &reply, cx) {
                     Some(result) => Answer::Now(result),
                     None => Answer::Later,
                 }
@@ -624,31 +610,41 @@ impl CozzleApp {
                 Err(error) => Answer::Now(Err(error)),
             },
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
+                Some(Panel::Agent) if args.word(2).is_some_and(|id| agent_cli::by_id(id).is_none()) => {
+                    Err(unknown_agent(args.word(2).unwrap_or_default()))
+                }
                 Some(panel) => {
                     // The old name `sessions` opens the Agent panel's Sessions section.
                     if matches!(args.word(1), Some("sessions" | "세션")) {
                         self.agent_section = AgentSection::Sessions;
+                    }
+                    if panel == Panel::Agent
+                        && let Some(cli) = args.word(2).and_then(agent_cli::by_id)
+                    {
+                        self.agent_tool = Some(crate::agent_config::Tool(cli.id));
                     }
                     self.jump_panel(panel, cx);
                     Ok(json!({ "panel": args.word(1) }))
                 }
                 None => Err("panel <files|scm|search|debug|agent|notifications|settings>".into()),
             }),
-            Some("agent") => Answer::Now(match args.word(1) {
-                Some("config") => {
-                    let root = self.workspaces[self.caller_workspace(caller)].root.clone();
-                    let items: Vec<Value> = crate::agent_config::load(&root)
-                        .iter()
-                        .map(crate::agent_config::Item::to_json)
-                        .collect();
-                    Ok(Value::Array(items))
-                }
-                _ => Err("agent config".into()),
-            }),
+            // Reads many files, so it answers from a background thread.
+            Some("agent") => {
+                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                let running = self.open_agents(cx);
+                let what = args.word(1).map(str::to_owned);
+                let only = args.word(2).map(str::to_owned);
+                later(
+                    move || agent_json(&root, what.as_deref(), only.as_deref(), &running),
+                    &reply,
+                    cx,
+                )
+            }
             // 권한·질문 훅(`cozzle agent-hook`)이 보낸 요청. 사용자가 답하거나 놓아줄 때까지 붙잡는다.
+            // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {
-                let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                if self.receive_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
+                let tab = self.caller_id(me);
+                if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
                     Answer::Later
                 } else {
                     Answer::Now(Err("ask <json>".into()))
@@ -663,8 +659,9 @@ impl CozzleApp {
                     .and_then(|v| crate::agent_ask::Settle::from_json(&v))
                 {
                     Some(settle) => {
-                        let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
-                        self.settle_asks(&settle, tab, cx);
+                        if let Some(tab) = self.caller_id(me) {
+                            self.settle_asks(&settle, tab, cx);
+                        }
                         Ok(Value::Null)
                     }
                     None => Err("ask-done <json>".into()),
@@ -678,11 +675,11 @@ impl CozzleApp {
                 (Some((w, t)), Some(mut input)) => {
                     let tab = self.workspaces[w].tabs[t].id;
                     if let Some(settle) = crate::agent_ask::settles(&input) {
-                        self.settle_asks(&settle, Some(tab), cx);
+                        self.settle_asks(&settle, tab, cx);
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
-                        if self.receive_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                        if self.receive_outside_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
                             Answer::Later
                         } else {
                             Answer::Now(Ok(Value::Null))
@@ -740,12 +737,16 @@ impl CozzleApp {
 
     /// Logs the command (secrets redacted) and remembers its actor for the events it causes.
     /// Permission hooks (`ask`) are logged when the user answers them instead.
+    /// `caller` is the proved tab; a command that only names one is nobody's.
     fn audit_command(&self, args: &[String], caller: Option<(usize, usize)>, cx: &App) {
         let agent = caller
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.as_ref())
             .and_then(|term| Self::terminal_cli(term, cx))
             .map(|c| c.id);
-        let actor = crate::audit::actor(agent);
+        let actor = match caller {
+            Some(_) => crate::audit::actor(agent),
+            None => json!({ "kind": "unknown" }),
+        };
         let tab = caller.map(|(w, t)| self.workspaces[w].tabs[t].id);
         let root = caller.map(|(w, _)| self.workspaces[w].root.as_path());
         crate::audit::set_caller(Some((actor.clone(), tab)));
@@ -767,7 +768,7 @@ impl CozzleApp {
         }
     }
 
-    fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
+    pub(super) fn caller_workspace(&self, caller: Option<(usize, usize)>) -> usize {
         caller.map_or(self.active_workspace, |(w, _)| w)
     }
 
@@ -918,7 +919,7 @@ impl CozzleApp {
                 "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
             ));
         }
-        if self.may_type(me, w, t) || self.caller_id(me).is_some_and(|me| self.opened_by(me, tab)) {
+        if self.may_type(me, w, t, cx) || self.caller_id(me).is_some_and(|me| self.opened_by(me, tab)) {
             return Ok(());
         }
         Err(format!(
@@ -1102,18 +1103,25 @@ impl CozzleApp {
             Some("respawn") => {
                 only_teammate()?;
                 let id = self.workspaces[w].tabs[t].id;
+                if let Some(error) = self.no_team_keys(id, cx) {
+                    return Err(error);
+                }
                 let command = args.flags.get("--run").ok_or("respawn --run <명령>")?;
                 self.run_in_teammate(id, command, cx)?;
                 Ok(Value::Null)
             }
             Some("keys") => {
                 only_teammate()?;
+                let id = self.workspaces[w].tabs[t].id;
+                if let Some(error) = self.no_team_keys(id, cx) {
+                    return Err(error);
+                }
                 let terminal = self.workspaces[w].tabs[t]
                     .terminal
                     .clone()
                     .ok_or("터미널 탭이 아닙니다")?;
                 let text = args.flags.get("--text").cloned().unwrap_or_default();
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
                 Ok(Value::Null)
             }
             Some("title") => {
@@ -1195,7 +1203,7 @@ impl CozzleApp {
             return Err("팀원 명령 파일을 쓰지 못했습니다".into());
         }
         let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
-        terminal.update(cx, |state, cx| state.send_text(format!(" /bin/sh {quoted}\r"), cx));
+        terminal.update(cx, |state, cx| crate::term_activity::send_text(state, format!(" /bin/sh {quoted}\r"), cx));
         Ok(())
     }
 
@@ -1231,7 +1239,7 @@ impl CozzleApp {
                 .and_then(|terminal| terminal.read(cx).foreground())
                 .is_some_and(|p| p.is_shell());
             // Rerunning types the command, so it needs what typing needs; otherwise a new tab opens.
-            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t)) {
+            if let Some(reuse) = super::tab_control::run_reuse(idle, self.may_type(me, w, t, cx)) {
                 return Some((t, reuse));
             }
         }
@@ -1247,7 +1255,7 @@ impl CozzleApp {
             tab.kind == kind
                 && tab.title.as_ref() == Some(name)
                 // Rerunning types a command: only into a tab the caller may type into without asking.
-                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t))
+                && (reuse != "rerun" || kind != TabKind::Shell || self.may_type(me, w, t, cx))
                 && (kind != TabKind::Shell
                     || match &tab.terminal {
                         Some(terminal) => {
@@ -1282,7 +1290,7 @@ impl CozzleApp {
             self.make_terminal(w, t, window, cx);
             if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
                 let text = format!("{command}\r");
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
             }
         }
         let mut listed = false;
@@ -1423,12 +1431,15 @@ impl CozzleApp {
 
     /// `checked`: (tab id, whether a saved login was filled in its document), once the fill check
     /// below has run; None on the first call.
+    /// `confirm`: the caller's own settings ask before a saved login is used.
+    #[allow(clippy::too_many_arguments)]
     fn browser_command(
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        confirm: bool,
         reply: Reply,
-        checked: Option<(usize, bool)>,
+        checked: Option<(usize, bool, Shot)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -1506,9 +1517,9 @@ impl CozzleApp {
         // Every command that reads or acts on the page first asks whether a saved login was filled
         // in this document, then runs again with the answer. One allowlist decides what may run
         // there (`browser::allowed_after_fill`), so a command added later stays locked until listed.
-        let filled = match checked {
-            _ if NO_PAGE_READ.contains(&op) => false,
-            Some((id, filled)) if id == tab_id => filled,
+        let (filled, shot) = match checked {
+            _ if NO_PAGE_READ.contains(&op) => (false, Shot::default()),
+            Some((id, filled, shot)) if id == tab_id => (filled, shot),
             Some(_) => {
                 return Answer::Now(Err(
                     "명령을 확인하는 동안 대상 탭이 바뀌었습니다. 다시 하세요".into(),
@@ -1523,9 +1534,10 @@ impl CozzleApp {
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
                 let args = args.clone();
+                let shot = Shot::default();
                 let reply = if READS_VALUES.contains(&op) {
                     let browser = browser.clone();
-                    unless_filled(reply, move |cx| browser.read(cx).fills(), cx)
+                    unless_filled(reply, shot.clone(), move |cx| browser.read(cx).fills(), cx)
                 } else {
                     reply
                 };
@@ -1541,8 +1553,8 @@ impl CozzleApp {
                         Err(_) => true,
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
-                        let checked = Some((tab_id, filled));
-                        this.browser_command(&args, caller, reply.clone(), checked, window, cx)
+                        let checked = Some((tab_id, filled, shot));
+                        this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
                         Ok(Answer::Later) => return,
@@ -1721,7 +1733,16 @@ impl CozzleApp {
                 browser.read(cx).open_devtools(cx);
                 Answer::Now(Ok(Value::Null))
             }
-            "cookies" => Answer::Now(Ok(browser.read(cx).cookies(cx))),
+            "cookies" => {
+                let cookies = browser.read(cx).cookies(cx);
+                let reply = reply.clone();
+                cx.spawn(async move |_, _| {
+                    let answer = cookies.recv().await;
+                    reply.try_send(answer.map_err(|_| "the page did not answer".into())).ok();
+                })
+                .detach();
+                Answer::Later
+            }
             "hover" => match args.word(2) {
                 Some(target) => eval(call("hover", &[json!(target)]), self, cx),
                 None => Answer::Now(Err("hover <ref|css|text:글자>".into())),
@@ -1777,13 +1798,13 @@ impl CozzleApp {
                 _ => Answer::Now(Err("upload <파일 칸 ref|css> <파일>…".into())),
             },
             "screenshot" => {
-                self.screenshot_reply(&browser, args, timeout, reply, cx);
+                self.screenshot_reply(&browser, args, timeout, reply, shot, cx);
                 Answer::Later
             }
             "dialog" => Answer::Now(self.dialog_command(&browser, args, cx)),
             op @ ("login" | "otp") => {
                 let w = place.0;
-                self.agent_login(op == "otp", &browser, args, w, timeout, reply, cx)
+                self.agent_login(op == "otp", &browser, args, w, confirm, timeout, reply, cx)
             }
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
             "click" => match args.word(2) {
@@ -2098,11 +2119,12 @@ impl CozzleApp {
         args: &Args,
         timeout: u64,
         reply: Reply,
+        shot: Shot,
         cx: &mut Context<Self>,
     ) {
         #[cfg(not(script_world))]
         {
-            let _ = (browser, args, timeout, cx);
+            let _ = (browser, args, timeout, shot, cx);
             reply
                 .try_send(Err("screenshot needs macOS or Windows".into()))
                 .ok();
@@ -2120,20 +2142,12 @@ impl CozzleApp {
             let answer = measure.map(|js| browser.read(cx).eval(&js, cx));
             let self_browser = browser.clone();
             let browser = browser.clone();
+            let taken = shot.clone();
             let shoot = move |rect, clipped: bool, cx: &mut App| {
                 browser.read(cx).screenshot(
                     rect,
                     move |result| {
-                        let result = result.map(|path| {
-                            let mut out = json!({ "path": path.display().to_string() });
-                            if clipped {
-                                out["clipped"] = json!(format!(
-                                    "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                                ));
-                            }
-                            out
-                        });
-                        reply.try_send(result).ok();
+                        reply.try_send(result.map(|path| shot_answer(path, clipped, &taken))).ok();
                     },
                     cx,
                 )
@@ -2187,16 +2201,7 @@ impl CozzleApp {
                 // from the page, before any cap applies.
                 #[cfg(target_os = "linux")]
                 let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
-                let result = result.map(|(path, clipped)| {
-                    let mut out = json!({ "path": path.display().to_string() });
-                    if clipped {
-                        out["clipped"] = json!(format!(
-                            "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                        ));
-                    }
-                    out
-                });
-                failed.try_send(result).ok();
+                failed.try_send(result.map(|(path, clipped)| shot_answer(path, clipped, &shot))).ok();
             })
             .detach();
         }
@@ -2246,6 +2251,7 @@ impl CozzleApp {
         browser: &Entity<Browser>,
         args: &Args,
         w: usize,
+        confirm: bool,
         timeout: u64,
         reply: Reply,
         cx: &mut Context<Self>,
@@ -2287,7 +2293,7 @@ impl CozzleApp {
         let (origin, username) = (login.origin.clone(), login.username.clone());
         let target = browser.clone();
         let refusal = reply.clone();
-        let ask = self.settings_for(w).browser.agent_login_confirm
+        let ask = (confirm || self.settings_for(w).browser.agent_login_confirm)
             && !crate::logins::agent_allowed(&login.origin, &login.username);
         // The fill may run after the user confirms, when the command's caller is gone.
         let (audit_actor, audit_tab) = crate::audit::caller();
@@ -2322,6 +2328,11 @@ impl CozzleApp {
                     app.read(cx).find_tab(tab?).map(|_| target.read(cx).url(cx))
                 };
                 let secret = match read_login(&login, timeout, page, cx).await {
+                    // The command was stopped while the store waited: fill nothing.
+                    Ok(mut secret) if reply.is_closed() => {
+                        secret.wipe();
+                        return;
+                    }
                     Ok(secret) => secret,
                     Err(error) => {
                         reply.try_send(Err(error)).ok();
@@ -2365,13 +2376,17 @@ impl CozzleApp {
             } else {
                 "app.login.ask_sign_in"
             },
-            &[("origin", &origin), ("username", &username)],
+            &[("origin", &origin), ("username", &super::approval::card_text(&username))],
         );
         let answer = self.ask_login(browser, "app.login.ask_title", message, cx);
         cx.spawn(async move |this, cx| {
             // A closed tab drops the request, which counts as a denial.
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |this, cx| {
+                // The command was stopped: fill nothing.
+                if refusal.is_closed() {
+                    return;
+                }
                 if ok {
                     crate::logins::allow_agent(&origin, &username);
                     run(this, cx);
@@ -2420,6 +2435,7 @@ impl CozzleApp {
         &mut self,
         args: &Args,
         caller: Option<(usize, usize)>,
+        proved: bool,
         secret: Option<crate::logins::Secret>,
         reply: Reply,
         cx: &mut Context<Self>,
@@ -2453,7 +2469,8 @@ impl CozzleApp {
         };
         let root = self.workspaces[self.caller_workspace(caller)].root.clone();
         let w = self.caller_workspace(caller);
-        let ask = self.settings_for(w).browser.agent_login_confirm;
+        // A command that only names its tab could name one whose project asks for less.
+        let ask = !proved || self.settings_for(w).browser.agent_login_confirm;
         let (origin, user) = (login.origin.clone(), login.username.clone());
         let (site, username) = (origin.clone(), user.clone());
         let saved = reply.clone();
@@ -2503,12 +2520,16 @@ impl CozzleApp {
         };
         let message = crate::i18n::tr_args(
             "app.login.ask_save",
-            &[("origin", &site), ("username", &username)],
+            &[("origin", &site), ("username", &super::approval::card_text(&username))],
         );
         let answer = self.ask_login(&browser, "app.login.ask_save_title", message, cx);
         cx.spawn(async move |this, cx| {
             let ok = answer.recv().await.unwrap_or(false);
             this.update(cx, |_, cx| {
+                // The command was stopped: save nothing.
+                if reply.is_closed() {
+                    return;
+                }
                 if ok {
                     // This approval covers the save only; the first fill asks again.
                     run(cx);
@@ -3096,10 +3117,25 @@ fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> Login
 /// and no login is filled into a marked one.
 const READS_VALUES: [&str; 6] = ["html", "storage", "console", "network", "snapshot", "screenshot"];
 
+/// The file the screenshot code saved for this command. Page scripts make most answers, so a path in an
+/// answer never names a file to delete.
+type Shot = std::rc::Rc<std::cell::RefCell<Option<std::path::PathBuf>>>;
+
+/// The answer for a saved screenshot, which is also noted in `shot`.
+#[cfg(script_world)]
+fn shot_answer(path: std::path::PathBuf, clipped: bool, shot: &Shot) -> Value {
+    let mut out = json!({ "path": path.display().to_string() });
+    if clipped {
+        out["clipped"] = json!(format!("페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"));
+    }
+    shot.replace(Some(path));
+    out
+}
+
 /// A reply that passes an answer on only if no login was filled since now. The check before a read and the
 /// read itself are two scripts, so a fill can land between them. `fills` counts up when a fill starts, which
-/// also holds when the page has moved on by the time the answer is here.
-fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
+/// also holds when the page has moved on by the time the answer is here. A dropped screenshot is deleted.
+fn unless_filled(reply: Reply, shot: Shot, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
     let before = fills(cx);
     let (guarded, answer) = smol::channel::bounded::<Result<Value, String>>(1);
     cx.spawn(async move |cx| {
@@ -3107,8 +3143,7 @@ fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) 
             return;
         };
         if cx.update(|cx| fills(cx)) != before {
-            // A screenshot is a file by now.
-            if let Some(path) = result.as_ref().ok().and_then(|v| v["path"].as_str()) {
+            if let Some(path) = shot.take() {
                 std::fs::remove_file(path).ok();
             }
             result = Err("a saved login was filled into the page during this command, so its result was dropped. Take a snapshot and go on".into());

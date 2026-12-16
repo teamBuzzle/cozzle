@@ -107,11 +107,16 @@ pub struct Tab {
     pub cursor: Option<(u32, u32)>,
     /// 다시 붙을 터미널 호스트의 터미널 번호(세션 복원).
     pub pty: Option<u64>,
+    /// Columns and rows its terminal had before the restart.
+    pub size: Option<(u16, u16)>,
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
     /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
-    /// without asking. Not saved, so a restart asks again.
+    /// without asking.
     pub spawned_by: Option<usize>,
+    /// "Allow for This Tab" answers for typing into this tab (`tab_control::grant`). Saved like
+    /// `spawned_by`, but one holds only while both shells it was given for live.
+    pub grants: Vec<String>,
     /// Secret the tab's shell gets as `COZZLE_TAB_KEY`. A `cozzle` call that sends it proves it comes
     /// from this tab, because `COZZLE_TAB` alone can be set to any number. Not saved: a shell that
     /// outlives an app restart keeps an old key and counts as unverified.
@@ -175,8 +180,10 @@ impl Tab {
             notice_details: false,
             cursor: None,
             pty: None,
+            size: None,
             leader: None,
             spawned_by: None,
+            grants: Vec::new(),
             input_key: crate::ipc::token(),
             agents: Vec::new(),
             run: None,
