@@ -11,7 +11,9 @@ fn svg(body: &str) -> String {
 }
 
 fn start(text: &str, out: Stdio) -> Child {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_cozzle"))
+    // nextest sets the variable at run time to where it unpacked an archive built on another machine.
+    let app = std::env::var_os("CARGO_BIN_EXE_cozzle").unwrap_or_else(|| env!("CARGO_BIN_EXE_cozzle").into());
+    let mut child = Command::new(app)
         .arg("draw-svg")
         .stdin(Stdio::piped())
         .stdout(out)

@@ -9,6 +9,7 @@
 //! - `drag x1 y1 x2 y2 steps` 누른 채 프레임마다 한 걸음씩 움직이기
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
+//! - `ime-mark text` / `ime-commit text` (macOS) what an input method sends the focused view: composed text (empty ends it) / committed text
 //! - `wait ms` 쉬기
 //! - `open path [line]` open a file in an editor tab
 //! - `sh 명령` 셸 명령 실행
@@ -333,6 +334,11 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                                 .await;
                         }
                     }
+                    // Outside `cx.update` for the same reason as the `os-` events.
+                    #[cfg(target_os = "macos")]
+                    Some(word @ ("ime-mark" | "ime-commit")) => {
+                        native::compose(line[word.len()..].trim(), word == "ime-commit");
+                    }
                     // 화면을 찍지 않고 터미널 설정 화면·열린 터미널의 상태를 JSON으로 남긴다.
                     Some("dump-terminal") => {
                         let path = line["dump-terminal".len()..].trim().to_owned();
@@ -433,6 +439,29 @@ mod native {
             (0..count)
                 .map(|i| -> Retained<AnyObject> { msg_send![&windows, objectAtIndex: i] })
                 .max_by(|a, b| area(a).total_cmp(&area(b)))
+        }
+    }
+
+    /// What an input method sends the focused view: marked (composed) text or committed text.
+    pub fn compose(text: &str, commit: bool) {
+        let Some(window) = main_window() else {
+            return;
+        };
+        let text = objc2_foundation::NSString::from_str(text);
+        let none = objc2_foundation::NSRange::new(isize::MAX as usize, 0);
+        let end = objc2_foundation::NSRange::new(text.length(), 0);
+        // SAFETY: main thread; gpui's view is the first responder and implements NSTextInputClient.
+        unsafe {
+            let view: Option<Retained<AnyObject>> = msg_send![&window, firstResponder];
+            let Some(view) = view else {
+                return;
+            };
+            if commit {
+                let _: () = msg_send![&view, insertText: &*text, replacementRange: none];
+            } else {
+                let _: () =
+                    msg_send![&view, setMarkedText: &*text, selectedRange: end, replacementRange: none];
+            }
         }
     }
 

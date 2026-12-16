@@ -50,7 +50,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 
 ## Highlights
 
-- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at.
+- **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at. You don't have to ask for it.
 - **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
 - **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
 - **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
@@ -149,7 +149,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <h3>Terminals, tabs and panes</h3>
       <p>Terminal tabs run on the Ghostty engine and can use your Ghostty font and colors. They keep running when cozzle restarts or updates, and each tab is named after what runs in it, such as Claude Code or <code>npm run dev</code>. Split the view into panes, drag tabs between them, and keep several projects open as workspaces.</p>
       <ul>
-        <li>Find in the scrollback, open a link in the cozzle browser or your default browser, and paste an image for the agent to read. Files paste as paths, and a multi-line paste asks first.</li>
+        <li>Find in the scrollback, open a link in the cozzle browser or your default browser, and paste an image for the agent to read. Files you paste or drop onto a terminal go in as paths, and a multi-line paste asks first.</li>
         <li>A right-click menu to copy, paste, clear, split or open a terminal in the same folder; macOS line-editing keys such as <code>⌘←</code> and <code>⌥⌫</code>; settings for font, theme, cursor, bell, scrolling and scrollback.</li>
         <li>Closing a tab with a running program asks first. When you quit with something running, choose <b>End All and Quit</b> or <b>Keep Running in Background</b>.</li>
         <li>Four kinds of tab: terminal, browser, Git graph and file editor. Rename, reorder, duplicate and close them; a tab's icon shows what runs in it. Resize or hide both sidebars.</li>

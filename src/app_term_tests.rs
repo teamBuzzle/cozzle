@@ -231,6 +231,106 @@ fn a_multi_line_paste_asks_first(cx: &mut TestAppContext) {
     wait_until(cx, app.window, |_| typed(id).contains("rm b"));
 }
 
+/// The middle of the body of the pane that shows tab `id`.
+fn over(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> gpui_kit::Point<gpui_kit::Pixels> {
+    test_ui::settle(cx, app.window);
+    app.read(cx, |a, _| {
+        let layout = a.layout();
+        let pane = layout.pane_of(id).expect("in a pane");
+        let (rects, _) = layout.geometry(a.pane_area());
+        let (_, r) = rects.iter().find(|(p, _)| *p == pane).expect("shown");
+        gpui_kit::point(gpui_kit::px(r.x + r.w / 2.), gpui_kit::px(r.y + r.h / 2.))
+    })
+}
+
+/// Puts `program` in front of tab `id` and waits until the app sees it.
+fn runs(app: &AppWindow, cx: &mut TestAppContext, id: usize, program: &str) {
+    test_ui::shell_runs(id, Some((4301, program)));
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("open");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).foreground().is_some_and(|p| p.name() == program)
+        })
+    });
+}
+
+/// Drags `files` in from the OS file manager and drops them at `at`.
+fn drop_files(app: &AppWindow, cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>, files: &[&str]) {
+    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, InputEvent as _};
+    let paths = ExternalPaths(files.iter().map(std::path::PathBuf::from).collect());
+    for event in [
+        FileDropEvent::Entered { position: at, paths },
+        FileDropEvent::Pending { position: at },
+        FileDropEvent::Submit { position: at },
+    ] {
+        cx.update_window(app.window, |_, window, cx| {
+            window.dispatch_event(event.to_platform_input(), cx);
+        })
+        .expect("the window is open");
+        test_ui::settle(cx, app.window);
+    }
+}
+
+#[gpui_kit::test]
+fn dropped_files_go_to_the_terminal_under_the_pointer(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop");
+    let (app, left) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    let right = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
+    app.started(cx, right);
+    for id in [left, right] {
+        runs(&app, cx, id, "zsh");
+    }
+    let typed_before = typed(left);
+
+    // The focused pane.
+    let at = over(&app, cx, right);
+    drop_files(&app, cx, at, &["/tmp/a b.png", "/tmp/$(id)\n'.txt"]);
+    let wanted = r"'/tmp/a b.png' $'/tmp/$(id)\012\047.txt'";
+    wait_until(cx, app.window, |_| typed(right).ends_with(wanted));
+    assert_eq!(typed(left), typed_before, "only the terminal under the pointer");
+
+    // The other pane takes the drop and the focus. Its program reads the mouse and pastes.
+    test_ui::shell_says(left, "\x1b[?1003h\x1b[?1006h\x1b[?2004h");
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(left).expect("open");
+            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+            terminal.read(cx).frame().modes.bracketed_paste
+        })
+    });
+    let at = over(&app, cx, left);
+    drop_files(&app, cx, at, &["/tmp/c.png"]);
+    wait_until(cx, app.window, |_| typed(left).ends_with("\x1b[200~'/tmp/c.png'\x1b[201~"));
+    assert!(!typed(left).contains("\x1b[<"), "the drag is not a mouse report: {:?}", typed(left));
+    assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(left));
+    assert!(typed(right).ends_with(wanted));
+    assert!(!cx.update(|cx| cx.has_active_drag()));
+}
+
+#[gpui_kit::test]
+fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop-unsafe");
+    let (app, id) = open(cx, &dir);
+    for (shell, name) in [("cmd.exe", "C:\\a\u{85}&calc"), ("cmd.exe", "C:\\%CMDCMDLINE%&calc"), ("pwsh", "/a\nb")] {
+        runs(&app, cx, id, shell);
+        let before = typed(id);
+        let at = over(&app, cx, id);
+        // The safe name is not typed either: half a drop would be a different command.
+        drop_files(&app, cx, at, &["/tmp/safe.png", name]);
+        assert!(cx.has_pending_prompt(), "{shell} {name:?}");
+        cx.simulate_prompt_answer(crate::i18n::tr("common.ok"));
+        assert_eq!(typed(id), before);
+    }
+    // A program that is not a shell does not change the quoting to another shell's.
+    app.act(cx, |a, _, _| a.user_settings.shell = Some(r"C:\Windows\System32\cmd.exe".into()));
+    runs(&app, cx, id, "node.exe");
+    let at = over(&app, cx, id);
+    drop_files(&app, cx, at, &[r"C:\a&b.png"]);
+    wait_until(cx, app.window, |_| typed(id).ends_with(r#""C:\a&b.png""#));
+}
+
 /// What the two-second agent poll read for one tab.
 fn report(state: Option<Option<State>>, hooked: bool, finished: Option<Finished>) -> Report {
     Report { state, hooked, exact: false, finished }
@@ -461,4 +561,36 @@ fn a_save_that_fails_in_the_close_question_keeps_the_tab(cx: &mut TestAppContext
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(app.read(cx, move |a, _| a.find_tab(id).is_some()));
     assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("app.close.save_failed"));
+}
+
+/// Any output can carry image commands, also that of a remote host or a container. Only pixels sent
+/// in the output itself are drawn: a command that names a local file or shared memory is refused,
+/// and the file it names stays.
+#[gpui_kit::test]
+fn an_image_command_draws_sent_pixels_but_never_opens_local_files(cx: &mut TestAppContext) {
+    use super::commands::base64;
+    let dir = Folder::new("term-image");
+    // A name the protocol lets a terminal delete after it reads the file.
+    let file = dir.0.join("tty-graphics-protocol-pixels");
+    std::fs::write(&file, [255u8; 16]).unwrap();
+    let (app, id) = open(cx, &dir);
+    let images = |cx: &mut TestAppContext| {
+        app.read(cx, |a, cx| {
+            let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("a terminal");
+            terminal.read(cx).frame().images.len()
+        })
+    };
+    let path = base64(file.to_string_lossy().as_bytes());
+    let memory = base64(b"/cozzle-test");
+    for (i, (medium, name)) in [("f", &path), ("t", &path), ("s", &memory)].into_iter().enumerate() {
+        let before = typed(id).len();
+        shell_says(id, &format!("\x1b_Ga=T,f=32,s=2,v=2,i={},t={medium};{name}\x1b\\", i + 1));
+        wait_until(cx, app.window, |_| typed(id)[before..].ends_with("\x1b\\"));
+        let reply = typed(id)[before..].to_owned();
+        assert!(!reply.contains("OK"), "t={medium}: {reply:?}");
+        assert_eq!(images(cx), 0, "t={medium}");
+    }
+    assert!(file.exists(), "the named file is not deleted");
+    shell_says(id, &format!("\x1b_Ga=T,f=32,s=2,v=2,i=9;{}\x1b\\", base64(&[255; 16])));
+    wait_until(cx, app.window, |cx| images(cx) == 1);
 }

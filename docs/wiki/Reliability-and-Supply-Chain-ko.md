@@ -45,14 +45,14 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 ## 변경마다
 
-`main`에 올라오는 모든 푸시와 모든 풀 리퀘스트에서 아래 검사가 돌아가요. 풀 리퀘스트에 새 푸시가 오면 이전 실행은 취소되지만, `main`의 실행은 끝까지 돌아 `main`의 커밋마다 결과가 남아요.[^ci]
+`main`에 올라오는 모든 푸시와 모든 풀 리퀘스트에서 아래 검사가 돌아가요. 풀 리퀘스트에 새 푸시가 오면 이전 실행은 취소되지만, `main`의 커밋은 저마다 취소되지 않는 실행을 하나씩 가져요. `ci` 검사 하나가 나머지 결과를 모으고, 병합에는 이 검사가 필요해요. 호스팅 macOS 러너가 적어서 macOS는 Linux와 cargo-deny가 통과한 뒤에 시작해요. 러너를 받지 못한 작업은 자동으로 다시 시작해요.[^ci]
 
 | 검사 | 하는 일 |
 |---|---|
-| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 배포하는 프로그램의 `cargo check`와 모든 테스트를 `cargo nextest`로(릴리스 프로필, 고정된 의존성). Linux와 Windows는 테스트를 한 번 빌드해 여러 작업에 나눠 동시에 돌리고, macOS는 호스팅 러너가 적어 빌드·Clippy·테스트를 한 작업에서 돌려요. 최상위 Markdown 파일이나 `docs/`만 바꾼 풀 리퀘스트는 돌리지 않고 통과해요. |
+| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 배포하는 프로그램의 `cargo check`와 모든 테스트를 `cargo nextest`로(릴리스 프로필, 고정된 의존성). Linux와 Windows는 테스트를 한 번 빌드해 여러 작업에 나눠 동시에 돌리고, macOS는 빌드·Clippy·테스트를 한 작업에서 돌려요. 문서만 바꾼 변경도 모두 돌려요. |
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패해요. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있어요. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사해요([아래](#의존성-규칙)).[^deny] |
-| 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올려요. 보고용이며 필수 검사는 아니에요. |
+| 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올려요. `main`에 푸시할 때마다 돌고, 보고용이며 필수 검사는 아니에요. |
 | REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인해요(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0이에요. |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라가요.[^codeql] |
 | 속성 테스트 | `cargo test`에 포함돼요. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인해요. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 계속 돌아가요([매주](#매주) 참고). |

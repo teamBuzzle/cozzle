@@ -388,7 +388,7 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
         let mut all = a.to_vec();
         all.extend_from_slice(b);
         if replay {
-            send(conn, &Frame::Data(replayable(&all)));
+            send(conn, &Frame::Data(replayable(&all, all.len() == RING)));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
@@ -541,14 +541,40 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
 }
 
 /// Kept output as replayed to an app that attaches again. A cursor position query (ConPTY sends one
-/// as it starts) is left out: answered again, the answer would reach the shell as typed text.
-fn replayable(data: &[u8]) -> Vec<u8> {
+/// as it starts) is left out: answered again, the answer would reach the shell as typed text. Image
+/// commands get `q=2` (no answers) for the same reason. `cut` says older output was dropped: the rest
+/// may start inside an image's data, which would show as text, so it begins at the next escape or line.
+fn replayable(data: &[u8], cut: bool) -> Vec<u8> {
     const QUERY: &[u8] = b"\x1b[6n";
-    let mut kept = Vec::with_capacity(data.len());
-    let mut rest = data;
-    while let Some(at) = rest.windows(QUERY.len()).position(|w| w == QUERY) {
+    const IMAGE: &[u8] = b"\x1b_G";
+    let start = if cut {
+        data.iter().position(|b| matches!(b, 0x1b | b'\n')).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut rest = &data[start..];
+    let mut kept = Vec::with_capacity(rest.len());
+    while let Some(at) = rest.iter().position(|b| *b == 0x1b) {
         kept.extend_from_slice(&rest[..at]);
-        rest = &rest[at + QUERY.len()..];
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix(QUERY) {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix(IMAGE) {
+            // Still being written: the program sends the rest of it.
+            let Some(end) = after.iter().position(|b| matches!(b, b';' | 0x1b)) else {
+                break;
+            };
+            kept.extend_from_slice(IMAGE);
+            for key in after[..end].split(|b| *b == b',').filter(|k| !k.is_empty() && !k.starts_with(b"q=")) {
+                kept.extend_from_slice(key);
+                kept.push(b',');
+            }
+            kept.extend_from_slice(b"q=2");
+            rest = &after[end..];
+        } else {
+            kept.push(0x1b);
+            rest = &rest[1..];
+        }
     }
     kept.extend_from_slice(rest);
     kept
@@ -966,8 +992,23 @@ mod tests {
 
     #[test]
     fn replay_leaves_out_cursor_position_queries() {
-        assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n"), b"hi\x1b[6;1Hok");
-        assert_eq!(replayable(b"plain"), b"plain");
+        assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n", false), b"hi\x1b[6;1Hok");
+        assert_eq!(replayable(b"plain", false), b"plain");
+    }
+
+    #[test]
+    fn replayed_images_ask_for_no_answer() {
+        let kept = replayable(b"a\x1b_Gi=31,a=q,q=1,t=d;AAAA\x1b\\b\x1b_Gm=0;AA\x1b\\", false);
+        assert_eq!(kept, b"a\x1b_Gi=31,a=q,t=d,q=2;AAAA\x1b\\b\x1b_Gm=0,q=2;AA\x1b\\");
+        // One that is still being written stays as it is.
+        assert_eq!(replayable(b"\x1b_Ga=", false), b"\x1b_Ga=");
+    }
+
+    #[test]
+    fn a_cut_replay_does_not_start_inside_image_data() {
+        assert_eq!(replayable(b"AAAA\x1b\\next", true), b"\x1b\\next");
+        assert_eq!(replayable(b"AAAA\x1b\\next", false), b"AAAA\x1b\\next");
+        assert_eq!(replayable(b"half a line\nnext", true), b"\nnext");
     }
 
     #[test]

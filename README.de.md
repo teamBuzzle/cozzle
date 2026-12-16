@@ -51,7 +51,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 
 ## Auf einen Blick
 
-- **Agent Browser Point: Dein Agent zeigt direkt auf die Seite.** Statt ein Problem nur in Worten zu beschreiben, zeichnet er einen Rahmen, einen Pfeil und eine Beschriftung genau an die richtige Stelle in dem Browser-Tab, den du gerade ansiehst.
+- **Agent Browser Point: Dein Agent zeigt direkt auf die Seite.** Statt ein Problem nur in Worten zu beschreiben, zeichnet er einen Rahmen, einen Pfeil und eine Beschriftung genau an die richtige Stelle in dem Browser-Tab, den du gerade ansiehst. Du musst nicht darum bitten.
 - **Sieh die Seite, während dein Agent sie baut.** Dein Agent schreibt den Code und testet die Seite im Browser-Tab vor deinen Augen. Du siehst jeden Klick, und der Agent kann einen Rahmen um das zeichnen, was er meint. Stimmt etwas nicht, behebt er es und prüft noch einmal.
 - **Prüfe, was sich geändert hat, bevor du es behältst.** cozzle sichert die Dateien vor jedem Agent-Durchlauf, listet die Dateien, die ein Agent gerade bearbeitet, und lässt dich Zeilenkommentare für den Agenten in seinem Diff hinterlassen.
 - **Wisse, welcher Agent dich braucht.** Ein Tab, der auf dich wartet, wird in der Seitenleiste gelb, und Berechtigungsanfragen kommen als Karte, die du beantwortest, ohne das Terminal suchen zu müssen.
@@ -150,7 +150,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <h3>Terminals, Tabs und Bereiche</h3>
       <p>Terminal-Tabs laufen auf der Ghostty-Engine und können deine Ghostty-Schrift und -Farben übernehmen. Sie laufen weiter, wenn cozzle neu startet oder sich aktualisiert, und jeder Tab heißt nach dem, was darin läuft, etwa Claude Code oder <code>npm run dev</code>. Teile die Ansicht in Bereiche, zieh Tabs zwischen ihnen hin und her und halte mehrere Projekte als Workspaces offen.</p>
       <ul>
-        <li>Im Scrollback suchen, einen Link im cozzle-Browser oder deinem Standardbrowser öffnen und ein Bild einfügen, das der Agent lesen soll. Dateien werden als Pfade eingefügt, und mehrzeiliges Einfügen fragt vorher nach.</li>
+        <li>Im Scrollback suchen, einen Link im cozzle-Browser oder deinem Standardbrowser öffnen und ein Bild einfügen, das der Agent lesen soll. Dateien, die du einfügst oder auf ein Terminal ziehst, kommen als Pfade an, und mehrzeiliges Einfügen fragt vorher nach.</li>
         <li>Ein Rechtsklick-Menü zum Kopieren, Einfügen, Leeren, Teilen oder Öffnen eines Terminals im selben Ordner; die Zeilenbearbeitungstasten von macOS wie <code>⌘←</code> und <code>⌥⌫</code>; Einstellungen für Schrift, Farbschema, Cursor, Glocke, Scrollen und Scrollback.</li>
         <li>Vor dem Schließen eines Tabs mit laufendem Programm fragt cozzle nach. Beendest du die App, während noch etwas läuft, wählst du <b>Alles beenden und schließen</b> oder <b>Im Hintergrund weiterlaufen</b>.</li>
         <li>Vier Arten von Tabs: Terminal, Browser, Git-Graph und Dateieditor. Du kannst sie umbenennen, umsortieren, duplizieren und schließen; das Symbol eines Tabs zeigt, was darin läuft. Beide Seitenleisten lassen sich in der Breite ändern oder ausblenden.</li>

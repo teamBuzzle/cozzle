@@ -381,7 +381,7 @@ cozzle media remove photo.jpg all
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
-cozzle media info <파일>               # 이미지나 동영상의 세부사항
+cozzle media info <파일>               # 이 워크스페이스에 있는 이미지나 동영상의 세부사항 (형식, 크기, 길이, 카메라, 위치 등)
 cozzle media set <파일> <필드>=<값>...     # 세부사항 바꾸기. 값을 비우면 지움
 cozzle media remove <파일> <필드>...|all   # 위치 같은 세부사항 지우기
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)

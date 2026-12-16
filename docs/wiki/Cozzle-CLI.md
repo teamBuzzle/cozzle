@@ -383,7 +383,7 @@ cozzle media remove photo.jpg all
 
 ```
 cozzle search <query>                  # git grep in this workspace (path, line, text)
-cozzle media info <file>               # details of an image or video
+cozzle media info <file>               # details of an image or video in this workspace (format, dimensions, duration, camera, location, ...)
 cozzle media set <file> <field>=<value>...     # change its details; an empty value removes one
 cozzle media remove <file> <field>...|all      # remove details, such as the location
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems of files open in editor tabs (file, line, column, severity, source, message)

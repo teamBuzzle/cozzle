@@ -51,7 +51,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 
 ## Points forts
 
-- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez.
+- **Agent Browser Point: Votre agent montre du doigt, sur la page.** Au lieu de décrire un problème avec des mots, il dessine un cadre, une flèche et une étiquette à l'endroit exact, dans l'onglet de navigateur que vous regardez. Vous n'avez pas besoin de le demander.
 - **Voyez la page pendant que votre agent la construit.** Votre agent écrit le code, puis teste la page dans l'onglet de navigateur que vous avez sous les yeux. Vous voyez chaque clic, et l'agent peut entourer d'un cadre ce dont il parle. Si quelque chose cloche, il corrige et vérifie à nouveau.
 - **Vérifiez ce qui a changé avant de le garder.** cozzle sauvegarde les fichiers avant chaque tour d'agent, liste les fichiers qu'un agent est en train de modifier et vous laisse commenter des lignes de son diff à l'intention de l'agent.
 - **Sachez quel agent a besoin de vous.** Un onglet qui vous attend passe au jaune dans la barre latérale, et les demandes d'autorisation arrivent sous forme de carte : vous y répondez sans chercher le terminal.
@@ -150,7 +150,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       <h3>Terminaux, onglets et sous-fenêtres</h3>
       <p>Les onglets de terminal tournent sur le moteur Ghostty et peuvent reprendre votre police et vos couleurs Ghostty. Ils continuent de tourner quand cozzle redémarre ou se met à jour, et chaque onglet prend le nom de ce qui y tourne, comme Claude Code ou <code>npm run dev</code>. Scindez la vue en sous-fenêtres, faites glisser les onglets de l'une à l'autre, et gardez plusieurs projets ouverts comme espaces de travail.</p>
       <ul>
-        <li>Recherche dans l'historique de défilement, ouverture d'un lien dans le navigateur cozzle ou dans votre navigateur par défaut, et collage d'une image que l'agent lira. Les fichiers se collent sous forme de chemins, et un collage de plusieurs lignes demande d'abord confirmation.</li>
+        <li>Recherche dans l'historique de défilement, ouverture d'un lien dans le navigateur cozzle ou dans votre navigateur par défaut, et collage d'une image que l'agent lira. Les fichiers collés ou déposés sur un terminal s'insèrent sous forme de chemins, et un collage de plusieurs lignes demande d'abord confirmation.</li>
         <li>Un menu contextuel pour copier, coller, effacer, scinder ou ouvrir un terminal dans le même dossier ; les touches d'édition de ligne de macOS comme <code>⌘←</code> et <code>⌥⌫</code> ; des réglages de police, de thème, de curseur, de sonnerie, de défilement et d'historique.</li>
         <li>Fermer un onglet où un programme tourne demande d'abord confirmation. Si vous quittez pendant que quelque chose tourne, choisissez <b>Tout arrêter et quitter</b> ou <b>Continuer en arrière-plan</b>.</li>
         <li>Quatre types d'onglet : terminal, navigateur, graphe Git et éditeur de fichiers. Renommez-les, réordonnez-les, dupliquez-les et fermez-les ; l'icône d'un onglet montre ce qui y tourne. Les deux barres latérales se redimensionnent ou se masquent.</li>
