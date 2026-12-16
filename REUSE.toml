@@ -13,6 +13,12 @@ SPDX-FileCopyrightText = "2024 - 2026 Longbridge <https://longbridge.com>"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
+path = "vendor/gpui-fast-windows/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2022 - 2025 Zed Industries, Inc.", "2026 Longbridge"]
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
 path = ".claude/skills/okf-generate/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Open Knowledge Format contributors"

@@ -253,7 +253,7 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
     if !merges(op) {
         return (git_ops::run(root, op), After::default());
     }
-    let mut args = match op.args() {
+    let mut args = match crate::git_guard::prepare(root, op) {
         Ok(args) => args,
         Err(error) => return (Err(error), After::default()),
     };
@@ -279,6 +279,9 @@ pub fn step(root: &Path, op: Operation, step: Step) -> (Result<String, String>, 
     };
     let args = [command.to_owned(), flag.to_owned()];
     git_ops::refresh_index(root);
+    if let Err(error) = crate::git_guard::check_step(root, step) {
+        return (Err(error), After::default());
+    }
     if step == Step::Abort {
         return (user_git(root, &args).0, After::default());
     }
@@ -303,6 +306,7 @@ fn user_git(root: &Path, args: &[String]) -> (Result<String, String>, usize) {
         .arg("-C")
         .arg(root)
         .args(MERGE_CONFIG)
+        .args(crate::git_guard::NO_FOLDER_RENAMES)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         // 이어 가기의 커밋 메시지는 git이 준비한 것을 그대로 쓴다.

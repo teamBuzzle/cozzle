@@ -89,7 +89,7 @@ Right-click a worktree workspace for:
 | **Compare Side by Side** | Shown when the worktree came from **Try with Several Agents…**, or when you picked two or more worktrees with `⌘`-click (`Ctrl`-click on Linux and Windows). See below. |
 | **Merge and Close Worktree** | Merges the branch into the branch checked out in the repository (`git merge --no-edit`), removes the worktree, deletes the branch with `git branch -d` and closes the workspace. Uncommitted changes in the worktree stop it. On conflicts it stops and opens the repository's Git graph tab to resolve them; the worktree stays. |
 | **Merge This and Close the Others** | Shown for a worktree from **Try with Several Agents…** that still has siblings. Merges it like **Merge and Close Worktree**, then closes the other worktrees of the same run like **Close Worktree**: their branches stay, and one with uncommitted changes asks first. Nothing is closed when the merge stops. |
-| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. |
+| **Close Worktree** | Removes the worktree and closes the workspace; the branch stays. With uncommitted changes it asks first and moves the folder to the Trash. A folder with ignored files, such as `.env` or `target`, goes there too; empty the Trash to free the disk. |
 
 cozzle never forces anything here: no `--force`, `-D` or `reset --hard`. Agents use the same flow through `cozzle worktree`.[^worktree]
 

@@ -308,13 +308,15 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
         message,
     } = op
     {
+        crate::git_guard::check(root, op)?;
         return rewrite(root, *kind, hash, message.as_deref());
     }
     if matches!(op, Op::RebaseContinue | Op::RebaseAbort) {
         refresh_index(root);
     }
-    let args = op.args()?;
+    let args = crate::git_guard::prepare(root, op)?;
     let output = ws_git::git_at(root)
+        .args(crate::git_guard::NO_FOLDER_RENAMES)
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
@@ -511,6 +513,7 @@ fn rewrite_with(
         command
             .arg("-C")
             .arg(root)
+            .args(crate::git_guard::NO_FOLDER_RENAMES)
             .args(["rebase", "-i", "--autostash", "--no-autosquash"])
             .arg(plan.base.as_deref().unwrap_or("--root"))
             .env("GIT_SEQUENCE_EDITOR", format!("{cli} rebase-todo"))

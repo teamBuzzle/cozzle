@@ -156,6 +156,17 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
             concat!(
                 "Add-Type -AssemblyName Microsoft.VisualBasic;",
                 "$p = $env:COZZLE_TRASH_PATH;",
+                // The Recycle Bin deletes for good, without a word, what it does not take: too large, on a
+                // drive without a bin, or turned off.
+                "$d = [IO.DriveInfo][IO.Path]::GetPathRoot($p);",
+                "if ($d.DriveType -ne 'Fixed') { exit 1 };",
+                "$v = (mountvol $d.Name /L).Trim() -replace '^.*(\\{.*\\}).*$', '$1';",
+                "$k = Get-ItemProperty -ErrorAction SilentlyContinue ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\' + $v);",
+                "if ($k.NukeOnDelete -eq 1) { exit 1 };",
+                "foreach ($r in 'HKCU:', 'HKLM:') { if ((Get-ItemProperty -ErrorAction SilentlyContinue ($r + '\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')).NoRecycleFiles -eq 1) { exit 1 } };",
+                "$max = if ($k.MaxCapacity) { 1MB * $k.MaxCapacity } else { $d.TotalSize / 20 };",
+                "$size = (Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction Stop | Measure-Object Length -Sum).Sum;",
+                "if ($size -ge $max) { exit 1 };",
                 "$fs = [Microsoft.VisualBasic.FileIO.FileSystem];",
                 "if (Test-Path -LiteralPath $p -PathType Container) { $fs::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }",
                 " else { $fs::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }",
@@ -237,6 +248,16 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dunce::canonicalize(&dir).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_recycle_bin_takes_a_small_folder() {
+        let dir = std::env::temp_dir().join(format!("cozzle-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("makes");
+        std::fs::write(dir.join("a"), "x").expect("writes");
+        super::move_to_trash(&dir).expect("takes it");
+        assert!(!dir.exists());
     }
 
     #[test]
