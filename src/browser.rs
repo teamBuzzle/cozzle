@@ -4592,7 +4592,7 @@ fn may_navigate(url: &str, root: Option<&str>, frame: &Frame) -> bool {
     }
 }
 
-fn percent_encode(text: &str, keep: &[u8]) -> String {
+pub(crate) fn percent_encode(text: &str, keep: &[u8]) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -4606,7 +4606,7 @@ fn percent_encode(text: &str, keep: &[u8]) -> String {
 
 /// 주소 칸에 적은 글을 주소로 바꾼다.
 /// `localhost:3000`·IP는 http, 점이 든 낱말은 https, 나머지는 검색.
-pub(crate) fn address_to_url(text: &str, search: SearchEngine) -> String {
+fn address_to_url(text: &str, search: SearchEngine) -> String {
     let text = text.trim();
     let one_word = !text.contains(char::is_whitespace);
     let host = text.split(['/', '?', '#']).next().unwrap_or_default();
