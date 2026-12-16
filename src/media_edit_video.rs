@@ -665,6 +665,8 @@ mod tests {
             assert!(!has(&new, b"126.9") && !has(&new, b"location"));
         }
         assert!(edited(&with_boxes(&track), &place).unwrap_err().contains("data track"), "a track of no known kind");
+        let fields = crate::media_video::described(&boxed(b"udta", &named));
+        assert!(fields.iter().any(|(name, value)| *name == "location" && value == "126.9"), "{fields:?}");
 
         let picture = |more: &[u8]| boxed(b"avc1", &[&[0; 78][..], &boxed(b"avcC", b"setup"), more, &[0; 4]].concat());
         let list = |entry: &[u8]| [&words(&[0, 1])[..], entry].concat();

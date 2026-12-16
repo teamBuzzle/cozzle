@@ -253,13 +253,15 @@ pub fn described(index: &[u8]) -> Fields {
         };
         add(name, item.or_else(plain));
     }
-    let meta = child(index, &[b"meta"]).map(meta_children).unwrap_or_default();
-    let names = child(meta, &[b"keys"]).map(key_names).unwrap_or_default();
-    for (kind, body) in child(meta, &[b"ilst"]).map(boxes).into_iter().flatten() {
-        let number = u32_at(kind, 0).unwrap_or(0) as usize;
-        let key = number.checked_sub(1).and_then(|n| names.get(n)).and_then(|k| k.strip_prefix(KEY_PREFIX));
-        if let Some((_, name)) = KEYS.iter().find(|(k, _)| Some(*k) == key) {
-            add(name, item_text(body));
+    // Some programs put the named keys in `udta` too.
+    for meta in [child(index, &[b"meta"]), child(udta, &[b"meta"])].into_iter().flatten().map(meta_children) {
+        let names = child(meta, &[b"keys"]).map(key_names).unwrap_or_default();
+        for (kind, body) in child(meta, &[b"ilst"]).map(boxes).into_iter().flatten() {
+            let number = u32_at(kind, 0).unwrap_or(0) as usize;
+            let key = number.checked_sub(1).and_then(|n| names.get(n)).and_then(|k| k.strip_prefix(KEY_PREFIX));
+            if let Some((_, name)) = KEYS.iter().find(|(k, _)| Some(*k) == key) {
+                add(name, item_text(body));
+            }
         }
     }
     fields
