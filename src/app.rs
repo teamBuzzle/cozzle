@@ -436,8 +436,6 @@ pub struct CozzleApp {
     split_ui: split::PaneUi,
     /// 벨이 울려 잠깐 밝게 보이는 터미널 탭.
     bell_flash: Option<usize>,
-    /// "Allow for This Tab" answers: (agent tab, tab it may type into). See `tab_control`.
-    tab_grants: std::collections::HashSet<(usize, usize)>,
     /// Short message in the bottom-right corner, and when it was shown.
     toast: Option<(String, std::time::Instant)>,
     /// 설정의 셸 인자 칸.
@@ -871,7 +869,6 @@ impl CozzleApp {
             term_scroll: Default::default(),
             split_ui: Default::default(),
             bell_flash: None,
-            tab_grants: Default::default(),
             toast: None,
             shell_args_input,
             container_image_input,
@@ -8946,6 +8943,7 @@ impl CozzleApp {
                             restore: Default::default(),
                             pty: Self::host_session(tab),
                             spawned_by: tab.spawned_by,
+                            grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
                         }
                     })
@@ -9253,6 +9251,7 @@ impl CozzleApp {
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
                         tab.spawned_by = saved.spawned_by;
+                        tab.grants = saved.grants.clone();
                         tab.agents = saved.agents.clone();
                         ids.insert(index, tab.id);
                         tab
@@ -10006,6 +10005,7 @@ mod tests {
             restore: Default::default(),
             pty: None,
             spawned_by: None,
+            grants: Vec::new(),
             agents: Vec::new(),
         };
         crate::session::Saved {

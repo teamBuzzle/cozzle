@@ -296,7 +296,7 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     app.front(cx, user, "vim");
     assert!(!test_ui::shell_closed(user));
     // "Allow for This Tab" covers closing it, for the proven caller only.
-    app.act(cx, move |a, _, _| a.tab_grants.insert((me, user)));
+    app.act(cx, move |a, _, _| a.allow_tab(me, user));
     assert!(close(cx, user, Some(me), None).is_err());
     close(cx, user, Some(me), key.clone()).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));

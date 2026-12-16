@@ -188,6 +188,55 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     crate::pty_client::set_shell_key(agent, None);
 }
 
+/// "Allow for This Tab" after a restart: kept for the two shells it was given for, by nothing else.
+#[gpui_kit::test]
+fn an_allowed_tab_stays_allowed_only_for_the_same_shells(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-grant-restart");
+    let (app, agent) = open(cx, &dir);
+    app.dispatch(cx, crate::shortcuts::NewTerminal);
+    let user = app.read(cx, |a, _| a.active_tab_id()).expect("a new tab");
+    let mut key = |id: usize| app.read(cx, |a, _| a.tab_ref(id).map(|t| t.input_key.clone())).expect("open");
+    let keys = [key(agent), key(user)];
+    // Asked with `key` from the first tab of the pair about the second.
+    let input = |app: &AppWindow, cx: &mut TestAppContext, key: &str, at: usize| {
+        let rx = from_shell(app, cx, agent + at, key, &["tab", "status", &(user + at).to_string()]);
+        rx.try_recv().expect("answered").expect("status")["input"].clone()
+    };
+    let before = input(&app, cx, &keys[0], 0);
+    assert_ne!(before, "allowed");
+    app.act(cx, |a, _, _| a.allow_tab(agent, user));
+    assert_eq!(input(&app, cx, &keys[0], 0), "allowed");
+
+    let mut saved = app.read(cx, |a, cx| a.saved_state(cx));
+    let text = format!("{:?}", saved.workspaces[0].tabs.iter().map(|t| &t.grants).collect::<Vec<_>>());
+    assert!(keys.iter().all(|k| !text.contains(k)), "no secret is saved");
+    // Ids this process has handed out do not come back.
+    const LATER: usize = 1000;
+    for tab in &mut saved.workspaces[0].tabs {
+        tab.id = tab.id.map(|id| id + LATER);
+    }
+    let again = test_ui::open_app(cx, &[&dir.0]);
+    again.act(cx, |a, _, _| {
+        a.workspaces.clear();
+        a.restore_session(&saved);
+    });
+    assert!(again.read(cx, |a, _| a.find_tab(agent + LATER).is_some() && a.find_tab(user + LATER).is_some()));
+    // New shells, as after a reboot: nothing is allowed.
+    let fresh = again.read(cx, |a, _| a.tab_ref(agent + LATER).map(|t| t.input_key.clone())).expect("restored");
+    assert_eq!(input(&again, cx, &fresh, LATER), before);
+    // The terminal host reattached the agent's shell only, then both, then the other tab got a new shell.
+    crate::pty_client::set_shell_key(agent + LATER, Some(&keys[0]));
+    assert_eq!(input(&again, cx, &keys[0], LATER), before);
+    crate::pty_client::set_shell_key(user + LATER, Some(&keys[1]));
+    assert_eq!(input(&again, cx, &keys[0], LATER), "allowed");
+    assert_eq!(input(&again, cx, "guessed", LATER), before);
+    crate::pty_client::set_shell_key(user + LATER, Some("another shell"));
+    assert_eq!(input(&again, cx, &keys[0], LATER), before);
+    for tab in [agent + LATER, user + LATER] {
+        crate::pty_client::set_shell_key(tab, None);
+    }
+}
+
 #[gpui_kit::test]
 fn cli_read_returns_what_the_program_printed(cx: &mut TestAppContext) {
     let dir = Folder::new("term-read");
