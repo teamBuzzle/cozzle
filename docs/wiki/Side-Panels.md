@@ -133,6 +133,7 @@ At the start of each agent turn, cozzle takes a checkpoint of the workspace file
 - **Changes Since** lists those files: `A` created, `D` deleted, `M` changed. Click one to open it.
 - **Restore Files to Here** asks **Restore N files?** in the row; click **Restore** to go on. cozzle first takes a **Before restore** checkpoint, so you can undo the restore the same way. Changed and deleted files come back, and files created since go to the Trash. Files that did not change are left alone.
 - Commits and branches are never rewritten. If you committed after the checkpoint, only the files go back and the notification says the commits were kept.
+- Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI get checkpoints: their [hooks](AI-Agents.md#agent-support-levels) tell cozzle that a turn starts. Codex, OpenCode and the other agents do not.
 - Only Git repositories get checkpoints. In other folders the section says so.
 - Ignored files and files over 5 MB are left out, and SSH workspaces have none.
 - Checkpoints follow the tab through restarts. Those of tabs that are gone (closed, or not restored) are listed under **Earlier sessions**, never under another tab.

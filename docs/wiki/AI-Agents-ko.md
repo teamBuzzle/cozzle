@@ -305,7 +305,7 @@ cozzle 터미널에서 아래 에이전트를 돌려도 cozzle이 알아봐요. 
 - **Gemini CLI 확장**: Gemini CLI는 자기 프롬프트를 통째로 바꾸는 시스템 프롬프트나 사용자 폴더의 파일만 읽어서, 켤 때는 아무것도 넘기지 않아요. **설치**는 `~/.gemini/extensions/cozzle/`에 `gemini-extension.json`, `COZZLE_ADDR`가 있을 때만 따르라는 짧은 안내 `GEMINI.md`, cozzle 스킬 `skills/cozzle/SKILL.md`, 표시 파일 `.cozzle-managed`를 써요. macOS와 Linux에서는 상태 훅 `hooks/hooks.json`도 쓰는데, cozzle 밖에서는 아무 일도 하지 않아요. **제거**는 그 파일만 지우고, cozzle이 만들지 않은 폴더는 건드리지 않아요.
 - **다시 켤 때**: 터미널 호스트 없이 다시 켜면 같은 탭에 이 문서화된 명령을 입력해요. Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode는 cozzle 훅이 그 탭에 알려 준 세션 ID를 이어 열어요. ID가 없으면(훅이 돌지 않았거나 세션이 끝났으면) `gemini --resume latest`, `qwen --continue`, `copilot --continue`, `opencode --continue`처럼 마지막 세션을 열어요. 다른 에이전트는 그 폴더·저장소의 마지막 세션을 이어 열므로, 같은 폴더에 같은 에이전트 탭이 둘이면 둘 다 마지막 세션을 열어요.
 - **cozzle 스킬**: GitHub Copilot CLI는 cozzle이 `--plugin-dir`로 넘기는 플러그인의 `skills/cozzle/SKILL.md`에서 cozzle 스킬을 읽어요(macOS, Linux). Qwen Code는 cozzle 시스템 기본값 파일 옆의 `skills/cozzle/SKILL.md`에서 읽고, 그 파일의 `skills.directories`가 이 폴더를 가리켜요. Gemini CLI는 설정에서 설치하는 확장에서 읽어요. Crush는 cozzle 안내를 받지 않아요. `CRUSH_SKILLS_DIR`가 스킬 폴더를 하나 더하지 않고 `~/.agents/skills`, `~/.claude/skills`를 포함한 전역 스킬 폴더를 모두 대신해, 사용자 스킬이 가려지기 때문이에요. 다른 스킬처럼 에이전트가 필요할 때까지 짧은 설명만 읽혀요. OpenCode는 `OPENCODE_CONFIG_DIR`에서 스킬 폴더를 읽는다고 문서화하지 않아 cozzle 안내를 받지 않아요.
-- 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`에 두고 그 실행에만 넘겨요.
+- 쓰지 않는 것: 사용자나 저장소 설정 폴더의 훅과 플러그인, 사용자 안내 파일(`AGENTS.md` 등). cozzle의 훅 파일은 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(OpenCode는 판 대신 `current`)에 두고 그 실행에만 넘겨요.
 
 
 ## 에이전트에게 시켜 볼 것

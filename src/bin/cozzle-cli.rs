@@ -1055,10 +1055,13 @@ fn hook_dir(agent: &str) -> Option<std::path::PathBuf> {
         let dir = std::env::temp_dir().join(format!("cozzle-hooks-{}", std::process::id()));
         return Some(dir.join(agent));
     }
+    // OpenCode installs packages into a config folder it has not seen, which holds up its first start
+    // for minutes, so its folder stays the same across cozzle versions.
+    let version = if agent == "opencode" { "current" } else { env!("CARGO_PKG_VERSION") };
     agent_skill::claude_plugin_dir()?
         .parent()?
         .parent()
-        .map(|d| d.join("agent-hooks").join(agent).join(env!("CARGO_PKG_VERSION")))
+        .map(|d| d.join("agent-hooks").join(agent).join(version))
 }
 
 /// Writes `text` to `dir/name` (0600) unless it is already there.
@@ -1147,6 +1150,13 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     {
         agent_state::apply_hook(&dir, &event, &pids);
         prune_old(&dir);
+        // OpenCode has no prompt event: `session.status` repeats during a turn.
+        if event["hook_event_name"] == "UserPromptSubmit"
+            && !event["agent_id"].is_string()
+            && agent != "opencode"
+        {
+            checkpoint_app(value["prompt"].as_str().unwrap_or_default());
+        }
     }
     let Some(request) = agent_hooks::permission_request(agent, &value) else {
         return;
@@ -1784,7 +1794,11 @@ mod tests {
         } else {
             "/etc/gemini-cli/system-defaults.json"
         });
-        if !own.exists() && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none() {
+        let extension = sessions::home_dir().map(|h| agent_skill::gemini_extension_state(&h));
+        if !own.exists()
+            && extension != Some(agent_skill::CodexSkill::Current)
+            && std::env::var_os("GEMINI_CLI_SYSTEM_DEFAULTS_PATH").is_none()
+        {
             let (k, path) = &gemini[0];
             assert_eq!(k, "GEMINI_CLI_SYSTEM_DEFAULTS_PATH");
             let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
