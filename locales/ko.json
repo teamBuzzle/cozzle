@@ -342,7 +342,7 @@
   "app.settings.codex_skill_done": "Codex 스킬을 설치했어요",
   "app.settings.codex_skill_failed": "Codex 스킬을 설치하지 못했어요",
   "app.settings.gemini_extension": "Gemini CLI 확장",
-  "app.settings.gemini_extension_detail": "cozzle 안내를 ~/.gemini/extensions에 두어 cozzle 터미널의 Gemini CLI가 읽게 해요",
+  "app.settings.gemini_extension_detail": "cozzle 안내와 상태 훅을 ~/.gemini/extensions에 둬요. cozzle 터미널에서만 동작해요",
   "app.settings.gemini_extension_remove": "제거",
   "app.settings.gemini_extension_done": "Gemini CLI 확장을 설치했어요",
   "app.settings.gemini_extension_removed": "Gemini CLI 확장을 제거했어요",
