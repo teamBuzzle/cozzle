@@ -109,14 +109,14 @@ zsh와 bash에서는 파일 이름에 든 제어 문자나 줄바꿈을 `\012` �
 
 웹 주소 위에서 우클릭하면 메뉴 맨 위에 **cozzle 브라우저에서 열기**, **기본 브라우저에서 열기**, **주소 복사**가 붙어요.
 
-웹 주소(프로그램이 OSC 8로 붙인 링크 포함)를 누르면 이 세 항목이 작은 메뉴로 떠요. `⌘`클릭은 바로 기본 브라우저로 열어요. Claude Code·Vim처럼 마우스를 쓰는 프로그램이 도는 중에도 같고, 주소를 누른 것은 그 프로그램에 가지 않아요.[^term-link]
+웹 주소(프로그램이 OSC 8로 붙인 링크 포함)를 누르면 이 세 항목이 작은 메뉴로 떠요. `⌘`클릭(Linux·Windows는 `Ctrl`클릭)은 바로 기본 브라우저로 열어요. Claude Code·Vim처럼 마우스를 쓰는 프로그램이 도는 중에도 같고, 주소를 누른 것은 그 프로그램에 가지 않아요.[^term-link]
 
 ### 경로로 이미지 미리 보기
 
 Claude Code 같은 프로그램은 그림의 경로만 출력해요. 그림을 보려면 이렇게 하세요.
 
 1. 경로에 포인터를 잠시 두세요. 약 0.3초 뒤 옆에 작은 미리보기가 나오고, 파일의 실제 이름과 폴더도 보여요. 포인터가 벗어나면 사라져요.
-2. 경로를 `⌘`클릭하면 이미지 뷰어 탭으로 열려요([파일 편집기](File-Editor-ko.md)).
+2. 경로를 `⌘`클릭(Linux·Windows는 `Ctrl`클릭)하면 이미지 뷰어 탭으로 열려요([파일 편집기](File-Editor-ko.md)). Linux·Windows에서 마우스를 쓰는 프로그램이 도는 중에는 `Ctrl`클릭이 그 프로그램에 가요. 이때는 `Super`나 `Windows` 키를 누르고 클릭하세요.
 
 그냥 누르기와 글 선택은 전과 같아요. 마우스를 쓰는 프로그램에서도 같아요.[^term-image]
 
@@ -170,6 +170,15 @@ macOS에서 흔히 쓰는 키를 셸이 아는 제어 문자로 바꿔 보내요
 | `⌥⌫` | 앞 낱말 지우기 | `Ctrl+W` |
 
 Windows·Linux에서는 `Ctrl+←`·`Ctrl+→`가 낱말 이동이에요. 그 밖의 `Ctrl` 조합(`Ctrl+W`, `Ctrl+L` 등)은 셸로 그대로 가요. 그래서 macOS 밖의 cozzle 단축키는 `Ctrl+Shift` 조합을 써요.
+
+### vim의 Option 매핑이 동작하지 않을 때
+
+macOS의 vim에서 `<M-x>`처럼 `Option`이나 `Ctrl+Option`에 글자를 더한 매핑이 동작하지 않고, `Option+x`를 누르면 `≈`가 입력돼요. vim은 키를 읽는 방식을 `TERM`으로 고르는데, cozzle의 `TERM`은 `xterm-256color`예요.
+
+1. `~/.vimrc`에 이 줄을 넣어요(vim 9.1 이상): `set keyprotocol=xterm:kitty`
+2. vim을 다시 켜요. 매핑이 동작해요.
+
+vim 설정을 바꿀 수 없으면 셸 시작 파일에 `export TERM=xterm-ghostty`를 넣고 터미널을 새로 여세요. 대신 이 종류를 모르는 서버에서는 `ssh` 프롬프트가 크기를 바꿀 때마다 겹쳐 보여요.
 
 ## 터미널 키
 
@@ -254,6 +263,9 @@ cozzle 터미널 안에서만 아래가 준비돼요.
 - 셸이 zsh·bash·sh면 `claude`, `codex` 셸 함수. 에이전트를 켤 때 안내와 권한 옵션을 붙여요. [AI 에이전트](AI-Agents-ko.md)
 
 - 셸 시작 파일(rc)을 읽은 뒤 cozzle 명령 폴더(`COZZLE_BIN`)를 다시 `PATH` 맨 앞에 둬요. 시작 파일이 다른 폴더를 앞에 붙여도 그래요. 시작 파일은 고치지 않아요.
+- 서버가 아는 터미널 종류인 `TERM=xterm-256color`. 그래서 `ssh`로 들어간 셸도 터미널 크기가 바뀔 때 프롬프트를 깨끗하게 다시 그려요. 이미 열려 있던 터미널은 다시 열 때까지 옛 `TERM`을 써요.
+  - 물결 밑줄과 색 밑줄은 보이지 않고, 진짜 tmux 안의 Codex는 그림을 보이지 않아요. vim의 `Option` 매핑은 [vim의 Option 매핑이 동작하지 않을 때](#vim의-option-매핑이-동작하지-않을-때)를 보세요.
+  - 셸 시작 파일에서 직접 정한 `TERM`은 그대로 둬요. `export TERM=xterm-ghostty`를 넣으면 위 기능이 돌아와요. 대신 이 종류를 모르는 서버에서는 `ssh` 프롬프트가 다시 겹쳐 보여요.
 - 진짜 tmux 밖이면 Claude Code가 그림을 보이게 하는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`. [AI 에이전트](AI-Agents-ko.md#claude-code의-그림)를 보세요.
 - 이어지는 터미널이 진짜 tmux 밖이면 `TMUX`, `TMUX_PANE`, `CLAUDE_CODE_TMUX_TRUECOLOR`와, 에이전트 팀 팀원을 탭으로 여는 `tmux` 명령. [AI 에이전트](AI-Agents-ko.md#cozzle-탭의-팀원)를 보세요. 시작 파일 뒤에 넣으므로 `TMUX`가 비었을 때 tmux를 켜는 시작 파일도 그대로 돌아가요.
 

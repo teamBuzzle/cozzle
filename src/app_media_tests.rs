@@ -1,4 +1,4 @@
-//! Image files in tabs: opening from the CLI and the file list, SVG text, reload, rename, restore.
+//! Image and video files in tabs: opening from the CLI and the file list, SVG text, reload, rename, restore.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -89,6 +89,17 @@ fn a_damaged_image_says_so_in_its_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_damaged_video_says_so_in_its_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.0.join("bad.mp4");
+    std::fs::write(&file, b"\0\0\0\x10ftypisom\0\0\0\0").expect("temp dir is writable");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = open(&app, cx, &file);
+    assert_eq!(viewer(&app, cx, id, |m| m.problem().cloned()), Some(Problem::Corrupt));
+    assert!(viewer(&app, cx, id, |m| m.detail("size").is_some()));
+}
+
+#[gpui_kit::test]
 fn an_svg_switches_between_picture_and_text(cx: &mut TestAppContext) {
     let dir = Folder::new();
     let file = dir.0.join("a.svg");
@@ -135,7 +146,7 @@ fn a_tab_follows_a_file_that_becomes_another_kind(cx: &mut TestAppContext) {
     let rename = |cx: &mut TestAppContext, from: &Path, to: &Path| {
         std::fs::rename(from, to).expect("temp dir is writable");
         let (from, to) = (from.to_path_buf(), to.to_path_buf());
-        app.act(cx, move |a, _, cx| a.follow_move(&from, Some(from.clone()), &to, cx));
+        app.act(cx, move |a, window, cx| a.follow_move(&from, Some(from.clone()), &to, window, cx));
     };
     rename(cx, &svg, &txt);
     assert!(tab(&app, cx, id, |t| t.media.is_none() && t.editor.is_some() && !t.markdown_view), "only text is left");
@@ -165,7 +176,7 @@ fn a_viewer_follows_its_file(cx: &mut TestAppContext) {
     let moved = dir.0.join("b.png");
     std::fs::rename(&file, &moved).expect("temp dir is writable");
     let (from, to) = (file.clone(), moved.clone());
-    app.act(cx, move |a, _, cx| a.follow_move(&from, Some(from.clone()), &to, cx));
+    app.act(cx, move |a, window, cx| a.follow_move(&from, Some(from.clone()), &to, window, cx));
     dir.picture("b.png", 50, 40);
     let later = SystemTime::now() + Duration::from_secs(5);
     std::fs::File::options().write(true).open(&moved).and_then(|f| f.set_modified(later)).expect("own file");

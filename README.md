@@ -150,6 +150,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>An SVG switches between picture and text.</li>
         <li>Pictures that Claude Code mods draw show up in the terminal too.</li>
+        <li>Videos (MP4, MOV, WebM) play in the same viewer, with duration, codec, frame rate and bit rate.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">More →</a></p>
     </td>
@@ -196,6 +197,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
 - Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Agents change settings with `cozzle settings set`. A change that weakens a safeguard, such as the paste warning, waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
 - The Agent panel shows the rules, skills, subagents, commands, MCP servers and hooks each agent loads, with one tab for every agent found on your computer or in the project, and the Sessions list resumes an earlier session.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.

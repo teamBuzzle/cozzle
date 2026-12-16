@@ -14,9 +14,13 @@ mod agent_bin;
 mod agent_cli;
 mod agent_config;
 mod agent_files;
+// The app writes only the Gemini CLI extension's hooks; `cozzle` uses the rest.
+#[allow(dead_code)]
+mod agent_hooks;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
 mod agent_skill;
+mod cli_usage;
 mod agent_state;
 mod ai_edits;
 mod audit;
@@ -78,7 +82,9 @@ mod logins_view;
 mod lsp;
 mod media;
 mod media_meta;
+mod media_player;
 mod media_svg;
+mod media_video;
 mod media_view;
 mod menu;
 mod menubar;

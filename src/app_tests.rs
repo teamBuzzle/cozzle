@@ -312,9 +312,9 @@ fn copy_and_paste_a_file_into_a_folder(cx: &mut TestAppContext) {
     std::fs::create_dir_all(dir.0.join("dest")).unwrap();
     let app = test_ui::open_app(cx, &[&dir.0]);
     let (from, to) = (dir.0.join("a.txt"), dir.0.join("dest"));
-    app.act(cx, move |a, _, cx| {
+    app.act(cx, move |a, window, cx| {
         a.file_clip = Some((from, false));
-        a.paste_file(to, cx);
+        a.paste_file(to, window, cx);
     });
     assert_eq!(std::fs::read_to_string(dir.0.join("dest/a.txt")).unwrap(), "copy me");
     assert!(dir.0.join("a.txt").exists(), "a copy keeps the original");

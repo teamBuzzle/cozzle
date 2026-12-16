@@ -403,6 +403,61 @@ fn switching_workspaces_or_tabs_never_resizes_a_split_terminal(cx: &mut TestAppC
     assert_eq!(covered, before);
 }
 
+#[test]
+fn every_terminal_tells_programs_a_terminal_type_servers_know() {
+    let options = super::terminal_options("/".into(), Default::default());
+    assert_eq!(options.env().get("TERM").map(String::as_str), Some("xterm-256color"));
+}
+
+/// Draws the window for longer than a side panel takes to slide.
+fn watch_the_slide(app: &AppWindow, cx: &mut TestAppContext) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < crate::motion::MOVE * 2 {
+        test_ui::settle(cx, app.window);
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+}
+
+#[gpui_kit::test]
+fn one_layout_change_sends_a_terminal_one_size(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-size-steps");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+    app.started(cx, id);
+    let mut seen = settled_sizes(&app, cx, id, "m").len();
+    let mut counts = Vec::new();
+    let mut count = |name: &'static str, cx: &mut TestAppContext| {
+        watch_the_slide(&app, cx);
+        let sizes = settled_sizes(&app, cx, id, "m");
+        counts.push((name, sizes[seen..].to_vec()));
+        seen = sizes.len();
+    };
+
+    app.dispatch(cx, crate::shortcuts::ToggleInspector);
+    count("right panel", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleInspector);
+    count("right panel back", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSidebar);
+    count("sidebar", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSidebar);
+    count("sidebar back", cx);
+    app.dispatch(cx, crate::shortcuts::SplitRight);
+    count("split", cx);
+    app.act(cx, |a, _, cx| {
+        let (_, dividers) = a.workspaces[0].layout.geometry(a.pane_area());
+        let d = &dividers[0];
+        a.workspaces[0].layout.drag_divider(d, d.rect.x - 100.);
+        cx.notify();
+    });
+    count("one step of a divider drag", cx);
+    app.dispatch(cx, crate::shortcuts::ToggleSplit);
+    count("split closed", cx);
+    app.command(cx, Some(id), &["tab", "new", "terminal", "--split"]).expect("opens");
+    count("an agent's tab beside it", cx);
+
+    assert!(counts.iter().all(|(_, sizes)| sizes.len() == 1), "{counts:#?}");
+}
+
 #[gpui_kit::test]
 fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppContext) {
     let dir = Folder::new("term-drop-unsafe");

@@ -394,7 +394,8 @@ impl CozzleApp {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                if event.modifiers.platform {
+                                // The program never hears a click on an address, so none is taken from it.
+                                if opens_directly(event.modifiers, false, cfg!(target_os = "macos")) {
                                     // ⌘클릭은 메뉴 없이 기본 브라우저로. 터미널에는 넘기지 않는다.
                                     cx.stop_propagation();
                                     open_external(&down, cx);
@@ -508,6 +509,12 @@ impl CozzleApp {
     }
 }
 
+/// Whether a click with `modifiers` opens what it is on at once: ⌘-click, outside macOS Ctrl-click too.
+/// There a program that reads the mouse gets Ctrl-click itself, and the Windows or Super key still opens.
+pub(super) fn opens_directly(modifiers: Modifiers, is_mouse_read: bool, is_macos: bool) -> bool {
+    modifiers.platform || (modifiers.control && !is_macos && !is_mouse_read)
+}
+
 /// `from`에서 누르고 `to`로 끌어 떼는 마우스 입력.
 fn synthetic_click(
     button: MouseButton,
@@ -548,6 +555,19 @@ pub(super) mod tests {
 
     use super::{UrlLink, find_urls, word_at};
     use gpui_cn::terminal::frame::{CellSpan, TerminalRow};
+
+    #[test]
+    fn ctrl_click_opens_outside_macos_unless_a_program_reads_the_mouse() {
+        use gpui_kit::Modifiers;
+        let (ctrl, command) = (Modifiers::control(), Modifiers::command());
+        assert!(super::opens_directly(ctrl, false, false));
+        assert!(!super::opens_directly(ctrl, true, false), "the program gets it");
+        assert!(!super::opens_directly(ctrl, false, true), "a right-click on macOS");
+        for is_macos in [true, false] {
+            assert!(super::opens_directly(command, true, is_macos));
+            assert!(!super::opens_directly(Modifiers::default(), false, is_macos));
+        }
+    }
 
     #[test]
     fn a_program_link_opened_again_at_once_asks_once() {

@@ -107,6 +107,8 @@ pub struct Tab {
     pub cursor: Option<(u32, u32)>,
     /// 다시 붙을 터미널 호스트의 터미널 번호(세션 복원).
     pub pty: Option<u64>,
+    /// Columns and rows its terminal had before the restart.
+    pub size: Option<(u16, u16)>,
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
     /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
@@ -178,6 +180,7 @@ impl Tab {
             notice_details: false,
             cursor: None,
             pty: None,
+            size: None,
             leader: None,
             spawned_by: None,
             grants: Vec::new(),

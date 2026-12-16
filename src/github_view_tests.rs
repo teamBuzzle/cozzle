@@ -379,7 +379,8 @@ fn cozzle_pr_answers_status_checks_and_comments(cx: &mut TestAppContext) {
     assert!(checks["logs"][0]["log"].as_str().unwrap().contains("build broke"));
     let comments = answer(cx, &["pr", "comments"]);
     assert_eq!(comments["unresolved"][0]["comments"][0], json!({"author": "rev", "body": "say three"}));
-    assert_eq!(app.command(cx, None, &["pr", "nope"]), Err("pr status|checks|comments".to_owned()));
+    let refused = app.command(cx, None, &["pr", "nope"]).expect_err("not a pr command");
+    assert!(refused.ends_with("pr takes: status, checks, comments"), "{refused}");
     // The panel's fresh status answered the reads; only the log needed gh.
     assert_eq!(fake.calls_with("gh", &["graphql"]).len(), 1);
 }

@@ -151,6 +151,7 @@ brew install --cask teambuzzle/cozzle/cozzle
         <li>将指针停在终端中的图像路径上，旁边就会显示图像；按住 ⌘ 点按可在查看器中打开。</li>
         <li>SVG 可在图像与文本之间切换。</li>
         <li>Claude Code 的 mod 绘制的图像也会显示在终端中。</li>
+        <li>视频（MP4、MOV、WebM）也在同一查看器中播放，并显示时长、编解码器、帧率和比特率。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">更多 →</a></p>
     </td>
@@ -197,6 +198,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
 - 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。
+- 代理可以用 `cozzle settings set` 更改设置。关闭粘贴确认等削弱保护的更改，要等你选择 **允许** 才会生效（[详情](docs/wiki/Cozzle-CLI.md#change-settings)）。
 - 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
 - 代理面板为在电脑或项目中找到的每个代理显示一个标签页，列出其加载的规则、技能、子代理、命令、MCP 服务器和钩子；会话列表可以恢复之前的会话。
 - 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
