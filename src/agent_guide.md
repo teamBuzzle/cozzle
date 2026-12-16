@@ -146,7 +146,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 </files>
 
 <subagents>
-- Subagents you start with Claude Code's Agent (Task) tool or Codex's `spawn_agent` appear under this tab in the user's left sidebar; clicking one shows its requests, tool calls, results and last answer.
+- Subagents you start (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode) appear under this tab in the user's left sidebar; clicking one shows its requests, tool calls, results and last answer.
 - Start a subagent when work can run in parallel or needs its own context; do simple searches and single-file edits directly, because each subagent costs time and tokens.
 - The list shows the Agent tool's `description`, so write a short task summary in the user's language (for example "Find login bug cause"), not an identifier or long sentence.
 - The view only reads the transcript; closing it does not stop the subagent.
@@ -249,7 +249,7 @@ cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this workt
 cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
-cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
+cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
 cozzle agent list                         # agents found on this computer or in the project
 cozzle agent config [id]
 cozzle agent sessions [id]
@@ -268,10 +268,28 @@ cozzle checkpoint restore <id>            # asks the user; returns files, commit
 cozzle pr status                          # this branch's pull request: number, state (open|draft|merged|closed), checks (passed, failed, pending, failed_names), review, unresolved; pr: null when none
 cozzle pr checks                          # failed job log tails of the pull request's checks (trimmed)
 cozzle pr comments                        # unresolved review threads: path, line, comments (author, body)
+cozzle pr create --title <text> [--body <text>] [--base <branch>] [--draft] | merge  # asks user; create pushes branch
 cozzle issue list [--mine] [--search <text>]  # open issues of this repository: number, title, url
 cozzle issue start <number>               # new worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
 cozzle issue queue                        # running (issue, tab), waiting and done issue numbers
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
+# git below: [--repo <rel-path>]; plain `git` in your shell does same; use these when user wants it in app. every change asks user. stop on conflict: done false, conflicts
+cozzle git stage|unstage <path>...|--all
+cozzle git commit --message <text> [--amend]  # nothing staged: commits every change
+cozzle git fetch | pull [--mode ff-only|rebase|merge]
+cozzle git push [--force] | sync | push-ref <name> --remote <remote> [--tag]   # sync asks again for what the pull made
+cozzle git discard <path>...|--all
+cozzle git branches | switch <branch> [--create|--detach|--track]
+cozzle git branch <name> --at <commit> | tag <name> --at <commit> [--annotate]
+cozzle git rename-branch <old> <new> | upstream <branch> <remote-branch>
+cozzle git delete-branch <name> [--force] [--remote <remote>] | delete-tag <name> [--remote <remote>]
+cozzle git merge|rebase <branch> | cherry-pick|revert <commit> [--mainline]
+cozzle git reset <commit> --mode soft|mixed|hard
+cozzle git reword|squash <commit> --message <text> | drop <commit>
+cozzle git stash [pop|apply|drop <stash>|branch <stash> <name>]
+cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
+cozzle git continue|skip|abort
+cozzle git init | ignore <path>
 cozzle panel <files|scm|search|problems|debug|agent [id]|notifications|settings>  # sessions = agent panel's sessions tab
 cozzle debug status|stack|vars           # the user's debug session: state (starting|running|stopped|ended), reason, at {path,line}; stack frames; the selected frame's scopes and variables
 cozzle debug eval <expression>           # evaluates in the selected frame; asks the user first, shown in their debug console

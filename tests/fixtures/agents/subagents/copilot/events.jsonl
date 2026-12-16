@@ -1,0 +1,14 @@
+{"type":"user.message","timestamp":"2026-12-15T16:23:21.029Z","data":{"content":"LEADWORK go"}}
+{"type":"assistant.message","timestamp":"2026-12-15T16:23:21.293Z","data":{"content":""}}
+{"type":"tool.execution_start","timestamp":"2026-12-15T16:23:21.294Z","data":{"toolName":"task","arguments":{"description":"Check the example","prompt":"CHILDWORK check the example","agent_type":"explore","name":"check-example"},"toolCallId":"call_1797351801287"}}
+{"type":"subagent.started","timestamp":"2026-12-15T16:23:21.323Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"agentDescription":"Check the example","agentName":"explore","executionMode":"sync","toolCallId":"call_1797351801287"}}
+{"type":"subagent.configured","timestamp":"2026-12-15T16:23:21.338Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{}}
+{"type":"subagent.selected","timestamp":"2026-12-15T16:23:21.348Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"agentName":"explore"}}
+{"type":"user.message","timestamp":"2026-12-15T16:23:21.385Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"content":"CHILDWORK check the example"}}
+{"type":"assistant.message","timestamp":"2026-12-15T16:23:21.611Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"content":""}}
+{"type":"tool.execution_start","timestamp":"2026-12-15T16:23:21.612Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"toolName":"bash","arguments":{"command":"echo child-output","description":"Say hello"},"toolCallId":"call_1797351801593"}}
+{"type":"tool.execution_complete","timestamp":"2026-12-15T16:23:21.785Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"success":true,"result":{"content":"child-output\n<shellId: 0 completed with exit code 0>","structuredContent":{"shellId":"0"}},"toolCallId":"call_1797351801593"}}
+{"type":"assistant.message","timestamp":"2026-12-15T16:23:22.026Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"content":"Child report: the example works."}}
+{"type":"subagent.completed","timestamp":"2026-12-15T16:23:22.068Z","agentId":"423c59a4-0dd8-4f7b-a2d9-786620467596","data":{"agentName":"explore","toolCallId":"call_1797351801287"}}
+{"type":"tool.execution_complete","timestamp":"2026-12-15T16:23:22.102Z","data":{"success":true,"result":{"content":"Child report: the example works."},"toolCallId":"call_1797351801287"}}
+{"type":"assistant.message","timestamp":"2026-12-15T16:23:22.317Z","data":{"content":"Lead report: all done."}}

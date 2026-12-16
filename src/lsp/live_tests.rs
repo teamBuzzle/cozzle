@@ -112,15 +112,43 @@ fn trust_unit_is_file_folder_and_never_too_wide() {
     std::fs::remove_dir_all(&base).unwrap();
 }
 
-fn wait(client: &Arc<Client>, method: &str, params: Value) -> Option<Value> {
+/// The answer, or the server's reason for giving none.
+fn ask(client: &Arc<Client>, method: &str, params: Value) -> Result<Value, String> {
     let pending = client.request(method, params);
     smol::block_on(smol::future::or(
-        async { pending.wait().await.ok() },
+        pending.wait(),
         async {
             smol::Timer::after(Duration::from_secs(60)).await;
-            None
+            Err("no answer in 60 seconds".into())
         },
     ))
+}
+
+fn wait(client: &Arc<Client>, method: &str, params: Value) -> Option<Value> {
+    ask(client, method, params).ok()
+}
+
+/// Asks again for up to 10 seconds while the answer is empty: the server answers null to one question
+/// while it still loads the project, even after it answered others. An error fails at once, except
+/// the one for a project that changed meanwhile.
+fn ask_while_loading(
+    client: &Arc<Client>,
+    method: &str,
+    params: Value,
+    is_empty: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
+    let give_up = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let answer = ask(client, method, params.clone());
+        let may_still_load = match &answer {
+            Ok(found) => is_empty(found),
+            Err(reason) => reason == "content modified",
+        };
+        if !may_still_load || std::time::Instant::now() >= give_up {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// `text`의 `|` 자리에서 완성을 받아 편집기용으로 합친 목록과, 커서를 뺀 글.
@@ -380,17 +408,20 @@ fn rust_analyzer_refactors_across_files() {
         let main_edit = changed.iter().find(|f| f.uri == main_uri).unwrap();
         let renamed = nav::apply_edits(main, &main_edit.edits, encoding).unwrap();
         assert!(renamed.contains("lib2::sum(1)"), "{renamed}");
-        let symbols = wait(&client, "workspace/symbol", json!({"query": "total_count"})).unwrap_or_default();
-        assert!(nav::symbols(&symbols, encoding).iter().any(|(n, _, _)| n == "total_count"), "{symbols}");
+        let symbols = ask_while_loading(&client, "workspace/symbol", json!({"query": "total_count"}), |found| {
+            nav::symbols(found, encoding).is_empty()
+        });
+        let names = symbols.as_ref().map(|found| nav::symbols(found, encoding)).unwrap_or_default();
+        assert!(names.iter().any(|(n, _, _)| n == "total_count"), "{symbols:?}");
         // Inside `total_count(` on line 2 of main.rs.
-        let help = wait(
+        let help = ask_while_loading(
             &client,
             "textDocument/signatureHelp",
             json!({"textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 33}}),
-        )
-        .unwrap_or_default();
-        let card = nav::signature_markdown(&help).unwrap_or_default();
-        assert!(card.contains("total_count(a: i32)"), "{help}");
+            |help| nav::signature_markdown(help).is_none(),
+        );
+        let card = help.as_ref().ok().and_then(nav::signature_markdown).unwrap_or_default();
+        assert!(card.contains("total_count(a: i32)"), "{help:?}");
         let formatted = wait(
             &client,
             "textDocument/formatting",

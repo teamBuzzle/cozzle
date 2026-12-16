@@ -132,7 +132,7 @@ cozzle이 이 탭을 스스로 닫지는 않아요. 다시 켠 뒤에도 이어�
 - 그 밖의 탭(사용자 탭, 다른 에이전트가 만들었거나 도는 탭, 다른 워크스페이스의 탭)은 요청 카드로 사용자에게 물어요: "*에이전트*가 탭 3 · *제목*에 입력하려 해요"와 입력할 내용. **허용**은 한 번, **이 탭에서 허용**은 그 탭이 닫힐 때까지 그 에이전트가 그 탭에 다시 입력하게 두고, **거부**는 막아요. 이 허용은 cozzle을 다시 켜도 두 터미널이 계속 돌고 있으면 이어져요. 컴퓨터를 다시 켠 뒤에는 다시 물어요. 명령은 답을 기다려요.
 - 탭이 사용자의 답(에이전트의 권한 요청이나 질문)을 기다리는 동안에는 그 탭 자신을 포함해 어떤 명령도 입력하지 못해요. 에이전트가 사용자 대신 답할 수 없어요.
 - 카드는 키를 대괄호로 적고, 글이 바로 실행되면 `[enter]`를 붙여요. 카드가 기다리는 동안 탭의 프로그램이 바뀌면 아무것도 입력하지 않아요.
-- 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 맞는 키가 없는 호출은 모르는 에이전트로 보고 늘 카드를 띄워요. cozzle을 다시 켜도 계속 도는 터미널은 키도 그대로예요. 터미널 호스트가 키를 기억했다가 cozzle에 돌려주므로, 다시 켠 뒤에도 그 에이전트는 자기 탭과 자기가 만든 탭에 카드 없이 입력하고, cozzle도 어느 탭을 만들었는지 기억해요. 옛 cozzle 때부터 계속 돈 터미널 호스트는 키를 기억하지 않아서, 호스트가 다시 켜질 때까지(마지막 터미널을 닫으면 끝나요) 그 터미널에서는 여전히 카드가 떠요.
+- 에이전트는 cozzle이 터미널마다 주는 비밀값 `COZZLE_TAB_KEY`로 자기가 어느 탭에서 도는지 증명해요. `COZZLE_TAB`만으로는 탭 이름을 댈 뿐이에요. 무언가를 바꾸는 명령은 맞는 키가 없으면 거절하고, 명령을 부른 탭의 워크스페이스에서만 동작해요. 에이전트에서 이름에 `KEY`나 `TOKEN`이 든 변수를 숨기는 설정을 켰다면 `COZZLE_TAB_KEY`와 `COZZLE_TOKEN`은 통과시켜 주세요. 읽기만 하는 명령은 키가 없어도 돼요. cozzle을 다시 켜도 계속 도는 터미널은 키도 그대로예요. 터미널 호스트가 키를 기억했다가 cozzle에 돌려주므로, 다시 켠 뒤에도 그 에이전트는 자기 탭과 자기가 만든 탭에 카드 없이 입력하고, cozzle도 어느 탭을 만들었는지 기억해요. 옛 cozzle 때부터 계속 돈 터미널 호스트는 키를 기억하지 않아서, 호스트가 다시 켜질 때까지(마지막 터미널을 닫으면 끝나요) 그 터미널의 명령은 계속 동작하되 입력할 때마다 카드가 뜨고, Git·파일 명령은 거절돼요.
 - `tab new --run`은 에이전트가 묻지 않고 입력할 수 있는 놀고 있는 터미널에서만 명령을 다시 쳐요(위 참고). 아니면 새 탭을 열어, 이름이나 명령이 같은 사용자 탭에는 치지 않아요.
 - 조직은 정책 키 `agentTabInput`으로 에이전트가 만들지 않은 탭에 입력하는 것을 막을 수 있어요([조직에서 쓰기](For-Organizations-ko.md)).
 - 읽기(`tab read`, `tab status`)는 묻지 않아요. 화면에 비밀값이 보일 수 있어, 에이전트 안내는 그것을 옮겨 적지 말라고 해요.
@@ -209,6 +209,8 @@ cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree�
 cozzle pr status                    # number, title, url, state(open|draft|merged|closed), base, review, unresolved, checks(passed, failed, pending, failed_names). 없으면 pr: null
 cozzle pr checks                    # 실패한 실행 3개까지의 실패 작업 로그 끝부분(잘라 냄)
 cozzle pr comments                  # 해결하지 않은 리뷰 스레드: path, line, comments(author, body)
+cozzle pr create --title <제목> [--body <본문>] [--base <브랜치>] [--draft]  # 브랜치를 푸시함. 먼저 사용자에게 물음
+cozzle pr merge                     # 먼저 사용자에게 물음
 cozzle issue list [--mine] [--search <text>]  # 열린 이슈: number, title, url(최대 50개)
 cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 탭 "#<n>", 이슈를 받은 기본 에이전트. 한도를 넘으면 대기열
 cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
@@ -353,7 +355,7 @@ cozzle open <파일> [--line N] [--focus]
 ## 에이전트
 
 ```
-cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
@@ -457,6 +459,24 @@ cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M,
 cozzle checkpoint restore <id>         # 먼저 요청 카드에서 id와 바뀔 파일을 보이고 묻습니다. files, committed_since, undo를 돌려줌
 cozzle git status [--repo <경로>]      # 저장소마다 한 줄: repo, branch, ahead, behind, changes(path, change)
 cozzle git log [--limit 20] [--repo <경로>]   # hash, subject, author, when, refs
+# 아래 git 명령은 모두 먼저 사용자에게 물음. 파일을 바꾸거나 저장소의 훅을 돌리기 때문임
+cozzle git stage|unstage <path>...|--all  # 경로는 `git status`에 나온 그대로
+cozzle git commit --message <text> [--amend]  # 올린 파일이 없으면 모든 변경을 커밋
+cozzle git fetch | pull [--mode ff-only|rebase|merge]
+cozzle git push [--force] | sync | push-ref <name> --remote <remote> [--tag]   # sync는 당겨온 결과를 올리기 전에 다시 물어요
+cozzle git discard <path>...|--all     # 새 파일은 휴지통으로
+cozzle git branches | switch <branch> [--create|--detach|--track]
+cozzle git branch <name> --at <commit>
+cozzle git tag <name> --at <commit> [--annotate]
+cozzle git rename-branch <old> <new> | upstream <branch> <remote-branch>
+cozzle git delete-branch <name> [--force] [--remote <remote>] | delete-tag <name> [--remote <remote>]
+cozzle git merge|rebase <branch> | cherry-pick|revert <commit> [--mainline]
+cozzle git reset <commit> --mode soft|mixed|hard
+cozzle git reword|squash <commit> --message <text> | drop <commit>
+cozzle git stash [pop|apply|drop <stash>|branch <stash> <name>]
+cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
+cozzle git continue|skip|abort         # 멈춘 병합, 리베이스, 체리픽, 되돌리기
+cozzle git init | ignore <path>
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle panel agent [에이전트] # 그 에이전트 탭으로 에이전트 패널 열기
 cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
@@ -464,6 +484,8 @@ cozzle debug eval <식>                 # 먼저 사용자에게 물음
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
+
+무언가를 바꾸는 `git` 명령은 모두 먼저 사용자에게 물어요. 카드에는 명령, 저장소, 브랜치, 커밋, 파일, 푸시할 주소가 나와요. 푸시는 그 커밋만 그 주소로 보내요. 답하기 전에 하나라도 바뀌거나 목록에 있는 파일의 내용이 바뀌면 실행하지 않아요. 충돌로 멈춘 명령은 `done: false`와 파일 목록을 돌려줘요.
 
 - `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받아요. `sessions`·`세션`은 에이전트 구역의 세션을 열어요.
 - `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽어요. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행해요. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남아요.

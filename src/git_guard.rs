@@ -54,6 +54,13 @@ pub fn check_step(root: &Path, kind: Step) -> Result<(), String> {
     refuse(root, step(root, kind)?)
 }
 
+/// What the current branch follows: a remote, an address, or `.` for this repository.
+pub fn upstream_remote(root: &Path) -> Option<String> {
+    let text = |args: &[&str]| git(root, args).ok().map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+    let branch = text(&["symbolic-ref", "--quiet", "HEAD"])?;
+    text(&["for-each-ref", "--format=%(upstream:remotename)", &branch]).filter(|name| !name.is_empty())
+}
+
 /// What `git pull` does after its fetch, for one exact commit.
 fn pull(root: &Path, mode: PullMode) -> Result<(Op, Vec<String>), String> {
     let text = |args: &[&str]| git(root, args).map(|out| String::from_utf8_lossy(&out).trim().to_owned());
@@ -61,7 +68,8 @@ fn pull(root: &Path, mode: PullMode) -> Result<(Op, Vec<String>), String> {
     let follows = text(&["rev-parse", "--symbolic-full-name", "@{upstream}"]).ok().filter(|name| !name.is_empty());
     let follows = follows.ok_or_else(|| tr("graph.reason.no_upstream").to_owned())?;
     let fork = text(&["merge-base", "--fork-point", &follows, "HEAD"]).ok().filter(|hash| !hash.is_empty());
-    finish(ws_git::git_at(root).arg("fetch").env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output())?;
+    let remote = upstream_remote(root).ok_or_else(|| tr("graph.reason.no_upstream").to_owned())?;
+    finish(ws_git::git_at(root).args(["fetch", "--no-recurse-submodules", "--", &remote]).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output())?;
     let hash = rev(root, &follows)?;
     let name = follows.strip_prefix("refs/remotes/").or_else(|| follows.strip_prefix("refs/heads/")).unwrap_or(&follows);
     let message = format!("Merge remote-tracking branch '{name}'");

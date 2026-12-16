@@ -1343,6 +1343,7 @@ pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
             "--porcelain=v1",
             "--branch",
             "-z",
+            "--untracked-files=normal",
             "--ignore-submodules=dirty",
         ],
     )

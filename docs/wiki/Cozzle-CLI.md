@@ -134,7 +134,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. That answer also holds after cozzle restarts, as long as both terminals kept running. After a computer restart cozzle asks again. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.
-- An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A call without the matching key counts as an unknown agent and always gets the card. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so its terminals still get the card until the host restarts (it stops when its last terminal closes).
+- An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A command that changes something is refused without the matching key, and works in the workspace of the tab it comes from. If you turned on a filter in your agent that hides variables with `KEY` or `TOKEN` in their name, let `COZZLE_TAB_KEY` and `COZZLE_TOKEN` through. Commands that only read still work. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so commands from its terminals still work, but typing always gets the card, and Git and file commands are refused, until the host restarts (it stops when its last terminal closes).
 - `tab new --run` reruns the command in an idle terminal only when the agent may type there without asking (see above); otherwise it opens a new tab, so it never types into your tab with the same name or command.
 - Organizations can forbid typing into tabs an agent did not create with the policy key `agentTabInput` ([For organizations](For-Organizations.md)).
 - Reading (`tab read`, `tab status`) needs no approval. A screen can show secrets, so the agent guide tells agents not to repeat them.
@@ -211,6 +211,8 @@ Read the calling terminal's branch's pull request (merge request on GitLab) and 
 cozzle pr status                    # number, title, url, state (open|draft|merged|closed), base, review, unresolved, checks (passed, failed, pending, failed_names); pr: null when none
 cozzle pr checks                    # failed job log tails (trimmed) of up to 3 failed runs
 cozzle pr comments                  # unresolved review threads: path, line, comments (author, body)
+cozzle pr create --title <text> [--body <text>] [--base <branch>] [--draft]  # pushes the branch; asks you first
+cozzle pr merge                     # asks you first
 cozzle issue list [--mine] [--search <text>]  # open issues: number, title, url (50 at most)
 cozzle issue start <number>         # worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
 cozzle issue queue                  # running (issue, tab), waiting and done issue numbers
@@ -355,7 +357,7 @@ Relative paths start from the working folder of the shell that ran the command. 
 ## Agents
 
 ```
-cozzle agents [id|self]     # subagents started by that tab's Claude Code or Codex: id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
 cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each
@@ -459,6 +461,24 @@ cozzle checkpoint diff <id>            # files changed since (status A|D|M, path
 cozzle checkpoint restore <id>         # asks you on the request card first (with the id and the changed files); returns files, committed_since, undo
 cozzle git status [--repo <path>]      # one row per repository: repo, branch, ahead, behind, changes (path, change)
 cozzle git log [--limit 20] [--repo <path>]   # hash, subject, author, when, refs
+# every git command below asks you first: it changes files or runs the repository's hooks
+cozzle git stage|unstage <path>...|--all  # paths as `git status` shows them
+cozzle git commit --message <text> [--amend]  # nothing staged: commits every change
+cozzle git fetch | pull [--mode ff-only|rebase|merge]
+cozzle git push [--force] | sync | push-ref <name> --remote <remote> [--tag]   # sync asks again before it pushes what the pull made
+cozzle git discard <path>...|--all     # new files go to the Trash
+cozzle git branches | switch <branch> [--create|--detach|--track]
+cozzle git branch <name> --at <commit>
+cozzle git tag <name> --at <commit> [--annotate]
+cozzle git rename-branch <old> <new> | upstream <branch> <remote-branch>
+cozzle git delete-branch <name> [--force] [--remote <remote>] | delete-tag <name> [--remote <remote>]
+cozzle git merge|rebase <branch> | cherry-pick|revert <commit> [--mainline]
+cozzle git reset <commit> --mode soft|mixed|hard
+cozzle git reword|squash <commit> --message <text> | drop <commit>
+cozzle git stash [pop|apply|drop <stash>|branch <stash> <name>]
+cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
+cozzle git continue|skip|abort         # a stopped merge, rebase, cherry-pick or revert
+cozzle git init | ignore <path>
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle panel agent [agent]  # the Agent panel, on that agent's tab
 cozzle debug status|stack|vars          # your debug session, read only
@@ -466,6 +486,8 @@ cozzle debug eval <expression>         # asks you first
 cozzle notify <title> [body]           # cozzle notification + operating system notification
 cozzle guide                           # same as help, --help, -h
 ```
+
+Every `git` command that changes something asks you first. The card shows the command, the repository, the branch, the commit, the files and the address a push goes to. A push sends that commit to that address and nothing else. If one of them or the contents of a listed file changed before you answered, nothing runs. A command that stops on a conflict returns `done: false` with the files.
 
 - `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open Sessions in the Agent section.
 - `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent tab evaluate until the tab closes or a new debug session starts; each evaluation shows in the debug console, and the audit log records the decision without the expression.

@@ -260,7 +260,7 @@ cozzle reconnaît ces agents quand vous les lancez dans un terminal cozzle ; c'e
 | **Kiro CLI** | `kiro-cli` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
 | **Crush** | `crush` | La sortie, et les notifications une fois activées | Dans le terminal | — | Dernière session | — |
 
-Les sous-agents de la barre latérale s'affichent pour Claude Code et Codex. cozzle ne transmet ses hooks qu'au lancement, par des fichiers qui lui appartiennent, et ne modifie jamais la configuration de votre agent ni le dépôt. Le branchement de chaque agent est détaillé dans [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
+Les sous-agents de la barre latérale s'affichent pour Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI et OpenCode. cozzle ne transmet ses hooks qu'au lancement, par des fichiers qui lui appartiennent, et ne modifie jamais la configuration de votre agent ni le dépôt. Le branchement de chaque agent est détaillé dans [Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels).
 
 ## CLI cozzle pour les agents
 

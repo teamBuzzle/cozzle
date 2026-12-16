@@ -83,7 +83,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 ## Subagents
 
-Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents that Codex starts with `spawn_agent`, appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
+Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Codex starts with `spawn_agent`, and the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) after a mark for its state (below); the state has no word on the row, so the name keeps the room. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows working and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
@@ -91,12 +91,12 @@ Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents tha
 
 | State | Mark | When |
 |---|---|---|
-| **Working** | blue spinning ring, like the tab's own **Working** | No finish record yet, the Claude Code or Codex process of the tab that owns it is alive, and it is really working: the tab's turn is active, or, after the turn ends, it is a background subagent (or one another subagent started, or a Codex sub-agent) whose log was written in the last 10 minutes or that waits on a background job of its own. A foreground subagent cannot work once the tab's turn is over. |
+| **Working** | blue spinning ring, like the tab's own **Working** | No finish record yet, the agent process of the tab that owns it is alive, and it is really working. A foreground subagent works while the tab's turn is active. A background subagent (or one another subagent started, or a Codex sub-agent) does not depend on that turn: it works when its log was written in the last 10 minutes, or while it waits on a command or background job of its own, however long that takes. |
 | **Needs Input** | yellow raised hand | Working, and one of its permission requests or questions waits for you. |
 | **Done** | gray check | The description file's finish mark, the `SubagentStop` hook, a `SubagentStop` hook line or a finished reply at the end of its log, once every background shell, agent or monitor it started has reported back. For Codex, the end of its turn. |
 | **Failed** | red circled cross | Its log ends on an API error (a rate limit, for example). For Codex, an error in its turn. |
 | **Cancelled** | gray slashed circle | Its log ends with an interruption (`Esc`), or it was stopped from the task list. For Codex, an interrupted turn. |
-| **Unknown** | gray question mark | No finish record, and it is not working by the rule above: the process that ran it is gone (it was killed, or the session was resumed by a new process), or the tab's turn is over and it is a foreground subagent or has been quiet for 10 minutes with nothing of its own pending. It is not shown as working or done. |
+| **Unknown** | gray question mark | No finish record, and it is not working by the rule above: the process that ran it is gone (it was killed, or the session was resumed by a new process), or it is a foreground subagent and the tab's turn is over, or it is one of the others and has been quiet for 10 minutes with nothing of its own pending, also while the tab's turn goes on. A Claude Code subagent is also **Unknown** when it was cut off while it waited for the model: its request has no answer, while the agent that started it got answers 30 minutes later or more. It is not shown as working or done, its time stops at its last record, and it leaves the sidebar 5 minutes after that record. |
 
 - A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
 - Click the list header to collapse or expand the list. The header shows the count and how many are working.
@@ -105,7 +105,7 @@ Subagents that Claude Code starts with its Agent (Task) tool, and sub-agents tha
 
 ### Subagent view
 
-A subagent runs inside the Claude Code or Codex process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
+A subagent runs inside its agent's process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
 - New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** resumes it. A long run shows its last 400 steps.
@@ -144,7 +144,16 @@ With agent teams and `teammateMode` set to `tmux` (or `auto` inside tmux), each 
 - When the pane is on your own tmux server, cozzle attaches read-only (`-r`) so it does not change your tmux session.
 - Detach with tmux's usual key (`Ctrl-b d`) or close the tab. The teammate keeps running.
 
-cozzle reads subagent logs under `<config folder>/projects/<folder>/<session>/subagents/` and teammate panes from `<config folder>/teams/session-<first 8 characters of the session id>/config.json`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set. The view tab reads only `agent-*.jsonl` under a `subagents` folder in `<config folder>/projects`, or Codex `rollout-*.jsonl` under `<Codex folder>/sessions`; paths with `..` or links that lead outside those folders are refused.
+cozzle reads subagent logs under `<config folder>/projects/<folder>/<session>/subagents/` and teammate panes from `<config folder>/teams/session-<first 8 characters of the session id>/config.json`. The config folder is `CLAUDE_CONFIG_DIR`, or `~/.claude` when it is not set. The view tab reads only `agent-*.jsonl` under a `subagents` folder in `<config folder>/projects`, or Codex `rollout-*.jsonl` under `<Codex folder>/sessions`, or the records of the other agents in the table below; paths with `..` or links that lead outside those folders are refused.
+
+| Agent | Subagent record | Counts as finished when |
+|---|---|---|
+| Gemini CLI | `~/.gemini/tmp/<project>/chats/<session>/<id>.jsonl` | its `complete_task` call succeeded |
+| Qwen Code | `~/.qwen/projects/<folder>/subagents/<session>/agent-<id>.jsonl` and `.meta.json` | the `status` in the `.meta.json` file says so |
+| GitHub Copilot CLI | events with an `agentId` in `~/.copilot/session-state/<session>/events.jsonl` | a `subagent.completed` or `subagent.failed` event |
+| OpenCode | sessions with a parent in `~/.local/share/opencode/opencode.db`, read with `sqlite3` | its last reply has a finish reason or an error |
+
+For these four, cozzle takes the session from the agent's [hook](#agent-support-levels), so the list starts with the first hook event of a session. It was checked in December 2026 with Gemini CLI 0.73.0, Qwen Code 0.30.2, GitHub Copilot CLI 1.0.127 and OpenCode 1.19.6. Gemini CLI does not record the subagent's name, so the row shows its task.
 
 To find the session of a tab, cozzle uses the session file Claude Code writes for its process, the cozzle hook record, or `--resume`/`--session-id` in the command line. When several running Claude Code processes report the same session (the same `--resume` id typed in several terminals), only the one started last owns it. The other tabs show no subagents, state, **Done** or notifications from that session, its AI edits and context usage show only for the owner's tab, a notification opens the tab whose process sent it, and on restart only one tab resumes that session. A Claude Code process that left none of these (one started before cozzle 0.5.0, for example) gets the session log in its folder that was first written after the process started and before any other Claude Code process started in the same folder, but only when exactly one log matches and no other process uses it. Otherwise the tab shows no subagents rather than another tab's.
 
@@ -186,7 +195,7 @@ When Claude Code asks for a permission, a question (`AskUserQuestion`) or a plan
 
 - **Allow**, **Allow for Session** (when Claude Code offers a rule), **Deny**, or an option row. In a multiple-choice question the rows toggle a check and **Submit** sends the checked ones. After clicking the card, `1`–`9` pick (or toggle) an option, `↑` `↓` move, `Space` toggles and `Enter` picks or submits. cozzle answers by typing in that terminal, one key every 0.15 seconds: `1`, `2`, `Esc`, or the option numbers. Claude Code ignores a hook's answer while its own prompt is shown. Questions with several parts, options without a number (10 or more) and a request behind an older prompt in the same terminal list the options in the card and offer only **Go to Terminal**.
 - **Go to Terminal** shows the tab that asked, switching workspace if needed. **×** (or `Esc` after clicking the card) hides the card without answering; Claude Code keeps waiting in its terminal and the request stays in **Needs You**.
-- The card and the update card stack in one column at the bottom right, requests on top, so they never overlap. In a low window the update card waits until you have answered.
+- The card and the update card stack in one column at the bottom right, requests on top, so they never overlap. In a low window the update card waits until you have answered. On Windows the update card lies at the bottom of the left sidebar when that is open and at least as wide as at the start, because a web page is hidden while a card lies over its place.
 - A request longer than 16,000 characters is cut, so the card offers no **Allow**: answer it in the terminal. A card that has just come up also takes no **Allow** for a moment. Hidden characters and long gaps in a request are written out. When Claude Code offers a rule, the card lists what **Allow for Session** would also allow, and names the place in brackets when the rule is kept after the session.
 - The card and notification name the agent running in the tab that asked (Claude Code, Codex and so on), or say **The agent** when cozzle cannot tell. A [checkpoint restore](Side-Panels.md#checkpoints) an agent asks for with `cozzle checkpoint restore` uses the same card.
 - Subagents running in the background ask only through the hook; there is no prompt in the terminal and keys would land in your input box. cozzle answers those through the hook, and shows their card even while you look at the tab.
@@ -257,10 +266,10 @@ What cozzle can show for an agent depends on what the agent documents. cozzle us
 |---|---|---|---|---|---|
 | Claude Code | Exact (OSC 7501 and hooks) | Model, context, plan limits | Card with **Allow** / **Deny** / options | Yes | Its session ID |
 | Codex | Exact (OSC 7501, 0.163.0+), else output and its notifications | Model, context, limits | Notification, **Go to Terminal** | Yes | Its session ID |
-| Gemini CLI | Exact (hooks) | Model, context | Notification, **Go to Terminal** | No | Its session ID |
-| Qwen Code | Exact (hooks, OSC 7501) | Context | Card with **Allow** / **Deny** (questions in the terminal) | No | Its session ID |
-| GitHub Copilot CLI | Exact (hooks, plugin) | No | Card with **Allow** / **Deny** in its default mode (questions in the terminal) | No | Its session ID |
-| OpenCode | Exact (plugin in 1.x, OSC 7501 in 2.x) | Model, context | Card with **Allow** / **Deny** (questions in the terminal) | No | Its session ID |
+| Gemini CLI | Exact (hooks) | Model, context | Notification, **Go to Terminal** | Yes | Its session ID |
+| Qwen Code | Exact (hooks, OSC 7501) | Context | Card with **Allow** / **Deny** (questions in the terminal) | Yes | Its session ID |
+| GitHub Copilot CLI | Exact (hooks, plugin) | No | Card with **Allow** / **Deny** in its default mode (questions in the terminal) | Yes | Its session ID |
+| OpenCode | Exact (plugin in 1.x, OSC 7501 in 2.x) | Model, context | Card with **Allow** / **Deny** (questions in the terminal) | Yes | Its session ID |
 | Goose | Exact (OSC 7501, 1.56+), else output and the bell | No | Bell only | No | Latest session |
 | Amp, Aider | Output and the bell | No | Bell only | No | Latest session |
 | Cursor CLI, Kiro CLI, Crush | Output and their notifications, when you turn them on | No | Notification only | No | Latest session (Cursor CLI, Kiro CLI, Crush) |
@@ -276,7 +285,6 @@ How cozzle hands over its hooks, and why the others stay on the estimate:
 - **Aider**: no hooks. cozzle sets `AIDER_NOTIFICATIONS=true` and a `AIDER_NOTIFICATIONS_COMMAND` that rings the terminal bell, which Aider runs whenever it waits for you (a finished reply or a yes/no question).
 - **Cursor CLI, Kiro CLI, Amp, Goose, Crush**: they read hooks or plugins only from your user folder or the repository (`~/.cursor/hooks.json`, `~/.kiro/hooks/`, `~/.config/amp/plugins/` and `.amp/plugins/`, `~/.agents/plugins/<name>/hooks/hooks.json` for Goose, `crushrc` and `crush.json`), with no launch flag or variable for an extra file (the variables that exist, such as `CRUSH_GLOBAL_CONFIG`, `AMP_SETTINGS_FILE` and `KIRO_HOME`, replace your own configuration instead of adding to it), so cozzle would have to write into your configuration. They stay on the output and notification estimate, and their requests stay in the terminal, even where a hook or plugin could answer (Amp's `tool.call`, Cursor's `beforeShellExecution`).
 - A turn stopped with `Esc` may send no end event. When a hooked agent other than Claude Code still reads **Working** but its terminal has been quiet for 20 seconds, the tab goes idle; these agents animate while they work.
-- Not wired yet: subagent logs for these agents (their subagent records have other formats).
 
 ## Other terminal agents
 

@@ -73,7 +73,7 @@ fn set_root(tab: usize, v: &Value) {
     crate::shell_front::set_root(tab, pid);
 }
 
-fn set_session(tab: usize, id: Option<u64>) {
+pub(crate) fn set_session(tab: usize, id: Option<u64>) {
     let mut map = lock(&SESSIONS);
     let map = map.get_or_insert_with(HashMap::new);
     match id {
@@ -86,19 +86,32 @@ fn set_session(tab: usize, id: Option<u64>) {
     };
 }
 
-/// Tab id → the `COZZLE_TAB_KEY` its reattached shell started with, from an earlier run of the app.
-static SHELL_KEYS: Mutex<Option<HashMap<usize, String>>> = Mutex::new(None);
+/// Tab id → the `COZZLE_TAB_KEY` its reattached shell started with, from an earlier run of the app. None when
+/// its terminal host is too old to have kept it.
+static SHELL_KEYS: Mutex<Option<HashMap<usize, Option<String>>>> = Mutex::new(None);
 
 /// The key a shell that outlived an app restart still sends; the tab's own `input_key` is new.
 pub fn shell_key(tab: usize) -> Option<String> {
-    lock(&SHELL_KEYS).as_ref()?.get(&tab).cloned()
+    lock(&SHELL_KEYS).as_ref()?.get(&tab).cloned().flatten()
+}
+
+/// Whether the shell of `tab` outlived an app restart in a terminal host that did not keep its key (before
+/// v0.24), so that it cannot prove its tab.
+pub fn lost_key(tab: usize) -> bool {
+    lock(&SHELL_KEYS).as_ref().is_some_and(|map| map.get(&tab) == Some(&None))
+}
+
+/// A shell from an earlier run of the app shows in `tab` again.
+pub(crate) fn shell_attached(tab: usize, key: Option<&str>) {
+    let key = key.filter(|k| !k.is_empty()).map(str::to_owned);
+    lock(&SHELL_KEYS).get_or_insert_with(HashMap::new).insert(tab, key);
 }
 
 pub(crate) fn set_shell_key(tab: usize, key: Option<&str>) {
     let mut map = lock(&SHELL_KEYS);
     let map = map.get_or_insert_with(HashMap::new);
     match key.filter(|k| !k.is_empty()) {
-        Some(key) => map.insert(tab, key.to_owned()),
+        Some(key) => map.insert(tab, Some(key.to_owned())),
         None => map.remove(&tab),
     };
 }
@@ -487,7 +500,7 @@ impl ByteSource for HostPty {
                         if let Some(file) = &self.cleanup {
                             let _ = std::fs::remove_file(file);
                         }
-                        set_shell_key(self.tab, v["key"].as_str());
+                        shell_attached(self.tab, v["key"].as_str());
                         set_root(self.tab, &v);
                         break self.attach;
                     }

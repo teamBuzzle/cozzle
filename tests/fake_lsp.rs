@@ -4,7 +4,8 @@
 //! in its working folder (the server root), and every message it receives is appended to
 //! `fake-lsp.log` there as one JSON line, so a test can check what the client sent.
 //!
-//! `fake-lsp.json` keys, all optional:
+//! `fake-lsp.json` is read again for every message, so a test can change the answers of a running
+//! server. Its keys, all optional:
 //! - `init`: `"ok"` (default), `"error"` (refuse initialize), `"silent"` (never answer it) or
 //!   `"exit"` (exit with a message on stderr before answering).
 //! - `capabilities`: the initialize answer's capabilities.
@@ -24,7 +25,7 @@ fn main() {
     let Ok(config) = std::fs::read_to_string("fake-lsp.json") else {
         return;
     };
-    let config: Value = serde_json::from_str(&config).unwrap_or(Value::Null);
+    let mut config: Value = serde_json::from_str(&config).unwrap_or(Value::Null);
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -33,6 +34,11 @@ fn main() {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     while let Some(message) = read_frame(&mut input) {
+        // A file caught half written keeps the answers it had.
+        let file = std::fs::read("fake-lsp.json").unwrap_or_default();
+        if let Ok(new) = serde_json::from_slice(&file) {
+            config = new;
+        }
         // One write per line: two fakes may share the log (a linter beside a server).
         let _ = log.write_all(format!("{message}\n").as_bytes());
         let method = message["method"].as_str().unwrap_or_default();

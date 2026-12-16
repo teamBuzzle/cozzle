@@ -260,7 +260,7 @@ cozzle 터미널에서 아래 에이전트를 실행하면 cozzle이 알아봐�
 | **Kiro CLI** | `kiro-cli` | 출력, 그리고 켜 두면 알림 | 터미널에서 | — | 최근 세션 | — |
 | **Crush** | `crush` | 출력, 그리고 켜 두면 알림 | 터미널에서 | — | 최근 세션 | — |
 
-사이드바의 서브에이전트는 Claude Code와 Codex에서 보여요. cozzle은 훅을 자기 파일로만 실행할 때 넘기고, 사용자의 에이전트 설정이나 저장소는 고치지 않아요. 에이전트마다 어떻게 연결하는지는 [에이전트별 지원 수준](docs/wiki/AI-Agents-ko.md#에이전트별-지원-수준)에 있어요.
+사이드바의 서브에이전트는 Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode에서 보여요. cozzle은 훅을 자기 파일로만 실행할 때 넘기고, 사용자의 에이전트 설정이나 저장소는 고치지 않아요. 에이전트마다 어떻게 연결하는지는 [에이전트별 지원 수준](docs/wiki/AI-Agents-ko.md#에이전트별-지원-수준)에 있어요.
 
 ## 에이전트용 cozzle CLI
 

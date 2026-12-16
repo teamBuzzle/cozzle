@@ -2,6 +2,7 @@
 //! Off unless the user turns it on or a policy forces it. Never records secrets: typed text,
 //! scripts and URL queries are left out (see `redact_args`, `clean_url`).
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -37,21 +38,38 @@ fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config/cozzle/audit.jsonl"))
 }
 
-/// Actor and tab of the `cozzle` command being handled, so events it causes name the agent.
-static CALLER: Mutex<Option<(Value, Option<usize>)>> = Mutex::new(None);
+thread_local! {
+    /// Actor and tab of the `cozzle` command being handled, so events it causes name the agent.
+    static CALLER: RefCell<Option<(Value, Option<usize>)>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What tests read back, whether the log is on or not.
+    pub static RECORDS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Set while the app handles one `cozzle` command; `None` afterwards (user actions).
 pub fn set_caller(caller: Option<(Value, Option<usize>)>) {
-    *CALLER.lock().unwrap_or_else(|e| e.into_inner()) = caller;
+    CALLER.set(caller);
+}
+
+/// Runs `f` for a command whose turn is over, such as after the user's answer. Its events name that caller.
+pub fn acting<R>(caller: (Value, Option<usize>), f: impl FnOnce() -> R) -> R {
+    let before = CALLER.replace(Some(caller));
+    let out = f();
+    CALLER.set(before);
+    out
+}
+
+/// Who sent the command that runs now; `None` outside of one.
+pub fn command_actor() -> Option<Value> {
+    CALLER.with_borrow(|c| c.as_ref().map(|(actor, _)| actor.clone()))
 }
 
 /// The current actor and tab: the command's caller, or the user.
 pub fn caller() -> (Value, Option<usize>) {
-    CALLER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| (actor(None), None))
+    CALLER.with_borrow(|c| c.clone()).unwrap_or_else(|| (actor(None), None))
 }
 
 /// Records an event for whoever acts now (see `caller`).
@@ -70,6 +88,8 @@ pub fn actor(agent: Option<&str>) -> Value {
 
 /// Appends one event when the log is on. `detail` must already be free of secrets.
 pub fn record(workspace: Option<&Path>, tab: Option<usize>, actor: Value, event: &str, detail: Value) {
+    #[cfg(test)]
+    RECORDS.with_borrow_mut(|all| all.push(json!({ "tab": tab, "actor": actor, "event": event, "detail": detail })));
     let target = TARGET.lock().unwrap_or_else(|e| e.into_inner());
     let Some(path) = target.as_ref() else {
         return;
