@@ -7539,30 +7539,46 @@ impl CozzleApp {
             .child(self.render_body(cx))
     }
 
-    /// 탭을 바꿔도 크기가 그대로이게 본문과 같은 자리(탭 줄 아래 전부)에 그린다.
-    /// 크기가 다르면 바꿀 때마다 줄 수가 바뀌어 셸·에이전트가 SIGWINCH로 화면을 다시 그린다.
+    /// Draws each one where its own workspace shows it: its pane, below the tab strip. With any other
+    /// size, every switch would resize the terminal, and the program redraws on SIGWINCH. A remote
+    /// shell that does not know `TERM` then prints its prompt again, further down and to the right.
     fn hidden_terminals(&self) -> Option<Div> {
+        let area = self.pane_area();
         let terminals: Vec<_> = self
             .workspaces
             .iter()
             .enumerate()
-            .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
-            .filter(|&(w, t, _)| !self.is_shown(w, t))
-            .filter_map(|(_, _, tab)| tab.terminal.clone())
+            .flat_map(|(w, ws)| {
+                let (panes, _) = ws.layout.geometry(area);
+                ws.tabs.iter().enumerate().filter_map(move |(t, tab)| {
+                    let terminal = tab.terminal.clone().filter(|_| !self.is_shown(w, t))?;
+                    let pane = ws.layout.pane_of(tab.id);
+                    let rect = panes.iter().find(|(id, _)| Some(*id) == pane).map(|(_, r)| *r);
+                    // A lone pane fills the body, also before the body was first measured.
+                    Some((terminal, rect.filter(|_| panes.len() > 1)))
+                })
+            })
             .collect();
         (!terminals.is_empty()).then(|| {
             div()
                 .absolute()
-                .top(px(BAR_HEIGHT))
-                .left_0()
-                .right_0()
-                .bottom_0()
+                .inset_0()
                 .opacity(0.)
-                .children(terminals.into_iter().map(|terminal| {
-                    div().absolute().size_full().child(Terminal::new(
-                        ("hidden-terminal", terminal.entity_id()),
-                        &terminal,
-                    ))
+                .children(terminals.into_iter().map(|(terminal, rect)| {
+                    div()
+                        .absolute()
+                        .map(|d| match rect {
+                            Some(r) => d
+                                .left(px(r.x - area.x))
+                                .top(px(r.y - area.y + BAR_HEIGHT))
+                                .w(px(r.w))
+                                .h(px(r.h - BAR_HEIGHT)),
+                            None => d.top(px(BAR_HEIGHT)).left_0().right_0().bottom_0(),
+                        })
+                        .child(Terminal::new(
+                            ("hidden-terminal", terminal.entity_id()),
+                            &terminal,
+                        ))
                 }))
         })
     }
