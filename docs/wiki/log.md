@@ -2,9 +2,6 @@
 
 ## 2026-12-16
 
-* **Update**: AI Agents (EN and KO): the Gemini CLI extension also carries the state hooks, because newer Gemini CLI versions skip the settings file cozzle passes at launch; OpenCode keeps one plugin folder across cozzle versions.
-* **Update**: Side Panels (EN and KO): turns of Gemini CLI, Qwen Code and GitHub Copilot CLI get checkpoints too.
-* **Update**: Side Panels, AI Agents, Cozzle CLI and Security and Privacy (EN and KO), README (8 languages): the Agent panel shows a tab only for agents found on the computer or in the project, and covers all twelve agents cozzle knows, with their configuration and, for ten of them, their sessions. New `cozzle agent list`, `cozzle agent sessions [agent]`, `cozzle agent config <agent>` and `cozzle panel agent <agent>`.
 * **Update**: feat(terminal): preview an image when the pointer rests on its path (#128) [0b09ec30](https://github.com/teamBuzzle/cozzle/commit/0b09ec30a2d09f9b1a447ed61192f666a08334a6)
 * **Update**: fix(terminal): quote dropped paths only for the shell in front (#127) [f2cf535b](https://github.com/teamBuzzle/cozzle/commit/f2cf535b95145dbf9b83adc420aee9cf53b5124d)
 * **Fix**: Getting Started (EN and KO) has a troubleshooting row for x86_64 Linux. The builds from v0.24.0 to v0.29.0 need glibc 2.43, because their build machine moved to a newer Ubuntu, while the pages promise 2.39, so cozzle did not start on Ubuntu 24.04 and Debian 13. The release workflow now builds on Ubuntu 24.04 again, and packaging stops when a program needs a newer glibc than promised.
