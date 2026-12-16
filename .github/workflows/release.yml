@@ -495,6 +495,8 @@ jobs:
 
           ---
           **Install:** see the [README](https://github.com/teamBuzzle/cozzle#install) or the [wiki](https://github.com/teamBuzzle/cozzle/wiki/Getting-Started).
+
+          **x86_64 Linux:** the builds from v0.24.0 to v0.29.0 do not start on Ubuntu 24.04 and Debian 13. To update one, run the install script again: `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh`
           NOTE
           compgen -G "dist/*-linux-x86_64.tar.gz" > /dev/null || echo "Linux x86_64 build failed ($LINUX); its file is missing from this release." >> notes.md
           compgen -G "dist/*-linux-aarch64.tar.gz" > /dev/null || echo "Linux aarch64 build failed ($LINUX); its file is missing from this release." >> notes.md
