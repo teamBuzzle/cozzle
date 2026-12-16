@@ -212,7 +212,7 @@ fn prompt_of(a: &PendingAsk) -> Option<(usize, Prompt)> {
 }
 
 /// Whether a prompt is gone from a terminal with this OSC 7501 state: it was up and the terminal waits no
-/// more, or the user pressed a key there since (text an app command sent does not count). "It does not wait" alone is no sign, as the prompt may not be up yet.
+/// more, or the user typed there since (text the app sent does not count). "It does not wait" alone is no sign, as the prompt may not be up yet.
 fn prompt_gone(status: Option<&str>, prompt: Prompt, typed: Option<std::time::Instant>) -> bool {
     status != Some("blocked") && ((prompt.seen && status.is_some()) || typed.is_some_and(|at| at > prompt.since))
 }
@@ -648,7 +648,7 @@ impl CozzleApp {
                     if i > 0 {
                         cx.background_executor().timer(agent_ask::KEY_GAP).await;
                     }
-                    terminal.update(cx, |state, cx| state.send_text(key, cx));
+                    terminal.update(cx, |state, cx| crate::term_activity::send_text(state, key, cx));
                 }
             })
             .detach();
@@ -1958,14 +1958,17 @@ mod ui_tests {
         app.act(cx, move |a, _, cx| {
             let (w, t) = a.find_tab(tab).expect("the tab");
             let terminal = a.workspaces[w].tabs[t].terminal.clone().expect("a terminal");
-            terminal.update(cx, |state, cx| state.send_text("x", cx));
+            terminal.update(cx, |state, cx| crate::term_activity::send_text(state, "x", cx));
             crate::pty_client::set_test_status(tab, "working");
         });
         test_ui::wait_until(cx, app.window, |_| crate::term_activity::times(tab).typed.is_some());
         app.act(cx, move |a, _, cx| {
             a.tick_asks(cx);
             assert_eq!(a.ask_doubt.len(), 1);
-            crate::term_activity::note_key(tab, &gpui_kit::Keystroke::parse("y").unwrap());
+            let (w, t) = a.find_tab(tab).expect("the tab");
+            let terminal = a.workspaces[w].tabs[t].terminal.clone().expect("a terminal");
+            #[allow(clippy::disallowed_methods, reason = "stands for a composed character")]
+            terminal.update(cx, |state, cx| state.send_text("ㅛ", cx));
             a.tick_asks(cx);
             assert!(a.ask_doubt.is_empty(), "the user answered it");
             crate::pty_client::set_test_status(tab, "blocked");

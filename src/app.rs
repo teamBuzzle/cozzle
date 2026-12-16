@@ -980,7 +980,7 @@ impl CozzleApp {
         .detach();
         // 터미널에 누른 키는 그 탭의 입력으로 적는다. 바로 뒤의 메아리를 에이전트의 일로 치지 않게 한다.
         let weak = cx.weak_entity();
-        cx.intercept_keystrokes(move |event, window, cx| {
+        cx.intercept_keystrokes(move |_, window, cx| {
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -996,7 +996,7 @@ impl CozzleApp {
                 })
                 .map(|t| t.id);
             if let Some(id) = focused {
-                crate::term_activity::note_key(id, &event.keystroke);
+                crate::term_activity::note_input(id);
             }
         })
         .detach();
@@ -4404,7 +4404,7 @@ impl CozzleApp {
             };
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(engine, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
@@ -4412,7 +4412,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4421,7 +4421,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(engine, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
@@ -4968,7 +4968,7 @@ impl CozzleApp {
             }
             PasteKind::Image => {
                 cx.stop_propagation();
-                terminal.update(cx, |state, cx| state.send_text("\x16", cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, "\x16", cx));
                 true
             }
             PasteKind::Ask(text, lines) => {
@@ -4983,6 +4983,7 @@ impl CozzleApp {
                 let terminal = terminal.clone();
                 cx.spawn(async move |_, cx| {
                     if answer.await == Ok(0) {
+                        #[allow(clippy::disallowed_methods, reason = "the user pastes")]
                         terminal.update(cx, |state, cx| state.paste_text(text, cx));
                     }
                 })
@@ -5024,9 +5025,9 @@ impl CozzleApp {
         terminal.update(cx, |state, cx| {
             for (i, word) in words.into_iter().enumerate() {
                 if i > 0 {
-                    state.paste_text(" ", cx);
+                    crate::term_activity::paste_text(state, " ", cx);
                 }
-                state.paste_text(word, cx);
+                crate::term_activity::paste_text(state, word, cx);
             }
         });
     }
@@ -5850,6 +5851,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
                 .and_then(|ws| ws.tabs.get(this.active_tab))
                 .and_then(|tab| tab.terminal.clone());
             if let Some(terminal) = terminal {
+                #[allow(clippy::disallowed_methods, reason = "a key of the user")]
                 terminal.update(cx, |state, cx| state.send_text(action.0, cx));
             }
         }),

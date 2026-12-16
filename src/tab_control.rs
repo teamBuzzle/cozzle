@@ -387,7 +387,7 @@ impl CozzleApp {
             .find_tab(target)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
             .ok_or_else(|| format!("tab {target} is closed"))?;
-        terminal.update(cx, |state, cx| state.send_text(text, cx));
+        terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
         Ok(Value::Null)
     }
 

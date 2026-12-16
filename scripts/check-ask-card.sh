@@ -207,8 +207,10 @@ sleep 2
 hook s "$a" "$(bash_ask 'git push')"
 dump d4
 check "d3: card while the prompt is blocked" '.asks.pending | length == 1' d4
+# A tick must see `blocked` before it ends; a busy machine needs more than a second.
+sleep 2
 touch "$tmp/go"
-sleep 1
+sleep 3
 dump d5
 check "d3: prompt answered in the terminal drops the request" '.asks.pending | length == 0' d5
 sleep 1

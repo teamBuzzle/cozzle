@@ -84,8 +84,8 @@ impl CozzleApp {
         );
         if let Some(terminal) = self.tab_ref(tab).and_then(|t| t.terminal.clone()) {
             terminal.update(cx, |state, cx| {
-                state.paste_text(note, cx);
-                state.send_text("\r", cx);
+                crate::term_activity::paste_text(state, note, cx);
+                crate::term_activity::send_text(state, "\r", cx);
             });
         }
     }
@@ -140,8 +140,8 @@ impl CozzleApp {
     pub(super) fn type_into_session(&self, tab: usize, prompt: String, cx: &mut App) {
         if let Some(terminal) = self.tab_ref(tab).and_then(|t| t.terminal.clone()) {
             terminal.update(cx, |state, cx| {
-                state.paste_text(prompt, cx);
-                state.send_text("\r", cx);
+                crate::term_activity::paste_text(state, prompt, cx);
+                crate::term_activity::send_text(state, "\r", cx);
             });
         }
     }

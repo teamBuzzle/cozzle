@@ -1029,7 +1029,7 @@ impl CozzleApp {
                     .clone()
                     .ok_or("터미널 탭이 아닙니다")?;
                 let text = args.flags.get("--text").cloned().unwrap_or_default();
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
                 Ok(Value::Null)
             }
             Some("title") => {
@@ -1111,7 +1111,7 @@ impl CozzleApp {
             return Err("팀원 명령 파일을 쓰지 못했습니다".into());
         }
         let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
-        terminal.update(cx, |state, cx| state.send_text(format!(" /bin/sh {quoted}\r"), cx));
+        terminal.update(cx, |state, cx| crate::term_activity::send_text(state, format!(" /bin/sh {quoted}\r"), cx));
         Ok(())
     }
 
@@ -1198,7 +1198,7 @@ impl CozzleApp {
             self.make_terminal(w, t, window, cx);
             if let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() {
                 let text = format!("{command}\r");
-                terminal.update(cx, |state, cx| state.send_text(text, cx));
+                terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
             }
         }
         let mut listed = false;
