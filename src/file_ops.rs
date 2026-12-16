@@ -211,6 +211,66 @@ fn check(root: &Path, path: &Path) -> Result<(), String> {
         .ok_or_else(|| tr("app.files.outside").into())
 }
 
+/// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
+/// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
+pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
+    use sha2::Digest as _;
+    const MAX_ENTRIES: usize = 100_000;
+    const HUGE: u64 = 64 << 20;
+    const TOO_MUCH: &str = "too large to check";
+    struct Left(Option<u64>, usize);
+    fn add(hash: &mut sha2::Sha256, path: &Path, left: &mut Left) -> Result<(), String> {
+        use std::io::Read as _;
+        let text = |e: std::io::Error| format!("{}: {e}", path.display());
+        left.1 = left.1.checked_sub(1).ok_or(TOO_MUCH)?;
+        let meta = fs::symlink_metadata(path).map_err(text)?;
+        let mut part = |kind: &[u8], data: &[u8]| {
+            hash.update(kind);
+            hash.update((data.len() as u64).to_le_bytes());
+            hash.update(data);
+        };
+        if meta.is_dir() {
+            let entries: Result<Vec<_>, _> = fs::read_dir(path).map_err(text)?.collect();
+            let mut entries = entries.map_err(text)?;
+            entries.sort_by_key(|e| e.file_name());
+            part(b"d", &(entries.len() as u64).to_le_bytes());
+            for entry in entries {
+                hash.update(b"n");
+                let name = entry.file_name();
+                hash.update((name.len() as u64).to_le_bytes());
+                hash.update(name.as_encoded_bytes());
+                add(hash, &entry.path(), left)?;
+            }
+        } else if meta.is_file() {
+            if left.0.is_none() && meta.len() > HUGE {
+                part(b"h", format!("{} {:?}", meta.len(), meta.modified()).as_bytes());
+                return Ok(());
+            }
+            // Hashed apart, so its length does not have to be known first.
+            let (mut file, mut own, mut buffer) = (fs::File::open(path).map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
+            loop {
+                let read = file.read(&mut buffer).map_err(text)?;
+                if read == 0 {
+                    break;
+                }
+                if let Some(bytes) = &mut left.0 {
+                    *bytes = bytes.checked_sub(read as u64).ok_or(TOO_MUCH)?;
+                }
+                own.update(&buffer[..read]);
+            }
+            part(b"f", &own.finalize());
+        } else if left.0.is_some() {
+            return Err(format!("{} is not a regular file", path.display()));
+        } else {
+            part(b"l", fs::read_link(path).unwrap_or_default().as_os_str().as_encoded_bytes());
+        }
+        Ok(())
+    }
+    let mut hash = sha2::Sha256::new();
+    add(&mut hash, path, &mut Left(max_bytes, MAX_ENTRIES))?;
+    Ok(hash.finalize().to_vec())
+}
+
 /// 폴더째 복사한다. 바로가기는 따라가지 않고 바로가기로 만든다.
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(from)?;

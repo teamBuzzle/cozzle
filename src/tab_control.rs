@@ -353,7 +353,6 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let target = self.workspaces[w].tabs[t].id;
-        self.mark_used(target, self.caller_id(me));
         let tab = &self.workspaces[w].tabs[t];
         if tab.terminal.is_none() {
             return Answer::Now(Err(format!(
@@ -378,7 +377,7 @@ impl CozzleApp {
         match gate {
             Gate::Own | Gate::Spawned | Gate::Granted => {
                 audit(gate.name());
-                Answer::Now(self.send_input(target, text, cx))
+                Answer::Now(self.send_input(target, text, caller_id, cx))
             }
             Gate::Policy => {
                 audit(gate.name());
@@ -393,7 +392,13 @@ impl CozzleApp {
         }
     }
 
-    fn send_input(&mut self, target: usize, text: String, cx: &mut Context<Self>) -> Result<Value, String> {
+    fn send_input(
+        &mut self,
+        target: usize,
+        text: String,
+        caller_id: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
         if self.awaits_user(target, cx) {
             return Err(waits(target));
         }
@@ -401,6 +406,8 @@ impl CozzleApp {
             .find_tab(target)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
             .ok_or_else(|| format!("tab {target} is closed"))?;
+        // Only now: a caller that was refused has not used the tab, and may not take it over later.
+        self.mark_used(target, caller_id);
         terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
         Ok(Value::Null)
     }
@@ -445,7 +452,7 @@ impl CozzleApp {
                         this.allow_tab(caller, target);
                     }
                     audit(if for_tab { "allowed_tab" } else { "allowed_once" });
-                    this.send_input(target, text, cx)
+                    this.send_input(target, text, caller_id, cx)
                 }
                 Decision::Denied => {
                     audit("denied");
@@ -1002,6 +1009,7 @@ mod ui_tests {
         let repo = test_ui::Repo::new("tabctl-unknown");
         let app = test_ui::open_app(cx, &[&repo.work]);
         assert!(app.command(cx, None, &["tab", "status", "424242"]).is_err());
-        assert!(app.command(cx, None, &["tab", "status", "self"]).is_err(), "no calling tab");
+        let nobody = app.command_with_key(cx, None, None, &["tab", "status", "self"]);
+        assert!(nobody.try_recv().expect("answered").is_err(), "no calling tab");
     }
 }

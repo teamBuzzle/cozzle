@@ -124,15 +124,8 @@ finish "$eval_pid"
 grep -q '^result: "*42"*$' "$tmp/out/cli-eval.txt" || { cat "$tmp/out/cli-eval.txt" >&2; fail "eval result" asking; }
 "$app_cli" debug eval 'n + 1' > "$tmp/out/cli-eval2.txt" 2>&1
 grep -q '^result: "*22"*$' "$tmp/out/cli-eval2.txt" || { cat "$tmp/out/cli-eval2.txt" >&2; fail "granted eval" asking; }
-# A caller that only names the tab, without its input key, does not get the grant.
-COZZLE_TAB_KEY= "$app_cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 &
-eval_pid=$!
-sleep 2
-dump unproven
-jq -e 'any(.asks.pending[]; .tool | test("debugger"))' "$tmp/out/unproven.json" >/dev/null || fail "unproven caller was not asked" unproven
-press unproven ask-deny
-finish "$eval_pid"
-grep -q 'declined' "$tmp/out/cli-eval3.txt" || { cat "$tmp/out/cli-eval3.txt" >&2; fail "denied eval" unproven; }
+# A caller that only names the tab, without its input key, is refused.
+! COZZLE_TAB_KEY= "$app_cli" debug eval 'n - 1' > "$tmp/out/cli-eval3.txt" 2>&1 || fail "unproven caller ran" asking
 
 printf 'key f5\nwait 3000\n' >> "$tmp/input"
 dump ended
@@ -141,7 +134,7 @@ jq -e '.debug.status.state == "ended" and any(.debug.console[]; . == "total 42")
   "$tmp/out/ended.json" >/dev/null || fail "program did not finish" ended
 # The audit log has each decision and none of the expressions.
 log=$tmp/home/.config/cozzle/audit.jsonl
-for decision in allowed_tab granted denied; do
+for decision in allowed_tab granted; do
   jq -se --arg d "$decision" 'any(.[]; .event == "debug.eval" and .detail.decision == $d)' "$log" >/dev/null \
     || fail "no audit $decision" ended
 done

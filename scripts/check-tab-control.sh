@@ -123,15 +123,9 @@ press d0 ask-deny
 sleep 1
 as "$a" tab read "$c" | grep -q '42xc' && no "d: typed after Deny" || ok "d: nothing typed"
 
-# (f) Naming A without A's key is an unknown caller.
-COZZLE_TAB=$a COZZLE_TAB_KEY= "$app_cli" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 &
-typing=$!
-sleep 2
-dump f0
-jq -e "[.asks.pending[] | select(.tool | test(\"type into tab $b\"))] | length == 1" "$tmp/out/f0.json" > /dev/null \
-  && ok "f: forged caller asks" || no "f: forged caller typed without a card"
-press f0 ask-deny
-! finish $typing && ok "f: denied" || no "f: not denied ($(cat "$tmp/out/f.txt"))"
+# (f) Naming A without A's key is refused.
+COZZLE_TAB=$a COZZLE_TAB_KEY= "$app_cli" tab run "$b" 'echo $((6*7))xf' > "$tmp/out/f.txt" 2>&1 \
+  && no "f: forged caller typed" || ok "f: refused ($(cat "$tmp/out/f.txt"))"
 
 # (g) A rerun only where the caller may type.
 r1=$(as "$a" tab new terminal --name r --run 'echo r-ran' | id_of)

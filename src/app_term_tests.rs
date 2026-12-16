@@ -119,7 +119,7 @@ fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn cli_send_from_outside_asks_before_typing(cx: &mut TestAppContext) {
+fn cli_send_into_a_busy_tab_asks_before_typing(cx: &mut TestAppContext) {
     let dir = Folder::new("term-send-ask");
     let (app, id) = open(cx, &dir);
     let answer = app.command_later(cx, None, &["tab", "send", &id.to_string(), "rm -rf build"]);
@@ -181,10 +181,10 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     assert!(rx.try_recv().is_err(), "waits for the user's answer");
     assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
 
-    // A key the host never gave counts as no proof, so even the agent's own tabs ask.
+    // A key the host never gave counts as no proof, so nothing is typed even into the agent's own tabs.
     let rx = from_shell(&app, cx, agent, "guessed", &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
-    assert!(rx.try_recv().is_err(), "waits for the user's answer");
-    assert_eq!(app.read(cx, |a, _| a.asks.len()), 2);
+    assert_eq!(rx.try_recv().expect("answered at once"), Err(super::cli_access::NO_TAB.to_owned()));
+    assert_eq!(app.read(cx, |a, _| a.asks.len()), 1);
     crate::pty_client::set_shell_key(agent, None);
 }
 

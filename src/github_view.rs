@@ -1287,7 +1287,7 @@ impl CozzleApp {
 
     // ---------- `cozzle pr` and `cozzle issue` ----------
 
-    fn caller_repo(&self, caller: Option<(usize, usize)>, cx: &App) -> Result<(PathBuf, String), String> {
+    pub(super) fn caller_repo(&self, caller: Option<(usize, usize)>, cx: &App) -> Result<(PathBuf, String), String> {
         let w = caller.map_or(self.active_workspace, |(w, _)| w);
         let cwd = caller
             .and_then(|(w, t)| {
@@ -1324,7 +1324,7 @@ impl CozzleApp {
             .and_then(|e| e.status.clone()?.ok());
         let what = args.word(1).unwrap_or("status").to_owned();
         if !matches!(what.as_str(), "status" | "checks" | "comments") {
-            return Err("pr status|checks|comments".into());
+            return Err("pr status|checks|comments|create|merge".into());
         }
         cx.background_spawn(async move {
             let answer: Result<Value, String> = (|| {

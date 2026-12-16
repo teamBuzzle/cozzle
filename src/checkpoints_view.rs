@@ -787,7 +787,8 @@ mod ui_tests {
     fn without_a_calling_tab_checkpoints_are_refused(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-nocaller");
         let (app, _) = open(cx, &repo);
-        assert!(app.command(cx, None, &["checkpoint", "list"]).is_err());
+        let unproved = app.command_with_key(cx, None, None, &["checkpoint", "list"]);
+        assert!(unproved.try_recv().expect("answered").is_err());
     }
 
     #[gpui_kit::test]

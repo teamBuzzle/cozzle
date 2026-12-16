@@ -121,9 +121,9 @@ fn tab_new_reuses_an_idle_tab_of_the_same_name_unless_new(cx: &mut TestAppContex
     assert_eq!(again["reused"], "idle");
     let fresh = app.command(cx, me, &["tab", "new", "graph", "--name", "log", "--new"]).unwrap();
     assert_ne!(fresh["id"], first["id"]);
-    let unproven = app.command(cx, None, &["tab", "new", "graph", "--name", "log"]).unwrap();
-    assert_eq!(unproven["reused"], false, "nobody's tab is taken for an unknown caller");
-    assert_eq!(ids(&app, cx, 0).len(), 4);
+    let unproven = app.command_with_key(cx, None, None, &["tab", "new", "graph", "--name", "log"]);
+    assert!(unproven.try_recv().expect("answered").is_err(), "nobody's tab is taken for an unknown caller");
+    assert_eq!(ids(&app, cx, 0).len(), 3);
 }
 
 #[gpui_kit::test]
@@ -280,10 +280,11 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     // The exception for the command itself is only for the caller's own tab.
     for name in ["cozzle", "vim"] {
         app.front(cx, user, name);
-        // Proven, unknown, and only claiming to be the tab itself.
-        for (caller, key) in [(Some(me), key.clone()), (None, None), (Some(user), None)] {
-            let error = close(cx, user, caller, key).unwrap_err();
-            assert!(error.contains(name) && error.contains(&format!("tab {user}")), "{error}");
+        let error = close(cx, user, Some(me), key.clone()).unwrap_err();
+        assert!(error.contains(name) && error.contains(&format!("tab {user}")), "{error}");
+        // Unknown, and only claiming to be the tab itself.
+        for caller in [None, Some(user)] {
+            assert_eq!(close(cx, user, caller, None), Err(super::super::cli_access::NO_TAB.to_owned()));
         }
     }
     // Only the tab's own shell at its prompt counts as nothing running: not a shell with a script, not
@@ -303,11 +304,11 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     assert!(close(cx, user, Some(me), None).is_err());
     close(cx, user, Some(me), key.clone()).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(user));
-    // A tab at its prompt closes for anyone.
+    // A tab at its prompt closes for any proven caller.
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     let idle = *ids(&app, cx, 0).last().expect("the new tab");
     app.at_prompt(cx, idle);
-    close(cx, idle, None, None).unwrap();
+    close(cx, idle, Some(me), key).unwrap();
 }
 
 #[gpui_kit::test]
@@ -370,14 +371,15 @@ fn closing_a_workspace_ends_its_shells(cx: &mut TestAppContext) {
     let (a, b) = (Repo::new("cmd-wsend-a"), Repo::new("cmd-wsend-b"));
     let app = test_ui::open_app(cx, &[&a.work, &b.work]);
     let id = ids(&app, cx, 1)[0];
-    app.command(cx, None, &["workspace", "select", "2"]).unwrap();
+    let me = Some(ids(&app, cx, 0)[0]);
+    app.command(cx, me, &["workspace", "select", "2"]).unwrap();
     // Refused as a whole while the user's program runs in one of its tabs.
     app.front(cx, id, "vim");
-    let error = app.command(cx, None, &["workspace", "close", "2"]).unwrap_err();
+    let error = app.command(cx, me, &["workspace", "close", "2"]).unwrap_err();
     assert!(error.contains("vim") && error.contains(&format!("tab {id}")), "{error}");
     assert!(!test_ui::shell_closed(id));
     app.at_prompt(cx, id);
-    app.command(cx, None, &["workspace", "close", "2"]).unwrap();
+    app.command(cx, me, &["workspace", "close", "2"]).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(id));
 }
 
@@ -506,7 +508,8 @@ fn agent_config_lists_items_and_rejects_other_words(cx: &mut TestAppContext) {
 fn agents_needs_a_tab(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-agents");
     let app = test_ui::open_app(cx, &[&repo.work]);
-    assert!(app.command(cx, None, &["agents"]).is_err(), "no calling tab");
+    let nobody = app.command_with_key(cx, None, None, &["agents"]);
+    assert!(nobody.try_recv().expect("answered").is_err(), "no calling tab");
     assert!(app.command(cx, None, &["agents", "424242"]).is_err());
 }
 
@@ -604,7 +607,7 @@ fn git_status_reports_changes_and_refreshes_the_workspace(cx: &mut TestAppContex
 
     let rx = app.command_later(cx, None, &["git", "status", "--repo", "elsewhere/"]);
     assert!(answer(cx, &app, rx).unwrap_err().starts_with("elsewhere:"));
-    assert!(app.command(cx, None, &["git", "push"]).is_err());
+    assert!(app.command(cx, None, &["git", "bogus"]).is_err());
 }
 
 #[gpui_kit::test]
