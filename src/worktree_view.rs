@@ -1360,6 +1360,7 @@ mod ui_tests {
     }
     #[test]
     fn a_required_container_leaves_only_the_agents_it_can_run() {
+        use serde_json::json;
         let policy = |value| crate::policy::Policy::from_json(&value).0;
         let required = policy(json!({ "agentContainers": "required" }));
         assert!(super::agent_permitted(&required, "claude") && super::agent_permitted(&required, "codex"));
