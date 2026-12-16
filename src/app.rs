@@ -1305,6 +1305,13 @@ impl CozzleApp {
         self.workspaces.iter().position(|ws| ws.root == root)
     }
 
+    /// Where the workspace the user was asked about is now. One folder can be open twice, so its tabs `ids`
+    /// find it, and the folder only when none of them is left.
+    fn closing_index(&self, root: &Path, ids: &[usize]) -> Option<usize> {
+        let by_tab = ids.iter().find_map(|id| self.find_tab(*id)).map(|(w, _)| w);
+        by_tab.or_else(|| self.ws_index(root))
+    }
+
     fn reload_sessions(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.workspaces.iter().map(|w| w.root.clone()).collect();
         self.sessions_seq += 1;
@@ -2485,12 +2492,12 @@ impl CozzleApp {
         let confirm_busy = self.settings.confirm_close;
         let tabs: Vec<&crate::workspace::Tab> = match then {
             CloseThen::Tabs { root, ids } => self
-                .ws_index(root)
+                .closing_index(root, ids)
                 .map(|w| &self.workspaces[w])
                 .map(|ws| ws.tabs.iter().filter(|t| ids.contains(&t.id)).collect())
                 .unwrap_or_default(),
-            CloseThen::Workspace(root) => self
-                .ws_index(root)
+            CloseThen::Workspace { root, ids } => self
+                .closing_index(root, ids)
                 .map(|w| self.workspaces[w].tabs.iter().collect())
                 .unwrap_or_default(),
             CloseThen::Quit | CloseThen::Window => self
@@ -2610,12 +2617,12 @@ impl CozzleApp {
         }
         match then {
             CloseThen::Tabs { root, ids } => {
-                if let Some(w) = self.ws_index(&root) {
+                if let Some(w) = self.closing_index(&root, &ids) {
                     self.close_tabs_now(w, |_, id| ids.contains(&id), cx);
                 }
             }
-            CloseThen::Workspace(root) => {
-                if let Some(w) = self.ws_index(&root) {
+            CloseThen::Workspace { root, ids } => {
+                if let Some(w) = self.closing_index(&root, &ids) {
                     self.remove_workspace_now(w, cx);
                 }
             }
@@ -3166,7 +3173,8 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get(workspace) else {
             return;
         };
-        let then = CloseThen::Workspace(ws.root.clone());
+        let ids = ws.tabs.iter().map(|t| t.id).collect();
+        let then = CloseThen::Workspace { root: ws.root.clone(), ids };
         if self.needs_confirm(&then) {
             self.close_prompt.get_or_insert(then);
         } else {
@@ -3189,7 +3197,7 @@ impl CozzleApp {
         let message = tr_args("app.workspace.close_confirm", &[("name", &ws.name)]);
         let detail =
             workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy).count());
-        let root = ws.root.clone();
+        let (root, ids) = (ws.root.clone(), ws.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let answers = [
             PromptButton::ok(tr("app.workspace.close")),
             PromptButton::cancel(tr("common.cancel")),
@@ -3200,11 +3208,11 @@ impl CozzleApp {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                // The order may have changed while asking, so the folder finds it again.
-                let Some(w) = this.ws_index(&root) else {
+                // The order may have changed while asking.
+                let Some(w) = this.closing_index(&root, &ids) else {
                     return;
                 };
-                let then = CloseThen::Workspace(root);
+                let then = CloseThen::Workspace { root, ids };
                 if this.tabs_to_confirm(&then).0.is_empty() {
                     this.remove_workspace_now(w, cx);
                 } else {
@@ -3231,6 +3239,7 @@ impl CozzleApp {
         // These hold a position in the list, which has just shifted.
         self.anim.workspace = None;
         self.new_tab_menu = None;
+        self.close_menu(cx);
         if self.active_workspace == workspace {
             // The neighbour shows the tab it showed last, not its first one.
             self.show_workspace(workspace.min(self.workspaces.len() - 1));
@@ -6385,7 +6394,8 @@ fn kind_hint(kind: TabKind) -> Option<String> {
 /// Workspaces are named by folder: the prompt stays open while the list can shift (`ws_index`).
 pub(super) enum CloseThen {
     Tabs { root: PathBuf, ids: Vec<usize> },
-    Workspace(PathBuf),
+    /// `ids` are its tabs when the user was asked.
+    Workspace { root: PathBuf, ids: Vec<usize> },
     Quit,
     Window,
 }

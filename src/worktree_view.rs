@@ -151,8 +151,10 @@ impl CozzleApp {
         if self.active_workspace >= at {
             self.active_workspace += 1;
         }
+        // These hold a position in the list, which has just shifted.
         self.anim.workspace = None;
         self.new_tab_menu = None;
+        self.close_menu(cx);
         if focus {
             self.select_tab(at, 0);
             self.focus_active(window, cx);

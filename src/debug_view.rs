@@ -853,7 +853,13 @@ impl CozzleApp {
                 allowed @ (Decision::Allowed | Decision::AllowedForTab) => {
                     let for_tab = allowed == Decision::AllowedForTab;
                     if let Some(caller) = caller_id.filter(|_| for_tab) {
-                        this.update(cx, |this, _| this.debug.eval_grants.insert(caller)).ok();
+                        // The answer is about the program on the card, not one that started meanwhile.
+                        this.update(cx, |this, _| {
+                            if this.debug.session.as_ref().is_some_and(|now| Arc::ptr_eq(now, &session)) {
+                                this.debug.eval_grants.insert(caller);
+                            }
+                        })
+                        .ok();
                     }
                     audit(if for_tab { "allowed_tab" } else { "allowed_once" });
                     run_eval(session, expression, reply);

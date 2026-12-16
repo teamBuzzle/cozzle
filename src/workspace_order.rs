@@ -503,6 +503,30 @@ mod ui_tests {
         });
     }
 
+    /// Its entries hold positions, which shift when a workspace opens above or closes.
+    #[gpui_kit::test]
+    fn an_open_menu_closes_when_the_list_changes(cx: &mut TestAppContext) {
+        let (one, two) = (Repo::new("order-stale-a"), Repo::new("order-stale-b"));
+        for repo in [&one, &two] {
+            repo.commit("a.txt", "one\n", "first");
+        }
+        let app = test_ui::open_app(cx, &[&one.work, &two.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let open = |cx: &mut TestAppContext| {
+            app.act(cx, |a, _, cx| {
+                let entries = a.workspace_menu(1);
+                a.open_menu(Default::default(), entries, cx);
+                assert!(a.menu.is_some());
+            });
+        };
+        open(cx);
+        app.command(cx, Some(tab), &["worktree", "new", "above"]).expect("makes it");
+        assert!(app.read(cx, |a, _| a.menu.is_none()), "a worktree opened above");
+        open(cx);
+        app.act(cx, |a, _, cx| a.remove_workspace_now(1, cx));
+        assert!(app.read(cx, |a, _| a.menu.is_none()), "a workspace closed");
+    }
+
     #[gpui_kit::test]
     fn the_menu_offers_only_moves_that_have_a_place(cx: &mut TestAppContext) {
         let (one, two) = (Repo::new("order-menu-a"), Repo::new("order-menu-b"));

@@ -242,7 +242,7 @@ cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
 cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
-cozzle workspace list | open <path> | select <n> | close <n> | move <n> --index N   # worktrees stay under their repo; returns the final number
+cozzle workspace list | open <path> | select <n> | close <n> | move <n> --index N   # worktrees stay under their repo; returns the final number; user can reorder: `list` right before using <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
 cozzle worktree list                      # branch, path, changes, workspace (null when not open), base, fanout (group id)
