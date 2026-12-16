@@ -205,8 +205,8 @@ cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이
 
 ```
 cozzle browser open <url> [--split] [--new] [--name 이름] [--session 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
-cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
-cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭)
+cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device, tools(페이지 도구 수)
+cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭), tools
 cozzle browser snapshot [--max 300]     # 클릭·입력 가능한 요소와 ref(e1, e2…). --limit도 같음
 cozzle browser screenshot [--full] [--selector <ref|css>]  # PNG 경로를 찍음. --full은 페이지 전체(높이 16000px까지)
 cozzle browser click <ref|css|text:글자>   # 페이지가 새 창을 열면 popup { tab, url }도 답함
