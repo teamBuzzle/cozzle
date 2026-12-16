@@ -236,11 +236,13 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
             continue;
         }
         let Some(body) = exact(kind, body)? else { continue };
-        let body = match kind {
-            b"mvhd" | b"tkhd" | b"mdhd" if is_all => undated(body)?,
-            b"stsd" if handler == b"vide" => bare_samples(body)?,
-            b"stsd" if handler == b"soun" => bare_sounds(body)?,
-            b"stsd" if handler == b"tmcd" => bare_times(body)?,
+        let mut body = match kind {
+            b"stsd" => match handler {
+                b"vide" => bare_samples(body)?,
+                b"soun" => bare_sounds(body)?,
+                b"tmcd" => bare_times(body)?,
+                _ => return Err(UNKNOWN_PART.into()),
+            },
             // The kind of the track, without the name some program gave it.
             b"hdlr" => {
                 let (part, kind) = (damaged(body.get(4..8))?, damaged(body.get(8..12))?);
@@ -250,7 +252,8 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
                 [&[0; 4], part, kind, &[0; 13]].concat()
             }
             b"mvhd" => blank(body, if body[0] == 1 { &[(38, 48), (84, 108)] } else { &[(26, 36), (72, 96)] }),
-            b"tkhd" => blank(body, if body[0] == 1 { &[(24, 28), (36, 44)] } else { &[(16, 20), (24, 32)] }),
+            b"tkhd" => blank(body, if body[0] == 1 { &[(24, 28), (36, 44), (50, 52)] } else { &[(16, 20), (24, 32), (38, 40)] }),
+            b"mdhd" => blank(body, if body[0] == 1 { &[(34, 36)] } else { &[(22, 24)] }),
             b"dref" => {
                 // Twelve bytes mean "in this file"; more are the name of another one.
                 if all_boxes(damaged(body.get(8..))?)?.iter().any(|(kind, body)| !matches!(*kind, b"url " | b"alis") || body.len() != 4) {
@@ -269,6 +272,10 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
             _ if known(kind).is_some() => bare(body, kind, handler, is_all)?,
             _ => body.to_vec(),
         };
+        // After the cleaning above, never instead of it.
+        if is_all && matches!(kind, b"mvhd" | b"tkhd" | b"mdhd") {
+            body = undated(&body)?;
+        }
         // A reader takes the first or the last of two; the other would go unchecked.
         if seen.contains(&kind) && !matches!(kind, b"trak" | b"sbgp" | b"sgpd") {
             return Err(UNKNOWN_PART.into());
@@ -930,6 +937,49 @@ mod tests {
         ];
         let kind = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 13]].concat());
         boxed(b"trak", &boxed(b"mdia", &[kind, boxed(b"minf", &boxed(b"stbl", &tables.concat()))].concat()))
+    }
+
+    #[test]
+    fn free_bytes_of_the_heads_are_emptied_with_and_without_the_dates() {
+        let free: [(&[u8; 4], u8, usize, &[(usize, usize)]); 6] = [
+            (b"mvhd", 0, 100, &[(26, 36), (72, 96)]), (b"mvhd", 1, 112, &[(38, 48), (84, 108)]),
+            (b"tkhd", 0, 84, &[(16, 20), (24, 32), (38, 40)]), (b"tkhd", 1, 96, &[(24, 28), (36, 44), (50, 52)]),
+            (b"mdhd", 0, 24, &[(22, 24)]), (b"mdhd", 1, 36, &[(34, 36)]),
+        ];
+        for (kind, version, length, parts) in free {
+            let parent: &[u8] = match kind {
+                b"mvhd" => b"moov",
+                b"tkhd" => b"trak",
+                _ => b"mdia",
+            };
+            let mut body = vec![1; length];
+            body[0] = version;
+            for (from, to) in parts {
+                body[*from..*to].fill(b'N');
+            }
+            for is_all in [false, true] {
+                let new = super::bare(&boxed(kind, &body), parent, b"", is_all).expect("edits");
+                assert!(new.len() == length + 8 && !new[8..].contains(&b'N'), "{kind:?} {version} {is_all}");
+                let dates = 12..12 + if version == 1 { 16 } else { 8 };
+                assert_eq!(new[dates].iter().all(|b| *b == 0), is_all, "{kind:?} {version}");
+            }
+        }
+        let formats = boxed(b"stsd", b"Seoul, 126.9");
+        assert_eq!(super::bare(&formats, b"stbl", b"none", true).unwrap_err(), super::UNKNOWN_PART);
+    }
+
+    #[test]
+    fn removing_all_clears_what_removing_the_place_clears() {
+        for version in [0, 1] {
+            let head = |kind: &[u8; 4], length: usize| boxed(kind, &[&[version][..], &vec![1; length - 1]].concat());
+            let (track, media) = if version == 1 { (96, 36) } else { (84, 24) };
+            let claim = claim(24, STREAMS.len() as u32);
+            let media = boxed(b"mdia", &[&head(b"mdhd", media)[..], &claim[16..]].concat());
+            let details = boxed(b"udta", &boxed(b"loci", b"126.9"));
+            let track = boxed(b"trak", &[head(b"tkhd", track), media, details.clone()].concat());
+            let bytes = [with_boxes(&[track, details].concat()), boxed(b"uuid", b"maker's own id..126.9")].concat();
+            crate::media_edit::tests::all_clears_more(&bytes, edited);
+        }
     }
 
     #[test]

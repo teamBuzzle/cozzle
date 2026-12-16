@@ -379,7 +379,8 @@ cozzle media remove photo.jpg all
 - A file outside the workspace is refused.
 - Removing the location removes other details as well, because no check can tell which text names a place. The picture or the streams, the colors of the color profile and the date taken stay, and in images other than TIFF the exposure. Title, description, author, copyright, keywords, camera and lens go. The answer lists the old values in `also_removed`, so you can set the harmless ones again.
 - cozzle then reads the new file again. If it finds a sign of a place, it reports an error and keeps the original. This check finds the usual forms, not every possible one.
-- Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip, a second picture or index, or a part cozzle does not know may hold the place. It is also refused when the file has a second name (a hard link), a color profile made of tables, or a text too long for the answer. Remove that text first. Many videos right from a phone have such a data track. cozzle doesn't look inside the pictures and the sound themselves.
+- Removing the location or everything is refused when a data or subtitle track, data between the streams, an attached clip, a second picture or index, or a part cozzle does not know may hold the place. It is also refused when the file has a second name (a hard link), a color profile made of tables, or a text too long for the answer. Remove that text first. Many videos right from a phone have such a data track.
+- Removing cleans only the details of the file. It doesn't remove a place the picture shows or the sound names, nor data someone hid in the picture or stream itself.
 - A video whose streams can't be moved to make room is refused with the reason.
 
 ## Other commands

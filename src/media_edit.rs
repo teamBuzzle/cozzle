@@ -1204,8 +1204,10 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 /// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`.
 pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     const LONG: &str = "too long to be listed before it goes; remove it first; nothing was changed";
+    const LIMIT: &str = "only the details of the file are cleaned, not what the content shows or says, nor data someone hid in the \
+                         picture or stream itself";
     const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
-                        values in also_removed and set the harmless ones again; cozzle does not check what the content shows or says";
+                        values in also_removed and set the harmless ones again";
     const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all";
     let [action, file, rest @ ..] = words else { return Err(USAGE.into()) };
     let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
@@ -1248,8 +1250,8 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         out.insert("problem".into(), problem.text().into());
     }
     out.insert("editable".into(), editable(&path).join(", ").into());
-    if edit.is_some_and(|edit| edit.drops_place() && !edit.is_all) {
-        out.insert("note".into(), NOTE.into());
+    if let Some(edit) = edit.filter(Edit::drops_place) {
+        out.insert("note".into(), if edit.is_all { LIMIT.into() } else { format!("{NOTE}; {LIMIT}").into() });
         if !lost.is_empty() {
             out.insert("also_removed".into(), lost.into());
         }
@@ -1258,7 +1260,7 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::media_meta::GPS_IFD;
 
@@ -1479,6 +1481,30 @@ mod tests {
         }
     }
 
+    /// Changes each byte of `file` in turn. One that makes no difference once the place is removed must
+    /// make none once everything is removed.
+    pub fn all_clears_more(file: &[u8], edited: impl Fn(&[u8], &Edit) -> Result<Vec<u8>>) {
+        let (place, all) = (remove(&["location"]), remove(&["all"]));
+        let (less, more) = (edited(file, &place).expect("edits"), edited(file, &all).expect("edits"));
+        let mut cleared = 0;
+        for at in 0..file.len() {
+            let mut other = file.to_vec();
+            other[at] ^= 0x15;
+            if edited(&other, &place).is_ok_and(|new| new == less) {
+                cleared += 1;
+                assert!(edited(&other, &all).is_ok_and(|new| new == more), "byte {at} of {} is left", file.len());
+            }
+        }
+        assert!(cleared > 0);
+    }
+
+    #[test]
+    fn removing_all_clears_what_removing_the_place_clears() {
+        for (name, bytes) in samples() {
+            all_clears_more(&crowded(name, &bytes), image);
+        }
+    }
+
     #[test]
     fn a_color_profile_keeps_only_its_colors() {
         let picture = [9; 4 * 4 * 3];
@@ -1586,6 +1612,12 @@ mod tests {
         let lost = serde_json::json!({"title": "At 37.5665, 126.9780.", "author": "Kim", "camera": "Example Camera One"});
         assert_eq!(answer["also_removed"], lost);
         assert!(answer.get("title").is_none() && answer.get("date_taken").is_some() == before.contains_key("date_taken"));
+        let words = [words[0].clone(), words[1].clone(), "all".to_owned()];
+        let all = command(&words, &dir.0).expect("removes everything");
+        assert!(all.get("also_removed").is_none());
+        for answer in [answer, all] {
+            assert!(answer["note"].as_str().is_some_and(|note| note.contains("hid in the picture")));
+        }
     }
 
     #[cfg(unix)]
