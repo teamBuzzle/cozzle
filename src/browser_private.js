@@ -185,6 +185,13 @@
 
   // A real click in the page moves the app focus to this tab.
   document.addEventListener("mousedown", (e) => { if (e.isTrusted) post({ kind: "focus" }); }, true);
+  // The first real key press: from then on the page is the user's and agents do not reuse the tab.
+  const typed = (e) => {
+    if (!e.isTrusted) return;
+    document.removeEventListener("keydown", typed, true);
+    post({ kind: "typed" });
+  };
+  document.addEventListener("keydown", typed, true);
 
   // Pass cozzle shortcuts and ⌘ presses to the app even while the page holds the keyboard.
   // Editing keys (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z) stay with the page.

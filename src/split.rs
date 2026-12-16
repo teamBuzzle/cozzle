@@ -583,6 +583,11 @@ impl CozzleApp {
                     .flex_col()
                     .relative()
                     .overflow_hidden()
+                    .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                        if let Some(id) = shown {
+                            this.mark_user(id);
+                        }
+                    }))
                     // 탭을 이 칸 본문에 끌어오면 가운데는 이 칸으로 옮기고 가장자리는 그쪽에 나눈다.
                     .on_drag_move(cx.listener(
                         move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {

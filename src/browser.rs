@@ -152,6 +152,7 @@ fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -
     };
     match kind {
         "focus" => Some(Notice::PageFocused),
+        "typed" => Some(Notice::Typed),
         "favicon" => Some(Notice::Favicon(origin_of(frame_url)?, page_favicon(value)?)),
         "loginform" => Some(Notice::LoginForm(
             crate::logins::origin_of(frame_url)?,
@@ -187,6 +188,8 @@ enum Notice {
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
     PageFocused,
+    /// The user pressed a key in the page.
+    Typed,
     /// The mouse cursor the page asks for where the mouse is.
     Cursor(CursorStyle),
     Key(PageKey),
@@ -861,6 +864,10 @@ pub struct Browser {
     select_address_on_up: bool,
     /// The user typed in the address field since it last showed the page address.
     address_edited: bool,
+    /// The user clicked or typed in the page or its address field since the tab was made.
+    pub touched: bool,
+    /// Address of the page whose login form shows.
+    pub login_form: Option<String>,
     /// ⌘를 누르고 있어 버튼 위에 키를 보일지.
     /// 오래 누르고 있는 보조 키. 그 키를 쓰는 버튼에 단축키를 보인다.
     hints: Option<&'static str>,
@@ -1189,6 +1196,7 @@ impl Browser {
                 if let InputEvent::Change = event {
                     // `set_value` sends no Change, so this is the user's typing.
                     this.address_edited = true;
+                    this.touched = true;
                 }
                 if let InputEvent::PressEnter { .. } = event {
                     this.address_edited = false;
@@ -1285,6 +1293,7 @@ impl Browser {
                         Notice::External(url) => cx.open_url(&url),
                         Notice::Popup(url) => cx.emit(Popup(url)),
                         Notice::LoginForm(origin, present) => {
+                            this.login_form = present.then(|| this.url(cx));
                             this.logins = if present {
                                 crate::logins::for_origin(&origin)
                             } else {
@@ -1298,10 +1307,15 @@ impl Browser {
                         #[cfg(not(page_dialogs))]
                         Notice::Dialog => {}
                         #[cfg(script_world)]
-                        Notice::Design(pick) => this.design_picked(pick, window, cx),
+                        Notice::Design(pick) => {
+                            this.touched = true;
+                            this.design_picked(pick, window, cx);
+                        }
                         #[cfg(not(script_world))]
                         Notice::Design(_) => {}
+                        Notice::Typed => this.touched = true,
                         Notice::PageFocused => {
+                            this.touched = true;
                             this.device_menu = false;
                             this.focus.focus(window, cx);
                         }
@@ -1341,6 +1355,8 @@ impl Browser {
             file_root: Arc::default(),
             select_address_on_up: false,
             address_edited: false,
+            touched: false,
+            login_form: None,
             hints: None,
             logins: Vec::new(),
             login_menu: false,

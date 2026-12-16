@@ -91,6 +91,7 @@ mod split;
 mod subagent_view;
 #[path = "tab_control.rs"]
 mod tab_control;
+mod tab_reuse;
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
@@ -1001,6 +1002,7 @@ impl CozzleApp {
                 .map(|t| t.id);
             if let Some(id) = focused {
                 crate::term_activity::note_input(id);
+                this.update(cx, |this, _| this.mark_user(id));
             }
         })
         .detach();
@@ -8861,6 +8863,10 @@ impl CozzleApp {
                             pty: Self::host_session(tab),
                             spawned_by: tab.spawned_by,
                             agents: tab.agents.clone(),
+                            used: crate::workspace::Use {
+                                user: tab.used.user || tab.browser.as_ref().is_some_and(|b| b.read(cx).touched),
+                                ..tab.used.clone()
+                            },
                         }
                     })
                     .collect(),
@@ -9168,6 +9174,7 @@ impl CozzleApp {
                         tab.pty = saved.pty;
                         tab.spawned_by = saved.spawned_by;
                         tab.agents = saved.agents.clone();
+                        tab.used = saved.used.clone();
                         ids.insert(index, tab.id);
                         tab
                     })
@@ -9202,6 +9209,7 @@ impl CozzleApp {
         for tab in self.workspaces[first_restored..].iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
             tab.spawned_by = tab.spawned_by.filter(|id| used.contains(id));
             tab.agents.retain(|(id, _)| used.contains(id));
+            tab.used.by = tab.used.by.filter(|id| used.contains(id));
         }
         self.ensure_workspace();
         let kept = saved.workspaces.iter().map(restorable);
@@ -9893,6 +9901,7 @@ mod tests {
             pty: None,
             spawned_by: None,
             agents: Vec::new(),
+            used: Default::default(),
         };
         crate::session::Saved {
             workspaces: vec![crate::session::SavedWorkspace {
