@@ -138,6 +138,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Optionale Vim-Tasten und ein Debugger für Python sowie für C, C++, Rust und Swift.</li>
         <li>Wer die Cursorzeile geändert hat, wann und in welchem Commit.</li>
         <li>Dateien bis 20 MB öffnen sich zum Bearbeiten, bis 50 MB schreibgeschützt; Umbruch langer Zeilen und Sprachserver schalten sich dort ab, wo sie das Tippen bremsen würden.</li>
+        <li>Bilder öffnen sich in einer Ansicht mit Zoom, Animation und Details wie Abmessungen, Farbe, Kamera, Datum und Ort. Ein SVG wechselt zwischen Bild und Text.</li>
         <li>Fehler kommen in klaren Worten und mit einer Lösung: <b>Vom Datenträger neu laden</b> oder <b>Meine Änderungen behalten</b>, wenn sich eine Datei auf dem Datenträger geändert hat, <b>Erneut versuchen</b>, wenn das Speichern fehlschlägt. Ungespeicherte Tabs sind markiert und fragen vor dem Schließen nach.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mehr →</a></p>

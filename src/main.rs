@@ -73,6 +73,10 @@ mod logins;
 mod login_vault;
 mod logins_view;
 mod lsp;
+mod media;
+mod media_meta;
+mod media_svg;
+mod media_view;
 mod menu;
 mod menubar;
 mod motion;
@@ -202,6 +206,9 @@ fn restored_bounds(cx: &gpui_kit::App) -> Option<WindowBounds> {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == media_svg::ARG) {
+        media_svg::run();
+    }
     // First, so a panic anywhere after this leaves a local report.
     crash::install("app");
     // Windows started this for a toast click: the running app takes it, or this starts cozzle as usual.

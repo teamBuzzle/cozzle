@@ -137,6 +137,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Optional Vim keys, and a debugger for Python and for C, C++, Rust and Swift.</li>
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>
+        <li>Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place. An SVG switches between picture and text.</li>
         <li>Errors come in plain words with a fix: <b>Reload from Disk</b> or <b>Keep My Changes</b> when a file changed on disk, <b>Retry</b> when a save fails. Unsaved tabs are marked and ask before closing.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">More →</a></p>

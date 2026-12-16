@@ -1295,6 +1295,7 @@ dependencies = [
  "portable-pty",
  "proptest",
  "regex",
+ "resvg 0.46.0",
  "ring",
  "ruzstd",
  "security-framework",

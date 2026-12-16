@@ -138,6 +138,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
+        <li>As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local. Um SVG alterna entre imagem e texto.</li>
         <li>Os erros vêm em linguagem simples e com uma saída: <b>Recarregar do disco</b> ou <b>Manter minhas alterações</b> quando um arquivo mudou no disco, <b>Tentar novamente</b> quando um salvamento falha. Abas não salvas ficam marcadas e perguntam antes de fechar.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mais →</a></p>
