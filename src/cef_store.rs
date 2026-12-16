@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+#[cfg(not(test))]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::i18n::{tr, tr_args};
@@ -33,6 +34,7 @@ const OLD_DAYS: u64 = 35;
 /// From here on the engine could have a hole that has been public for 60 days, the longest the project
 /// leaves one open, so it is not started any more.
 const REFUSED_DAYS: u64 = 60;
+const DAY: u64 = 24 * 60 * 60;
 const LICENSE: &str = "LICENSE.txt";
 const CREDITS: &str = "CREDITS.html";
 
@@ -71,8 +73,21 @@ pub enum Age {
 }
 
 pub fn age() -> Age {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
-    age_at(now.as_secs())
+    age_at(now())
+}
+
+#[cfg(not(test))]
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs()
+}
+
+/// Days since `PUBLISHED` in tests, which must not start to fail when the engine gets old.
+#[cfg(test)]
+pub static TEST_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+fn now() -> u64 {
+    PUBLISHED + TEST_DAYS.load(std::sync::atomic::Ordering::Relaxed) * DAY
 }
 
 /// Too old to open pages with. Also asked while the app runs, since it may run for weeks.
@@ -81,7 +96,6 @@ pub fn is_refused() -> bool {
 }
 
 fn age_at(now: u64) -> Age {
-    const DAY: u64 = 24 * 60 * 60;
     match now.saturating_sub(PUBLISHED) / DAY {
         days if days >= REFUSED_DAYS => Age::Refused,
         days if days >= OLD_DAYS => Age::Old,
@@ -159,9 +173,11 @@ fn download() -> Result<(), String> {
     let store = store().ok_or("no home folder for the Chromium engine")?;
     let archive = crate::update::work_dir()?.join("chromium-engine.tar.bz2");
     // This server wants `+` written as %2B.
-    let url = format!("https://{HOST}/{}.tar.bz2", ARCHIVE.replace('+', "%2B"));
+    // Tests never reach the real server.
+    let host = if cfg!(test) { "engine.invalid" } else { HOST };
+    let url = format!("https://{host}/{}.tar.bz2", ARCHIVE.replace('+', "%2B"));
     let progress = |got| set_work(Work::Downloading(got));
-    let result = crate::update::fetch_from(&[HOST], &url, &archive, DOWNLOAD_BYTES, true, &progress)
+    let result = crate::update::fetch_from(&[host], &url, &archive, DOWNLOAD_BYTES, true, &progress)
         .and_then(|code| match code {
             200 => Ok(()),
             code => Err(tr_args("chromium.error.server", &[("code", &code)])),
@@ -325,23 +341,34 @@ pub fn remove() -> Result<(), String> {
     }
 }
 
+/// An engine folder with the version this build needs, and no real engine in it.
+#[cfg(test)]
+fn fake_engine(parent: &Path) -> PathBuf {
+    let framework = parent.join(FRAMEWORK);
+    std::fs::create_dir_all(framework.join("Resources")).unwrap();
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+         <key>CFBundleShortVersionString</key><string>{VERSION}.0</string></dict></plist>"
+    );
+    std::fs::write(framework.join("Resources/Info.plist"), plist).unwrap();
+    std::fs::write(framework.join("code"), "engine").unwrap();
+    framework
+}
+
+/// Puts a fake engine where a download leaves the real one. Only in a test with its own home.
+#[cfg(test)]
+pub fn pretend_installed() {
+    assert!(crate::test_home::home().is_some(), "never in the user's home");
+    let dir = stored().unwrap();
+    fake_engine(&dir);
+    std::fs::write(dir.join(CREDITS), "notice").unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::fake_engine as engine;
     use crate::cef_runtime::TestFolder as Folder;
-
-    /// An engine folder with the version this build needs.
-    fn engine(parent: &Path) -> PathBuf {
-        let framework = parent.join(FRAMEWORK);
-        std::fs::create_dir_all(framework.join("Resources")).unwrap();
-        let plist = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
-             <key>CFBundleShortVersionString</key><string>{VERSION}.0</string></dict></plist>"
-        );
-        std::fs::write(framework.join("Resources/Info.plist"), plist).unwrap();
-        std::fs::write(framework.join("code"), "engine").unwrap();
-        framework
-    }
 
     #[test]
     fn the_digest_sees_content_names_and_links() {
@@ -357,6 +384,7 @@ mod tests {
         assert_eq!(tree_digest(&framework).unwrap(), first);
         std::os::unix::fs::symlink("/etc/hosts", framework.join("link")).unwrap();
         assert!(tree_digest(&framework).is_err());
+        assert!(tree_digest(&framework.join("code")).is_err(), "a file is no engine");
     }
 
     #[test]
@@ -379,6 +407,29 @@ mod tests {
         std::fs::write(framework.join("code"), "changed").unwrap();
         assert!(place(&bundle, Some(&stored), &digest).is_err());
         assert!(!placed.exists());
+        // An app folder that cannot be changed is named as the reason.
+        let blocked = framework.join("code");
+        assert!(take_out(&blocked).is_err());
+    }
+
+    #[test]
+    fn the_engine_is_not_removed_while_it_is_downloaded() {
+        let name = concat!(module_path!(), "::the_engine_is_not_removed_while_it_is_downloaded");
+        if crate::test_home::isolated(name).is_none() {
+            return;
+        }
+        pretend_installed();
+        set_work(Work::Checking);
+        assert!(remove().is_err() && is_installed());
+        assert!(install().is_ok() && work() == Work::Checking, "a second download does not start");
+        set_work(Work::Idle);
+        remove().unwrap();
+        assert!(!had_engine());
+        remove().expect("nothing to remove is fine");
+        // Outside an app bundle there is no place for the engine, and an old one is not even tried.
+        assert!(prepare().is_err());
+        TEST_DAYS.store(REFUSED_DAYS, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(prepare().unwrap_err(), tr("chromium.refused"));
     }
 
     #[test]
@@ -399,6 +450,11 @@ mod tests {
         assert!(!store.exists(), "nothing is unpacked from an unknown archive");
         assert!(unpack(&archive, &sum, TREE_SHA256, &store).is_err());
         assert_eq!(std::fs::read_dir(&store).unwrap().count(), 0);
+        let junk = folder.0.join("junk.tar.bz2");
+        std::fs::write(&junk, "junk").unwrap();
+        let junk_sum = crate::update::sha256(&junk).unwrap();
+        assert!(unpack(&junk, &junk_sum, &digest, &store).is_err());
+        assert_eq!(std::fs::read_dir(&store).unwrap().count(), 0);
         // An older engine goes when the new one comes.
         std::fs::create_dir(store.join("157.0.0")).unwrap();
         unpack(&archive, &sum, &digest, &store).unwrap();
@@ -417,7 +473,6 @@ mod tests {
 
     #[test]
     fn an_old_engine_is_first_reported_and_then_refused() {
-        const DAY: u64 = 24 * 60 * 60;
         assert_eq!(age_at(0), Age::Fine);
         assert_eq!(age_at(PUBLISHED + 34 * DAY), Age::Fine);
         assert_eq!(age_at(PUBLISHED + 35 * DAY), Age::Old);

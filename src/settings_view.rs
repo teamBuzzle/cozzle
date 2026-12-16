@@ -2302,6 +2302,98 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake")));
     }
 
+    /// The whole life of the optional engine on its settings row and in `browser engine`, with a fake
+    /// engine and a server that does not exist.
+    #[cfg(chromium)]
+    #[gpui_kit::test]
+    fn the_engine_row_follows_the_download_its_age_and_the_removal(cx: &mut TestAppContext) {
+        use crate::cef_store;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        let name = concat!(module_path!(), "::the_engine_row_follows_the_download_its_age_and_the_removal");
+        let Some(home) = crate::test_home::isolated(name) else { return };
+        let repo = test_ui::Repo::new("settings-engine");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value(super::CHROMIUM, window, cx));
+        });
+        let engine = |cx: &mut TestAppContext| app.command(cx, None, &["browser", "engine"]).unwrap();
+        let shows = |cx: &mut TestAppContext, id: &str| {
+            app.act(cx, |a, _, _| a.settings_focus.borrow_mut().clear());
+            test_ui::settle(cx, app.window);
+            app.read(cx, |a, _| a.settings_focus.borrow().contains_key(id))
+        };
+        let choose = |cx: &mut TestAppContext, engine: &'static str| {
+            app.act(cx, move |a, _, cx| a.change_settings(cx, |s| s.browser.engine = engine));
+        };
+        let finish = |cx: &mut TestAppContext| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while cef_store::is_busy() {
+                assert!(std::time::Instant::now() < deadline, "the download does not end");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+            test_ui::settle(cx, app.window);
+        };
+        let alerts = |cx: &mut TestAppContext| app.read(cx, |a, _| a.alerts.len());
+
+        assert_eq!(engine(cx)["state"], "missing");
+        assert!(!shows(cx, "chromium-download"), "nobody asked for Chromium");
+        choose(cx, "chromium");
+        assert!(shows(cx, "chromium-download"));
+        press(&app, cx, "chromium-download", "space");
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "failed");
+        assert_eq!(alerts(cx), 1, "the user hears of the failure");
+
+        // Downloading again finds the engine in place. From the command it needs the user.
+        cef_store::pretend_installed();
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let answer = app.command_later(cx, Some(tab), &["browser", "engine", "install"]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
+        assert!(answer.try_recv().expect("answered").is_ok());
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "restart");
+        assert!(engine(cx)["licenses"].as_str().is_some_and(|file| file.starts_with(home.to_str().unwrap())));
+        choose(cx, "system");
+        assert_eq!(engine(cx)["state"], "installed");
+        assert!(shows(cx, "chromium-remove") && !shows(cx, "chromium-download"));
+
+        // The age is looked at every day, also while the app runs.
+        choose(cx, "chromium");
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        cef_store::TEST_DAYS.store(35, Ordering::Relaxed);
+        assert_eq!(engine(cx)["outdated"], true);
+        cx.executor().advance_clock(DAY);
+        test_ui::settle(cx, app.window);
+        let before = alerts(cx);
+        cef_store::TEST_DAYS.store(60, Ordering::Relaxed);
+        cx.executor().advance_clock(DAY);
+        test_ui::settle(cx, app.window);
+        assert_eq!(engine(cx)["state"], "outdated");
+        assert_eq!(alerts(cx), before + 1, "the user hears why the tabs change");
+        cef_store::TEST_DAYS.store(0, Ordering::Relaxed);
+
+        assert!(shows(cx, "chromium-remove"));
+        press(&app, cx, "chromium-remove", "space");
+        assert_eq!((&engine(cx)["state"], &engine(cx)["engine"]), (&"missing".into(), &"system".into()));
+        assert!(!cef_store::had_engine());
+
+        // An update of cozzle needs another engine version and gets it without being asked.
+        let older = home.join("Library/Application Support/cozzle/chromium-engine/157.0.0");
+        std::fs::create_dir_all(older).unwrap();
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        assert!(!cef_store::is_busy(), "not while Chromium is off");
+        choose(cx, "chromium");
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        assert_ne!(cef_store::work(), cef_store::Work::Idle);
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "failed");
+    }
+
     /// The value of `key` in the user file (`browser.zoom` is nested).
     fn saved(key: &str) -> Value {
         let file = user_file();

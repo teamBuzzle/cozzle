@@ -304,4 +304,26 @@ mod tests {
         assert_eq!(State::of(false, Work::Idle, ok(), true, false), State::Restart);
         assert_eq!(State::of(true, Work::Idle, ok(), false, false), State::Restart);
     }
+
+    #[test]
+    fn every_state_has_its_own_name_and_line() {
+        let states = [
+            State::Missing,
+            State::Downloading(70_000_000),
+            State::Checking,
+            State::Failed("why".into()),
+            State::Refused,
+            State::Installed,
+            State::Restart,
+            State::InUse,
+        ];
+        let names: std::collections::HashSet<_> = states.iter().map(State::name).collect();
+        let lines: std::collections::HashSet<_> = states.iter().map(describe).collect();
+        assert_eq!((names.len(), lines.len()), (states.len(), states.len()));
+        // The sizes are shown before the user agrees to them.
+        let missing = describe(&State::Missing);
+        assert!(missing.contains(&megabytes(cef_store::DOWNLOAD_BYTES)), "{missing}");
+        assert!(missing.contains(&megabytes(cef_store::DISK_BYTES)), "{missing}");
+        assert!(describe(&State::Downloading(70_000_000)).contains("70 MB"));
+    }
 }

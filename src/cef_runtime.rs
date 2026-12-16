@@ -656,6 +656,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_engine_stays_out_while_the_setting_is_off() {
+        let name = concat!(module_path!(), "::the_engine_stays_out_while_the_setting_is_off");
+        if crate::test_home::isolated(name).is_none() {
+            return;
+        }
+        preload();
+        assert_eq!(loaded(), None);
+        assert!(!is_usable() && !running());
+        assert!(start().is_err(), "nothing was loaded");
+        assert!(start().is_err(), "a failure stays");
+        crate::cef_store::TEST_DAYS.store(60, Ordering::Relaxed);
+        assert_eq!(start().unwrap_err(), crate::i18n::tr("chromium.refused"));
+    }
+
+    #[test]
+    fn tabs_use_the_system_engine_when_chromium_cannot_be_loaded() {
+        let name = concat!(module_path!(), "::tabs_use_the_system_engine_when_chromium_cannot_be_loaded");
+        let Some(home) = crate::test_home::isolated(name) else { return };
+        let config = home.join(".config/cozzle");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.json"), r#"{"browser": {"engine": "chromium"}}"#).unwrap();
+        preload();
+        assert!(matches!(loaded(), Some(Err(_))), "no engine was downloaded");
+        assert!(!is_usable());
+    }
+
+    #[test]
     fn the_engine_version_matches_the_crate() {
         let lock = include_str!("../Cargo.lock");
         let entry = lock.split("[[package]]").find(|p| p.contains("name = \"cef\"\n")).unwrap();
