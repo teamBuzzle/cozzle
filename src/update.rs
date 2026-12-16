@@ -202,9 +202,13 @@ fn auto_allowed() -> bool {
 
 /// 받아도 되는 주소인지. 정해 둔 호스트의 HTTPS만. 디버그 빌드에서 테스트 주소를 주면 이 컴퓨터(127.0.0.1)의 HTTP도 받는다.
 fn allowed_url(url: &str) -> bool {
+    allowed_on(HOSTS, url)
+}
+
+fn allowed_on(hosts: &[&str], url: &str) -> bool {
     if let Some(rest) = url.strip_prefix("https://") {
         let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        return HOSTS.contains(&host);
+        return hosts.contains(&host);
     }
     if override_url().is_some()
         && let Some(rest) = url.strip_prefix("http://")
@@ -327,6 +331,18 @@ fn fetch_to(
     slow_ok: bool,
     progress: &dyn Fn(u64),
 ) -> Result<u16, String> {
+    fetch_from(HOSTS, url, dest, max, slow_ok, progress)
+}
+
+/// `fetch_to` for a file that only `hosts` may serve, redirects included.
+pub(crate) fn fetch_from(
+    hosts: &[&str],
+    url: &str,
+    dest: &Path,
+    max: u64,
+    slow_ok: bool,
+    progress: &dyn Fn(u64),
+) -> Result<u16, String> {
     let agent = format!("User-Agent: cozzle/{}", env!("CARGO_PKG_VERSION"));
     let proto = if override_url().is_some() {
         "=http,https"
@@ -336,7 +352,7 @@ fn fetch_to(
     let mut url = url.to_owned();
     fresh_file(dest)?;
     for _ in 0..5 {
-        if !allowed_url(&url) {
+        if !allowed_on(hosts, &url) {
             return Err(tr_args("update.error.blocked_url", &[("url", &url)]));
         }
         let mut command = crate::background::command("curl");
@@ -400,7 +416,7 @@ fn fetch_to(
 /// Where downloads go. On unix a private per-user cache folder: a fixed name in a shared temp
 /// folder could be pre-created by another local user with links that make `curl -o` overwrite
 /// the victim's files.
-fn work_dir() -> Result<PathBuf, String> {
+pub(crate) fn work_dir() -> Result<PathBuf, String> {
     #[cfg(unix)]
     {
         let base = std::env::var_os("XDG_CACHE_HOME")
@@ -495,7 +511,7 @@ fn signed_sum(
     expected_sum(text, name).ok_or_else(|| tr("update.error.no_hash").into())
 }
 
-fn sha256(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let failed = |_| tr("update.error.hash_failed").to_owned();
     let mut file = std::fs::File::open(path).map_err(failed)?;

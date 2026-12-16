@@ -75,13 +75,15 @@ struct Section {
 const NOTIFY_TEST: &str = "notifyTest";
 const LOGINS: &str = "logins";
 const SITE_DATA: &str = "siteData";
+const CHROMIUM: &str = "chromiumEngine";
 const CODEX_SKILL: &str = "codexSkill";
 const GEMINI_EXTENSION: &str = "geminiExtension";
 const AGENTS: &str = "agents";
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     NOTIFY_TEST,
     LOGINS,
     SITE_DATA,
+    CHROMIUM,
     CODEX_SKILL,
     GEMINI_EXTENSION,
     AGENTS,
@@ -229,6 +231,8 @@ const SECTIONS: &[Section] = &[
                 "browser.externalLinks",
                 "app.browser_settings.external_links",
             ),
+            ("browser.engine", "app.browser_settings.engine"),
+            (CHROMIUM, "chromium.title"),
         ],
     },
     // 저장된 로그인 목록은 자기 제목("로그인"과 추가 단추)을 갖고 있어 묶음 제목을 따로 두지 않는다.
@@ -1421,6 +1425,18 @@ impl CozzleApp {
                 |s| s.browser.agent_login_confirm = !s.browser.agent_login_confirm,
                 cx,
             ),
+            // Systems without the engine show neither row.
+            "browser.engine" if crate::chromium_engine::IS_AVAILABLE => self.choices(
+                key,
+                title,
+                Some(caption(tr("app.browser_settings.engine_detail")).into_any_element()),
+                settings::ENGINES,
+                s.browser.engine,
+                cx,
+                |s, v| s.browser.engine = v,
+            ),
+            #[cfg(chromium)]
+            CHROMIUM => self.chromium_row(key, title, cx)?,
             LOGINS => self.logins_panel.clone().into_any_element(),
             SITE_DATA => self.site_data_row(key, title, cx),
             _ => return None,
@@ -1660,6 +1676,47 @@ impl CozzleApp {
     }
 
     /// 사이트 데이터 지우기. 한 번 더 눌러야 지운다.
+    /// The optional engine: its size before the download, the progress, and how to remove it. Shown
+    /// while Chromium is chosen or still on the disk.
+    #[cfg(chromium)]
+    fn chromium_row(&self, key: &'static str, title: &'static str, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::chromium_engine::{State, describe, state};
+        let is_on = self.user_settings.browser.engine == "chromium";
+        let state = state(is_on);
+        if state == State::Missing && !is_on {
+            return None;
+        }
+        let report = |this: &mut Self, result: Result<(), String>, cx: &mut Context<Self>| {
+            if let Err(error) = result {
+                this.alert(tr("chromium.title"), error, true);
+            }
+            cx.notify();
+        };
+        let has_engine = crate::cef_store::is_installed();
+        let is_busy = crate::cef_store::is_busy();
+        let licenses = crate::cef_store::credits().map(|file| {
+            self.settings_button("chromium-licenses", tr("chromium.licenses"), cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&file)))
+        });
+        let remove = (has_engine && !is_busy).then(|| {
+            self.settings_button("chromium-remove", tr("chromium.remove"), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let result = this.remove_chromium(cx);
+                    report(this, result, cx);
+                }))
+        });
+        let download = (!has_engine && !is_busy && state != State::Refused).then(|| {
+            self.settings_button("chromium-download", tr("chromium.download"), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let result = this.install_chromium(cx);
+                    report(this, result, cx);
+                }))
+        });
+        let hint = caption(describe(&state)).into_any_element();
+        let buttons = div().flex().gap(px(4.)).children(licenses).children(remove).children(download);
+        Some(row_frame(key, None, self.row_label(key, title, Some(hint), None, cx), buttons).into_any_element())
+    }
+
     fn site_data_row(
         &self,
         key: &'static str,

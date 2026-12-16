@@ -939,7 +939,7 @@ impl Browser {
             return Err(std::io::Error::other("no web view in tests").into());
         }
         #[cfg(chromium)]
-        if crate::cef_runtime::requested() {
+        if crate::cef_runtime::is_usable() {
             return Self::open_chromium(settings, session, window, cx);
         }
         let (notices, inbox) = unbounded();

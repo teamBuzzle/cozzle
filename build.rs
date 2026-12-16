@@ -33,7 +33,8 @@ fn main() {
     if os != "macos" {
         return;
     }
-    if std::env::var_os("CARGO_FEATURE_CHROMIUM_ENGINE").is_some() {
+    let is_arm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "aarch64");
+    if is_arm && std::env::var_os("CARGO_FEATURE_CHROMIUM_ENGINE").is_some() {
         println!("cargo::rustc-cfg=chromium");
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();

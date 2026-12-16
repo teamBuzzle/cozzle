@@ -336,7 +336,7 @@ pub struct CozzleApp {
     /// `settings`를 어느 워크스페이스 기준으로 셈했는지.
     settings_root: Option<PathBuf>,
     /// 사용자 설정 파일의 값.
-    user_settings: Settings,
+    pub(crate) user_settings: Settings,
     user_stamp: Option<std::time::SystemTime>,
     /// Why the user file did not parse. While set, `user_settings` keeps the last good values and
     /// `Settings::save` refuses to overwrite the file.
@@ -964,6 +964,8 @@ impl CozzleApp {
             }
             Err(error) => self.alert(tr("app.alert.cli_server_failed"), error.to_string(), true),
         }
+        #[cfg(chromium)]
+        self.check_chromium(cx);
         // Reports a crash or hang of an earlier run left. Nothing is uploaded.
         if let Some((count, newest)) = crate::crash::take_new() {
             self.push_alert(
@@ -1292,7 +1294,7 @@ impl CozzleApp {
     }
 
     /// Changes a setting from the Settings screen. See `write_settings` for where it is saved.
-    fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub(crate) fn change_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         self.write_settings(cx, change);
     }
 

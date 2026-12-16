@@ -1460,6 +1460,9 @@ impl CozzleApp {
         if op == "extensions" {
             return Answer::Now(Ok(crate::extensions::list_json()));
         }
+        if op == "engine" {
+            return Answer::Now(self.chromium_command(args.word(2), args.word(3), cx));
+        }
         // 모든 탭이 같은 내려받기 폴더·목록을 쓴다.
         if op == "downloads" {
             return Answer::Now(Ok(crate::browser::downloads_json()));

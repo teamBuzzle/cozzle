@@ -320,9 +320,17 @@ pub struct BrowserSettings {
     pub zoom: f64,
     /// 새 창으로 여는 링크를 운영체제 기본 브라우저로 연다. 끄면 같은 탭에서 연다.
     pub external_links: bool,
+    /// The engine of new browser tabs, read when the app starts (`ENGINES`).
+    pub engine: &'static str,
     /// Asks the user the first time an agent fills or saves each account. On by default, the safer choice.
     pub agent_login_confirm: bool,
 }
+
+/// Engines for browser tabs. Chromium is an optional download, and only some systems have it.
+pub const ENGINES: Choices = &[
+    ("system", "app.browser_settings.engine_system"),
+    ("chromium", "app.browser_settings.engine_chromium"),
+];
 
 /// 브라우저 Device::name과 같은 이름들.
 const DEVICES: [&str; 5] = ["fit", "mobile", "tablet", "pc", "tv"];
@@ -337,6 +345,7 @@ impl Default for BrowserSettings {
             device: "fit".into(),
             zoom: 1.,
             external_links: false,
+            engine: ENGINES[0].0,
             agent_login_confirm: true,
         }
     }
@@ -367,6 +376,7 @@ impl BrowserSettings {
             external_links: value["externalLinks"]
                 .as_bool()
                 .unwrap_or(default.external_links),
+            engine: pick(&value["engine"], ENGINES),
             agent_login_confirm: value["agentLoginConfirm"]
                 .as_bool()
                 .unwrap_or(default.agent_login_confirm),
@@ -380,6 +390,7 @@ impl BrowserSettings {
             "device": self.device,
             "zoom": self.zoom,
             "externalLinks": self.external_links,
+            "engine": self.engine,
             "agentLoginConfirm": self.agent_login_confirm,
         })
     }
@@ -905,6 +916,8 @@ impl Settings {
                 "browser.agentLoginConfirm" => {
                     self.browser.agent_login_confirm = value == &Value::Bool(true)
                 }
+                // `chromiumEngine` is only ever false.
+                "browser.engine" => self.browser.engine = ENGINES[0].0,
                 _ => {}
             }
         }
@@ -1283,6 +1296,7 @@ mod tests {
         let off = Settings::from_json(&json!({"bypassPermissions": false}));
         assert!(!off.bypass_permissions && off.keep_awake);
         let browser = BrowserSettings {
+            engine: "chromium",
             search: SearchEngine::Naver,
             start_page: Some("https://buzzle.tools".into()),
             device: "mobile".into(),

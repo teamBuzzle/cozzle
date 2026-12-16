@@ -26,7 +26,7 @@ use objc2_foundation::NSString;
 /// one is refused before anything is loaded. `the_engine_version_matches_the_crate` ties it to
 /// the crate in Cargo.lock; `scripts/chromium-runtime.sh` reads it from here.
 pub const VERSION: &str = "158.0.7";
-const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
 const HELPER: &str = "cozzle Helper";
 /// The profile subfolder of the default session.
@@ -53,22 +53,55 @@ thread_local! {
     static PUMPING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether new browser tabs use Chromium: a developer switch, read once. There is no setting yet.
+/// Whether new browser tabs use Chromium. Read once: the engine can only be loaded at startup.
 pub fn requested() -> bool {
     static REQUESTED: OnceLock<bool> = OnceLock::new();
-    *REQUESTED.get_or_init(|| std::env::var("COZZLE_CHROMIUM").is_ok_and(|value| value == "1"))
+    *REQUESTED.get_or_init(|| {
+        forced().unwrap_or_else(|| crate::settings::Settings::load().browser.engine == "chromium")
+    })
+}
+
+/// The developer switch `COZZLE_CHROMIUM` of debug builds, which goes over the setting: 1 is on, 0 off.
+fn forced() -> Option<bool> {
+    let value = std::env::var("COZZLE_CHROMIUM").ok().filter(|_| cfg!(debug_assertions))?;
+    match value.as_str() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether new tabs open in Chromium. When it is on but could not be loaded (not downloaded yet, or
+/// too old), they open in the system web view and the settings say why. Once it is loaded there is no
+/// way back: a tab that cannot start the engine fails instead of changing the engine.
+pub fn is_usable() -> bool {
+    let is_forced = forced() == Some(true);
+    is_forced || (matches!(loaded(), Some(Ok(()))) && crate::policy::current().chromium_engine())
+}
+
+/// Whether the engine was loaded at startup, or why not. None when Chromium tabs were off then.
+pub fn loaded() -> Option<Result<(), String>> {
+    LOADED.get().cloned()
 }
 
 /// Loads the engine's library when Chromium tabs are on. `main` calls it before any other thread
 /// exists: while it loads, the library replaces the process's memory allocator, and a thread that
-/// frees memory in that moment crashes the app. Nothing of the engine runs until `start`.
+/// frees memory in that moment crashes the app. Nothing of the engine runs until `start`. The
+/// organization's policy is checked there and not here, because reading it may start a thread.
 pub fn preload() {
     if requested() {
         LOADED.get_or_init(|| {
+            // For the reason the settings show when this fails.
+            crate::i18n::set(crate::settings::Settings::load().language);
+            crate::cef_store::prepare()?;
             let frameworks = frameworks_dir().ok_or("Chromium tabs need cozzle to run from its app bundle")?;
             check_runtime(&frameworks)?;
             load(&frameworks)
         });
+    } else if forced().is_none()
+        && let Err(error) = crate::cef_store::clear_bundle()
+    {
+        eprintln!("cozzle: {error}");
     }
 }
 
@@ -81,6 +114,9 @@ pub fn running() -> bool {
 pub fn start() -> Result<(), String> {
     if STOPPED.load(Ordering::Relaxed) {
         return Err("the Chromium engine is already stopped".into());
+    }
+    if !crate::policy::current().chromium_engine() {
+        return Err(crate::i18n::tr("chromium.error.policy").into());
     }
     if let Some(result) = STARTED.with_borrow(Clone::clone) {
         return result;
@@ -123,13 +159,13 @@ fn try_start() -> Result<(), String> {
     let started =
         initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut());
     if started != 1 {
-        return Err("the Chromium engine did not start; another cozzle may be using its profile".into());
+        return Err(crate::i18n::tr("chromium.error.start").into());
     }
     Ok(())
 }
 
 /// `Contents/Frameworks` of the running app bundle.
-fn frameworks_dir() -> Option<PathBuf> {
+pub fn frameworks_dir() -> Option<PathBuf> {
     frameworks_of(&std::env::current_exe().ok()?.canonicalize().ok()?)
 }
 
@@ -156,11 +192,11 @@ fn check_runtime(frameworks: &Path) -> Result<(), String> {
 }
 
 /// The framework's version is `<VERSION>.<build>`.
-fn version_matches(found: &str) -> bool {
+pub fn version_matches(found: &str) -> bool {
     found.strip_prefix(VERSION).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-fn framework_version(framework: &Path) -> Option<String> {
+pub fn framework_version(framework: &Path) -> Option<String> {
     let plist = framework.join("Resources/Info.plist");
     // SAFETY: Foundation public API; a missing or broken file gives nil.
     unsafe {
@@ -189,7 +225,7 @@ fn load(frameworks: &Path) -> Result<(), String> {
     // SAFETY: a NUL-terminated path to the library inside our own bundle, checked above.
     let loaded = unsafe { load_library(Some(&*path.as_ptr().cast())) };
     if loaded != 1 {
-        return Err("the Chromium engine could not be loaded".into());
+        return Err(crate::i18n::tr("chromium.error.damaged").into());
     }
     // Picks the interface version for every later call.
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
@@ -203,7 +239,7 @@ fn profile_dir() -> Option<PathBuf> {
 }
 
 /// Cookies and site data are private: nobody else may read the folder.
-fn make_private_dir(dir: &Path) -> Result<(), String> {
+pub fn make_private_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     const OWNER_ONLY: u32 = 0o700;
     let failed = |e: std::io::Error| format!("could not make {}: {e}", dir.display());
