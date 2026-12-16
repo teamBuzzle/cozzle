@@ -1345,6 +1345,7 @@
   "debug.console": "デバッグコンソール",
   "debug.start_hint": "F9 でブレークポイント、F5 で開始",
   "app.ask.card_debug_eval": "{agent} がデバッガーで式を評価しようとしています",
+  "app.ask.card_engine": "{agent} がブラウザエンジンを変更しようとしています",
   "app.ask.card_restore": "{agent} がチェックポイントを復元しようとしています",
   "app.ask.no_input": "入力なし",
   "app.agent.answer_first": "エージェントが回答を待っています。先に答えてください",

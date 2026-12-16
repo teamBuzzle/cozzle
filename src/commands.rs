@@ -596,6 +596,8 @@ impl CozzleApp {
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => self.debug_command(&args, me, &reply, cx),
+            // Like `debug`: the card names the asking tab only when it proved itself.
+            Some("browser") if args.word(1) == Some("engine") => self.engine_command(&args, me, &reply, cx),
             Some("browser") => {
                 // A caller that only names its tab could name one whose project asks for less.
                 let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
@@ -1505,6 +1507,41 @@ impl CozzleApp {
         )
     }
 
+    /// `browser engine [status|use <system|chromium>|install|remove]`. Every change is the user's decision,
+    /// on the request card.
+    fn engine_command(&mut self, args: &Args, me: Option<(usize, usize)>, reply: &Reply, cx: &mut Context<Self>) -> Answer {
+        let verb = args.word(2).unwrap_or("status").to_owned();
+        let value = args.word(3).map(str::to_owned);
+        if verb == "status" {
+            return Answer::Now(Ok(self.chromium_json()));
+        }
+        if let Err(error) = Self::check_engine_change(&verb, value.as_deref()) {
+            return Answer::Now(Err(error));
+        }
+        let tab = self.caller_id(me);
+        let mut lines = vec![["browser engine", &verb, value.as_deref().unwrap_or_default()].join(" ").trim_end().to_owned()];
+        lines.extend(self.chromium_json()["detail"].as_str().map(str::to_owned));
+        let title = crate::i18n::tr_args("app.ask.card_engine", &[("agent", &self.asker(tab, cx))]);
+        let (asking, reply) = (reply.clone(), reply.clone());
+        let approval = super::approval::Approval { kind: "cozzle-engine:", title, lines };
+        let decision = self.ask_user(approval, tab, move || !asking.is_closed(), cx);
+        cx.spawn(async move |this, cx| {
+            use super::approval::Decision;
+            let result = match decision.await {
+                Decision::Allowed | Decision::AllowedForTab => {
+                    this.update(cx, |this, cx| this.change_engine(&verb, value.as_deref(), cx))
+                }
+                Decision::Denied => Ok(Err("the user declined the change of the browser engine".into())),
+                Decision::Unanswered => Ok(Err("not answered".into())),
+            };
+            if let Ok(result) = result {
+                reply.try_send(result).ok();
+            }
+        })
+        .detach();
+        Answer::Later
+    }
+
     /// `checked`: (tab id, whether a saved login was filled in its document), once the fill check
     /// below has run; None on the first call.
     /// `confirm`: the caller's own settings ask before a saved login is used.
@@ -1528,9 +1565,6 @@ impl CozzleApp {
         // 설치한 확장·사용자 스크립트 목록. 브라우저 탭이 없어도 된다. 설치는 사용자만 한다.
         if op == "extensions" {
             return Answer::Now(Ok(crate::extensions::list_json()));
-        }
-        if op == "engine" {
-            return Answer::Now(self.chromium_command(args.word(2), args.word(3), cx));
         }
         // 모든 탭이 같은 내려받기 폴더·목록을 쓴다.
         if op == "downloads" {

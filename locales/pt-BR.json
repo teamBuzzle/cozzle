@@ -1345,6 +1345,7 @@
   "debug.console": "Console de depuração",
   "debug.start_hint": "F9 define um ponto de interrupção, F5 inicia",
   "app.ask.card_debug_eval": "{agent} quer avaliar no depurador",
+  "app.ask.card_engine": "{agent} quer mudar o motor do navegador",
   "app.ask.card_restore": "{agent} quer restaurar um ponto de verificação",
   "app.ask.no_input": "Sem entrada",
   "app.agent.answer_first": "O agente aguarda sua resposta. Responda primeiro",

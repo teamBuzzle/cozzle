@@ -234,7 +234,7 @@ cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern
 cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending request
 cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first)
 cozzle browser engine                    # engine of new tabs, and the state, version and size of the optional Chromium engine
-cozzle browser engine use <system|chromium>   # for tabs opened after the next start of cozzle
+cozzle browser engine use <system|chromium>   # waits for the user on the request card, like install and remove; for tabs opened after the next start of cozzle
 cozzle browser engine install           # download the Chromium engine (runs in the background; check with `browser engine`)
 cozzle browser engine remove            # delete it and go back to the system web view
 cozzle browser text [--max 8000]

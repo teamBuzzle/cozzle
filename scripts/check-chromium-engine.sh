@@ -1,5 +1,5 @@
 #!/bin/sh
-# Goes through what a user does with the optional Chromium engine, with a temp HOME and a copy of the
+# Goes through the life of the optional Chromium engine, with a temp HOME and a copy of the
 # app (macOS on Apple silicon): choose it, download it, restart, update cozzle, repair a damaged engine,
 # and remove it. The download is the real one (141 MB) unless CHECK_ENGINE_STORE is set.
 #
@@ -104,16 +104,32 @@ sealed() { codesign --verify --deep --strict "$app" 2>/dev/null; }
 start "$tmp/ws"
 expect "system missing" "a new install"
 tab_is system "the system web view is the default"
-b engine use chromium >/dev/null
+for change in "use chromium" install remove; do
+  b engine $change >/dev/null 2>&1 &
+  asking=$!
+  sleep 2
+  kill -0 "$asking" 2>/dev/null || fail "engine $change: did not wait for the user"
+  expect "system missing" "engine $change without the user's answer"
+  kill "$asking"
+  wait "$asking" 2>/dev/null || true
+done
+echo "ok the command changes nothing without the user"
+stop
+# The user's choice in the settings. No script can answer the card in a release build.
+choose() { check_settings '{"systemNotifications": false, "language": "en", "browser": {"engine": "'"$1"'"}}'; }
+choose chromium
+start "$tmp/ws"
 expect "chromium missing" "chosen, not downloaded"
 tab_is system "nothing changes before the download"
+stop
 if [ -n "${CHECK_ENGINE_STORE:-}" ]; then
-  stop
   mkdir -p "$store"
   cp -Rc "$CHECK_ENGINE_STORE/" "$store/"
   start "$tmp/ws"
 else
-  b engine install >/dev/null
+  # With an engine of another version there, cozzle gets its own without being asked.
+  mkdir -p "$store/0"
+  start "$tmp/ws"
   n=0
   while state | grep -q "downloading\|checking"; do
     n=$((n + 1))
@@ -124,6 +140,7 @@ else
   echo "ok downloaded and checked in about ${n}s"
   tab_is system "no Chromium tab before the restart"
   stop
+  rm -rf "$store/0"
   start "$tmp/ws"
 fi
 expect "chromium in-use" "after the restart"
@@ -142,7 +159,12 @@ until [ "$(bad_tabs | wc -l)" -gt "$before" ]; do
 done
 stays_refused "a bad certificate is refused in a window a page opened" "$(bad_tabs | sort -n | tail -1)"
 ! sealed || fail "the engine is in the bundle, yet the seal did not change"
-sleep 3 # the open tabs are saved with a delay
+n=0 # the open tabs are saved with a delay
+until [ "$(grep -oF "$bad_url" "$tmp/home/.config/cozzle/session.json" | wc -l)" -eq 3 ]; do
+  n=$((n + 1))
+  [ $n -le 60 ] || fail "the open tabs are not saved"
+  sleep 1
+done
 stop
 
 fresh_app # what the updater does: the bundle is replaced, the engine is gone
@@ -169,12 +191,12 @@ start "$tmp/ws"
 expect "chromium failed" "both copies changed"
 [ ! -e "$framework" ] || fail "a changed engine stays in the app"
 tab_is system "a changed engine is never loaded"
-b engine remove >/dev/null
-expect "system missing" "removed"
-[ ! -e "$store" ] || fail "the engine is still on the disk"
 stop
+choose system
 start "$tmp/ws"
-tab_is system "the system web view again after removing the engine"
+expect "system installed" "turned off"
+[ ! -e "$framework" ] || fail "the engine is still in the app"
+tab_is system "the system web view again after turning Chromium off"
 stop
-sealed || fail "the app's signature is not intact after removing the engine"
+sealed || fail "the app's signature is not intact after turning Chromium off"
 echo "ok the app's signature is intact again"

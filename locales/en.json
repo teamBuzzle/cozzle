@@ -1345,6 +1345,7 @@
   "debug.console": "Debug Console",
   "debug.start_hint": "F9 sets a breakpoint, F5 starts",
   "app.ask.card_debug_eval": "{agent} wants to evaluate in the debugger",
+  "app.ask.card_engine": "{agent} wants to change the browser engine",
   "app.ask.card_restore": "{agent} wants to restore a checkpoint",
   "app.ask.no_input": "No input",
   "app.agent.answer_first": "The agent waits for your answer. Answer it first",

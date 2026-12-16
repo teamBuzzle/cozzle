@@ -117,25 +117,31 @@ impl CozzleApp {
         (!is_allowed).then(|| tr("chromium.error.policy").into())
     }
 
-    /// `browser engine [status|use <system|chromium>|install|remove]`.
-    pub(crate) fn chromium_command(
+    /// Whether `browser engine <verb> <value>` is a change that can be made here.
+    pub(crate) fn check_engine_change(verb: &str, value: Option<&str>) -> Result<(), String> {
+        match (verb, value) {
+            ("use", Some("system")) => Ok(()),
+            // Also while the policy forbids the engine.
+            ("remove", None) if IS_AVAILABLE => Ok(()),
+            ("use", Some("chromium")) | ("install" | "remove", None) => Self::chromium_refusal().map_or(Ok(()), Err),
+            _ => Err("browser engine [status|use <system|chromium>|install|remove]".into()),
+        }
+    }
+
+    /// Makes the change of `browser engine`, once the user allowed it on the card. The policy may have
+    /// changed while the card waited, so it is checked again.
+    pub(crate) fn change_engine(
         &mut self,
-        verb: Option<&str>,
+        verb: &str,
         value: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        match (verb, value) {
-            (None | Some("status"), _) => return Ok(self.chromium_json()),
-            (Some("use"), Some("system")) => self.use_engine("system", cx),
-            (Some("use"), Some("chromium")) => {
-                Self::chromium_refusal().map_or(Ok(()), Err)?;
-                self.use_engine("chromium", cx);
-            }
-            (Some("install"), _) => self.install_chromium(cx)?,
-            (Some("remove"), _) => self.remove_chromium(cx)?,
-            _ => return Err("browser engine [status|use <system|chromium>|install|remove]".into()),
+        Self::check_engine_change(verb, value)?;
+        match verb {
+            "install" => self.install_chromium(cx)?,
+            "remove" => self.remove_chromium(cx)?,
+            _ => self.use_engine(if value == Some("chromium") { "chromium" } else { "system" }, cx),
         }
-        // An agent may have done this, so the user sees it.
         #[cfg(chromium)]
         {
             let now = describe(&state(self.user_settings.browser.engine == "chromium"));
@@ -153,12 +159,12 @@ impl CozzleApp {
     }
 
     #[cfg(not(chromium))]
-    fn chromium_json(&self) -> Value {
+    pub(crate) fn chromium_json(&self) -> Value {
         json!({ "engine": "system", "available": false })
     }
 
     #[cfg(chromium)]
-    fn chromium_json(&self) -> Value {
+    pub(crate) fn chromium_json(&self) -> Value {
         let engine = self.user_settings.browser.engine;
         let state = state(engine == "chromium");
         json!({

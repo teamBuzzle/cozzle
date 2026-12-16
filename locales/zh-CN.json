@@ -1345,6 +1345,7 @@
   "debug.console": "调试控制台",
   "debug.start_hint": "F9 设置断点,F5 开始",
   "app.ask.card_debug_eval": "{agent} 想在调试器中求值",
+  "app.ask.card_engine": "{agent} 想更改浏览器引擎",
   "app.ask.card_restore": "{agent} 想恢复一个检查点",
   "app.ask.no_input": "没有输入",
   "app.agent.answer_first": "智能体正在等待你的回答，请先回答",

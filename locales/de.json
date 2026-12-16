@@ -1345,6 +1345,7 @@
   "debug.console": "Debugkonsole",
   "debug.start_hint": "F9 setzt einen Haltepunkt, F5 startet",
   "app.ask.card_debug_eval": "{agent} möchte im Debugger auswerten",
+  "app.ask.card_engine": "{agent} möchte die Browser-Engine ändern",
   "app.ask.card_restore": "{agent} möchte einen Prüfpunkt wiederherstellen",
   "app.ask.no_input": "Keine Eingabe",
   "app.agent.answer_first": "Der Agent wartet auf Ihre Antwort. Antworten Sie zuerst",

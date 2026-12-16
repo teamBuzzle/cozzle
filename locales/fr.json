@@ -1345,6 +1345,7 @@
   "debug.console": "Console de débogage",
   "debug.start_hint": "F9 place un point d’arrêt, F5 démarre",
   "app.ask.card_debug_eval": "{agent} veut évaluer dans le débogueur",
+  "app.ask.card_engine": "{agent} veut changer le moteur du navigateur",
   "app.ask.card_restore": "{agent} veut restaurer un point de contrôle",
   "app.ask.no_input": "Aucune entrée",
   "app.agent.answer_first": "L’agent attend votre réponse. Répondez-lui d’abord",

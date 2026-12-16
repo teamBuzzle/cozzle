@@ -232,7 +232,7 @@ cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> |
 cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
 cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기)
 cozzle browser engine                    # 새 탭의 엔진, 선택 설치하는 Chromium 엔진의 상태·버전·용량
-cozzle browser engine use <system|chromium>   # cozzle을 다시 켠 뒤 여는 탭부터 적용
+cozzle browser engine use <system|chromium>   # install·remove처럼 요청 카드에서 사용자의 허락을 기다림. cozzle을 다시 켠 뒤 여는 탭부터 적용
 cozzle browser engine install           # Chromium 엔진 내려받기(뒤에서 받음, `browser engine`으로 확인)
 cozzle browser engine remove            # 엔진을 지우고 시스템 웹뷰로 돌아가기
 cozzle browser text [--max 8000]
