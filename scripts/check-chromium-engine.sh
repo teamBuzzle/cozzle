@@ -15,6 +15,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -eq 1 ] || { echo "usage: $0 <cozzle.app>" >&2; exit 2; }
 source_app=$(cd "$1" && pwd)
 tmp=$(mktemp -d)
+# Checks that the app has a name of its own, and removes what it leaves in the real home.
+CHECK_CHROMIUM=$source_app
 . "$root/scripts/check-lib.sh"
 fail() { echo "check-chromium-engine: $*" >&2; tail -5 "$tmp/app.log" >&2 2>/dev/null || true; exit 1; }
 app=$tmp/cozzle.app
@@ -45,6 +47,8 @@ unset COZZLE_CHROMIUM
 
 b() { "$app_cli" browser "$@"; }
 start() { # [folder]; without one the app restores its tabs
+  # A helper shell of the new app would write the last app's address first.
+  unset COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI
   rm -rf "$tmp/lock" "$tmp/env"
   mkdir -p "$tmp/run"
   HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run "$bin/cozzle" "$@" > "$tmp/app.log" 2>&1 &
