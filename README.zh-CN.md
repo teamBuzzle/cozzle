@@ -214,6 +214,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 代理可以用 `cozzle git` 和 `cozzle pr` 提交、推送和创建拉取请求；每次改动都会先征得你的同意（[详情](docs/wiki/Cozzle-CLI.md)）。
 - 智能体在打开新标签页之前，会先接着用自己闲置的标签页。你打开的、正在看的或操作过的标签页不受影响（[详情](docs/wiki/Cozzle-CLI.md#reused-tabs)）。
 - 代理可以用 `cozzle settings set` 更改设置。关闭粘贴确认等削弱保护的更改，要等你选择 **允许** 才会生效（[详情](docs/wiki/Cozzle-CLI.md#change-settings)）。
+- 代理可以使用你用的功能：Git 操作、文件、拉取请求、断点、语言服务器和已保存的登录信息。删除、发布或安装的操作要等你允许后才执行（[详情](docs/wiki/Cozzle-CLI.md#other-commands)）。
 - 状态栏显示每个运行中代理的模型、剩余上下文和套餐额度：5 小时、每周、按模型的每周额度和额外用量。
 - 代理工作时电脑不会睡眠。跳过权限确认是一个可选开关，默认关闭。
 

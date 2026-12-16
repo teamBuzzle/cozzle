@@ -214,6 +214,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 - Os agentes fazem commit, push e abrem pull requests com `cozzle git` e `cozzle pr`; cada mudança espera antes a sua permissão ([detalhes](docs/wiki/Cozzle-CLI.md)).
 - Os agentes reaproveitam uma aba que deixaram parada antes de abrir outra. As abas que você abriu, está vendo ou usou continuam suas ([detalhes](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Os agentes alteram ajustes com `cozzle settings set`. Uma alteração que enfraquece uma proteção, como o aviso ao colar, espera você escolher **Permitir** ([detalhes](docs/wiki/Cozzle-CLI.md#change-settings)).
+- Os agentes podem usar o mesmo que você: ações do Git, arquivos, pull requests, pontos de interrupção, servidores de linguagem e logins salvos. O que apaga, publica ou instala algo espera a sua permissão ([detalhes](docs/wiki/Cozzle-CLI.md#other-commands)).
 - A barra de status mostra o modelo, o contexto restante e os limites do plano de cada agente em execução: 5 horas, semanal, semanal por modelo e uso extra.
 - O computador não entra em repouso enquanto um agente trabalha. Pular pedidos de permissão é uma chave opcional, desligada por padrão.
 

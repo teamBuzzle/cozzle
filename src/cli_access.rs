@@ -94,12 +94,34 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("settings describe", Read),
         ("settings set", Asks),
         ("settings unset", Asks),
+        ("files new", Asks),
+        ("files rename", Asks),
+        ("files copy", Asks),
+        ("files move", Asks),
+        ("files trash", Asks),
+        ("files reveal", Act),
+        ("files replace", Asks),
+        ("language list", Read),
+        ("language install", Asks),
+        ("language retry", Asks),
+        ("language trust", Asks),
+        ("language untrust", Act),
+        ("language local", Asks),
+        ("update status", Read),
+        ("update install", Asks),
+        ("update restart", Asks),
+        ("notifications list", Read),
+        ("notifications read", Asks),
+        ("notifications clear", Asks),
+        // `cli_actions::ACTIONS` says which ones ask.
+        ("action list", Read),
+        ("action run", Asks),
         ("tab", Read),
         ("tab list", Read),
         ("tab read", Read),
         ("tab status", Read),
         ("tab cwd", Read),
-        ("tab new", Act),
+        ("tab new", Asks),
         ("tab split", Act),
         ("tab unsplit", Act),
         ("tab run", Asks),
@@ -116,15 +138,16 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("workspace list", Read),
         ("workspace open", Act),
         ("workspace select", Act),
+        ("workspace move", Act),
         ("workspace close", Act),
         ("worktree", Read),
         ("worktree list", Read),
         ("worktree diff", Read),
         ("worktree compare", Act),
         ("worktree new", Act),
-        ("worktree take", Act),
-        ("worktree merge", Act),
-        ("worktree remove", Act),
+        ("worktree take", Asks),
+        ("worktree merge", Asks),
+        ("worktree remove", Asks),
         ("checkpoint list", Read),
         ("checkpoint diff", Read),
         ("checkpoint restore", Asks),
@@ -142,6 +165,10 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("debug stack", Read),
         ("debug vars", Read),
         ("debug eval", Asks),
+        ("debug breakpoints", Read),
+        ("debug break", Asks),
+        ("debug watch", Asks),
+        ("debug unwatch", Act),
         ("browser", Read),
         ("browser info", Read),
         ("browser tabs", Read),
@@ -164,7 +191,10 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser back", Act),
         ("browser forward", Act),
         ("browser reload", Act),
+        // Only tells how to use it.
         ("browser session", Act),
+        ("browser session delete", Asks),
+        ("browser clear-data", Asks),
         ("browser device", Act),
         ("browser click", Act),
         ("browser hover", Act),
@@ -187,6 +217,9 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser otp", Asks),
         ("browser login", Asks),
         ("browser login save", Asks),
+        ("browser login edit", Asks),
+        ("browser login delete", Asks),
+        ("browser login never", Act),
         ("team", Internal),
         ("open-url", Internal),
         ("ask", Internal),
@@ -269,6 +302,55 @@ impl CozzleApp {
                 }
             };
             reply.try_send(result).ok();
+        })
+        .detach();
+        Answer::Later
+    }
+
+    /// `ask_first` about something on disk. `look` reads it in the background: the lines of the card and a hash
+    /// of all the content the answer is about. It looks again after the answer, and `run` follows only when
+    /// nothing differs, with that hash. What `look` cannot read is refused.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ask_about(
+        &mut self,
+        what: String,
+        title: String,
+        caller: Caller,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        look: impl Fn() -> Result<(Vec<String>, Vec<u8>), String> + Clone + Send + 'static,
+        run: impl FnOnce(&mut Self, &[u8], &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
+    ) -> Answer {
+        cx.spawn_in(window, async move |this, cx| {
+            let again = look.clone();
+            let seen = match cx.background_spawn(async move { look() }).await {
+                Ok(seen) => seen,
+                Err(error) => {
+                    reply.try_send(Err(error)).ok();
+                    return;
+                }
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.ask_first(what, title, seen.0.clone(), caller.clone(), reply, window, cx, move |_, reply, window, cx| {
+                    let reply = reply.clone();
+                    cx.spawn_in(window, async move |this, cx| {
+                        let done = match cx.background_spawn(async move { again() }).await {
+                            Ok(now) if now == seen => {
+                                this.update_in(cx, |this, window, cx| caller.acts(|| run(this, &seen.1, &reply, window, cx)))
+                            }
+                            Ok(_) => Ok(Answer::Now(Err("it changed while the user was asked; try again".into()))),
+                            Err(error) => Ok(Answer::Now(Err(error))),
+                        };
+                        if let Ok(Answer::Now(result)) = done {
+                            reply.try_send(result).ok();
+                        }
+                    })
+                    .detach();
+                    Answer::Later
+                });
+            })
+            .ok();
         })
         .detach();
         Answer::Later
@@ -476,7 +558,8 @@ mod ui_tests {
             std::fs::remove_file(&mark).ok();
             let app = test_ui::open_app(cx, &[&repo.work]);
             let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
-            let mut cards = Vec::new();
+            app.front(cx, tab, "claude");
+            let (mut cards, before) = (Vec::new(), test_ui::audited("cli.approval").len());
             for (name, class) in COMMANDS.iter().filter(|(name, _)| !name.starts_with("browser")) {
                 if !matches!(class, Access::Read | Access::Asks) {
                     continue;
@@ -499,6 +582,10 @@ mod ui_tests {
             for name in tried {
                 assert!(cards.contains(name), "{name} showed no card: {cards:?}");
             }
+            let agent = serde_json::json!({ "kind": "agent", "agent": "claude" });
+            let answered = test_ui::audited("cli.approval").split_off(before);
+            assert!(answered.len() >= tried.len());
+            assert!(answered.iter().all(|(actor, at)| *actor == agent && *at == serde_json::json!(tab)), "{answered:?}");
         }
     }
 }

@@ -79,6 +79,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 ```
 cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <사이트>]
 cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
+cozzle tab new --container claude|codex  # 격리된 컨테이너에서 에이전트를 시작. 먼저 사용자에게 물음
 cozzle tab split <id>                            # 그 탭을 사용자 화면 옆 칸에 보입니다
 cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
 cozzle tab run <id|self> <명령>         # 입력 후 Enter
@@ -172,6 +173,7 @@ cozzle tab send 7 --keys ctrl-c
 cozzle workspace list
 cozzle workspace open <경로>
 cozzle workspace select <번호>   # 1부터
+cozzle workspace move <번호> --index N  # N번째 자리로(1부터). worktree는 저장소 아래에 남습니다
 cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 ```
 
@@ -185,9 +187,9 @@ cozzle worktree new [브랜치] --agent claude|codex [--prompt <글>|-] [--count
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [브랜치] [--stat]  # 기준 브랜치 이후의 변경
 cozzle worktree compare [브랜치...]     # 저장소 워크스페이스에 worktree마다 한 열씩
-cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사
-cozzle worktree merge <브랜치|self> [--close-others [--yes]]  # self: 이 worktree. 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
-cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree를 떼고 브랜치는 남깁니다
+cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사. 먼저 사용자에게 물음
+cozzle worktree merge <브랜치|self> [--close-others [--yes]]  # 먼저 사용자에게 물음. self: 이 worktree. 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
+cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree를 떼고 브랜치는 남깁니다. --yes로 커밋 안 한 변경까지 버릴 때는 먼저 사용자에게 물음
 ```
 
 브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다뤄요. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 열어요. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보내요. Git이 무시하는 파일이 있는 폴더도 휴지통으로 가요. 강제로 하는 것은 없어요.
@@ -255,7 +257,8 @@ cozzle browser dialog accept|dismiss [--text <글자>]   # 열린 대화상자�
 cozzle browser downloads                # url, 저장한 경로, state(내 다운로드 폴더)
 cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> | --gone <대상>] [--timeout 600000]  # 이미 참인 조건은 바로 실패
 cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
-cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기)
+cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기). 먼저 사용자에게 물음
+cozzle browser clear-data              # 모든 쿠키와 사이트 데이터를 지움. 먼저 사용자에게 물음
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림
@@ -301,6 +304,9 @@ cozzle browser logins                   # 사이트·아이디만, matchesTab
 cozzle browser login [--account 아이디] [--submit]   # 키체인에서 채우기
 cozzle browser otp [--submit]           # 2단계 인증 코드를 만들어 채우기
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <아이디> --password-stdin [--totp-secret-stdin]
+cozzle browser login edit --site <origin> --username <아이디> [--new-username <아이디>] [--note <글>] [--password-stdin [--totp-secret-stdin]]  # 먼저 사용자에게 물음
+cozzle browser login delete --site <origin> --username <아이디>  # 먼저 사용자에게 물음
+cozzle browser login never [--site <origin> [--off]]  # 로그인 저장을 묻지 않는 사이트
 ```
 
 > **알려진 문제**: Windows에서는 `login`이 저장한 로그인을 채우지 않고, 확장이 없어도 확장 스크립트 때문이라고 할 때가 있어요. 고칠 때까지는 `cozzle browser ask`로 사용자에게 로그인을 부탁하세요.
@@ -309,7 +315,7 @@ printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <
 - `login`·`otp`는 비밀번호와 코드를 돌려주지 않아요. 에이전트가 `eval`을 돌린 페이지에는 채우지 않으니, 다시 연 뒤 `eval`·`html`보다 먼저 `login`을 불러요.
 - 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`ask`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.
 - `login save`는 사용자가 에이전트에게 준 로그인을 저장해요. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절해요(다른 프로그램이 인자를 볼 수 있어요). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이에요. 사이트는 설정 화면처럼 origin으로 저장해요.
-- `login save`는 새 항목만 만들어요. 같은 사이트·아이디가 있으면 거절하고, 에이전트는 저장한 로그인을 고치거나 지우거나 읽지 못해요. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열려요. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장해요. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 물어요.[^logins]
+- `login save`는 새 항목만 만들어요. 같은 사이트·아이디가 있으면 거절해요. 있는 로그인은 `login edit`와 `login delete`로 바꾸고, 매번 내게 물어요. 저장한 비밀번호를 읽는 명령은 없고, `login edit`로 사이트를 바꿀 수 없어요. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열려요. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장해요. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 물어요.[^logins]
 
 ### 페이지 위에 그리기
 
@@ -478,14 +484,31 @@ cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
 cozzle git continue|skip|abort         # 멈춘 병합, 리베이스, 체리픽, 되돌리기
 cozzle git init | ignore <path>
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle files new <경로> [--folder] | rename <경로> <이름> | copy|move <경로> <폴더> | trash <경로>  # 먼저 사용자에게 물음
+cozzle files reveal <경로>
+cozzle files replace <글> <새 글> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # 바꿀 파일을 보이고 먼저 사용자에게 물음
+cozzle notifications list | read <id>|--all | clear  # read와 clear는 먼저 사용자에게 물음
+cozzle language list | untrust [folder] | local off  # 언어 서버
+cozzle language install|retry <id>     # 먼저 사용자에게 물음
+cozzle language trust [folder]         # 먼저 사용자에게 물음
+cozzle language local on               # 먼저 사용자에게 물음
+cozzle update status                   # cozzle 업데이트 상태
+cozzle update install | restart        # 먼저 사용자에게 물음
+cozzle action list                     # 팔레트·메뉴·단축키 동작 목록: action, label, available, asks_user, use(대신 쓸 명령)
+cozzle action run <동작>               # 보고 있는 화면에서 단축키를 누른 것과 같음. 끝내기, 디버그 시작·멈춤, 편집기에서 글을 고치는 동작은 먼저 사용자에게 물음
 cozzle panel agent [에이전트] # 그 에이전트 탭으로 에이전트 패널 열기
 cozzle debug status|stack|vars          # 사용자의 디버그 세션을 읽기만 함
 cozzle debug eval <식>                 # 먼저 사용자에게 물음
+cozzle debug breakpoints               # 중단점과 조사식 목록
+cozzle debug break <파일>:<줄> [--off]
+cozzle debug break <파일>:<줄> --if <조건>  # 먼저 사용자에게 물음
+cozzle debug watch <식>                # 먼저 사용자에게 물음
+cozzle debug unwatch <식>
 cozzle notify <제목> [내용]            # cozzle 알림 + 운영체제 알림
 cozzle guide                           # help, --help, -h도 같음
 ```
 
-무언가를 바꾸는 `git` 명령은 모두 먼저 사용자에게 물어요. 카드에는 명령, 저장소, 브랜치, 커밋, 파일, 푸시할 주소가 나와요. 푸시는 그 커밋만 그 주소로 보내요. 답하기 전에 하나라도 바뀌거나 목록에 있는 파일의 내용이 바뀌면 실행하지 않아요. 충돌로 멈춘 명령은 `done: false`와 파일 목록을 돌려줘요.
+무언가를 바꾸는 `git` 명령은 모두 먼저 사용자에게 물어요. 카드에는 명령, 저장소, 브랜치, 커밋, 파일, 푸시할 곳이 나와요. 답하기 전에 하나라도 바뀌거나 목록에 있는 파일의 내용이 바뀌면 실행하지 않아요. 충돌로 멈춘 명령은 `done: false`와 파일 목록을 돌려줘요.
 
 - `panel`은 `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림`, `설정`도 받아요. `sessions`·`세션`은 에이전트 구역의 세션을 열어요.
 - `debug status`, `debug stack`, `debug vars`는 사용자의 디버그 세션(상태, 멈춘 자리, 프레임, 고른 프레임의 변수)을 읽어요. `debug eval <식>`은 먼저 요청 카드로 묻고, **이 탭에서 허용**하면 그 탭이 닫히거나 새 디버그 세션이 시작될 때까지 묻지 않고 실행해요. 실행한 식은 디버그 콘솔에 보이고, 감사 기록에는 식 없이 결정만 남아요.

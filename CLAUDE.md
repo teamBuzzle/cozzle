@@ -17,6 +17,7 @@ Follow the rules in `.claude/rules/` every time. A change that breaks them is no
 | `.claude/rules/git-release.md` | When you commit, push or release |
 | `.claude/rules/code-quality.md` | When you write or review code |
 | `.claude/rules/status-dots.md` | When you add or change UI that shows a state |
+| `.claude/rules/agent-cli.md` | When you add or change a setting, action, menu entry or command |
 
 For branch, commit, pull request and review work, use the skills `.claude/skills/{new,commit-push,pr,pr-review,pr-review-apply}/SKILL.md` instead of running `git` and `gh` by hand.
 

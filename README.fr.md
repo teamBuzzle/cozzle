@@ -214,6 +214,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 - Les agents créent des commits, poussent et ouvrent des pull requests avec `cozzle git` et `cozzle pr` ; chaque modification attend d'abord votre accord ([détails](docs/wiki/Cozzle-CLI.md)).
 - Les agents reprennent un onglet qu'ils ont laissé inactif avant d'en ouvrir un autre. Les onglets que vous avez ouverts, regardez ou avez touchés restent les vôtres ([détails](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Les agents modifient les réglages avec `cozzle settings set`. Une modification qui affaiblit une protection, comme l'avertissement au collage, attend que vous choisissiez **Autoriser** ([détails](docs/wiki/Cozzle-CLI.md#change-settings)).
+- Les agents peuvent utiliser les mêmes fonctions que vous : actions Git, fichiers, pull requests, points d'arrêt, serveurs de langage et identifiants enregistrés. Ce qui supprime, publie ou installe quelque chose attend votre autorisation ([détails](docs/wiki/Cozzle-CLI.md#other-commands)).
 - La barre d'état affiche, pour chaque agent en cours, le modèle, le contexte restant et les quotas : 5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire.
 - L'ordinateur ne se met pas en veille pendant qu'un agent travaille. Ignorer les demandes d'autorisation est un interrupteur facultatif, désactivé par défaut.
 

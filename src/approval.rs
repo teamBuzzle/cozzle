@@ -101,6 +101,15 @@ impl Caller {
     pub(super) fn acts<R>(&self, f: impl FnOnce() -> R) -> R {
         crate::audit::acting((self.actor.clone(), self.tab), f)
     }
+
+    /// `acts` for an action. `Window::dispatch_action` defers the handler, so `acts` around it would end before
+    /// the handler runs. Deferred work runs in order: the caller is set just before it and cleared just after.
+    pub(super) fn dispatch(&self, action: Box<dyn Action>, window: &mut Window, cx: &mut App) {
+        let by = (self.actor.clone(), self.tab);
+        cx.defer(move |_| crate::audit::set_caller(Some(by)));
+        window.dispatch_action(action, cx);
+        cx.defer(|_| crate::audit::set_caller(None));
+    }
 }
 
 impl CozzleApp {

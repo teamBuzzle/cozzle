@@ -214,6 +214,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - Los agentes hacen commits, push y abren pull requests con `cozzle git` y `cozzle pr`; cada cambio espera antes tu permiso ([detalles](docs/wiki/Cozzle-CLI.md)).
 - Los agentes aprovechan una pestaña que dejaron inactiva antes de abrir otra. Las que tú abriste, miras o tocaste siguen siendo tuyas ([detalles](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Los agentes cambian ajustes con `cozzle settings set`. Un cambio que debilita una protección, como el aviso al pegar, espera a que elijas **Permitir** ([detalles](docs/wiki/Cozzle-CLI.md#change-settings)).
+- Los agentes pueden usar lo mismo que tú: acciones de Git, archivos, pull requests, puntos de interrupción, servidores de lenguaje e inicios de sesión guardados. Lo que borra, publica o instala algo espera tu permiso ([detalles](docs/wiki/Cozzle-CLI.md#other-commands)).
 - La barra de estado muestra, para cada agente en marcha, el modelo, el contexto restante y los límites del plan: 5 horas, semanal, semanal por modelo y uso adicional.
 - El equipo no entra en reposo mientras un agente trabaja. Omitir las confirmaciones de permisos es un interruptor opcional, desactivado por defecto.
 

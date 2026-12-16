@@ -214,6 +214,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 - Agenten committen, pushen und öffnen Pull Requests mit `cozzle git` und `cozzle pr`; jede Änderung wartet zuerst auf deine Erlaubnis ([Details](docs/wiki/Cozzle-CLI.md)).
 - Agenten nutzen einen Tab weiter, den sie nicht mehr brauchen, bevor sie einen neuen öffnen. Tabs, die du geöffnet hast, ansiehst oder benutzt hast, bleiben unberührt ([Details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agenten ändern Einstellungen mit `cozzle settings set`. Eine Änderung, die einen Schutz schwächt, etwa die Warnung beim Einfügen, wartet auf dein **Erlauben** ([Details](docs/wiki/Cozzle-CLI.md#change-settings)).
+- Agenten können dieselben Funktionen nutzen wie du: Git-Aktionen, Dateien, Pull Requests, Haltepunkte, Sprachserver und gespeicherte Logins. Was löscht, veröffentlicht oder installiert, wartet auf deine Erlaubnis ([Details](docs/wiki/Cozzle-CLI.md#other-commands)).
 - Die Statusleiste zeigt für jeden laufenden Agenten Modell, verbleibenden Kontext und Plan-Limits: 5 Stunden, Woche, Woche pro Modell und Zusatznutzung.
 - Der Rechner bleibt wach, solange ein Agent arbeitet. Berechtigungsabfragen zu überspringen ist ein optionaler Schalter, standardmäßig aus.
 

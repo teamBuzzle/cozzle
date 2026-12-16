@@ -108,7 +108,10 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
     if cut {
         fs::rename(from, &to)
     } else {
-        copy_all(from, &to)
+        // Half a copy would be in the way of the next try. `to` was free.
+        copy_all(from, &to).inspect_err(|_| {
+            fs::remove_dir_all(&to).ok();
+        })
     }
     .map_err(|e| e.to_string())?;
     Ok(to)
@@ -200,15 +203,27 @@ fn already(path: &Path) -> String {
 }
 
 /// `path`의 부모 폴더가 실제로 `root` 안(같은 자리 포함)에 있고, `path`가 `root` 자신이 아닌지 본다.
-fn check(root: &Path, path: &Path) -> Result<(), String> {
-    let inside = path.file_name().is_some_and(|n| n != "..")
-        && matches!(
-            (dunce::canonicalize(root), path.parent().map(dunce::canonicalize)),
-            (Ok(root), Some(Ok(parent))) if parent.starts_with(&root)
-        );
-    inside
-        .then_some(())
-        .ok_or_else(|| tr("app.files.outside").into())
+/// Git's own folder is refused: what lies there runs as hooks.
+pub fn check(root: &Path, path: &Path) -> Result<(), String> {
+    real_place(root, path).map(|_| ())
+}
+
+/// Where `path` really is, with every link on the way to it followed but not `path` itself.
+pub fn real_place(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let find = || {
+        let name = path.file_name().filter(|n| *n != "..")?;
+        let real = dunce::canonicalize(path.parent()?).ok()?.join(name);
+        let root = dunce::canonicalize(root).ok()?;
+        let inside = real.strip_prefix(&root).ok().filter(|rest| !rest.as_os_str().is_empty())?;
+        let has_git = |rest: &Path| rest.components().any(|c| {
+            c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")
+        });
+        // Windows also takes a short name, such as `GIT~1`, and drops dots and spaces at the end.
+        let is_git =
+            has_git(inside) || dunce::canonicalize(path).is_ok_and(|full| full.strip_prefix(&root).is_ok_and(has_git));
+        (!is_git).then_some(real)
+    };
+    find().ok_or_else(|| tr("app.files.outside").into())
 }
 
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
@@ -282,8 +297,12 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         #[cfg(not(unix))]
         return Ok(());
     }
-    if !meta.is_dir() {
+    if meta.is_file() {
         return fs::copy(from, to).map(|_| ());
+    }
+    // Reading a pipe or a device can wait forever.
+    if !meta.is_dir() {
+        return Err(std::io::Error::other(format!("{} is not a file or folder", from.display())));
     }
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
@@ -393,6 +412,20 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Reading a pipe waits for a writer that may never come.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_not_copied() {
+        let root = temp();
+        fs::create_dir(root.join("dir")).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(root.join("dir/pipe")).status().expect("mkfifo runs");
+        assert!(made.success());
+        fs::create_dir(root.join("to")).unwrap();
+        assert!(paste(&root, &root.join("dir"), &root.join("to"), false).is_err());
+        assert!(!root.join("to/dir").exists(), "no half copy");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn refuses_outside_root() {
         let root = temp();
@@ -401,6 +434,7 @@ mod tests {
         assert!(create(&root, &outside, "a", false).is_err());
         assert!(create(&root, &root, "..", true).is_err());
         assert!(rename(&root, &root, "renamed").is_err());
+        assert!(create(&root, &root, ".GIT. ", true).is_err(), "Windows makes `.git` of it");
         assert!(paste(&root, &outside.join("x"), &root, false).is_err());
         assert!(trash(&root, &root).is_err());
         assert!(trash(&root, &outside.join("x")).is_err());

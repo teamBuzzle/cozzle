@@ -213,6 +213,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Agents commit, push and open pull requests with `cozzle git` and `cozzle pr`; every change waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md)).
 - Agents take over a tab they left idle before they open another one. A tab you opened, look at or touched stays yours ([details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agents change settings with `cozzle settings set`. A change that weakens a safeguard, such as the paste warning, waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#change-settings)).
+- Agents can use what you use: Git actions, files, pull requests, breakpoints, language servers and saved logins. What deletes, publishes or installs something waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#other-commands)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
 
