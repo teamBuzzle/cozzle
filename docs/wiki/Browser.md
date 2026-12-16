@@ -175,6 +175,8 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 - An extension with a toolbar action shows its popup with the **Open** button.
 - Installing an extension with the same name replaces the old one.
 - Changes to on and off apply when you reload the page.
+- cozzle fills no saved login, and offers to save none, on a site where a loaded extension runs page scripts, on Windows also where it has a site permission. The message names the extension. This covers the whole site, whatever path the extension names.
+- After a user script ran in a page, or after you turned off, deleted or replaced an extension, reload the page first. Their code stays in an open page until then.
 - cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.
 
 Agents can only list them, with `cozzle browser extensions`. If a page looks different than expected, check the extensions you turned on first.

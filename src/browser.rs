@@ -1157,6 +1157,7 @@ impl Browser {
         #[cfg(not(script_world))]
         let (load_marks, nav_marks) = (marks.clone(), marks.clone());
         // Read when a page is asked for: an extension that goes while the page begins may run in it.
+        // Left open: a second request, cancelled later, in the instant before the first one's commit arrives.
         let nav_gone = std::rc::Rc::new(Cell::new(0));
         let load_gone = nav_gone.clone();
         #[cfg(target_os = "windows")]
@@ -1389,7 +1390,8 @@ impl Browser {
                 return Err(crate::i18n::tr_args("logins.error.unknown_extension", &[("id", &unknown)]));
             }
         }
-        no_injected_scripts(crate::extensions::injects_into(self.profile(), url))
+        let names = crate::extensions::injectors(self.profile(), url);
+        no_injected_scripts(&names, crate::extensions::injects_into(self.profile(), url))
     }
 
     /// `open` with the Chromium engine.
@@ -4830,9 +4832,14 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
 /// 사용자 스크립트나 확장 content script가 이 주소에 들어갈 수 있으면 채우지 않는다.
 /// 그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
+///
+/// `names`: what is known to run there. `injected` without any: nothing is known for sure yet.
+fn no_injected_scripts(names: &[String], injected: bool) -> Result<(), String> {
+    if !names.is_empty() {
+        return Err(crate::i18n::tr_args("logins.error.injected", &[("name", &names.join(", "))]));
+    }
     if injected {
-        return Err(tr("logins.error.injected").into());
+        return Err(tr("logins.error.unchecked").into());
     }
     Ok(())
 }
@@ -5754,8 +5761,10 @@ mod tests {
 
     #[test]
     fn refuses_pages_with_injected_scripts() {
-        assert!(super::no_injected_scripts(false).is_ok());
-        assert!(super::no_injected_scripts(true).is_err());
+        assert!(super::no_injected_scripts(&[], false).is_ok());
+        let named = super::no_injected_scripts(&["Dark Reader".into(), "Wide Pages".into()], true);
+        assert!(named.unwrap_err().contains("Dark Reader, Wide Pages"));
+        assert!(super::no_injected_scripts(&[], true).is_err());
     }
 
     /// 값을 숨길 칸 판정(secret_field.js)을 node로 돌려 본다. node가 없으면 건너뛴다.

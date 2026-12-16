@@ -28,9 +28,27 @@ pub struct Extension {
     pub enabled: bool,
     /// 툴바 동작(action·browser_action)이 있다.
     pub has_action: bool,
-    /// Match patterns of the pages it can run code on (`reach`). macOS asks WebKit instead.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    reach: Vec<String>,
+    /// Match patterns of the pages it can run code on (`reach`).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    reach: Reach,
+}
+
+/// The sites an extension may run code on: match patterns, each group with the sites it leaves out.
+#[derive(Default)]
+struct Reach(Vec<(Vec<String>, Vec<String>)>);
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+impl Reach {
+    #[cfg(any(target_os = "windows", test))]
+    fn everywhere() -> Self {
+        Self(vec![(vec!["<all_urls>".to_owned()], Vec::new())])
+    }
+
+    fn covers(&self, url: &str) -> bool {
+        // Not `applies`: its globs for user scripts would also find a left-out site in the query.
+        let any = |patterns: &[String]| patterns.iter().any(|p| match_pattern(p, url));
+        self.0.iter().any(|(matches, excludes)| any(matches) && !any(excludes))
+    }
 }
 
 pub struct UserScript {
@@ -295,7 +313,7 @@ struct ProfileGate {
     /// Adds without an answer: how many, and whether the extension is still wanted when one lands.
     adding: HashMap<String, (usize, bool)>,
     /// Loaded extensions and the pages they reach.
-    loaded: HashMap<String, Vec<String>>,
+    loaded: HashMap<String, Reach>,
     /// How many went or were replaced (`gone`).
     gone: u32,
 }
@@ -304,7 +322,7 @@ struct ProfileGate {
 impl ProfileGate {
     fn reaches(&self, url: &str) -> bool {
         let unsure = !self.cleared || self.pending > 0 || !self.adding.is_empty();
-        unsure || self.loaded.values().any(|reach| applies(reach, &[], url))
+        unsure || self.loaded.values().any(|reach| reach.covers(url))
     }
 
     fn started(&mut self) {
@@ -345,7 +363,7 @@ impl ProfileGate {
 
     /// `reach` is None when WebView2 did not add it. Returns whether to keep it; an extension added
     /// but no longer wanted stays counted until its removal answers.
-    fn added(&mut self, id: String, reach: Option<Vec<String>>) -> bool {
+    fn added(&mut self, id: String, reach: Option<Reach>) -> bool {
         let (open, wanted) = self.adding.remove(&id).unwrap_or((1, false));
         if open > 1 {
             self.adding.insert(id.clone(), (open - 1, wanted));
@@ -353,7 +371,7 @@ impl ProfileGate {
         let Some(reach) = reach else {
             // Its files are new, but the old one may still be loaded and read them at any time.
             if let Some(old) = self.loaded.get_mut(&id) {
-                *old = vec!["<all_urls>".to_owned()];
+                *old = Reach::everywhere();
             }
             return false;
         };
@@ -432,7 +450,29 @@ pub fn user_script_code(url: &str) -> Option<String> {
 /// 로그인 정보를 채울 때 본다(그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다).
 #[cfg(target_os = "macos")]
 pub fn injects_into(_session: Option<&str>, url: &str) -> bool {
-    user_script_code(url).is_some() || webkit::injects_into(url)
+    webkit::injects_into(url) || !injectors(_session, url).is_empty()
+}
+
+/// Names of the user scripts and extensions that may run on `url`, for the message that says why nothing
+/// is filled.
+pub fn injectors(_session: Option<&str>, url: &str) -> Vec<String> {
+    // WebKit answers only for that very address, but a script stays when the page moves in place, also one
+    // that WebKit put into a page that was already open.
+    #[cfg(target_os = "macos")]
+    let runs = |e: &Extension| webkit::is_loaded(&e.id) && (e.reach.covers(url) || webkit::injects(&e.id, url));
+    #[cfg(target_os = "windows")]
+    let ids = if environment_allows() { webview2::reaching(_session, url) } else { Vec::new() };
+    #[cfg(target_os = "windows")]
+    let runs = |e: &Extension| ids.contains(&e.id);
+    #[cfg(target_os = "linux")]
+    let runs = |_: &Extension| false;
+    STORE.with_borrow(|store| names(store, crate::policy::current().user_scripts(), runs, url))
+}
+
+fn names(store: &Store, scripts_allowed: bool, runs: impl Fn(&Extension) -> bool, url: &str) -> Vec<String> {
+    let scripts = store.scripts.iter().filter(|s| scripts_allowed && s.enabled && applies(&s.matches, &s.excludes, url));
+    let extensions = store.extensions.iter().filter(|e| runs(e));
+    scripts.map(|s| s.name.clone()).chain(extensions.map(|e| e.name.clone())).collect()
 }
 
 /// Windows asks the loaded extensions' manifests, since WebView2 cannot say which pages an
@@ -545,7 +585,7 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
 /// The match patterns of every page an extension may run code on: its content scripts and its host
 /// permissions (any path, since a host permission covers the whole site). `activeTab` lets it run
 /// on whatever page the user invokes it on, so it counts as every page.
-fn reach(manifest: &Value) -> Vec<String> {
+fn reach(manifest: &Value) -> Reach {
     let strings = |value: &Value| -> Vec<String> {
         value
             .as_array()
@@ -557,24 +597,37 @@ fn reach(manifest: &Value) -> Vec<String> {
     // Whole sites: a script that started on one path stays when the page moves to another in place.
     let site = |pattern: &str| {
         let (scheme, rest) = pattern.split_once("://")?;
-        Some(format!("{scheme}://{}/*", rest.split('/').next().unwrap_or(rest)))
+        // Without the port, and in the small letters of an address, so that it never counts too little.
+        let host = rest.split('/').next().unwrap_or(rest).split(':').next().unwrap_or_default();
+        // An address writes other letters as `xn--`, so such a pattern counts as every page.
+        Some(if host.is_ascii() { format!("{scheme}://{}/*", host.to_ascii_lowercase()) } else { "<all_urls>".to_owned() })
     };
     let scripts = manifest["content_scripts"]
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|script| strings(&script["matches"]))
-        // A pattern that cannot be read counts as every page.
-        .map(|p| site(&p).unwrap_or_else(|| "<all_urls>".to_owned()));
+        .map(|script| {
+            // A pattern that cannot be read counts as every page.
+            let matches = strings(&script["matches"]).into_iter();
+            let matches = matches.map(|p| site(&p).unwrap_or_else(|| "<all_urls>".to_owned()));
+            // Only a site that is left out as a whole: the script never starts there.
+            let excludes = strings(&script["exclude_matches"]).into_iter().filter(|p| site(p).as_ref() == Some(p));
+            (matches.collect(), excludes.collect())
+        });
     let permissions = strings(&manifest["host_permissions"])
         .into_iter()
         .chain(strings(&manifest["permissions"]))
         .chain(strings(&manifest["optional_host_permissions"]))
+        // macOS asks WebKit instead. Counting permissions would turn fills off everywhere for extensions
+        // that declare no page script. Count them here as well once cozzle tells WebKit about its tabs.
+        .filter(|_| !cfg!(target_os = "macos"))
         .filter_map(|p| match p.as_str() {
-            "<all_urls>" | "activeTab" => Some("<all_urls>".to_owned()),
+            // The debugger reads any page without a site permission.
+            "<all_urls>" | "activeTab" | "debugger" => Some("<all_urls>".to_owned()),
             _ => site(&p),
         });
-    scripts.chain(permissions).collect()
+    let permissions = (permissions.collect(), Vec::new());
+    Reach(scripts.chain([permissions]).collect())
 }
 
 /// `__MSG_appName__`이면 기본 언어의 messages.json에서 찾는다(이름은 대소문자를 가리지 않는다).
@@ -1208,6 +1261,13 @@ mod webview2 {
         of(session).is_none_or(|profile| profile.gate.borrow().reaches(url))
     }
 
+    /// Ids of the loaded extensions that reach `url`.
+    pub fn reaching(session: Option<&str>, url: &str) -> Vec<String> {
+        let Some(profile) = of(session) else { return Vec::new() };
+        let gate = profile.gate.borrow();
+        gate.loaded.iter().filter(|(_, reach)| reach.covers(url)).map(|(id, _)| id.clone()).collect()
+    }
+
     pub fn gone(session: Option<&str>) -> u32 {
         of(session).map_or(0, |profile| profile.gate.borrow().gone)
     }
@@ -1240,7 +1300,8 @@ mod webview2 {
         let this = Rc::new(Profile {
             webview: found,
             loaded: RefCell::default(),
-            gate: RefCell::default(),
+            // Pages from before this check keep the stamp 0: another cozzle's extensions may run in them.
+            gate: RefCell::new(ProfileGate { gone: 1, ..Default::default() }),
         });
         PROFILES.with_borrow_mut(|profiles| profiles.insert(session.map(str::to_owned), this.clone()));
         this.gate.borrow_mut().started();
@@ -1280,7 +1341,7 @@ mod webview2 {
         // A manifest that cannot be read counts as reaching every page.
         let reach = super::read_manifest(dir)
             .map(|manifest| manifest.reach)
-            .unwrap_or_else(|_| vec!["<all_urls>".to_owned()]);
+            .unwrap_or_else(|_| super::Reach::everywhere());
         let id = id.to_owned();
         this.gate.borrow_mut().adding(id.clone());
         let answered = this.clone();
@@ -1364,6 +1425,17 @@ mod webkit {
             const { RefCell::new(None) };
         static CONTEXTS: RefCell<HashMap<String, Retained<WKWebExtensionContext>>> =
             RefCell::new(HashMap::new());
+        /// The newest load or unload of each extension. The answer of an older load is dropped, or an
+        /// extension removed or replaced meanwhile would run without being listed.
+        static TURNS: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
+    }
+
+    fn next_turn(id: &str) -> u32 {
+        TURNS.with_borrow_mut(|turns| {
+            let turn = turns.entry(id.to_owned()).or_default();
+            *turn += 1;
+            *turn
+        })
     }
 
     pub fn supported() -> bool {
@@ -1381,6 +1453,21 @@ mod webkit {
                 // SAFETY: 메인 스레드에서 부르고, url은 살아 있는 NSURL이다.
                 .any(|context| unsafe { context.hasInjectedContentForURL(&url) })
         })
+    }
+
+    /// Whether the extension `id` has content for this very address.
+    pub fn injects(id: &str, url: &str) -> bool {
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
+            return false;
+        };
+        CONTEXTS.with_borrow(|contexts| {
+            // SAFETY: on the main thread, with a live NSURL.
+            contexts.get(id).is_some_and(|context| unsafe { context.hasInjectedContentForURL(&url) })
+        })
+    }
+
+    pub fn is_loaded(id: &str) -> bool {
+        CONTEXTS.with_borrow(|contexts| contexts.contains_key(id))
     }
 
     /// 앱 하나에 하나. 처음 부를 때 만든다.
@@ -1432,7 +1519,11 @@ mod webkit {
             return;
         };
         let id = id.to_string();
+        let turn = next_turn(&id);
         let block = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
+            if TURNS.with_borrow(|turns| turns.get(&id) != Some(&turn)) {
+                return;
+            }
             // SAFETY: 웹킷이 넘긴 값은 nil이거나 살아 있는 객체다.
             let Some(extension) = (unsafe { extension.as_ref() }) else {
                 let why = unsafe { error.as_ref() }
@@ -1479,6 +1570,7 @@ mod webkit {
     }
 
     pub fn unload(id: &str) {
+        next_turn(id);
         let Some(context) = CONTEXTS.with_borrow_mut(|contexts| contexts.remove(id)) else {
             return;
         };
@@ -1579,6 +1671,10 @@ mod tests {
         ProfileGate, parse_header, reach, read_manifest, slug, tr, unpack, user_script_code,
     };
 
+    fn only(host: &str) -> super::Reach {
+        super::Reach(vec![(vec![format!("https://{host}/*")], Vec::new())])
+    }
+
     /// A fresh temp folder for one test, removed on drop.
     struct Temp(PathBuf);
 
@@ -1604,7 +1700,7 @@ mod tests {
 
     #[test]
     fn an_add_that_replaces_an_extension_counts_as_one_that_went() {
-        let reach = |host: &str| Some(vec![format!("https://{host}/*")]);
+        let reach = |host: &str| Some(only(host));
         let mut gate = ProfileGate::default();
         gate.cleared(Ok(false));
         gate.adding("x".into());
@@ -1647,7 +1743,7 @@ mod tests {
     #[test]
     fn a_reinstall_never_counts_less_than_what_may_run() {
         let page = "https://a.test/login";
-        let other = || Some(vec!["https://b.test/*".to_owned()]);
+        let other = || Some(only("b.test"));
         let mut gate = ProfileGate::default();
         gate.cleared(Ok(false));
         gate.adding("x".into());
@@ -1825,6 +1921,7 @@ mod tests {
         assert!(code.contains("maxWidth") && code.contains("\"Wide Pages\""), "{code}");
         assert!(user_script_code("https://other.test/").is_none());
         assert!(super::injects_into(None, "https://docs.example.test/a"));
+        assert_eq!(super::injectors(None, "https://docs.example.test/a"), ["Wide Pages"]);
         let list = list_json();
         assert_eq!(list["userScripts"][0]["file"], "wide-pages.user.js");
         assert_eq!(list["userScripts"][0]["enabled"], true);
@@ -1897,7 +1994,7 @@ mod tests {
         // An add without an answer counts; a refused add does not load anything.
         gate.adding("other".into());
         assert!(gate.reaches(page));
-        assert!(gate.added("other".into(), Some(vec!["https://b.test/*".into()])));
+        assert!(gate.added("other".into(), Some(only("b.test"))));
         assert!(!gate.reaches(page));
         assert!(gate.reaches("https://b.test/x"));
         gate.adding("refused".into());
@@ -1906,14 +2003,14 @@ mod tests {
         // Turned off while its add was out: it lands counted, and the caller removes it.
         gate.adding("late".into());
         gate.withdraw_all();
-        assert!(!gate.added("late".into(), Some(vec!["<all_urls>".into()])));
+        assert!(!gate.added("late".into(), Some(super::Reach::everywhere())));
         assert!(gate.reaches(page), "counted until the removal answers");
         gate.started();
         gate.removed("late", true, false);
         assert!(!gate.reaches(page));
         gate.adding("one".into());
         gate.withdraw("one");
-        assert!(!gate.added("one".into(), Some(vec![])));
+        assert!(!gate.added("one".into(), Some(Default::default())));
         // A failed removal keeps the extension counted; a working one drops it.
         gate.started();
         assert!(gate.reaches(page));
@@ -1938,16 +2035,41 @@ mod tests {
             "permissions": ["storage"],
         });
         let pages = reach(&manifest);
-        assert!(applies(&pages, &[], "https://a.test/app/x"));
+        assert!(pages.covers("https://a.test/app/x"));
         // Its script stays when the page moves to another path in place.
-        assert!(applies(&pages, &[], "https://a.test/login"));
-        assert!(!applies(&pages, &[], "https://b.a.test/app/x"));
+        assert!(pages.covers("https://a.test/login"));
+        assert!(!pages.covers("https://b.a.test/app/x"));
+        // A site left out as a whole stays free, a path that is left out does not.
+        let wide = serde_json::json!({ "content_scripts": [{
+            "matches": ["<all_urls>"], "exclude_matches": ["*://mail.test/*", "*://a.test/login*"],
+        }] });
+        assert!(!reach(&wide).covers("https://mail.test/login"));
+        assert!(reach(&wide).covers("https://a.test/in?next=https://mail.test/inbox"), "the host counts, not the query");
+        let odd = serde_json::json!({ "content_scripts": [{ "matches": ["https://A.test:443/*", "https://b.test:*/*"] }] });
+        assert!(reach(&odd).covers("https://a.test/") && reach(&odd).covers("https://b.test/"));
+        let umlaut = serde_json::json!({ "content_scripts": [{ "matches": ["https://b\u{fc}cher.test/*"] }] });
+        assert!(reach(&umlaut).covers("https://xn--bcher-kva.test/login"));
+        assert!(reach(&wide).covers("https://a.test/login"));
         // A host permission covers the whole site, whatever path it names.
-        assert!(applies(&pages, &[], "https://x.b.test/login"));
-        assert!(!applies(&pages, &[], "https://c.test/"));
+        assert_eq!(pages.covers("https://x.b.test/login"), !cfg!(target_os = "macos"));
+        assert!(!pages.covers("https://c.test/"));
         let active = serde_json::json!({ "permissions": ["activeTab"] });
-        assert!(applies(&reach(&active), &[], "https://any.test/"));
-        assert!(reach(&serde_json::json!({})).is_empty());
+        assert_eq!(reach(&active).covers("https://any.test/"), !cfg!(target_os = "macos"));
+        assert!(!reach(&serde_json::json!({})).covers("https://a.test/"));
+        // The message names the extension.
+        let extension = super::Extension {
+            id: "x".into(),
+            name: "Reader".into(),
+            version: String::new(),
+            icon: None,
+            enabled: true,
+            has_action: false,
+            reach: pages,
+        };
+        let store = Store { extensions: vec![extension], ..Default::default() };
+        let names = |url: &str| super::names(&store, true, |e| e.reach.covers(url), url);
+        assert_eq!(names("https://a.test/login"), ["Reader"]);
+        assert!(names("https://c.test/").is_empty());
     }
 
     #[test]
