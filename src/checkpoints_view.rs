@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use super::approval::{Approval, Decision};
 use super::*;
 use crate::checkpoints::{self as cp, Change, Checkpoint};
 
@@ -25,9 +26,10 @@ pub(super) struct Checkpoints {
     open: Option<(String, Option<Result<Vec<Change>, String>>)>,
     /// A restore is running.
     busy: bool,
-    /// Restore requests from agents, to give each ask card its own key.
-    asked: u64,
 }
+
+/// With more changed files than this, nobody reads the list, so an agent cannot ask for the restore.
+const CARD_FILES: usize = 1000;
 
 impl CozzleApp {
     fn tab_root(&self, tab: usize) -> Option<PathBuf> {
@@ -288,7 +290,8 @@ impl CozzleApp {
         }
     }
 
-    /// An agent asked to restore: the user answers on the ask card before anything changes.
+    /// An agent asked to restore: the user answers on the ask card before anything changes. The card names
+    /// every file; when the list is another one by the time of the answer, it asks again.
     fn ask_restore(
         &mut self,
         root: PathBuf,
@@ -297,61 +300,42 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
-        self.checkpoints.asked += 1;
-        let detail = format!(
-            "{} · {}",
-            checkpoint_title(&checkpoint),
-            crate::sessions::time_ago(at_time(checkpoint.at_ms))
-        );
-        let ask = json!({
-            "key": format!("cozzle-checkpoint:{}:{}", checkpoint.id, self.checkpoints.asked),
-            "tool": tr("app.checkpoints.restore"),
-            "detail": detail,
-            "questions": [],
-            "rule": false,
-            // Answered through the reply channel, not by typing into the terminal.
-            "background": true,
-        })
-        .to_string();
-        let (tx, rx) = smol::channel::unbounded();
-        self.receive_ask(Some(&ask), Some(tab), tx.clone(), cx);
+        let changes = {
+            let (root, id) = (root.clone(), checkpoint.id.clone());
+            move || cp::changes(&root, &id)
+        };
         cx.spawn(async move |this, cx| {
-            loop {
-                let answer = rx.recv().await.ok().and_then(Result::ok);
-                let answer = answer.as_ref().and_then(|v| v["answer"].as_str());
-                let go_on = this
-                    .update(cx, |this, cx| match answer {
-                        Some("allow") => {
-                            this.restore_checkpoint(
-                                root.clone(),
-                                checkpoint.id.clone(),
-                                tab,
-                                Some(reply.clone()),
-                                cx,
-                            );
-                            false
-                        }
-                        // The card's hold ended: hold it again while the agent still waits.
-                        Some("wait") if !reply.is_closed() => {
-                            this.receive_ask(Some(&ask), Some(tab), tx.clone(), cx);
-                            true
-                        }
-                        Some("deny") => {
-                            reply
-                                .try_send(Err("the user declined the restore".into()))
-                                .ok();
-                            false
-                        }
-                        _ => {
-                            reply.try_send(Err("not answered".into())).ok();
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !go_on {
-                    break;
+            let mut asked: Option<Vec<Change>> = None;
+            let error = loop {
+                let files = match cx.background_spawn({ let changes = changes.clone(); async move { changes() } }).await {
+                    Ok(files) if files.len() > CARD_FILES => {
+                        break format!("{} files changed since; ask the user to restore it in the side panel", files.len());
+                    }
+                    Ok(files) => files,
+                    Err(error) => break error,
+                };
+                if asked.as_ref() == Some(&files) {
+                    this.update(cx, |this, cx| this.restore_checkpoint(root, checkpoint.id, tab, Some(reply), cx)).ok();
+                    return;
                 }
-            }
+                let decision = this.update(cx, |this, cx| {
+                    let when = crate::sessions::time_ago(at_time(checkpoint.at_ms));
+                    // The agent wrote the prompt in the title; the id and the files say what would really change.
+                    let mut lines = vec![format!("{} · {when}", checkpoint_title(&checkpoint)), checkpoint.id.clone()];
+                    lines.extend(files.iter().map(|f| format!("{} {}", f.status, f.path)));
+                    let title = tr_args("app.ask.card_restore", &[("agent", &this.asker(Some(tab), cx))]);
+                    let asking = reply.clone();
+                    let approval = Approval { kind: "cozzle-checkpoint:", title, lines };
+                    this.ask_user(approval, Some(tab), move || !asking.is_closed(), cx)
+                });
+                let Ok(decision) = decision else { return };
+                match decision.await {
+                    Decision::Allowed | Decision::AllowedForTab => asked = Some(files),
+                    Decision::Denied => break "the user declined the restore".to_owned(),
+                    Decision::Unanswered => break "not answered".to_owned(),
+                }
+            };
+            reply.try_send(Err(error)).ok();
         })
         .detach();
     }
@@ -765,9 +749,11 @@ mod ui_tests {
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "agent broke it\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
         assert!(rx.try_recv().is_err(), "nothing changes before the user answers");
         let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
         app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
         let done = rx.try_recv().expect("answered").expect("restored");
         assert_eq!(done["files"], 1);
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
@@ -781,6 +767,7 @@ mod ui_tests {
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "keep me\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
         let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
         app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
         assert!(rx.try_recv().expect("answered").is_err());
@@ -900,22 +887,47 @@ mod ui_tests {
         assert_eq!(title, Some(crate::i18n::tr_args("app.checkpoints.restored_commits", &[("n", &"1")])));
     }
 
-    /// The agent's hook ended before the user answered: the restore is not run.
     #[gpui_kit::test]
-    fn a_settled_restore_question_is_not_answered(cx: &mut TestAppContext) {
+    fn a_restore_asks_again_when_the_files_changed(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-list");
+        let (app, tab) = open(cx, &repo);
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(repo.work.join("a.txt"), "two\n").unwrap();
+        let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
+        let allow = |cx: &mut TestAppContext| {
+            let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("an ask card");
+            app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+            test_ui::settle(cx, app.window);
+        };
+        std::fs::write(repo.work.join("b.txt"), "new\n").unwrap();
+        allow(cx);
+        assert!(rx.try_recv().is_err(), "the card did not name b.txt");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "two\n");
+        allow(cx);
+        assert!(rx.try_recv().expect("answered").is_ok());
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_hook_event_does_not_end_a_restore_question(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-settled");
         let (app, tab) = open(cx, &repo);
         let id = take(&app, cx, tab, "edit");
         std::fs::write(repo.work.join("a.txt"), "keep\n").unwrap();
         let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
+        test_ui::settle(cx, app.window);
+        let detail = app.read(cx, |a, _| a.asks.last().map(|a| a.ask.detail.clone())).expect("a card");
+        assert!(detail.contains(&id) && detail.ends_with("M a.txt"), "{detail}");
         let settle = crate::agent_ask::settles(&serde_json::json!({
             "session_id": "cozzle-checkpoint",
             "hook_event_name": "SessionEnd",
         }))
         .expect("a session end settles");
-        app.act(cx, |a, _, cx| a.settle_asks(&settle, None, cx));
+        app.act(cx, |a, _, cx| a.settle_asks(&settle, tab, cx));
         test_ui::settle(cx, app.window);
-        assert_eq!(rx.try_recv().expect("answered"), Err("not answered".into()));
+        assert!(rx.try_recv().is_err(), "a hook event ends no card of cozzle's own");
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "keep\n");
     }
 

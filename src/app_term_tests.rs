@@ -113,6 +113,7 @@ fn a_shell_that_fails_at_once_says_so(cx: &mut TestAppContext) {
 fn cli_send_types_into_the_program(cx: &mut TestAppContext) {
     let dir = Folder::new("term-send");
     let (app, id) = open(cx, &dir);
+    app.at_prompt(cx, id);
     app.command(cx, Some(id), &["tab", "send", "self", "make test", "--enter"]).expect("a tab types into itself");
     wait_until(cx, app.window, |_| typed(id).contains("make test\r"));
 }
@@ -168,6 +169,7 @@ fn a_shell_from_before_a_restart_types_into_its_own_tabs_only(cx: &mut TestAppCo
     let rx = from_shell(&app, cx, agent, OLD_KEY, &["tab", "send", &made.to_string(), "--keys", "ctrl-c"]);
     assert!(rx.try_recv().expect("answered at once").is_ok());
     wait_until(cx, app.window, |_| typed(made).contains('\u{3}'));
+    app.at_prompt(cx, agent);
     let status = from_shell(&app, cx, agent, OLD_KEY, &["tab", "status", "self"]);
     assert_eq!(status.try_recv().expect("answered").expect("status")["input"], "allowed");
 
