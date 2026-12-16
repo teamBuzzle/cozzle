@@ -395,6 +395,7 @@
   "app.sidebar.new_tab": "Nova Aba",
   "app.strip.scroll_left": "Rolar abas para a esquerda",
   "app.strip.scroll_right": "Rolar abas para a direita",
+  "app.site_data.chromium_reload": "As abas do Chromium são recarregadas e o texto digitado nelas é perdido",
   "app.site_data.clear": "Limpar…",
   "app.site_data.clear_failed": "Não foi possível limpar os dados de sites",
   "app.site_data.cleared": "Dados de sites limpos",

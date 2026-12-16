@@ -1743,9 +1743,9 @@ impl CozzleApp {
     ) -> AnyElement {
         let confirm = self.confirm_clear_site_data;
         let hint = caption(if confirm {
-            tr("app.site_data.confirm_detail")
+            Self::site_data_question()
         } else {
-            tr("app.site_data.detail")
+            tr("app.site_data.detail").to_owned()
         });
         let control = if confirm {
             div()
@@ -1756,7 +1756,7 @@ impl CozzleApp {
                         .bg(theme::deleted())
                         .on_click(cx.listener(|this, _, _, cx| {
                             // It also tells the result.
-                            this.clear_site_data(cx).ok();
+                            this.clear_site_data(None, cx).ok();
                         })),
                 )
                 .child(

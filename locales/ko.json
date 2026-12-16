@@ -395,6 +395,7 @@
   "app.sidebar.new_tab": "새 탭",
   "app.strip.scroll_left": "탭 왼쪽으로 넘기기",
   "app.strip.scroll_right": "탭 오른쪽으로 넘기기",
+  "app.site_data.chromium_reload": "Chromium 탭은 다시 열리고, 탭에 입력하던 글은 사라져요",
   "app.site_data.clear": "지우기…",
   "app.site_data.clear_failed": "사이트 데이터를 지우지 못했어요",
   "app.site_data.cleared": "사이트 데이터를 지웠어요",

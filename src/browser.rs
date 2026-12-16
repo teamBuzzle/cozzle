@@ -25,7 +25,7 @@ use crate::theme;
 #[path = "browser_cef.rs"]
 mod browser_cef;
 #[cfg(chromium)]
-pub use browser_cef::{close_all as close_chromium_pages, open_pages as chromium_pages};
+pub use browser_cef::{close_pages as close_chromium_pages, open_pages as chromium_pages};
 #[path = "browser_tools.rs"]
 mod page_tools;
 
@@ -1428,24 +1428,17 @@ impl Browser {
         });
     }
 
+    #[cfg(chromium)]
+    pub fn is_chromium(&self) -> bool {
+        matches!(self.view, PageView::Chromium(_))
+    }
+
     /// Clears all site data (cookies, localStorage, IndexedDB, cache) of this tab's store, which
-    /// every tab of the same `session` shares (None: the default store).
-    pub fn clear_site_data(&self, session: Option<&str>, cx: &App) -> wry::Result<()> {
-        match &self.view {
-            PageView::System(view) => {
-                crate::browser_data::forget_session_cookies(session);
-                #[cfg(chromium)]
-                crate::cef_runtime::delete_default_store().map_err(std::io::Error::other)?;
-                view.read(cx).raw().clear_all_browsing_data()
-            }
-            #[cfg(chromium)]
-            PageView::Chromium(page) => {
-                // The system engine's store has data too, from runs without Chromium tabs.
-                crate::browser_data::forget_session_cookies(session);
-                crate::browser_data::clear_store(session, || {});
-                page.clear_site_data().map_err(|e| wry::Error::Io(std::io::Error::other(e)))
-            }
-        }
+    /// every tab of the same session shares. macOS clears a store without its tab (`browser_session::clear_all`).
+    #[cfg(not(target_os = "macos"))]
+    pub fn clear_site_data(&self, cx: &App) -> wry::Result<()> {
+        let PageView::System(view) = &self.view;
+        view.read(cx).raw().clear_all_browsing_data()
     }
 
     fn create(

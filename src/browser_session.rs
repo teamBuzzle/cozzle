@@ -93,10 +93,11 @@ pub fn supported() -> Result<(), String> {
 /// removed. `done` gets the result on the main thread (macOS) or right away.
 pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static) {
     crate::browser_data::forget_session_cookies(Some(name));
+    // A failure is told at the end, so it does not keep the other engine's data.
     #[cfg(chromium)]
-    if let Err(error) = crate::cef_runtime::delete_sessions(|session| session == name) {
-        return done(Err(error));
-    }
+    let chromium = crate::cef_runtime::delete_stores(|session| session == Some(name));
+    #[cfg(all(target_os = "macos", not(chromium)))]
+    let chromium = Ok(());
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
@@ -106,7 +107,7 @@ pub fn delete(name: &str, done: impl FnOnce(Result<(), String>) + Send + 'static
         // empty store is then removed on a later delete, so that refusal is not an error.
         crate::browser_data::clear_store(Some(name), move || {
             wry::WebView::remove_data_store(&id, |_| {});
-            done(Ok(()));
+            done(chromium);
         });
     }
     #[cfg(not(target_os = "macos"))]
@@ -125,50 +126,45 @@ fn delete_folder(name: &str) -> Result<(), String> {
     }
 }
 
-/// Clears every separate session, for clearing all site data. `open` lists the sessions that
-/// have a tab; on Windows and Linux the caller clears those through the tab, because a data
-/// folder in use cannot be deleted.
-pub fn clear_all(open: &[String]) -> Result<(), String> {
+/// Clears every separate session, for clearing all site data; on macOS also the default store. `open` lists
+/// the sessions that have a tab; on Windows and Linux the caller clears those and the default store through
+/// the tab, because a data folder in use cannot be deleted. `left` gets each problem, and is dropped once
+/// everything is done.
+pub fn clear_all(open: &[String], left: smol::channel::Sender<String>) {
+    crate::browser_data::forget_session_cookies(None);
     crate::browser_data::forget_all_session_cookies();
-    // A failure is told at the end, so it does not keep the other engine's sessions.
-    #[cfg(chromium)]
-    let chromium =
-        crate::cef_runtime::delete_sessions(|session| !open.iter().any(|name| name == session));
-    #[cfg(not(chromium))]
-    let chromium = Ok(());
     #[cfg(target_os = "macos")]
     {
         use wry::WebViewExtDarwin as _;
         let _ = open;
+        let clearing = left.clone();
+        crate::browser_data::clear_store(None, move || drop(clearing));
         // Before macOS 14 there are no separate stores to clear.
         if supported().is_err() {
-            return chromium;
+            return;
         }
         // WebKit lists the stores itself, so one whose name is no longer known is cleared too.
-        wry::WebView::fetch_data_store_identifiers(|ids| {
+        let problems = left.clone();
+        let listed = wry::WebView::fetch_data_store_identifiers(move |ids| {
             for id in ids {
+                let clearing = left.clone();
                 crate::browser_data::clear_store_id(Some(id), move || {
                     // Fails while a tab holds the store; the emptied store then stays for reuse.
                     wry::WebView::remove_data_store(&id, |_| {});
+                    drop(clearing);
                 });
             }
-        })
-        .map_err(|e| e.to_string())
-        .and(chromium)
+        });
+        if let Err(error) = listed {
+            problems.try_send(format!("could not clear the separate sessions: {error}")).ok();
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        let Some(dir) = sessions_dir() else {
-            return chromium;
-        };
-        let mut result = chromium;
+    for name in sessions_dir().map(|dir| closed_sessions(&dir, open)).unwrap_or_default() {
         // One folder that cannot be deleted does not keep the others.
-        for name in closed_sessions(&dir, open) {
-            if let Err(error) = delete_folder(&name) {
-                result = Err(error);
-            }
+        if let Err(error) = delete_folder(&name) {
+            left.try_send(error).ok();
         }
-        result
     }
 }
 

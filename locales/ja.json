@@ -395,6 +395,7 @@
   "app.sidebar.new_tab": "新規タブ",
   "app.strip.scroll_left": "タブを左へスクロール",
   "app.strip.scroll_right": "タブを右へスクロール",
+  "app.site_data.chromium_reload": "Chromiumのタブは再読み込みされ、入力中の文字は失われます",
   "app.site_data.clear": "消去…",
   "app.site_data.clear_failed": "サイトデータを消去できませんでした",
   "app.site_data.cleared": "サイトデータを消去しました",

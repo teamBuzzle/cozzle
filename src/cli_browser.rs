@@ -62,9 +62,12 @@ impl CozzleApp {
                 if args.words.len() > 2 {
                     return Answer::Now(Err("browser clear-data".into()));
                 }
-                let lines = vec!["browser clear-data".to_owned(), tr("app.site_data.confirm_detail").to_owned()];
-                self.ask_first("browser clear-data".into(), title, lines, caller, reply, window, cx, |this, _, _, cx| {
-                    Answer::Now(this.clear_site_data(cx).map(|()| json!({ "cleared": true })))
+                let lines = vec!["browser clear-data".to_owned(), Self::site_data_question()];
+                self.ask_first("browser clear-data".into(), title, lines, caller, reply, window, cx, |this, reply, _, cx| {
+                    match this.clear_site_data(Some(reply.clone()), cx) {
+                        Ok(()) => Answer::Later,
+                        Err(error) => Answer::Now(Err(error)),
+                    }
                 })
             }
         }

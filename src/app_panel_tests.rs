@@ -645,15 +645,18 @@ fn a_browser_that_failed_to_start_is_not_retried_on_every_frame(cx: &mut TestApp
     test_ui::settle(cx, app.window);
     let (w, t) = app.read(cx, |a, _| a.find_tab(id)).expect("the tab");
     assert!(app.read(cx, |a, _| a.workspaces[w].tabs[t].browser.is_none()));
-    // With no browser open, clearing site data says a browser is needed.
-    app.act(cx, |a, _, cx| {
-        a.confirm_clear_site_data = true;
-        assert!(a.clear_site_data(cx).is_err());
-    });
-    let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone())));
-    let expected = (tr("app.site_data.clear_failed").to_owned(), tr("app.site_data.need_browser").to_owned());
-    assert_eq!(alert, Some(expected));
-    assert!(!app.read(cx, |a, _| a.confirm_clear_site_data));
+    // With no browser open, clearing site data says a browser is needed. macOS needs none.
+    #[cfg(not(target_os = "macos"))]
+    {
+        app.act(cx, |a, _, cx| {
+            a.confirm_clear_site_data = true;
+            assert!(a.clear_site_data(None, cx).is_err());
+        });
+        let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone())));
+        let expected = (tr("app.site_data.clear_failed").to_owned(), tr("app.site_data.need_browser").to_owned());
+        assert_eq!(alert, Some(expected));
+        assert!(!app.read(cx, |a, _| a.confirm_clear_site_data));
+    }
 }
 
 #[gpui_kit::test]

@@ -29,10 +29,8 @@ pub const VERSION: &str = "158.0.7";
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework";
 const HELPER: &str = "cozzle Helper";
-/// The profile subfolder of the default session.
-const DEFAULT_STORE: &str = "Default";
-/// The list of sites in a store's folder (`note_origin`).
-const ORIGINS: &str = "cozzle-origins.txt";
+/// What the name of a deleted store's folder starts with until its files are gone (`delete_store`).
+const DELETED: &str = "deleted.";
 
 /// Set once the engine is shut down, or about to be. Pumps still queued on the main thread and
 /// pages that outlive it must not call into the engine afterwards.
@@ -46,9 +44,6 @@ thread_local! {
     /// The result of the one start attempt; the engine cannot be started twice in a process.
     static STARTED: RefCell<Option<Result<(), String>>> = const { RefCell::new(None) };
     static CONTEXTS: RefCell<HashMap<Option<String>, RequestContext>> = RefCell::new(HashMap::new());
-    /// Session folders deleted in this run. The engine may still hold them open, so a session with
-    /// the same name gets a new folder.
-    static RETIRED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     static HANDLING_EVENT: Cell<bool> = const { Cell::new(false) };
     static PUMPING: Cell<bool> = const { Cell::new(false) };
 }
@@ -137,6 +132,7 @@ fn try_start() -> Result<(), String> {
     make_private_dir(&profile)?;
     // With a link in the path the engine would silently keep the profile in memory.
     let profile = profile.canonicalize().map_err(|e| format!("no Chromium profile folder: {e}"))?;
+    clean_up(&profile);
     add_engine_app_protocol()?;
     let text = |path: &Path| CefString::from(path.to_string_lossy().as_ref());
     let helper = frameworks.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
@@ -151,7 +147,6 @@ fn try_start() -> Result<(), String> {
         framework_dir_path: text(&frameworks.join(FRAMEWORK)),
         browser_subprocess_path: text(&helper),
         root_cache_path: text(&profile),
-        cache_path: text(&profile.join(DEFAULT_STORE)),
         log_file: text(&profile.join("engine.log")),
         log_severity: LogSeverity::ERROR,
         // cozzle has its own crash reports (`crash.rs`).
@@ -257,146 +252,170 @@ pub fn context(session: Option<&str>) -> Result<RequestContext, String> {
     if let Some(context) = CONTEXTS.with_borrow(|c| c.get(&key).cloned()) {
         return Ok(context);
     }
-    let context = match session {
-        None => request_context_get_global_context(),
-        Some(name) => {
-            crate::browser_session::check_name(name)?;
-            let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
-            let dir = RETIRED.with_borrow(|retired| session_dir(&profile, name, retired));
-            make_private_dir(&dir)?;
-            let dir = dir.canonicalize().map_err(|e| format!("no folder for this session: {e}"))?;
-            let settings = RequestContextSettings {
-                cache_path: CefString::from(dir.to_string_lossy().as_ref()),
-                persist_session_cookies: 1,
-                ..Default::default()
-            };
-            let ready = Rc::new(Cell::new(false));
-            let mut handler = SessionHandler::new(ready.clone());
-            let context = request_context_create_context(Some(&settings), Some(&mut handler));
-            // The engine opens the store in steps of its own, and refuses a page in it before that.
-            const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
-            let deadline = Instant::now() + OPEN_TIMEOUT;
-            while !ready.get() {
-                if Instant::now() > deadline {
-                    return Err("the Chromium engine did not open the store of this session in time".into());
-                }
-                pump();
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            context
-        }
+    // Also the default store has a context of its own, since the engine's global one can never be replaced.
+    if let Some(name) = session {
+        crate::browser_session::check_name(name)?;
+    }
+    let profile = profile_dir().ok_or("no home folder for the Chromium profile")?;
+    let dir = store_dir(&profile, session);
+    make_private_dir(&dir)?;
+    let dir = dir.canonicalize().map_err(|e| format!("no folder for this session: {e}"))?;
+    let settings = RequestContextSettings {
+        cache_path: CefString::from(dir.to_string_lossy().as_ref()),
+        persist_session_cookies: 1,
+        ..Default::default()
     };
+    let ready = Rc::new(Cell::new(false));
+    let mut handler = SessionHandler::new(ready.clone());
+    let context = request_context_create_context(Some(&settings), Some(&mut handler));
+    // The engine opens the store in steps of its own, and refuses a page in it before that.
+    const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+    let deadline = Instant::now() + OPEN_TIMEOUT;
+    while !ready.get() {
+        if Instant::now() > deadline {
+            return Err("the Chromium engine did not open the store of this session in time".into());
+        }
+        pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let context = context.ok_or("the Chromium engine made no store for this session")?;
-    forbid_certificate_overrides(&context)?;
+    // Makes certificate errors final, as in the system web view. By default the engine's warning page lets
+    // its reader go on to the site, and typing a certain word there is enough, also for an agent.
+    set_preference(&context, "ssl.error_override_allowed", false)?;
+    // cozzle shows no history, and clearing the site data would leave the visited addresses behind.
+    set_preference(&context, "history.saving_disabled", true)?;
     CONTEXTS.with_borrow_mut(|c| c.insert(key, context.clone()));
     Ok(context)
 }
 
-/// Makes certificate errors final, as in the system web view. By default the engine's warning page
-/// lets its reader go on to the site, and typing a certain word there is enough, also for an agent.
-fn forbid_certificate_overrides(context: &RequestContext) -> Result<(), String> {
+fn set_preference(context: &RequestContext, preference: &str, is_on: bool) -> Result<(), String> {
     const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
-    let name = CefString::from("ssl.error_override_allowed");
+    let name = CefString::from(preference);
     // The default store opens in steps too, and takes no setting before that.
     if !pump_until(OPEN_TIMEOUT, || context.can_set_preference(Some(&name)) == 1) {
-        return Err("the Chromium engine does not let cozzle refuse bad certificates".into());
+        return Err(format!("the Chromium engine does not let cozzle set {preference}"));
     }
-    let mut no = value_create().ok_or("the Chromium engine made no value")?;
-    no.set_bool(0);
+    let mut value = value_create().ok_or("the Chromium engine made no value")?;
+    value.set_bool(is_on.into());
     // Not the default, which is a null pointer and makes the engine refuse the call.
     let mut error = CefString::from("");
-    if context.set_preference(Some(&name), Some(&mut no), Some(&mut error)) != 1 {
-        return Err(format!("the Chromium engine does not refuse bad certificates: {error}"));
+    if context.set_preference(Some(&name), Some(&mut value), Some(&mut error)) != 1 {
+        return Err(format!("the Chromium engine did not set {preference}: {error}"));
     }
     Ok(())
 }
 
-/// The folder of a named session, `session-<name>.<number>`: the newest one that was not deleted in
-/// this run, or else the next number.
-fn session_dir(profile: &Path, name: &str, retired: &[PathBuf]) -> PathBuf {
-    let numbers = |files: &mut dyn Iterator<Item = PathBuf>| -> Vec<u32> {
-        let number = |path: PathBuf| {
-            let (session, number) = session_of_dir(path.file_name()?.to_str()?)?;
-            (session == name).then_some(number)
+/// The folder of a store: the newest one, or else one with a number no deleted folder had (`delete_store`).
+fn store_dir(profile: &Path, session: Option<&str>) -> PathBuf {
+    let (mut newest, mut next) = (None, 0);
+    for entry in std::fs::read_dir(profile).into_iter().flatten().flatten() {
+        let file = entry.file_name();
+        let Some((_, number)) = file.to_str().and_then(store_of_dir).filter(|(found, _)| *found == session)
+        else {
+            continue;
         };
-        files.filter_map(number).collect()
-    };
-    let gone = numbers(&mut retired.iter().cloned());
-    let entries = std::fs::read_dir(profile).into_iter().flatten().flatten();
-    let kept = numbers(&mut entries.map(|entry| entry.path()));
-    let newest = kept.into_iter().filter(|n| !gone.contains(n)).max();
-    let number = newest.unwrap_or_else(|| gone.iter().max().map_or(0, |n| n + 1));
-    profile.join(format!("session-{name}.{number}"))
+        // A link is no folder here, so the engine never opens what is behind one.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            newest = newest.max(Some(number));
+        }
+        next = next.max(number + 1);
+    }
+    let name = session.map_or_else(|| "default".to_owned(), |name| format!("session-{name}"));
+    profile.join(format!("{name}.{}", newest.unwrap_or(next)))
 }
 
-/// Deletes the data of the named sessions `is_deleted` picks. Their tabs must be closed. One folder
-/// that cannot be deleted does not keep the others.
-pub fn delete_sessions(is_deleted: impl Fn(&str) -> bool) -> Result<(), String> {
-    let Some(entries) = profile_dir().and_then(|profile| std::fs::read_dir(profile).ok()) else {
-        return Ok(()); // No profile yet, so no sessions.
+/// The store a profile subfolder belongs to and its number: `default.<number>` or
+/// `session-<name>.<number>`.
+fn store_of_dir(file: &str) -> Option<(Option<&str>, u32)> {
+    let (name, number) = file.rsplit_once('.')?;
+    let session = if name == "default" { None } else { Some(name.strip_prefix("session-")?) };
+    Some((session, number.parse().ok()?))
+}
+
+/// Closes the pages of the stores `is_deleted` picks (None is the default one) and deletes those stores.
+/// The engine itself can clear a store only one site at a time, and then leaves what a site keeps apart
+/// for each page that embeds it. One store that cannot be deleted does not keep the others; the error
+/// names each one that is left.
+pub fn delete_stores(is_deleted: impl Fn(Option<&str>) -> bool) -> Result<(), String> {
+    let Some(profile) = profile_dir().filter(|profile| profile.symlink_metadata().is_ok()) else {
+        return Ok(()); // No profile yet, so no stores.
     };
-    CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !key.as_deref().is_some_and(&is_deleted)));
-    let mut result = Ok(());
-    for dir in entries.flatten().map(|entry| entry.path()) {
-        let session = dir.file_name().and_then(|name| session_of_dir(name.to_str()?));
-        if !session.is_some_and(|(session, _)| is_deleted(session)) {
+    if profile.is_symlink() {
+        return Err(format!("{} is a link, so its site data is still there", profile.display()));
+    }
+    if running() && !close_pages(&is_deleted) {
+        return Err(format!("a Chromium page did not close, so the site data in {} is still there", profile.display()));
+    }
+    CONTEXTS.with_borrow_mut(|c| c.retain(|key, _| !is_deleted(key.as_deref())));
+    let mut left = Vec::new();
+    for file in files_in(&profile)? {
+        let path = profile.join(&file);
+        let store = file.strip_prefix(DELETED).unwrap_or(&file);
+        if !store_of_dir(store).is_some_and(|(session, _)| is_deleted(session)) {
             continue;
         }
-        RETIRED.with_borrow_mut(|retired| retired.push(dir.clone()));
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            result = Err(format!("could not delete {}: {e}", dir.display()));
-        }
+        let deleted = if path.is_symlink() {
+            Err(format!("{} is a link, so it was not deleted", path.display()))
+        } else if !path.is_dir() {
+            Ok(()) // It marks a deleted store.
+        } else if store == file {
+            delete_store(&profile, store)
+        } else {
+            remove_deleted(&path)
+        };
+        left.extend(deleted.err());
     }
-    result
+    if left.is_empty() { Ok(()) } else { Err(left.join("; ")) }
 }
 
-/// Deletes the default store, left by runs with Chromium tabs. While the engine runs, a tab clears
-/// it instead (`browser_cef::CefPage::clear_site_data`).
-pub fn delete_default_store() -> Result<(), String> {
-    let Some(dir) = profile_dir().map(|profile| profile.join(DEFAULT_STORE)).filter(|d| !running() && d.exists())
-    else {
-        return Ok(());
-    };
-    std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))
+/// The engine closes a store in its own time and does not tell when. So the folder moves away first, and a
+/// file takes its place, which keeps the engine from making the folder again. The next store of the same
+/// session gets the next number, and the files go when the engine is next started (`clean_up`).
+fn delete_store(profile: &Path, store: &str) -> Result<(), String> {
+    let dir = profile.join(store);
+    let deleted = profile.join(format!("{DELETED}{store}"));
+    let failed = |e: std::io::Error| format!("could not delete {}: {e}", dir.display());
+    std::fs::rename(&dir, &deleted).map_err(failed)?;
+    let marked = std::fs::File::create_new(&dir).map(drop).map_err(failed);
+    remove_deleted(&deleted).and(marked)
 }
 
-/// The folder of the default or a named session's store.
-fn store_dir(session: Option<&str>) -> Option<PathBuf> {
-    let profile = profile_dir()?;
-    Some(match session {
-        None => profile.join(DEFAULT_STORE),
-        Some(name) => RETIRED.with_borrow(|retired| session_dir(&profile, name, retired)),
+fn remove_deleted(dir: &Path) -> Result<(), String> {
+    std::fs::remove_dir_all(dir).map_err(|e| {
+        format!("could not delete {}: {e}; cozzle tries again when it next starts Chromium", dir.display())
     })
 }
 
-/// Every origin that had a document in this store, as far as `note_origin` was told.
-pub fn known_origins(session: Option<&str>) -> Vec<String> {
-    let text = store_dir(session).and_then(|dir| std::fs::read_to_string(dir.join(ORIGINS)).ok());
-    text.unwrap_or_default().lines().map(str::to_owned).collect()
-}
-
-/// Remembers that a site had a document in this store, so clearing the store reaches its data.
-pub fn note_origin(session: Option<&str>, origin: &str) {
-    use std::io::Write as _;
-    // ponytail: reads the short list on each document; keep it in memory if it ever grows long.
-    if origin.contains('\n') || known_origins(session).iter().any(|known| known == origin) {
-        return;
-    }
-    let Some(file) = store_dir(session).map(|dir| dir.join(ORIGINS)) else { return };
-    let added = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)
-        .and_then(|mut file| writeln!(file, "{origin}"));
-    if let Err(error) = added {
-        eprintln!("cozzle: could not note a site for clearing its data: {error}");
+/// Deletes what earlier runs could not, and their marks. Only before the engine starts.
+fn clean_up(profile: &Path) {
+    for file in files_in(profile).unwrap_or_default() {
+        let path = profile.join(&file);
+        let result = if file.starts_with(DELETED) {
+            remove_deleted(&path)
+        } else if store_of_dir(&file).is_some() && path.symlink_metadata().is_ok_and(|found| found.is_file()) {
+            std::fs::remove_file(&path).map_err(|e| format!("could not delete {}: {e}", path.display()))
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            eprintln!("cozzle: {error}");
+        }
     }
 }
 
-/// The session a profile subfolder belongs to and its number (`session-<name>.<number>`).
-fn session_of_dir(file: &str) -> Option<(&str, u32)> {
-    let (session, number) = file.strip_prefix("session-")?.rsplit_once('.')?;
-    Some((session, number.parse().ok()?))
+fn files_in(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("could not read {}: {e}", dir.display()))?;
+    Ok(entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect())
+}
+
+/// Closes the pages of the stores `is_closed` picks and waits until the engine let go of them; false when
+/// that took too long.
+fn close_pages(is_closed: impl Fn(Option<&str>) -> bool) -> bool {
+    const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+    // A page ends when its view is freed. Without pools of their own, references AppKit made on the
+    // way would live until the current event is over, so never while this waits.
+    objc2::rc::autoreleasepool(|_| crate::browser::close_chromium_pages(&is_closed));
+    pump_until(CLOSE_TIMEOUT, || crate::browser::chromium_pages(&is_closed) == 0)
 }
 
 /// Ends the engine's work: closes every page, waits until the engine let go of them, then saves the
@@ -409,11 +428,7 @@ pub fn shut_down() {
     if !running() {
         return;
     }
-    const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
-    // A page ends when its view is freed. Without pools of their own, references AppKit made on the
-    // way would live until the event that quits the app is over, so never.
-    objc2::rc::autoreleasepool(|_| crate::browser::close_chromium_pages());
-    if !pump_until(CLOSE_TIMEOUT, || crate::browser::chromium_pages() == 0) {
+    if !close_pages(|_| true) {
         eprintln!("cozzle: a Chromium page did not close in time");
     }
     // Other site data is written by the helpers when its page closes; cookies wait up to 30 seconds.
@@ -471,7 +486,8 @@ const SWITCHES: &[(&str, &str)] = &[
     ("disable-backgrounding-occluded-windows", ""),
     ("disable-renderer-backgrounding", ""),
     ("disable-background-timer-throttling", ""),
-    ("disable-features", "MacWebContentsOcclusion"),
+    // The second one keeps visited addresses in a file of its own, for advice no one sees here.
+    ("disable-features", "MacWebContentsOcclusion,SegmentationPlatform"),
     // Every new window becomes a tab or is dropped (`browser_cef::new_window`). An agent's click is no
     // user gesture to the engine, so its blocker would drop those windows without a word.
     ("disable-popup-blocking", ""),
@@ -571,7 +587,7 @@ pub fn keep_pumping() {
 
 fn tick() {
     const INTERVAL: Duration = Duration::from_millis(30);
-    if STOPPED.load(Ordering::Relaxed) || crate::browser::chromium_pages() == 0 {
+    if STOPPED.load(Ordering::Relaxed) || crate::browser::chromium_pages(|_| true) == 0 {
         TICKING.store(false, Ordering::Relaxed);
         return;
     }
@@ -712,25 +728,89 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_session_gets_a_new_folder() {
+    fn a_deleted_store_gets_a_new_folder_and_cannot_come_back() {
         let profile = crate::cef_runtime::TestFolder::new("cef-sessions");
         let profile = profile.0.as_path();
-        let first = session_dir(profile, "qa", &[]);
+        assert_eq!(store_dir(profile, None), profile.join("default.0"));
+        let first = store_dir(profile, Some("qa"));
         assert_eq!(first, profile.join("session-qa.0"));
-        let second = session_dir(profile, "qa", &[first]);
-        assert_eq!(second, profile.join("session-qa.1"));
-        // The next run knows nothing of the deleted one and still finds the newest.
-        std::fs::create_dir(&second).unwrap();
+        std::fs::create_dir(&first).unwrap();
         std::fs::create_dir(profile.join("session-qa-2.7")).unwrap();
-        assert_eq!(session_dir(profile, "qa", &[]), second);
+        assert_eq!(store_dir(profile, Some("qa")), first);
+        delete_store(profile, "session-qa.0").unwrap();
+        assert!(std::fs::create_dir_all(first.join("Local Storage")).is_err(), "a late write finds no folder");
+        let second = store_dir(profile, Some("qa"));
+        assert_eq!(second, profile.join("session-qa.1"));
+        std::fs::create_dir(&second).unwrap();
+        // The next run deletes the mark, and what could not be deleted.
+        std::fs::create_dir(profile.join("deleted.default.4")).unwrap();
+        clean_up(profile);
+        let mut left = files_in(profile).unwrap();
+        left.sort();
+        assert_eq!(left, ["session-qa-2.7", "session-qa.1"]);
+        assert_eq!(store_dir(profile, Some("qa")), second);
     }
 
     #[test]
-    fn session_folders_are_told_apart() {
-        assert_eq!(session_of_dir("session-qa.0"), Some(("qa", 0)));
-        assert_eq!(session_of_dir("session-qa-2.12"), Some(("qa-2", 12)));
-        assert_eq!(session_of_dir("session-qa"), None);
-        assert_eq!(session_of_dir("Default"), None);
+    fn a_link_is_neither_opened_nor_followed() {
+        let name = concat!(module_path!(), "::a_link_is_neither_opened_nor_followed");
+        if crate::test_home::isolated(name).is_none() {
+            return;
+        }
+        let profile = profile_dir().unwrap();
+        let elsewhere = profile.with_file_name("elsewhere");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("mine"), "mine").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, profile.join("default.0")).unwrap();
+        assert_eq!(store_dir(&profile, None), profile.join("default.1"));
+        assert!(delete_stores(|_| true).unwrap_err().contains("default.0 is a link"));
+        std::fs::remove_file(profile.join("default.0")).unwrap();
+        std::fs::remove_dir(&profile).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &profile).unwrap();
+        assert!(delete_stores(|_| true).unwrap_err().contains("is a link"));
+        assert!(elsewhere.join("mine").exists());
+    }
+
+    #[test]
+    fn store_folders_are_told_apart() {
+        assert_eq!(store_of_dir("session-qa.0"), Some((Some("qa"), 0)));
+        assert_eq!(store_of_dir("session-qa-2.12"), Some((Some("qa-2"), 12)));
+        assert_eq!(store_of_dir("session-default.1"), Some((Some("default"), 1)));
+        assert_eq!(store_of_dir("default.3"), Some((None, 3)));
+        assert_eq!(store_of_dir("session-qa"), None);
+        assert_eq!(store_of_dir("engine.log"), None);
+    }
+
+    #[test]
+    fn only_the_picked_stores_are_deleted_and_what_is_left_is_named() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let name = concat!(module_path!(), "::only_the_picked_stores_are_deleted_and_what_is_left_is_named");
+        if crate::test_home::isolated(name).is_none() {
+            return;
+        }
+        assert!(delete_stores(|_| true).is_ok(), "nothing to delete");
+        let profile = profile_dir().unwrap();
+        let dirs = ["default.0", "session-a.0", "session-b.2"].map(|dir| profile.join(dir));
+        for dir in &dirs {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("Cookies"), "cookie").unwrap();
+        }
+        let kept = || dirs.each_ref().map(|dir| dir.join("Cookies").exists());
+        delete_stores(|session| session == Some("a")).unwrap();
+        assert_eq!(kept(), [true, false, true]);
+        // A folder that cannot be emptied is told, again until it is gone, and keeps no other.
+        let may_write = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let stuck = profile.join("deleted.default.0");
+        may_write(&dirs[0], 0o500);
+        for _ in 0..2 {
+            assert!(delete_stores(|_| true).unwrap_err().contains("deleted.default.0"));
+        }
+        assert_eq!(kept(), [false; 3]);
+        assert!(stuck.join("Cookies").exists());
+        may_write(&stuck, 0o700);
+        delete_stores(|_| true).unwrap();
+        assert!(!stuck.exists());
     }
 
     #[test]

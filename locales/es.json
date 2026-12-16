@@ -395,6 +395,7 @@
   "app.sidebar.new_tab": "Nueva pestaña",
   "app.strip.scroll_left": "Desplazar pestañas a la izquierda",
   "app.strip.scroll_right": "Desplazar pestañas a la derecha",
+  "app.site_data.chromium_reload": "Las pestañas de Chromium se recargan y se pierde el texto escrito en ellas",
   "app.site_data.clear": "Borrar…",
   "app.site_data.clear_failed": "No se pudieron borrar los datos de sitios",
   "app.site_data.cleared": "Datos de sitios borrados",

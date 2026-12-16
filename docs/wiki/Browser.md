@@ -263,7 +263,7 @@ On a Mac with Apple silicon, new browser tabs can use Chromium instead of the sy
 
 To go back, set **Browser engine** to **System web view** and restart. **Remove** deletes the engine from the disk and goes back too. An agent can ask for the same with `cozzle browser engine`, and nothing changes until you allow it on the request card. See [Cozzle CLI](Cozzle-CLI.md).
 
-**Sign-ins are separate.** Each engine has its own cookies and site data, and cozzle copies nothing between them. You sign in again in the engine you switch to, and find your old sign-ins when you switch back. Saved logins in cozzle work in both. **Settings → Site data** clears both engines, and removing the engine keeps its sign-ins until you clear them.
+**Sign-ins are separate.** Each engine has its own cookies and site data, and cozzle copies nothing between them. You sign in again in the engine you switch to, and find your old sign-ins when you switch back. Saved logins in cozzle work in both. **Settings → Site data** clears both engines. Chromium tabs then open their pages again, so text you typed in them is lost. The addresses Chromium visited are not kept either. cozzle says "cleared" only once the data is gone, and otherwise names what is left. Also, removing the engine keeps its sign-ins until you clear them.
 
 Agent commands, drawing, Design Mode, page tools, user scripts, separate sessions, downloads, dialogs and device sizes work as in the system web view. These differ in a Chromium tab:
 

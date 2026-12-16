@@ -395,6 +395,7 @@
   "app.sidebar.new_tab": "Nouvel onglet",
   "app.strip.scroll_left": "Faire défiler les onglets vers la gauche",
   "app.strip.scroll_right": "Faire défiler les onglets vers la droite",
+  "app.site_data.chromium_reload": "Les onglets Chromium se rechargent et le texte saisi y est perdu",
   "app.site_data.clear": "Effacer…",
   "app.site_data.clear_failed": "Impossible d’effacer les données de sites",
   "app.site_data.cleared": "Données de sites effacées",
