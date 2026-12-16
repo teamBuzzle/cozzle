@@ -868,6 +868,8 @@ fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 
 pub const EXIF_HEAD: &[u8] = b"Exif\0\0";
 const XMP_HEAD: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+const XMP_MORE_HEAD: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
+const XMP_MORE_IDS: usize = 40;
 const IRB_HEAD: &[u8] = b"Photoshop 3.0\0";
 
 const APP0: u8 = 0xe0;
@@ -1081,6 +1083,12 @@ fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let (segments, streams) = segments(old)?;
     let packet = segments.iter().find_map(|(m, body)| body.strip_prefix(XMP_HEAD).filter(|_| *m == APP1));
     let mut packet = xmp(packet, edit)?;
+    // What does not fit into one packet goes on in further parts, each with an id, a length and a place.
+    let more = segments.iter().filter_map(|(m, body)| body.strip_prefix(XMP_MORE_HEAD).filter(|_| *m == APP1)?.get(XMP_MORE_IDS..));
+    let more = more.collect::<Vec<_>>().concat();
+    if let Some((name, _)) = meta::xmp(&more).into_iter().find(|(name, _)| edit.get(name).is_some()) {
+        return Err(format!("{name} is in a long XMP block that cozzle cannot change; nothing was changed"));
+    }
     let mut new: Vec<(u8, Vec<u8>)> = Vec::new();
     let has_more = segments.iter().any(|(_, body)| body.starts_with(b"MPF\0"));
     for (marker, body) in &segments {
@@ -1769,6 +1777,26 @@ pub mod tests {
             let moving = [&bytes[..at], &chunk(b"fcTL", &frame), &bytes[at..]].concat();
             assert!(bare_png(&moving, None, None).is_err());
         }
+    }
+
+    #[test]
+    fn no_second_block_keeps_an_old_value() {
+        let jpeg = &samples()[1].1;
+        let packet = xmp(None, &set(&["title=Old"])).expect("writes").expect("a packet");
+        let with = |heads: [&[u8]; 2]| {
+            let part = |head: &[u8]| {
+                let body = [head, &packet].concat();
+                [&[0xff, APP1], &(body.len() as u16 + 2).to_be_bytes()[..], &body].concat()
+            };
+            [&jpeg[..2], &part(heads[0]), &part(heads[1]), &jpeg[2..]].concat()
+        };
+        for edit in [set(&["title=New"]), remove(&["title"]), remove(&["location"])] {
+            assert!(!contains(&image(&with([XMP_HEAD, XMP_HEAD]), &edit).expect("edits"), b"Old"), "{edit:?}");
+        }
+        let long = with([XMP_HEAD, &[XMP_MORE_HEAD, &[b'0'; XMP_MORE_IDS]].concat()]);
+        assert!(image(&long, &set(&["title=New"])).unwrap_err().contains("long XMP block"));
+        assert!(image(&long, &set(&["author=Kim"])).is_ok());
+        assert!(!contains(&image(&long, &remove(&["location"])).expect("edits"), b"Old"));
     }
 
     #[test]
