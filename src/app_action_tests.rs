@@ -1,7 +1,7 @@
 //! The window's shortcut actions that no panel owns: markdown view, go to line, the shortcuts list,
 //! commit and push from anywhere, keys sent to a terminal and links in a markdown document.
 
-use gpui_kit::{Focusable as _, TestAppContext};
+use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
 
 use super::test_ui::{self, AppWindow, Repo};
 use super::{Panel, SettingsTab};
@@ -326,33 +326,100 @@ fn a_page_key_runs_only_harmless_shortcuts_unless_cozzle_saw_it(cx: &mut TestApp
     assert_eq!(app.read(cx, |a, _| a.active_workspace), 1, "moving between workspaces is harmless");
 }
 
+fn send(app: &AppWindow, cx: &mut TestAppContext, event: impl gpui_kit::InputEvent) {
+    let event = event.to_platform_input();
+    cx.update_window(app.window, |_, window, cx| window.dispatch_event(event, cx)).expect("the window is open");
+}
+
+/// Changes the held modifiers and lets the wait for the hints pass.
+fn hold(app: &AppWindow, cx: &mut TestAppContext, modifiers: gpui_kit::Modifiers) {
+    send(app, cx, gpui_kit::ModifiersChangedEvent { modifiers, capslock: Default::default() });
+    pass_the_wait(app, cx);
+}
+
+fn pass_the_wait(app: &AppWindow, cx: &mut TestAppContext) {
+    cx.executor().advance_clock(super::HINT_DELAY);
+    test_ui::settle(cx, app.window);
+}
+
 #[gpui_kit::test]
-fn holding_one_modifier_shows_shortcut_badges_after_a_while(cx: &mut TestAppContext) {
+fn shortcut_hints_show_while_one_modifier_is_held_unused(cx: &mut TestAppContext) {
+    use super::KeyHints::{Idle, Shown, Suppressed, Waiting};
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px};
     let dir = Folder::new("act-hints");
     let app = test_ui::open_app(cx, &[&dir.0]);
+    let state = |cx: &mut TestAppContext| app.read(cx, |a, _| a.key_hints);
+    let none = gpui_kit::Modifiers::default();
     let command = gpui_kit::Modifiers {
         platform: cfg!(target_os = "macos"),
         control: !cfg!(target_os = "macos"),
-        ..Default::default()
+        ..none
     };
-    app.act(cx, move |a, _, cx| a.on_modifiers(command, cx));
-    assert_eq!(app.read(cx, |a, _| a.show_hints), None, "not at once");
-    cx.executor().advance_clock(super::HINT_DELAY);
-    test_ui::settle(cx, app.window);
     let (command_name, option_name) = crate::shortcuts::modifier_names();
-    assert_eq!(app.read(cx, |a, _| a.show_hints), Some(command_name));
-    // Letting go hides them; two modifiers together show none.
-    let both = gpui_kit::Modifiers { alt: true, shift: true, ..Default::default() };
-    app.act(cx, move |a, _, cx| a.on_modifiers(both, cx));
-    cx.executor().advance_clock(super::HINT_DELAY);
-    test_ui::settle(cx, app.window);
-    assert_eq!(app.read(cx, |a, _| a.show_hints), None);
-    // A modifier-only page key counts the same.
-    let option = crate::browser::PageKey { key: None, cmd: false, shift: false, alt: true, ctrl: false, trusted: false };
-    app.act(cx, move |a, window, cx| a.page_key(&option, window, cx));
-    cx.executor().advance_clock(super::HINT_DELAY);
-    test_ui::settle(cx, app.window);
-    assert_eq!(app.read(cx, |a, _| a.show_hints), Some(option_name));
+    send(&app, cx, gpui_kit::ModifiersChangedEvent { modifiers: command, capslock: Default::default() });
+    assert_eq!(state(cx), Waiting(command_name), "not at once");
+    pass_the_wait(&app, cx);
+    assert_eq!(state(cx), Shown(command_name));
+    assert_eq!(app.read(cx, |a, _| a.shown_hints().map(|h| h.opacity)), Some(1.), "no fade in");
+    // Moving the pointer keeps them.
+    let at = point(px(300.), px(300.));
+    send(&app, cx, MouseMoveEvent { position: at, pressed_button: None, modifiers: command });
+    assert_eq!(state(cx), Shown(command_name));
+    // A key takes them away until the modifier is held again.
+    app.press(cx, if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" });
+    pass_the_wait(&app, cx);
+    assert_eq!(state(cx), Suppressed);
+    hold(&app, cx, none);
+    assert_eq!(state(cx), Idle);
+    // So do a click, a drag and a scroll, anywhere in the window.
+    let click = MouseDownEvent { button: MouseButton::Left, position: at, modifiers: command, click_count: 1, first_mouse: false };
+    let drag = MouseMoveEvent { position: at, pressed_button: Some(MouseButton::Left), modifiers: command };
+    let scroll = ScrollEvent { position: at, delta: ScrollDelta::Lines(point(0., 1.)), modifiers: command, ..Default::default() };
+    let uses: [(&str, Box<dyn Fn(&mut TestAppContext)>); 3] = [
+        ("click", Box::new(|cx| send(&app, cx, click.clone()))),
+        ("drag", Box::new(|cx| send(&app, cx, drag.clone()))),
+        ("scroll", Box::new(|cx| send(&app, cx, scroll.clone()))),
+    ];
+    for (name, used) in &uses {
+        hold(&app, cx, command);
+        assert_eq!(state(cx), Shown(command_name), "{name}");
+        used(cx);
+        assert_eq!(state(cx), Suppressed, "{name}");
+        hold(&app, cx, none);
+    }
+    // The release goes to the other window.
+    hold(&app, cx, command);
+    gpui_kit::VisualTestContext::from_window(app.window, cx).deactivate_window();
+    assert_eq!(state(cx), Idle);
+    assert_eq!(app.read(cx, |a, _| a.shown_hints()), None, "no fade behind another window");
+    // A web page reports its modifiers and keys the same way.
+    let page = |key: Option<&str>| crate::browser::PageKey { key: key.map(str::to_owned), alt: true, ..Default::default() };
+    let mods = page(None);
+    app.act(cx, move |a, window, cx| a.page_key(&mods, window, cx));
+    pass_the_wait(&app, cx);
+    assert_eq!(state(cx), Shown(option_name));
+    let used = page(Some(""));
+    app.act(cx, move |a, window, cx| a.page_key(&used, window, cx));
+    assert_eq!(state(cx), Suppressed);
+    app.act(cx, |a, window, cx| a.page_key(&Default::default(), window, cx));
+    assert_eq!(state(cx), Idle);
+}
+
+#[gpui_kit::test]
+fn shortcut_hints_fade_out_unless_motion_is_reduced(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-hints-fade");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let option = gpui_kit::Modifiers { alt: true, ..Default::default() };
+    for reduced in [false, true] {
+        cx.update(|cx| cx.set_reduce_motion(reduced));
+        hold(&app, cx, option);
+        let is_fading = app.act(cx, |a, _, cx| {
+            a.hint_event(super::HintEvent::Modifiers(Default::default()), cx);
+            a.leaving_hints.is_some()
+        });
+        assert_eq!(is_fading, !reduced);
+    }
+    cx.update(|cx| cx.set_reduce_motion(false));
 }
 
 #[gpui_kit::test]

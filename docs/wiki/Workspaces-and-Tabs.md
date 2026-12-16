@@ -198,7 +198,7 @@ Menus, the command palette and tooltips slide in briefly, and the sidebars shrin
 
 ## Shortcut hints and the command palette
 
-- Hold `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for 3 seconds to show shortcut hints on buttons and tabs. Release the key to hide them.
+- Hold `⌘` (`Ctrl` outside macOS) or `⌥` (`Alt`) for 0.3 seconds to show shortcut hints on buttons and tabs. Release the key, or use it in a shortcut or click, to hide them.
 - Press `⇧⌘P` to open the command palette. Find any action in the shortcut table by name and press Enter to run it. If you type several words separated by spaces, only items that contain all of them remain.
 
 The full list is in [Keyboard shortcuts](Keyboard-Shortcuts.md).
