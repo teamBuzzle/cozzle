@@ -109,6 +109,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 | `editorAgentActions`, `designMode` | 코드나 페이지 선택을 에이전트에게 보내는 기능을 꺼요 |
 | `remoteWorkspaces` | 원격 폴더를 꺼요 |
 | `agentTabInput` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못하게 해요 |
+| `chromiumEngine` | 브라우저 탭을 시스템 웹뷰로만 써요. 선택 설치하는 Chromium 엔진을 내려받거나 켤 수 없어요 |
 | `agentContainers` | `"off"`, 또는 `"required"`로 worktree 에이전트를 컨테이너에서 시작하게 해요 |
 | `fanOut` | 한 번에 띄울 수 있는 에이전트 수를 제한해요(`0`이면 끔) |
 | `auditLog`, `auditLogPath` | 로컬 감사 기록을 강제로 켜거나 끄고 위치를 정해요 |

@@ -1,5 +1,5 @@
 # scripts/check-*.sh가 함께 쓰는 정리. `tmp=$(mktemp -d)` 바로 뒤에 `. "$root/scripts/check-lib.sh"`로 읽는다.
-# 띄운 앱(`pid`), 웹 서버(`server`), 터미널 호스트를 스크립트가 끝나거나 실패·중단돼도 끄고 `tmp`를 지운다.
+# 띄운 앱(`pid`), 웹 서버(`server`, 여럿이면 빈칸으로 나눔), 터미널 호스트를 스크립트가 끝나거나 실패·중단돼도 끄고 `tmp`를 지운다.
 # 터미널 호스트는 앱의 자식으로 남지 않으므로(앱이 끝나면 부모가 1이 된다), 이 시험의 XDG_RUNTIME_DIR(`$tmp/run`)에
 # 소켓을 연 프로세스만 찾아 끈다. 사용자가 띄운 cozzle과 그 호스트는 소켓 자리가 달라 걸리지 않는다.
 
@@ -12,8 +12,15 @@ check_cleanup() {
     pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
   fi
-  if [ -n "${server-}" ]; then kill "$server" 2>/dev/null || true; fi
+  if [ -n "${server-}" ]; then kill $server 2>/dev/null || true; fi
   for h in $(host); do kill "$h" 2>/dev/null || true; done
+  # The stores of this run's own app name (below), never those of another app.
+  case ${own_name-} in
+    cozzle-test-?* | test.cozzle.?*)
+      rm -rf "$real_library/WebKit/$own_name" "$real_library/Caches/$own_name" "$real_library/HTTPStorages/$own_name" \
+        "$real_library/HTTPStorages/$own_name.binarycookies" "$real_library/Preferences/$own_name.plist"
+      ;;
+  esac
   rm -rf "$tmp"
 }
 # Isolation for the app under test. On macOS a terminal normally starts through `/usr/bin/login`, which
@@ -25,6 +32,43 @@ bin=${CARGO_TARGET_DIR:-$root/target}/debug
 # CHECK_CHROMIUM=<cozzle.app>: use this app bundle and open its browser tabs in Chromium
 # (scripts/chromium-runtime.sh puts the engine in).
 [ -z "${CHECK_CHROMIUM:-}" ] || bin=$(cd "$CHECK_CHROMIUM" && pwd)/Contents/MacOS
+# On macOS WebKit keeps cookies and site data in the real home, whatever HOME says, in a folder named after
+# the bundle id, or after the program when there is no bundle. So the app under test needs a name of its own:
+# with the user's bundle id a test would change or delete what the user's app keeps.
+# `check-store <program>` prints that name, and fails for every name that is not a test's.
+real_library=$HOME/Library
+cat > "$tmp/check-store" <<'STORE'
+#!/bin/sh
+[ "$(uname -s)" = Darwin ] || exit 0
+plist=$(dirname "$1")/../Info.plist
+if [ -f "$plist" ]; then
+  name=$(plutil -extract CFBundleIdentifier raw "$plist") || name=
+else
+  name=$(basename "$1")
+fi
+case $name in
+  */*) echo "check-store: $name is no app name" >&2; exit 1 ;;
+  cozzle-test-?* | test.cozzle.?*) printf '%s\n' "$name" ;;
+  *)
+    echo "check-store: $1 would use the real site data in ~/Library/WebKit/$name. Build the bundle with COZZLE_BUNDLE_ID=test.cozzle.<name>" >&2
+    exit 1
+    ;;
+esac
+STORE
+chmod +x "$tmp/check-store"
+if [ -n "${CHECK_CHROMIUM:-}" ]; then
+  own_name=$("$tmp/check-store" "$bin/cozzle") || exit 1
+elif [ "$(uname -s)" = Darwin ]; then
+  [ -x "$bin/cozzle" ] || { echo "check-lib: build cozzle before reading this file" >&2; rm -rf "$tmp"; exit 1; }
+  # -c clones, so this takes no time and no space.
+  own_name=cozzle-test-$(basename "$tmp" | tr -cd 'A-Za-z0-9')
+  mkdir "$tmp/bin"
+  cp -c "$bin/cozzle" "$tmp/bin/$own_name"
+  cp -c "$bin/cozzle-cli" "$tmp/bin/cozzle-cli"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$tmp/bin/$own_name" > "$tmp/bin/cozzle"
+  chmod +x "$tmp/bin/cozzle"
+  bin=$tmp/bin
+fi
 mkdir -p "$tmp/stub" "$tmp/tools" "$tmp/zdot" "$tmp/home/.config/cozzle"
 # Every agent CLI cozzle knows (src/agent_cli.rs) is a stub, so a test never starts a real one.
 for agent in claude codex gemini opencode cursor-agent agent amp aider copilot qwen goose crush kiro-cli kiro; do
@@ -45,6 +89,8 @@ for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"
+# On Linux the web view's site data goes here before HOME, so an inherited value would be the user's own.
+export XDG_DATA_HOME="$tmp/home/.local/share"
 # When its app has ended, `cozzle-cli` looks for another running app below this folder. Without this it
 # finds the user's real app, and the rest of the test drives that one.
 export XDG_RUNTIME_DIR="$tmp/run"
@@ -85,6 +131,8 @@ done
 case $(ps -o stat= -p "$target" 2>/dev/null) in
   '' | *Z*) refuse "the test app has ended" ;;
 esac
+# Also for a script that started another app than the one checked above.
+[ "$(uname -s)" != Darwin ] || "$tmp/check-store" "$(ps -o comm= -p "$target")" > /dev/null || refuse "the app uses real site data"
 export COZZLE_PID="$target"
 exec "$cli" "$@"
 CLI

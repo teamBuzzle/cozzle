@@ -15,7 +15,20 @@ For team members. cozzle leans on three things that move fast: the pre-1.0 UI cr
 | Dependency updates | Pull requests from `.github/dependabot.yml` every Monday: `ui-engine` (gpui, ghostty, wry), `patches` (other minor and patch bumps), `actions` | See [Dependency pull requests](#dependency-pull-requests) |
 | New agent CLI or crate releases | The issue "Upstream updates to verify", kept by `.github/workflows/upstream-watch.yml` | See [When an agent CLI changes](#when-an-agent-cli-changes) and [Upgrading gpui-cn and ghostty-vt](#upgrading-gpui-cn-and-ghostty-vt) |
 
-The watch compares the registries with `tests/fixtures/agents/tested-versions.toml`. It never installs or runs a CLI. Run it locally with `python3 scripts/upstream-watch.py`; it prints the issue body, or nothing when every version matches.
+The watch runs every day and compares the registries with `tests/fixtures/agents/tested-versions.toml`. It never installs or runs a CLI. Run it locally with `python3 scripts/upstream-watch.py`; it prints the issue body, or nothing when every version matches.
+
+## Upgrading the Chromium engine
+
+The optional Chromium tabs (Apple silicon) use one pinned engine version, and people get Chromium's security fixes only through a cozzle release. The watch runs every day for this reason. cozzle warns when its engine is 35 days old and opens no new tabs with it from 60 days on.
+
+When the engine is 30 days old, the watch also opens the issue "Raise the Chromium engine before it expires" with the last day (`scripts/engine-age.py`).
+
+When "Upstream updates to verify" lists `chromium-engine`:
+
+1. Wait for a `cef` crate of the same version, then raise it in `Cargo.toml` and `Cargo.lock`. `VERSION` in `src/cef_runtime.rs` must match; a test checks it.
+2. Download the new `macosarm64_minimal` archive from the official build server and check it against the SHA-1 in the server's index. Set `ARCHIVE`, `ARCHIVE_SHA256`, `TREE_SHA256`, `DOWNLOAD_BYTES`, `DISK_BYTES` and `PUBLISHED` in `src/cef_store.rs`. The comment of `tree_digest` there has the shell command that gives `TREE_SHA256`; run it in the archive's `Release` folder.
+3. Run `scripts/check-chromium-engine.sh` and `scripts/check-chromium.sh` with a bundle from `COZZLE_BUNDLE_ID=test.cozzle.check scripts/bundle-dev.sh`. The scripts refuse the normal bundle id, because the app would then use the cookies and site data of the installed cozzle.
+4. Raise the version in `tested-versions.toml` and release cozzle: within a week when the release notes list a hole that is being exploited, otherwise within 30 days.
 
 ## Dependency pull requests
 

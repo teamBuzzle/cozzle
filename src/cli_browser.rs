@@ -45,16 +45,22 @@ impl CozzleApp {
                     return Answer::Now(Err(error));
                 }
                 let lines = vec!["browser session delete".to_owned(), name.clone()];
-                self.ask_first("browser session delete".into(), title, lines, caller, reply, window, cx, move |this, reply, _, _| {
+                self.ask_first("browser session delete".into(), title, lines, caller, reply, window, cx, move |this, reply, _, cx| {
                     // A tab may have opened it while the card waited.
                     if let Err(error) = this.session_unused(&name) {
                         return Answer::Now(Err(error));
                     }
                     let reply = reply.clone();
-                    let deleted = name.clone();
-                    crate::browser_session::delete(&name, move |result| {
-                        reply.try_send(result.map(|()| json!({ "deleted": deleted }))).ok();
-                    });
+                    let (left, problems) = smol::channel::unbounded();
+                    crate::browser_session::delete(&name, left);
+                    let name = name.clone();
+                    cx.spawn(async move |_, cx| {
+                        let timer = cx.background_executor().timer(crate::browser_session::DELETE_TIMEOUT);
+                        let forget = || crate::browser_data::forget_session_cookies(Some(&name));
+                        let result = crate::browser_session::finish(problems, timer, forget).await;
+                        reply.try_send(result.map(|()| json!({ "deleted": name }))).ok();
+                    })
+                    .detach();
                     Answer::Later
                 })
             }
@@ -62,9 +68,12 @@ impl CozzleApp {
                 if args.words.len() > 2 {
                     return Answer::Now(Err("browser clear-data".into()));
                 }
-                let lines = vec!["browser clear-data".to_owned(), tr("app.site_data.confirm_detail").to_owned()];
-                self.ask_first("browser clear-data".into(), title, lines, caller, reply, window, cx, |this, _, _, cx| {
-                    Answer::Now(this.clear_site_data(cx).map(|()| json!({ "cleared": true })))
+                let lines = vec!["browser clear-data".to_owned(), Self::site_data_question()];
+                self.ask_first("browser clear-data".into(), title, lines, caller, reply, window, cx, |this, reply, _, cx| {
+                    match this.clear_site_data(Some(reply.clone()), cx) {
+                        Ok(()) => Answer::Later,
+                        Err(error) => Answer::Now(Err(error)),
+                    }
                 })
             }
         }

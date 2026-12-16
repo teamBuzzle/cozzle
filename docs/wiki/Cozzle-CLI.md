@@ -261,6 +261,10 @@ cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern
 cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending request
 cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first); asks you first
 cozzle browser clear-data              # all cookies and site data; asks you first
+cozzle browser engine                    # engine of new tabs, and the state, version and size of the optional Chromium engine
+cozzle browser engine use <system|chromium>   # waits for the user on the request card, like install and remove; for tabs opened after the next start of cozzle
+cozzle browser engine install           # download the Chromium engine (runs in the background; check with `browser engine`)
+cozzle browser engine remove            # delete it and go back to the system web view
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
@@ -414,7 +418,7 @@ Some changes wait for you on the request card, which shows the old and new value
 | Asks you | Settings |
 |---|---|
 | When it weakens a safeguard | `bypassPermissions` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
-| Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.engine`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | Never | All other settings, and making a safeguard stricter |
 
 ## Image and video details

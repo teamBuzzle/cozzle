@@ -1,58 +1,72 @@
 #!/bin/sh
-# Puts the optional Chromium engine into a development cozzle.app (macOS). Releases do not have it.
+# The optional Chromium engine for builds with the cargo feature `chromium-engine` (Apple silicon).
 #
-#   scripts/chromium-runtime.sh <cozzle.app> <cozzle-chromium-helper> <engine folder>
-#     Copies "Chromium Embedded Framework.framework" from <engine folder> into the app's
-#     Contents/Frameworks and makes the five helper apps next to it. The app must be signed already:
-#     the copies break its resource seal, so signing after this would have to sign them too.
+#   scripts/chromium-runtime.sh sdk <folder>
+#     Downloads the official engine archive, checks it against the SHA-256 in src/cef_store.rs and
+#     unpacks it into the new <folder>. Building the feature needs that folder as CEF_PATH, and cmake
+#     and ninja.
 #
-# Building the feature needs cmake, ninja and the engine's "minimal" distribution in CEF_PATH:
-#   CEF_PATH=<folder> cargo build --features chromium-engine --bins
-# Then start the app with COZZLE_CHROMIUM=1 and new browser tabs use the engine.
+#   scripts/chromium-runtime.sh ninja <folder>
+#     Puts a pinned, checked ninja into <folder>, for build machines that have none.
+#
+#   scripts/chromium-runtime.sh helpers <cozzle.app> <cozzle-chromium-helper>
+#     Makes the engine's five helper apps in Contents/Frameworks. They are part of cozzle and are
+#     signed with it, so this comes before signing.
+#
+#   scripts/chromium-runtime.sh place <cozzle.app> <sdk folder>
+#     Puts the engine into a signed development app, as cozzle itself does with a downloaded one.
 set -eu
 
 fail() { echo "chromium-runtime: $*" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || fail "macOS only"
-[ $# -eq 3 ] || fail "usage: $0 <cozzle.app> <cozzle-chromium-helper> <engine folder>"
-app=$1 helper=$2
-framework="$3/Chromium Embedded Framework.framework"
 root=$(cd "$(dirname "$0")/.." && pwd)
+framework="Chromium Embedded Framework.framework"
+# The app's own constants, so that there is one place to change them.
+constant() { sed -n "s/^const $1: &str = \"\(.*\)\";/\1/p" "$root/src/cef_store.rs"; }
 
-# The version is in src/cef_runtime.rs; the app refuses any other one.
-wanted=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' "$root/src/cef_runtime.rs")
-[ -n "$wanted" ] || fail "no VERSION in src/cef_runtime.rs"
-found=$(plutil -extract CFBundleShortVersionString raw "$framework/Resources/Info.plist") ||
-  fail "no engine in $3"
-case $found in
-  "$wanted" | "$wanted".*) ;;
-  *) fail "the engine is $found, but cozzle needs $wanted" ;;
-esac
-# The two libraries that run unsandboxed code. From the official arm64 "minimal" archive of $wanted.
-(cd "$framework" && shasum -a 256 -c - >/dev/null) <<EOF || fail "the engine in $3 is not the official one"
-0c76c801e971a114e70e2aad43f545c7ed0eddf34edd0b9a6f8761e22368404c  Chromium Embedded Framework
-e950cfd30c3988a3ec15c726ba1a719f61cf59735657c44d32973e864996a2b9  Libraries/libcef_sandbox.dylib
-EOF
-[ -x "$helper" ] || fail "no helper program at $helper"
-[ -f "$app/Contents/Info.plist" ] || fail "no app at $app"
-codesign -dv "$app" 2>/dev/null || fail "sign $app first (scripts/bundle-dev.sh does)"
+sdk() {
+  out=$1
+  [ ! -e "$out" ] || fail "$out exists already"
+  archive=$(constant ARCHIVE) sum=$(constant ARCHIVE_SHA256) host=$(constant HOST)
+  [ -n "$archive" ] && [ -n "$sum" ] && [ -n "$host" ] || fail "no archive constants in src/cef_store.rs"
+  mkdir -p "$out"
+  url="https://$host/$(printf '%s' "$archive" | sed 's/+/%2B/g').tar.bz2"
+  curl -fsS --proto =https --retry 3 -o "$out/engine.tar.bz2" "$url"
+  echo "$sum  $out/engine.tar.bz2" | shasum -a 256 -c - >/dev/null || {
+    rm -rf "$out"
+    fail "the downloaded archive is not the expected one"
+  }
+  sha1=$(shasum -a 1 "$out/engine.tar.bz2" | cut -d ' ' -f 1)
+  tar -xjf "$out/engine.tar.bz2" -C "$out" --strip-components 1
+  rm "$out/engine.tar.bz2"
+  # The layout the engine crate's build script expects.
+  mv "$out/Release/$framework" "$out/"
+  printf '{"type":"minimal","name":"%s.tar.bz2","sha1":"%s"}' "$archive" "$sha1" > "$out/archive.json"
+}
 
-frameworks="$app/Contents/Frameworks"
-rm -rf "$frameworks"
-mkdir -p "$frameworks"
-# -c clones on APFS, so the copy takes no disk space there. A clone keeps the quarantine mark, with
-# which macOS refuses to load the engine; the check above is the trust decision here.
-cp -Rc "$framework" "$frameworks/"
-xattr -dr com.apple.quarantine "$frameworks" 2>/dev/null || true
+ninja() {
+  mkdir -p "$1"
+  curl -fsSL --proto =https --retry 3 -o "$1/ninja.zip" \
+    https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip
+  echo "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b  $1/ninja.zip" \
+    | shasum -a 256 -c - >/dev/null || { rm "$1/ninja.zip"; fail "the downloaded ninja is not the expected one"; }
+  unzip -q "$1/ninja.zip" ninja -d "$1"
+  rm "$1/ninja.zip"
+}
 
-id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist").helper
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-for kind in "" GPU Renderer Plugin Alerts; do
-  name="cozzle Helper${kind:+ ($kind)}"
-  bundle="$frameworks/$name.app"
-  mkdir -p "$bundle/Contents/MacOS"
-  cp "$helper" "$bundle/Contents/MacOS/$name"
-  kind_id=$(printf '%s' "$kind" | tr 'A-Z' 'a-z')
-  cat > "$bundle/Contents/Info.plist" <<EOF
+helpers() {
+  app=$1 helper=$2
+  [ -x "$helper" ] || fail "no helper program at $helper"
+  [ -f "$app/Contents/Info.plist" ] || fail "no app at $app"
+  id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist").helper
+  version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+  for kind in "" GPU Renderer Plugin Alerts; do
+    name="cozzle Helper${kind:+ ($kind)}"
+    bundle="$app/Contents/Frameworks/$name.app"
+    mkdir -p "$bundle/Contents/MacOS"
+    cp "$helper" "$bundle/Contents/MacOS/$name"
+    kind_id=$(printf '%s' "$kind" | tr 'A-Z' 'a-z')
+    cat > "$bundle/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -66,6 +80,25 @@ for kind in "" GPU Renderer Plugin Alerts; do
   <key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict></plist>
 EOF
-  codesign --force --sign - "$bundle"
-done
-echo "$frameworks"
+    plutil -lint "$bundle/Contents/Info.plist" >/dev/null
+  done
+}
+
+place() {
+  app=$1 from=$2
+  [ -d "$from/$framework" ] || fail "no engine in $from"
+  [ -d "$app/Contents/Frameworks/cozzle Helper.app" ] || fail "$app was built without the feature"
+  rm -rf "$app/Contents/Frameworks/$framework"
+  # -c clones on APFS, so the copy takes no disk space there. The app checks the copy before it loads it.
+  cp -Rc "$from/$framework" "$app/Contents/Frameworks/"
+  xattr -dr com.apple.quarantine "$app/Contents/Frameworks/$framework" 2>/dev/null || true
+}
+
+usage="usage: $0 sdk <folder> | ninja <folder> | helpers <cozzle.app> <helper> | place <cozzle.app> <sdk folder>"
+case "${1:-} $#" in
+  "sdk 2") sdk "$2" ;;
+  "ninja 2") ninja "$2" ;;
+  "helpers 3") helpers "$2" "$3" ;;
+  "place 3") place "$2" "$3" ;;
+  *) fail "$usage" ;;
+esac

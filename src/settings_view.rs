@@ -75,13 +75,15 @@ struct Section {
 const NOTIFY_TEST: &str = "notifyTest";
 const LOGINS: &str = "logins";
 const SITE_DATA: &str = "siteData";
+const CHROMIUM: &str = "chromiumEngine";
 const CODEX_SKILL: &str = "codexSkill";
 const GEMINI_EXTENSION: &str = "geminiExtension";
 const AGENTS: &str = "agents";
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     NOTIFY_TEST,
     LOGINS,
     SITE_DATA,
+    CHROMIUM,
     CODEX_SKILL,
     GEMINI_EXTENSION,
     AGENTS,
@@ -230,6 +232,8 @@ const SECTIONS: &[Section] = &[
                 "browser.externalLinks",
                 "app.browser_settings.external_links",
             ),
+            ("browser.engine", "app.browser_settings.engine"),
+            (CHROMIUM, "chromium.title"),
         ],
     },
     // 저장된 로그인 목록은 자기 제목("로그인"과 추가 단추)을 갖고 있어 묶음 제목을 따로 두지 않는다.
@@ -1439,6 +1443,18 @@ impl CozzleApp {
                 |s| s.browser.agent_login_confirm = !s.browser.agent_login_confirm,
                 cx,
             ),
+            // Systems without the engine show neither row.
+            "browser.engine" if crate::chromium_engine::IS_AVAILABLE => self.choices(
+                key,
+                title,
+                Some(caption(tr("app.browser_settings.engine_detail")).into_any_element()),
+                settings::ENGINES,
+                s.browser.engine,
+                cx,
+                |s, v| s.browser.engine = v,
+            ),
+            #[cfg(chromium)]
+            CHROMIUM => self.chromium_row(key, title, cx)?,
             LOGINS => self.logins_panel.clone().into_any_element(),
             SITE_DATA => self.site_data_row(key, title, cx),
             _ => return None,
@@ -1678,6 +1694,47 @@ impl CozzleApp {
     }
 
     /// 사이트 데이터 지우기. 한 번 더 눌러야 지운다.
+    /// The optional engine: its size before the download, the progress, and how to remove it. Shown
+    /// while Chromium is chosen or still on the disk.
+    #[cfg(chromium)]
+    fn chromium_row(&self, key: &'static str, title: &'static str, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::chromium_engine::{State, describe, state};
+        let is_on = self.user_settings.browser.engine == "chromium";
+        let state = state(is_on);
+        if state == State::Missing && !is_on {
+            return None;
+        }
+        let report = |this: &mut Self, result: Result<(), String>, cx: &mut Context<Self>| {
+            if let Err(error) = result {
+                this.alert(tr("chromium.title"), error, true);
+            }
+            cx.notify();
+        };
+        let has_engine = crate::cef_store::is_installed();
+        let is_busy = crate::cef_store::is_busy();
+        let licenses = crate::cef_store::credits().map(|file| {
+            self.settings_button("chromium-licenses", tr("chromium.licenses"), cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&file)))
+        });
+        let remove = (has_engine && !is_busy).then(|| {
+            self.settings_button("chromium-remove", tr("chromium.remove"), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let result = this.remove_chromium(cx);
+                    report(this, result, cx);
+                }))
+        });
+        let download = (!has_engine && !is_busy && state != State::Refused).then(|| {
+            self.settings_button("chromium-download", tr("chromium.download"), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let result = this.install_chromium(cx);
+                    report(this, result, cx);
+                }))
+        });
+        let hint = caption(describe(&state)).into_any_element();
+        let buttons = div().flex().gap(px(4.)).children(licenses).children(remove).children(download);
+        Some(row_frame(key, None, self.row_label(key, title, Some(hint), None, cx), buttons).into_any_element())
+    }
+
     fn site_data_row(
         &self,
         key: &'static str,
@@ -1686,9 +1743,9 @@ impl CozzleApp {
     ) -> AnyElement {
         let confirm = self.confirm_clear_site_data;
         let hint = caption(if confirm {
-            tr("app.site_data.confirm_detail")
+            Self::site_data_question()
         } else {
-            tr("app.site_data.detail")
+            tr("app.site_data.detail").to_owned()
         });
         let control = if confirm {
             div()
@@ -1699,7 +1756,7 @@ impl CozzleApp {
                         .bg(theme::deleted())
                         .on_click(cx.listener(|this, _, _, cx| {
                             // It also tells the result.
-                            this.clear_site_data(cx).ok();
+                            this.clear_site_data(None, cx).ok();
                         })),
                 )
                 .child(
@@ -2242,6 +2299,97 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.settings_focus.borrow().contains_key("keepAwake")));
     }
 
+    /// The whole life of the optional engine on its settings row and in `browser engine`, with a fake
+    /// engine and a server that does not exist.
+    #[cfg(chromium)]
+    #[gpui_kit::test]
+    fn the_engine_row_follows_the_download_its_age_and_the_removal(cx: &mut TestAppContext) {
+        use crate::cef_store;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        let name = concat!(module_path!(), "::the_engine_row_follows_the_download_its_age_and_the_removal");
+        let Some(home) = crate::test_home::isolated(name) else { return };
+        let repo = test_ui::Repo::new("settings-engine");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value(super::CHROMIUM, window, cx));
+        });
+        let engine = |cx: &mut TestAppContext| app.command(cx, None, &["browser", "engine"]).unwrap();
+        let shows = |cx: &mut TestAppContext, id: &str| {
+            app.act(cx, |a, _, _| a.settings_focus.borrow_mut().clear());
+            test_ui::settle(cx, app.window);
+            app.read(cx, |a, _| a.settings_focus.borrow().contains_key(id))
+        };
+        let choose = |cx: &mut TestAppContext, engine: &'static str| {
+            app.act(cx, move |a, _, cx| a.change_settings(cx, |s| s.browser.engine = engine));
+        };
+        let finish = |cx: &mut TestAppContext| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while cef_store::is_busy() {
+                assert!(std::time::Instant::now() < deadline, "the download does not end");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+            test_ui::settle(cx, app.window);
+        };
+        let alerts = |cx: &mut TestAppContext| app.read(cx, |a, _| a.alerts.len());
+
+        assert_eq!(engine(cx)["state"], "missing");
+        assert!(!shows(cx, "chromium-download"), "nobody asked for Chromium");
+        choose(cx, "chromium");
+        assert!(shows(cx, "chromium-download"));
+        press(&app, cx, "chromium-download", "space");
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "failed");
+        assert_eq!(alerts(cx), 1, "the user hears of the failure");
+
+        // Downloading again finds the engine in place. From the command it needs the user.
+        cef_store::pretend_installed();
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let answer = app.command_later(cx, Some(tab), &["browser", "engine", "install"]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
+        assert!(answer.try_recv().expect("answered").is_ok());
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "restart");
+        assert!(engine(cx)["licenses"].as_str().is_some_and(|file| file.starts_with(home.to_str().unwrap())));
+        choose(cx, "system");
+        assert_eq!(engine(cx)["state"], "installed");
+        assert!(shows(cx, "chromium-remove") && !shows(cx, "chromium-download"));
+
+        // The age is looked at every day, also while the app runs.
+        choose(cx, "chromium");
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        cef_store::TEST_DAYS.store(35, Ordering::Relaxed);
+        assert_eq!(engine(cx)["outdated"], true);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test_ui::settle(cx, app.window);
+        let before = alerts(cx);
+        cef_store::TEST_DAYS.store(60, Ordering::Relaxed);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test_ui::settle(cx, app.window);
+        assert_eq!(engine(cx)["state"], "outdated");
+        assert_eq!(alerts(cx), before + 1, "the user hears why the tabs change");
+        cef_store::TEST_DAYS.store(0, Ordering::Relaxed);
+
+        assert!(shows(cx, "chromium-remove"));
+        press(&app, cx, "chromium-remove", "space");
+        assert_eq!((&engine(cx)["state"], &engine(cx)["engine"]), (&"missing".into(), &"system".into()));
+        assert!(!cef_store::had_engine());
+
+        // An update of cozzle needs another engine version and gets it without being asked.
+        let older = home.join("Library/Application Support/cozzle/chromium-engine/157.0.0");
+        std::fs::create_dir_all(older).unwrap();
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        assert!(!cef_store::is_busy(), "not while Chromium is off");
+        choose(cx, "chromium");
+        app.act(cx, |a, _, cx| a.check_chromium(cx));
+        assert_ne!(cef_store::work(), cef_store::Work::Idle);
+        finish(cx);
+        assert_eq!(engine(cx)["state"], "failed");
+    }
+
     /// The value of `key` in the user file (`browser.zoom` is nested).
     fn saved(key: &str) -> Value {
         let file = user_file();
@@ -2262,7 +2410,8 @@ mod ui_tests {
         for (key, _) in super::SECTIONS.iter().flat_map(|s| s.rows) {
             // The language changes every test's text; system-only rows are not drawn elsewhere.
             let shown_here = !matches!(*key, "notificationSound" | "notificationGrouping" if !cfg!(target_os = "macos"))
-                && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"));
+                && !matches!(*key, "browserSafeRendering" if !cfg!(target_os = "linux"))
+                && !matches!(*key, "browser.engine" if !crate::chromium_engine::IS_AVAILABLE);
             if super::ACTIONS.contains(key) || *key == "language" || !shown_here {
                 continue;
             }

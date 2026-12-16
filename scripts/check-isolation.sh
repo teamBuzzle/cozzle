@@ -4,6 +4,7 @@
 #   scripts/check-isolation.sh
 #     Builds a debug app, starts it in the background with a temporary HOME, and asks its first terminal
 #     for HOME, the `claude` on PATH (cozzle wraps it in a shell function) and what running it does. The real `claude` must never start.
+#     Its browser tab must keep site data under the test's own name, and an app with a real name is refused.
 #     Then it kills that app and checks that no command of a check script reaches another running app:
 #     a stand-in for the user's app listens in a second HOME and counts what it receives.
 set -eu
@@ -86,6 +87,22 @@ result() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: $3, not 
 requests() { wc -l < "$tmp/received" | tr -d ' '; }
 guarded "$addr" "$token" && code=0 || code=$?
 result "a command reaches the test app" 0 "$code"
+if [ "$(uname -s)" = Darwin ]; then
+  store() { "$tmp/check-store" "$1" > "$tmp/out/cli.txt" 2>&1 && code=0 || code=$?; }
+  store "$root/target/debug/cozzle"
+  result "the debug app's real site data is refused" 1 "$code"
+  mkdir -p "$tmp/Real.app/Contents/MacOS"
+  cp "$root/assets/macos/Info.plist" "$tmp/Real.app/Contents/Info.plist"
+  store "$tmp/Real.app/Contents/MacOS/cozzle"
+  result "the installed app's bundle id is refused" 1 "$code"
+  plutil -replace CFBundleIdentifier -string test.cozzle.isolation "$tmp/Real.app/Contents/Info.plist"
+  store "$tmp/Real.app/Contents/MacOS/cozzle"
+  result "a bundle id of its own is accepted" 0 "$code"
+  COZZLE_ADDR=$addr COZZLE_TOKEN=$token "$app_cli" browser open http://127.0.0.1:1/ > "$tmp/out/cli.txt" 2>&1 || true
+  n=0
+  until [ -d "$real_library/WebKit/$own_name" ] || [ $n -ge 20 ]; do n=$((n + 1)); sleep 0.5; done
+  result "site data is kept under the test's own name" yes "$([ -d "$real_library/WebKit/$own_name" ] && echo yes || echo no)"
+fi
 guarded "$addr" abcd && code=0 || code=$?
 result "a wrong token is refused" 99 "$code"
 guarded "" "" && code=0 || code=$?

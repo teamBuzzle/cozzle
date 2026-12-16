@@ -253,6 +253,30 @@ Everything from the page is cut to a fixed length and put between marker lines t
 - The system can end a page's process, for example under memory pressure or after the page sat unused for a long time. The tab keeps its address, and the page reloads at once if you are looking at it, or when you next open the tab. If the page keeps ending its process (more than three times in a minute), the tab waits for you to reload it. Reload (button, ⌘R or `cozzle browser reload`) on such a blank tab opens its address again. On macOS the Reload button turns into a loading icon while a page loads.
 - If cozzle cannot create the web view, the tab stays a browser tab and shows the reason with **Retry**, and a notification says so. Terminals, files and Git keep working.
 
+## Chromium tabs (optional)
+
+On a Mac with Apple silicon, new browser tabs can use Chromium instead of the system web view. The system web view stays the default, and nothing is downloaded until you ask for it.
+
+1. Open **Settings → Browser** and set **Browser engine** to **Chromium**. A new row shows the size: a 141 MB download that takes 361 MB on the disk.
+2. Click **Download**. cozzle gets the engine from its official build server and checks it before it unpacks anything.
+3. Restart cozzle. Tabs you open or restore from now on use Chromium.
+
+To go back, set **Browser engine** to **System web view** and restart. **Remove** deletes the engine from the disk and goes back too. An agent can ask for the same with `cozzle browser engine`, and nothing changes until you allow it on the request card. See [Cozzle CLI](Cozzle-CLI.md).
+
+**Sign-ins are separate.** Each engine has its own cookies and site data, and cozzle copies nothing between them. You sign in again in the engine you switch to, and find your old sign-ins when you switch back. Saved logins in cozzle work in both. **Settings → Site data** clears both engines. Chromium tabs then open their pages again, so text you typed in them is lost. The addresses Chromium visited are not kept either. cozzle says "cleared" only once the data is gone, and otherwise names what is left. Also, removing the engine keeps its sign-ins until you clear them.
+
+Agent commands, drawing, Design Mode, page tools, user scripts, separate sessions, downloads, dialogs and device sizes work as in the system web view. These differ in a Chromium tab:
+
+| Feature | In a Chromium tab |
+|---|---|
+| Browser extensions | Do not run |
+| Passkeys | Not supported |
+| A page that cannot be loaded | Shows the engine's own error page |
+
+**Security updates.** Each cozzle release works with exactly one Chromium version, so a Chromium security fix reaches you with the next cozzle release that has it. After such an update cozzle downloads the new engine by itself and asks you to restart; until then tabs use the system web view. When the engine is more than 5 weeks old, cozzle asks you to update. When it is 60 days old, new tabs use the system web view instead; a Chromium tab that is already open keeps running until you close it.
+
+**What cozzle checks.** The download must match a checksum that is part of cozzle, and the whole engine is checked again at each start before it is loaded. Pages always run in Chromium's sandbox; a page that cannot have it does not open. A site with a certificate that is not valid, or with nothing newer than TLS 1.1, does not open either, and its warning page has no way to go on, as in the system web view. While Chromium is on, the engine is inside `cozzle.app`, so `codesign --verify` reports the app as changed. It reports no change again after you switch back and restart.
+
 ## Linux rendering
 
 With some graphics drivers, most often the NVIDIA proprietary driver on Wayland, WebKitGTK shows blank pages or its page process crashes. Settings → Browser → Advanced → **Safe rendering** (`browserSafeRendering`, Linux only, user settings file only) turns on the known workaround at the next launch:[^webkit-env]

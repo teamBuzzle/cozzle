@@ -92,7 +92,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
   <tr>
     <td valign="top">
       <h3>Navigateur intégré</h3>
-      <p>Les onglets de navigateur utilisent la vue web du système, et les agents pilotent l'onglet même que vous regardez. Ils ouvrent des pages, cliquent, tapent du texte, lisent la console et le réseau, et dessinent des cadres, des flèches et des étiquettes pour montrer de quoi ils parlent. Connectez-vous une fois : tous les onglets restent connectés, même après un redémarrage.</p>
+      <p>Les onglets de navigateur utilisent la vue web du système, et les agents pilotent l'onglet même que vous regardez. Ils ouvrent des pages, cliquent, tapent du texte, lisent la console et le réseau, et dessinent des cadres, des flèches et des étiquettes pour montrer de quoi ils parlent. Connectez-vous une fois : tous les onglets restent connectés, même après un redémarrage. Sur un Mac avec puce Apple, les onglets peuvent aussi utiliser Chromium, un téléchargement facultatif avec ses propres connexions.</p>
       <ul>
         <li><b>Mode design</b> : cliquez sur un élément et décrivez la modification ; votre agent reçoit son sélecteur, ses styles et une capture.</li>
         <li>Tailles d'appareil pour mobile, tablette, PC et TV, et outils de page (WebMCP) quand un site en propose aux agents, avec un badge WebMCP dans la barre d'adresse qui en affiche la liste.</li>

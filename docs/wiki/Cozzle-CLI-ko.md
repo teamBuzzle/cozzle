@@ -259,6 +259,10 @@ cozzle browser ask "<할 일>" [--until <css|ref|text:글자> | --url <패턴> |
 cozzle browser ask --tab <id> --done | --cancel  # 그 탭의 요청을 끝냄
 cozzle browser session delete <이름>    # 별도 세션의 쿠키·저장소를 지움(그 탭들을 먼저 닫기). 먼저 사용자에게 물음
 cozzle browser clear-data              # 모든 쿠키와 사이트 데이터를 지움. 먼저 사용자에게 물음
+cozzle browser engine                    # 새 탭의 엔진, 선택 설치하는 Chromium 엔진의 상태·버전·용량
+cozzle browser engine use <system|chromium>   # install·remove처럼 요청 카드에서 사용자의 허락을 기다림. cozzle을 다시 켠 뒤 여는 탭부터 적용
+cozzle browser engine install           # Chromium 엔진 내려받기(뒤에서 받음, `browser engine`으로 확인)
+cozzle browser engine remove            # 엔진을 지우고 시스템 웹뷰로 돌아가기
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림
@@ -412,7 +416,7 @@ cozzle settings unset terminalFontSize
 | 묻는 때 | 설정 |
 |---|---|
 | 보호를 약하게 할 때 | `bypassPermissions` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
-| 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
+| 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.engine`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 
 ## 이미지와 동영상 세부사항

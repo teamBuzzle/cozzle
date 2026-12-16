@@ -209,6 +209,29 @@ mod ui_tests {
     use super::{Approval, Decision};
     use crate::agent_ask::Choice;
 
+    #[gpui_kit::test]
+    fn the_browser_engine_changes_only_after_the_user_allows_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("engine-card");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.act(cx, |a, _, _| a.user_settings.browser.engine = "chromium");
+        let engine = |cx: &mut TestAppContext| app.read(cx, |a, _| a.user_settings.browser.engine);
+        for (choice, after) in [(Choice::Deny, "chromium"), (Choice::Allow, "system")] {
+            let answer = app.command_later(cx, Some(tab), &["browser", "engine", "use", "system"]);
+            test_ui::settle(cx, app.window);
+            assert!(answer.try_recv().is_err(), "answered before the user decided");
+            assert_eq!(engine(cx), "chromium");
+            let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+            app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+            test_ui::settle(cx, app.window);
+            assert_eq!(answer.try_recv().expect("answered").is_ok(), after == "system");
+            assert_eq!(engine(cx), after);
+        }
+        assert!(app.command(cx, Some(tab), &["browser", "engine", "use", "other"]).is_err());
+        assert!(app.command(cx, Some(tab), &["browser", "engine"]).is_ok());
+        assert!(app.read(cx, |a, _| a.asks.is_empty()), "neither needs a card");
+    }
+
     /// Asks, lets `then` act on the request, and returns the decision.
     fn decide(
         cx: &mut TestAppContext,

@@ -92,7 +92,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
   <tr>
     <td valign="top">
       <h3>Eingebauter Browser</h3>
-      <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart.</p>
+      <p>Browser-Tabs nutzen die Web-Ansicht des Systems, und Agenten steuern genau den Tab, den du gerade ansiehst. Sie öffnen Seiten, klicken, tippen, lesen Konsole und Netzwerk und zeichnen Rahmen, Pfeile und Beschriftungen, um zu zeigen, was sie meinen. Melde dich einmal an, und jeder Tab bleibt angemeldet, auch nach einem Neustart. Auf einem Mac mit Apple-Chip können Tabs stattdessen Chromium nutzen, ein optionaler Download mit eigenen Anmeldungen.</p>
       <ul>
         <li><b>Designmodus</b>: Klicke auf ein Element und beschreibe die Änderung; dein Agent bekommt Selektor, Stile und einen Screenshot.</li>
         <li>Gerätegrößen für Mobil, Tablet, PC und TV sowie Seitenwerkzeuge (WebMCP), wenn eine Website sie Agenten anbietet; ein WebMCP-Badge in der Adressleiste listet sie auf.</li>

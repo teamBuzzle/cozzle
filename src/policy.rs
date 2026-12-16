@@ -34,6 +34,7 @@ const OFF_ONLY: &[&str] = &[
     "remoteWorkspaces",
     "designMode",
     "agentTabInput",
+    "chromiumEngine",
 ];
 /// Keys that may only turn a safeguard on (`true`).
 const ON_ONLY: &[&str] = &["agentLoginConfirm"];
@@ -51,6 +52,7 @@ pub const KEYS: &[&str] = &[
     "remoteWorkspaces",
     "designMode",
     "agentTabInput",
+    "chromiumEngine",
     "agentLoginConfirm",
     "agentContainers",
     "auditLog",
@@ -64,6 +66,7 @@ const SETTING_KEYS: &[(&str, &str)] = &[
     ("auditLog", "auditLog"),
     ("auditLogPath", "auditLogPath"),
     ("agentLoginConfirm", "browser.agentLoginConfirm"),
+    ("chromiumEngine", "browser.engine"),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -139,6 +142,12 @@ impl Policy {
     #[allow(dead_code)] // app only
     pub fn agent_tab_input(&self) -> bool {
         !self.off("agentTabInput")
+    }
+
+    /// `chromiumEngine: false`: browser tabs use the system web view only.
+    #[allow(dead_code)] // app only
+    pub fn chromium_engine(&self) -> bool {
+        !self.off("chromiumEngine")
     }
 
     /// `agentContainers`: "off" turns agent containers off, "required" runs every agent cozzle starts in one.
@@ -396,6 +405,10 @@ mod tests {
         let (ask, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": true }));
         assert!(dropped.is_empty() && ask.locks("browser.agentLoginConfirm"));
         assert!(!ask.locks("agentLoginConfirm"));
+        let (engine, _) = Policy::from_json(&json!({ "chromiumEngine": false }));
+        assert!(!engine.chromium_engine() && engine.locks("browser.engine"));
+        let (engine, dropped) = Policy::from_json(&json!({ "chromiumEngine": true }));
+        assert!(engine.chromium_engine() && dropped == ["chromiumEngine"]);
         let (_, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": false }));
         assert_eq!(dropped, ["agentLoginConfirm"]);
         assert_eq!(Policy::default().fan_out_max(4), 4);

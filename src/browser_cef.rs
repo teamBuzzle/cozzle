@@ -44,14 +44,15 @@ fn page(id: usize) -> Option<CefPage> {
     PAGES.with_borrow(|pages| pages.get(&id).cloned())
 }
 
-/// How many pages the engine still holds.
-pub fn open_pages() -> usize {
-    PAGES.with_borrow(HashMap::len)
+/// How many pages the engine still holds in the stores `is_counted` picks (None is the default one).
+pub fn open_pages(is_counted: impl Fn(Option<&str>) -> bool) -> usize {
+    PAGES.with_borrow(|pages| pages.values().filter(|page| is_counted(page.session())).count())
 }
 
-/// Asks the engine to close every page. `open_pages` is 0 once it let go of them.
-pub fn close_all() {
-    for page in all_pages() {
+/// Asks the engine to close the pages of the stores `is_closed` picks. `open_pages` is 0 once it let go of
+/// them.
+pub fn close_pages(is_closed: impl Fn(Option<&str>) -> bool) {
+    for page in all_pages().into_iter().filter(|page| is_closed(page.session())) {
         page.close();
         page.detach_if_closing();
     }
@@ -271,6 +272,10 @@ impl CefPage {
         self.0.view.borrow().clone()
     }
 
+    fn session(&self) -> Option<&str> {
+        self.0.shared.session.as_deref()
+    }
+
     fn browser(&self) -> Option<Browser> {
         // After the engine stopped, even asking a leftover object something would crash.
         self.0.browser.borrow().clone().filter(|_| cef_runtime::running())
@@ -460,6 +465,11 @@ impl CefPage {
 
     /// Opens `url`, or keeps it until the page scripts are in place.
     pub fn load(&self, url: &str) -> Navigation {
+        // An address that still waits is never loaded, so its navigation ends here. Otherwise it would
+        // take the failure of this one when both are the same (reloading a tab that is just restored).
+        if let Some(replaced) = self.0.waiting.take() {
+            self.fail_navigation(Some(&replaced), &load_error(ABORTED, &replaced));
+        }
         let navigation = self.track(Some(url));
         match self.0.setup.get() {
             Setup::Running => *self.0.waiting.borrow_mut() = Some(url.to_owned()),
@@ -554,23 +564,6 @@ impl CefPage {
             sender.try_send(cookie_list(&answer)).ok();
         });
         receiver
-    }
-
-    /// Clears all site data of this page's store.
-    pub fn clear_site_data(&self) -> Result<(), String> {
-        let log = |answer: Result<String, String>| {
-            if let Err(error) = answer {
-                eprintln!("cozzle: Chromium could not clear its site data: {error}");
-            }
-        };
-        let mut sent = self.call("Network.clearBrowserCookies", &json!({}), log)
-            && self.call("Network.clearBrowserCache", &json!({}), log);
-        // The engine clears other site data only one origin at a time and has no list of them.
-        for origin in cef_runtime::known_origins(self.0.shared.session.as_deref()) {
-            let params = json!({ "origin": origin, "storageTypes": "all" });
-            sent &= self.call("Storage.clearDataForOrigin", &params, log);
-        }
-        sent.then_some(()).ok_or_else(|| "the page did not take the request".into())
     }
 
     pub fn open_devtools(&self) {
@@ -796,7 +789,9 @@ fn find_navigation<'a>(navigations: impl Iterator<Item = Option<&'a str>>, url: 
     }
     let navigations: Vec<_> = navigations.collect();
     let exact = navigations.iter().position(|n| matches!((n, url), (Some(a), Some(b)) if same(a, b)));
-    exact.or((!navigations.is_empty()).then_some(0))
+    // A new tab's own blank page is no answer to the address that waits for it.
+    let is_blank = url == Some("about:blank");
+    exact.or((!navigations.is_empty() && !is_blank).then_some(0))
 }
 
 /// The history entry next to `current`. The blank pages a tab starts with (`set_up`) do not count.
@@ -1157,9 +1152,6 @@ wrap_load_handler! {
         ) {
             let main = is_main(&frame);
             let url = frame.map(|frame| owned(&frame.url())).unwrap_or_default();
-            if let Some(origin) = super::origin_of(&url) {
-                cef_runtime::note_origin(self.shared.session.as_deref(), &origin);
-            }
             let (Some(page), true) = (page(self.shared.id), main) else { return };
             let is_web_page = super::is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank");
             if is_web_page {
@@ -1185,6 +1177,8 @@ wrap_load_handler! {
             if reason != ABORTED {
                 // The engine's error page took the document's place, under the address that failed.
                 url.clone_into(&mut page.0.url.borrow_mut());
+                // The move is no sign that a submitted sign-in worked, so no save bar follows it.
+                self.shared.send(Notice::SignIn(super::SignIn::Unclear));
                 self.shared.send(Notice::Moved);
             }
             page.fail_navigation(Some(&url), &load_error(&reason, &url));
@@ -1618,6 +1612,7 @@ mod tests {
         assert_eq!(find(Some("https://b.test/x")), Some(1));
         assert_eq!(find(Some("https://a.test/")), Some(0));
         assert_eq!(find(Some("https://elsewhere.test/")), Some(0));
+        assert_eq!(find(Some("about:blank")), None, "a new tab's first page settles nothing");
         assert_eq!(find_navigation([].into_iter(), Some("https://a.test")), None);
     }
 
