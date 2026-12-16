@@ -123,6 +123,8 @@ pub struct SavedTab {
     pub restore: Restore,
     /// 터미널 호스트의 터미널 번호. 다시 켜면 이 터미널에 다시 붙는다.
     pub pty: Option<u64>,
+    /// Columns and rows of that terminal, so it starts at them again and its program sees no other size.
+    pub size: Option<(u16, u16)>,
     /// `Tab::spawned_by`, so an agent may still type into the tabs it made after a restart. Kept only
     /// when that tab comes back with the same id.
     pub spawned_by: Option<usize>,
@@ -242,6 +244,7 @@ fn to_json(saved: &Saved) -> Value {
                 "preview": tab.preview,
                 "cursor": tab.cursor.map(|(l, c)| [l, c]),
                 "pty": tab.pty,
+                "size": tab.size.map(|(columns, rows)| [columns, rows]),
                 "spawnedBy": tab.spawned_by,
                 "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
                 "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
@@ -340,6 +343,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                             }),
                             restore: Restore::default(),
                             pty: tab["pty"].as_u64(),
+                            size: tab["size"].as_array().and_then(|s| {
+                                let side = |i: usize| u16::try_from(s.get(i)?.as_u64()?).ok();
+                                Some((side(0)?, side(1)?))
+                            }),
                             spawned_by: tab["spawnedBy"].as_u64().map(|id| id as usize),
                             grants: tab["grants"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_owned)).collect(),
                             agents: tab["agents"]
@@ -615,6 +622,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        size: None,
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
@@ -638,6 +646,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        size: None,
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
@@ -661,6 +670,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        size: None,
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
@@ -684,6 +694,7 @@ mod tests {
                         cursor: None,
                         restore: Restore::default(),
                         pty: None,
+                        size: None,
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
@@ -809,6 +820,7 @@ mod tests {
             cursor: Some((12, 3)),
             restore,
             pty: Some(4),
+            size: Some((111, 45)),
             spawned_by: Some(7),
             grants: vec!["digest".into()],
             agents: vec![(7, "claude"), (9, "no-such-agent")],
@@ -863,6 +875,7 @@ mod tests {
         assert_eq!(tabs[2].restore, editor);
         assert_eq!(tabs[2].cursor, Some((12, 3)));
         assert_eq!(tabs[0].pty, Some(4));
+        assert_eq!(tabs[0].size, Some((111, 45)));
         assert_eq!(tabs[0].spawned_by, Some(7), "the creating agent tab survives a restart");
         assert_eq!((tabs[0].used.made, tabs[0].used.user, tabs[0].used.by), (true, false, Some(7)));
         assert_eq!(tabs[0].used.held.as_deref(), Some("https://a.test/form"));
@@ -936,6 +949,7 @@ mod tests {
                         rerun: rerun.map(str::to_owned),
                     },
                     pty: None,
+                    size: None,
                     spawned_by: None,
                     grants: Vec::new(),
                     agents: Vec::new(),

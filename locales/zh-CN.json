@@ -342,7 +342,7 @@
   "app.settings.codex_skill_done": "已安装 Codex 技能",
   "app.settings.codex_skill_failed": "无法安装 Codex 技能",
   "app.settings.gemini_extension": "Gemini CLI 扩展",
-  "app.settings.gemini_extension_detail": "将 cozzle 说明放入 ~/.gemini/extensions，让 cozzle 终端中的 Gemini CLI 读取",
+  "app.settings.gemini_extension_detail": "将 cozzle 说明和状态钩子放入 ~/.gemini/extensions，仅在 cozzle 终端中生效",
   "app.settings.gemini_extension_remove": "移除",
   "app.settings.gemini_extension_done": "已安装 Gemini CLI 扩展",
   "app.settings.gemini_extension_removed": "已移除 Gemini CLI 扩展",

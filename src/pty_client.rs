@@ -799,8 +799,10 @@ mod tests {
             ("HOME".to_owned(), "/Users/a".to_owned()),
             ("HISTFILE".to_owned(), "/tmp/h".to_owned()),
         ];
-        let env = env_of(&build(&options.with_login(true), base, Path::new("/r"), Path::new("/t")));
+        let options = options.with_login(true).with_env("TERM", "xterm-256color");
+        let env = env_of(&build(&options, base, Path::new("/r"), Path::new("/t")));
         assert_eq!(env["HISTFILE"], "/tmp/h");
+        assert_eq!(env["TERM"], "xterm-256color", "a tab's own variables win");
         assert_eq!(env["GHOSTTY_BASH_INJECT"], "1 --login");
         assert!(!env.contains_key("GHOSTTY_BASH_UNEXPORT_HISTFILE"));
     }

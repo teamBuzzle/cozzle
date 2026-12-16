@@ -1033,21 +1033,31 @@ fn a_read_that_overlaps_a_fill_is_dropped(cx: &mut TestAppContext) {
     let fills = Arc::new(AtomicU64::new(3));
     let dir = test_ui::config_dir();
     std::fs::create_dir_all(&dir).unwrap();
-    let shot = dir.join("shot.png");
+    let (file, named) = (dir.join("shot.png"), dir.join("named-by-the-page"));
     for fills_during in [false, true] {
-        std::fs::write(&shot, "png").unwrap();
-        let (tx, rx) = smol::channel::bounded(1);
-        let count = fills.clone();
-        let reply = cx.update(|cx| super::unless_filled(tx, move |_| count.load(Ordering::Relaxed), cx));
-        if fills_during {
-            fills.fetch_add(1, Ordering::Relaxed);
+        for screenshot in [false, true] {
+            std::fs::write(&file, "png").unwrap();
+            std::fs::write(&named, "keep").unwrap();
+            let (tx, rx) = smol::channel::bounded(1);
+            let (count, shot) = (fills.clone(), super::Shot::default());
+            let reply = cx.update(|cx| super::unless_filled(tx, shot.clone(), move |_| count.load(Ordering::Relaxed), cx));
+            if fills_during {
+                fills.fetch_add(1, Ordering::Relaxed);
+            }
+            let sent = if screenshot {
+                super::shot_answer(file.clone(), false, &shot)
+            } else {
+                // A page can put anything into what a script read from it.
+                json!({ "path": named, "local": "hidden-word" })
+            };
+            reply.try_send(Ok(sent)).unwrap();
+            cx.run_until_parked();
+            let answer = rx.try_recv().expect("answered");
+            assert_eq!(answer.is_err(), fills_during);
+            assert_eq!(file.exists(), !(fills_during && screenshot), "only a dropped screenshot is deleted");
+            assert!(named.exists(), "a path in an answer deletes nothing");
+            assert!(answer.err().is_none_or(|e| !e.contains("hidden-word")));
         }
-        reply.try_send(Ok(json!({ "path": shot, "html": "hidden-word" }))).unwrap();
-        cx.run_until_parked();
-        let answer = rx.try_recv().expect("answered");
-        assert_eq!(answer.is_err(), fills_during);
-        assert_eq!(shot.exists(), !fills_during);
-        assert!(answer.err().is_none_or(|e| !e.contains("hidden-word")));
     }
 }
 

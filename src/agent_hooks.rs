@@ -223,6 +223,15 @@ export const CozzleState = async ({{ client }}) => {{
     )
 }
 
+/// The parent's session when a GitHub Copilot CLI subagent sent this event. Its subagents run as
+/// sessions of their own, so `session_id` is the subagent's and would replace the tab's session
+/// (seen in 1.0.127). Other agents keep the parent's `session_id`.
+fn copilot_parent<'a>(agent: &str, input: &'a Value) -> Option<&'a str> {
+    let child = input["agent_id"].as_str()?;
+    let parent = input["parent_agent_id"].as_str()?;
+    (agent == "copilot" && input["session_id"] == child).then_some(parent)
+}
+
 /// A permission request the agent lets its hook answer, as the Claude Code `PermissionRequest` input
 /// `agent_ask::summarize` reads. None for other events, for malformed input, and for requests a
 /// decision cannot answer: questions (they collect answers the card does not pass on) and GitHub
@@ -230,7 +239,7 @@ export const CozzleState = async ({{ client }}) => {{
 pub fn permission_request(agent: &str, input: &Value) -> Option<Value> {
     let (session, tool, mut tool_input) = match agent {
         "qwen" | "copilot" if input["hook_event_name"] == "PermissionRequest" => (
-            input["session_id"].as_str()?,
+            copilot_parent(agent, input).or_else(|| input["session_id"].as_str())?,
             input["tool_name"].as_str()?,
             input["tool_input"].clone(),
         ),
@@ -353,8 +362,14 @@ pub fn normalize(
     let session = input["session_id"]
         .as_str()
         .or_else(|| input["sessionId"].as_str())?;
-    let mut out = json!({ "session_id": session });
     let event = input["hook_event_name"].as_str().unwrap_or_default();
+    let session = match copilot_parent(agent, input) {
+        // Only a question of a subagent is the tab's; its turns and tools are not.
+        Some(parent) if event == "Notification" => parent,
+        Some(_) => return None,
+        None => session,
+    };
+    let mut out = json!({ "session_id": session });
     let name = match agent {
         "gemini" => match event {
             "BeforeAgent" => "UserPromptSubmit",
@@ -766,6 +781,25 @@ mod tests {
         assert_eq!(decision("opencode", true), Some(json!({"reply": "once"})));
         assert_eq!(decision("opencode", false), Some(json!({"reply": "reject"})));
         assert_eq!(decision("gemini", true), None);
+    }
+
+    /// Shapes from a run of GitHub Copilot CLI 1.0.127 with one subagent; ids changed.
+    #[test]
+    fn copilot_subagents_do_not_take_over_the_tab() {
+        let event = |name: &str| {
+            json!({
+                "hook_event_name": name, "session_id": "child", "agent_id": "child",
+                "parent_agent_id": "lead", "tool_name": "bash", "tool_input": { "command": "ls" },
+                "notification_type": "permission_prompt", "message": "Run ls?",
+            })
+        };
+        let state = |name: &str| normalize("copilot", &event(name), |_| None);
+        for name in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+            assert_eq!(state(name), None, "{name}");
+        }
+        assert_eq!(state("Notification").unwrap()["session_id"], "lead");
+        let ask = permission_request("copilot", &event("PermissionRequest")).unwrap();
+        assert_eq!((&ask["session_id"], &ask["agent_id"]), (&json!("lead"), &json!("child")));
     }
 
     #[test]

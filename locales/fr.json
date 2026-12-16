@@ -342,7 +342,7 @@
   "app.settings.codex_skill_done": "Skill Codex installée",
   "app.settings.codex_skill_failed": "Impossible d'installer la skill Codex",
   "app.settings.gemini_extension": "Extension Gemini CLI",
-  "app.settings.gemini_extension_detail": "Ajoute la note cozzle à ~/.gemini/extensions pour que Gemini CLI la lise dans les terminaux cozzle",
+  "app.settings.gemini_extension_detail": "Ajoute la note cozzle et les hooks d’état à ~/.gemini/extensions. Ils n’agissent que dans les terminaux cozzle",
   "app.settings.gemini_extension_remove": "Retirer",
   "app.settings.gemini_extension_done": "Extension Gemini CLI installée",
   "app.settings.gemini_extension_removed": "Extension Gemini CLI retirée",
