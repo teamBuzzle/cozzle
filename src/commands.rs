@@ -1551,6 +1551,7 @@ impl CozzleApp {
                 "url": browser.read(cx).url(cx),
                 "title": browser.read(cx).title().unwrap_or_default(),
                 "device": browser.read(cx).device().name(),
+                "tools": browser.read(cx).page_tool_count(),
             }))),
             // 방문 기록으로 돌아간 문서는 예전 상태(표시 포함)로 되살아날 수 있어 표시를 남기지 않고,
             // 기록의 주소에 닿았는지로 끝을 안다.
@@ -1889,6 +1890,7 @@ impl CozzleApp {
                     "visible": self.visibility(w, t),
                     "opener": opener,
                     "session": tab.browser_session,
+                    "tools": tab.browser.as_ref().map_or(0, |b| b.read(cx).page_tool_count()),
                 }));
             }
         }

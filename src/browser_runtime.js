@@ -579,7 +579,8 @@
       new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, bubbles: true, cancelable: true, composed: true, ...mods })
     );
   };
-  window.__cozzle = {
+  // Fixed, so a page script cannot swap it by accident. The app still treats every answer as page data.
+  const api = {
     logs: (clear) => {
       const out = logs.slice();
       if (clear) logs.length = 0;
@@ -995,4 +996,5 @@
       };
     },
   };
+  Object.defineProperty(window, "__cozzle", { value: Object.freeze(api) });
 })();

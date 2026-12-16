@@ -49,10 +49,10 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 
 | 검사 | 하는 일 |
 |---|---|
-| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 배포하는 프로그램의 `cargo check`와 모든 테스트를 `cargo nextest`로(릴리스 프로필, 고정된 의존성). Linux와 Windows는 테스트를 한 번 빌드해 여러 작업에 나눠 동시에 돌리고, macOS는 빌드·Clippy·테스트를 한 작업에서 돌려요. 빌드에 쓰이지 않는 파일(`scripts/code-changed.sh`: 문서, 최상위 Markdown, 관계없는 워크플로)만 바꾼 풀 리퀘스트는 돌리지 않고 통과해요. |
+| 빌드와 테스트 | macOS, Linux(Ubuntu 24.04), Windows에서 배포하는 프로그램의 `cargo check`와 모든 테스트를 `cargo nextest`로(릴리스 프로필, 고정된 의존성). Linux와 Windows는 테스트를 한 번 빌드해 여러 작업에 나눠 동시에 돌리고, macOS는 빌드·Clippy·테스트를 한 작업에서 돌려요. 문서만 바꾼 변경도 모두 돌려요. |
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패해요. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있어요. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사해요([아래](#의존성-규칙)).[^deny] |
-| 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올려요. 매일 `main`에서 돌고, 보고용이며 필수 검사는 아니에요. |
+| 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올려요. `main`에 푸시할 때마다 돌고, 보고용이며 필수 검사는 아니에요. |
 | REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인해요(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0이에요. |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라가요.[^codeql] |
 | 속성 테스트 | `cargo test`에 포함돼요. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인해요. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 계속 돌아가요([매주](#매주) 참고). |
@@ -63,7 +63,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 
 ## 매주
 
-- CI 검사가 매일 다시 돌아가요. 푸시가 없는 날에도 새 RustSec 권고나 툴체인 변화가 드러나요.[^ci]
+- CI 검사가 매주 월요일에 다시 돌아가요. 푸시가 없는 주에도 새 RustSec 권고나 툴체인 변화가 드러나요.[^ci]
 - [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle)가 저장소의 보안 관행(고정된 액션, 토큰 권한, 서명된 릴리스, 의존성 업데이트 등)을 점수로 매기고, README 배지에 나오는 점수를 공개해요.[^scorecard]
 - 리눅스 재단의 오픈소스 보안 점검표에 스스로 답해 받는 [OpenSSF Best Practices](https://www.bestpractices.dev/projects/17648) 통과(passing) 배지를 받았어요.
 - 지속적 퍼징: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/)가 `fuzz/`의 대상(터미널 출력, git 원격, 언어 서버 위치, 스니펫 파일 파서)을 모든 풀 리퀘스트에서 몇 분간, 매주 일요일에는 `main`에서 한 시간 돌려요. 크래시가 나면 실행이 실패해요.[^cflite]
@@ -109,7 +109,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 
 릴리스는 태그된 소스에서 같은 바이트로 다시 빌드할 수 있어요. 릴리스 워크플로는 [`scripts/build-release.sh`](../../scripts/build-release.sh)로 빌드해요. 이 스크립트는 실행 파일에 들어갈 수 있는 절대 경로(체크아웃, cargo 홈, target 폴더)를 Rust 코드와 빌드 스크립트가 컴파일하는 C 코드 모두에서 `/cozzle`, `/cargo`, `/target`으로 바꾸고, 체크아웃한 커밋에 붙은 릴리스 태그의 버전을 `Cargo.toml`·`Cargo.lock`에 적고([`scripts/set-version.sh`](../../scripts/set-version.sh), main에는 예전 버전이 자리만 지켜요), `SOURCE_DATE_EPOCH`를 커밋 시각으로 정하며, macOS에서는 디버그 노트 없이 링크해 실행 파일 UUID가 라이브러리를 빌드한 위치에 따라 달라지지 않게 해요. 또 Linux에서 ahash가 컴파일할 때 뽑는 해시 키의 씨앗(`const-random`의 `CONST_RANDOM_SEED`)을 고정하고, Linux에서 Ghostty 터미널 라이브러리를 빌드하는 Zig를 CPU 하나로만 돌려요([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)). Zig는 이름 없는 상수에 스레드가 만든 순서대로 번호를 붙여서, CPU가 여러 개면 빌드마다 심볼 이름이 달라졌어요. 릴리스 프로필에는 디버그 정보가 없고, 묶음 파일도 매번 같게 만들어요. Linux `.tar.gz`는 항목을 정렬하고 소유자 0, 커밋 시각, gzip 이름·시각 없이 묶고, macOS `.zip`은 항목을 정렬하고 추가 필드 없이 모든 파일 시각을 커밋 시각으로 맞춰 묶어요.[^release]
 
-CI가 이를 확인해요. 재현성 작업이 `cozzle`, `cozzle-cli`, 컨테이너 훅을 깨끗한 target 폴더에서 두 번 빌드하고, SHA-256이 하나라도 다르면 실패해요. macOS는 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈도 따로 써서 빌드해요. Linux는 릴리스처럼 같은 체크아웃 경로와 cargo 홈에서 두 번 빌드해요. 다른 체크아웃 경로에서 빌드해 본 로컬 확인에서도 같은 바이트가 나왔어요. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 푸시나 풀 리퀘스트마다가 아니라 매주, 그리고 수동으로 실행할 때 돌아가요.[^ci]
+CI가 이를 확인해요. 재현성 작업이 `cozzle`, `cozzle-cli`, 컨테이너 훅을 깨끗한 target 폴더에서 두 번 빌드하고, SHA-256이 하나라도 다르면 실패해요. macOS는 체크아웃을 서로 다른 두 폴더에 복사하고 cargo 홈도 따로 써서 빌드해요. Linux는 릴리스처럼 같은 체크아웃 경로와 cargo 홈에서 두 번 빌드해요. 다른 체크아웃 경로에서 빌드해 본 로컬 확인에서도 같은 바이트가 나왔어요. 캐시 없는 릴리스 빌드 두 번은 오래 걸려서 풀 리퀘스트마다가 아니라 `main` 푸시, 매주, 수동 실행 때 돌아가요.[^ci]
 
 Linux 릴리스를 다시 빌드해 비교하려면 `release.yml`의 패키지와 Zig 버전을 갖춘 Ubuntu 24.04에서, 릴리스와 같은 경로(`/home/runner/work/cozzle/cozzle`, cargo 홈 `/home/runner/.cargo`)에 체크아웃하고, 릴리스를 빌드한 Rust 버전(`readelf -p .comment cozzle`로 보여요)을 써요.
 
