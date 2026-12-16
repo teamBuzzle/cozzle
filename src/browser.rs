@@ -247,17 +247,36 @@ struct TypedUsername {
 struct SignInMemory {
     /// Waiting for a sign that it worked.
     submitted: Option<Submitted>,
+    /// Seems to have worked, and the store is reading the saved password to compare it.
+    checking: Option<Submitted>,
     typed: Option<TypedUsername>,
     offer: Option<SaveOffer>,
 }
 
 impl SignInMemory {
     /// The newest submit counts, so a bar for an older one closes.
-    fn submit(&mut self, submitted: Submitted) {
-        // A password typed into a field that looked like an account on an earlier step.
-        self.typed.take_if(|t| submitted.is_password(&t.username));
-        self.offer = None;
+    fn submit(&mut self, submitted: Submitted, saved: &[crate::logins::Login]) {
+        // A password typed into a field that looked like an account on an earlier step. A change also has
+        // a current password, which the script does not send, so there only a saved name is sure.
+        let is_saved = |name: &str| saved.iter().any(|l| l.origin == submitted.origin && l.username == name);
+        self.typed.take_if(|t| {
+            submitted.is_password(&t.username) || (submitted.form.is_change && !is_saved(&t.username))
+        });
+        self.cancel();
         self.submitted = Some(submitted);
+    }
+
+    /// Nothing to save after all, wherever the submit is by now.
+    fn cancel(&mut self) {
+        self.submitted = None;
+        self.checking = None;
+        self.offer = None;
+    }
+
+    /// The site refused the sign-up of `username` and sent its form back.
+    fn sent_back(&mut self, username: &str) {
+        self.checking.take_if(|s| s.username.as_str() == username);
+        self.offer.take_if(|o| o.steps == 0 && o.username.as_str() == username);
     }
 
     /// The account of `submitted`, from every source (`logins::account_of`). The bar shows it in clear, so
@@ -300,6 +319,7 @@ impl SignInMemory {
     /// Drops what is too old. Runs on a timer too, so nothing stays in a tab nobody touches.
     fn expire(&mut self, now: std::time::Instant) {
         self.submitted.take_if(|s| now.duration_since(s.at) >= SUBMIT_FRESH);
+        self.checking.take_if(|s| now.duration_since(s.at) >= SUBMIT_FRESH);
         self.typed.take_if(|t| now.duration_since(t.at) >= REMEMBERED);
         self.offer.take_if(|o| now.duration_since(o.shown) >= REMEMBERED);
     }
@@ -314,8 +334,6 @@ struct Submitted {
     url: String,
     username: zeroize::Zeroizing<String>,
     password: zeroize::Zeroizing<String>,
-    /// Other passwords on the form (the current one of a change), to tell a username from a password.
-    others: Vec<zeroize::Zeroizing<String>>,
     form: crate::logins::Form,
     /// An agent acted on or scripted the document: the script sent no secrets.
     agent: bool,
@@ -324,8 +342,7 @@ struct Submitted {
 
 impl Submitted {
     fn is_password(&self, name: &str) -> bool {
-        let is_name = |p: &zeroize::Zeroizing<String>| p.trim() == name.trim();
-        !name.trim().is_empty() && (is_name(&self.password) || self.others.iter().any(is_name))
+        !name.trim().is_empty() && self.password.trim() == name.trim()
     }
 }
 
@@ -347,16 +364,6 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
         _ => zeroize::Zeroizing::default(),
     };
     let (username, password) = (text("username"), text("password"));
-    let others = match value.remove("others") {
-        Some(serde_json::Value::Array(all)) => all
-            .into_iter()
-            .filter_map(|v| match v {
-                serde_json::Value::String(text) => Some(zeroize::Zeroizing::new(text)),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
     let is_short = username.chars().count() <= USERNAME_MAX;
     let username = zeroize::Zeroizing::new(if is_short { username.trim().to_owned() } else { String::new() });
     let at = std::time::Instant::now();
@@ -368,7 +375,6 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
             url: String::new(),
             username,
             password,
-            others,
             form: crate::logins::Form { is_new: is("isNew"), is_change: is("isChange"), bare: is("bare") },
             agent,
             at,
@@ -1066,6 +1072,8 @@ pub struct Browser {
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
     sign_in: SignInMemory,
+    /// An agent acted on the tab since the user's last submit, so a move may be the agent's.
+    agent_acted: Cell<bool>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1613,6 +1621,7 @@ impl Browser {
             #[cfg(not(script_world))]
             marks: Default::default(),
             sign_in: SignInMemory::default(),
+            agent_acted: Cell::new(false),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2236,6 +2245,7 @@ impl Browser {
     /// 에이전트 명령이 이 탭을 다루기 직전에 부른다. 같은 웹뷰의 스크립트는 차례대로 돌아서
     /// 뒤따르는 에이전트 스크립트보다 먼저 페이지에 닿는다.
     pub fn mark_agent(&self, script: bool, cx: &App) {
+        self.agent_acted.set(true);
         self.run_script(&agent_mark_script(script), cx);
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
         #[cfg(script_world)]
@@ -2249,21 +2259,17 @@ impl Browser {
                 // The address the tab shows, which follows in-page moves; the frame's
                 // request address may lag behind it and look like a move.
                 sign_in.url = self.url(cx);
-                self.sign_in.submit(sign_in);
+                self.agent_acted.set(false);
+                self.sign_in.submit(sign_in, &crate::logins::load());
                 self.forget_after(SUBMIT_FRESH, cx);
             }
-            SignIn::Unclear => {
-                self.sign_in.offer = None;
-                self.sign_in.submitted = None;
-            }
+            SignIn::Unclear => self.sign_in.cancel(),
             SignIn::Worked => {
                 if let Some(sign_in) = self.sign_in.submitted.take() {
                     self.offer_to_save(sign_in, window, cx);
                 }
             }
-            SignIn::SentBack(username) => {
-                self.sign_in.offer.take_if(|o| o.steps == 0 && o.username == username);
-            }
+            SignIn::SentBack(username) => self.sign_in.sent_back(&username),
             SignIn::Username(typed) => {
                 self.sign_in.typed = typed;
                 self.forget_after(REMEMBERED, cx);
@@ -2301,7 +2307,7 @@ impl Browser {
         }
         let url = self.url(cx);
         // Pages with user or extension scripts get no fill, and no save either.
-        let agent = sign_in.agent || crate::extensions::injects_into(&sign_in.url);
+        let agent = sign_in.agent || self.agent_acted.get() || crate::extensions::injects_into(&sign_in.url);
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
         let Some(account) = self.sign_in.account_for(&sign_in, &saved) else {
@@ -2330,15 +2336,20 @@ impl Browser {
             return;
         }
         let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
+        let at = sign_in.at;
+        self.sign_in.checking = Some(sign_in);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(saved) = read.await else {
-                return;
-            };
-            let is_new = saved.password != *sign_in.password;
-            drop(saved);
+            let saved = read.await;
             this.update_in(cx, |this, window, cx| {
-                // The page may have its own sign-in or bar by now.
-                let is_free = this.sign_in.offer.is_none() && this.sign_in.submitted.is_none();
+                // Gone when the user, the site or the time called it off during the read.
+                let Some(sign_in) = this.sign_in.checking.take_if(|s| s.at == at) else {
+                    return;
+                };
+                let is_new = saved.is_ok_and(|saved| saved.password != *sign_in.password);
+                // The page may have its own sign-in or bar by now, or an agent acted on it.
+                let is_free = this.sign_in.offer.is_none()
+                    && this.sign_in.submitted.is_none()
+                    && !this.agent_acted.get();
                 if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
                     this.show_offer(sign_in, url, window, cx);
                     cx.notify();
@@ -2415,7 +2426,8 @@ impl Browser {
             }
             let error = result.as_ref().err().cloned();
             this.update(cx, |this, cx| {
-                if this.sign_in.offer.is_none() {
+                let is_same_site = crate::logins::origin_of(&this.url(cx)).as_ref() == Some(&offer.origin);
+                if this.sign_in.offer.is_none() && is_same_site {
                     this.sign_in.offer = offer.answered(result);
                     // The store may have kept the user waiting past the time.
                     this.sign_in.expire(std::time::Instant::now());
@@ -5147,42 +5159,45 @@ mod tests {
             };
             SignInMemory { typed, ..Default::default() }
         };
-        let second = |username: &str, password: &str, others: &[&str]| {
+        let second = |username: &str, password: &str, is_change: bool| {
             let body = serde_json::json!({
-                "kind": "submitted", "username": username, "password": password, "others": others, "isNew": true,
+                "kind": "submitted", "username": username, "password": password, "isNew": true, "isChange": is_change,
             });
             let Some(SignIn::Submitted(submitted)) = super::sign_in(&body.to_string(), page, true) else {
                 panic!("a submit");
             };
             submitted
         };
-        // [typed on the first page, username on the second, password, other passwords, account, still remembered]
-        for (typed, username, password, others, account, kept) in [
-            ("me", "", "pw", &[][..], "me", true),
-            ("pw", "", "pw", &[], "", false),
-            ("pw", "", " pw ", &[], "", false),
-            ("old", "", "pw", &["old"], "", false),
-            ("pw", "me", "pw", &[], "me", false),
-            ("me", "pw", "pw", &[], "", true),
-            ("me", "old", "pw", &["old "], "", true),
-        ] {
-            let case = format!("{typed:?}, {username:?}, {password:?}, {others:?}");
-            let mut memory = first(typed);
-            memory.submit(second(username, password, others));
-            assert_eq!(memory.typed.is_some(), kept, "{case}");
-            let submitted = memory.submitted.take().expect("just submitted");
-            assert_eq!(memory.account_for(&submitted, &[]).expect("an offer").as_str(), account, "{case}");
-        }
-        // A name that comes in after the submit, and a saved account that is the password.
-        let submitted = second("", "pw", &[]);
-        assert!(first("pw").account_for(&submitted, &[]).expect("an offer").is_empty());
-        let saved = [crate::logins::Login {
+        let login = |username: &str| crate::logins::Login {
             origin: "https://a.test".into(),
-            username: "pw".into(),
+            username: username.into(),
             note: String::new(),
             totp: false,
-        }];
-        let mut reset = second("", "pw", &[]);
+        };
+        let saved = [login("me"), login("you")];
+        // [typed on the first page, username on the second, password, a change, account, still remembered]
+        for (typed, username, password, is_change, account, kept) in [
+            ("me", "", "pw", false, "me", true),
+            ("pw", "", "pw", false, "", false),
+            ("pw", "", " pw ", false, "", false),
+            ("pw", "me", "pw", false, "me", false),
+            ("me", "pw", "pw", false, "", true),
+            // A change: the first page may have held the current password, so only a saved name stays.
+            ("old", "", "pw", true, "", false),
+            ("me", "", "pw", true, "me", true),
+        ] {
+            let case = format!("{typed:?}, {username:?}, {password:?}, {is_change}");
+            let mut memory = first(typed);
+            memory.submit(second(username, password, is_change), &saved);
+            assert_eq!(memory.typed.is_some(), kept, "{case}");
+            let submitted = memory.submitted.take().expect("just submitted");
+            assert_eq!(memory.account_for(&submitted, &saved).expect("an offer").as_str(), account, "{case}");
+        }
+        // A name that comes in after the submit, and a saved account that is the password.
+        let submitted = second("", "pw", false);
+        assert!(first("pw").account_for(&submitted, &[]).expect("an offer").is_empty());
+        let saved = [login("pw")];
+        let mut reset = second("", "pw", false);
         reset.form.bare = true;
         assert!(SignInMemory::default().account_for(&reset, &saved).expect("an offer").is_empty());
     }
@@ -5204,7 +5219,9 @@ mod tests {
             let Some(SignIn::Username(typed)) = super::sign_in(body, "https://a.test/join", true) else {
                 panic!("a username");
             };
-            SignInMemory { submitted: Some(submitted), typed, offer: Some(bar("me", &[])) }
+            let mut memory = SignInMemory { submitted: Some(submitted), typed, ..Default::default() };
+            memory.offer = Some(bar("me", &[]));
+            memory
         };
         let held = |m: &SignInMemory| (m.submitted.is_some(), m.typed.is_some(), m.offer.is_some());
         // All of them were made after `start`, so add a little for the time in between.
@@ -5229,6 +5246,20 @@ mod tests {
         memory.moved(true, "https://b.test/", start + slack);
         memory.leave_site("https://b.test/");
         assert_eq!(held(&memory), (false, false, false));
+        // The store is still reading: each way to call the submit off reaches it there too.
+        type CallOff = fn(&mut SignInMemory, Instant);
+        let reading = |call_off: CallOff| {
+            let mut memory = full();
+            memory.checking = memory.submitted.take();
+            call_off(&mut memory, Instant::now());
+            memory.checking.is_some()
+        };
+        assert!(reading(|_, _| ()));
+        assert!(reading(|m, _| m.sent_back("another")));
+        assert!(!reading(|m, _| m.sent_back("me")), "the site refused it");
+        assert!(!reading(|m, _| m.cancel()), "the user closed the form");
+        assert!(!reading(|m, now| m.expire(now + SUBMIT_FRESH)), "too old");
+        assert!(!reading(|m, _| drop(m.answer())), "another bar was answered");
         // An answer takes the bar and leaves nothing.
         let mut memory = full();
         assert!(memory.answer().is_some());

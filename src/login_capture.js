@@ -1,9 +1,10 @@
 // Notices a sign-in, sign-up or password change the user makes by hand, for the save-password bar. Runs
 // in the same separate script world as login_fill.js, top-level document only: page scripts and `browser
-// eval` can neither read what it holds nor reach its message handler, so they cannot fake a submit.
+// eval` can neither read what it holds nor reach its message handler.
 // Only what the user typed counts: each field remembers the value its last trusted input event left, so
 // a value set by script (an agent's `type`/`fill`, a saved-login fill) does not match. A document an
-// agent acted on (`__cozzleAgent`) or scripted (`__cozzleScripted`) reports no secrets.
+// agent acted on (`__cozzleAgent`) or scripted (`__cozzleScripted`) reports no secrets. A page can still
+// make the browser type into its own fields; that shows it nothing new, and the user has to press Save.
 (() => {
   if (window.top !== window || window.__cozzleCapture || location.protocol !== "https:") return;
   window.__cozzleCapture = true;
@@ -30,14 +31,14 @@
     if (isAdded) markPasswords();
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["type"], attributeOldValue: true });
 
-  // What a field is, from its names and label. The lists hold English and Korean words; the one for
-  // passwords, which must never end up as a username, has all languages of the app.
+  // What a field is, from its names and label. The lists for codes and passwords have all languages of the
+  // app, since those must never end up as a username; the others hold English and Korean words.
   const PASSWORD =
     /pass.?(word|wd|phrase|code)|(^|[^a-z])pass($|[^a-z])|pwd|pw\d?($|[^a-z])|비밀.?번호|비번|암호|패스워드|passwor[dt]|kennwort|contraseña|contrasena|(^|[^a-z])clave|mot.?de.?passe|(^|[^a-z])mdp|senha|パスワード|暗証|密码|密碼|口令/i;
   // Text next to a password that is none itself.
   const ABOUT_PASSWORD = /hint|question|answer|힌트|질문|답변|reset|find|찾기|mail|메일/i;
   const CODE =
-    /otp|2fa|mfa|one.?time|cvc|cvv|csc|card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)/i;
+    /otp|2fa|mfa|one.?time|cvc|cvv|csc|card|(^|[^a-z])pin($|[^a-z])|pin.?(code|no|num)|security.?code|verif\w*.?code|captcha|인증.?(번호|코드)|카드|결제|간편|계좌|핀.?번호|보안.?(코드|문자)|暗証|カード|セキュリティ.?コード|認証.?(コード|番号)|验证码|驗證碼|支付|取款|银行卡|銀行卡|信用卡|安全码|tarjeta|c[oó]digo|pr[üu]fnummer|karte|code.de.s[ée]curit[ée]|carte|cart[ãa]o/i;
   const CONFIRM =
     /confirm|again|repeat|re.?(type|enter)|verify|(pass\w*|pwd?)[-_]?(2|re|chk|check|ck|cf)($|[^a-z])|확인|재입력|다시|한번.?더/i;
   const CURRENT = /current|(^|[^a-z])old|old.?(pass|pw)|existing|현재|기존|이전/i;
@@ -63,9 +64,9 @@
     const style = getComputedStyle(el);
     return (rect.width > 0 || rect.height > 0) && style.visibility !== "hidden" && style.display !== "none";
   };
+  const saysCode = (el) => /one-time-code|(^|\s)cc-/.test(el.autocomplete) || CODE.test(words(el));
   const isCode = (el) =>
-    /one-time-code|(^|\s)cc-/.test(el.autocomplete) ||
-    CODE.test(words(el)) ||
+    saysCode(el) ||
     el.inputMode === "numeric" ||
     (el.maxLength > 0 && el.maxLength <= 6);
   const saysPassword = (el) => /password/.test(el.autocomplete) || PASSWORD.test(words(el));
@@ -79,7 +80,7 @@
   // Text fields with a value that could hold an account. Never a password shown as text.
   const accountFields = (inputs) =>
     inputs.filter(
-      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !saysPassword(i) && i.value.trim()
+      (i) => /^(text|email|tel|)$/.test(i.type) && !secrets.has(i) && !saysPassword(i) && !saysCode(i) && i.value.trim()
     );
   // The field that surely holds the account: marked as username, then an id, then an email address.
   const accountField = (fields, password) => {
@@ -144,7 +145,8 @@
     timer = setInterval(() => {
       good = worked(isNew) ? good + 1 : 0;
       const done = good >= SETTLED && performance.now() - lastTyped >= QUIET_MS;
-      if (done) send({ kind: "worked" });
+      // What an agent did to the page since is no sign that the submit worked.
+      if (done) send({ kind: byAgent() ? "unclear" : "worked" });
       if (done || ++polls === POLLS) stopWatch();
     }, POLL_MS);
   };
@@ -187,8 +189,6 @@
       kind: "submitted",
       username: username(inputs, password.field, isNew),
       password: password.field.value,
-      // The current password of a change: only compared with the username, never offered.
-      others: filled.map((i) => i.value).filter((v) => v !== password.field.value),
       isNew,
       isChange: password.isChange,
       // Only passwords on the form: a reset, not a sign-up whose account was not found.

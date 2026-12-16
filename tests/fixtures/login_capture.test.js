@@ -70,6 +70,7 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
   vm.runInContext(source, vm.createContext(window));
   const fire = (type, target, more) => listeners[type]?.({ isTrusted: true, target, ...more });
   const self = {
+    window,
     inputs,
     errors,
     sent,
@@ -108,10 +109,10 @@ const pw = (v, o) => ({ type: "password", v, ...o });
 const text = (name, v, o) => ({ name, v, ...o });
 
 // [shape, fields, account, password, flags]
-const NEW = { others: [], isNew: true, isChange: false, bare: false };
-const OLD = { others: [], isNew: false, isChange: false, bare: false };
-const CHANGE = { others: ["c"], isNew: true, isChange: true, bare: true };
-const RESET = { others: [], isNew: true, isChange: false, bare: true };
+const NEW = { isNew: true, isChange: false, bare: false };
+const OLD = { isNew: false, isChange: false, bare: false };
+const CHANGE = { isNew: true, isChange: true, bare: true };
+const RESET = { isNew: true, isChange: false, bare: true };
 const offered = [
   ["sign-in", [text("email", "a@b.c", { type: "email" }), pw("p")], "a@b.c", "p", OLD],
   ["sign-in with an unnamed field", [text("field1", "me"), pw("p")], "me", "p", OLD],
@@ -170,6 +171,8 @@ const codes = [
   { autocomplete: "one-time-code" }, { autocomplete: "cc-csc" }, { name: "cvc" }, { name: "otp" }, { name: "pin" },
   { placeholder: "인증번호" }, { placeholder: "결제 비밀번호" }, { placeholder: "간편비밀번호" }, { name: "cardPassword" },
   { inputMode: "numeric" }, { maxLength: 6 }, { maxLength: 4 },
+  ...["暗証番号", "セキュリティコード", "验证码", "支付密码", "取款密码", "银行卡密码", "Código de seguridad", "Contraseña de la tarjeta",
+    "Prüfnummer", "Code de sécurité", "Senha do cartão"].map((placeholder) => ({ placeholder })),
 ];
 for (const code of codes) assert.strictEqual(submitted([pw("1234", code)]), undefined, JSON.stringify(code));
 
@@ -190,6 +193,24 @@ assert.strictEqual(submitted([text("id", "me"), pw("p")], { protocol: "http:" })
 assert.deepStrictEqual(submitted([text("email", " a@b.c ", { type: "email" })]), { kind: "username", username: "a@b.c" });
 for (const field of [text("q", "shoes"), text("name", "Al"), text("phone", "010"), text("email", undefined, { value: "a@b.c" })])
   assert.strictEqual(submitted([field]), undefined, field.name);
+
+// Nor is a code, whatever else its name says.
+for (const code of [
+  text("login_pin", "482913"), text("login_otc", "482913", { autocomplete: "one-time-code" }),
+  text("account_id", "4111111111111111", { autocomplete: "cc-number" }),
+]) {
+  assert.strictEqual(submitted([code]), undefined, code.name);
+  assert.strictEqual(submitted([text("login_id", "me"), code, pw("p")]).username, "me", code.name);
+}
+// An agent changed the page after the submit.
+{
+  const p = page([text("id", "me"), pw("p"), pw("p")]);
+  p.submit();
+  p.window.__cozzleAgent = true;
+  p.inputs.forEach((i) => (i.isConnected = false));
+  p.wait(5);
+  assert.strictEqual(p.kinds(), "submitted,unclear");
+}
 
 // A password shown as text stays a password, and is never taken for the account.
 {
