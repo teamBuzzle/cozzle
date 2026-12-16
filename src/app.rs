@@ -20,6 +20,7 @@ use crate::media_view::MediaView;
 use crate::menu::{self, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
+use crate::key_hints::{HINT_DELAY, HintEvent, KeyHints, ShownHints};
 use crate::shortcuts::{
     self, ClearNotifications, CloseTab, CloseWorkspace, CommandPalette, Commit, CopyTabId, CycleDevice,
     DuplicateTab, FocusAddress, FocusLeftPane, FocusRightPane, GoBack, GoForward, NewBrowser,
@@ -401,11 +402,12 @@ pub struct CozzleApp {
     inspector_width: f32,
     /// Git graph column widths, shared by every graph tab.
     graph_columns: std::rc::Rc<std::cell::Cell<graph_view::Columns>>,
-    /// ⌘(다른 운영체제는 Ctrl)를 누르고 있어 버튼 위에 단축키를 보일지.
-    /// 오래 누르고 있는 보조 키(⌘ 또는 ⌥). 그 키를 쓰는 버튼 위에 단축키를 보인다.
-    show_hints: Option<&'static str>,
-    /// 보조 키를 누를 때마다 올린다. 늦게 끝난 타이머가 지난 누름에 반응하지 않게 한다.
-    hint_press: u64,
+    /// Whether the held modifier's shortcuts show on the buttons that use it.
+    key_hints: KeyHints,
+    /// Ends the wait for `key_hints`; dropped when the wait is cancelled.
+    hint_wait: Option<Task<()>>,
+    /// Hints that just went, kept while they fade.
+    leaving_hints: Option<crate::motion::Leaving<&'static str>>,
     palette: Option<Palette>,
     /// The rename the palette previews, applied by `ApplyRename`.
     pending_rename: Option<crate::lsp::nav::WorkspaceEdit>,
@@ -850,8 +852,9 @@ impl CozzleApp {
             sidebar_width: SIDEBAR_WIDTH,
             inspector_width: INSPECTOR_WIDTH,
             graph_columns: Default::default(),
-            show_hints: None,
-            hint_press: 0,
+            key_hints: KeyHints::default(),
+            hint_wait: None,
+            leaving_hints: None,
             palette: None,
             pending_rename: None,
             history: Default::default(),
@@ -881,6 +884,7 @@ impl CozzleApp {
             motion: Default::default(),
             updater,
         };
+        Self::watch_hint_keys(window, cx);
         let mut app = app;
         app.settings = app.settings_for(usize::MAX);
         app
@@ -1074,11 +1078,14 @@ impl CozzleApp {
             cx.notify();
         })
         .detach();
-        // 입력기보다 먼저 받은 ⌥+숫자(key_route)를 단축키 표의 동작으로 돌린다.
-        let digits = crate::key_route::workspace_keys();
+        // Keys seen before the input method: each uses up the held modifier, and an ⌥+digit runs its action.
+        let keys = crate::key_route::early_keys();
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(digit) = digits.recv().await {
-                let done = this.update_in(cx, |_, window, cx| {
+            while let Ok(digit) = keys.recv().await {
+                let done = this.update_in(cx, |this, window, cx| {
+                    // The modifiers held now: the release may have come before this message.
+                    this.hint_event(HintEvent::Input(window.modifiers()), cx);
+                    let Some(digit) = digit else { return };
                     if let Some(action) = shortcuts::find(&["alt"], &digit.to_string()) {
                         window.dispatch_action(action, cx);
                     }
@@ -2854,37 +2861,88 @@ impl CozzleApp {
         }
     }
 
-    /// 보조 키 하나만 누르고 일정 시간 버티면 단축키 이름표를 보인다. 떼면 바로 숨긴다.
-    fn on_modifiers(&mut self, m: Modifiers, cx: &mut Context<Self>) {
-        let (command_name, option_name) = shortcuts::modifier_names();
-        let command = if cfg!(target_os = "macos") {
-            m.platform
-        } else {
-            m.control
-        };
-        let other_command = !cfg!(target_os = "macos") && m.platform;
-        let held = match (command, m.alt, m.shift || other_command) {
-            (true, false, false) => Some(command_name),
-            (false, true, false) => Some(option_name),
-            _ => None,
-        };
-        self.hint_press += 1;
-        if self.show_hints.take().is_some() {
-            cx.notify();
+    /// Moves the shortcut hints on (`key_hints`) and starts or drops the wait.
+    fn hint_event(&mut self, event: HintEvent, cx: &mut Context<Self>) {
+        let before = self.key_hints;
+        self.key_hints = before.next(event);
+        if self.key_hints == before {
+            return;
         }
-        let Some(held) = held else { return };
-        let press = self.hint_press;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HINT_DELAY).await;
-            this.update(cx, |this, cx| {
-                if this.hint_press == press {
-                    this.show_hints = Some(held);
-                    cx.notify();
-                }
+        self.hint_wait = matches!(self.key_hints, KeyHints::Waiting(_)).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(HINT_DELAY).await;
+                this.update(cx, |this, cx| this.hint_event(HintEvent::Waited, cx)).ok();
             })
-            .ok();
+        });
+        match (before, self.key_hints) {
+            (_, KeyHints::Shown(_)) => self.leaving_hints = None,
+            (KeyHints::Shown(modifier), _) => {
+                // A window that is no longer in front may not draw the rest of a fade.
+                let is_leaving_window = matches!(event, HintEvent::WindowActive(false));
+                self.leaving_hints = (!is_leaving_window)
+                    .then(|| crate::motion::Leaving::new(modifier, cx))
+                    .flatten();
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// Reports every key, before any handler can stop it, and window switches to the hints.
+    fn watch_hint_keys(window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, _, cx| {
+            let input = HintEvent::Input(event.keystroke.modifiers);
+            weak.update(cx, |this, cx| this.hint_event(input, cx)).ok();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.hint_event(HintEvent::WindowActive(window.is_window_active()), cx);
+        })
+        .detach();
+    }
+
+    /// Reports clicks, drags and scrolls anywhere in the window to the hints. Painted first, so no
+    /// other view can stop the event before.
+    fn hint_input_watch(cx: &Context<Self>) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let used = move |modifiers: Modifiers, cx: &mut App| {
+            weak.update(cx, |this, cx| this.hint_event(HintEvent::Input(modifiers), cx)).ok();
+        };
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (click, drag, scroll) = (used.clone(), used.clone(), used);
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        click(event.modifiers, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.pressed_button.is_some() {
+                        drag(event.modifiers, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                    // Fingers resting on a trackpad send scrolls that move nothing.
+                    let moved = event.delta.pixel_delta(px(1.)) != Point::default();
+                    if phase == DispatchPhase::Capture && moved {
+                        scroll(event.modifiers, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// The hints to draw now, fading ones included.
+    fn shown_hints(&self) -> Option<ShownHints> {
+        if let KeyHints::Shown(modifier) = self.key_hints {
+            return Some(ShownHints { modifier, opacity: 1. });
+        }
+        let leaving = self.leaving_hints.as_ref().filter(|l| !l.done())?;
+        Some(ShownHints { modifier: leaving.item, opacity: leaving.opacity() })
     }
 
     /// 웹뷰가 받은 키를 앱 단축키처럼 처리한다.
@@ -2899,17 +2957,18 @@ impl CozzleApp {
         } else {
             key.ctrl
         };
+        let modifiers = Modifiers {
+            platform: key.cmd,
+            control: key.ctrl,
+            alt: key.alt,
+            shift: key.shift,
+            function: false,
+        };
         let Some(name) = &key.key else {
-            let modifiers = Modifiers {
-                platform: key.cmd,
-                control: key.ctrl,
-                alt: key.alt,
-                shift: key.shift,
-                function: false,
-            };
-            self.on_modifiers(modifiers, cx);
+            self.hint_event(HintEvent::Modifiers(modifiers), cx);
             return;
         };
+        self.hint_event(HintEvent::Input(modifiers), cx);
         let mut mods = Vec::new();
         if command {
             mods.push(if cfg!(target_os = "macos") {
@@ -2936,7 +2995,7 @@ impl CozzleApp {
 
     /// 지금 누르고 있는 보조 키로 부르는 동작이면 그 이름표.
     fn held_badge(&self, label: &str) -> Option<Div> {
-        shortcuts::held_hint(label, self.show_hints?).map(key_badge)
+        key_badge(label, self.shown_hints()?)
     }
 
     fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
@@ -5422,7 +5481,7 @@ impl Render for CozzleApp {
                 .focus(window, cx);
         }
         if let Some(browser) = self.active_browser() {
-            let hints = self.show_hints;
+            let hints = self.shown_hints();
             browser.update(cx, |b, cx| b.set_hints(hints, cx));
         }
         if self.anim.menu.as_ref().is_some_and(|m| m.done()) {
@@ -5431,9 +5490,13 @@ impl Render for CozzleApp {
         if self.anim.palette.as_ref().is_some_and(|p| p.done()) {
             self.anim.palette = None;
         }
+        if self.leaving_hints.as_ref().is_some_and(|h| h.done()) {
+            self.leaving_hints = None;
+        }
         // 접고 펴는 동안만 다음 프레임을 부른다.
         if self.anim.sides.iter().any(|f| f.running())
             || self.anim.workspace.is_some_and(|(_, f)| f.running())
+            || self.leaving_hints.is_some()
         {
             window.request_animation_frame();
         }
@@ -5468,7 +5531,7 @@ impl Render for CozzleApp {
                 }),
             )
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                this.on_modifiers(event.modifiers, cx)
+                this.hint_event(HintEvent::Modifiers(event.modifiers), cx)
             }))
             // ⌥+숫자(워크스페이스 고르기)는 터미널이 메타 키나 ¡ 같은 글자로 먼저 가져가므로
             // 자식보다 먼저 받아 처리한다.
@@ -5554,6 +5617,7 @@ impl Render for CozzleApp {
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
             .text_size(px(theme::TEXT))
+            .child(Self::hint_input_watch(cx))
             .child(
                 div()
                     .flex_1()
@@ -6092,9 +6156,6 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     }))
 }
 
-/// 보조 키를 이만큼 누르고 있어야 단축키 이름표가 뜬다.
-const HINT_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
-
 /// 마우스를 올리면 보이는 이름과 단축키.
 pub(crate) struct Tip(pub(crate) SharedString);
 
@@ -6131,27 +6192,30 @@ pub fn tip(label: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 }
 
 /// 버튼에 툴팁과 ⌘-누름 키 이름표를 붙인다.
-fn keyed(button: Stateful<Div>, label: &'static str, held: Option<&'static str>) -> Stateful<Div> {
+fn keyed(button: Stateful<Div>, label: &'static str, held: Option<ShownHints>) -> Stateful<Div> {
     button.relative().tooltip(tip(label)).children(
-        held.and_then(|held| shortcuts::held_hint(label, held))
-            .map(key_badge),
+        held.and_then(|held| key_badge(label, held)),
     )
 }
 
-/// ⌘를 누르고 있을 때 버튼 위에 뜨는 단축키 이름표.
-fn key_badge(keys: String) -> Div {
-    div()
-        .whitespace_nowrap()
-        .absolute()
-        .top(px(1.))
-        .right(px(1.))
-        .px(px(4.))
-        .rounded(px(4.))
-        .bg(theme::accent())
-        .text_color(theme::text())
-        .text_size(px(10.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(keys)
+/// The shortcut label over a button while its modifier is held. Out of the layout, so nothing moves.
+pub(crate) fn key_badge(label: &str, held: ShownHints) -> Option<Div> {
+    let keys = shortcuts::held_hint(label, held.modifier)?;
+    Some(
+        div()
+            .whitespace_nowrap()
+            .absolute()
+            .top(px(1.))
+            .right(px(1.))
+            .px(px(4.))
+            .rounded(px(4.))
+            .bg(theme::accent())
+            .text_color(theme::text())
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .opacity(held.opacity)
+            .child(keys),
+    )
 }
 
 /// The section picked on the Agent panel's left rail.
@@ -6610,7 +6674,7 @@ impl CozzleApp {
         } else {
             quiet_icon_button(id, name)
         };
-        keyed(button, label, self.show_hints).on_click(move |_, window, cx| {
+        keyed(button, label, self.shown_hints()).on_click(move |_, window, cx| {
             if left {
                 window.dispatch_action(Box::new(ToggleSidebar), cx);
             } else {
@@ -6710,7 +6774,7 @@ impl CozzleApp {
                         keyed(
                             icon_button("add-workspace", "plus"),
                             tr("shortcuts.new_workspace"),
-                            self.show_hints,
+                            self.shown_hints(),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.add_workspace(cx))),
                     )
@@ -6742,7 +6806,7 @@ impl CozzleApp {
         let header = div()
             .id(("workspace", index))
             .relative()
-            .when(self.show_hints.is_some() && index < 10, |h| {
+            .when(self.shown_hints().is_some() && index < 10, |h| {
                 h.children(self.held_badge(&tr_args(
                     "shortcuts.select_workspace",
                     &[("n", &(index + 1))],
@@ -6917,7 +6981,7 @@ impl CozzleApp {
                             )
                             .relative()
                             .when(
-                                self.show_hints.is_some()
+                                self.shown_hints().is_some()
                                     && index == self.active_workspace
                                     && tab_index < 10,
                                 |row| {
@@ -7061,7 +7125,7 @@ impl CozzleApp {
                     .id(("new-tab", workspace))
                     .relative()
                     .when(
-                        self.show_hints.is_some() && workspace == self.active_workspace,
+                        self.shown_hints().is_some() && workspace == self.active_workspace,
                         |r| r.children(self.held_badge(tr("shortcuts.new_terminal_tab"))),
                     )
                     .h(px(ROW_HEIGHT))
@@ -7223,7 +7287,7 @@ impl CozzleApp {
                 keyed(
                     div().id("strip-new-tab"),
                     tr("shortcuts.new_terminal_tab"),
-                    self.show_hints,
+                    self.shown_hints(),
                 )
                 .w(px(BAR_HEIGHT))
                 .flex_shrink_0()
@@ -7453,7 +7517,7 @@ impl CozzleApp {
                                     }
                                 },
                             )
-                            .when(self.show_hints.is_some() && index < 10, |t| {
+                            .when(self.shown_hints().is_some() && index < 10, |t| {
                                 t.children(self.held_badge(&tr_args(
                                     "shortcuts.select_tab",
                                     &[("n", &(index + 1))],
@@ -8067,7 +8131,7 @@ impl CozzleApp {
                         div()
                             .id(panel.label())
                             .relative()
-                            .when(self.show_hints.is_some(), |d| {
+                            .when(self.shown_hints().is_some(), |d| {
                                 d.children(self.held_badge(panel.label()))
                             })
                             .flex_1()
@@ -8104,7 +8168,7 @@ impl CozzleApp {
 
         let tools = bar_tools(problems, debugging).into_iter().map(|panel| {
             let name = bar_icon(panel, debugging);
-            keyed(icon_button(panel.label(), name), panel.label(), self.show_hints)
+            keyed(icon_button(panel.label(), name), panel.label(), self.shown_hints())
                 .when(self.panel == panel, |b| b.bg(theme::selection()))
                 .on_click(cx.listener(move |this, _, _, cx| this.jump_panel(panel, cx)))
                 .when(panel == Panel::Problems, |b| {
@@ -8138,7 +8202,7 @@ impl CozzleApp {
         let bell = keyed(
             quiet_icon_button("notifications", "bell"),
             tr("shortcuts.show_notifications"),
-            self.show_hints,
+            self.shown_hints(),
         )
         .relative()
         .when(self.panel == Panel::Notifications, |b| {
@@ -8161,7 +8225,7 @@ impl CozzleApp {
         let gear = keyed(
             quiet_icon_button("settings", "settings"),
             tr("shortcuts.settings"),
-            self.show_hints,
+            self.shown_hints(),
         )
         .when(self.panel == Panel::Settings, |b| b.bg(theme::selection()))
         .on_click(toggle(Panel::Settings));
@@ -8416,7 +8480,7 @@ impl CozzleApp {
                                     keyed(
                                         div().id("clear-alerts"),
                                         tr("shortcuts.clear_notifications"),
-                                        self.show_hints,
+                                        self.shown_hints(),
                                     )
                                     .px(px(8.))
                                     .py(px(2.))

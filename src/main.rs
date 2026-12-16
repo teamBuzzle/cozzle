@@ -69,6 +69,7 @@ mod ipc;
 mod js_dialogs;
 #[cfg(target_os = "windows")]
 mod js_dialogs_win;
+mod key_hints;
 mod key_route;
 mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]

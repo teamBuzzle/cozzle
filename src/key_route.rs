@@ -2,6 +2,7 @@
 //!
 //! - ⌥+숫자(워크스페이스 고르기): gpui는 한글 같은 조합형 입력기가 켜져 있으면 글자 키를 입력기에 먼저 주고,
 //!   입력기가 그 키를 글자로 넣어 버리면 단축키가 돌지 않는다. 그래서 창의 `sendEvent:`에서 입력기보다 먼저 받는다.
+//! - Any key pressed with a modifier, to hide the shortcut hints: an input method can take it first.
 //! - The number of the key event being handled, for `terminal_ime` to tell one key from the next.
 //!
 //! macOS 밖은 운영체제 키를 여기서 받지 않아 둘 다 하는 일이 없다.
@@ -15,22 +16,24 @@ thread_local! {
     static KEY_SEQ: Cell<u64> = const { Cell::new(0) };
 }
 
-static WORKSPACE_KEYS: OnceLock<(smol::channel::Sender<char>, smol::channel::Receiver<char>)> =
-    OnceLock::new();
+type EarlyKeys = (smol::channel::Sender<Option<char>>, smol::channel::Receiver<Option<char>>);
 
-fn workspace_channel() -> &'static (smol::channel::Sender<char>, smol::channel::Receiver<char>) {
-    WORKSPACE_KEYS.get_or_init(smol::channel::unbounded)
+static EARLY_KEYS: OnceLock<EarlyKeys> = OnceLock::new();
+
+fn early_channel() -> &'static EarlyKeys {
+    EARLY_KEYS.get_or_init(smol::channel::unbounded)
 }
 
-/// 입력기보다 먼저 받은 ⌥+숫자의 숫자. 앱이 단축키 표에서 동작을 찾아 돌린다.
-pub fn workspace_keys() -> smol::channel::Receiver<char> {
-    workspace_channel().1.clone()
+/// Keys pressed with a modifier, seen before the input method. An ⌥+digit comes with its digit, and the
+/// app runs its action from the shortcut table; any other key comes as None and goes its usual way.
+pub fn early_keys() -> smol::channel::Receiver<Option<char>> {
+    early_channel().1.clone()
 }
 
 /// Tests stand in for the key monitor: an ⌥+digit taken before the input method.
 #[cfg(test)]
 pub(crate) fn simulate_workspace_key(digit: char) {
-    workspace_channel().0.try_send(digit).ok();
+    early_channel().0.try_send(Some(digit)).ok();
 }
 
 /// NSEventModifierFlags: Shift·Control·Option·Command.
@@ -76,6 +79,9 @@ pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::An
     let (flags, key_code): (usize, u16) =
         unsafe { (msg_send![event, modifierFlags], msg_send![event, keyCode]) };
     let Some(digit) = option_digit(flags, key_code) else {
+        if flags & (SHIFT | CONTROL | OPTION | COMMAND) != 0 {
+            early_channel().0.try_send(None).ok();
+        }
         return false;
     };
     // 입력기가 조합 중이면 그 키는 입력기 몫이다.
@@ -89,10 +95,11 @@ pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::An
             Bool::NO
         };
         if composing.as_bool() {
+            early_channel().0.try_send(None).ok();
             return false;
         }
     }
-    workspace_channel().0.try_send(digit).is_ok()
+    early_channel().0.try_send(Some(digit)).is_ok()
 }
 
 /// The number of the key event being handled. Stays 0 outside macOS.

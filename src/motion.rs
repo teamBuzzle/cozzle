@@ -177,6 +177,11 @@ impl<T> Leaving<T> {
     pub fn done(&self) -> bool {
         self.since.elapsed() >= EXIT
     }
+
+    /// The opacity now, for what is drawn in many places without an element id of its own.
+    pub fn opacity(&self) -> f32 {
+        1. - ease_in((self.since.elapsed().as_secs_f32() / EXIT.as_secs_f32()).min(1.))
+    }
 }
 
 /// 마우스를 올리면 배경이 은은하게 차오르는 칸. 줄의 첫 자식으로 넣는다(부모는 `relative`).
