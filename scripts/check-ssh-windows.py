@@ -513,6 +513,7 @@ def blocking_rules():
         tab = opened(allowed("browser", "open", state["site"] + "/robot", "--new"))
         time.sleep(5)
         allowed("browser", "goto", state["site"] + "/robot", "--tab", tab)
+        say("  start", start, "| files after loading:", inside())
         until(lambda: "rules ran" in cli("browser", "text", "--tab", tab), "the extension in the page", 30)
         _, out = answered("browser", "login", "--account", "robot", "--submit", "--tab", tab)
         say("  start", start, "| files:", inside(), "|", out[-300:])

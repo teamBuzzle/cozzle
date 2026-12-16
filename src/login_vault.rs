@@ -508,7 +508,7 @@ pub fn watch() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Cheap Argon2 cost so tests run fast; the file records it like the real one.
@@ -522,6 +522,13 @@ mod tests {
         Vault::new(path)
     }
 
+    /// Another master password at each call.
+    pub(crate) fn new_password() -> String {
+        let mut bytes = [0; 16];
+        SystemRandom::new().fill(&mut bytes).unwrap();
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     fn secret(password: &str) -> Secret {
         Secret {
             password: password.into(),
@@ -533,17 +540,18 @@ mod tests {
     #[test]
     fn round_trip_and_wrong_password() {
         let v = vault("round");
-        assert!(v.create_with("short", TEST_COST).is_err());
-        v.create_with("correct horse", TEST_COST).unwrap();
-        assert!(v.create_with("correct horse", TEST_COST).is_err());
+        let password = new_password();
+        assert!(v.create_with(&password[..5], TEST_COST).is_err());
+        v.create_with(&password, TEST_COST).unwrap();
+        assert!(v.create_with(&password, TEST_COST).is_err());
         v.set("https://a.test me", &secret("hunter2")).unwrap();
         // The file holds no plain secret.
         let text = std::fs::read_to_string(&v.path).unwrap();
         assert!(!text.contains("hunter2") && !text.contains("a.test"));
         v.lock();
-        assert!(v.unlock("wrong horse").is_err());
+        assert!(v.unlock(&new_password()).is_err());
         assert!(!v.is_unlocked());
-        v.unlock("correct horse").unwrap();
+        v.unlock(&password).unwrap();
         assert_eq!(v.get("https://a.test me").unwrap(), secret("hunter2"));
         v.delete("https://a.test me").unwrap();
         assert!(v.get("https://a.test me").is_err());
@@ -553,7 +561,8 @@ mod tests {
     #[test]
     fn tampering_is_detected() {
         let v = vault("tamper");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         v.set("https://a.test me", &secret("hunter2")).unwrap();
         v.lock();
         let original = std::fs::read_to_string(&v.path).unwrap();
@@ -563,22 +572,23 @@ mod tests {
         let flipped = format!("{}{}", if data.starts_with('0') { '1' } else { '0' }, &data[1..]);
         value["data"] = flipped.into();
         std::fs::write(&v.path, value.to_string()).unwrap();
-        assert!(v.unlock("correct horse").is_err());
+        assert!(v.unlock(&password).is_err());
         // Lowering the stored cost (to make guessing cheaper) also fails.
         let mut value: Value = serde_json::from_str(&original).unwrap();
         value["t"] = 2.into();
         std::fs::write(&v.path, value.to_string()).unwrap();
-        assert!(v.unlock("correct horse").is_err());
+        assert!(v.unlock(&password).is_err());
         // The untouched file still opens.
         std::fs::write(&v.path, &original).unwrap();
-        v.unlock("correct horse").unwrap();
+        v.unlock(&password).unwrap();
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
     }
 
     #[test]
     fn lock_clears_the_key() {
         let v = vault("lock");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         v.set("https://a.test me", &secret("hunter2")).unwrap();
         v.lock();
         assert!(!v.is_unlocked());
@@ -591,7 +601,8 @@ mod tests {
     #[test]
     fn an_old_file_does_not_bring_back_a_longer_time() {
         let v = vault("old-copy");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         v.approve(VaultLock::Quit).unwrap();
         let old = std::fs::read(&v.path).unwrap();
         v.approve(VaultLock::Min15).unwrap();
@@ -599,7 +610,7 @@ mod tests {
         v.set("https://a.test me", &secret("hunter2")).unwrap();
         assert_eq!(v.approved(), Some(VaultLock::Min15));
         v.lock();
-        v.unlock("correct horse").unwrap();
+        v.unlock(&password).unwrap();
         assert_eq!(v.approved(), Some(VaultLock::Min15), "also written back");
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
     }
@@ -607,7 +618,8 @@ mod tests {
     #[test]
     fn only_a_use_by_the_user_puts_off_the_lock() {
         let v = vault("peek");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         v.set("https://a.test me", &secret("hunter2")).unwrap();
         let used = || v.open.lock().unwrap().as_ref().unwrap().used;
         let before = used();
@@ -624,7 +636,8 @@ mod tests {
     #[test]
     fn creating_hardens_the_process() {
         let v = vault("harden");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         // SAFETY: reads this process's dumpable flag.
         assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) }, 0);
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
@@ -640,7 +653,8 @@ mod tests {
         assert!(!should_lock(minutes(60 * 24 * 7), VaultLock::Quit, TICK));
         assert!(VaultLock::ALL.iter().all(|lock| should_lock(Duration::ZERO, *lock, SLEPT)));
         let v = vault("tick");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         let start = *v.tick.lock().unwrap();
         v.tick(start + TICK, VaultLock::Quit);
         assert!(v.is_unlocked());
@@ -654,7 +668,8 @@ mod tests {
     #[test]
     fn a_longer_auto_lock_needs_the_user() {
         let v = vault("approve");
-        v.create_with("correct horse", TEST_COST).unwrap();
+        let password = new_password();
+        v.create_with(&password, TEST_COST).unwrap();
         let unused = |v: &Vault, minutes: u64| {
             let past = Instant::now().checked_sub(Duration::from_secs(minutes * 60)).expect("uptime");
             v.open.lock().unwrap().as_mut().unwrap().used = past;
@@ -665,10 +680,10 @@ mod tests {
         assert!(!v.is_unlocked(), "the file alone does not lengthen it");
         assert!(v.approve(VaultLock::Quit).is_err(), "not while locked");
 
-        v.unlock("correct horse").unwrap();
+        v.unlock(&password).unwrap();
         v.approve(VaultLock::Hour1).unwrap();
         v.lock();
-        v.unlock("correct horse").unwrap();
+        v.unlock(&password).unwrap();
         assert_eq!(v.approved(), Some(VaultLock::Hour1), "kept in the vault");
         let now = unused(&v, 20);
         v.tick(now, VaultLock::Quit);
@@ -678,7 +693,7 @@ mod tests {
         assert!(text.contains(r#""lock":"1h""#));
         let forged = Vault::new(v.path.with_file_name("forged.vault"));
         std::fs::write(&forged.path, text.replace(r#""lock":"1h""#, r#""lock":"quit""#)).unwrap();
-        assert!(forged.unlock("correct horse").is_err());
+        assert!(forged.unlock(&password).is_err());
         // Shorter needs nobody's approval.
         let now = unused(&v, 20);
         v.tick(now, VaultLock::Min15);

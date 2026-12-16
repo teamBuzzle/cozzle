@@ -1542,9 +1542,13 @@ mod broker {
             let args = closed_args(&login(Method::Password), &resolved, "ssh-rsa AAAA", Path::new("/app/cozzle-cli"), Use::Terminal, (9, 9), None).unwrap();
             assert_eq!(args[..2], ["-F", "none"]);
             let has = |o: &str| args.iter().any(|a| a == o);
+            let signed_in = match cfg!(windows) {
+                true => "LocalCommand=\"\"/app/cozzle-cli\" ssh-signed-in\"",
+                false => "LocalCommand=exec \"/app/cozzle-cli\" ssh-signed-in",
+            };
             for kept in [
                 "HostName=box.test", "User=me", "Port=2222", "StrictHostKeyChecking=ask", "ProxyCommand=none",
-                "LocalCommand=exec \"/app/cozzle-cli\" ssh-signed-in", "HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256",
+                signed_in, "HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256",
                 "ciphers=aes256-gcm@openssh.com", "localforward=8080 [localhost]:80", "sendenv=LANG",
                 "EnableEscapeCommandline=no",
             ] {
@@ -1558,7 +1562,8 @@ mod broker {
             let args = closed_args(&login(Method::Key), &strict, "", Path::new("/app/cozzle-cli"), Use::Test, (9, 9), None).unwrap();
             assert!(args.contains(&"StrictHostKeyChecking=yes".to_owned()));
             let proxy = args.iter().find(|a| a.starts_with("ProxyCommand=")).unwrap();
-            assert!(proxy.ends_with(" -l j -p 2200 -o PKCS11Provider=none -W '[%h]:%p' -- hop"), "{proxy}");
+            let to = if cfg!(windows) { "[%h]:%p" } else { "'[%h]:%p'" };
+            assert!(proxy.ends_with(&format!(" -l j -p 2200 -o PKCS11Provider=none -W {to} -- hop")), "{proxy}");
             // A chain of jumps is not rebuilt; the user signs in by hand.
             let chain = Resolved::parse("proxyjump a,b\n");
             assert!(closed_args(&login(Method::Password), &chain, "", Path::new("/c"), Use::Terminal, (9, 9), None).is_none());

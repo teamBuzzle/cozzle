@@ -650,7 +650,7 @@ mod ui_tests {
         assert!(error.contains("locked"), "{error}");
 
         std::fs::create_dir_all(crate::settings::test_dir()).unwrap();
-        vault.create("correct horse battery").unwrap();
+        vault.create(&crate::login_vault::tests::new_password()).unwrap();
         // A longer time in the file neither applies nor hides the step from the card.
         app.act(cx, |a, _, _| a.user_settings.browser.login_vault_lock = super::st::VaultLock::Hour4);
         for (choice, kept) in [(Choice::Deny, "15m"), (Choice::Allow, "quit")] {
