@@ -526,6 +526,13 @@ pub fn attach(
     servers::warm();
     let text = editor.read(cx).text().to_string();
     let doc = Rc::new(Doc::new(path, project, &text));
+    // Before the server starts: it may send the problems right away, and only once.
+    let (tx, rx) = smol::channel::unbounded::<(&'static str, Value)>();
+    with_open(|open| {
+        if let Some(o) = open.get_mut(&doc.uri) {
+            o.diagnostics = Some(tx);
+        }
+    });
     // 신뢰한 폴더면 서버를 미리 띄워 첫 완성이 덜 기다리게 한다.
     doc.client();
     let key = editor.entity_id();
@@ -534,13 +541,6 @@ pub fn attach(
         DOCS.with(|docs| docs.borrow_mut().remove(&key));
     })
     .detach();
-
-    let (tx, rx) = smol::channel::unbounded::<(&'static str, Value)>();
-    with_open(|open| {
-        if let Some(o) = open.get_mut(&doc.uri) {
-            o.diagnostics = Some(tx);
-        }
-    });
 
     let overlay_view = overlay::create(
         editor,
@@ -1045,8 +1045,8 @@ fn small_button(id: SharedString, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-/// 폴더를 신뢰 목록에 넣는다. 그 안의 문서는 다음 완성부터 서버를 쓴다.
-fn trust(folder: &Path) {
+/// Adds the folder to the trusted list. Its documents use a server from the next completion on.
+pub fn trust(folder: &Path) {
     if !trust::trustable(folder) {
         return;
     }
@@ -1058,8 +1058,53 @@ fn trust(folder: &Path) {
     });
 }
 
-/// 신뢰를 거두고 그 폴더 안에서 돌던 서버를 끝낸다.
-fn untrust(folder: &Path) {
+pub use trust::trustable;
+
+/// Whether servers inside a workspace may run.
+pub fn set_local(on: bool) -> Result<(), String> {
+    trust::update(|store| store.local_servers = on)
+}
+
+/// Lets a server that failed start again, everywhere it failed.
+pub fn retry(id: &str) -> Result<(), String> {
+    let server = servers::all().find(|s| s.id == id).ok_or("no such server; see `cozzle language list`")?;
+    with_registry(|reg| {
+        reg.restarts.retain(|key, _| key.0 != server.id);
+        reg.retry_at.retain(|key, _| key.0 != server.id);
+        reg.candidate.retain(|key, _| key.0 != server.id);
+        reg.failures.remove(server.id);
+    });
+    Ok(())
+}
+
+/// What Settings > Language servers shows.
+pub fn list_json() -> Value {
+    servers::warm();
+    let store = trust::get();
+    let (failures, running) = with_registry(|reg| {
+        let ready = reg.running.iter().filter(|(_, r)| r.client.is_ready());
+        (reg.failures.clone(), ready.map(|((id, _), _)| *id).collect::<Vec<_>>())
+    });
+    let servers: Vec<_> = servers::all()
+        .map(|server| {
+            let found = servers::find(server, None, None, &store);
+            let installing = INSTALLS.with_borrow(|m| matches!(m.get(server.id), Some(Install::Running { .. })));
+            json!({
+                "id": server.id,
+                "name": server.label,
+                "path": found.map(|(path, _)| path),
+                "running": running.contains(&server.id),
+                "installing": installing,
+                "error": failures.get(server.id),
+                "installable": matches!(servers::install_plan(server), Some(Ok(_))),
+            })
+        })
+        .collect();
+    json!({ "servers": servers, "trusted": store.trusted, "local": store.local_servers })
+}
+
+/// Takes the trust away and ends the servers that ran inside the folder.
+pub fn untrust(folder: &Path) {
     let _ = trust::update(|store| store.trusted.retain(|t| t != folder));
     with_registry(|reg| {
         reg.running.retain(|(_, root), running| {
@@ -1124,6 +1169,10 @@ thread_local! {
 }
 
 /// [설치]가 돌릴 셸 한 줄과 (서버 id, 언어 이름). cozzle에 박아 둔 표(`servers::SERVERS`)에서만 만든다.
+pub fn known(id: &str) -> bool {
+    servers::all().any(|s| s.id == id)
+}
+
 pub fn install_line(id: &str) -> Option<(&'static str, &'static str, String)> {
     let server = servers::all().find(|s| s.id == id)?;
     Some((

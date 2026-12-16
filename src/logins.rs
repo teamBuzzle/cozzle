@@ -199,6 +199,11 @@ pub fn for_origin(origin: &str) -> Vec<Login> {
     load().into_iter().filter(|l| l.origin == origin).collect()
 }
 
+/// One saved login.
+pub fn find(origin: &str, username: &str) -> Option<Login> {
+    for_origin(origin).into_iter().find(|l| l.username == username)
+}
+
 fn account(origin: &str, username: &str) -> String {
     format!("{origin} {username}")
 }
@@ -230,7 +235,96 @@ pub fn save_offered(
     })
 }
 
+/// What `cozzle browser login edit` changes. What is None stays.
+pub struct Change {
+    pub username: Option<String>,
+    pub note: Option<String>,
+    /// Without a two-factor secret the saved one stays.
+    pub secret: Option<Secret>,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        self.username.is_none() && self.note.is_none() && self.secret.is_none()
+    }
+
+    /// Whether the login exists and can take the change. An error never holds a secret.
+    pub fn check(&self, origin: &str, username: &str) -> Result<(), String> {
+        let saved = for_origin(origin);
+        if !saved.iter().any(|l| l.username == username) {
+            return Err("no such login; see `cozzle browser logins`".into());
+        }
+        if let Some(new) = &self.username {
+            if new.is_empty() {
+                return Err(crate::i18n::tr("logins.error.need_username").into());
+            }
+            if new != username && saved.iter().any(|l| l.username == *new) {
+                return Err(crate::i18n::tr("logins.error.duplicate").into());
+            }
+        }
+        if let Some(secret) = &self.secret {
+            if secret.password.is_empty() {
+                return Err(crate::i18n::tr("logins.error.need_password").into());
+            }
+            if !secret.totp.is_empty() {
+                totp_now(&secret.totp)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Changes a saved login on its own site, unless a login changed after `changes()` gave `since`.
+pub fn edit(
+    origin: String,
+    username: String,
+    mut change: Change,
+    since: u64,
+) -> impl Future<Output = Result<(), String>> + Send + 'static {
+    in_store(false, move || {
+        unchanged(since)?;
+        change.check(&origin, &username)?;
+        let mut login = for_origin(&origin)
+            .into_iter()
+            .find(|l| l.username == username)
+            .ok_or("the login is gone")?;
+        if let Some(secret) = &mut change.secret
+            && secret.totp.is_empty()
+            && login.totp
+        {
+            secret.totp = std::mem::take(&mut secret_now(&origin, &username)?.totp);
+        }
+        login.username = change.username.take().unwrap_or(login.username);
+        login.note = change.note.take().unwrap_or(login.note);
+        upsert_now(Some((&origin, &username)), login, change.secret.take())
+    })
+}
+
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub const CHANGED: &str = "the login changed while the user was asked; try again";
+
+/// Goes up with every change of a login. `Login` does not tell that only the password changed.
+pub fn changes() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Counts a change when it ends, so who read the number before that sees another one later.
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Only on the store thread: there no other change can come between this and the write.
+fn unchanged(since: u64) -> Result<(), String> {
+    if changes() == since { Ok(()) } else { Err(CHANGED.into()) }
+}
+
 fn upsert_now(old: Option<(&str, &str)>, login: Login, secret: Option<Secret>) -> Result<(), String> {
+    let _counted = Counted;
     if !crate::policy::current().saved_logins() {
         return Err(crate::i18n::tr("policy.off").into());
     }
@@ -244,6 +338,12 @@ fn upsert_now(old: Option<(&str, &str)>, login: Login, secret: Option<Secret>) -
         (None, Some((o, u))) if moved.is_some() => Some(store::get(&service(), &account(o, u))?),
         _ => None,
     };
+    // A card was about the login as it was, also when the write below fails.
+    if secret.is_some() {
+        for (o, u) in old.into_iter().chain([(login.origin.as_str(), login.username.as_str())]) {
+            revoke_agent(o, u);
+        }
+    }
     let mut login = login;
     if let Some(mut secret) = secret {
         login.totp = !secret.totp.trim().is_empty();
@@ -301,7 +401,7 @@ pub fn check_new(
         totp: !secret.totp.trim().is_empty(),
     };
     if clashes(existing, &login, None) {
-        return Err(crate::i18n::tr("logins.error.agent_exists").into());
+        return Err(crate::i18n::tr("logins.error.duplicate").into());
     }
     Ok(login)
 }
@@ -315,11 +415,25 @@ pub fn remove(origin: String, username: String) -> impl Future<Output = Result<(
     in_store(false, move || remove_now(&origin, &username))
 }
 
+/// Removes a login, unless a login changed after `changes()` gave `since`.
+pub fn remove_unchanged(
+    origin: String,
+    username: String,
+    since: u64,
+) -> impl Future<Output = Result<(), String>> + Send + 'static {
+    in_store(false, move || {
+        unchanged(since)?;
+        remove_now(&origin, &username)
+    })
+}
+
 fn remove_now(origin: &str, username: &str) -> Result<(), String> {
+    let _counted = Counted;
     // A locked vault would keep the secret after the row is gone.
     if !unlocked() {
         return Err(crate::i18n::tr("logins.vault.locked").into());
     }
+    revoke_agent(origin, username);
     let mut list = load_file();
     list.retain(|l| !(l.origin == origin && l.username == username));
     store::delete(&service(), &account(origin, username)).ok();
@@ -335,6 +449,12 @@ static AGENT_ALLOWED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex
 pub fn allow_agent(origin: &str, username: &str) {
     let mut allowed = AGENT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
     allowed.push((origin.to_owned(), username.to_owned()));
+}
+
+/// Takes an approval back: the login was renamed, deleted or got another secret.
+fn revoke_agent(origin: &str, username: &str) {
+    let mut allowed = AGENT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    allowed.retain(|(o, u)| !(o == origin && u == username));
 }
 
 pub fn agent_allowed(origin: &str, username: &str) -> bool {
@@ -776,8 +896,8 @@ fn hmac_sha1(key: &[u8], message: &[u8]) -> [u8; 20] {
 #[cfg(test)]
 mod tests {
     use super::{
-        Login, Secret, agent_allowed, allow_agent, base32_decode, check_new, origin_of, parse,
-        totp_at,
+        Change, Login, Secret, add_new, agent_allowed, allow_agent, base32_decode, check_new, edit, origin_of,
+        parse, remove, totp_at,
     };
 
     #[test]
@@ -843,6 +963,40 @@ mod tests {
         allow_agent("https://forge.test", "u");
         assert!(agent_allowed("https://forge.test", "u"));
         assert!(!agent_allowed("https://forge.test", "other"));
+    }
+
+    #[test]
+    fn a_changed_login_needs_a_new_approval() {
+        let site = "https://revoke.test".to_owned();
+        let secret = |password: &str| Secret { password: password.into(), totp: String::new() };
+        let login = |name: &str| Login { origin: site.clone(), username: name.into(), note: String::new(), totp: false };
+        let change = |name: Option<&str>, note: Option<&str>, password: Option<&str>| Change {
+            username: name.map(str::to_owned),
+            note: note.map(str::to_owned),
+            secret: password.map(secret),
+        };
+        smol::block_on(add_new(login("old"), secret("one"))).expect("saves");
+        // A note is not what the user agreed to.
+        allow_agent(&site, "old");
+        smol::block_on(edit(site.clone(), "old".into(), change(None, Some("work"), None), super::changes())).expect("edits");
+        assert!(agent_allowed(&site, "old"));
+        smol::block_on(edit(site.clone(), "old".into(), change(None, None, Some("two")), super::changes())).expect("edits");
+        assert!(!agent_allowed(&site, "old"), "another password");
+        // An approval for a name that was free must not pass to the login that takes it.
+        allow_agent(&site, "old");
+        allow_agent(&site, "new");
+        smol::block_on(edit(site.clone(), "old".into(), change(Some("new"), None, None), super::changes())).expect("renames");
+        assert!(!agent_allowed(&site, "old") && !agent_allowed(&site, "new"), "renamed");
+        allow_agent(&site, "new");
+        // Only the password changed while a card waited.
+        let before = super::changes();
+        smol::block_on(edit(site.clone(), "new".into(), change(None, None, Some("three")), before)).expect("edits");
+        let late = change(None, Some("late"), None);
+        assert_eq!(smol::block_on(edit(site.clone(), "new".into(), late, before)).unwrap_err(), super::CHANGED);
+        assert_eq!(smol::block_on(super::remove_unchanged(site.clone(), "new".into(), before)).unwrap_err(), super::CHANGED);
+        allow_agent(&site, "new");
+        smol::block_on(remove(site.clone(), "new".into())).expect("deletes");
+        assert!(!agent_allowed(&site, "new"), "deleted");
     }
 
     #[test]

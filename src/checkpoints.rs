@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::workspace::quiet_git;
@@ -142,11 +143,14 @@ struct TempIndex(PathBuf);
 
 impl TempIndex {
     fn new() -> Self {
+        // The macOS clock moves in microseconds, so two threads can read the same time.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         Self(std::env::temp_dir().join(format!(
-            "cozzle-checkpoint-{}-{nanos}.index",
+            "cozzle-checkpoint-{}-{nanos}-{number}.index",
             std::process::id()
         )))
     }
@@ -738,6 +742,24 @@ mod tests {
         assert_eq!(again.id, kept[0].id);
         assert_eq!(list(&dir).len(), 3);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_temporary_index_has_its_own_name() {
+        let start = std::sync::Barrier::new(8);
+        let names: Vec<PathBuf> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        (0..2_000).map(|_| TempIndex::new().0.clone()).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
+        });
+        let different: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(different.len(), names.len());
     }
 
     #[test]

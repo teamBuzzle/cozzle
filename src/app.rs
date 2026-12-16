@@ -86,10 +86,20 @@ mod app_media_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "cli_actions.rs"]
+mod cli_actions;
+#[path = "cli_browser.rs"]
+mod cli_browser;
+#[path = "cli_files.rs"]
+mod cli_files;
 #[path = "cli_git.rs"]
 mod cli_git;
 #[path = "cli_pr.rs"]
 mod cli_pr;
+#[path = "cli_setup.rs"]
+mod cli_setup;
+#[path = "cli_work.rs"]
+mod cli_work;
 #[path = "settings_cli.rs"]
 mod settings_cli;
 #[path = "settings_view.rs"]
@@ -129,6 +139,9 @@ use lsp_view::PaletteList;
 mod remote_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
+#[path = "workspace_order.rs"]
+mod workspace_order;
+use workspace_order::DraggedWorkspace;
 #[path = "container_view.rs"]
 mod container_view;
 
@@ -528,6 +541,8 @@ struct Palette {
     input: Entity<InputState>,
     selected: usize,
     list: PaletteList,
+    /// What an empty list says.
+    empty: &'static str,
 }
 
 /// 파일 목록에서 이름을 적는 일.
@@ -1944,7 +1959,7 @@ impl CozzleApp {
         if !self.git_busy.insert(repo.clone()) {
             return;
         }
-        let workspace = self.active_workspace;
+        let shown_root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
         self.git_result.remove(&repo);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1974,8 +1989,8 @@ impl CozzleApp {
                     );
                     this.git_result.insert(repo, result);
                 }
-                if let Some(ws) = this.workspaces.get_mut(workspace) {
-                    ws.repos_stale = true;
+                if let Some(w) = shown_root.and_then(|root| this.ws_index(&root)) {
+                    this.workspaces[w].repos_stale = true;
                 }
                 cx.notify();
             })
@@ -2654,9 +2669,10 @@ impl CozzleApp {
     /// 끄면 잃을 것이 있는 터미널 탭: 일하거나 답을 기다리는 에이전트, 에이전트 없는 탭의 앞 프로그램.
     /// 프로그램 확인을 끈 설정이면 묻지 않는다.
     fn exit_work(&self, cx: &App) -> Vec<usize> {
-        if !self.settings.confirm_close {
-            return Vec::new();
-        }
+        if self.settings.confirm_close { self.working_tabs(cx) } else { Vec::new() }
+    }
+
+    fn working_tabs(&self, cx: &App) -> Vec<usize> {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
@@ -3377,6 +3393,7 @@ impl CozzleApp {
         entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
+        entries.extend(self.workspace_order_entries(workspace));
         if self.workspaces.len() > 1 {
             entries.push(separator());
             entries.push(danger(
@@ -3660,7 +3677,11 @@ impl CozzleApp {
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| this.trash_file(&path, cx));
+                let _ = this.update(cx, |this, cx| {
+                    let root = this.workspaces[this.active_workspace].root.clone();
+                    // A failure is shown as a notification.
+                    this.trash_file(&root, &path, cx).ok();
+                });
             }
         })
         .detach();
@@ -3668,10 +3689,9 @@ impl CozzleApp {
 
     /// 휴지통으로 보낸다. 그 안의 파일을 연 편집 탭은 닫는다.
     /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
-    fn trash_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let root = self.workspaces[self.active_workspace].root.clone();
+    fn trash_file(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
         let real = dunce::canonicalize(path).ok();
-        let done = crate::file_ops::trash(&root, path).map(|()| {
+        let done = crate::file_ops::trash(root, path).map(|()| {
             for w in 0..self.workspaces.len() {
                 let ws = &mut self.workspaces[w];
                 ws.expanded.retain(|p| !p.starts_with(path));
@@ -3697,7 +3717,8 @@ impl CozzleApp {
                 self.file_clip = None;
             }
         });
-        self.after_file_change(done, cx);
+        self.after_file_change(done.clone(), cx);
+        done
     }
 
     /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
@@ -4737,13 +4758,15 @@ impl CozzleApp {
     /// macOS·Linux는 창 합성으로 gpui 메뉴·팔레트(deferred)가 웹뷰 위에 그려지고 누름도 받으므로
     /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
     /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
-    /// 업데이트 카드는 오래 떠 있을 수 있어 페이지를 비우지 않는다(운영체제 알림이 따로 간다).
-    /// A request card waits for an answer, so the page makes room for it there too.
+    /// The request cards and the toast in the corner (`render_corner`) hide it there too, until they close. So
+    /// does the update card, but only when the sidebar has no place for it (`update_in_sidebar`).
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
         let covered = !OVERLAYS_ABOVE_PAGE
             && (self.strip_menu
                 || self.menu.is_some()
                 || self.palette.is_some()
+                || self.toast.is_some()
+                || (self.updater.read(cx).shown() && !self.update_in_sidebar())
                 || self.asks.iter().any(|a| self.ask_card_shown(a)));
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
@@ -5682,7 +5705,7 @@ impl Render for CozzleApp {
             .children(context_menu)
             .children(leaving_palette)
             .children(palette)
-            .child(self.render_corner(cx))
+            .children(self.render_corner(cx))
     }
 }
 
@@ -5740,7 +5763,7 @@ impl CozzleApp {
                     .flex_col()
                     .overflow_y_scroll()
                     .when(matches.is_empty(), |d| {
-                        d.child(note(tr("app.palette.empty")))
+                        d.child(note(palette.empty))
                     })
                     .children(matches.into_iter().enumerate().map(|(i, s)| {
                         let keys = s.detail;
@@ -6842,11 +6865,18 @@ impl CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.motion.workspace_list)
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .px(px(8.))
                     .pb(px(8.))
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DraggedWorkspace>, _, cx| {
+                        this.drag_workspace(event, cx)
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &DraggedWorkspace, _, cx| {
+                        this.drop_workspace(dragged, cx)
+                    }))
                     .children(self.remote_input_row())
                     .children(workspaces),
             )
@@ -6886,7 +6916,16 @@ impl CozzleApp {
                 this.fold_workspace(index, cx);
                 cx.notify();
             }))
-            .when(self.compare_pick.contains(&ws.root), |h| h.bg(theme::selection()))
+            .when(
+                self.compare_pick.contains(&ws.root) || self.is_dragged_workspace(index),
+                |h| h.bg(theme::selection()),
+            )
+            .on_drag(
+                DraggedWorkspace { index, root: ws.root.clone(), label: ws.name.clone().into() },
+                |dragged, grab, _, cx| {
+                    tab_motion::DragPreview::shown(dragged.label.clone(), grab, cx)
+                },
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -6955,6 +6994,7 @@ impl CozzleApp {
             .filter(|&(i, fold)| i == index && fold.running())
             .map(|(_, fold)| fold.amount(ws.open));
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(1.))
@@ -6973,6 +7013,7 @@ impl CozzleApp {
             .children(self.remote_error_row(index, ws, cx))
             .children(self.worktree_input_row(ws))
             .children(self.fanout_row(ws, cx))
+            .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
                 let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
                 let blocks: Vec<(usize, Div)> = ws
@@ -9891,9 +9932,10 @@ impl CozzleApp {
         crate::browser_session::clear_all(&open)
     }
 
-    fn clear_site_data(&mut self, cx: &mut Context<Self>) {
+    fn clear_site_data(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         self.confirm_clear_site_data = false;
-        match Self::clear_stores(&self.store_browsers(), cx) {
+        let cleared = Self::clear_stores(&self.store_browsers(), cx);
+        match cleared.clone() {
             Ok(()) => self.alert(
                 tr("app.site_data.cleared"),
                 tr("app.site_data.cleared_detail"),
@@ -9902,6 +9944,7 @@ impl CozzleApp {
             Err(error) => self.alert(tr("app.site_data.clear_failed"), error, true),
         }
         cx.notify();
+        cleared
     }
 }
 

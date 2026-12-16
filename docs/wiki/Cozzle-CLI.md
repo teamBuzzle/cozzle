@@ -81,6 +81,7 @@ cozzle: Works only in a terminal opened in the cozzle app
 ```
 cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <site>]
 cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
+cozzle tab new --container claude|codex  # start an agent in an isolated container; asks you first
 cozzle tab split <id>                            # show that tab beside the user's view
 cozzle tab unsplit                               # close the split (tabs stay open)
 cozzle tab run <id|self> <command>     # type, then Enter
@@ -174,6 +175,7 @@ Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (termi
 cozzle workspace list
 cozzle workspace open <path>
 cozzle workspace select <number>   # from 1
+cozzle workspace move <number> --index N  # to position N (from 1); worktrees stay under their repository
 cozzle workspace close <number>    # the last one is never closed
 ```
 
@@ -187,9 +189,9 @@ cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [branch] [--stat]  # changes since the base branch
 cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
-cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout
-cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree; merge into the repository's current branch, then remove the worktree and `branch -d`
-cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch
+cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout; asks you first
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks you first; self: this worktree; merge into the repository's current branch, then remove the worktree and `branch -d`
+cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch; with --yes and uncommitted changes asks you first
 ```
 
 Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. A folder with ignored files goes to the Trash too. Nothing is forced.
@@ -257,7 +259,8 @@ cozzle browser dialog accept|dismiss [--text <text>]   # answer the open dialog,
 cozzle browser downloads                # url, saved path, state (your Downloads folder)
 cozzle browser ask "<what to do>" [--until <css|ref|text:words> | --url <pattern> | --gone <target>] [--timeout 600000]  # a condition already true fails at once
 cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending request
-cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first)
+cozzle browser session delete <name>    # delete a separate session's cookies and storage (close its tabs first); asks you first
+cozzle browser clear-data              # all cookies and site data; asks you first
 cozzle browser text [--max 8000]
 cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
@@ -303,13 +306,16 @@ cozzle browser logins                   # site and username only, matchesTab
 cozzle browser login [--account name] [--submit]   # fill from the Keychain
 cozzle browser otp [--submit]           # generate and fill the two-factor code
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <name> --password-stdin [--totp-secret-stdin]
+cozzle browser login edit --site <origin> --username <name> [--new-username <name>] [--note <text>] [--password-stdin [--totp-secret-stdin]]  # asks you first
+cozzle browser login delete --site <origin> --username <name>  # asks you first
+cozzle browser login never [--site <origin> [--off]]  # sites where cozzle never offers to save a login
 ```
 
 - `login --submit` signs in with one call. It waits for the page to load, and on forms that ask for the username first it fills the username, goes to the next screen, waits for the password field on the same site, fills it and submits. `result` is `submitted` or `needs-2fa` (then run `otp --submit`); without `--submit` it is `filled` or `username-only`.
 - `login` and `otp` never return the password or code. They refuse pages where an agent ran `eval`; reload the page and call `login` before any `eval` or `html`.
 - After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused.
 - `login save` stores a login the user gave the agent. The password comes only from standard input; `--password` and other secrets in arguments are refused, because other programs can see arguments. With `--totp-secret-stdin`, the second line is the two-factor secret. The site is stored as its origin, as in Settings.
-- `login save` only creates new entries. A site and username that already exist are refused, and agents cannot edit, delete or read saved logins. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
+- `login save` only creates new entries. A site and username that already exist are refused; `login edit` and `login delete` change them and ask you each time. No command reads a saved password, and `login edit` cannot change the site. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
 
 ### Draw on the page
 
@@ -478,14 +484,31 @@ cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
 cozzle git continue|skip|abort         # a stopped merge, rebase, cherry-pick or revert
 cozzle git init | ignore <path>
 cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
+cozzle files new <path> [--folder] | rename <path> <name> | copy|move <path> <folder> | trash <path>  # asks you first
+cozzle files reveal <path>
+cozzle files replace <text> <new> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # asks you first, with the files it would change
+cozzle notifications list | read <id>|--all | clear  # read and clear ask you first
+cozzle language list | untrust [folder] | local off  # language servers
+cozzle language install|retry <id>     # asks you first
+cozzle language trust [folder]         # asks you first
+cozzle language local on               # asks you first
+cozzle update status                   # the state of a cozzle update
+cozzle update install | restart        # asks you first
+cozzle action list                     # palette, menu and shortcut actions: action, label, available, asks_user, use (the command to use instead)
+cozzle action run <action>             # like pressing its shortcut in the view you have in front; quitting, starting or stopping the debugger and edits in the editor ask you first
 cozzle panel agent [agent]  # the Agent panel, on that agent's tab
 cozzle debug status|stack|vars          # your debug session, read only
 cozzle debug eval <expression>         # asks you first
+cozzle debug breakpoints               # breakpoints and watches
+cozzle debug break <file>:<line> [--off]
+cozzle debug break <file>:<line> --if <condition>  # asks you first
+cozzle debug watch <expression>        # asks you first
+cozzle debug unwatch <expression>
 cozzle notify <title> [body]           # cozzle notification + operating system notification
 cozzle guide                           # same as help, --help, -h
 ```
 
-Every `git` command that changes something asks you first. The card shows the command, the repository, the branch, the commit, the files and the address a push goes to. A push sends that commit to that address and nothing else. If one of them or the contents of a listed file changed before you answered, nothing runs. A command that stops on a conflict returns `done: false` with the files.
+Every `git` command that changes something asks you first. The card shows the command, the repository, the branch, the commit, the files and where a push goes. If one of them or the contents of a listed file changed before you answered, nothing runs. A command that stops on a conflict returns `done: false` with the files.
 
 - `panel` also accepts `파일`, `소스`, `git`, `source-control`, `검색`, `에이전트`, `알림` and `설정`. `sessions` and `세션` open Sessions in the Agent section.
 - `debug status`, `debug stack` and `debug vars` read your debug session (state, stopped place, frames, the selected frame's variables). `debug eval <expression>` asks you on the request card first; **Allow for This Tab** lets that agent tab evaluate until the tab closes or a new debug session starts; each evaluation shows in the debug console, and the audit log records the decision without the expression.

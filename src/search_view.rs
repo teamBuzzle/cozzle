@@ -370,13 +370,7 @@ impl CozzleApp {
         let root = done.root.clone();
         let expand = done.options.query.regex;
         let with = self.search.replace.read(cx).value().to_string();
-        let dirty: HashSet<PathBuf> = self
-            .workspaces
-            .iter()
-            .flat_map(|ws| ws.tabs.iter())
-            .filter(|tab| tab.dirty)
-            .filter_map(|tab| tab.file.clone())
-            .collect();
+        let dirty = self.dirty_files();
         let (skipped, targets): (Vec<_>, Vec<_>) = targets.into_iter().partition(|(rel, _)| {
             dunce::canonicalize(root.join(rel))
                 .is_ok_and(|real| dirty.contains(&real))
@@ -402,17 +396,27 @@ impl CozzleApp {
                 if !failures.is_empty() {
                     this.alert(tr("app.search.replace_failed"), failures.join("\n"), true);
                 }
-                // 바뀐 파일을 연 탭은 수정 시각이 달라져 여기서 다시 읽힌다.
-                this.check_files(window, cx);
-                for ws in &mut this.workspaces {
-                    ws.repos_stale = true;
-                }
-                this.refresh_marks(cx);
-                this.run_search(cx);
+                this.after_replace(window, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Files open with unsaved edits; a replacement on disk would be lost under them.
+    pub(super) fn dirty_files(&self) -> HashSet<PathBuf> {
+        let tabs = self.workspaces.iter().flat_map(|ws| ws.tabs.iter());
+        tabs.filter(|tab| tab.dirty).filter_map(|tab| tab.file.clone()).collect()
+    }
+
+    pub(super) fn after_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A tab whose file changed sees the new modified time and reads it again.
+        self.check_files(window, cx);
+        for ws in &mut self.workspaces {
+            ws.repos_stale = true;
+        }
+        self.refresh_marks(cx);
+        self.run_search(cx);
     }
 
     fn search_toggle(

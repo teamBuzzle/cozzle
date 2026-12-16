@@ -510,6 +510,9 @@ impl CozzleApp {
             Some("browser") if args.word(1) == Some("login") && args.word(2) == Some("save") => {
                 self.agent_save_login(&args, caller, me.is_some(), secret.take(), reply.clone(), cx)
             }
+            Some("browser") if cli_browser::handles(&args) => {
+                self.browser_manage(&args, me, secret.take(), reply.clone(), window, cx)
+            }
             Some("tab") => self.tab_command(&args, caller, me, &reply, window, cx),
             // Agent team pane commands from the `tmux` shim. Not in the guide. Like `tab`, the caller
             // must prove its tab with the input key, or it could type into another leader's teammates.
@@ -519,7 +522,15 @@ impl CozzleApp {
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
             Some("settings") => self.settings_command(&args, me, &reply, window, cx),
+            Some("action") => self.action_command(&args, me, &reply, window, cx),
+            Some("files") => self.files_command(&args, me, &reply, window, cx),
+            Some("language") => self.language_command(&args, me, reply.clone(), window, cx),
+            Some("update") => self.update_command(&args, me, reply.clone(), window, cx),
+            Some("notifications") => self.notifications_command(&args, me, reply.clone(), window, cx),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
+            Some("debug") if matches!(args.word(1), Some("breakpoints" | "break" | "watch" | "unwatch")) => {
+                self.debug_points(&args, me, &reply, window, cx)
+            }
             Some("debug") => self.debug_command(&args, me, &reply, cx),
             Some("browser") => {
                 // A caller that only names its tab could name one whose project asks for less.
@@ -630,7 +641,7 @@ impl CozzleApp {
                     None => Answer::Later,
                 }
             }
-            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, me, window, cx)),
+            Some("worktree") => self.worktree_guarded(&args, caller, me, reply.clone(), window, cx),
             Some("pr") if matches!(args.word(1), Some("create" | "merge")) => {
                 self.pr_action(&args, me, reply.clone(), window, cx)
             }
@@ -997,6 +1008,9 @@ impl CozzleApp {
         let result = match args.word(1) {
             Some("list") | None => {
                 self.tab_list(args, self.caller_id(me), self.caller_workspace(caller), cx)
+            }
+            Some("new") if args.has("--container") => {
+                return self.container_command(args, me, reply.clone(), window, cx);
             }
             Some("new") => match args.word(2).map_or(Some(TabKind::Shell), parse_kind) {
                 None => Err("tab new <terminal|browser|graph>".into()),
@@ -1394,6 +1408,17 @@ impl CozzleApp {
                 self.remove_workspace(w, cx);
                 Ok(Value::Null)
             }),
+            Some("move") => {
+                const USAGE: &str = "workspace move <n> --index N";
+                let from = number(2)?;
+                let to = args
+                    .flags
+                    .get("--index")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or(USAGE)?;
+                Ok(json!({ "number": self.move_workspace(from, to - 1, cx) + 1 }))
+            }
             Some(other) => Err(format!("모르는 workspace 명령입니다: {other}")),
         }
     }
@@ -1420,9 +1445,8 @@ impl CozzleApp {
                         .await;
                     reply.try_send(git_status_json(&repos, picked.as_deref())).ok();
                     this.update(cx, |this, cx| {
-                        if let Some(ws) = this.workspaces.get_mut(w)
-                            && ws.root == root
-                        {
+                        if let Some(w) = this.ws_index(&root) {
+                            let ws = &mut this.workspaces[w];
                             ws.repos = repos;
                             ws.repos_stale = false;
                             cx.notify();
@@ -1479,7 +1503,7 @@ impl CozzleApp {
                 "missing or wrong tab id: browser {op} --tab <id>. `cozzle browser tabs` shows ids"
             )));
         }
-        // 설치한 확장·사용자 스크립트 목록. 브라우저 탭이 없어도 된다. 설치는 사용자만 한다.
+        // Needs no browser tab. `cli_browser` installs, turns on and removes.
         if op == "extensions" {
             return Answer::Now(Ok(crate::extensions::list_json()));
         }
@@ -1499,7 +1523,7 @@ impl CozzleApp {
             return Answer::Now(Ok(crate::logins::list_json(current.as_deref())));
         }
         if op == "session" {
-            return self.browser_session_command(args, reply);
+            return Answer::Now(Err("browser session delete <name>".into()));
         }
         let session = args.flags.get("--session").cloned();
         if let Some(name) = &session
@@ -1579,6 +1603,7 @@ impl CozzleApp {
                     .filled_check(op == "eval" || op == "call", cx);
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
+                let me = self.caller_id(caller);
                 let args = args.clone();
                 let shot = Shot::default();
                 let reply = if READS_VALUES.contains(&op) {
@@ -1600,6 +1625,8 @@ impl CozzleApp {
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
                         let checked = Some((tab_id, filled, shot));
+                        // Workspaces and tabs may have moved while the page answered.
+                        let caller = me.and_then(|id| this.find_tab(id));
                         this.browser_command(&args, caller, proved, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
@@ -2018,17 +2045,9 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 모든 워크스페이스의 브라우저 탭. 팝업으로 열린 탭은 연 탭(opener)을 적는다.
-    /// `browser session delete <name>`: removes a named session's cookies and storage. Its tabs must
-    /// be closed first, because a store in use cannot be removed.
-    fn browser_session_command(&self, args: &Args, reply: Reply) -> Answer {
-        const USAGE: &str = "browser session delete <name>";
-        let (Some("delete"), Some(name)) = (args.word(2), args.word(3)) else {
-            return Answer::Now(Err(USAGE.into()));
-        };
-        if let Err(error) = crate::browser_session::check_name(name) {
-            return Answer::Now(Err(error));
-        }
+    /// Whether no tab uses this named session: a store in use cannot be removed.
+    pub(super) fn session_unused(&self, name: &str) -> Result<(), String> {
+        crate::browser_session::check_name(name)?;
         let open: Vec<String> = self
             .workspaces
             .iter()
@@ -2037,18 +2056,15 @@ impl CozzleApp {
             .map(|tab| tab.id.to_string())
             .collect();
         if !open.is_empty() {
-            return Answer::Now(Err(format!(
+            return Err(format!(
                 "close the tabs in session {name} first (`cozzle tab close <id>`): {}",
                 open.join(", ")
-            )));
+            ));
         }
-        let deleted = name.to_owned();
-        crate::browser_session::delete(name, move |result| {
-            reply.try_send(result.map(|()| json!({ "deleted": deleted }))).ok();
-        });
-        Answer::Later
+        Ok(())
     }
 
+    /// Every browser tab. One a page opened names its opener.
     fn browser_tabs_json(&self, cx: &App) -> Value {
         let mut out = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {

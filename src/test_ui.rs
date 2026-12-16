@@ -255,6 +255,7 @@ impl AppWindow {
     }
 
     /// Waits until terminal tab `id` has started its fake shell (a tab starts one once it is shown).
+    #[track_caller]
     pub fn started(&self, cx: &mut TestAppContext, id: usize) {
         wait_until(cx, self.window, |cx| {
             self.read(cx, move |a, _| {
@@ -265,6 +266,7 @@ impl AppWindow {
     }
 
     /// Puts program `name` in front of the fake shell of tab `id`.
+    #[track_caller]
     pub fn front(&self, cx: &mut TestAppContext, id: usize, name: &str) {
         self.started(cx, id);
         shell_runs(id, Some((42, name)));
@@ -503,6 +505,7 @@ pub(crate) fn shell_exits(tab: usize, code: i32) {
 }
 
 /// Runs the window until `done` holds; terminal output arrives from the engine's own thread.
+#[track_caller]
 pub(crate) fn wait_until(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
