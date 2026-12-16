@@ -65,7 +65,8 @@ pub(super) struct Log {
 }
 
 fn stamp(path: &Path) -> Stamp {
-    let meta = std::fs::metadata(path).ok()?;
+    let shared = subagents::changing_file(path);
+    let meta = std::fs::metadata(shared.as_deref().unwrap_or(path)).ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }
 
@@ -158,13 +159,13 @@ impl CozzleApp {
         .detach();
     }
 
-    /// What to list: each terminal tab's (id, agent kind, process and folder, last session record,
+    /// What to list: each terminal tab's (id, agent id, process and folder, last session record,
     /// whether its turn is active).
     #[allow(clippy::type_complexity)]
     fn subagent_targets(
         &self,
         cx: &App,
-    ) -> Vec<(usize, Option<(Agent, u32, PathBuf)>, Option<PathBuf>, bool)> {
+    ) -> Vec<(usize, Option<(&'static str, u32, PathBuf)>, Option<PathBuf>, bool)> {
         let mut targets = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let Some(terminal) = &tab.terminal else {
@@ -224,13 +225,13 @@ impl CozzleApp {
             .collect()
     }
 
-    /// 터미널 앞에서 도는 Claude Code·Codex와 그 pid, 작업 폴더.
+    /// The agent in front of the terminal (`agent_cli` id), its pid and working folder.
     fn tab_agent_process(
         tab: &crate::workspace::Tab,
         terminal: &Entity<TerminalState>,
         cx: &App,
-    ) -> Option<(Agent, u32, PathBuf)> {
-        let agent = Self::terminal_agent(terminal, cx)?;
+    ) -> Option<(&'static str, u32, PathBuf)> {
+        let agent = Self::terminal_cli(terminal, cx)?.id;
         let state = terminal.read(cx);
         let pid = state.foreground()?.pid();
         let cwd = state
@@ -382,7 +383,6 @@ impl CozzleApp {
         }
     }
 
-    /// `cozzle agents [탭]`: 그 탭 Claude Code·Codex의 서브에이전트. 기다리지 않고 지금 기록을 읽는다.
     /// `cozzle agents`: reads the tab state here and returns the process and file reads to run off the main thread.
     pub(super) fn subagents_json(
         &self,
@@ -412,7 +412,7 @@ impl CozzleApp {
 }
 
 fn subagents_value(
-    process: Option<(Agent, u32, PathBuf)>,
+    process: Option<(&'static str, u32, PathBuf)>,
     known: Option<PathBuf>,
     turn: bool,
     waiting: &HashSet<String>,

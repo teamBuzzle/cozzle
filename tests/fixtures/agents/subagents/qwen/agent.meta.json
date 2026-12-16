@@ -1,0 +1,18 @@
+{
+  "agentId": "general-purpose-call_1797351797531",
+  "agentType": "general-purpose",
+  "description": "Check the example",
+  "parentSessionId": "355dcf14-a41e-4b38-a032-2096d625fab2",
+  "toolUseId": "call_1797351797531",
+  "rootPromptId": "355dcf14-a41e-4b38-a032-2096d625fab2########0",
+  "parentAgentId": null,
+  "createdAt": "2026-12-15T16:23:17.624Z",
+  "status": "completed",
+  "isBackgrounded": true,
+  "lastUpdatedAt": "2026-12-15T16:23:18.603Z",
+  "resolvedApprovalMode": "yolo",
+  "subagentName": "general-purpose",
+  "resumeCount": 0,
+  "depth": 0,
+  "model": "stub"
+}
