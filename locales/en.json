@@ -125,6 +125,7 @@
   "app.checkpoints.restored_commits": "Restored {n} files. Commits kept",
   "app.checkpoints.no_changes": "No changes",
   "app.checkpoints.failed": "Couldn't restore files",
+  "app.checkpoints.missed": "No checkpoint for this turn",
   "app.checkpoints.earlier": "Earlier sessions",
   "app.files.cut": "Cut",
   "app.files.delete": "Delete",

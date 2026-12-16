@@ -125,6 +125,7 @@
   "app.checkpoints.restored_commits": "已恢复 {n} 个文件。提交保持不变",
   "app.checkpoints.no_changes": "无更改",
   "app.checkpoints.failed": "无法恢复文件",
+  "app.checkpoints.missed": "本轮没有检查点",
   "app.checkpoints.earlier": "之前的会话",
   "app.files.cut": "剪切",
   "app.files.delete": "删除",

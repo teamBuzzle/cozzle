@@ -33,7 +33,7 @@ impl Access {
 /// The answer to a command that changes something and does not prove its tab (`proves_tab`). Naming a tab is
 /// not enough, and falling back to the workspace in view would change whatever the user looks at. The key
 /// comes with the address and the token, so whoever has those in a terminal tab has it too.
-pub(super) const NO_TAB: &str = "this terminal cannot prove which cozzle tab it is; open a new cozzle terminal tab and run the command there (in tmux, start a new tmux server from it)";
+pub(super) const NO_TAB: &str = "this terminal cannot prove which cozzle tab it is; open a new cozzle terminal tab and run the command there (in tmux, start a new tmux server from it). If that fails too, a filter for environment variables may remove COZZLE_TAB_KEY";
 
 /// Every command the app takes. The longest entry that starts the command decides.
 pub(super) const COMMANDS: &[(&str, Access)] = {
@@ -331,7 +331,7 @@ mod ui_tests {
             });
             (git, app)
         };
-        let before = state(cx);
+        let mut before = state(cx);
         let mut tried = 0;
         for (name, _) in COMMANDS.iter().filter(|(_, access)| matches!(access, Access::Act | Access::Asks)) {
             let keys = [(Some(tab), Some("not the key")), (Some(tab), Some("")), (Some(tab), None), (None, Some("not the key")), (None, None)];
@@ -344,8 +344,12 @@ mod ui_tests {
         assert!(tried > 50);
         let clear = app.command_with_key(cx, Some(tab), None, &["browser", "console", "--clear"]);
         assert_eq!(clear.try_recv().expect("answered at once"), Err(super::NO_TAB.to_owned()));
-        let hook = app.command_with_key(cx, Some(tab), None, &["checkpoint", "take"]);
-        assert!(hook.try_recv().expect("answered at once").unwrap_err().contains("terminal"));
+        for _ in 0..2 {
+            let hook = app.command_with_key(cx, Some(tab), None, &["checkpoint", "take"]);
+            assert!(hook.try_recv().expect("answered at once").unwrap_err().contains("terminal"));
+        }
+        // The checkpoint hook drops its answer, so the app says once per tab that a turn has no checkpoint.
+        before.1.3 += 1;
         assert_eq!(state(cx), before);
         // Reading needs no proof. Some of it needs other things, such as a page or a debug session.
         for (name, _) in COMMANDS.iter().filter(|(_, access)| *access == Access::Read) {

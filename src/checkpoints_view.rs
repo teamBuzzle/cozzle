@@ -1,7 +1,7 @@
 //! "Checkpoints" under the Files panel: the active tab's agent turns, with what changed since each and
 //! a restore. What a checkpoint is lives in `checkpoints.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -26,6 +26,8 @@ pub(super) struct Checkpoints {
     open: Option<(String, Option<Result<Vec<Change>, String>>)>,
     /// A restore is running.
     busy: bool,
+    /// Tabs already told that a turn started without a checkpoint.
+    missed: HashSet<usize>,
 }
 
 /// With more changed files than this, nobody reads the list, so an agent cannot ask for the restore.
@@ -43,6 +45,17 @@ impl CozzleApp {
     fn tab_key(&self, tab: usize) -> Option<String> {
         let (w, t) = self.find_tab(tab)?;
         Some(self.workspaces[w].tabs[t].key.clone())
+    }
+
+    /// A turn started without a checkpoint. The hook that asked is silent, so the app says it: in the log each
+    /// time, and once per tab in Notifications.
+    pub(super) fn checkpoint_missed(&mut self, tab: Option<usize>, why: &str) {
+        eprintln!("cozzle: no checkpoint for this turn: {why}");
+        if let Some(tab) = tab.filter(|tab| self.find_tab(*tab).is_some())
+            && self.checkpoints.missed.insert(tab)
+        {
+            self.alert_at(Some(crate::notify::Target::Tab(tab)), tr("app.checkpoints.missed"), why, true);
+        }
     }
 
     /// Takes a checkpoint at the start of a turn in `tab`. `reply` answers the hook that asked.
@@ -74,6 +87,9 @@ impl CozzleApp {
                 reply.try_send(answer).ok();
             }
             this.update(cx, |this, cx| {
+                if let Err(error) = &taken {
+                    this.checkpoint_missed(Some(tab), error);
+                }
                 if matches!(taken, Ok(None)) {
                     this.checkpoints.lists.insert(root, Listing::NotRepo);
                     cx.notify();
@@ -851,6 +867,24 @@ mod ui_tests {
         assert!(rx.try_recv().expect("answered").is_err());
         app.act(cx, |a, _, cx| a.take_checkpoint(9_999, "x".into(), None, cx));
         assert!(app.read(cx, |a, _| a.checkpoints.lists.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn a_turn_without_a_checkpoint_is_told_once_per_tab(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-missed");
+        let (app, tab) = open(cx, &repo);
+        // Git cannot write the checkpoint's ref below a file.
+        std::fs::write(repo.work.join(".git/refs/cozzle"), "").expect("writes");
+        let told = |cx: &mut TestAppContext| {
+            app.read(cx, |a, _| a.alerts.iter().filter(|al| al.failed && al.title == tr("app.checkpoints.missed")).count())
+        };
+        for _ in 0..2 {
+            checkpoint(&app, cx, tab, &["take"]).expect_err("no ref");
+            assert_eq!(told(cx), 1);
+        }
+        app.act(cx, |a, _, _| a.checkpoint_missed(Some(9_999), "a tab that is gone"));
+        app.act(cx, |a, _, _| a.checkpoint_missed(None, "no tab"));
+        assert_eq!(told(cx), 1);
     }
 
     #[gpui_kit::test]

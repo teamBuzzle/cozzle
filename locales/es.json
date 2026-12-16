@@ -125,6 +125,7 @@
   "app.checkpoints.restored_commits": "{n} archivos restaurados. Los commits se mantienen",
   "app.checkpoints.no_changes": "Sin cambios",
   "app.checkpoints.failed": "No se pudieron restaurar los archivos",
+  "app.checkpoints.missed": "Este turno no tiene punto de control",
   "app.checkpoints.earlier": "Sesiones anteriores",
   "app.files.cut": "Cortar",
   "app.files.delete": "Eliminar",

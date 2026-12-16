@@ -602,6 +602,9 @@ impl CozzleApp {
                     Some("restore") => me,
                     _ => caller,
                 };
+                if args.word(1) == Some("take") && from.is_none() {
+                    self.checkpoint_missed(self.caller_id(caller), cli_access::NO_TAB);
+                }
                 match self.checkpoint_command(&args.words, args.flags.get("--prompt"), from, &reply, cx) {
                     Some(result) => Answer::Now(result),
                     None => Answer::Later,
