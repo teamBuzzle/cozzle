@@ -101,6 +101,10 @@ mod term_link;
 mod term_scroll;
 #[path = "terminal_ime.rs"]
 mod terminal_ime;
+#[path = "image_path.rs"]
+mod image_path;
+#[path = "term_image.rs"]
+mod term_image;
 #[path = "lsp_view.rs"]
 mod lsp_view;
 #[path = "debug_view.rs"]
@@ -1452,7 +1456,7 @@ impl CozzleApp {
             })
             .collect();
         let opened = term_link::OPENED.lock().unwrap().clone();
-        json!({"menu": entries, "terminals": terminals, "opened": opened})
+        json!({"menu": entries, "terminals": terminals, "opened": opened, "preview": self.dump_image_preview()})
     }
 
     /// 화면 확인용(디버그 빌드의 `COZZLE_TEST_INPUT`): 파일 목록의 줄마다 상태 글자(폴더는 점)와 도움말.
@@ -4921,6 +4925,7 @@ impl CozzleApp {
                 );
             }
             TerminalEvent::ForegroundChanged => {
+                self.image_program_changed(&terminal, cx);
                 let tab = &mut self.workspaces[workspace].tabs[index];
                 tab.busy = terminal.read(cx).needs_confirm_close();
                 crate::lsp::install_progress(tab.id, tab.busy);
@@ -5558,6 +5563,7 @@ impl Render for CozzleApp {
             )
             .children(self.render_permissions_intro(cx))
             .child(self.render_status_bar(cx))
+            .children(self.render_image_preview(cx))
             .children(leaving_menu)
             .children(context_menu)
             .children(leaving_palette)

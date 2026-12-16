@@ -32,7 +32,7 @@ pub struct UrlLink {
 /// 글자 칸 크기와 격자 둘레 여백.
 type Measured = (Size<Pixels>, Pixels);
 /// 한 글자: (글자, 줄, 칸, 넓이, 하이퍼링크).
-type Glyph = (char, usize, u16, u16, Option<Arc<str>>);
+pub(super) type Glyph = (char, usize, u16, u16, Option<Arc<str>>);
 
 #[derive(Default)]
 pub struct TermLinks {
@@ -47,6 +47,8 @@ pub struct TermLinks {
     pub(super) forwarding: Rc<Cell<bool>>,
     /// 터미널 프로그램이 `$BROWSER`로 마지막에 연 주소와 그때.
     program_link: Option<(String, Instant)>,
+    /// The picture of the image path under the pointer.
+    pub(super) images: term_image::TermImages,
 }
 
 /// 프로그램이 같은 주소를 이만큼 안에 다시 열면 메뉴를 다시 띄우지 않는다.
@@ -72,6 +74,15 @@ pub fn open_external(url: &str, cx: &App) {
 }
 
 impl TermLinks {
+    /// The cell at `at` of the window: (visible row, column, cell size, top left of the grid).
+    pub(super) fn spot(&self, id: EntityId, at: Point<Pixels>) -> Option<(usize, u16, Size<Pixels>, Point<Pixels>)> {
+        let (cell, inset) = *self.cells.borrow().get(&id)?;
+        let grid = *self.origins.borrow().get(&id)? + point(inset, inset);
+        let x = f32::from(at.x - grid.x) / f32::from(cell.width);
+        let y = f32::from(at.y - grid.y) / f32::from(cell.height);
+        (x >= 0. && y >= 0.).then_some((y as usize, x as u16, cell, grid))
+    }
+
     /// 터미널마다 잰 글자 칸 크기. 스크롤을 줄로 바꿀 때도 쓴다.
     pub fn cell_sizes(&self) -> Rc<RefCell<HashMap<EntityId, Measured>>> {
         self.cells.clone()
@@ -127,29 +138,33 @@ fn trim_end(url: &[char]) -> usize {
     end
 }
 
+/// The characters of visible row `index`.
+pub(super) fn glyphs(index: usize, row: &TerminalRow) -> impl Iterator<Item = Glyph> {
+    row.cells.iter().filter(|c| !c.spacer).flat_map(move |cell| {
+        let text = row.text.get(cell.text.clone()).unwrap_or_default();
+        text.chars().map(move |ch| (ch, index, cell.column, u16::from(cell.width.max(1)), cell.hyperlink.clone()))
+    })
+}
+
+/// The cells of `glyphs`, as one run per row.
+pub(super) fn parts(glyphs: &[Glyph]) -> Vec<(usize, u16, u16)> {
+    let mut parts: Vec<(usize, u16, u16)> = Vec::new();
+    for (_, row, column, width, _) in glyphs {
+        match parts.last_mut() {
+            Some(part) if part.0 == *row => part.2 = part.2.max(column + width),
+            _ => parts.push((*row, *column, column + width)),
+        }
+    }
+    parts
+}
+
 /// 보이는 줄들의 웹 주소(http·https). 프로그램이 붙인 하이퍼링크(OSC 8)는 그대로 쓰고,
 /// 나머지는 글에서 찾는다. 줄 바꿈으로 이어진 줄은 한 줄로 본다.
 pub fn find_urls(rows: &[Arc<TerminalRow>]) -> Vec<UrlLink> {
     let mut links = Vec::new();
     let mut line: Vec<Glyph> = Vec::new();
-    let parts = |cells: &[Glyph]| {
-        let mut parts: Vec<(usize, u16, u16)> = Vec::new();
-        for (_, row, column, width, _) in cells {
-            match parts.last_mut() {
-                Some(part) if part.0 == *row => part.2 = part.2.max(column + width),
-                _ => parts.push((*row, *column, column + width)),
-            }
-        }
-        parts
-    };
     for (index, row) in rows.iter().enumerate() {
-        for cell in row.cells.iter().filter(|c| !c.spacer) {
-            let text = row.text.get(cell.text.clone()).unwrap_or_default();
-            for ch in text.chars() {
-                let width = u16::from(cell.width.max(1));
-                line.push((ch, index, cell.column, width, cell.hyperlink.clone()));
-            }
-        }
+        line.extend(glyphs(index, row));
         if row.soft_wrapped && index + 1 < rows.len() {
             continue;
         }
@@ -266,14 +281,7 @@ impl CozzleApp {
             });
             return;
         }
-        let cell = self.term_links.cells.borrow().get(&id).copied();
-        let origin = self.term_links.origins.borrow().get(&id).copied();
-        // 누른 칸(보이는 줄, 칸), 칸 크기, 격자의 왼쪽 위.
-        let spot = cell.zip(origin).and_then(|((cell, inset), origin)| {
-            let x = f32::from(at.x - origin.x - inset) / f32::from(cell.width);
-            let y = f32::from(at.y - origin.y - inset) / f32::from(cell.height);
-            (x >= 0. && y >= 0.).then(|| (y as usize, x as u16, cell, origin + point(inset, inset)))
-        });
+        let spot = self.term_links.spot(id, at);
         let frame = state.frame().clone();
         let link = spot.and_then(|(row, column, ..)| {
             find_urls(&frame.rows).into_iter().find_map(|link| {
@@ -342,6 +350,7 @@ impl CozzleApp {
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
                 this.term_links.press = None;
             }))
+            .map(|body| Self::with_images(body, terminal, cx))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -534,7 +543,7 @@ fn synthetic_click(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use super::{UrlLink, find_urls, word_at};
@@ -552,7 +561,7 @@ mod tests {
     }
 
     /// 글자 하나가 칸 하나인 줄. 아스키가 아닌 글자는 두 칸을 쓴다.
-    fn row(text: &str, wrapped: bool) -> Arc<TerminalRow> {
+    pub fn row(text: &str, wrapped: bool) -> Arc<TerminalRow> {
         let mut row = TerminalRow::default();
         let mut cells = Vec::new();
         let mut column = 0;

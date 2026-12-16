@@ -26,6 +26,12 @@ sources:
   - id: term-link
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_link.rs
     title: "src/term_link.rs"
+  - id: term-image
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_image.rs
+    title: "src/term_image.rs"
+  - id: image-path
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/image_path.rs
+    title: "src/image_path.rs"
   - id: term-scroll
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/term_scroll.rs
     title: "src/term_scroll.rs"
@@ -104,6 +110,32 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 Right-click a web address to put **Open in cozzle Browser**, **Open in Default Browser** and **Copy Link Address** at the top of the menu.
 
 Click a web address, including a link a program marks with OSC 8, to get those three items as a small menu. `⌘`-click opens it in the default browser at once. Both work while a program that uses the mouse, such as Claude Code or Vim, is running, and the click on the address does not reach that program.[^term-link]
+
+### See an image by its path
+
+Claude Code and other programs print only the path of a picture. To see the picture:
+
+1. Rest the pointer on the path. After about a third of a second a small preview appears beside it, with the file's real name and folder. It goes away when the pointer leaves.
+2. `⌘`-click the path to open the image in its viewer tab ([File editor](File-Editor.md)).
+
+A plain click and selecting text work as before, also in programs that use the mouse.[^term-image]
+
+The path can be absolute, relative to the folder of the program in that terminal, or start with `~/` or `file://`. It can have spaces, quotes or `:12` after it, and can go on in the next line.[^image-path]
+
+There is no preview, and no message, when:
+
+| Case | Why |
+|---|---|
+| The file is missing, broken, not an image, or over the limits of the image viewer | There is nothing to show. |
+| The path is on a network share, an automounted folder or a device, or the file is only in a cloud drive | cozzle does not go to the network for a path that some program printed. |
+| The terminal runs `ssh`, a container command such as `docker`, `sudo`, or a remote workspace, and for the lines they left | The path may name a file there. A file of the same name on your computer is another file. |
+| The terminal runs `tmux` or a similar program | cozzle cannot see which folder or computer its panes show. |
+
+cozzle cannot see every remote command: not one that an agent runs inside its own session, one that ended at once, or one inside a script that has ended. The preview always shows a file of your computer, so check its folder.
+
+On Windows cozzle does not know the folder of a running program, so only absolute, `~/` and `file://` paths work there.
+
+A path in the output alone reads nothing. When the pointer rests on one, cozzle checks whether the file exists, trying at most 24 ways to read the text, and then reads that one file. It looks at the file's date while the preview is open and shows a changed picture.
 
 On macOS and Linux, cozzle terminals set `BROWSER` to a cozzle helper, so a program that opens a link through `$BROWSER` (Claude Code does, for example) shows the same menu instead of opening the default browser directly. The same address opened again within 1.5 seconds shows the menu only once.
 
@@ -237,4 +269,6 @@ When the shell starts, cozzle types these lines and function definitions and cle
 [^terminal-ime]: [src/terminal_ime.rs](../../src/terminal_ime.rs)
 [^host]: [src/pty_host.rs](../../src/pty_host.rs)
 [^term-link]: [src/term_link.rs](../../src/term_link.rs)
+[^term-image]: [src/term_image.rs](../../src/term_image.rs)
+[^image-path]: [src/image_path.rs](../../src/image_path.rs)
 [^term-scroll]: [src/term_scroll.rs](../../src/term_scroll.rs)
