@@ -124,7 +124,6 @@ fn host_keeps_terminals_across_reconnects() {
     json_reply(&mut a, "welcome");
     let mut spawn = echo_shell();
     spawn["t"] = "spawn".into();
-    spawn["shell"] = "fish".into();
     spawn["env"].as_array_mut().unwrap().push(json!(["COZZLE_TAB_KEY", "key-of-tab"]));
     write_frame(&mut a, &Frame::Json(spawn)).unwrap();
     let id = json_reply(&mut a, "spawned")["id"].as_u64().unwrap();
@@ -143,9 +142,7 @@ fn host_keeps_terminals_across_reconnects() {
     )
     .unwrap();
     // The shell still holds the key it started with; the reattaching app takes it back.
-    let attached = json_reply(&mut b, "attached");
-    assert_eq!(attached["key"], "key-of-tab");
-    assert_eq!(attached["shell"], "fish", "the app learns which shell it reattached to");
+    assert_eq!(json_reply(&mut b, "attached")["key"], "key-of-tab");
     // 떨어져 있던 동안의 출력까지 다시 받는다.
     output_until(&mut b, "first-42");
     // Enter is a carriage return to a console.

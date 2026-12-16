@@ -326,7 +326,7 @@ fn a_name_the_shell_cannot_quote_is_refused_with_a_message(cx: &mut TestAppConte
 }
 
 /// Names that are active in some shell.
-const ACTIVE: [&str; 7] = ["a$(calc).png", "a`calc`.png", "a%x%.png", "it's.png", "a\".png", "a;calc.png", "a&calc.png"];
+const ACTIVE: [&str; 8] = ["it's$(calc).png", "a$(calc).png", "a`calc`.png", "a%x%.png", "it's.png", "a\".png", "a;calc.png", "a&calc.png"];
 
 /// Drops `name` on tab `id`; what was typed, or None when it was refused.
 fn dropped(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &str) -> Option<String> {
@@ -343,69 +343,31 @@ fn dropped(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &str) -> O
 }
 
 #[gpui_kit::test]
-fn a_drop_follows_the_shell_the_tab_started(cx: &mut TestAppContext) {
-    use crate::pty_client::{set_started_shell, started_shell};
-    let dir = Folder::new("term-drop-started");
+fn a_drop_follows_only_the_shell_in_front(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-drop-front");
     let (app, id) = open(cx, &dir);
-    // With no shell set it is what the terminal starts, not `$SHELL` or Command Prompt.
-    let default = gpui_cn::shell::default_shell().to_string_lossy().into_owned();
-    assert_eq!(started_shell(id), Some(default));
-
-    // PowerShell, the default on Windows, behind a program cozzle does not know.
-    runs(&app, cx, id, "node.exe");
-    set_started_shell(id, Some("powershell.exe"));
-    for name in ACTIVE {
-        let wanted = format!("'{}'", name.replace('\'', "''"));
-        assert_eq!(dropped(&app, cx, id, name), Some(wanted));
-    }
-    // A setting changed later says nothing about the shell that runs.
-    app.act(cx, |a, _, _| a.user_settings.shell = Some("cmd.exe".into()));
-    assert_eq!(dropped(&app, cx, id, "a$(calc).png").as_deref(), Some("'a$(calc).png'"));
-
-    // Command Prompt itself, then a program in front of it that may hand the text to another shell.
-    set_started_shell(id, Some("cmd.exe"));
-    assert_eq!(dropped(&app, cx, id, "a$(calc).png"), None);
-    runs(&app, cx, id, "cmd.exe");
-    assert_eq!(dropped(&app, cx, id, "a&b.png").as_deref(), Some("\"a&b.png\""));
-
-    // ssh in a local tab, and a tab whose shell nobody knows: restored from an older host, remote or
-    // in a container.
-    for (front, started) in [("ssh", Some("zsh")), ("node", None)] {
+    // What the settings name says nothing about the program that reads the line.
+    for (set, front) in [
+        (Some("nu"), "node"), (Some("cmd.exe"), "node.exe"), (Some("zsh"), "ssh"), (None, "node.exe"), (None, "vim"),
+        (None, "elvish"), (None, "csh"), (None, "no-such-program"),
+    ] {
+        app.act(cx, |a, _, _| a.user_settings.shell = set.map(Into::into));
         runs(&app, cx, id, front);
-        set_started_shell(id, started);
         for name in ACTIVE {
             assert_eq!(dropped(&app, cx, id, name), None, "{front}: {name}");
         }
-        assert_eq!(dropped(&app, cx, id, "a b (1).png").as_deref(), Some("'a b (1).png'"));
+        assert_eq!(dropped(&app, cx, id, "/내 사진 (1).png").as_deref(), Some("'/내 사진 (1).png'"), "{front}");
     }
-}
-
-/// The login shell in the user database wins over `$SHELL`, as in the terminal itself. `$SHELL` is per
-/// process, so the test above runs again in one that has another value.
-#[cfg(unix)]
-#[test]
-fn a_drop_ignores_a_different_shell_variable() {
-    let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
-        .args(["--exact", "app::app_term_tests::a_drop_follows_the_shell_the_tab_started"])
-        .env("SHELL", "/opt/other/fish")
-        .env_remove("TERM_PROGRAM")
-        .output()
-        .expect("the test binary runs");
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success() && text.contains("1 passed"), "{text}");
-}
-
-#[gpui_kit::test]
-fn a_remote_tab_types_only_names_that_hold_in_every_shell(cx: &mut TestAppContext) {
-    let dir = Folder::new("term-drop-remote");
-    let (app, id) = open(cx, &dir);
-    runs(&app, cx, id, "node");
-    app.act(cx, |a, _, _| a.workspaces[0].remote = crate::remote::Target::parse("me@host:/srv/app").ok());
-    assert!(app.read(cx, |a, _| a.workspaces[0].remote.is_some()));
-    for name in ACTIVE {
-        assert_eq!(dropped(&app, cx, id, name), None, "{name}");
+    for (front, wanted) in [
+        ("zsh", r"'it'\''s$(calc).png'"), ("pwsh", "'it''s$(calc).png'"), ("nu", "\"it's$(calc).png\""),
+        ("cmd.exe", "\"it's$(calc).png\""),
+        ("claude", if cfg!(windows) { "'it''s$(calc).png'" } else { r"'it'\''s$(calc).png'" }),
+    ] {
+        // A changed setting does not matter here either.
+        app.act(cx, |a, _, _| a.user_settings.shell = Some("fish".into()));
+        runs(&app, cx, id, front);
+        assert_eq!(dropped(&app, cx, id, "it's$(calc).png").as_deref(), Some(wanted), "{front}");
     }
-    assert_eq!(dropped(&app, cx, id, "a b.png").as_deref(), Some("'a b.png'"));
 }
 
 /// What the two-second agent poll read for one tab.

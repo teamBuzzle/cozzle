@@ -74,11 +74,11 @@ The name is chosen in this order:
 
 | Where you drop | What happens |
 |---|---|
-| A shell | The paths are typed as arguments, quoted for the shell that is running, or the one the tab started when another program is in front: zsh, bash, sh, fish, Nushell, PowerShell or Command Prompt. |
+| A shell | The paths are typed as arguments, quoted for the shell in front: zsh, bash, sh, fish, Nushell, PowerShell or Command Prompt. |
 | Claude Code, Codex | The agent attaches an image from its path. Other files stay as paths in the prompt. |
 | A remote or container terminal | The paths on your computer are typed as they are. The file isn't copied, so the program there can't open it unless the same path exists. |
 
-In zsh and bash, a control character or line break in a file name is written as an escape such as `\012`, so a name can't press a key. If the shell has no safe way to write a name, cozzle types nothing and tells you to rename the file. That happens with control characters in other shells, and with two or more `%` in Command Prompt. Where cozzle can't tell which shell reads the text, such as over SSH, in a container or inside `tmux`, it also refuses names with quotes or any of `` ` $ % ! ; & | < > ^ ``. Pasting copied files works the same way.
+In zsh and bash, a control character or line break in a file name is written as an escape such as `\012`, so a name can't press a key. If the shell has no safe way to write a name, cozzle types nothing and tells you to rename the file. That happens with control characters in other shells, and with two or more `%` in Command Prompt. When something else is in front, such as `ssh`, `tmux`, `vim`, a container or a shell not listed here, cozzle can't tell which shell reads the text. It then puts plain single quotes around the path and also refuses names with quotes or any of `` ` $ % ! ; & | < > ^ ``. Pasting copied files works the same way.
 
 ## Context menu
 
