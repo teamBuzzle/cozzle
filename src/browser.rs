@@ -5811,6 +5811,47 @@ mod tests {
         assert!(js.contains("if (entry.href !== location.href) return null;"));
     }
 
+    /// `type` must insert every printable char. An editor treats a keydown with a navigation keyCode as
+    /// that key and cancels it (the old "." was 46, Delete), so the stub editor does the same. Runs the
+    /// real runtime in node with a stub DOM; skipped without node.
+    #[test]
+    fn type_inserts_every_printable_char() {
+        let Ok(node) = std::process::Command::new("node").arg("--version").output() else {
+            return;
+        };
+        if !node.status.success() {
+            return;
+        }
+        let runtime = include_str!("browser_runtime.js").replace("__SECRET_FIELD__", "(() => false)");
+        let script = format!(
+            "const vm = require('vm');
+             class KE {{ constructor(type, init) {{ this.type = type; Object.assign(this, init); }} }}
+             const doc = {{ out: '', body: {{}}, documentElement: {{ style: {{}} }}, defaultView: null, querySelectorAll: () => [],
+               execCommand: (c, u, ch) => {{ doc.out += ch; return true; }} }};
+             const el = {{ tagName: 'DIV', isContentEditable: true, ownerDocument: doc, innerText: '', getAttribute: () => null,
+               dispatchEvent: (e) => !(e.type === 'keydown' && ((e.keyCode >= 33 && e.keyCode <= 40) || e.keyCode === 45 || e.keyCode === 46)) }};
+             doc.activeElement = el;
+             const w = {{ location: {{ href: 'file:///x' }}, KeyboardEvent: KE, XMLHttpRequest: function () {{}}, addEventListener() {{}}, console, document: doc, performance: {{}} }};
+             w.XMLHttpRequest.prototype = {{ open() {{}}, send() {{}} }};
+             w.window = w; doc.defaultView = w;
+             vm.createContext(w);
+             vm.runInContext({runtime}, w);
+             const text = '있어요. 관리 화면, a? b! c: d; \\'e\\' \"f\" g-h_i/j (k) [l] {{m}} n=o+p *q& r%s#t@u$v^w|x~y`z \\\\ <>';
+             w.__cozzle.type(text);
+             if (doc.out !== text) throw new Error('typed ' + JSON.stringify(doc.out) + ' for ' + JSON.stringify(text));",
+            runtime = serde_json::Value::from(runtime),
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     #[test]
     fn lost_drawing_targets_are_not_searched_every_frame() {
         let js = include_str!("browser_runtime.js");

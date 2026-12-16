@@ -572,11 +572,25 @@
   };
   const KEY_CODES = { Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", " ": "Space", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown" };
   const KEY_NUMBERS = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, " ": 32 };
-  const codeOf = (key) => KEY_CODES[key] || (/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : /^[0-9]$/.test(key) ? "Digit" + key : "");
+  // US layout: punctuation has its own code and keyCode. Taking the char code instead turns "." into 46
+  // (Delete), "," into 44, "-" into 45 (Insert) and "(" into 40 (ArrowDown), which editors treat as navigation.
+  const PUNCT = { ".": ["Period", 190], ",": ["Comma", 188], "/": ["Slash", 191], ";": ["Semicolon", 186], "'": ["Quote", 222], "[": ["BracketLeft", 219], "]": ["BracketRight", 221], "\\": ["Backslash", 220], "-": ["Minus", 189], "=": ["Equal", 187], "`": ["Backquote", 192] };
+  const SHIFTED = { "<": ",", ">": ".", "?": "/", ":": ";", '"': "'", "{": "[", "}": "]", "|": "\\", "_": "-", "+": "=", "~": "`", "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0" };
+  const baseOf = (key) => SHIFTED[key] || key;
+  const codeOf = (key) => {
+    const base = baseOf(key);
+    return KEY_CODES[key] || (PUNCT[base] ? PUNCT[base][0] : /^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : /^[0-9]$/.test(base) ? "Digit" + base : "");
+  };
+  // Other scripts (Korean and so on) come through an IME, whose keydown is keyCode 229.
+  const keyCodeOf = (key) => {
+    const base = baseOf(key);
+    return KEY_NUMBERS[key] || (PUNCT[base] ? PUNCT[base][1] : /^[a-z0-9]$/i.test(base) ? base.toUpperCase().charCodeAt(0) : key.length === 1 && key.charCodeAt(0) > 127 ? 229 : 0);
+  };
   const keyEvent = (el, type, key, mods = {}) => {
-    const keyCode = KEY_NUMBERS[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+    const keyCode = keyCodeOf(key);
+    const shiftKey = key in SHIFTED || /^[A-Z]$/.test(key);
     return el.dispatchEvent(
-      new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, bubbles: true, cancelable: true, composed: true, ...mods })
+      new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, shiftKey, bubbles: true, cancelable: true, composed: true, ...mods })
     );
   };
   // Fixed, so a page script cannot swap it by accident. The app still treats every answer as page data.
