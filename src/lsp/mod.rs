@@ -24,6 +24,11 @@ pub(crate) mod rpc;
 pub(crate) mod servers;
 mod trust;
 
+/// Whether the user trusts `folder`, and so what a file in it can make a program do.
+pub fn folder_trusted(folder: &std::path::Path) -> bool {
+    trust::get().is_trusted(folder)
+}
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

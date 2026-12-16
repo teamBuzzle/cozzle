@@ -99,6 +99,12 @@ pub const BELLS: Choices = &[
     ("sound", "settings.bell.sound"),
     ("flash", "settings.bell.flash"),
 ];
+/// How Notification Center groups cozzle's notifications (`notify::thread`), macOS only.
+pub const NOTIFICATION_GROUPINGS: Choices = &[
+    ("workspace", "settings.notification_grouping.workspace"),
+    ("tab", "settings.notification_grouping.tab"),
+    ("app", "settings.notification_grouping.app"),
+];
 
 /// What a notification is about, for the per-kind switches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +170,8 @@ pub struct Settings {
     pub notify_failed: bool,
     /// Plays the notification sound.
     pub notification_sound: bool,
+    /// `notificationGrouping` (`NOTIFICATION_GROUPINGS`).
+    pub notification_grouping: &'static str,
     /// 처음 켤 때 보이는 권한 안내를 닫았다.
     pub permissions_intro_seen: bool,
     /// 새 cozzle 버전을 켤 때와 몇 시간마다 확인한다.
@@ -1001,6 +1009,7 @@ impl Settings {
             notify_turn_done: flag("notifyTurnDone", true),
             notify_failed: flag("notifyFailed", true),
             notification_sound: flag("notificationSound", true),
+            notification_grouping: pick(&value["notificationGrouping"], NOTIFICATION_GROUPINGS),
             permissions_intro_seen: flag("permissionsIntroSeen", false),
             update_check: flag("updateCheck", true),
             update_hour: hour(&value["updateHour"]),
@@ -1192,6 +1201,7 @@ impl Settings {
             FOLLOW_KEY: self.follow_ghostty,
         });
         // Set apart: one more key in the literal above passes the macro recursion limit.
+        all["notificationGrouping"] = json!(self.notification_grouping);
         all["updateHour"] = json!(self.update_hour);
         if let (Some(all_map), Some(more_map)) = (all.as_object_mut(), more.as_object_mut()) {
             all_map.append(more_map);
@@ -1588,6 +1598,20 @@ mod tests {
         assert!(all.iter().all(|k| !master_off.notifies(*k)));
         // User file only: a cloned repository cannot silence them.
         assert!(user_only("notifyNeedsInput") && user_only("notificationSound"));
+    }
+
+    #[test]
+    fn notification_grouping_defaults_to_the_workspace() {
+        assert_eq!(Settings::default().notification_grouping, "workspace");
+        let read = |value: Value| Settings::from_json(&json!({ "notificationGrouping": value }));
+        for choice in ["workspace", "tab", "app"] {
+            let s = read(json!(choice));
+            assert_eq!(s.notification_grouping, choice);
+            assert_eq!(Settings::from_json(&s.to_json()).notification_grouping, choice);
+        }
+        assert_eq!(read(json!("window")).notification_grouping, "workspace");
+        assert_eq!(read(json!(true)).notification_grouping, "workspace");
+        assert!(user_only("notificationGrouping"));
     }
 
     #[test]

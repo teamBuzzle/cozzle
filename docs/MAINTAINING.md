@@ -72,10 +72,11 @@ cozzle reads these formats. Each has a fixture under `tests/fixtures/agents/` an
 | Program status (OSC 7501) | `claude-code/program-status.txt` | `src/program_status.rs` |
 | Codex rollout and `session_index.jsonl` | `codex/rollout-*.jsonl`, `codex/session_index.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/subagents.rs` |
 | Codex sub-agent rollout | `codex/subagent/rollout-*.jsonl` | `src/subagents.rs` |
+| Gemini CLI, Qwen Code and GitHub Copilot CLI sessions | `gemini/chat.jsonl`, `qwen/chat.jsonl`, `copilot/workspace.yaml` | `src/agent_files.rs` |
 
 Every contract test also runs the fixture with an unknown field and unknown records added (`sessions::fixtures::with_unknowns`): parsers must ignore what they do not know, never panic or guess a state.
 
-The other agents in `src/agent_cli.rs` (Gemini CLI, OpenCode and so on) have no parsed format; their rows hold documented flags and paths with a source link above each.
+The session lists of OpenCode, Goose, Crush, Cursor CLI and Aider have no recorded fixture: the tests in `src/agent_files.rs` build the files and tables they read. The rows in `src/agent_cli.rs` hold documented flags and paths with a source link above each.
 
 When a new version is out:
 

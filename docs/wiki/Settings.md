@@ -63,7 +63,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
 | Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste, confirm close while running and ask before agents use saved logins can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
-| All projects only | Language, shell and shell arguments, new tab start page, new-window links, safe rendering, prevent sleep while working, container image and container network, system notifications and their kinds and sound, check for updates automatically and its time, shortcuts, extensions |
+| All projects only | Language, shell and shell arguments, new tab start page, new-window links, safe rendering, prevent sleep while working, container image and container network, system notifications and their kinds, sound and grouping, check for updates automatically and its time, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
 - cozzle neither reads nor writes the `.cozzle` folder or the settings file if it is a symbolic link.
@@ -90,6 +90,7 @@ Agents only read values, with `cozzle settings`. See [cozzle CLI](Cozzle-CLI.md#
 | Turn done | On | A system notification when an agent finishes its turn. Key `notifyTurnDone` |
 | Failures | On | A system notification when something fails, such as a Git action or saving a file. Key `notifyFailed` |
 | Sound | On | Plays the notification sound with system notifications. Shown only on macOS; elsewhere the system's own notification settings decide. Key `notificationSound` |
+| Grouping | Per workspace | How Notification Center groups cozzle's notifications: Per workspace, Per tab, One group. Applies to new notifications. Shown only on macOS. Key `notificationGrouping` (`workspace`, `tab`, `app`). See [Notifications](Side-Panels.md#notifications) |
 
 ## Agent
 

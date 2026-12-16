@@ -1,4 +1,4 @@
-//! Claude Code·Codex가 디스크에 남긴 세션 기록을 읽는다.
+//! Reads the session records Claude Code and Codex keep. Other agents: `agent_files`.
 //!
 //! Claude Code: `~/.claude/projects/<경로를 '-'로 바꾼 이름>/<세션>.jsonl`
 //! Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (첫 줄 `session_meta`에 cwd).
@@ -44,7 +44,8 @@ impl Agent {
 
 #[derive(Clone)]
 pub struct Session {
-    pub agent: Agent,
+    /// The agent's ID in `agent_cli::ALL`.
+    pub agent: &'static str,
     pub title: String,
     pub workspace: String,
     pub branch: Option<String>,
@@ -58,12 +59,16 @@ pub struct Session {
 }
 
 impl Session {
-    /// 터미널에 입력하면 이 세션을 이어서 여는 명령. 번호에 셸 특수 문자가 있으면 만들지 않는다.
+    /// The line that resumes this session in a terminal. `None` for an ID the shell or the agent
+    /// could misread. An agent without session IDs continues its latest session.
+    #[allow(dead_code)] // cozzle-cli shares this module and lists no sessions.
     pub fn resume_command(&self) -> Option<String> {
-        safe_id(&self.id).then(|| match self.agent {
-            Agent::Claude => format!("claude --resume {}\n", self.id),
-            Agent::Codex => format!("codex resume {}\n", self.id),
-        })
+        let cli = crate::agent_cli::by_id(self.agent)?;
+        if cli.resume_id.is_empty() {
+            return cli.resume_command();
+        }
+        (safe_id(&self.id) && !self.id.starts_with('-'))
+            .then(|| cli.resume_session_command(Some(&self.id)))?
     }
 }
 
@@ -77,7 +82,12 @@ pub fn load(roots: &[PathBuf]) -> Vec<Session> {
         .chain(codex_sessions(&codex_dir(&home), roots))
         .collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.modified));
-    sessions.truncate(MAX_SESSIONS);
+    let mut kept = HashMap::new();
+    sessions.retain(|s| {
+        let n: &mut usize = kept.entry(s.agent).or_default();
+        *n += 1;
+        *n <= MAX_SESSIONS
+    });
     sessions
 }
 
@@ -433,7 +443,7 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn workspace_name(root: &Path) -> String {
+pub fn workspace_name(root: &Path) -> String {
     root.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -506,7 +516,7 @@ pub fn claude_project_dir(claude: &Path, root: &Path) -> PathBuf {
     project_dir_in(&projects, root)
 }
 
-fn project_dir_in(projects: &Path, root: &Path) -> PathBuf {
+pub fn project_dir_in(projects: &Path, root: &Path) -> PathBuf {
     let encoded: String = root
         .to_string_lossy()
         .chars()
@@ -561,7 +571,7 @@ pub fn claude_session_starts(cwd: &Path) -> Vec<(SystemTime, PathBuf)> {
     claude_files(&claude_project_dir(&claude_dir(&home), cwd))
         .into_iter()
         .filter_map(|path| {
-            let head = claude_head(&path);
+            let head = head_lines(&path);
             if sdk_entry(&head) {
                 return None;
             }
@@ -577,7 +587,7 @@ pub fn claude_session_starts(cwd: &Path) -> Vec<(SystemTime, PathBuf)> {
 /// 사람이 터미널에서 연 세션인지. `claude -p`·SDK 기록은 `entrypoint`가 `sdk-…`다.
 /// 표시가 없는 옛 기록은 대화형으로 본다.
 fn claude_interactive(path: &Path) -> bool {
-    !sdk_entry(&claude_head(path))
+    !sdk_entry(&head_lines(path))
 }
 
 fn sdk_entry(head: &[Value]) -> bool {
@@ -587,7 +597,7 @@ fn sdk_entry(head: &[Value]) -> bool {
 }
 
 /// 기록 앞부분의 JSON 줄들. 줄 수와 바이트를 함께 제한한다.
-fn claude_head(path: &Path) -> Vec<Value> {
+pub fn head_lines(path: &Path) -> Vec<Value> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
@@ -645,7 +655,7 @@ fn claude_sessions(home: &Path, root: &Path) -> Vec<Session> {
 /// 앞부분에서 첫 사용자 메시지·브랜치를, 끝부분에서 제목을 읽는다. 기록 전체는 읽지 않는다.
 fn read_claude(path: &Path, root: &Path) -> Option<Session> {
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    let head = claude_head(path);
+    let head = head_lines(path);
     if sdk_entry(&head) {
         return None;
     }
@@ -660,7 +670,7 @@ fn read_claude(path: &Path, root: &Path) -> Option<Session> {
         .or_else(|| claude_title(&head))
         .or_else(|| first.as_ref().map(|(t, _)| t.clone()))?;
     Some(Session {
-        agent: Agent::Claude,
+        agent: crate::agent_cli::CLAUDE,
         title,
         workspace: workspace_name(root),
         branch: first.and_then(|(_, b)| b).filter(|b| b != "HEAD"),
@@ -736,7 +746,7 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
     let (first, messages) = SCANNED.get(path, &file, || codex_messages(lines));
     let title = names.get(&id).cloned().or(first);
     Some(Session {
-        agent: Agent::Codex,
+        agent: crate::agent_cli::CODEX,
         title: title?,
         workspace: workspace_name(root),
         branch: meta
@@ -827,7 +837,7 @@ pub fn json_lines(path: &Path) -> impl Iterator<Item = Value> {
 }
 
 /// 시스템이 끼워 넣은 `<...>` 메시지는 제목으로 쓰지 않는다.
-fn prompt_title(text: &str) -> Option<String> {
+pub fn prompt_title(text: &str) -> Option<String> {
     let line = text.trim().lines().next()?.trim();
     if line.is_empty() || line.starts_with('<') {
         return None;
@@ -1087,7 +1097,7 @@ mod tests {
     #[test]
     fn resume_command_refuses_unsafe_ids() {
         let mut session = Session {
-            agent: Agent::Claude,
+            agent: crate::agent_cli::CLAUDE,
             title: String::new(),
             workspace: String::new(),
             branch: None,
@@ -1102,7 +1112,7 @@ mod tests {
         );
         session.id = "x; rm -rf ~".into();
         assert_eq!(session.resume_command(), None);
-        session.agent = Agent::Codex;
+        session.agent = "codex";
         session.id = "019f".into();
         assert_eq!(session.resume_command().unwrap(), "codex resume 019f\n");
     }
@@ -1346,7 +1356,7 @@ mod tests {
             .unwrap_or_else(|| std::env::current_dir().unwrap());
         let started = std::time::Instant::now();
         let list = load(std::slice::from_ref(&root));
-        let claude = list.iter().filter(|s| s.agent == Agent::Claude).count();
+        let claude = list.iter().filter(|s| s.agent == "claude").count();
         println!(
             "세션 {}개(Claude {claude}) {:?}",
             list.len(),
@@ -1354,7 +1364,7 @@ mod tests {
         );
         assert!(
             list.iter()
-                .all(|s| s.agent == Agent::Codex || is_uuid(&s.id))
+                .all(|s| s.agent == "codex" || is_uuid(&s.id))
         );
         // 살아 있는 Claude Code 프로세스의 세션 정보로 복원 번호를 고르는지.
         let sessions = claude_dir(&home_dir().unwrap()).join("sessions");
@@ -1569,7 +1579,7 @@ mod record_tests {
     fn head_reads_a_bounded_number_of_lines() {
         let text: String = (0..HEAD_LINES + 10).map(|i| format!("{{\"n\":{i}}}\nnot json\n")).collect();
         let path = fixtures::write_temp("head", "s.jsonl", &text);
-        let head = claude_head(&path);
+        let head = head_lines(&path);
         // Every other line is not JSON and is skipped, but still counts toward the cap.
         assert_eq!(head.len(), HEAD_LINES / 2);
         assert_eq!(head[0]["n"], 0);
@@ -1624,7 +1634,7 @@ mod record_tests {
         let sdk = home.join(".claude/projects/-work-example-app/0d6c1f2e-aa11-4b22-8c33-0123456789ab.jsonl");
         fs::write(&sdk, r#"{"type":"user","entrypoint":"sdk-cli","message":{"content":"batch job"}}"#).unwrap();
         let sessions = load(std::slice::from_ref(&root));
-        let mut found: Vec<(Agent, &str, &str)> = sessions
+        let mut found: Vec<(&str, &str, &str)> = sessions
             .iter()
             .map(|s| (s.agent, s.id.as_str(), s.workspace.as_str()))
             .collect();
@@ -1632,13 +1642,13 @@ mod record_tests {
         assert_eq!(
             found,
             [
-                (Agent::Codex, CODEX_ID, "example-app"),
-                (Agent::Claude, CLAUDE_ID, "example-app"),
+                ("codex", CODEX_ID, "example-app"),
+                ("claude", CLAUDE_ID, "example-app"),
             ]
         );
-        let codex = sessions.iter().find(|s| s.agent == Agent::Codex).unwrap();
+        let codex = sessions.iter().find(|s| s.agent == "codex").unwrap();
         assert_eq!(codex.title, "Leap year fix");
-        let claude = sessions.iter().find(|s| s.agent == Agent::Claude).unwrap();
+        let claude = sessions.iter().find(|s| s.agent == "claude").unwrap();
         assert_eq!(claude.branch.as_deref(), Some("feature/date-fix"));
         assert_eq!(claude_session_starts(&root).len(), 1);
         // Another folder has none.

@@ -94,7 +94,6 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <h3>Navegador integrado</h3>
       <p>Las pestañas del navegador usan la vista web del sistema, y los agentes manejan la misma pestaña que estás mirando. Abren páginas, hacen clic, escriben, leen la consola y la red, y dibujan recuadros, flechas y etiquetas para mostrarte a qué se refieren. Inicia sesión una vez y todas las pestañas la conservan, incluso tras reiniciar. En un Mac con chip de Apple, las pestañas también pueden usar Chromium, una descarga opcional con sus propios inicios de sesión.</p>
       <ul>
-        <li>Los dibujos siguen en la página tras recargarla o reiniciar, hasta que la pestaña va a otra dirección o el agente los borra.</li>
         <li><b>Modo diseño</b>: haz clic en un elemento y describe el cambio; tu agente recibe su selector, sus estilos y una captura.</li>
         <li>Tamaños de dispositivo para móvil, tableta, PC y TV, y herramientas de página (WebMCP) cuando un sitio las ofrece a los agentes, con una insignia WebMCP en la barra de direcciones que las muestra.</li>
         <li>Los formularios que un sitio marca para agentes también son herramientas de página: el agente rellena el formulario y tú lo revisas y lo envías, salvo que el sitio permita enviarlo. Si las herramientas de página de un sitio están mal configuradas, cozzle muestra los problemas al agente y en la consola de la página.</li>
@@ -107,7 +106,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       </ul>
       <p><a href="docs/wiki/Browser.md">Más →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agente trabaja en la terminal y recarga una página local en la pestaña del navegador de al lado"></td>
+    <td valign="top"><img src="assets/screenshots/features/browser.png" width="480" alt="Un agente trabaja en la terminal y recarga una página local en la pestaña del navegador de al lado"><br><br><img src="assets/screenshots/features/webmcp-badge.png" width="480" alt="La insignia WebMCP de la barra de direcciones, abierta con la lista de dos herramientas que ofrece la página: search_flights y book_flight"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -138,13 +137,24 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Teclas de Vim opcionales y un depurador para Python y para C, C++, Rust y Swift.</li>
         <li>Quién cambió la línea del cursor, cuándo y en qué commit.</li>
         <li>Se editan archivos de hasta 20 MB y se abren en solo lectura hasta 50 MB; el ajuste de líneas largas y los servidores de lenguaje se apagan donde ralentizarían la escritura.</li>
-        <li>Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar. Un SVG alterna entre imagen y texto.</li>
-        <li>Deja el puntero sobre la ruta de una imagen en el terminal para verla al lado, y haz ⌘-clic para abrirla en el visor.</li>
         <li>Los errores llegan en lenguaje llano y con una salida: <b>Recargar del disco</b> o <b>Conservar mis cambios</b> si un archivo cambió en el disco, <b>Reintentar</b> si falla un guardado. Las pestañas sin guardar quedan marcadas y preguntan antes de cerrarse.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Más →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="El editor de archivos muestra un problema en la línea y Corregir con agente se lo envía al agente"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Imágenes</h3>
+      <p>Mira una imagen sin salir de cozzle. Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar.</p>
+      <ul>
+        <li>Deja el puntero sobre la ruta de una imagen en el terminal para verla al lado, y haz ⌘-clic para abrirla en el visor.</li>
+        <li>Un SVG alterna entre imagen y texto.</li>
+        <li>Las imágenes que dibujan los mods de Claude Code también se ven en el terminal.</li>
+      </ul>
+      <p><a href="docs/wiki/File-Editor.md#view-an-image">Más →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="En el terminal, un script enumera las capturas que guardó y la vista previa de una página de tienda aparece debajo de la última ruta; al lado, el visor muestra una imagen de montañas al atardecer con su tamaño, fecha de captura y cámara"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -188,7 +198,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - Los subagentes aparecen bajo la pestaña que los inició, con su estado, y un clic abre su registro en vivo, de solo lectura, junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)). Los compañeros de un equipo de agentes se abren como pestañas junto a su líder.
 - Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
 - La barra de estado muestra, para cada agente en marcha, el modelo, el contexto restante y los límites del plan: 5 horas, semanal, semanal por modelo y uso adicional.
-- El panel Agente muestra las reglas, skills, subagentes, comandos, servidores MCP y hooks que cargan Claude Code y Codex, y la lista Sesiones reanuda una sesión anterior.
+- El panel Agente muestra las reglas, skills, subagentes, comandos, servidores MCP y hooks que carga cada agente, con una pestaña por cada agente encontrado en tu equipo o en el proyecto, y la lista Sesiones reanuda una sesión anterior.
 - El equipo no entra en reposo mientras un agente trabaja. Omitir las confirmaciones de permisos es un interruptor opcional, desactivado por defecto.
 
 **Pull requests e issues** ([detalles](docs/wiki/GitHub.md))
