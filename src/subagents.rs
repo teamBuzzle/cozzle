@@ -21,10 +21,11 @@
 //!    or the transcript's own end record (a `SubagentStop` hook line or an `end_turn` reply) is Done,
 //!    unless turns were written after the mark (the subagent was sent more work);
 //! 3. otherwise it is Running only while the agent process that owns it is alive and it is really
-//!    working: the tab's turn is active, or it can outlive that turn (background, or started by
-//!    another subagent) and wrote its transcript within `QUIET_LIMIT` or waits on its own background
-//!    job. Else it is Unknown. So is one cut off while it waited for the model: its last record is
-//!    the request, and `MODEL_LIMIT` later the one that started it still got answers of its own.
+//!    working. One that ends with the tab's turn works while that turn is active. For one that can
+//!    outlive it (background, or started by another subagent) the turn proves nothing: it wrote its
+//!    transcript within `QUIET_LIMIT`, or it waits on a tool call or background job of its own.
+//!    Else it is Unknown. So is one cut off while it waited for the model: its last record is the
+//!    request, and `MODEL_LIMIT` later the one that started it still got answers of its own.
 //!
 //! A quiet transcript is never taken as finished. Codex uses the turn events of the rollout
 //! (`task_started`, `task_complete`, `turn_aborted`, `error`) the same way.
@@ -60,9 +61,9 @@ const RESULT_LINES: usize = 3;
 const START_SLACK: Duration = Duration::from_secs(2);
 /// Codex 하위 에이전트 기록은 띄운 쪽 세션보다 늦게 생긴다. 그보다 이만큼 앞서 고친 기록은 열어 보지 않는다.
 const CODEX_SCAN_SLACK: Duration = Duration::from_secs(60);
-/// How long a subagent that outlives its tab's turn may stay quiet and still count as working.
-/// One shell command times out at 10 minutes at most, so a working subagent writes at least that
-/// often; longer waits go through a background job, which `Tail::pending` covers.
+/// How long a subagent that can outlive its tab's turn may stay quiet and still count as working.
+/// A tool call writes nothing until it returns and can take longer (`Tail::calling`), and so can a
+/// background job (`Tail::pending`); neither has a limit.
 const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How long a subagent may wait for the model while its parent gets answers. A request times out after
 /// 10 minutes, so this leaves room for retries. Without an answer to the parent nothing is decided: the
@@ -857,6 +858,8 @@ struct Tail {
     end: End,
     /// Background work (shell, agent, monitor) it started has not reported back.
     pending: bool,
+    /// A tool call of its last reply has no result yet, so the tool still runs.
+    calling: bool,
     /// The last turn's input went to the model, which has written nothing since. The request record
     /// comes after the results of all tools, so none is running.
     asked: bool,
@@ -908,17 +911,18 @@ fn resolve(s: &Signals) -> State {
     let hook = fresh(s.hook_stop) && !s.tail.pending;
     if hook || (s.finished && meta) || s.tail.end == End::Finished {
         State::Done
-    } else if s.owned && !s.cut_off && working(s.turn, s.outlives_turn, s.quiet, s.tail.pending) {
+    } else if s.owned && !s.cut_off && working(s.turn, s.outlives_turn, s.quiet, s.tail.pending || s.tail.calling) {
         State::Running
     } else {
         State::Unknown
     }
 }
 
-/// Whether an unfinished subagent is working now: during the tab's turn, or after it when it can
-/// outlive the turn and either wrote lately or waits on a background job of its own.
-fn working(turn: bool, outlives_turn: bool, quiet: bool, pending: bool) -> bool {
-    turn || (outlives_turn && (!quiet || pending))
+/// Whether an unfinished subagent is working now. One that ends with the tab's turn works during it.
+/// For one that can outlive the turn, an active turn proves nothing: the tab goes on for hours after
+/// such a subagent died. It has to have written lately or wait (`waits`) on work of its own.
+fn working(turn: bool, outlives_turn: bool, quiet: bool, waits: bool) -> bool {
+    if outlives_turn { !quiet || waits } else { turn }
 }
 
 /// Whether the subagent at `path` was cut off in the middle of a request: it waits for the model, and the
@@ -1014,6 +1018,7 @@ fn tail_of(lines: &[Value]) -> Tail {
     Tail {
         end,
         pending,
+        calling: calling(lines),
         asked: last["type"] == "user" && lines[at + 1..].iter().any(|v| v["type"] == "api-request"),
         answered: lines
             .iter()
@@ -1040,6 +1045,34 @@ fn background_pending(lines: &[Value]) -> bool {
         }
     }
     !pending.is_empty()
+}
+
+/// Whether a tool call of the last reply has no result yet. A reply is written one block per line, all
+/// with its message id; the next request goes out once every call has its result, so a call left
+/// open before that was cut off and no longer counts.
+fn calling(lines: &[Value]) -> bool {
+    let mut open: HashSet<&str> = HashSet::new();
+    let mut reply = &Value::Null;
+    for line in lines {
+        let message = &line["message"];
+        match line["type"].as_str() {
+            Some("api-request") => open.clear(),
+            Some("assistant") if message["id"] != *reply => {
+                reply = &message["id"];
+                open.clear();
+            }
+            Some("assistant" | "user") => {}
+            _ => continue,
+        }
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] == "tool_use" {
+                open.extend(block["id"].as_str());
+            } else if let Some(id) = block["tool_use_id"].as_str() {
+                open.remove(id);
+            }
+        }
+    }
+    !open.is_empty()
 }
 
 /// 도구 결과에서 띄운 백그라운드 일의 id.
@@ -1185,6 +1218,8 @@ struct CodexRecord {
     role: Option<String>,
     started: Option<SystemTime>,
     end: End,
+    /// A tool call of the last turn has no output yet.
+    calling: bool,
 }
 
 /// The rollout read once per file version. `None` when it is not a sub-agent's.
@@ -1204,6 +1239,7 @@ fn codex_record(path: &Path) -> Option<CodexRecord> {
                     _ => None,
                 })
         });
+        let lines = tail_lines(path, LOG_TAIL);
         Some(CodexRecord {
             id: meta.pointer("/payload/id")?.as_str()?.to_owned(),
             parent,
@@ -1211,7 +1247,8 @@ fn codex_record(path: &Path) -> Option<CodexRecord> {
             name,
             role,
             started: codex_started(&meta, path),
-            end: codex_end(&tail_lines(path, LOG_TAIL)),
+            end: codex_end(&lines),
+            calling: codex_calling(&lines),
         })
     })
 }
@@ -1232,6 +1269,25 @@ fn codex_end(lines: &[Value]) -> End {
     end
 }
 
+/// Whether a tool call (`function_call`, `custom_tool_call`, …) of the last turn has no output yet.
+fn codex_calling(lines: &[Value]) -> bool {
+    let mut open: HashSet<&str> = HashSet::new();
+    for line in lines {
+        let item = &line["payload"];
+        let kind = item["type"].as_str().unwrap_or_default();
+        if line["type"] == "event_msg" && matches!(kind, "task_started" | "turn_started") {
+            open.clear();
+        } else if let Some(id) = item["call_id"].as_str().filter(|_| line["type"] == "response_item") {
+            if kind.ends_with("_call") {
+                open.insert(id);
+            } else if kind.ends_with("_call_output") {
+                open.remove(id);
+            }
+        }
+    }
+    !open.is_empty()
+}
+
 fn read_codex(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Subagent> {
     let record = codex_record(path)?;
     let modified = fs::metadata(path).ok()?.modified().ok()?;
@@ -1243,7 +1299,7 @@ fn read_codex(path: &Path, now: SystemTime, leader: Option<Leader>) -> Option<Su
         End::Finished => State::Done,
         End::Failed => State::Failed,
         End::Cancelled => State::Cancelled,
-        End::Open if owner.is_some_and(|l| working(l.turn, true, quiet, false)) => State::Running,
+        End::Open if owner.is_some_and(|l| working(l.turn, true, quiet, record.calling)) => State::Running,
         End::Open => State::Unknown,
     };
     let end = if state == State::Running {
@@ -1966,6 +2022,17 @@ mod tests {
             "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {}}], "stop_reason": "tool_use"}})
     }
 
+    /// A tool call with its id, as a line of the reply `message`.
+    fn call(message: &str, id: &str) -> Value {
+        serde_json::json!({"type": "assistant", "timestamp": T0,
+            "message": {"id": message, "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {}}]}})
+    }
+
+    fn returned(id: &str) -> Value {
+        serde_json::json!({"type": "user", "timestamp": T0,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}})
+    }
+
     fn tool_result(text: &str, at: &str) -> Value {
         serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "user", "timestamp": at,
             "message": {"role": "user", "content": [{"type": "tool_result", "content": text}]}})
@@ -2189,10 +2256,45 @@ mod tests {
             // Started by another subagent: not tied to the tab's turn either.
             ("nested", nested, &open, soon, idle(start), State::Running),
             ("nest-old", nested, &open, quiet, idle(start), State::Unknown),
+            // An active turn of the tab says nothing about either.
+            ("bg-busy", bg, &open, quiet, busy(start), State::Unknown),
+            ("nest-busy", nested, &open, quiet, busy(start), State::Unknown),
+            ("bg-busy-job", bg, &job, quiet, busy(start), State::Running),
         ];
         for (name, meta, lines, now, leader, want) in cases {
             assert_eq!(state(name, meta, lines, now, leader), want, "{name}");
         }
+    }
+
+    /// A tool that runs for longer than `QUIET_LIMIT` writes nothing, and its subagent still works.
+    #[test]
+    fn an_open_tool_call_is_work() {
+        let request = serde_json::json!({"type": "api-request"});
+        let cases = [
+            ("runs", vec![call("m1", "t1")], true),
+            ("back", vec![call("m1", "t1"), returned("t1")], false),
+            // Calls of one reply run side by side, and a result can come between their lines.
+            ("one of two", vec![call("m1", "t1"), returned("t1"), call("m1", "t2")], true),
+            ("last of two", vec![call("m1", "t1"), call("m1", "t2"), returned("t2")], true),
+            ("both", vec![call("m1", "t1"), call("m1", "t2"), returned("t2"), returned("t1")], false),
+            // The end of the two subagents in the user report.
+            ("asked", vec![call("m1", "t1"), returned("t1"), request.clone()], false),
+            // A call cut off in an earlier run of the same subagent.
+            ("left over", vec![call("m1", "t1"), request], false),
+            ("left over, then a reply", vec![call("m1", "t1"), call("m2", "t2"), returned("t2")], false),
+        ];
+        for (name, lines, want) in cases {
+            assert_eq!(calling(&lines), want, "{name}");
+            let mut quiet = signals(&lines, true);
+            (quiet.outlives_turn, quiet.quiet) = (true, true);
+            let state = if want { State::Running } else { State::Unknown };
+            assert_eq!(resolve(&quiet), state, "{name}");
+        }
+        let item = |kind: &str| serde_json::json!({"type": "response_item", "payload": {"type": kind, "call_id": "c1"}});
+        let turn = serde_json::json!({"type": "event_msg", "payload": {"type": "task_started"}});
+        assert!(codex_calling(&[turn.clone(), item("function_call")]));
+        assert!(!codex_calling(&[item("function_call"), item("function_call_output")]));
+        assert!(!codex_calling(&[item("custom_tool_call"), turn]));
     }
 
     /// The user report: two subagents cut off in the middle of a request still said "running, 9h 38m",
@@ -2202,26 +2304,29 @@ mod tests {
         let request = serde_json::json!({"type": "api-request"});
         let asked = [tool_use(T0), tool_result("ok", T0), request.clone()];
         // One tool of two is back; the other, a build of hours, still runs. No request goes out before that.
-        let building = [request.clone(), tool_use(T0), tool_use(T0), tool_result("ok", T0)];
+        let building = [request.clone(), call("m1", "t1"), call("m1", "t2"), returned("t1")];
         let job = tool_result("Command running in background with ID: b7x. Output is being written to: /t", T0);
         let waits_for_job = [job, request, reply(Some("end_turn"), T0)];
         let late = "2020-01-01T01:00:00.000Z";
         let went_on = [reply(None, late)];
+        // Nine hours of silence are enough for one that outlives the turn; the parent's answers decide for
+        // a foreground one, whose turn is still active.
         let cases = [
-            ("parent went on", &asked[..], &went_on[..], State::Unknown),
-            ("parent just now", &asked[..], &[reply(None, T1)][..], State::Running),
-            ("offline", &asked[..], &[reply(None, T0), api_error(late)][..], State::Running),
-            ("no parent record", &asked[..], &[][..], State::Running),
-            ("long tool", &building[..], &went_on[..], State::Running),
-            ("background job", &waits_for_job[..], &went_on[..], State::Running),
+            ("parent went on", &asked[..], &went_on[..], State::Unknown, State::Unknown),
+            ("parent just now", &asked[..], &[reply(None, T1)][..], State::Unknown, State::Running),
+            ("offline", &asked[..], &[reply(None, T0), api_error(late)][..], State::Unknown, State::Running),
+            ("no parent record", &asked[..], &[][..], State::Unknown, State::Running),
+            ("long tool", &building[..], &went_on[..], State::Running, State::Running),
+            ("background job", &waits_for_job[..], &went_on[..], State::Running, State::Running),
         ];
-        for (name, lines, parent, want) in cases {
+        for (name, lines, parent, want, foreground) in cases {
             let root = temp_dir("cut-off");
             let dir = root.join("s1/subagents");
             fs::create_dir_all(&dir).unwrap();
-            for (id, meta, above) in [
-                ("a1", r#"{"requestShape":"background"}"#, root.join("s1.jsonl")),
-                ("a2", r#"{"spawnDepth":2,"parentAgentId":"p1"}"#, dir.join("agent-p1.jsonl")),
+            for (id, meta, above, want) in [
+                ("a1", r#"{"requestShape":"background"}"#, root.join("s1.jsonl"), want),
+                ("a2", r#"{"spawnDepth":2,"parentAgentId":"p1"}"#, dir.join("agent-p1.jsonl"), want),
+                ("a3", r#"{"requestShape":"foreground"}"#, root.join("s1.jsonl"), foreground),
             ] {
                 let path = dir.join(format!("agent-{id}.jsonl"));
                 fs::write(&path, jsonl(lines)).unwrap();
