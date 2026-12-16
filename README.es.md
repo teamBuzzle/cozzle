@@ -212,6 +212,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 
 **Carpetas remotas y contenedores**
 - **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Control de código fuente, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Inicios de sesión SSH** (Ajustes → Terminal) entran en tus servidores sin escribir, en terminales y con `sftp`. Las contraseñas y frases de paso se quedan en el llavero de macOS o en el almacén cifrado, y los agentes necesitan tu aprobación ([detalles](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)).
 - **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 
 **Búsqueda** ([detalles](docs/wiki/Side-Panels.md#search))

@@ -55,14 +55,24 @@ To work in a folder on another machine, open it as a remote workspace. Its termi
 2. Type `user@host:/path` and press `Enter`. `Esc` cancels. Examples: `me@build.example.com:/srv/app`, `devbox:~/code/app` (a `Host` alias from `~/.ssh/config`), or just `devbox` for the remote home folder.
 
 - cozzle checks the address with `ssh -G` before it opens anything. User and host may contain only letters, digits, `.`, `_` and `-`, must not start with `-`, and the path must be absolute or start with `~/`.
-- Each terminal tab runs `ssh -t -- <host> 'cd -- <path> && exec "$SHELL" -l'`. Terminals of one host share one connection (`ControlMaster`, kept 10 minutes after the last one closes); its socket is in cozzle's private runtime folder (0700). Host key checking, keys and passwords follow your ssh config; if ssh asks for a password, type it in the terminal.
+- Each terminal tab runs `ssh -t -- <host>` for the remote home folder, which opens the server's own shell, whatever it is. For another folder it adds `'cd -- <path> && exec "$SHELL" -l'`, which needs a POSIX shell on the server. On macOS and Linux, terminals of one host share one connection (`ControlMaster`, kept 10 minutes after the last one closes); its socket is in cozzle's private runtime folder (0700). Host key checking, keys and passwords follow your ssh config; if ssh asks for a password, type it in the terminal.
 - Agents run on the remote host: type `claude` or `codex` in the terminal as on your machine. The cozzle CLI bridge (`cozzle browser`, `cozzle notify` and the rest) is not forwarded, so remote agents cannot drive the cozzle browser or open tabs.
 - Terminals survive an app restart like local ones, and remote workspaces are saved with the session and reconnect on launch.
 - When a terminal cannot connect (ssh exits with 255) or the connection ends abnormally, the workspace shows **Can't connect** or **Connection closed** with **Retry**, which opens a new terminal.
 
+#### Sign in with a saved login
+
+Save the server in **Settings → Terminal → SSH logins**, then click **Connect**. cozzle opens the remote home folder and signs in without typing. **SFTP** opens the system's `sftp` in a tab with the same login. See [Settings](Settings.md#ssh-logins) and [how the secret is kept](Security-and-Privacy.md#saved-ssh-logins).
+
+- For a port other than the one in your ssh config, write `user@host:2222` or `user@host:2222:/path` in the address field.
+- A terminal that signs in with a saved password or passphrase runs inside the app. It ends when cozzle quits. After a restart, cozzle asks before it signs in again. To skip the question, open a new terminal or click **Connect**.
+- `ssh host` typed in a terminal does not use saved logins, because cozzle cannot tell whether you or an agent typed it.
+
 #### Files, search and Git on the server
 
 The Files, Search and Changes panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
+
+On Windows, ssh cannot share a connection, so each of these reads signs in by itself with the saved login of the folder's terminal, until 10 minutes after that terminal ends. When the saved logins lock, the panels say **Saved logins are locked**, keep what they show and leave the server alone. Click **Unlock** there and enter the master password: they go on by themselves. Open terminals stay connected. To see this less often, choose a longer time in **Lock saved logins after** (15 minutes, 1 hour, 4 hours, or only on quit, sleep or screen lock). The time counts from your last sign-in, fill or save with a saved login; reads by the panels do not count. A Git action that is already running finishes; the next one fails with the reason before it connects.
 
 | Panel | What runs on the server |
 |---|---|
@@ -71,6 +81,7 @@ The Files, Search and Changes panels, the file editor and Git graph tabs work on
 | Search | `rg` when the server has it, otherwise `grep -r`; replace reads and saves each file like the editor |
 | Changes panel and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
 
+- The panels need `sh` on the server. Without it, as on a Windows server with only Command Prompt or PowerShell, use the terminal and SFTP.
 - These background calls never ask for a password (`BatchMode`). They share the connection a terminal opened, so if your host needs a password, keep a terminal of that workspace open.
 - The panels read the server when you open or switch to them, after a save or a Git action, when the cozzle window comes back to the front, and otherwise every 10 seconds. Open editor tabs check for changes every 10 seconds; a tab with unsaved edits shows the changed-on-disk notice instead of reloading.
 - While the server is read, panels and editor tabs show **Loading…**. When it cannot be reached they show **Can't connect** with **Retry**; the window does not wait for the server.

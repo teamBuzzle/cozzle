@@ -260,7 +260,9 @@ impl CozzleApp {
         let alone = layout.pane(pane).is_some_and(|p| p.tabs.len() < 2);
         let tab = if alone {
             let cwd = self.tab_dir(w, t, cx);
-            self.push_terminal(w, cwd)
+            let new = self.push_terminal(w, cwd);
+            crate::ssh_auth::clicked(new, None);
+            new
         } else {
             id
         };
@@ -282,6 +284,7 @@ impl CozzleApp {
             self.workspaces[w].root.clone()
         };
         let new = self.push_terminal(w, cwd);
+        crate::ssh_auth::clicked(new, None);
         let pane = self.layout().focused;
         self.with_layout(w, |l| l.split_pane(pane, down, new, false));
         self.focus_active(window, cx);
@@ -306,7 +309,9 @@ impl CozzleApp {
             None if tabs.is_empty() => return,
             None => {
                 let cwd = self.tab_dir(w, t, cx);
-                self.push_terminal(w, cwd)
+                let new = self.push_terminal(w, cwd);
+                crate::ssh_auth::clicked(new, None);
+                new
             }
         };
         let focused = self.layout().focused;
@@ -782,6 +787,23 @@ mod ui_tests {
         app.dispatch(cx, ToggleSplit);
         assert!(!app.read(cx, |a, _| a.is_split()));
         assert_eq!(tab_ids(&app, cx).len(), 2, "merging keeps every tab");
+    }
+
+    /// `action run` calls the same handler as the key, but after its command returned.
+    #[gpui_kit::test]
+    fn a_split_by_an_agent_is_not_the_users_click(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("split-agent");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let first = tab_ids(&app, cx)[0];
+        app.command(cx, Some(first), &["action", "run", "toggle-split"]).unwrap();
+        test_ui::settle(cx, app.window);
+        let ids = tab_ids(&app, cx);
+        assert_eq!(ids.len(), 2);
+        assert!(!crate::ssh_auth::is_granted(ids[1]), "a saved SSH login would open without a question");
+        // Nothing of the command is left behind: the user's own key counts.
+        app.dispatch(cx, SplitRight);
+        let new = tab_ids(&app, cx).into_iter().find(|id| !ids.contains(id)).unwrap();
+        assert!(crate::ssh_auth::is_granted(new));
     }
 
     #[gpui_kit::test]

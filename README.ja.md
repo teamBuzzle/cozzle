@@ -212,6 +212,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
 
 **リモートフォルダとコンテナ**
 - **リモートフォルダを開く…** は、システムの `ssh` で `user@host:/path` を開きます。ターミナルとエージェントはそのホストで動き、再起動後に再接続します。ファイル・検索・ソース管理のパネル、ファイルエディタ、Git グラフも同じ接続でサーバー上で動きます（[詳細](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
+- **SSHログイン**（設定 → ターミナル）を保存すると、ターミナルと `sftp` に入力なしでサインインします。パスワードと鍵のパスフレーズは macOS のキーチェーンか暗号化された保管庫だけに置き、エージェントが使うときは許可が必要です（[詳細](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)）。
 - **コンテナで新しいエージェント** は、Claude Code や Codex を `docker` か `podman` で動かします。マウントするのはワークスペースフォルダだけで、ホームフォルダも SSH 鍵もほかのリポジトリも見えません。capability はすべて外し、ログインはボリュームに残します（[詳細](docs/wiki/Agent-Containers.md)）。
 
 **検索**（[詳細](docs/wiki/Side-Panels.md#search)）

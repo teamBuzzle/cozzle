@@ -452,7 +452,18 @@ fn check_saved(tab: &crate::workspace::Tab) -> Result<(), String> {
 }
 
 impl CozzleApp {
+    /// Runs a `cozzle` command. Nothing it does counts as the user's click (`ssh_auth::clicked`).
     pub(super) fn handle_command(
+        &mut self,
+        request: Request,
+        reply: Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+    }
+
+    fn run_command(
         &mut self,
         request: Request,
         reply: Reply,
@@ -519,6 +530,7 @@ impl CozzleApp {
             Some("team") => {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
+            Some("ssh") => self.ssh_command(&args, caller, me, secret.take(), &reply, window, cx),
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
             Some("settings") => self.settings_command(&args, me, &reply, window, cx),
@@ -2436,13 +2448,13 @@ impl CozzleApp {
                     let app = this.upgrade()?;
                     app.read(cx).find_tab(tab?).map(|_| target.read(cx).url(cx))
                 };
-                let secret = match read_login(&login, timeout, page, cx).await {
+                let (secret, basis) = match read_login(&login, timeout, page, cx).await {
                     // The command was stopped while the store waited: fill nothing.
-                    Ok(mut secret) if reply.is_closed() => {
+                    Ok((mut secret, _)) if reply.is_closed() => {
                         secret.wipe();
                         return;
                     }
-                    Ok(secret) => secret,
+                    Ok(read) => read,
                     Err(error) => {
                         reply.try_send(Err(error)).ok();
                         return;
@@ -2460,6 +2472,7 @@ impl CozzleApp {
                     origin: login.origin,
                     username: login.username,
                     secret,
+                    basis: std::sync::Arc::new(basis),
                     otp,
                     submit,
                     timeout: timeout.saturating_sub(asked.elapsed().as_millis() as u64),
@@ -3155,6 +3168,7 @@ struct LoginJob {
     origin: String,
     username: String,
     secret: crate::logins::Secret,
+    basis: std::sync::Arc<crate::ext_consent::Basis>,
     otp: bool,
     submit: bool,
     timeout: u64,
@@ -3275,16 +3289,16 @@ async fn read_login(
     timeout: u64,
     page: impl FnOnce(&App) -> Option<String>,
     cx: &mut AsyncApp,
-) -> Result<crate::logins::Secret, String> {
+) -> Result<(crate::logins::Secret, crate::ext_consent::Basis), String> {
     let timer = cx.background_executor().timer(Duration::from_millis(timeout));
     let late = async {
         timer.await;
         Err(crate::i18n::tr("logins.waiting").to_owned())
     };
-    let secret = smol::future::or(crate::logins::secret(&login.origin, &login.username), late).await?;
+    let read = smol::future::or(crate::logins::secret_for_page(&login.origin, &login.username), late).await?;
     let url = cx.update(|cx| page(cx)).ok_or("the tab was closed before the login was filled")?;
     crate::browser::fill_target_ok(&url, false, &login.origin)?;
-    Ok(secret)
+    Ok(read)
 }
 
 /// 저장한 로그인으로 한 번에 끝까지 로그인한다. 아이디 먼저 받는 폼은 아이디를 넣고 다음으로 넘긴 뒤
@@ -3380,9 +3394,11 @@ async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Va
                 password: &job.secret.password,
             }
         };
+        let basis = job.basis.clone();
+        let checked = cx.background_spawn(async move { basis.check() }).await?;
         let answer = cx.update(|cx| {
             job.browser
-                .update(cx, |b, cx| b.fill_saved(&job.origin, &fill, job.submit, cx))
+                .update(cx, |b, cx| b.fill_saved(&job.origin, &fill, job.submit, checked, cx))
         })?;
         let value = scrub(
             answer_or_dialog(answer, left().max(1000), webview, cx).await,

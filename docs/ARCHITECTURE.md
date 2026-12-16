@@ -12,7 +12,7 @@ cozzle is a local desktop program written in Rust with the gpui UI toolkit. It h
 | Terminal host | `cozzle-cli pty-host` (`src/pty_host.rs`) | Holds the shells and their output so terminals survive an app restart or update. Started by the app, runs apart from it, ends when its last terminal closes. On Windows terminals run inside the app instead. |
 | CLI | `cozzle-cli` (`src/bin/cozzle-cli.rs`), also linked as the `cozzle` command inside cozzle terminals | Small client. Subcommands: `pty-host`, `statusline` and `agent-hook` (called by agent CLIs), and the `cozzle ...` commands that agents and users type, which are sent to the app. |
 
-Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars, updates and the optional Chromium engine), `ssh` (remote workspaces, `src/remote.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
+Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars, updates and the optional Chromium engine), `ssh` and `sftp` (remote workspaces and saved logins, `src/remote.rs`, `src/ssh_auth.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
 
 ## Main modules
 
@@ -26,6 +26,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 - **Settings and policy**: `src/settings.rs` (user file plus project `.cozzle/settings.json`, allowlisted), `src/policy.rs` (organization policy), `src/audit.rs` (optional local audit log).
 - **Updates**: `src/update.rs`, `src/update/install.rs`, `scripts/install.sh`.
 - **Isolation features**: `src/container.rs` (agents in a container), `src/remote.rs` and `src/remote_fs.rs` (SSH workspaces).
+- **Saved SSH logins**: `src/ssh_logins.rs` (list and secrets), `src/ssh_auth.rs` (the one gate for every terminal and SFTP tab, and the broker that answers `ssh`; on Windows, where `ssh` cannot share a connection, also for the file and Git access of a folder whose terminal signed in), `src/ssh_known.rs` (host keys), `src/ssh_peer.rs` (which process asks), `src/ssh_askpass.rs` (the helper in `cozzle-cli` that `ssh` runs), `src/ssh_logins_view.rs` and `src/ssh_view.rs` (settings and cards).
 
 ## Data flow
 
@@ -40,8 +41,8 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 
 All state is on the user's computer; none is sent anywhere. The full table is in [Security and privacy](wiki/Security-and-Privacy.md#what-stays-on-disk). In short:
 
-- `~/.config/cozzle/`: `settings.json`, `session.json` (workspaces, tabs, addresses), `logins.json` (no passwords), `logins.vault` (Linux and Windows only, encrypted), extensions and user scripts.
-- Passwords and two-factor secrets on macOS: the Keychain, service `Cozzle Browser Login`.
+- `~/.config/cozzle/`: `settings.json`, `session.json` (workspaces, tabs, addresses), `logins.json` and `ssh-logins.json` (no passwords), `logins.vault` (Linux and Windows only, encrypted), extensions and user scripts.
+- Passwords and two-factor secrets on macOS: the Keychain, services `Cozzle Browser Login` and `Cozzle SSH Login`.
 - `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`: agent state files, mode 600, deleted after 7 days.
 - Terminal host socket and token, and each app's file (`app-<pid>.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
 - `~/.cache/cozzle/`: avatars and the per-user `cozzle` command link.
@@ -60,4 +61,5 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 | Agent session files | App | Session files and databases of any agent, and those in an opened project | Size and entry limits, no links out of the folder, `sqlite3 -safe -readonly` with a time and output limit, a project's database only in a trusted folder |
 | Network | The signed release | Everything on the wire | HTTPS, Ed25519-signed checksums, version rollback refused |
 | Container and SSH tabs | Host app | The agent in the container or the remote host | Only the workspace mounted, capabilities dropped, scoped token that may send only `hook` and `notify` |
+| SSH sign-in | The app and the `ssh` it started | The server, jump hosts, text they send, other programs that call the helper | Pinned host key, exact prompt, peer process check, random token per connection, secret released once per connection |
 | Organization policy | Policy source (managed preferences, registry, root-owned file) | The user | Policy only makes the app stricter |

@@ -55,7 +55,7 @@ cozzle settings --scope policy
 | `allowedAgents` | 에이전트 id 목록 | 이 에이전트만 연동해요. cozzle 안내, 권한 확인 생략 옵션, 실행 환경 변수를 이들에게만 붙여요. 나머지는 입력한 그대로 돌아가요. id: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode`([src/agent_cli.rs](../../src/agent_cli.rs)의 `id`). |
 | `extensions` | `false` | 브라우저 확장을 올리지 않고 설치도 막아요. 실행 중에 끄면 그 뒤에 여는 브라우저 탭부터 적용되고, 이미 열린 탭은 cozzle을 다시 켜야 확장이 내려가요. |
 | `userScripts` | `false` | 사용자 스크립트를 돌리지 않고 설치도 막아요. |
-| `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않아요. 목록 파일과 키체인 항목은 디스크에 그대로 둬요. |
+| `savedLogins` | `false` | 저장된 로그인을 숨기고, 더할 수 없게 하며, 사용자든 에이전트든 채우지 않아요. 브라우저와 SSH 로그인에 모두 적용돼요. 목록 파일과 키체인 항목은 디스크에 그대로 둬요. |
 | `updateCheck` | `false` | 자동·수동 업데이트 확인을 모두 막아요. **업데이트 확인…**은 조직에서 껐다고 알려요. |
 | `updateHour` | `0`~`23` | 자동 업데이트 확인을 켤 때와 6시간마다 하지 않고, 컴퓨터 현지 시각으로 이 시(hour)에 하루 한 번 해요. cozzle이 켜져 있을 때만 확인해요. 설정의 그 줄을 잠가요. **업데이트 확인…**은 언제든 돼요. |
 | `fanOut` | 숫자 | **여러 에이전트로 시도…** 한 번에 띄울 수 있는 에이전트 수(최대 4). `0`이면 꺼요. 에이전트 없는 worktree는 그대로 돼요. |
@@ -66,6 +66,7 @@ cozzle settings --scope policy
 | `chromiumEngine` | `false` | 브라우저 탭이 시스템 웹뷰만 써요. [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 고르거나 내려받거나 쓸 수 없고, 설정의 그 줄을 잠가요. 정책이 오기 전에 켜 둔 사람은 다음에 켤 때 꺼지고, 그다음 켤 때 앱에서 빠져요. |
 | `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄우고, cozzle이 띄우는 에이전트(셸이 zsh나 bash인 cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)가 호스트에서 돌지 않게 거절해요. `command claude`처럼 다른 길로 부른 명령과, 두 번째 이름인 `agent`(Cursor CLI)·`kiro`(Kiro CLI)는 막지 않아요. fish 같은 다른 셸의 명령과, sh의 `cursor-agent`·`kiro-cli`도 막지 않아요. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정하고, 설정의 그 줄을 잠가요. |
+| `loginVaultLock` | `"15m"`, `"1h"`, `"4h"`, `"quit"` | Linux·Windows: **로그인 정보 보관함 자동 잠금**에서 고를 수 있는 가장 긴 시간. `"15m"`이면 15분으로 고정해요. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
@@ -123,7 +124,7 @@ cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽어요. �
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, 또는 쉼표로 나눈 `REG_SZ` |
-| `auditLogPath`, `agentContainers` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `loginVaultLock` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -195,6 +196,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `cli.action` | `action` | 명령이 앱 동작을 실행함(`cozzle action run`) |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
+| `ssh.sign_in` | `login`(이름), `destination`(`user@host:port`), `agent`(에이전트가 열면 `true`) | 터미널, `sftp` 탭, 테스트가 저장한 비밀값으로 로그인함. Windows에서 원격 폴더의 백그라운드 로그인은 하나씩 남기지 않음 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |

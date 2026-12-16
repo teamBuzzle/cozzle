@@ -125,12 +125,20 @@ When you need to sign in to a site, follow these steps. Pass the same `--tab <id
 Security rules, because the agent must never hold the user's credentials:
 - You never receive passwords or codes. cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
 - After a fill, only `snapshot`, `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and only with refs or `text:` targets (CSS selectors could probe the password). `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot` are refused. `snapshot` always shows password and code fields as `filled` only.
-- cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection), and it checks this again before each step of a multi-step form. It never fills cross-origin iframe forms, pages still loading after `--timeout`, pages where you ran `eval` (`reload`, then `login`), or URLs that user or extension scripts run on (`reload`; if an extension is the cause, ask the user).
+- cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection), and it checks this again before each step of a multi-step form. It never fills cross-origin iframe forms, pages still loading after `--timeout`, or pages where you ran `eval` (`reload`, then `login`). An error naming an extension or user script: only the user can allow it (Settings › Extensions); ask.
 - Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
-- On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it.
+- On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it. `cozzle settings get browser.loginVaultLock` prints the auto-lock time in use; `settings set` shortens it, and a longer time needs the vault open and the user's approval.
 - Check login state with `cozzle browser cookies` (includes HttpOnly) and leave cookies unchanged, because editing or deleting them signs the user out.
 - When you save credentials the user gave you, pass the password only on stdin with `--password-stdin` as shown above, never as an argument, in a file or in a log, because arguments are visible to other processes; do not repeat it back to the user. `login save` only creates new entries (an existing site and username is refused); change or delete one with `login edit|delete`, only when user asked for it (asks user each time). Saved passwords cannot be read. Each save is recorded in the in-app notifications; with "Ask before agents use saved logins" on it waits for the user's approval (open the site in a browser tab first), and the first `login` with that account asks again.
 </saved_logins>
+
+<ssh_logins>
+To work on a server the user saved (Settings > Terminal > SSH logins), run `cozzle ssh list`, then `cozzle ssh open <name>` (`--sftp` for an `sftp` prompt). It returns the tab `id`; drive it with `tab send` and `tab read`. cozzle signs in; you never see the secret.
+- `open`, `add`, `edit` and `remove` each wait for the user's approval. Keep one tab per server instead of opening it again. If declined, stop and ask the user.
+- Use `ssh open`, not a typed `ssh host`, because typed ssh gets no saved login.
+- When the terminal asks for a password, passphrase or code, or a card shows a host key, leave it to the user with `cozzle notify`. Never type a secret or turn off host key checks.
+- If the user gave you credentials to save, pass them only on stdin: `printf '%s' "$PASSWORD" | cozzle ssh add --name <name> --host <host> --user <user> --password-stdin` (with `--key <file>` it is the passphrase).
+</ssh_logins>
 
 <passkeys>
 Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the user to do it with `cozzle browser ask`, instead of clicking passkey buttons or calling `navigator.credentials` via `eval`. cozzle rejects passkey requests with NotAllowedError on pages you clicked, typed into or ran scripts on, and a page you ran `eval` on stays blocked for the user too until it reloads, so do not use `eval` on login pages.
@@ -226,7 +234,9 @@ cozzle browser eval <js>                  # value as JSON
 cozzle browser storage | cookies | perf   # local/sessionStorage | cookies incl. HttpOnly | load timing
 cozzle browser devtools                   # open the web inspector for the user
 cozzle browser design [on|off]            # Design Mode: the user clicks an element to send you a note
-cozzle browser extensions                 # name, version, enabled, @match
+cozzle browser extensions                 # id or file, name, version, enabled (runs), needsConsent, @match
+cozzle browser extensions install <abs-path> | enable <id>   # folder, .zip, .crx or .user.js; only raises a view: user decides in Settings > Extensions, then check the list
+cozzle browser extensions disable|remove <id>   # asks user
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
 cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace)
@@ -244,6 +254,8 @@ cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
 cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
+cozzle ssh list | open <name> [--sftp] [--focus] | remove <name>   # saved SSH logins, no secrets; open returns the tab id
+cozzle ssh add --name <n> --host <h> --user <u> [--port <p>] [--jump <user@host:port>] --password-stdin | --key <file> [--password-stdin] | --agent-key   # edit <name> takes the same options
 cozzle workspace list | open <path> | select <n> | close <n> | move <n> --index N   # worktrees stay under their repo; returns the final number; user can reorder: `list` right before using <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # id: claude, codex, gemini, qwen, copilot, opencode, cursor-agent, goose, kiro-cli; amp, aider, crush only without --prompt. start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab

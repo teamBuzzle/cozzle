@@ -55,7 +55,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `allowedAgents` | list of agent ids | Only these agents are integrated: cozzle adds its guide, the skip-prompts flag and launch variables only for them. Others still run as typed. Ids: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode` (the `id` column of [src/agent_cli.rs](../../src/agent_cli.rs)). |
 | `extensions` | `false` | Browser extensions are not loaded and cannot be installed. |
 | `userScripts` | `false` | User scripts do not run and cannot be installed. |
-| `savedLogins` | `false` | Saved logins are hidden, cannot be added and are never filled (by you or an agent). The list and Keychain items stay on disk. |
+| `savedLogins` | `false` | Saved logins are hidden, cannot be added and are never filled (by you or an agent). This covers browser and SSH logins. The list and Keychain items stay on disk. |
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `updateHour` | `0` to `23` | The automatic update check runs once a day in this hour of the computer's local time, while cozzle is open, instead of at launch and every 6 hours. The Settings row is locked. **Check for Updates…** still works at any time. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
@@ -66,6 +66,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `chromiumEngine` | `false` | Browser tabs use the system web view only: the [Chromium engine](Browser.md#chromium-tabs-optional) cannot be chosen, downloaded or used, and the Settings row is locked. If someone had turned it on before the policy arrived, the next start switches it off and the one after that takes it out of the app. |
 | `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals with zsh or bash) refuse to run on the host. A command run another way is not stopped, such as `command claude`, or the second names `agent` (Cursor CLI) and `kiro` (Kiro CLI). Neither are commands in fish and other shells, nor `cursor-agent` and `kiro-cli` in sh. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
+| `loginVaultLock` | `"15m"`, `"1h"`, `"4h"` or `"quit"` | Linux and Windows: the longest **Lock saved logins after** a user may choose. `"15m"` fixes the setting at 15 minutes. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
 
@@ -123,7 +124,7 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
-| `auditLogPath`, `agentContainers` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `loginVaultLock` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -195,6 +196,7 @@ One JSON object per line:
 | `cli.action` | `action` | A command runs an app action (`cozzle action run`) |
 | `tab.input` | `target` (tab id), `kind` (`text`, `keys`, `clear`), `decision` (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | An agent types into a terminal tab (`cozzle tab run`, `send`, `clear`); the text is never logged |
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
+| `ssh.sign_in` | `login` (name), `destination` (`user@host:port`), `agent` (`true` when an agent opened it) | A terminal, `sftp` tab or test signs in with a saved secret. Background sign-ins of a remote folder on Windows are not recorded one by one |
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |

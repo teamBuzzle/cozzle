@@ -912,14 +912,14 @@ fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut Te
     let repo = Repo::new("cmd-login-wait");
     let app = test_ui::open_app(cx, &[&repo.work]);
     let account = "https://wait.test a";
-    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new() }).unwrap();
+    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new(), seal: String::new() }).unwrap();
     let read = |cx: &mut TestAppContext, page: Option<&'static str>| {
         let login =
             Login { origin: "https://wait.test".into(), username: "a".into(), note: String::new(), totp: false };
         let (tx, rx) = smol::channel::bounded(1);
         cx.spawn(async move |mut cx| {
             let result = super::read_login(&login, 1000, |_| page.map(str::to_owned), &mut cx).await;
-            tx.try_send(result.map(|s| s.password == "hidden-word")).ok();
+            tx.try_send(result.map(|(s, _)| s.password == "hidden-word")).ok();
         })
         .detach();
         rx
@@ -972,7 +972,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
             tab: Some(tab),
             term,
-            secret: Some(Secret { password: "hidden-word".into(), totp: String::new() }),
+            secret: Some(Secret { password: "hidden-word".into(), totp: String::new(), seal: String::new() }),
             scope: None,
             tab_key,
         };
@@ -1025,12 +1025,14 @@ fn the_save_bar_updates_only_the_password(cx: &mut TestAppContext) {
     use crate::logins::{Login, Secret, fake_store, for_origin, save_offered, upsert};
     cx.executor().allow_parking();
     let site = || "https://bar.test".to_owned();
-    let secret = |password: &str, totp: &str| Secret { password: password.into(), totp: totp.into() };
+    let secret = |password: &str, totp: &str| Secret { password: password.into(), totp: totp.into(), seal: String::new() };
     let login = Login { origin: site(), username: "a".into(), note: "mine".into(), totp: true };
     smol::block_on(async {
         upsert(None, login, Some(secret("old", "code"))).await.unwrap();
         save_offered(site(), "a".into(), secret("new", ""), true).await.unwrap();
-        assert_eq!(fake_store::get("", "https://bar.test a").unwrap(), secret("new", "code"));
+        let saved = fake_store::get("", "https://bar.test a").unwrap();
+        assert_eq!((saved.password.as_str(), saved.totp.as_str()), ("new", "code"));
+        assert!(!saved.seal.is_empty());
         assert!(for_origin(&site()).iter().all(|l| l.note == "mine" && l.totp));
         save_offered(site(), "b".into(), secret("other", ""), false).await.unwrap();
         assert_eq!(for_origin(&site()).len(), 2);
@@ -1087,7 +1089,7 @@ fn the_login_list_is_replaced_whole_and_keeps_its_permissions(cx: &mut TestAppCo
     let file = test_ui::config_dir().join("logins.json");
     let add = |user: &str| {
         let login = Login { origin: "https://list.test".into(), username: user.into(), note: String::new(), totp: false };
-        smol::block_on(upsert(None, login, Some(Secret { password: "x".into(), totp: String::new() }))).unwrap();
+        smol::block_on(upsert(None, login, Some(Secret { password: "x".into(), totp: String::new(), seal: String::new() }))).unwrap();
     };
     add("a");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();

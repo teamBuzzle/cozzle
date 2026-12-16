@@ -35,6 +35,8 @@ enum Guard {
     SaferChoice(&'static str),
     /// Only lowering asks.
     Higher,
+    /// For `VAULT_LOCK`: only a longer time asks.
+    Shorter,
     /// Decides what runs or where the app goes, so every value asks.
     Always,
 }
@@ -45,6 +47,9 @@ const ENGINES: &[&str] = &[
 const DEVICES: &[&str] = &["fit", "mobile", "tablet", "pc", "tv"];
 const ZOOMS: &[&str] = &["0.75", "0.9", "1", "1.1", "1.25", "1.5", "1.75"];
 const HOST_KINDS: &[&str] = &["github", "gitlab", "bitbucket", "gitea", "forgejo", "none"];
+/// How long the saved-login vault stays open.
+const VAULT_LOCK: &str = "browser.loginVaultLock";
+const VAULT_LOCKS: &[&str] = &["15m", "1h", "4h", "quit"];
 /// Longest value, so reading all of it on the card stays easy.
 const MAX_VALUE: usize = 500;
 
@@ -111,6 +116,7 @@ const RULES: &[(&str, Kind, Guard)] = {
         // Other sign-ins, and an engine cozzle downloads. `browser engine` asks too.
         ("browser.engine", Choice(st::ENGINES), Always),
         ("browser.agentLoginConfirm", Switch, Safer(true)),
+        (VAULT_LOCK, OneOf(VAULT_LOCKS), Shorter),
         ("browserSafeRendering", Choice(st::SAFE_RENDERINGS), Free),
     ]
 };
@@ -155,6 +161,7 @@ impl Guard {
                 Guard::Safer(safe) => *new != Value::Bool(safe),
                 Guard::SaferChoice(safe) => new.as_str() != Some(safe),
                 Guard::Higher => new.as_u64() < old.as_u64(),
+                Guard::Shorter => st::VaultLock::parse(new) > st::VaultLock::parse(old),
                 Guard::Always => true,
             }
     }
@@ -165,6 +172,7 @@ impl Guard {
             Guard::Safer(safe) => format!("unless {safe}"),
             Guard::SaferChoice(safe) => format!("unless {safe}"),
             Guard::Higher => "when lowered".into(),
+            Guard::Shorter => "when longer".into(),
             Guard::Always => "yes".into(),
         }
     }
@@ -316,17 +324,23 @@ impl CozzleApp {
         };
         let caller = self.caller_id(me);
         let agent = self.asker(caller, cx);
+        if !change.asks && change.key == VAULT_LOCK {
+            return self.save_vault_lock(root, change, agent, reply.clone(), window, cx);
+        }
         if !change.asks {
             return Answer::Now(self.save_setting(&root, &change, &agent, window, cx));
         }
         let what = format!("settings {} {}", if change.unset { "unset" } else { "set" }, change.key);
         let title = tr_args("app.ask.card_setting", &[("agent", &agent)]);
         let lines = change.lines(&root);
-        self.ask_first(what, title, lines, super::approval::Caller::now(caller), reply.clone(), window, cx, move |this, _, window, cx| {
+        self.ask_first(what, title, lines, super::approval::Caller::now(caller), reply.clone(), window, cx, move |this, reply, window, cx| {
             this.reload_settings(cx);
             Answer::Now(match this.plan_setting(&root, &key, value.as_deref(), project) {
                 // The card showed another old value, or the policy changed meanwhile.
                 Ok(now) if now != change => Err(format!("{key} changed while the user was asked; try again")),
+                Ok(now) if now.key == VAULT_LOCK => {
+                    return this.save_vault_lock(root, now, agent, reply.clone(), window, cx);
+                }
                 Ok(now) => this.save_setting(&root, &now, &agent, window, cx),
                 Err(error) => Err(error),
             })
@@ -336,7 +350,55 @@ impl CozzleApp {
     fn plan_setting(&self, root: &Path, key: &str, value: Option<&str>, project: bool) -> Result<Change, String> {
         let w = self.ws_index(root).ok_or("the workspace was closed")?;
         let policy = crate::policy::current();
-        plan(&self.user_settings, &self.workspaces[w].settings, |k| policy.locks(k), key, value, project)
+        let mut change = plan(&self.user_settings, &self.workspaces[w].settings, |k| policy.locks(k), key, value, project)?;
+        if change.key == VAULT_LOCK {
+            // The file may name a longer time than the one that applies.
+            change.old = json!(self.user_settings.clone().managed().vault_lock_in_use().name());
+            change.asks = Guard::Shorter.asks(&change.old, &change.new);
+        }
+        if change.key == VAULT_LOCK && change.asks {
+            let cap = policy.vault_lock_cap();
+            if cap.is_some_and(|cap| st::VaultLock::parse(&change.new) > Some(cap)) {
+                return Err(format!("{key}: the organization's policy does not allow a time that long"));
+            }
+            // The vault file keeps the approved time, so it has to be open.
+            if crate::login_vault::shared().approved().is_none() {
+                let mac = "the Keychain keeps saved logins on macOS, so this setting has no effect here";
+                let locked = "saved logins are locked; the user unlocks them in Settings > Browser > Logins";
+                return Err(if cfg!(all(target_os = "macos", not(test))) { mac } else { locked }.into());
+            }
+        }
+        Ok(change)
+    }
+
+    /// Saves `VAULT_LOCK`: first in the vault file, which takes a moment. An open vault takes a shorter time
+    /// too, or an edited settings file could bring the longer one back.
+    fn save_vault_lock(
+        &self,
+        root: PathBuf,
+        change: Change,
+        agent: String,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let lock = st::VaultLock::parse(&change.new).unwrap_or_default();
+        let asked = change.asks;
+        let approved = crate::logins::in_store(false, move || {
+            let vault = crate::login_vault::shared();
+            if asked || vault.approved().is_some_and(|now| lock < now) { vault.approve(lock) } else { Ok(()) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match approved.await {
+                Ok(()) => this
+                    .update_in(cx, |this, window, cx| this.save_setting(&root, &change, &agent, window, cx))
+                    .unwrap_or_else(|error| Err(error.to_string())),
+                Err(error) => Err(error),
+            };
+            reply.try_send(result).ok();
+        })
+        .detach();
+        Answer::Later
     }
 
     /// Saves a checked change, applies it and records it in the notifications.
@@ -390,7 +452,11 @@ impl CozzleApp {
             let target = crate::notify::Target::Settings(root.to_path_buf());
             self.alert_at(Some(target), title, super::approval::card_text(&change.lines(root).join(" · ")), false);
         }
-        let in_use = st::flat(&self.settings_for(w).to_json())[change.key].clone();
+        let settings = self.settings_for(w);
+        let in_use = match change.key {
+            VAULT_LOCK => json!(settings.vault_lock_in_use().name()),
+            key => st::flat(&settings.to_json())[key].clone(),
+        };
         let mut out = json!({
             "key": change.key,
             "scope": if change.project { "workspace" } else { "user" },
@@ -411,7 +477,9 @@ impl CozzleApp {
         }
         let w = self.ws_index(root).ok_or("the workspace was closed")?;
         let policy = crate::policy::current();
-        let in_use = st::flat(&self.settings_for(w).to_json());
+        let settings = self.settings_for(w);
+        let mut in_use = st::flat(&settings.to_json());
+        in_use.insert(VAULT_LOCK.into(), json!(settings.vault_lock_in_use().name()));
         let rows = RULES
             .iter()
             .filter(|(k, ..)| key.is_none_or(|key| key == *k))
@@ -478,6 +546,11 @@ mod tests {
         assert!(asks(&none, "checkpointLimit", Some("1")));
         assert!(!asks(&none, "checkpointLimit", Some("100")));
         assert!(!asks(&none, "terminalFontSize", Some("15")));
+        let lock = json!({"browser": {"loginVaultLock": "1h"}});
+        for (value, longer) in [(Some("15m"), false), (None, false), (Some("4h"), true), (Some("quit"), true)] {
+            assert_eq!(asks(&lock, super::VAULT_LOCK, value), longer, "{value:?}");
+        }
+        assert_eq!(super::VAULT_LOCKS, st::VaultLock::ALL.map(st::VaultLock::name));
         assert!(!asks(&none, "terminalPasteWarning", Some("true")), "no change, no card");
         // Removing a project's stricter value brings the user's weaker one back.
         let (user, project) = (json!({"bypassPermissions": true}), json!({"bypassPermissions": false}));
@@ -560,6 +633,41 @@ mod ui_tests {
         assert_eq!(user["in_use"], 11.0, "the project still wins");
         app.command(cx, Some(tab), &["settings", "unset", "terminalFontSize", "--scope", "workspace"]).unwrap();
         assert_eq!(app.read(cx, |a, _| a.settings.terminal_font_size), 18.);
+    }
+
+    #[gpui_kit::test]
+    fn the_vault_time_grows_only_with_the_users_approval(cx: &mut TestAppContext) {
+        let test = concat!(module_path!(), "::the_vault_time_grows_only_with_the_users_approval");
+        if crate::test_home::isolated(test).is_none() {
+            return;
+        }
+        let repo = test_ui::Repo::new("set-vault-lock");
+        let (app, tab) = open(cx, &repo);
+        let key = super::VAULT_LOCK;
+        let vault = crate::login_vault::shared();
+        let set = |cx: &mut TestAppContext, value| app.command_later(cx, Some(tab), &["settings", "set", key, value]);
+        let error = set(cx, "quit").try_recv().expect("answered at once").unwrap_err();
+        assert!(error.contains("locked"), "{error}");
+
+        std::fs::create_dir_all(crate::settings::test_dir()).unwrap();
+        vault.create("correct horse battery").unwrap();
+        // A longer time in the file neither applies nor hides the step from the card.
+        app.act(cx, |a, _, _| a.user_settings.browser.login_vault_lock = super::st::VaultLock::Hour4);
+        for (choice, kept) in [(Choice::Deny, "15m"), (Choice::Allow, "quit")] {
+            let rx = set(cx, "quit");
+            let (seq, detail) = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone()))).expect("a card");
+            assert!(detail.contains("15m") && detail.contains("quit") && !detail.contains("4h"), "{detail}");
+            app.act(cx, |a, _, cx| a.answer_ask(seq, choice, cx));
+            test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+            assert_eq!(rx.try_recv().expect("answered").is_ok(), kept == "quit");
+            assert_eq!(vault.approved().map(|lock| lock.name()), Some(kept));
+        }
+        // Shorter needs no card, and an edited file cannot undo it.
+        let rx = set(cx, "1h");
+        test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+        assert_eq!(rx.try_recv().expect("answered").unwrap()["value"], "1h");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()));
+        assert_eq!(vault.approved().map(|lock| lock.name()), Some("1h"));
     }
 
     #[gpui_kit::test]

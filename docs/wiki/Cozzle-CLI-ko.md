@@ -268,6 +268,9 @@ cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # open처럼 기다림
 cozzle browser device <fit|mobile|tablet|pc|tv>  # 페이지의 CSS 너비를 찍음
 cozzle browser extensions               # 설치한 확장·사용자 스크립트 목록
+cozzle browser extensions install <절대 경로>       # 폴더·.zip·.crx·.user.js. 설정에서 사용자가 정함
+cozzle browser extensions enable <id>              # 설정에서 사용자가 정함
+cozzle browser extensions disable|remove <id>      # 먼저 사용자에게 물음
 ```
 
 - `open`은 `--tab`으로 준 탭이나 비어 있는 탭에 열고, 답의 `reused`로 알려요. `--new`면 언제나 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
@@ -281,7 +284,7 @@ cozzle browser extensions               # 설치한 확장·사용자 스크립�
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
 - ref는 페이지가 바뀌면 다시 `snapshot`으로 받아요.
 - `about:` 페이지처럼 cozzle 런타임이 없는 페이지에서는 페이지 명령이 실패해요.
-- `extensions`는 목록만 봐요(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`). 설치는 사용자가 설정에서 해요.[^extensions]
+- `extensions`는 목록을 봐요(`supported`, 확장의 `id`·`name`·`version`·`enabled`·`needsConsent`·`action`, 사용자 스크립트의 `file`·`name`·`match`·`enabled`·`needsConsent`). `install`과 `enable`은 직접 설치하거나 켜지 않아요. 무엇을 읽을 수 있는지 보여 주는 화면을 설정 → 확장에 띄우고 바로 답해요. 거기서 내가 **추가**나 **허용**을 눌러야 적용돼요. 하나가 기다리는 동안 다른 요청은 거절해요.[^extensions]
 
 ### 페이지 도구 (WebMCP)
 
@@ -318,6 +321,24 @@ cozzle browser login never [--site <origin> [--off]]  # 로그인 저장을 묻�
 - 채운 뒤에는 그 페이지를 떠날 때까지 `snapshot`(칸 값은 숨김)·`text`·`wait`·`ask`·`click`·`hover`·`scroll`·`draw`·`press`·`type`·`select`·`check`·`uncheck`·`drag`·`upload`·`fill`·`perf`만 돌고, 대상은 CSS 선택자가 아니라 ref나 `text:`만 받아요. `eval`·`html`·`storage`·`console`·`network`·`tools`·`call`·`screenshot`을 비롯한 나머지는 막아요.
 - `login save`는 사용자가 에이전트에게 준 로그인을 저장해요. 비밀번호는 표준 입력으로만 받고, `--password`처럼 인자로 준 비밀값은 거절해요(다른 프로그램이 인자를 볼 수 있어요). `--totp-secret-stdin`이면 둘째 줄이 2단계 인증 비밀값이에요. 사이트는 설정 화면처럼 origin으로 저장해요.
 - `login save`는 새 항목만 만들어요. 같은 사이트·아이디가 있으면 거절해요. 있는 로그인은 `login edit`와 `login delete`로 바꾸고, 매번 내게 물어요. 저장한 비밀번호를 읽는 명령은 없고, `login edit`로 사이트를 바꿀 수 없어요. 저장할 때마다 알림에 남고, 누르면 설정 → 브라우저 → **로그인 정보**가 열려요. **에이전트가 로그인 정보를 쓸 때 묻기**가 켜져 있으면 브라우저 탭에서 허락을 받은 뒤 저장해요. 저장 허락은 채우기 허락이 아니어서, 그 계정으로 처음 `login`할 때 다시 물어요.[^logins]
+
+### SSH 로그인
+
+```
+cozzle ssh list                         # 이름·호스트·포트·사용자·방법. 비밀값은 없음
+cozzle ssh open <이름> [--sftp] [--focus]
+printf '%s' "$PASSWORD" | cozzle ssh add --name <이름> --host <호스트> --user <사용자> [--port 22] [--jump user@host:port] --password-stdin
+cozzle ssh add --name <이름> --host <호스트> --user <사용자> --key <파일> | --agent-key
+cozzle ssh edit <이름> [--name …] [--host …] [--port …] [--user …] [--jump …] [--key …] [--agent-key] [--password-stdin]
+cozzle ssh remove <이름>
+```
+
+- `open`은 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
+- **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `add`, `edit`, `remove`는 항상 나에게 물어요.
+- 원격 워크스페이스의 `tab new`나 `tab select`처럼 저장한 로그인을 시작하는 다른 명령도 똑같이 물어요.
+- `--key`와 함께 쓰면 `--password-stdin`은 키의 암호 문구예요. 인자로 준 비밀값은 거절해요.
+- 호스트, 포트, 사용자, 로그인 방법을 바꾸면 비밀값을 다시 줘야 해요.
+- 컨테이너에서는 `cozzle ssh`를 쓸 수 없어요.[^ssh-auth]
 
 ### 페이지 위에 그리기
 
@@ -535,4 +556,5 @@ cozzle notify "확인 부탁" "모바일 화면에서 결제 버튼이 잘립니
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^ssh-auth]: [src/ssh_auth.rs](../../src/ssh_auth.rs), [src/ssh_view.rs](../../src/ssh_view.rs)
 [^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

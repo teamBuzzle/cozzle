@@ -2,7 +2,21 @@
 //! and the "local only" note in panels that read local files. The ssh side is in `crate::remote`.
 
 use super::*;
+use crate::logins_view::Unlock;
 use crate::remote::Target;
+
+/// The master password field where a locked login stopped a panel.
+pub(super) struct UnlockHere {
+    unlock: Unlock,
+    error: Option<String>,
+    is_opening: bool,
+}
+
+/// Whether the panels of `ws` wait for the user to unlock the saved logins. They do not read the server
+/// then, and keep what they show.
+pub(super) fn waits_for_unlock(ws: &Workspace) -> bool {
+    ws.remote.as_ref().is_some_and(crate::ssh_auth::locked_out)
+}
 
 impl CozzleApp {
     /// Opens the address field (`user@host:/path`).
@@ -31,10 +45,31 @@ impl CozzleApp {
             return self.alert(tr("policy.off"), String::new(), false);
         }
         let text = self.remote_input.read(cx).value().to_string();
-        // ponytail: `ssh -G` runs on the UI thread; it reads only local config and returns at once.
-        let opened = Target::parse(&text)
-            .and_then(|t| crate::remote::check(&t).map(|_| t))
-            .and_then(|t| self.open_remote(t).ok_or("remote.error.invalid"));
+        let target = match Target::parse(&text) {
+            Ok(target) => target,
+            Err(key) => {
+                self.remote_ask = Some(Some(key));
+                return cx.notify();
+            }
+        };
+        let asked = target.clone();
+        // The user's ssh config can run programs of its own.
+        let checked = cx.background_spawn(async move { crate::remote::check(&asked) });
+        cx.spawn_in(window, async move |this, cx| {
+            let checked = checked.await;
+            this.update_in(cx, |this, window, cx| {
+                // Not if the user left the field or typed another address meanwhile.
+                if this.remote_ask.is_some() && this.remote_input.read(cx).value() == text.as_str() {
+                    this.remote_checked(checked.map(|()| target), window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remote_checked(&mut self, target: Result<Target, &'static str>, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = target.and_then(|t| self.open_remote(t).ok_or("remote.error.invalid"));
         match opened {
             Ok(()) => {
                 self.remote_ask = None;
@@ -56,6 +91,10 @@ impl CozzleApp {
             }
         };
         self.workspaces[w].open = true;
+        // An sftp tab there may be for another login, and an agent's tab may type a command.
+        if let Some(tab) = self.workspaces[w].tabs.first().filter(|t| t.ssh.is_none() && t.startup.is_none()) {
+            crate::ssh_auth::clicked(tab.id, None);
+        }
         self.select_tab(w, 0);
         Some(())
     }
@@ -174,6 +213,83 @@ impl CozzleApp {
         due
     }
 
+    /// Shows that the saved logins got locked, and reads the server again once they are unlocked.
+    pub(super) fn follow_vault_lock(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
+        let locked = waits_for_unlock(ws);
+        if ws.remote_files.locked == locked {
+            return;
+        }
+        ws.remote_files.locked = locked;
+        if !locked {
+            ws.remote_files.error = None;
+            ws.remote_files.polled = None;
+            ws.repos_stale = true;
+            for tab in &mut ws.tabs {
+                if matches!(tab.graph, Some(GraphState::NoRepo | GraphState::Failed(_))) {
+                    tab.graph = None;
+                }
+            }
+            self.remote_unlock = None;
+            self.remote_loads.retain(|_, read| !matches!(read, Some(Err(_))));
+            self.retry_search(cx);
+        }
+        cx.notify();
+    }
+
+    /// "Saved logins are locked" with Unlock, or the master password field after a click on it. None
+    /// while workspace `w` can sign in.
+    pub(super) fn locked_row(&self, id: &'static str, w: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        self.workspaces.get(w).filter(|ws| waits_for_unlock(ws))?;
+        let Some(here) = &self.remote_unlock else {
+            let (text, label) = (tr("logins.vault.locked_here"), tr("logins.vault.unlock"));
+            return Some(status_row((id, w), text, theme::text_muted(), label, cx, Self::ask_unlock));
+        };
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.unlock_here(window, cx));
+        let root = div().px(px(6.)).py(px(6.)).flex().flex_col().gap(px(6.)).text_size(px(theme::TEXT_SMALL));
+        let error = here.error.clone().map(|e| div().text_color(theme::deleted()).child(e));
+        Some(here.unlock.render(root, open).children(error).into_any_element())
+    }
+
+    /// Opens the master password field in the panels that wait for it.
+    pub(super) fn ask_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unlock = Unlock::new(window, cx);
+        unlock.focus(window, cx);
+        self.remote_unlock = Some(UnlockHere { unlock, error: None, is_opening: false });
+        cx.notify();
+    }
+
+    fn unlock_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(here) = self.remote_unlock.as_mut().filter(|here| !here.is_opening) else {
+            return;
+        };
+        let work = match here.unlock.open(window, cx) {
+            Ok(work) => work,
+            Err(error) => {
+                here.error = Some(error);
+                return cx.notify();
+            }
+        };
+        here.is_opening = true;
+        here.error = None;
+        cx.spawn(async move |this, cx| {
+            let opened = work.await;
+            this.update(cx, |this, cx| {
+                if let Some(here) = &mut this.remote_unlock {
+                    here.is_opening = false;
+                    here.error = opened.err();
+                }
+                this.follow_vault_lock(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// The window came back: a remote workspace reads the server now instead of at the next poll.
     pub(super) fn refresh_remote_on_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
@@ -235,6 +351,9 @@ impl CozzleApp {
     pub(super) fn remote_files_status(&self, w: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let ws = &self.workspaces[w];
         ws.remote.as_ref()?;
+        if let Some(row) = self.locked_row("files-unlock", w, cx) {
+            return Some(row);
+        }
         if let Some(error) = &ws.remote_files.error {
             return Some(error_row(("remote-files-retry", w), error, cx, move |this, cx| {
                 this.workspaces[w].remote_files.error = None;
@@ -252,6 +371,9 @@ impl CozzleApp {
         let w = self.active_workspace;
         let ws = &self.workspaces[w];
         ws.remote.as_ref()?;
+        if let Some(row) = self.locked_row("scm-unlock", w, cx) {
+            return Some(row);
+        }
         let error = ws.remote_files.error.as_ref()?;
         Some(error_row(("remote-scm-retry", w), error, cx, move |this, cx| {
             this.workspaces[w].remote_files.error = None;
@@ -510,6 +632,19 @@ fn error_row(
     cx: &Context<CozzleApp>,
     retry: impl Fn(&mut CozzleApp, &mut Context<CozzleApp>) + 'static,
 ) -> AnyElement {
+    let retry = move |this: &mut CozzleApp, _: &mut Window, cx: &mut Context<CozzleApp>| retry(this, cx);
+    status_row(id, error, theme::deleted(), tr("remote.retry"), cx, retry)
+}
+
+/// Why a panel cannot read the server, and the button that helps.
+fn status_row(
+    id: (&'static str, usize),
+    text: &str,
+    color: Rgba,
+    label: &'static str,
+    cx: &Context<CozzleApp>,
+    action: impl Fn(&mut CozzleApp, &mut Window, &mut Context<CozzleApp>) + 'static,
+) -> AnyElement {
     div()
         .min_h(px(ROW_HEIGHT))
         .flex()
@@ -521,8 +656,8 @@ fn error_row(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_color(theme::deleted())
-                .child(error.to_owned()),
+                .text_color(color)
+                .child(text.to_owned()),
         )
         .child(
             div()
@@ -536,11 +671,11 @@ fn error_row(
                 .bg(theme::control())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::control_hover()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    retry(this, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    action(this, window, cx);
                     cx.notify();
                 }))
-                .child(tr("remote.retry")),
+                .child(label),
         )
         .into_any_element()
 }

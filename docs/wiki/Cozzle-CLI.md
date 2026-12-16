@@ -270,6 +270,9 @@ cozzle browser html [css] [--max 20000]
 cozzle browser back | forward | reload  # wait like open
 cozzle browser device <fit|mobile|tablet|pc|tv>  # prints the page's CSS width
 cozzle browser extensions               # installed extensions and user scripts
+cozzle browser extensions install <absolute-path>  # folder, .zip, .crx or .user.js; you decide in Settings
+cozzle browser extensions enable <id>              # you decide in Settings
+cozzle browser extensions disable|remove <id>      # asks you first
 ```
 
 - `open` goes to the tab given with `--tab`, or to a free tab, and says so in `reused`. With `--new`, it always opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
@@ -283,7 +286,7 @@ cozzle browser extensions               # installed extensions and user scripts
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.
 - Page commands fail on pages without the cozzle runtime, such as `about:` pages.
-- `extensions` only lists items: `supported`, and for extensions `id`, `name`, `version`, `enabled` and `action`, and for user scripts `file`, `name`, `match` and `enabled`. The user installs them in Settings.[^extensions]
+- `extensions` lists items: `supported`, and for extensions `id`, `name`, `version`, `enabled`, `needsConsent` and `action`, and for user scripts `file`, `name`, `match`, `enabled` and `needsConsent`. `install` and `enable` never do it themselves: they open the view in Settings → Extensions that shows what the item can read, and answer at once. Only your click on **Add** or **Allow** there counts. While one waits, another is refused.[^extensions]
 
 ### Page tools (WebMCP)
 
@@ -320,6 +323,24 @@ cozzle browser login never [--site <origin> [--off]]  # sites where cozzle never
 - After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused.
 - `login save` stores a login the user gave the agent. The password comes only from standard input; `--password` and other secrets in arguments are refused, because other programs can see arguments. With `--totp-secret-stdin`, the second line is the two-factor secret. The site is stored as its origin, as in Settings.
 - `login save` only creates new entries. A site and username that already exist are refused; `login edit` and `login delete` change them and ask you each time. No command reads a saved password, and `login edit` cannot change the site. Each save appears in Notifications, and clicking it opens Settings → Browser → **Logins**. With **Ask before agents use saved logins** on, the save waits for your approval in the browser tab. Approving a save does not approve filling: the first `login` with that account asks again.[^logins]
+
+### SSH logins
+
+```
+cozzle ssh list                         # name, host, port, user, method; no secrets
+cozzle ssh open <name> [--sftp] [--focus]
+printf '%s' "$PASSWORD" | cozzle ssh add --name <name> --host <host> --user <user> [--port 22] [--jump user@host:port] --password-stdin
+cozzle ssh add --name <name> --host <host> --user <user> --key <file> | --agent-key
+cozzle ssh edit <name> [--name …] [--host …] [--port …] [--user …] [--jump …] [--key …] [--agent-key] [--password-stdin]
+cozzle ssh remove <name>
+```
+
+- `open` opens a terminal (or `sftp`) tab and prints its `id`. cozzle signs in; the command never returns the secret.
+- `open`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
+- Other commands that start a saved login, such as `tab new` or `tab select` in a remote workspace, ask in the same way.
+- With `--key`, `--password-stdin` gives the key's passphrase. Secrets in arguments are refused.
+- Changing the host, port, user or method needs the secret again.
+- `cozzle ssh` does not run in containers.[^ssh-auth]
 
 ### Draw on the page
 
@@ -537,4 +558,5 @@ cozzle notify "Please check" "The pay button is cut off on mobile"
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
+[^ssh-auth]: [src/ssh_auth.rs](../../src/ssh_auth.rs), [src/ssh_view.rs](../../src/ssh_view.rs)
 [^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)

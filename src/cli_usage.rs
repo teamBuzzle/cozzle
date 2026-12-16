@@ -39,6 +39,11 @@ const VALUE_FLAGS: &[&str] = &[
     "--severity",
     "--session",
     "--scope",
+    "--host",
+    "--port",
+    "--user",
+    "--key",
+    "--jump",
     "--message",
     "--mode",
     "--remote",
@@ -54,6 +59,10 @@ const VALUE_FLAGS: &[&str] = &[
     "--note",
     "--container",
 ];
+
+/// What `ssh add` and `ssh edit` change of a login. The secret comes on stdin only.
+const SSH_LOGIN: &[&str] =
+    &["--name", "--host", "--port", "--user", "--jump", "--key", "--agent-key", "--password-stdin"];
 
 /// Options of each command. The longest entry that starts the command decides, and a command without an
 /// entry takes none. `BROWSER` is added to every browser command.
@@ -96,6 +105,9 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("tab send", &["--enter", "--keys"]),
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
     ("tab move", &["--pane", "--index"]),
+    ("ssh open", &["--sftp", "--focus"]),
+    ("ssh add", SSH_LOGIN),
+    ("ssh edit", SSH_LOGIN),
     ("workspace move", &["--index"]),
     ("worktree new", &["--run", "--focus", "--agent", "--prompt", "--count"]),
     ("worktree diff", &["--stat"]),
@@ -138,6 +150,7 @@ const TEXT_FIRST: &[&str] =
 /// Commands of three words.
 const THIRD_WORD: &[(&str, &[&str])] = &[
     ("browser login", &["save", "edit", "delete", "never"]),
+    ("browser extensions", &["install", "enable", "disable", "remove"]),
     ("browser session", &["delete"]),
     ("browser engine", &["status", "use", "install", "remove"]),
 ];

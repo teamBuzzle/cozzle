@@ -147,6 +147,22 @@ pub struct Tab {
     /// Set for an agent in a container: the terminal runs the container. Not saved; dropping it removes
     /// the container.
     pub container: Option<crate::container::Running>,
+    /// Set for a tab that signs in over SSH and needs more than its workspace says.
+    pub ssh: Option<SshTab>,
+}
+
+#[derive(Default)]
+pub struct SshTab {
+    /// `ssh_auth::start` runs in the background. The program does not start yet.
+    pub starting: bool,
+    /// What that gave: the program to start now.
+    pub ready: Option<crate::ssh_auth::Launch>,
+    /// The card that asks to use the login is open. The program does not start.
+    pub asking: bool,
+    /// The user said no on that card. Saved, so a restart does not ask again.
+    pub declined: bool,
+    /// An `sftp` prompt on this login, or None for a terminal of a remote workspace. Saved.
+    pub sftp: Option<crate::ssh_logins::SshLogin>,
 }
 
 impl Tab {
@@ -206,6 +222,7 @@ impl Tab {
             run: None,
             env: Vec::new(),
             container: None,
+            ssh: None,
         }
     }
 }
@@ -483,6 +500,8 @@ pub struct RemoteFiles {
     pub error: Option<String>,
     /// When the panels last read the server on their own timer; they poll it less often.
     pub polled: Option<std::time::Instant>,
+    /// The saved login it needs was locked at the last look.
+    pub locked: bool,
 }
 
 impl Workspace {
@@ -686,6 +705,16 @@ pub fn git_at(dir: &Path) -> Command {
         let mut command = crate::background::command(cli);
         command.args(["remote-git", &target.destination()]);
         command.arg("-C").arg(dir);
+        match crate::ssh_auth::ride(&target) {
+            Ok(Some(ssh)) => {
+                command.env(crate::remote::RIDE, crate::remote::ride_json(&ssh.program, &ssh.args, &ssh.env));
+            }
+            Ok(None) => {}
+            // The CLI shows it as its error instead of connecting.
+            Err(reason) => {
+                command.env(crate::remote::RIDE, reason);
+            }
+        }
         return command;
     }
     let mut command = crate::background::command("git");

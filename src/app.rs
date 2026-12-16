@@ -55,6 +55,7 @@ mod checkpoints_view;
 mod cli_access;
 #[path = "commands.rs"]
 mod commands;
+pub(crate) use commands::base64;
 #[path = "editor_agent_view.rs"]
 mod editor_agent_view;
 #[path = "github_view.rs"]
@@ -137,6 +138,8 @@ mod problems_view;
 use lsp_view::PaletteList;
 #[path = "remote_view.rs"]
 mod remote_view;
+#[path = "ssh_view.rs"]
+mod ssh_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
 #[path = "workspace_order.rs"]
@@ -395,6 +398,7 @@ pub struct CozzleApp {
     confirm_clear_site_data: bool,
     /// 설정 > 브라우저의 로그인 정보 묶음.
     logins_panel: Entity<crate::logins_view::LoginsPanel>,
+    ssh_panel: Entity<crate::ssh_logins_view::SshPanel>,
     /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
     popups: Vec<(usize, usize, String)>,
     /// 에이전트가 마지막으로 `browser click`한 탭과 그때. 그 누름이 연 새 창은 사용자 화면을 바꾸지 않는다.
@@ -422,6 +426,8 @@ pub struct CozzleApp {
     remote_loads: std::collections::HashMap<usize, Option<remote_view::Loaded>>,
     /// Remote editor files are being checked for changes on the server.
     remote_checking: bool,
+    /// The master password field under "Saved logins are locked" of a remote workspace.
+    remote_unlock: Option<remote_view::UnlockHere>,
     /// The "Try with Several Agents" form under a repository workspace, and its task field.
     fanout_ask: Option<worktree_view::FanOut>,
     fanout_input: Entity<InputState>,
@@ -871,6 +877,7 @@ impl CozzleApp {
             settings_notice_seq: 0,
             confirm_clear_site_data: false,
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
+            ssh_panel: cx.new(|_| crate::ssh_logins_view::SshPanel::default()),
             popups: Vec::new(),
             agent_click: None,
             shown_graphs: Vec::new(),
@@ -887,6 +894,7 @@ impl CozzleApp {
             remote_input,
             remote_loads: Default::default(),
             remote_checking: false,
+            remote_unlock: None,
             fanout_ask: None,
             fanout_input,
             compare_pick: Vec::new(),
@@ -973,6 +981,7 @@ impl CozzleApp {
             }
             // CLI가 끝난 앱의 주소를 찾지 않게 앱 파일을 지운다(새로 켠 앱이 적었으면 둔다).
             crate::pty_proto::remove_endpoint(std::process::id());
+            crate::ssh_auth::stop();
             // 보통으로 끝내면 터미널 호스트의 터미널도 모두 닫는다. 업데이트로 다시 켤 때와 충돌 때만 남는다.
             if !crate::pty_client::DETACH.load(std::sync::atomic::Ordering::Relaxed) {
                 crate::pty_client::shutdown();
@@ -994,6 +1003,7 @@ impl CozzleApp {
             }
         })
         .detach();
+        self.start_ssh(window, cx);
         match crate::ipc::start() {
             Ok(server) => {
                 self.ipc_env = server.env;
@@ -1024,6 +1034,17 @@ impl CozzleApp {
                     &[("count", &count), ("url", &crate::menubar::NEW_ISSUE)],
                 ),
                 true,
+            );
+        }
+        let waiting = crate::extensions::waiting_for_consent();
+        if !waiting.is_empty() {
+            self.settings_tab = SettingsTab::Extensions;
+            let root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
+            self.push_alert(
+                root.map(crate::notify::Target::Settings),
+                tr("app.alert.extensions").into(),
+                tr_args("app.alert.extensions_body", &[("names", &waiting.join(", "))]),
+                false,
             );
         }
         self.reload_sessions(cx);
@@ -1155,6 +1176,7 @@ impl CozzleApp {
             loop {
                 let alive = this.update(cx, |this, cx| {
                     // A remote workspace is read over the network, so its panels poll less often.
+                    this.follow_vault_lock(cx);
                     if this.remote_poll_due() {
                         this.refresh_marks(cx);
                         this.refresh_repos(cx);
@@ -1274,7 +1296,7 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::Files {
+        if self.panel != Panel::Files || remote_view::waits_for_unlock(ws) {
             return;
         }
         if ws.remote.is_some() {
@@ -1756,7 +1778,7 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::SourceControl || ws.repos_busy {
+        if self.panel != Panel::SourceControl || ws.repos_busy || remote_view::waits_for_unlock(ws) {
             return;
         }
         ws.repos_busy = true;
@@ -2443,12 +2465,14 @@ impl CozzleApp {
         self.new_tab_menu = None;
     }
 
+    /// Opens a tab for the user's own click, menu or key, so it may sign in with a saved SSH login.
     fn open_tab(&mut self, workspace: usize, kind: TabKind) {
         let cwd = self.new_tab_dir(workspace, kind);
         let ws = &mut self.workspaces[workspace];
         ws.tabs.push(crate::workspace::Tab::new(kind, cwd));
         ws.open = true;
         let index = ws.tabs.len() - 1;
+        crate::ssh_auth::clicked(ws.tabs[index].id, None);
         self.select_tab(workspace, index);
     }
 
@@ -3388,6 +3412,9 @@ impl CozzleApp {
         copy.title = source.title.clone();
         copy.repo = source.repo.clone();
         copy.browser_session = source.browser_session.clone();
+        let sftp = source.ssh.as_ref().and_then(|s| s.sftp.clone());
+        copy.ssh = sftp.map(|login| crate::workspace::SshTab { sftp: Some(login), ..Default::default() });
+        crate::ssh_auth::clicked(copy.id, copy.ssh.as_ref().and_then(|s| s.sftp.as_ref()));
         self.workspaces[w].tabs.insert(t + 1, copy);
         self.select_tab(w, t + 1);
         self.focus_active(window, cx);
@@ -3477,7 +3504,7 @@ impl CozzleApp {
         entries.push(item(
             tr("app.menu.open_terminal_here"),
             move |this: &mut Self, window, cx| {
-                this.open_tab_at(TabKind::Shell, here.clone(), None, window, cx)
+                this.open_terminal_at(here.clone(), window, cx)
             },
         ));
         entries.push(separator());
@@ -3754,6 +3781,14 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// A terminal in `cwd`, from the user's own menu click.
+    fn open_terminal_at(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab_at(TabKind::Shell, cwd, None, window, cx);
+        if let Some(id) = self.active_tab_id() {
+            crate::ssh_auth::clicked(id, None);
+        }
+    }
+
     /// 지금 워크스페이스에 탭을 열고 그 탭으로 간다.
     fn open_tab_at(
         &mut self,
@@ -3812,6 +3847,7 @@ impl CozzleApp {
             }
             ws_git::FileNotice::SaveFailed { reason, raw } => {
                 let open = tab.notice_details;
+                let locked = self.workspaces.get(self.active_workspace).is_some_and(remote_view::waits_for_unlock);
                 let details = if open {
                     tr("app.file_notice.hide_details")
                 } else {
@@ -3823,7 +3859,15 @@ impl CozzleApp {
                         format!("{} · {reason}", tr("app.alert.file_save_failed")),
                         open.then(|| raw.clone()),
                     )
-                    .child(
+                    .when(locked, |d| {
+                        d.child(banner_button("file-unlock", tr("logins.vault.unlock"), true).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.jump_panel(Panel::Files, cx);
+                                this.ask_unlock(window, cx);
+                            }),
+                        ))
+                    })
+                    .when(!locked, |d| d.child(
                         banner_button("file-retry", tr("lsp.notice.retry"), true).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 if let Err((file, error)) = this.save_tab(id, cx) {
@@ -3837,7 +3881,7 @@ impl CozzleApp {
                                 cx.notify();
                             }),
                         ),
-                    )
+                    ))
                     .child(banner_button("file-details", details, false).on_click(
                         cx.listener(move |this, _, _, cx| {
                             if let Some(tab) = this.tab_mut(id) {
@@ -3994,7 +4038,7 @@ impl CozzleApp {
         entries.push(item(
             tr("term.menu.new_tab_here"),
             move |this: &mut Self, window, cx| {
-                this.open_tab_at(TabKind::Shell, here.clone(), None, window, cx)
+                this.open_terminal_at(here.clone(), window, cx)
             },
         ));
         entries.extend(path_entries(cwd, None, tr("app.menu.copy_cwd")));
@@ -4045,6 +4089,7 @@ impl CozzleApp {
             return;
         };
         let new = self.push_terminal(w, cwd);
+        crate::ssh_auth::clicked(new, None);
         self.with_layout(w, |l| l.split_pane(pane, down, new, false));
         self.focus_active(window, cx);
         cx.notify();
@@ -4509,15 +4554,9 @@ impl CozzleApp {
         let s = self.settings_for(w);
         let font = px(s.terminal_font_size);
         let remote = self.workspaces.get(w).and_then(|ws| ws.remote.clone());
-        // Restored and already open remote workspaces stop connecting once the policy turns them off.
-        if remote.is_some() && !crate::policy::current().remote_workspaces() {
-            if let Some(ws) = self.workspaces.get_mut(w) {
-                ws.remote_error = Some(tr("policy.off").to_owned());
-            }
-            return false;
-        }
         // The CLI bridge is not forwarded to a remote host: no cozzle env, agent functions or replay file.
-        let env = if remote.is_some() {
+        let local = remote.is_none() && self.workspaces.get(w).and_then(|ws| ws.tabs.get(t)).is_some_and(|t| t.ssh.is_none());
+        let env = if !local {
             Vec::new()
         } else {
             self.ipc_env.clone()
@@ -4530,28 +4569,38 @@ impl CozzleApp {
         let shell_name = shell.clone().or_else(|| std::env::var("SHELL").ok()).unwrap_or_default();
         let persistent = s.persistent_terminals;
         let root = self.workspaces.get(w).map(|ws| ws.root.clone());
+        let starts = |tab: &crate::workspace::Tab| tab.terminal.is_none() && tab.kind == TabKind::Shell;
+        if !self.workspaces.get(w).and_then(|ws| ws.tabs.get(t)).is_some_and(starts) {
+            return false;
+        }
+        // None: it is being decided in the background, a card asks the user first, or they said no.
+        let Some(ssh) = self.ssh_launch(w, t, persistent, window, cx) else {
+            return false;
+        };
         let Some(tab) = self.workspaces.get_mut(w).and_then(|ws| ws.tabs.get_mut(t)) else {
             return false;
         };
-        if tab.terminal.is_some() || tab.kind != TabKind::Shell {
-            return false;
-        }
         // A container tab runs the runtime directly: no host shell, cozzle env or terminal host
         // (its container goes with the tab, not with a restart).
         let container = tab.container.as_ref().map(|c| c.script.clone());
+        let attach_only = ssh.as_ref().is_some_and(|s| s.attach_only);
         let (env, persistent) = if container.is_some() {
             (Vec::new(), false)
         } else {
-            (env, persistent)
+            (env, persistent && !ssh.as_ref().is_some_and(|s| s.in_app))
         };
         let mut options = terminal_options(tab.cwd.clone(), engine);
         if let Some(script) = container {
             options = options.with_program(PathBuf::from("/bin/sh"), ["-c".to_owned(), script]);
-        } else if let Some(target) = &remote {
-            let (program, args) = crate::remote::terminal_command(target);
-            options = options
-                .with_program(program, args)
-                .with_cwd(WorkingDirectory::Home);
+        } else if let Some(launch) = ssh {
+            options = options.with_program(launch.program, launch.args);
+            for (key, value) in launch.env {
+                options = options.with_env(key, value);
+            }
+            // sftp keeps the project folder, for its local files.
+            if remote.is_some() {
+                options = options.with_cwd(WorkingDirectory::Home);
+            }
         } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
         }
@@ -4600,7 +4649,7 @@ impl CozzleApp {
         // Tests never start a shell or connect to the user's terminal host.
         #[cfg(test)]
         let terminal = {
-            let _ = (replay_file, persistent);
+            let _ = (replay_file, persistent, attach_only);
             let source = crate::term_activity::Tap {
                 tab: id,
                 inner: test_ui::FakePty(id),
@@ -4611,12 +4660,17 @@ impl CozzleApp {
             cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
-        let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
+        let terminal = match Self::host_source(tab, &options, replay_file, persistent, attach_only) {
             Some(inner) => {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
                 cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
+            }
+            // The terminal host went away just now: the next frame starts over, and asks.
+            None if attach_only => {
+                tab.pty = None;
+                return false;
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4643,6 +4697,7 @@ impl CozzleApp {
         options: &LocalTerminalOptions,
         cleanup: Option<PathBuf>,
         persistent: bool,
+        attach_only: bool,
     ) -> Option<crate::pty_client::HostPty> {
         if !persistent || !crate::pty_client::available() {
             return None;
@@ -4653,7 +4708,7 @@ impl CozzleApp {
         Some(crate::pty_client::HostPty {
             tab: tab.id,
             attach: tab.pty.take(),
-            spawn,
+            spawn: (!attach_only).then_some(spawn),
             cleanup,
         })
     }
@@ -4886,6 +4941,9 @@ impl CozzleApp {
 
     /// 보이는 Git 그래프 탭의 커밋을 아직 안 읽었으면 뒤에서 읽는다.
     fn ensure_graph(&mut self, cx: &mut Context<Self>) {
+        if self.workspaces.get(self.active_workspace).is_some_and(remote_view::waits_for_unlock) {
+            return;
+        }
         let Some(tab) = self
             .workspaces
             .get_mut(self.active_workspace)
@@ -5125,6 +5183,7 @@ impl CozzleApp {
             // 끝내는 중에 셸이 끝나도(exit 0) 탭을 닫지 않는다. 닫으면 저장 세션에서 빠진다.
             TerminalEvent::Exited(_) if self.quitting => return,
             TerminalEvent::Exited(status) => {
+                crate::ssh_auth::ended(self.workspaces[workspace].tabs[index].id, status.code());
                 if status.is_abnormal() && self.workspaces[workspace].remote.is_some() {
                     let key = crate::remote::exit_key(status.code());
                     self.workspaces[workspace].remote_error = Some(tr(key).to_owned());
@@ -8064,6 +8123,16 @@ impl CozzleApp {
                 )
                 .into_any_element()
         };
+        if let Some(waiting) = self.render_ssh_waiting(tab, cx) {
+            return waiting;
+        }
+        let is_ready = matches!(tab.graph, Some(GraphState::Ready(_)));
+        if tab.kind == TabKind::Graph
+            && !is_ready
+            && let Some(row) = self.locked_row("graph-unlock", self.active_workspace, cx)
+        {
+            return div().flex_1().p(px(12.)).child(row).into_any_element();
+        }
         match &tab.graph {
             Some(GraphState::Ready(view)) => view.clone().into_any_element(),
             Some(GraphState::Pick(picker)) => picker.clone().into_any_element(),
@@ -9158,6 +9227,10 @@ impl CozzleApp {
                             spawned_by: tab.spawned_by,
                             grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
+                            ssh: tab.ssh.as_ref().map(|s| crate::session::SavedSsh {
+                                declined: s.declined,
+                                sftp: s.sftp.as_ref().map(crate::ssh_logins::SshLogin::dest),
+                            }).unwrap_or_default(),
                             used: crate::workspace::Use {
                                 user: tab.used.user || tab.browser.as_ref().is_some_and(|b| b.read(cx).touched),
                                 ..tab.used.clone()
@@ -9397,6 +9470,10 @@ impl CozzleApp {
                 .as_deref()
                 .and_then(|spec| crate::remote::Target::parse(spec).ok())
         };
+        let ssh_logins = crate::ssh_logins::load();
+        let sftp_login = |tab: &crate::session::SavedTab| {
+            ssh_logins.iter().find(|l| tab.ssh.sftp.as_ref() == Some(&l.dest())).cloned()
+        };
         let restorable = |ws: &crate::session::SavedWorkspace| match &ws.remote {
             Some(_) => remote_of(ws).and_then(|t| t.root()).is_some(),
             None => ws.root.is_dir(),
@@ -9422,6 +9499,8 @@ impl CozzleApp {
                     // 그새 지워진 파일의 편집 탭도 되살리지 않되, 저장하지 않은 글이 있으면 되살린다.
                     .filter(|(_, saved)| {
                         saved.kind != TabKind::Subagent
+                            // Without its login an sftp tab would come back as a local shell.
+                            && (saved.ssh.sftp.is_none() || sftp_login(saved).is_some())
                             && (saved.kind != TabKind::Editor
                                 || saved.file.as_ref().is_some_and(|f| f.is_file())
                                 // A remote file is checked when its tab loads.
@@ -9452,6 +9531,13 @@ impl CozzleApp {
                         tab.markdown_view =
                             saved.file.as_deref().is_some_and(has_preview);
                         tab.repo = saved.repo.clone();
+                        if saved.ssh != Default::default() {
+                            tab.ssh = Some(crate::workspace::SshTab {
+                                declined: saved.ssh.declined,
+                                sftp: sftp_login(saved),
+                                ..Default::default()
+                            });
+                        }
                         tab.startup = saved
                             .resume
                             .as_ref()
@@ -9462,7 +9548,9 @@ impl CozzleApp {
                                     .and_then(crate::agent_cli::by_id)
                                     .and_then(|c| c.resume_session_command(saved.cont_id.as_deref()))
                             })
-                            .or_else(|| saved.restore.rerun.as_ref().map(|c| format!("{c}\n")));
+                            .or_else(|| saved.restore.rerun.as_ref().map(|c| format!("{c}\n")))
+                            // Text for a local shell would be typed on the server.
+                            .filter(|_| !is_remote && tab.ssh.is_none());
                         tab.replay = saved.restore.scrollback.clone();
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
@@ -10282,6 +10370,7 @@ mod tests {
             spawned_by: None,
             grants: Vec::new(),
             agents: Vec::new(),
+            ssh: Default::default(),
             used: Default::default(),
         };
         crate::session::Saved {

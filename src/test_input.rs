@@ -22,6 +22,9 @@
 //! - `scroll-log dy` / `jump-bottom` 보는 서브에이전트 진행 탭을 dy 포인트 굴리기(양수면 위로) / "맨 아래로" 누르기
 //! - `open-subagent 이름` 사이드바 서브에이전트 줄 누르기(리더 옆 칸에 보인다)
 //! - `split-tab 탭id right|down` 탭 메뉴의 오른쪽·아래에 나눠 보기 누르기
+//! - `open-vault file` create or unlock the login vault (Windows and Linux) with the password in that file
+//! - `lock-vault` lock it
+//! - `save-login` press Save on the save bar of the browser tab in front
 //! - `dump-graph 경로` 보는 그래프 탭의 상태를 JSON으로 써 두기(화면을 찍지 않고 확인하려고)
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
 //! - `graph-click 단추` 그래프 탭 툴바 단추(fetch·pull·push…)나 confirm·cancel·name-go 누르기
@@ -186,6 +189,24 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                             this.update(cx, |app, cx| app.pick_menu(&label, window, cx))
                         });
                         eprintln!("menu-pick {label}: {picked:?}");
+                    }
+                    // Creates or unlocks the login vault (Windows and Linux) with the password in that file.
+                    Some("open-vault") => {
+                        let file = line["open-vault".len()..].trim().to_owned();
+                        let opened = cx.background_executor().spawn(async move {
+                            let vault = crate::login_vault::shared();
+                            let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+                            if vault.exists() { vault.unlock(text.trim()) } else { vault.create(text.trim()) }
+                        });
+                        eprintln!("open-vault: {:?}", opened.await);
+                    }
+                    Some("lock-vault") => crate::login_vault::shared().lock(),
+                    Some("save-login") => {
+                        let _ = this.update(cx, |app, cx| {
+                            if let Some(browser) = app.active_browser() {
+                                browser.update(cx, |b, cx| b.save_offered(cx));
+                            }
+                        });
                     }
                     Some("dump-graph") => {
                         let target = line["dump-graph".len()..].trim().to_owned();
