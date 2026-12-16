@@ -67,6 +67,7 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("workspace list", Read),
         ("workspace open", Act),
         ("workspace select", Act),
+        ("workspace move", Act),
         ("workspace close", Act),
         ("worktree", Read),
         ("worktree list", Read),

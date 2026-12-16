@@ -125,6 +125,9 @@ use lsp_view::PaletteList;
 mod remote_view;
 #[path = "worktree_view.rs"]
 mod worktree_view;
+#[path = "workspace_order.rs"]
+mod workspace_order;
+use workspace_order::DraggedWorkspace;
 #[path = "container_view.rs"]
 mod container_view;
 
@@ -1940,7 +1943,7 @@ impl CozzleApp {
         if !self.git_busy.insert(repo.clone()) {
             return;
         }
-        let workspace = self.active_workspace;
+        let shown_root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
         self.git_result.remove(&repo);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1970,8 +1973,8 @@ impl CozzleApp {
                     );
                     this.git_result.insert(repo, result);
                 }
-                if let Some(ws) = this.workspaces.get_mut(workspace) {
-                    ws.repos_stale = true;
+                if let Some(w) = shown_root.and_then(|root| this.ws_index(&root)) {
+                    this.workspaces[w].repos_stale = true;
                 }
                 cx.notify();
             })
@@ -3373,6 +3376,7 @@ impl CozzleApp {
         entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
+        entries.extend(self.workspace_order_entries(workspace));
         if self.workspaces.len() > 1 {
             entries.push(separator());
             entries.push(danger(
@@ -6834,11 +6838,18 @@ impl CozzleApp {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.motion.workspace_list)
                     .flex()
                     .flex_col()
                     .gap(px(4.))
                     .px(px(8.))
                     .pb(px(8.))
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DraggedWorkspace>, _, cx| {
+                        this.drag_workspace(event, cx)
+                    }))
+                    .on_drop(cx.listener(|this, dragged: &DraggedWorkspace, _, cx| {
+                        this.drop_workspace(dragged, cx)
+                    }))
                     .children(self.remote_input_row())
                     .children(workspaces),
             )
@@ -6878,7 +6889,16 @@ impl CozzleApp {
                 this.fold_workspace(index, cx);
                 cx.notify();
             }))
-            .when(self.compare_pick.contains(&ws.root), |h| h.bg(theme::selection()))
+            .when(
+                self.compare_pick.contains(&ws.root) || self.is_dragged_workspace(index),
+                |h| h.bg(theme::selection()),
+            )
+            .on_drag(
+                DraggedWorkspace { index, root: ws.root.clone(), label: ws.name.clone().into() },
+                |dragged, grab, _, cx| {
+                    tab_motion::DragPreview::shown(dragged.label.clone(), grab, cx)
+                },
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -6947,6 +6967,7 @@ impl CozzleApp {
             .filter(|&(i, fold)| i == index && fold.running())
             .map(|(_, fold)| fold.amount(ws.open));
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(1.))
@@ -6965,6 +6986,7 @@ impl CozzleApp {
             .children(self.remote_error_row(index, ws, cx))
             .children(self.worktree_input_row(ws))
             .children(self.fanout_row(ws, cx))
+            .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
                 let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
                 let blocks: Vec<(usize, Div)> = ws

@@ -1344,6 +1344,17 @@ impl CozzleApp {
                 self.remove_workspace(w, cx);
                 Ok(Value::Null)
             }),
+            Some("move") => {
+                const USAGE: &str = "workspace move <n> --index N";
+                let from = number(2)?;
+                let to = args
+                    .flags
+                    .get("--index")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or(USAGE)?;
+                Ok(json!({ "number": self.move_workspace(from, to - 1, cx) + 1 }))
+            }
             Some(other) => Err(format!("모르는 workspace 명령입니다: {other}")),
         }
     }
@@ -1370,9 +1381,8 @@ impl CozzleApp {
                         .await;
                     reply.try_send(git_status_json(&repos, picked.as_deref())).ok();
                     this.update(cx, |this, cx| {
-                        if let Some(ws) = this.workspaces.get_mut(w)
-                            && ws.root == root
-                        {
+                        if let Some(w) = this.ws_index(&root) {
+                            let ws = &mut this.workspaces[w];
                             ws.repos = repos;
                             ws.repos_stale = false;
                             cx.notify();
@@ -1528,6 +1538,7 @@ impl CozzleApp {
                     .filled_check(op == "eval" || op == "call", cx);
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
+                let me = self.caller_id(caller);
                 let args = args.clone();
                 let shot = Shot::default();
                 let reply = if READS_VALUES.contains(&op) {
@@ -1549,6 +1560,8 @@ impl CozzleApp {
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
                         let checked = Some((tab_id, filled, shot));
+                        // Workspaces and tabs may have moved while the page answered.
+                        let caller = me.and_then(|id| this.find_tab(id));
                         this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {

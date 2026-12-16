@@ -174,6 +174,7 @@ Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (termi
 cozzle workspace list
 cozzle workspace open <path>
 cozzle workspace select <number>   # from 1
+cozzle workspace move <number> --index N  # to position N (from 1); worktrees stay under their repository
 cozzle workspace close <number>    # the last one is never closed
 ```
 

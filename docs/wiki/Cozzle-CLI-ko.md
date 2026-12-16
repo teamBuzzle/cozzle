@@ -172,6 +172,7 @@ cozzle tab send 7 --keys ctrl-c
 cozzle workspace list
 cozzle workspace open <경로>
 cozzle workspace select <번호>   # 1부터
+cozzle workspace move <번호> --index N  # N번째 자리로(1부터). worktree는 저장소 아래에 남습니다
 cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 ```
 

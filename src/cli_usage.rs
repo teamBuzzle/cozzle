@@ -57,6 +57,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("tab send", &["--enter", "--keys"]),
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
     ("tab move", &["--pane", "--index"]),
+    ("workspace move", &["--index"]),
     ("worktree new", &["--run", "--focus", "--agent", "--prompt", "--count"]),
     ("worktree diff", &["--stat"]),
     ("worktree merge", &["--close-others", "--yes"]),
