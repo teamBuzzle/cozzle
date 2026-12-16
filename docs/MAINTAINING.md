@@ -73,6 +73,7 @@ cozzle reads these formats. Each has a fixture under `tests/fixtures/agents/` an
 | Codex rollout and `session_index.jsonl` | `codex/rollout-*.jsonl`, `codex/session_index.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/subagents.rs` |
 | Codex sub-agent rollout | `codex/subagent/rollout-*.jsonl` | `src/subagents.rs` |
 | Gemini CLI, Qwen Code and GitHub Copilot CLI sessions | `gemini/chat.jsonl`, `qwen/chat.jsonl`, `copilot/workspace.yaml` | `src/agent_files.rs` |
+| Subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode | `subagents/<agent>/` | `src/subagents/other.rs` |
 
 Every contract test also runs the fixture with an unknown field and unknown records added (`sessions::fixtures::with_unknowns`): parsers must ignore what they do not know, never panic or guess a state.
 

@@ -355,7 +355,7 @@ cozzle open <파일> [--line N] [--focus]
 ## 에이전트
 
 ```
-cozzle agents [id|self]     # 그 탭 Claude Code·Codex가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령

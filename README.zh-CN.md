@@ -245,7 +245,7 @@ cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中
 | **Kiro CLI** | `kiro-cli` | 输出，开启后还有通知 | 在终端中 | — | 最近的会话 | — |
 | **Crush** | `crush` | 输出，开启后还有通知 | 在终端中 | — | 最近的会话 | — |
 
-侧边栏中的子代理只对 Claude Code 和 Codex 显示。cozzle 只在启动时通过它自己的文件交出钩子，从不修改你的代理配置或仓库。各代理的具体接入方式：[Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels)。
+侧边栏中的子代理对 Claude Code、Codex、Gemini CLI、Qwen Code、GitHub Copilot CLI 和 OpenCode 显示。cozzle 只在启动时通过它自己的文件交出钩子，从不修改你的代理配置或仓库。各代理的具体接入方式：[Agent support levels](docs/wiki/AI-Agents.md#agent-support-levels)。
 
 ## 面向代理的 cozzle CLI
 

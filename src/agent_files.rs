@@ -288,7 +288,7 @@ impl Homes {
 
     /// The real path of a `Layout::user` place.
     pub fn place(&self, rel: &str) -> PathBuf {
-        for (prefix, dir) in [(".config/", &self.config), (".copilot/", &self.copilot)] {
+        for (prefix, dir) in [(".config/", &self.config), (".local/share/", &self.data), (".copilot/", &self.copilot)] {
             if let Some(rest) = rel.strip_prefix(prefix) {
                 return dir.join(rest);
             }
@@ -503,13 +503,25 @@ fn gemini_chat(path: &Path) -> Option<(String, String)> {
     Some((head["sessionId"].as_str()?.to_owned(), title))
 }
 
+/// The folder of the Gemini CLI chats started in `cwd`.
+pub fn gemini_chats(homes: &Homes, cwd: &Path) -> Option<PathBuf> {
+    let dir = homes.home.join(".gemini");
+    let projects = small_json(&dir.join("projects.json"), MAX_INDEX)?;
+    let name = projects["projects"][cwd.to_str()?].as_str().filter(|n| plain_name(n))?;
+    Some(dir.join("tmp").join(name).join("chats"))
+}
+
+/// The folder of the Qwen Code chats started in `cwd`.
+pub fn qwen_chats(homes: &Homes, cwd: &Path) -> PathBuf {
+    sessions::project_dir_in(&homes.home.join(".qwen/projects"), cwd).join("chats")
+}
+
 /// `~/.qwen/projects/<folder with '-'>/chats/<session>.jsonl`, with the title in `<session>.title.json`.
 fn qwen(homes: &Homes, roots: &[PathBuf]) -> Vec<Session> {
     static READ: VersionCache<Option<(PathBuf, Option<String>)>> = VersionCache::new();
-    let projects = homes.home.join(".qwen/projects");
     let mut out = Vec::new();
     for root in roots {
-        let chats = entries(&sessions::project_dir_in(&projects, root).join("chats"));
+        let chats = entries(&qwen_chats(homes, root));
         let records = chats
             .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "jsonl") && p.is_file());
