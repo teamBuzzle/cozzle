@@ -252,6 +252,28 @@ struct SignInMemory {
 }
 
 impl SignInMemory {
+    /// The newest submit counts, so a bar for an older one closes.
+    fn submit(&mut self, submitted: Submitted) {
+        // A password typed into a field that looked like an account on an earlier step.
+        self.typed.take_if(|t| submitted.is_password(&t.username));
+        self.offer = None;
+        self.submitted = Some(submitted);
+    }
+
+    /// The account of `submitted`, from every source (`logins::account_of`). The bar shows it in clear, so
+    /// it is never one of the passwords: then the user fills it in.
+    fn account_for(
+        &self,
+        submitted: &Submitted,
+        saved: &[crate::logins::Login],
+    ) -> Option<zeroize::Zeroizing<String>> {
+        let earlier = self.typed.as_ref().filter(|t| t.origin == submitted.origin).map(|t| t.username.as_str());
+        let account =
+            crate::logins::account_of(&submitted.origin, &submitted.username, earlier, submitted.form, saved)?;
+        let account = zeroize::Zeroizing::new(account);
+        Some(if submitted.is_password(&account) { Default::default() } else { account })
+    }
+
     /// The tab moved to `url` (`commit`: a new document). Returns the submit that led there.
     fn moved(&mut self, commit: bool, url: &str, now: std::time::Instant) -> Option<Submitted> {
         self.expire(now);
@@ -292,10 +314,19 @@ struct Submitted {
     url: String,
     username: zeroize::Zeroizing<String>,
     password: zeroize::Zeroizing<String>,
+    /// Other passwords on the form (the current one of a change), to tell a username from a password.
+    others: Vec<zeroize::Zeroizing<String>>,
     form: crate::logins::Form,
     /// An agent acted on or scripted the document: the script sent no secrets.
     agent: bool,
     at: std::time::Instant,
+}
+
+impl Submitted {
+    fn is_password(&self, name: &str) -> bool {
+        let is_name = |p: &zeroize::Zeroizing<String>| p.trim() == name.trim();
+        !name.trim().is_empty() && (is_name(&self.password) || self.others.iter().any(is_name))
+    }
 }
 
 /// Reads a login-world message. Only https top-level documents count, and the origin comes from the
@@ -316,10 +347,18 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
         _ => zeroize::Zeroizing::default(),
     };
     let (username, password) = (text("username"), text("password"));
+    let others = match value.remove("others") {
+        Some(serde_json::Value::Array(all)) => all
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(text) => Some(zeroize::Zeroizing::new(text)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let is_short = username.chars().count() <= USERNAME_MAX;
     let username = zeroize::Zeroizing::new(if is_short { username.trim().to_owned() } else { String::new() });
-    // The bar shows the username in clear, so it must never be the password.
-    let username = if username.as_str() == password.trim() { Default::default() } else { username };
     let at = std::time::Instant::now();
     let is = |key: &str| value.get(key) == Some(&serde_json::Value::Bool(true));
     let agent = is("agent");
@@ -329,6 +368,7 @@ fn sign_in(body: &str, frame_url: &str, main: bool) -> Option<SignIn> {
             url: String::new(),
             username,
             password,
+            others,
             form: crate::logins::Form { is_new: is("isNew"), is_change: is("isChange"), bare: is("bare") },
             agent,
             at,
@@ -2202,16 +2242,14 @@ impl Browser {
         drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
     }
 
-    /// Takes in what the user did on a sign-in or sign-up form. The newest submit counts, so a bar for an
-    /// older one closes.
+    /// Takes in what the user did on a sign-in or sign-up form.
     fn signed_in(&mut self, sign_in: SignIn, window: &mut Window, cx: &mut Context<Self>) {
         match sign_in {
             SignIn::Submitted(mut sign_in) => {
                 // The address the tab shows, which follows in-page moves; the frame's
                 // request address may lag behind it and look like a move.
                 sign_in.url = self.url(cx);
-                self.sign_in.offer = None;
-                self.sign_in.submitted = Some(sign_in);
+                self.sign_in.submit(sign_in);
                 self.forget_after(SUBMIT_FRESH, cx);
             }
             SignIn::Unclear => {
@@ -2266,16 +2304,13 @@ impl Browser {
         let agent = sign_in.agent || crate::extensions::injects_into(&sign_in.url);
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
-        let typed = self.sign_in.typed.as_ref();
-        let earlier = typed.filter(|t| t.origin == sign_in.origin).map(|t| t.username.as_str());
-        let account =
-            crate::logins::account_of(&sign_in.origin, &sign_in.username, earlier, sign_in.form, &saved);
-        let Some(account) = account.map(zeroize::Zeroizing::new) else {
+        let Some(account) = self.sign_in.account_for(&sign_in, &saved) else {
             return;
         };
         // A locked vault names no saved account the user did not type.
         let is_unlocked = crate::logins::unlocked();
-        let is_typed = account == sign_in.username || earlier == Some(account.as_str());
+        let is_typed =
+            account == sign_in.username || self.sign_in.typed.as_ref().is_some_and(|t| t.username == account);
         sign_in.username = if is_unlocked || is_typed { account } else { Default::default() };
         let offer = |same: Option<bool>| {
             crate::logins::offer(&sign_in.origin, &sign_in.username, agent, &saved, &never, |_| same)
@@ -5033,9 +5068,6 @@ mod tests {
         assert!(submitted(body, "https://bank.test/login", false).is_none());
         assert!(submitted(r#"{"kind":"focus","password":"pw"}"#, "https://a.test", true).is_none());
         assert!(submitted(r#"{"kind":"submitted","username":"me"}"#, "https://a.test", true).is_none());
-        // A username that is the password is left for the user to fill in.
-        let same = submitted(r#"{"kind":"submitted","username":"pw","password":" pw"}"#, "https://a.test", true);
-        assert!(same.unwrap().username.is_empty());
         // An agent-touched document reports no secrets and still counts, to suppress the bar.
         let agent = submitted(r#"{"kind":"submitted","agent":true}"#, "https://a.test", true);
         let agent = agent.unwrap();
@@ -5101,6 +5133,58 @@ mod tests {
         assert!(offer.keeps(later, "https://a.test/welcome"));
         assert!(!offer.keeps(later, "https://a.test/shop"));
         assert!(!bar("me", &[]).keeps(later, "https://b.test/"), "another site");
+    }
+
+    /// Two pages: what looked like an account on the first is a password on the second.
+    #[test]
+    fn a_password_is_never_offered_as_the_username() {
+        use super::{SignIn, SignInMemory};
+        let page = "https://a.test/join";
+        let first = |name: &str| {
+            let body = serde_json::json!({ "kind": "username", "username": name }).to_string();
+            let Some(SignIn::Username(typed)) = super::sign_in(&body, page, true) else {
+                panic!("a username");
+            };
+            SignInMemory { typed, ..Default::default() }
+        };
+        let second = |username: &str, password: &str, others: &[&str]| {
+            let body = serde_json::json!({
+                "kind": "submitted", "username": username, "password": password, "others": others, "isNew": true,
+            });
+            let Some(SignIn::Submitted(submitted)) = super::sign_in(&body.to_string(), page, true) else {
+                panic!("a submit");
+            };
+            submitted
+        };
+        // [typed on the first page, username on the second, password, other passwords, account, still remembered]
+        for (typed, username, password, others, account, kept) in [
+            ("me", "", "pw", &[][..], "me", true),
+            ("pw", "", "pw", &[], "", false),
+            ("pw", "", " pw ", &[], "", false),
+            ("old", "", "pw", &["old"], "", false),
+            ("pw", "me", "pw", &[], "me", false),
+            ("me", "pw", "pw", &[], "", true),
+            ("me", "old", "pw", &["old "], "", true),
+        ] {
+            let case = format!("{typed:?}, {username:?}, {password:?}, {others:?}");
+            let mut memory = first(typed);
+            memory.submit(second(username, password, others));
+            assert_eq!(memory.typed.is_some(), kept, "{case}");
+            let submitted = memory.submitted.take().expect("just submitted");
+            assert_eq!(memory.account_for(&submitted, &[]).expect("an offer").as_str(), account, "{case}");
+        }
+        // A name that comes in after the submit, and a saved account that is the password.
+        let submitted = second("", "pw", &[]);
+        assert!(first("pw").account_for(&submitted, &[]).expect("an offer").is_empty());
+        let saved = [crate::logins::Login {
+            origin: "https://a.test".into(),
+            username: "pw".into(),
+            note: String::new(),
+            totp: false,
+        }];
+        let mut reset = second("", "pw", &[]);
+        reset.form.bare = true;
+        assert!(SignInMemory::default().account_for(&reset, &saved).expect("an offer").is_empty());
     }
 
     /// Nothing of a sign-in stays behind: not after its time, and not on another site. An answered bar and

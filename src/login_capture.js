@@ -187,6 +187,8 @@
       kind: "submitted",
       username: username(inputs, password.field, isNew),
       password: password.field.value,
+      // The current password of a change: only compared with the username, never offered.
+      others: filled.map((i) => i.value).filter((v) => v !== password.field.value),
       isNew,
       isChange: password.isChange,
       // Only passwords on the form: a reset, not a sign-up whose account was not found.

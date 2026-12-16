@@ -108,10 +108,10 @@ const pw = (v, o) => ({ type: "password", v, ...o });
 const text = (name, v, o) => ({ name, v, ...o });
 
 // [shape, fields, account, password, flags]
-const NEW = { isNew: true, isChange: false, bare: false };
-const OLD = { isNew: false, isChange: false, bare: false };
-const CHANGE = { isNew: true, isChange: true, bare: true };
-const RESET = { isNew: true, isChange: false, bare: true };
+const NEW = { others: [], isNew: true, isChange: false, bare: false };
+const OLD = { others: [], isNew: false, isChange: false, bare: false };
+const CHANGE = { others: ["c"], isNew: true, isChange: true, bare: true };
+const RESET = { others: [], isNew: true, isChange: false, bare: true };
 const offered = [
   ["sign-in", [text("email", "a@b.c", { type: "email" }), pw("p")], "a@b.c", "p", OLD],
   ["sign-in with an unnamed field", [text("field1", "me"), pw("p")], "me", "p", OLD],
