@@ -1515,7 +1515,7 @@ impl CozzleApp {
         caller: Option<(usize, usize)>,
         confirm: bool,
         reply: Reply,
-        checked: Option<(usize, bool)>,
+        checked: Option<(usize, bool, Shot)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
@@ -1593,9 +1593,9 @@ impl CozzleApp {
         // Every command that reads or acts on the page first asks whether a saved login was filled
         // in this document, then runs again with the answer. One allowlist decides what may run
         // there (`browser::allowed_after_fill`), so a command added later stays locked until listed.
-        let filled = match checked {
-            _ if NO_PAGE_READ.contains(&op) => false,
-            Some((id, filled)) if id == tab_id => filled,
+        let (filled, shot) = match checked {
+            _ if NO_PAGE_READ.contains(&op) => (false, Shot::default()),
+            Some((id, filled, shot)) if id == tab_id => (filled, shot),
             Some(_) => {
                 return Answer::Now(Err(
                     "명령을 확인하는 동안 대상 탭이 바뀌었습니다. 다시 하세요".into(),
@@ -1610,9 +1610,10 @@ impl CozzleApp {
                 let timeout = args.number("--timeout", 15_000);
                 let webview = webview_key(&browser, cx);
                 let args = args.clone();
+                let shot = Shot::default();
                 let reply = if READS_VALUES.contains(&op) {
                     let browser = browser.clone();
-                    unless_filled(reply, move |cx| browser.read(cx).fills(), cx)
+                    unless_filled(reply, shot.clone(), move |cx| browser.read(cx).fills(), cx)
                 } else {
                     reply
                 };
@@ -1628,7 +1629,7 @@ impl CozzleApp {
                         Err(_) => true,
                     };
                     let answer = this.update_in(cx, |this, window, cx| {
-                        let checked = Some((tab_id, filled));
+                        let checked = Some((tab_id, filled, shot));
                         this.browser_command(&args, caller, confirm, reply.clone(), checked, window, cx)
                     });
                     let result = match answer {
@@ -1873,7 +1874,7 @@ impl CozzleApp {
                 _ => Answer::Now(Err("upload <파일 칸 ref|css> <파일>…".into())),
             },
             "screenshot" => {
-                self.screenshot_reply(&browser, args, timeout, reply, cx);
+                self.screenshot_reply(&browser, args, timeout, reply, shot, cx);
                 Answer::Later
             }
             "dialog" => Answer::Now(self.dialog_command(&browser, args, cx)),
@@ -2194,11 +2195,12 @@ impl CozzleApp {
         args: &Args,
         timeout: u64,
         reply: Reply,
+        shot: Shot,
         cx: &mut Context<Self>,
     ) {
         #[cfg(not(script_world))]
         {
-            let _ = (browser, args, timeout, cx);
+            let _ = (browser, args, timeout, shot, cx);
             reply
                 .try_send(Err("screenshot needs macOS or Windows".into()))
                 .ok();
@@ -2216,20 +2218,12 @@ impl CozzleApp {
             let answer = measure.map(|js| browser.read(cx).eval(&js, cx));
             let self_browser = browser.clone();
             let browser = browser.clone();
+            let taken = shot.clone();
             let shoot = move |rect, clipped: bool, cx: &mut App| {
                 browser.read(cx).screenshot(
                     rect,
                     move |result| {
-                        let result = result.map(|path| {
-                            let mut out = json!({ "path": path.display().to_string() });
-                            if clipped {
-                                out["clipped"] = json!(format!(
-                                    "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                                ));
-                            }
-                            out
-                        });
-                        reply.try_send(result).ok();
+                        reply.try_send(result.map(|path| shot_answer(path, clipped, &taken))).ok();
                     },
                     cx,
                 )
@@ -2283,16 +2277,7 @@ impl CozzleApp {
                 // from the page, before any cap applies.
                 #[cfg(target_os = "linux")]
                 let result = stitch_page(&browser, n("h"), n("vh"), n("y"), timeout, cx).await;
-                let result = result.map(|(path, clipped)| {
-                    let mut out = json!({ "path": path.display().to_string() });
-                    if clipped {
-                        out["clipped"] = json!(format!(
-                            "페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"
-                        ));
-                    }
-                    out
-                });
-                failed.try_send(result).ok();
+                failed.try_send(result.map(|(path, clipped)| shot_answer(path, clipped, &shot))).ok();
             })
             .detach();
         }
@@ -3208,10 +3193,25 @@ fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> Login
 /// and no login is filled into a marked one.
 const READS_VALUES: [&str; 6] = ["html", "storage", "console", "network", "snapshot", "screenshot"];
 
+/// The file the screenshot code saved for this command. Page scripts make most answers, so a path in an
+/// answer never names a file to delete.
+type Shot = std::rc::Rc<std::cell::RefCell<Option<std::path::PathBuf>>>;
+
+/// The answer for a saved screenshot, which is also noted in `shot`.
+#[cfg(script_world)]
+fn shot_answer(path: std::path::PathBuf, clipped: bool, shot: &Shot) -> Value {
+    let mut out = json!({ "path": path.display().to_string() });
+    if clipped {
+        out["clipped"] = json!(format!("페이지가 길어 위에서 {MAX_SHOT_HEIGHT}px까지만 찍었습니다"));
+    }
+    shot.replace(Some(path));
+    out
+}
+
 /// A reply that passes an answer on only if no login was filled since now. The check before a read and the
 /// read itself are two scripts, so a fill can land between them. `fills` counts up when a fill starts, which
-/// also holds when the page has moved on by the time the answer is here.
-fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
+/// also holds when the page has moved on by the time the answer is here. A dropped screenshot is deleted.
+fn unless_filled(reply: Reply, shot: Shot, fills: impl Fn(&App) -> u64 + 'static, cx: &App) -> Reply {
     let before = fills(cx);
     let (guarded, answer) = smol::channel::bounded::<Result<Value, String>>(1);
     cx.spawn(async move |cx| {
@@ -3219,8 +3219,7 @@ fn unless_filled(reply: Reply, fills: impl Fn(&App) -> u64 + 'static, cx: &App) 
             return;
         };
         if cx.update(|cx| fills(cx)) != before {
-            // A screenshot is a file by now.
-            if let Some(path) = result.as_ref().ok().and_then(|v| v["path"].as_str()) {
+            if let Some(path) = shot.take() {
                 std::fs::remove_file(path).ok();
             }
             result = Err("a saved login was filled into the page during this command, so its result was dropped. Take a snapshot and go on".into());
