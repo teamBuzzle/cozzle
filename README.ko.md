@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막고, macOS 15부터는 우클릭 → 열기로도 열리지 않아요. 위 설치 명령과 Homebrew는 내려받은 파일의 격리 표시를 지우니 이 단계가 필요 없어요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요.
 
-**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요.
+**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치하려면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `.deb`(Ubuntu 24.04 이상, Debian 13)나 `.rpm`(Fedora 44 이상)을 받아 `sudo apt install ./cozzle_*.deb` 또는 `sudo dnf install ./cozzle-*.rpm`을 실행하세요([자세히](docs/wiki/Getting-Started-ko.md#deb-rpm으로-설치하기-linux)).
 
 **Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
@@ -139,6 +139,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
         <li>커서 줄을 누가, 언제, 어느 커밋에서 바꿨는지 보여 줘요.</li>
         <li>20MB까지 편집하고 50MB까지 읽기 전용으로 열어요. 입력이 느려질 만한 곳에서는 긴 줄 바꿈과 언어 서버를 꺼요.</li>
         <li>이미지는 확대·축소와 애니메이션을 지원하는 뷰어로 열려요. 크기, 색상, 카메라, 촬영일, 위치 같은 세부사항도 보여요. SVG는 그림과 글을 오가며 볼 수 있어요. 동영상(MP4, MOV, WebM)도 같은 뷰어에서 재생하고 길이, 코덱, 프레임 속도, 비트레이트를 보여 줘요. 제목, 만든 사람, 키워드, 촬영일을 바꾸거나 위치를 지우는 일은 <code>cozzle media</code> 명령으로 해요.</li>
+        <li>터미널에 나온 이미지 경로에 포인터를 잠시 두면 옆에 그림이 보이고, ⌘클릭하면 뷰어로 열려요.</li>
         <li>오류는 쉬운 말과 할 일로 알려 줘요. 파일이 디스크에서 바뀌면 <b>디스크에서 다시 읽기</b>나 <b>내 변경 유지</b>, 저장에 실패하면 <b>다시 시도</b>. 저장하지 않은 탭은 표시가 붙고 닫을 때 먼저 물어요.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md">더 보기 →</a></p>

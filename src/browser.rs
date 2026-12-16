@@ -261,6 +261,13 @@ fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
     })
 }
 
+/// Whether an update can still be offered for a sign-in of `age` that ended on `before`, now that the store
+/// answered and the tab is at `now`.
+fn still_offered(age: std::time::Duration, before: &str, now: &str) -> bool {
+    let site = crate::logins::origin_of(before);
+    age <= SUBMIT_FRESH && site.is_some() && site == crate::logins::origin_of(now)
+}
+
 /// The save-password bar under the address bar.
 struct SaveOffer {
     offer: crate::logins::Offer,
@@ -897,6 +904,8 @@ pub struct Browser {
     /// A sign-in the user submitted, waiting for the page to move.
     submitted: Option<Submitted>,
     save_offer: Option<SaveOffer>,
+    /// How many times a saved login was put into this tab, for reads that overlap a fill.
+    fills: u64,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -1374,6 +1383,7 @@ impl Browser {
             marks: Default::default(),
             submitted: None,
             save_offer: None,
+            fills: 0,
             _pump: pump,
             _address: address_sub,
         }
@@ -1721,6 +1731,10 @@ impl Browser {
         }
     }
 
+    pub fn fills(&self) -> u64 {
+        self.fills
+    }
+
     /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
     /// 별도 스크립트 세계에서 맨 위 문서에만 넣는다. 답(JSON 글)에는 비밀값이 없다.
     pub fn fill_saved(
@@ -1730,6 +1744,7 @@ impl Browser {
         submit: bool,
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
+        self.fills += 1;
         #[cfg(not(script_world))]
         {
             let url = self.url(cx);
@@ -1909,6 +1924,23 @@ impl Browser {
     fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
         self.login_menu = false;
         let secret = crate::logins::secret(&login.origin, &login.username);
+        let login = login.clone();
+        cx.spawn(async move |this, cx| {
+            let secret = secret.await;
+            this.update(cx, |this, cx| this.fill_read(&login, secret, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The second half of `fill_login`. The store may have kept the user waiting, so `fill_saved` checks the
+    /// page as it is now.
+    fn fill_read(
+        &mut self,
+        login: &crate::logins::Login,
+        secret: Result<crate::logins::Secret, String>,
+        cx: &mut Context<Self>,
+    ) {
         let answer = secret.and_then(|secret| {
             let fill = Fill::Login {
                 username: &login.username,
@@ -1963,7 +1995,7 @@ impl Browser {
 
     /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar
     /// shown a while ago closes, since the user went on.
-    fn page_moved(&mut self, commit: bool, cx: &App) {
+    fn page_moved(&mut self, commit: bool, cx: &mut Context<Self>) {
         let url = self.url(cx);
         if self
             .save_offer
@@ -1986,19 +2018,38 @@ impl Browser {
         if !crate::policy::current().saved_logins() || !crate::logins::unlocked() {
             return;
         }
-        let offer = crate::logins::offer(
-            &sign_in.origin,
-            &sign_in.username,
-            agent,
-            &crate::logins::load(),
-            &crate::logins::never_list(),
-            |login| {
-                let mut saved = crate::logins::secret(&login.origin, &login.username).ok()?;
-                let same = saved.password == *sign_in.password;
-                saved.wipe();
-                Some(same)
-            },
-        );
+        let saved = crate::logins::load();
+        let never = crate::logins::never_list();
+        let offer = |same: Option<bool>| {
+            crate::logins::offer(&sign_in.origin, &sign_in.username, agent, &saved, &never, |_| same)
+        };
+        // Only a saved login whose password may differ needs the store.
+        if offer(Some(false)) != Some(crate::logins::Offer::Update) {
+            let offer = offer(None);
+            self.show_offer(offer, sign_in, url);
+            return;
+        }
+        let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
+        cx.spawn(async move |this, cx| {
+            let Ok(saved) = read.await else {
+                return;
+            };
+            let is_new = saved.password != *sign_in.password;
+            drop(saved);
+            this.update(cx, |this, cx| {
+                // The page may have its own sign-in or bar by now.
+                let is_free = this.save_offer.is_none() && this.submitted.is_none();
+                if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
+                    this.show_offer(Some(crate::logins::Offer::Update), sign_in, url);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_offer(&mut self, offer: Option<crate::logins::Offer>, sign_in: Submitted, url: String) {
         self.save_offer = offer.map(|offer| SaveOffer {
             offer,
             origin: sign_in.origin,
@@ -2016,53 +2067,31 @@ impl Browser {
             return;
         };
         let updated = offer.offer == crate::logins::Offer::Update;
-        let result = (|| {
-            let mut secret = crate::logins::Secret {
-                password: offer.password.to_string(),
-                totp: String::new(),
-            };
-            let saved = crate::logins::for_origin(&offer.origin)
-                .into_iter()
-                .find(|l| l.username == offer.username);
-            // An update keeps the note and the two-factor secret.
-            let Some(login) = saved.filter(|_| updated) else {
-                let login = crate::logins::Login {
-                    origin: offer.origin.clone(),
-                    username: offer.username.clone(),
-                    note: String::new(),
-                    totp: false,
-                };
-                return crate::logins::upsert(None, login, Some(secret));
-            };
-            match crate::logins::secret(&login.origin, &login.username) {
-                Ok(mut saved) => {
-                    secret.totp = std::mem::take(&mut saved.totp);
-                    saved.wipe();
-                }
-                Err(error) => {
-                    secret.wipe();
-                    return Err(error);
-                }
+        let mut secret = crate::logins::Secret::default();
+        secret.password.push_str(&offer.password);
+        let saving =
+            crate::logins::save_offered(offer.origin.clone(), offer.username.clone(), secret, updated);
+        cx.spawn(async move |this, cx| {
+            let result = saving.await;
+            let (origin, username) = (offer.origin.clone(), offer.username.clone());
+            if result.is_ok() {
+                crate::audit::event(
+                    None,
+                    "login.save",
+                    serde_json::json!({ "site": origin, "account": username }),
+                );
             }
-            let old = (login.origin.clone(), login.username.clone());
-            crate::logins::upsert(Some((&old.0, &old.1)), login, Some(secret))
-        })();
-        let (origin, username) = (offer.origin.clone(), offer.username.clone());
-        if result.is_ok() {
-            crate::audit::event(
-                None,
-                "login.save",
-                serde_json::json!({ "site": origin, "account": username }),
-            );
-        }
-        let error = result.as_ref().err().cloned();
-        self.save_offer = offer.answered(result);
-        cx.emit(LoginSaved {
-            origin,
-            username,
-            updated,
-            error,
-        });
+            let error = result.as_ref().err().cloned();
+            this.update(cx, |this, cx| {
+                if this.save_offer.is_none() {
+                    this.save_offer = offer.answered(result);
+                }
+                cx.emit(LoginSaved { origin, username, updated, error });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -4550,6 +4579,18 @@ mod tests {
         assert!(crate::logins::agent_allowed("https://ask.test", "a"));
         assert!(!crate::logins::agent_allowed("https://ask.test", "b"));
         assert!(!crate::logins::agent_allowed("https://other.ask.test", "a"));
+    }
+
+    #[test]
+    fn a_late_store_answer_offers_nothing_on_another_site() {
+        use std::time::Duration;
+        let now = Duration::from_secs(1);
+        assert!(super::still_offered(now, "https://a.test/in", "https://a.test/home"));
+        for page in ["https://b.test/", "http://a.test/", "https://x.a.test/", "about:blank"] {
+            assert!(!super::still_offered(now, "https://a.test/in", page), "{page}");
+        }
+        assert!(!super::still_offered(now, "about:blank", "about:blank"));
+        assert!(!super::still_offered(Duration::from_secs(61), "https://a.test/in", "https://a.test/"));
     }
 
     #[test]
