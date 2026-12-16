@@ -191,6 +191,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `permission.answer` | `tool`, `answer`(`allow`, `allow_session`, `deny`, `pick`), `agent`(서브 에이전트 종류 또는 `null`) | 권한·질문 카드에 답함 |
 | `cli.approval` | `what`(명령과 설정·대상), `decision`(`allowed_once`, `denied`, `unanswered`) | 보호를 약하게 하는 설정 변경처럼 `cozzle` 명령이 요청 카드에서 답을 기다림 |
 | `cli.git` | `command`(예: `git push`) | 허용한 `cozzle git` 명령이 실행됨 |
+| `cli.action` | `action` | 명령이 앱 동작을 실행함(`cozzle action run`) |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |

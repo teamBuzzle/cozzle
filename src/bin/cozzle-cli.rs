@@ -249,7 +249,7 @@ fn main() -> ExitCode {
     }
     i18n::set(settings::Settings::load().language);
     // A password among the arguments gets its own message before the options are checked.
-    let saves_login = args.len() > 2 && args[..3] == ["browser", "login", "save"];
+    let saves_login = args.len() > 2 && args[..2] == ["browser", "login"] && matches!(args[2].as_str(), "save" | "edit");
     let reviewed = if saves_login && args.iter().any(secret_in_argv) {
         Err(i18n::tr("cli.login_password_argv").into())
     } else {
@@ -294,7 +294,8 @@ fn main() -> ExitCode {
         },
         Some("browser")
             if args.get(1).map(String::as_str) == Some("login")
-                && args.get(2).map(String::as_str) == Some("save") =>
+                && (args.get(2).map(String::as_str) == Some("save")
+                    || args.get(2).map(String::as_str) == Some("edit") && args.iter().any(|a| a == "--password-stdin")) =>
         {
             use std::io::IsTerminal as _;
             let stdin = std::io::stdin();

@@ -535,7 +535,10 @@ fn the_file_list_marks_changes_and_its_menu_creates_renames_and_copies(cx: &mut 
     let outside = Folder::new("panel-files-outside");
     std::fs::write(outside.0.join("keep.txt"), "x\n").unwrap();
     let keep = outside.0.join("keep.txt");
-    app.act(cx, move |a, _, cx| a.trash_file(&keep, cx));
+    app.act(cx, move |a, _, cx| {
+        let root = a.workspaces[0].root.clone();
+        assert!(a.trash_file(&root, &keep, cx).is_err());
+    });
     assert!(outside.0.join("keep.txt").is_file());
     let last = app.read(cx, |a, _| a.alerts.first().map(|al| al.title.clone()));
     assert_eq!(last.as_deref(), Some(tr("app.files.failed")));
@@ -645,7 +648,7 @@ fn a_browser_that_failed_to_start_is_not_retried_on_every_frame(cx: &mut TestApp
     // With no browser open, clearing site data says a browser is needed.
     app.act(cx, |a, _, cx| {
         a.confirm_clear_site_data = true;
-        a.clear_site_data(cx);
+        assert!(a.clear_site_data(cx).is_err());
     });
     let alert = app.read(cx, |a, _| a.alerts.first().map(|al| (al.title.clone(), al.body.clone())));
     let expected = (tr("app.site_data.clear_failed").to_owned(), tr("app.site_data.need_browser").to_owned());

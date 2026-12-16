@@ -36,7 +36,7 @@ pub(super) struct DebugUi {
     pub(super) notice: Option<String>,
     configs: Vec<Launch>,
     picked: usize,
-    watches: Vec<String>,
+    pub(super) watches: Vec<String>,
     expanded: HashSet<i64>,
     /// The breakpoint whose condition the condition field edits.
     selected: Option<(PathBuf, u32)>,
@@ -186,6 +186,40 @@ impl CozzleApp {
         self.debug.picked = self.debug.picked.min(self.debug.configs.len().saturating_sub(1));
     }
 
+    /// What F5, a restart or a stop is about now: lines for a card, and everything that decides it.
+    pub(super) fn debug_next(&self, action: &str) -> Result<(Vec<String>, String), String> {
+        let last = self.debug.last.as_ref().map(|(root, launch, _)| (root.clone(), launch.clone()));
+        let (root, launch) = match (action, self.debug.live().is_some()) {
+            // Continues or ends what runs already.
+            ("debug-start" | "debug-stop", true) | ("debug-restart", _) => last.ok_or_else(|| tr("debug.no_config").to_owned())?,
+            ("debug-start", false) => {
+                let (root, file) = (self.debug_root()?, self.active_file());
+                let path = config::launch_file(&root);
+                let configs = match std::fs::metadata(&path) {
+                    Ok(meta) if meta.len() > 1024 * 1024 => return Err("launch.json: too large".into()),
+                    Ok(_) => {
+                        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                        config::parse(&text, &root, file.as_deref())?
+                    }
+                    Err(_) => file.and_then(|f| config::current_file(&f, &root)).into_iter().collect(),
+                };
+                let picked = self.debug.picked.min(configs.len().saturating_sub(1));
+                (root, configs.into_iter().nth(picked).ok_or_else(|| tr("debug.no_config").to_owned())?)
+            }
+            _ => return Err(tr("debug.no_config").into()),
+        };
+        let mut lines = vec![launch.name.clone()];
+        match &launch.target {
+            config::Target::Launch { program, args, cwd, env, .. } => {
+                lines.extend([format!("{program} {args:?}"), format!("cd {cwd}")]);
+                // Values can be secrets.
+                lines.extend((!env.is_empty()).then(|| format!("env {}", env.keys().cloned().collect::<Vec<_>>().join(" "))));
+            }
+            config::Target::Attach { .. } => lines.push(launch.summary()),
+        }
+        Ok((lines, launch.fingerprint(&root)))
+    }
+
     /// F5: continues a paused session, or starts the picked configuration.
     pub(super) fn debug_start(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.debug.live().cloned() {
@@ -299,13 +333,13 @@ impl CozzleApp {
         cx.notify();
     }
 
-    fn sync_breakpoints(&self, file: &Path) {
+    pub(super) fn sync_breakpoints(&self, file: &Path) {
         if let Some(session) = self.debug.live() {
             session.sync_breakpoints(file);
         }
     }
 
-    fn sync_watches(&self) {
+    pub(super) fn sync_watches(&self) {
         if let Some(session) = self.debug.live() {
             session.set_watches(self.debug.watches.clone());
         }
@@ -825,7 +859,13 @@ impl CozzleApp {
                 allowed @ (Decision::Allowed | Decision::AllowedForTab) => {
                     let for_tab = allowed == Decision::AllowedForTab;
                     if let Some(caller) = caller_id.filter(|_| for_tab) {
-                        this.update(cx, |this, _| this.debug.eval_grants.insert(caller)).ok();
+                        // The answer is about the program on the card, not one that started meanwhile.
+                        this.update(cx, |this, _| {
+                            if this.debug.session.as_ref().is_some_and(|now| Arc::ptr_eq(now, &session)) {
+                                this.debug.eval_grants.insert(caller);
+                            }
+                        })
+                        .ok();
                     }
                     audit(if for_tab { "allowed_tab" } else { "allowed_once" });
                     run_eval(session, expression, reply);

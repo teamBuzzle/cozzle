@@ -698,6 +698,28 @@ fn dont_save_closes_without_writing(cx: &mut TestAppContext) {
     assert!(app.read(cx, move |a, _| a.find_tab(id).is_none()));
 }
 
+/// One folder can be open twice. The unsaved file is in the second copy.
+#[gpui_kit::test]
+fn closing_one_of_two_workspaces_on_a_folder_asks_about_its_own_tabs(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-twin");
+    let (app, _) = open(cx, &dir);
+    let id = unsaved(&app, cx, &dir, "a.txt");
+    let root = dir.0.clone();
+    app.act(cx, move |a, _, cx| {
+        a.workspaces.insert(0, crate::workspace::Workspace::open(root));
+        a.active_workspace = 1;
+        a.remove_workspace(1, cx);
+        assert_eq!(a.workspaces.len(), 2, "asks first");
+        assert!(a.close_prompt.take().is_some_and(|then| a.tabs_to_confirm(&then).0 == [id]));
+    });
+    let root = dir.0.clone();
+    app.act(cx, move |a, window, cx| {
+        let then = super::CloseThen::Workspace { root, ids: vec![id] };
+        a.apply_close_answer(then, &[id], true, 1, window, cx)
+    });
+    assert!(app.read(cx, move |a, _| a.workspaces.len() == 1 && a.find_tab(id).is_none()));
+}
+
 #[gpui_kit::test]
 fn cancel_in_the_close_question_keeps_everything(cx: &mut TestAppContext) {
     let dir = Folder::new("close-cancel");
@@ -705,7 +727,7 @@ fn cancel_in_the_close_question_keeps_everything(cx: &mut TestAppContext) {
     let id = unsaved(&app, cx, &dir, "a.txt");
     let root = dir.0.clone();
     app.act(cx, move |a, window, cx| {
-        a.apply_close_answer(super::CloseThen::Workspace(root), &[id], true, 2, window, cx)
+        a.apply_close_answer(super::CloseThen::Workspace { root, ids: vec![id] }, &[id], true, 2, window, cx)
     });
     assert!(app.read(cx, move |a, _| a.find_tab(id).is_some() && a.workspaces.len() == 1));
 }

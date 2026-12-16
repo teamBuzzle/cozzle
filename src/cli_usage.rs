@@ -47,6 +47,12 @@ const VALUE_FLAGS: &[&str] = &[
     "--title",
     "--body",
     "--base",
+    "--if",
+    "--include",
+    "--exclude",
+    "--new-username",
+    "--note",
+    "--container",
 ];
 
 /// Options of each command. The longest entry that starts the command decides, and a command without an
@@ -77,15 +83,20 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("git reword", &["--repo", "--message"]),
     ("git squash", &["--repo", "--message"]),
     ("git resolve", &["--repo", "--with"]),
+    ("files new", &["--folder"]),
+    ("files replace", &["--regex", "--case", "--word", "--include", "--exclude"]),
     ("pr create", &["--title", "--body", "--base", "--draft"]),
+    ("debug break", &["--if", "--off"]),
+    ("notifications read", &["--all"]),
     ("issue list", &["--mine", "--search"]),
     ("tab list", &["--reusable", "--kind", "--url"]),
-    ("tab new", &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction"]),
+    ("tab new", &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction", "--container"]),
     ("tab split", &["--direction"]),
     ("tab run", &["--keys"]),
     ("tab send", &["--enter", "--keys"]),
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
     ("tab move", &["--pane", "--index"]),
+    ("workspace move", &["--index"]),
     ("worktree new", &["--run", "--focus", "--agent", "--prompt", "--count"]),
     ("worktree diff", &["--stat"]),
     ("worktree merge", &["--close-others", "--yes"]),
@@ -102,6 +113,12 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("browser dialog", &["--text"]),
     ("browser login", &["--account", "--submit"]),
     ("browser login save", &["--site", "--username", "--password-stdin", "--totp-secret-stdin"]),
+    (
+        "browser login edit",
+        &["--site", "--username", "--new-username", "--note", "--password-stdin", "--totp-secret-stdin"],
+    ),
+    ("browser login delete", &["--site", "--username"]),
+    ("browser login never", &["--site", "--off"]),
     ("browser otp", &["--account", "--submit"]),
     ("browser draw", &["--label", "--color"]),
     ("browser console", &["--clear"]),
@@ -113,7 +130,13 @@ const BROWSER: &[&str] = &["--tab", "--name", "--timeout"];
 
 /// Commands whose next word is the user's text, so a single `help` there is text too.
 const TEXT_FIRST: &[&str] =
-    &["search", "notify", "debug eval", "browser type", "browser eval", "browser ask"];
+    &["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask"];
+
+/// Commands of three words.
+const THIRD_WORD: &[(&str, &[&str])] = &[
+    ("browser login", &["save", "edit", "delete", "never"]),
+    ("browser session", &["delete"]),
+];
 
 /// Commands that take text which may start with one dash (`browser fill #n -x`).
 const DASH_TEXT: &[&str] = &["browser fill", "browser select", "browser draw", "browser call", "settings set"];
@@ -248,7 +271,7 @@ impl Args {
                     lines(guide, group, Some(sub)).next().is_some()
                         || OPTIONS.iter().any(|(c, _)| *c == command.join(" "))
                 }
-                _ => starts(command, "browser login save") && command.len() == 3,
+                [..] => command.len() == 3 && THIRD_WORD.iter().any(|(c, subs)| starts(command, c) && subs.contains(&command[2].as_str())),
             }
     }
 
@@ -277,7 +300,7 @@ fn rest_start(words: &[String]) -> Option<usize> {
         }
         Some("notify") => Some(2),
         Some("search") => Some(1),
-        Some("debug") if words.get(1).map(String::as_str) == Some("eval") => Some(2),
+        Some("debug") if matches!(words.get(1).map(String::as_str), Some("eval" | "watch" | "unwatch")) => Some(2),
         _ => None,
     }
 }

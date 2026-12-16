@@ -129,7 +129,7 @@ Security rules, because the agent must never hold the user's credentials:
 - Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
 - On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it.
 - Check login state with `cozzle browser cookies` (includes HttpOnly) and leave cookies unchanged, because editing or deleting them signs the user out.
-- When you save credentials the user gave you, pass the password only on stdin with `--password-stdin` as shown above, never as an argument, in a file or in a log, because arguments are visible to other processes; do not repeat it back to the user. `login save` only creates new entries (an existing site and username is refused); to edit, delete or read saved passwords, ask the user (Settings > Browser > Logins). Each save is recorded in the in-app notifications; with "Ask before agents use saved logins" on it waits for the user's approval (open the site in a browser tab first), and the first `login` with that account asks again.
+- When you save credentials the user gave you, pass the password only on stdin with `--password-stdin` as shown above, never as an argument, in a file or in a log, because arguments are visible to other processes; do not repeat it back to the user. `login save` only creates new entries (an existing site and username is refused); change or delete one with `login edit|delete`, only when user asked for it (asks user each time). Saved passwords cannot be read. Each save is recorded in the in-app notifications; with "Ask before agents use saved logins" on it waits for the user's approval (open the site in a browser tab first), and the first `login` with that account asks again.
 </saved_logins>
 
 <passkeys>
@@ -183,7 +183,8 @@ cozzle browser open <url> [--split] [--new] [--name <name>] [--session <name>] [
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
 cozzle browser info                       # url of the page shown now (not a load still in progress), title, tools (number of page tools)
 cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session), tools
-cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first)
+cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first); asks user
+cozzle browser clear-data                 # all cookies and site data, every session; asks user
 cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
 cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
@@ -210,6 +211,8 @@ cozzle browser dialog accept|dismiss [--text <text>]  # answer the open one, els
 cozzle browser downloads                  # url, saved path, state (OS Downloads folder)
 cozzle browser logins | login [--account <username>] [--submit] | otp [--submit]  # login --submit completes username-first forms; result: submitted|needs-2fa
 printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin [--totp-secret-stdin]  # new entries only; 2FA secret on line 2
+cozzle browser login edit --site <origin> --username <username> [--new-username <name>] [--note <text>] [--password-stdin [--totp-secret-stdin]] | login delete --site <origin> --username <username>  # asks user; password on stdin as in save; site cannot change
+cozzle browser login never [--site <origin> [--off]]  # sites never offered to save login; no --site: list
 cozzle browser draw box|highlight <ref|css> [--label <text>]
 cozzle browser draw rect|ellipse <x> <y> <w> <h> [--label <text>]
 cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label <text>]
@@ -226,6 +229,7 @@ Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
 cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace)
 cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
+cozzle tab new --container claude|codex   # agent in isolated container on this workspace; asks user; id null: user is asked about image too
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
@@ -238,15 +242,15 @@ cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
 cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
-cozzle workspace list | open <path> | select <n> | close <n>
+cozzle workspace list | open <path> | select <n> | close <n> | move <n> --index N   # worktrees stay under their repo; returns the final number; user can reorder: `list` right before using <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # id: claude, codex, gemini, qwen, copilot, opencode, cursor-agent, goose, kiro-cli; amp, aider, crush only without --prompt. start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
 cozzle worktree list                      # branch, path, changes, workspace (null when not open), base, fanout (group id)
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
-cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here
-cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
-cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
+cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here; asks user
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
+cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash)
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
@@ -290,9 +294,17 @@ cozzle git stash [pop|apply|drop <stash>|branch <stash> <name>]
 cozzle git conflicts | resolve <path> --with ours|theirs|both | resolved <path>
 cozzle git continue|skip|abort
 cozzle git init | ignore <path>
+cozzle files new <path> [--folder] | rename <path> <name> | copy|move <path> <folder> | trash <path> | reveal <path>  # this workspace only; open tabs follow; asks user, except reveal
+cozzle files replace <text> <new> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # whole workspace; globs comma-separated; files with unsaved edits skipped (unsaved); asks user
+cozzle notifications list | read <id>|--all | clear  # read, clear ask user
+cozzle language list | install|retry <id> | trust|untrust [folder] | local on|off  # language servers; local: servers inside workspaces; asks user: install, retry, trust, local on
+cozzle update status | install | restart  # cozzle itself; install, restart ask user; look for version: action run check-for-updates
+cozzle action list                        # every palette/menu/shortcut action: action, label, available, asks_user, use (command to use instead)
+cozzle action run <action>                # acts on view user has in front; prefer specific command
 cozzle panel <files|scm|search|problems|debug|agent [id]|notifications|settings>  # sessions = agent panel's sessions tab
 cozzle debug status|stack|vars           # the user's debug session: state (starting|running|stopped|ended), reason, at {path,line}; stack frames; the selected frame's scopes and variables
 cozzle debug eval <expression>           # evaluates in the selected frame; asks the user first, shown in their debug console
+cozzle debug breakpoints | break <file>:<line> [--if <condition>|--off] | watch|unwatch <expression>  # --if and watch ask user
 cozzle notify <title> [body]
 cozzle guide                              # this guide; <command> --help: usage of that command only
 </command_reference>

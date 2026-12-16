@@ -231,7 +231,7 @@ What the vault cannot stop, because a program running as you can do it on these 
 
 On macOS the Keychain and the code signature cover these cases, which is why macOS keeps using the Keychain.
 
-When an agent saves a login you gave it (`cozzle browser login save`), the password travels only on the command's standard input and then over the local `cozzle` connection (127.0.0.1, with the per-run token that only cozzle terminals get) to the app, which writes it to the Keychain. cozzle refuses passwords given as command arguments, because other programs can see arguments. The password is not put in the command's output, notifications or error messages, and cozzle clears its copies from memory after the save. Agents can only add new logins: a site and username that already exist are refused, and there is no agent command to edit, delete or read saved passwords.
+When an agent saves a login you gave it (`cozzle browser login save`), the password travels only on the command's standard input and then over the local `cozzle` connection (127.0.0.1, with the per-run token that only cozzle terminals get) to the app, which writes it to the Keychain. cozzle refuses passwords given as command arguments, because other programs can see arguments. The password is not put in the command's output, notifications or error messages, and cozzle clears its copies from memory after the save. No agent command reads a saved password. Changing or deleting a saved login (`login edit`, `login delete`) waits for your approval each time, and its site cannot change, so a saved password never moves to another site.
 
 | File | Contents |
 |---|---|
