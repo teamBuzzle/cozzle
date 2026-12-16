@@ -154,7 +154,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md#이미지-보기">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="터미널의 파일 경로 아래에 결제 화면 미리보기가 뜨고, 그 옆 이미지 뷰어에는 해 질 녘 산 사진과 세부사항이 보이는 화면"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="터미널에서 스크립트가 저장한 스크린샷 목록을 보여 주고 마지막 파일 경로 아래에 쇼핑몰 페이지 미리보기가 뜨며, 그 옆 이미지 뷰어에는 해 질 녘 산 그림과 크기, 촬영일, 카메라가 보이는 화면"></td>
   </tr>
   <tr>
     <td valign="top">

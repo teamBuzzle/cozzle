@@ -154,7 +154,7 @@ brew install --cask teambuzzle/cozzle/cozzle
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">更多 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="终端里的文件路径下方显示结账页面的预览，旁边的图像查看器显示一张日落群山的照片及其详细信息"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="终端里的脚本列出它保存的截图，最后一个文件路径下方显示商店页面的预览，旁边的图像查看器显示一张日落群山的图片及其尺寸、拍摄日期和相机"></td>
   </tr>
   <tr>
     <td valign="top">

@@ -154,7 +154,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Mehr →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Im Terminal erscheint unter dem Dateipfad die Vorschau einer Bezahlseite; daneben zeigt die Bildansicht ein Foto von Bergen bei Sonnenuntergang mit seinen Details"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Im Terminal listet ein Skript die gespeicherten Screenshots auf, und unter dem letzten Dateipfad erscheint die Vorschau einer Shop-Seite; daneben zeigt die Bildansicht ein Bild von Bergen bei Sonnenuntergang mit Größe, Aufnahmedatum und Kamera"></td>
   </tr>
   <tr>
     <td valign="top">

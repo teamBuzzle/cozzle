@@ -154,7 +154,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">En savoir plus →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Dans le terminal, l'aperçu d'une page de paiement s'affiche sous le chemin du fichier ; à côté, la visionneuse montre une photo de montagnes au coucher du soleil avec ses détails"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="Dans le terminal, un script liste les captures qu'il a enregistrées et l'aperçu d'une page de boutique s'affiche sous le dernier chemin ; à côté, la visionneuse montre une image de montagnes au coucher du soleil avec sa taille, sa date de prise de vue et l'appareil photo"></td>
   </tr>
   <tr>
     <td valign="top">

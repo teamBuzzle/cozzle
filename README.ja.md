@@ -154,7 +154,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">詳しく →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="ターミナルのファイルパスの下に購入画面のプレビューが出て、隣の画像ビューアに夕暮れの山の写真と詳細が表示されている画面"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="ターミナルでスクリプトが保存したスクリーンショットの一覧を表示し、最後のファイルパスの下にショップページのプレビューが出て、隣の画像ビューアに夕暮れの山の画像とサイズ、撮影日、カメラが表示されている画面"></td>
   </tr>
   <tr>
     <td valign="top">

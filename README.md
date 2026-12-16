@@ -153,7 +153,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">More →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="In the terminal, a preview of a checkout page shows under its file path; next to the terminal, the image viewer shows a photo of mountains at sunset with its details"></td>
+    <td valign="top"><img src="assets/screenshots/features/images.png" width="480" alt="In the terminal, a script lists the screenshots it saved, and a preview of a shop page shows under the last file path; next to the terminal, the image viewer shows a picture of mountains at sunset with its size, date taken and camera"></td>
   </tr>
   <tr>
     <td valign="top">
