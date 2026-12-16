@@ -16,6 +16,7 @@ use crate::browser::Browser;
 use crate::code_editor;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
+use crate::media_view::MediaView;
 use crate::menu::{self, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
@@ -73,6 +74,9 @@ mod app_action_tests;
 #[cfg(test)]
 #[path = "app_panel_tests.rs"]
 mod app_panel_tests;
+#[cfg(test)]
+#[path = "app_media_tests.rs"]
+mod app_media_tests;
 #[path = "scm_view.rs"]
 mod scm_view;
 #[path = "search_view.rs"]
@@ -3454,7 +3458,7 @@ impl CozzleApp {
                 }
                 let real = dunce::canonicalize(&path).ok();
                 crate::file_ops::rename(&root, &path, &name)
-                    .map(|to| self.follow_move(&path, real, &to))
+                    .map(|to| self.follow_move(&path, real, &to, cx))
             }
             FileEdit::Create { dir, is_dir } => crate::file_ops::create(&root, &dir, &name, is_dir)
                 .map(|made| {
@@ -3468,7 +3472,7 @@ impl CozzleApp {
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
     /// 편집 탭은 실제 경로를 쓰므로 `from_real`은 옮기기 전에 구해 둔다.
-    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path) {
+    fn follow_move(&mut self, from: &Path, from_real: Option<PathBuf>, to: &Path, cx: &mut Context<Self>) {
         use crate::file_ops::repath;
         let to_real = dunce::canonicalize(to).ok();
         for ws in &mut self.workspaces {
@@ -3481,6 +3485,22 @@ impl CozzleApp {
                     let moved = repath(file, a, b);
                     if let Some(parent) = moved.parent() {
                         tab.cwd = parent.to_path_buf();
+                    }
+                    let is_picture = crate::remote::locate(&moved).is_none() && crate::media::is_svg(&moved);
+                    match tab.media.clone() {
+                        // An SVG that became another kind of text.
+                        Some(_) if tab.editor.is_some() && !is_picture => {
+                            tab.media = None;
+                            tab.markdown_view = false;
+                        }
+                        Some(media) => media.update(cx, |media, cx| {
+                            media.set_path(&moved);
+                            media.reload(cx);
+                        }),
+                        None if tab.editor.is_some() && is_picture => {
+                            tab.media = Some(cx.new(|cx| MediaView::new(&moved, cx)));
+                        }
+                        None => {}
                     }
                     tab.file = Some(moved);
                 }
@@ -3501,7 +3521,7 @@ impl CozzleApp {
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
                 self.file_clip = None;
-                self.follow_move(&from, real, &to);
+                self.follow_move(&from, real, &to, cx);
             }
             if dir != root {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
@@ -3911,8 +3931,12 @@ impl CozzleApp {
                 (w, t)
             }
             None => {
+                let is_media = !remote && crate::media::is_media(&path);
                 let text = if remote {
                     None
+                } else if is_media {
+                    // A viewer says itself what is wrong with a file; only an SVG has text to edit.
+                    read_svg_text(&path)
                 } else {
                     Some(ws_git::read_text(&path)?)
                 };
@@ -3927,6 +3951,7 @@ impl CozzleApp {
                 let cwd = path
                     .parent()
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
+                let media = is_media.then(|| cx.new(|cx| MediaView::new(&path, cx)));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
                 let reuse = preview
                     .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
@@ -3945,13 +3970,14 @@ impl CozzleApp {
                 tab.title = None;
                 tab.dirty = false;
                 tab.preview = preview;
-                tab.markdown_view = code_editor::is_markdown(&path);
+                tab.markdown_view = has_preview(&path);
                 tab.modified = if remote {
                     None
                 } else {
                     ws_git::modified_time(&path)
                 };
                 tab.editor = editor;
+                tab.media = media;
                 tab.file = Some(path);
                 if remote {
                     tab.file_notice = None;
@@ -4028,11 +4054,25 @@ impl CozzleApp {
         else {
             return;
         };
-        if tab.kind != TabKind::Editor || tab.editor.is_some() {
+        if tab.kind != TabKind::Editor || tab.editor.is_some() || tab.media.is_some() {
             return;
         }
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
+        if crate::remote::locate(&file).is_none() && crate::media::is_media(&file) {
+            let media = cx.new(|cx| MediaView::new(&file, cx));
+            let modified = ws_git::modified_time(&file);
+            if let Some(tab) = self.tab_mut(id) {
+                tab.media = Some(media);
+                tab.modified = modified;
+            }
+            let is_recovered = recovered.is_some();
+            match recovered.or_else(|| read_svg_text(&file)) {
+                Some(text) => self.install_editor(id, &file, text, modified, is_recovered, window, cx),
+                None => self.focus_active(window, cx),
+            }
+            return;
+        }
         if recovered.is_none() && crate::remote::locate(&file).is_some() {
             return self.load_remote_editor(id, file, window, cx);
         }
@@ -4129,11 +4169,12 @@ impl CozzleApp {
             .workspaces
             .iter()
             .flat_map(|ws| ws.tabs.iter())
-            .filter(|tab| tab.editor.is_some())
+            .filter(|tab| tab.editor.is_some() || tab.media.is_some())
             .filter_map(|tab| {
                 let file = tab.file.clone()?;
                 let now = ws_git::modified_time(&file)?;
-                (tab.modified.is_some_and(|seen| seen != now))
+                // A viewer also waits for a file that was missing.
+                (tab.modified.map_or(tab.media.is_some(), |seen| seen != now))
                     .then_some((tab.id, file, now, tab.dirty))
             })
             .collect();
@@ -4145,6 +4186,12 @@ impl CozzleApp {
                 tab.modified = Some(now);
                 if dirty {
                     tab.file_notice = Some(ws_git::FileNotice::Changed);
+                }
+                if let Some(media) = tab.media.clone() {
+                    media.update(cx, |media, cx| media.reload(cx));
+                }
+                if tab.editor.is_none() {
+                    continue;
                 }
             }
             if dirty {
@@ -4225,6 +4272,9 @@ impl CozzleApp {
         tab.dirty = false;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
+        if let Some(media) = tab.media.clone() {
+            media.update(cx, |media, cx| media.reload(cx));
+        }
         self.workspaces[w].repos_stale = true;
         Ok(())
     }
@@ -5142,6 +5192,9 @@ impl CozzleApp {
                 }
                 return;
             }
+            Some(tab) if shown_media(tab).is_some() => {
+                shown_media(tab).map(|m| m.read(cx).focus.clone())
+            }
             Some(tab) if tab.editor.is_some() && !tab.markdown_view => {
                 tab.editor.as_ref().map(|e| e.read(cx).focus_handle(cx))
             }
@@ -5611,7 +5664,7 @@ impl CozzleApp {
 
 // ── 공통 조각 ────────────────────────────────────────────────
 
-fn icon(name: &str, size: f32, color: Rgba) -> Svg {
+pub(crate) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(size))
@@ -6415,6 +6468,20 @@ fn folder_dot_tip(own: Option<char>) -> &'static str {
         Some(code) => status_mark(code).2,
         None => "files.status.contains",
     }
+}
+
+/// Whether a text file also has a rendered view, with the "View | Edit" switch.
+fn has_preview(path: &Path) -> bool {
+    code_editor::is_markdown(path) || crate::media::is_svg(path) && crate::remote::locate(path).is_none()
+}
+
+/// The viewer an image file's tab shows now, or None while an SVG is edited as text.
+fn shown_media(tab: &crate::workspace::Tab) -> Option<&Entity<MediaView>> {
+    tab.media.as_ref().filter(|_| tab.editor.is_none() || tab.markdown_view)
+}
+
+fn read_svg_text(path: &Path) -> Option<String> {
+    crate::media::is_svg(path).then(|| ws_git::read_text(path).ok()).flatten()
 }
 
 fn display_path(path: &Path) -> String {
@@ -7586,8 +7653,18 @@ impl CozzleApp {
         if let Some(error) = self.browser_failed.get(&tab.id) {
             return self.render_browser_failed(tab.id, error, cx);
         }
+        if let Some(media) = shown_media(tab) {
+            let can_edit = tab.editor.is_some();
+            return div()
+                .flex_1()
+                .min_h(px(0.))
+                .relative()
+                .child(media.clone())
+                .when(can_edit, |d| d.child(self.render_markdown_switch(true, false, cx)))
+                .into_any_element();
+        }
         if let Some(editor) = &tab.editor {
-            let markdown = tab.file.as_deref().is_some_and(code_editor::is_markdown);
+            let markdown = tab.file.as_deref().is_some_and(has_preview);
             let markdown_shown = markdown && tab.markdown_view;
             let body = if markdown_shown {
                 let base = tab.file.as_deref().and_then(Path::parent);
@@ -7835,7 +7912,7 @@ impl CozzleApp {
             return;
         };
         if let Some(tab) = self.tab_mut(id)
-            && tab.file.as_deref().is_some_and(code_editor::is_markdown)
+            && tab.file.as_deref().is_some_and(has_preview)
         {
             tab.markdown_view = view;
         }
@@ -9118,7 +9195,7 @@ impl CozzleApp {
                         tab.file = saved.file.clone();
                         tab.preview = saved.preview;
                         tab.markdown_view =
-                            saved.file.as_deref().is_some_and(code_editor::is_markdown);
+                            saved.file.as_deref().is_some_and(has_preview);
                         tab.repo = saved.repo.clone();
                         tab.startup = saved
                             .resume

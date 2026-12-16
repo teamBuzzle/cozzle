@@ -141,7 +141,7 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 - After opening a fix, bug location or review line, `notify` the user what to look at.
 - The user may have unsaved edits in that tab. Before you change the same file on disk, ask them to save (⌘S).
 - To check your edits for errors, run `cozzle diagnostics --severity error` after the file is open in an editor tab (`cozzle open <file>`) and the servers had a few seconds to answer; aim for 0 rows, because they are the problems the user sees.
-- Files over 20 MB open read-only, files over 50 MB and non-text files do not open.
+- Files over 20 MB open read-only, files over 50 MB and non-text files do not open. Images (png, jpg, gif, webp, svg, bmp, ico, tiff, heic, avif) open in a viewer with their size and camera details, so use `cozzle open` to show the user a picture.
 - `.md`/`.mdx` open as a rendered view; the user switches with the View | Edit toggle (top right) or ⇧⌘V. To show a line, ask them to switch to Edit or name the heading.
 </files>
 
@@ -250,6 +250,7 @@ cozzle agents [id|self]                   # subagents of that tab's Claude Code 
 cozzle agent config
 cozzle settings [list|get <key>] [--scope user|workspace|policy]  # no scope: effective (default < user < workspace < policy; `managed` lists what the organization fixed, do not ask to change it); workspace: only overridden keys; keys as in settings.json (terminalFontSize, browser.zoom)
 cozzle search <query>                     # git grep in this workspace
+cozzle media info <file>                  # image in this workspace: format, dimensions, size, color, title, camera, location, ...; `problem` when it cannot be shown
 cozzle diagnostics [--file <path>] [--severity error|warning]  # problems the language servers and linters report for files open in editor tabs: file, line, column (1-based), severity, source, message; --severity: least severe level listed; --file errors when that file is not open
 cozzle checkpoint list                    # this workspace's turn checkpoints, newest first: id, tab (a key, not a tab id), this_tab (taken in your tab), at_ms, prompt, files_changed_since, commit
 cozzle checkpoint diff <id>               # files changed since: status (A created, D deleted, M changed), path from the repository root

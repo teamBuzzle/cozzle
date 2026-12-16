@@ -78,6 +78,8 @@ pub struct Tab {
     pub file: Option<PathBuf>,
     /// 편집 탭의 글. 처음 보일 때 파일을 읽어 만든다.
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
+    /// The picture of an image file. An SVG has `editor` too, and `markdown_view` picks which one shows.
+    pub media: Option<gpui_kit::Entity<crate::media_view::MediaView>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
     /// 미리보기 탭. 파일 목록에서 한 번 누른 파일을 열고, 다른 파일을 누르면 그 자리에 바뀐다.
@@ -159,6 +161,7 @@ impl Tab {
             repo: None,
             file: None,
             editor: None,
+            media: None,
             dirty: false,
             preview: false,
             markdown_view: false,
