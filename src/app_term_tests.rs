@@ -476,3 +476,35 @@ fn a_save_that_fails_in_the_close_question_keeps_the_tab(cx: &mut TestAppContext
     assert!(app.read(cx, move |a, _| a.find_tab(id).is_some()));
     assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), crate::i18n::tr("app.close.save_failed"));
 }
+
+/// Any output can carry image commands, also that of a remote host or a container. Only pixels sent
+/// in the output itself are drawn: a command that names a local file or shared memory is refused,
+/// and the file it names stays.
+#[gpui_kit::test]
+fn an_image_command_draws_sent_pixels_but_never_opens_local_files(cx: &mut TestAppContext) {
+    use super::commands::base64;
+    let dir = Folder::new("term-image");
+    // A name the protocol lets a terminal delete after it reads the file.
+    let file = dir.0.join("tty-graphics-protocol-pixels");
+    std::fs::write(&file, [255u8; 16]).unwrap();
+    let (app, id) = open(cx, &dir);
+    let images = |cx: &mut TestAppContext| {
+        app.read(cx, |a, cx| {
+            let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("a terminal");
+            terminal.read(cx).frame().images.len()
+        })
+    };
+    let path = base64(file.to_string_lossy().as_bytes());
+    let memory = base64(b"/cozzle-test");
+    for (i, (medium, name)) in [("f", &path), ("t", &path), ("s", &memory)].into_iter().enumerate() {
+        let before = typed(id).len();
+        shell_says(id, &format!("\x1b_Ga=T,f=32,s=2,v=2,i={},t={medium};{name}\x1b\\", i + 1));
+        wait_until(cx, app.window, |_| typed(id)[before..].ends_with("\x1b\\"));
+        let reply = typed(id)[before..].to_owned();
+        assert!(!reply.contains("OK"), "t={medium}: {reply:?}");
+        assert_eq!(images(cx), 0, "t={medium}");
+    }
+    assert!(file.exists(), "the named file is not deleted");
+    shell_says(id, &format!("\x1b_Ga=T,f=32,s=2,v=2,i=9;{}\x1b\\", base64(&[255; 16])));
+    wait_until(cx, app.window, |cx| images(cx) == 1);
+}

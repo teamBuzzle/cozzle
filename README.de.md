@@ -51,7 +51,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 
 ## Auf einen Blick
 
-- **Agent Browser Point: Dein Agent zeigt direkt auf die Seite.** Statt ein Problem nur in Worten zu beschreiben, zeichnet er einen Rahmen, einen Pfeil und eine Beschriftung genau an die richtige Stelle in dem Browser-Tab, den du gerade ansiehst.
+- **Agent Browser Point: Dein Agent zeigt direkt auf die Seite.** Statt ein Problem nur in Worten zu beschreiben, zeichnet er einen Rahmen, einen Pfeil und eine Beschriftung genau an die richtige Stelle in dem Browser-Tab, den du gerade ansiehst. Du musst nicht darum bitten.
 - **Sieh die Seite, während dein Agent sie baut.** Dein Agent schreibt den Code und testet die Seite im Browser-Tab vor deinen Augen. Du siehst jeden Klick, und der Agent kann einen Rahmen um das zeichnen, was er meint. Stimmt etwas nicht, behebt er es und prüft noch einmal.
 - **Prüfe, was sich geändert hat, bevor du es behältst.** cozzle sichert die Dateien vor jedem Agent-Durchlauf, listet die Dateien, die ein Agent gerade bearbeitet, und lässt dich Zeilenkommentare für den Agenten in seinem Diff hinterlassen.
 - **Wisse, welcher Agent dich braucht.** Ein Tab, der auf dich wartet, wird in der Seitenleiste gelb, und Berechtigungsanfragen kommen als Karte, die du beantwortest, ohne das Terminal suchen zu müssen.

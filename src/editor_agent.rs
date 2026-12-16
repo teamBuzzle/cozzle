@@ -66,7 +66,7 @@ pub fn prompt(request: &Request, file: &Path, region: &Region, one_shot: bool) -
     let mark = fence(&format!("{request:?}{}", region.text));
     let task = match request {
         Request::Fix { problem, line } => format!(
-            "Fix this problem reported by the language server at line {line} of {}:\n{problem}",
+            "Fix this language server problem at line {line} of {}:\n{problem}",
             file.display()
         ),
         Request::Ask { question } => format!(
@@ -86,14 +86,13 @@ pub fn prompt(request: &Request, file: &Path, region: &Region, one_shot: bool) -
     );
     let answer = if one_shot {
         format!(
-            "Do not run commands or edit files. Reply in plain text. If a code change is \
-             needed, end the reply with the full new text of lines {}-{} between a line \
+            "Do not run commands or edit files. Reply in plain text. For a code change, \
+             end the reply with the full new text of lines {}-{} between a line \
              `<<<REPLACE {}-{}` and a line `REPLACE>>>`, and nothing after it.",
             region.first, region.last, region.first, region.last
         )
     } else {
-        "Make the change in the file directly, keep it small, then say in one sentence what \
-         you changed."
+        "Edit the file directly, keep the change small, then say in one sentence what changed."
             .to_owned()
     };
     format!("{task}\n\n{data}\n\n{answer}")

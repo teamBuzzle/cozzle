@@ -1,6 +1,6 @@
 # Git and release rules
 
-- Every change reaches main through a pull request. main is protected: a pull request needs one approval from a team member other than its author, a green CI (build, test and Clippy on macOS, Linux and Windows, and cargo-deny), and approval again after new commits. Nobody pushes to main directly, the release workflow included: a release is only a tag on a main commit.
+- Every change reaches main through a pull request. main is protected: a pull request needs one approval from a team member other than its author, a green `ci` check (build, test and Clippy on macOS, Linux and Windows, and cargo-deny), and approval again after new commits. Nobody pushes to main directly, the release workflow included: a release is only a tag on a main commit.
 - Use the skills in `.claude/skills`: `new` (branch from the latest main), `commit-push`, `pr` (labels, template, reviewers, auto-merge with squash), `pr-review`, `pr-review-apply`.
 - The pull request title is the squash commit message, so it follows the commit format below; the release workflow bumps the version from it.
 - Commit messages use the Conventional Commits format with an English description (`feat(files): ...`, `fix(terminal): ...`). Do not add a `Co-Authored-By` line.
