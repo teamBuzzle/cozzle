@@ -697,4 +697,45 @@ mod tests {
                 && !plain.contains("-cli()")
         );
     }
+
+    /// One name a shell refuses drops every wrapper on the line, so run the line in each real shell
+    /// and call every agent. A stand-in CLI answers; no agent is on this PATH.
+    #[cfg(unix)]
+    #[test]
+    fn every_shell_takes_the_wrappers() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        let dir = std::env::temp_dir().join(format!("cozzle-wrappers-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cli = dir.join("cli");
+        fs::write(&cli, "#!/bin/sh\necho \"echo $1 $2\"\n").unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        for shell in ["/bin/dash", "/bin/sh", "/bin/bash", "/bin/zsh"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let sh = shell.ends_with("/sh") || shell.ends_with("/dash");
+            let names: Vec<&str> = ALL
+                .iter()
+                .map(|c| c.id)
+                .filter(|id| !(sh && id.contains('-')))
+                .collect();
+            let calls: String = names.iter().map(|n| format!("{n} x\n")).collect();
+            let out = Command::new(shell)
+                .arg("-c")
+                .arg(format!("{} :\n{calls}", shell_functions(sh)))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", &dir)
+                .env("COZZLE_CLI", &cli)
+                .output()
+                .unwrap();
+            let expected: String = names.iter().map(|n| format!("agent-args {n}\n")).collect();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                expected,
+                "{shell}: {out:?}"
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
