@@ -228,7 +228,7 @@ cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 | `copy-on-select` | 선택하면 복사 |
 | `window-padding-x`(없으면 `-y`), `window-padding-balance` | 줄 없음. 터미널 여백으로 씀 |
 
-- cozzle에서 정한 값(내 설정이든 프로젝트 값이든)이 Ghostty 값보다 앞서요. Ghostty 값으로 채운 줄에는 파란 점과 **Ghostty**가 붙어요.
+- cozzle에서 정한 값(내 설정이든 프로젝트 값이든)이 Ghostty 값보다 앞서요. Ghostty 값으로 채운 줄에는 터미널 아이콘과 **Ghostty**가 붙어요.
 - 테마는 `~/.config/ghostty/themes/`와 설치된 Ghostty 앱에서 찾아요. `light:`·`dark:`는 macOS 화면 모드를 따라요.
 - 스위치 밑 줄에 읽은 파일이 보여요. 파일이 바뀌면 다시 읽고, **다시 읽기**를 눌러도 돼요.
 - Ghostty 글꼴이 설치되어 있지 않으면 설치된 다음 Ghostty 글꼴이나 기본 글꼴을 쓰고, 없는 글꼴 이름을 보여요.

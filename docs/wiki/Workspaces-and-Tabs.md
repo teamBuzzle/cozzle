@@ -59,14 +59,14 @@ To work in a folder on another machine, open it as a remote workspace. Its termi
 
 #### Files, search and Git on the server
 
-The Files, Search and Source Control panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
+The Files, Search and Changes panels, the file editor and Git graph tabs work on the remote folder. cozzle installs nothing on the server; it runs the server's own tools over the terminals' shared connection.[^remote-fs]
 
 | Panel | What runs on the server |
 |---|---|
 | Files | `find` lists the folder and each open subfolder in one round trip |
 | File editor | `cat` opens a file (50 MB at most and read-only above 20 MB, text only); a save writes a fresh temp file next to it, keeps its mode and moves it into place with `mv`. A save or replace refuses a file whose link leads outside the folder |
 | Search | `rg` when the server has it, otherwise `grep -r`; replace reads and saves each file like the editor |
-| Source Control and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
+| Changes panel and Git graph | the server's `git`, with the same safety settings as for a local folder (no hooks, filters or fsmonitor on background reads) |
 
 - These background calls never ask for a password (`BatchMode`). They share the connection a terminal opened, so if your host needs a password, keep a terminal of that workspace open.
 - The panels read the server when you open or switch to them, after a save or a Git action, when the cozzle window comes back to the front, and otherwise every 10 seconds. Open editor tabs check for changes every 10 seconds; a tab with unsaved edits shows the changed-on-disk notice instead of reloading.

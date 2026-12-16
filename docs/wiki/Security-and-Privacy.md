@@ -94,7 +94,7 @@ All other network use comes from something you or an agent asked for:
 
 - Pages that browser tabs open. When you type text that is not an address in the address bar, cozzle searches for it with the search engine chosen in Settings (Google by default).
 - Requests from browser extensions and user scripts that you installed.
-- **Push** in Source Control (`git push`), commands you run in terminals, and the traffic of Claude Code and Codex themselves.
+- **Push** in the Changes panel (`git push`), commands you run in terminals, and the traffic of Claude Code and Codex themselves.
 
 ## No remote control from phones
 

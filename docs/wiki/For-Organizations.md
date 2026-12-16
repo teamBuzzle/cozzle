@@ -59,7 +59,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `updateCheck` | `false` | No automatic or manual update check; **Check for Updates…** says it is turned off by your organization. |
 | `updateHour` | `0` to `23` | The automatic update check runs once a day in this hour of the computer's local time, while cozzle is open, instead of at launch and every 6 hours. The Settings row is locked. **Check for Updates…** still works at any time. |
 | `fanOut` | number | Most agents one **Try with Several Agents…** run may start (at most 4). `0` turns it off. A plain worktree is still allowed. |
-| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from source control, and sending failing checks or review comments to an agent, are turned off. |
+| `editorAgentActions` | `false` | **Fix with Agent** and **Ask Agent** in the file editor, sending diff comments from the Changes panel, and sending failing checks or review comments to an agent, are turned off. |
 | `remoteWorkspaces` | `false` | **Open Remote Folder…** is turned off, and remote workspaces that are restored or already open do not connect (their row says **Turned off by your organization**). |
 | `designMode` | `false` | **Design Mode** in the browser toolbar and `cozzle browser design on` are turned off; a pick made before the policy arrived is not sent. |
 | `agentTabInput` | `false` | Agents cannot type into terminal tabs they did not create (`cozzle tab run`, `send`, `clear`); the request card is not offered and the command fails. Tabs they created stay usable. An agent cannot type into the tab it runs in. See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). |
@@ -197,7 +197,7 @@ One JSON object per line:
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
 | `github.send` | `what` (`checks` or `review`), `route` (`session`) | Failing checks or review comments are sent to an agent tab |
 | `github.create` | `draft`, `issue` | **Create PR** |
-| `github.merge` | `pr` | A pull request is merged from the Git panel |
+| `github.merge` | `pr` | A pull request is merged from the Changes panel |
 | `issue.start` | `issue`, `agent` | An agent is started from an issue |
 | `worktree.merge` | `branch`, `closedOthers` (when others were closed) | A worktree is merged |
 

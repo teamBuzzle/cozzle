@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Pull requests and issues (GitHub, GitLab, Gitea, Forgejo)"
-description: "How the Git panel shows a branch's pull request or merge request on GitHub, GitLab, Gitea or Forgejo with its checks and review comments, how to create, merge and hand a pull request to an agent, and how to start agents from issues with a queue."
+description: "How the Changes panel shows a branch's pull request or merge request on GitHub, GitLab, Gitea or Forgejo with its checks and review comments, how to create, merge and hand a pull request to an agent, and how to start agents from issues with a queue."
 tags: [git, github, gitlab, gitea, agents]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-03T09:00:00Z" }
 sources:
@@ -26,7 +26,7 @@ English | [한국어](GitHub-ko.md)
 
 # Pull requests and issues
 
-This page is for people who keep their repositories on GitHub, GitLab, Gitea or Forgejo. It shows how to follow a branch's pull request (merge request on GitLab) in the Git panel, hand failing checks and review comments to an agent, and start agents from issues.
+This page is for people who keep their repositories on GitHub, GitLab, Gitea or Forgejo. It shows how to follow a branch's pull request (merge request on GitLab) in the Changes panel, hand failing checks and review comments to an agent, and start agents from issues.
 
 cozzle uses the command line tool you already installed and signed in to: `gh` for GitHub, `glab` for GitLab, `tea` for Gitea and Forgejo. It has no login of its own and never reads your token.[^github] If the tool is missing or not signed in to that server, the panel says **Install and sign in to gh** (or `glab`, `tea`).
 
@@ -56,7 +56,7 @@ For a self-hosted server whose name does not say what it runs, add it to `gitHos
 
 ## Pull request card
 
-Open the Git panel (Source Control). Under each repository's toolbar, a card shows the pull request of the current branch, if the branch's remote is on one of the hosts above with a tool:[^view]
+Open the Changes panel. Under each repository's toolbar, a card shows the pull request of the current branch, if the branch's remote is on one of the hosts above with a tool:[^view]
 
 - The number (`!12` on GitLab), title and state (**Open**, **Draft**, **Merged**, **Closed**). Click the title to open the pull request in a browser tab.
 - Checks: passed, failed and pending counts.
@@ -82,12 +82,12 @@ API limits are shared by all of your sessions, so the card asks the host as litt
 
 - On GitHub, one request reads the pull request, checks, review threads and merge settings. On GitLab it takes four small requests (project, merge requests of the branch, commit statuses, discussions), on Gitea and Forgejo three (repository, pull requests, commit status).
 - It refreshes when the window comes to the front (at most every 15 seconds), and after a push, any other Git action or a card action (at most every 5 seconds).
-- While checks are pending, it checks them at most once a minute, only while the window is in front and the Git panel is open. On GitHub that request is conditional (`If-None-Match`) and costs nothing when nothing changed; on the other hosts it reads the commit statuses again.
+- While checks are pending, it checks them at most once a minute, only while the window is in front and the Changes panel is open. On GitHub that request is conditional (`If-None-Match`) and costs nothing when nothing changed; on the other hosts it reads the commit statuses again.
 - Otherwise it never polls.
 
 ## Issues
 
-At the end of the Git panel, **Issues** lists the repository's open issues. Choose **Assigned to Me** or **All Open**, and type in the search field and press Enter to filter. Click an issue to open it in a browser tab.
+At the end of the Changes panel, **Issues** lists the repository's open issues. Choose **Assigned to Me** or **All Open**, and type in the search field and press Enter to filter. Click an issue to open it in a browser tab.
 
 **Start** on an issue:
 

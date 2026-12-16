@@ -63,7 +63,7 @@ When the tab is too narrow for every button, the toolbar scrolls sideways; no bu
 | **Publish Branch** | `git push -u <remote> <branch>` | Shown instead of Push when the branch has no upstream |
 | **Branch** | `git switch -c <name>` | Always |
 | **Stash** / **Pop** | `git stash push` / `git stash pop` | Tracked files changed / a stash exists |
-| **Commit** | Opens Source Control and puts the cursor in this repository's commit box | Always |
+| **Commit** | Opens the Changes panel and puts the cursor in this repository's commit box | Always |
 
 `↑N` and `↓N` are the commits ahead of and behind the upstream. While a command runs, a progress line shows under the toolbar and the window stays usable. On success a notification appears; on failure the error shows in that line.
 

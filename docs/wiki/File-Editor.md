@@ -108,7 +108,7 @@ The bar under the video adds the duration. The details add codec, frame rate and
 - Press `⌘S` (`Ctrl+Shift+S` outside macOS) to save.
 - A tab with unsaved changes has `●` before its name.
 - If you close a tab with unsaved changes, cozzle stops the first attempt and shows a notification. **Close it again** to discard the changes.
-- Saving refreshes the change list in Source Control.
+- Saving refreshes the change list in the Changes panel.
 - In a trusted folder, when the project has a formatter config, saving formats the file first (**Format on save** in [Settings](Settings.md#general), on by default), as one undo step that keeps the cursor and scroll. Without a config the file is saved as written, so projects that do not format their code get no noisy diffs:
   - The formatter whose config is nearest, between the file's folder and the workspace folder: Prettier (`.prettierrc*`, `prettier.config.*`, or `prettier` in `package.json`), Biome (`biome.json`), Ruff (`ruff format` with a Ruff config) or rustfmt (`rustfmt.toml`).
   - Go files always go through `gofmt`, the convention for Go.
@@ -192,7 +192,7 @@ When a server needs you, a bar appears above the editor:
 
 ## Problems
 
-- Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. A dot in the gutter marks each line with a problem.
+- Problems are underlined by severity: errors red, warnings yellow, information blue (wavy), hints with a thin gray line. An icon in the gutter marks each line with a problem: a circled x for errors, a triangle for warnings, an i for information and hints.
 - The first line of the most severe problem shows dimmed after the end of its line. Turn it off with **Settings → General → Editor → Show problems at the end of the line**. On that line the commit note gives way to the problem.
 - The bottom right of the editor counts errors (✕) and warnings (⚠). Click it, or press `F8`, for the next problem; `⇧F8` goes back. Both wrap around.
 - **Show Problems** in the command palette lists the problems of every open file in this workspace, errors first. Pick one to go there. The **Problems** section of the right panel keeps the same list open, grouped by file ([Side Panels](Side-Panels.md#problems)).
@@ -201,7 +201,7 @@ When a server needs you, a bar appears above the editor:
 
 Rest the pointer on a name or an underline for about a third of a second. One card opens below the word (above it when there is no room below), never over the word:
 
-- Problems under the pointer come first: a severity dot, the message with its line breaks and code in a code style, the severity with the source and code (such as `Error · rustc E0308`), and **Quick Fix** (when the server offers fixes) and **Copy**.
+- Problems under the pointer come first: a severity icon, the message with its line breaks and code in a code style, the severity with the source and code (such as `Error · rustc E0308`), and **Quick Fix** (when the server offers fixes) and **Copy**.
 - Then the symbol: the signature in the code font with syntax colors, then its documentation, separated by thin lines. Long cards scroll.
 - Answers that say nothing more than the name show no card.
 - Typing `(` or `,` in a call shows the signature being filled in, with its documentation; `)` closes it.

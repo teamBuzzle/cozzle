@@ -145,7 +145,7 @@ More fixes are in [FAQ and troubleshooting](FAQ.md).
 You need:
 
 - A Rust toolchain. cozzle uses edition 2024, so you need Rust 1.85 or later.
-- `git`. The Git graph, Source Control, Search and the file list colors all call `git`.
+- `git`. The Git graph, the Changes panel, Search and the file list colors all call `git`.
 - `curl`. cozzle uses it to download commit author avatars and to check for updates. The app works without it.
 
 ```sh
