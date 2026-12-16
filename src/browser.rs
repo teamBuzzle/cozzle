@@ -19,6 +19,9 @@ use crate::i18n::tr;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::{shortcuts, theme};
 
+#[path = "browser_tools.rs"]
+mod page_tools;
+
 const BAR_HEIGHT: f32 = 32.;
 
 /// cozzle's private page script (`browser_private.js`) with `post`, a JS expression for the function
@@ -134,18 +137,21 @@ fn page_on_top(page: &objc2::runtime::AnyObject) -> bool {
 
 /// Turns one page message into a notice. Origins and addresses come from the frame that really
 /// sent it (`frame_url`), never from the message. Private messages count only from the top-level
-/// document; the page world may only report a blocked passkey request, which is harmless to fake.
+/// document; the page world may only report a blocked passkey request or a changed tool list, which
+/// are harmless to fake.
 fn route(value: &serde_json::Value, frame_url: &str, main: bool, from: Source) -> Option<Notice> {
     let kind = value["kind"].as_str()?;
     let trusted = match from {
         Source::Page => {
-            return (kind == "passkey").then(|| {
-                Notice::Passkey(if value["reason"] == "unsigned" {
+            return match kind {
+                "passkey" => Some(Notice::Passkey(if value["reason"] == "unsigned" {
                     PasskeyBlock::Unsigned
                 } else {
                     PasskeyBlock::Agent
-                })
-            });
+                })),
+                "tools" => Some(Notice::ToolsChanged),
+                _ => None,
+            };
         }
         Source::Private { .. } if !main => return None,
         Source::Private { trusted } => trusted,
@@ -200,6 +206,8 @@ enum Notice {
     LoginForm(String, bool),
     /// 패스키 요청을 막았다.
     Passkey(PasskeyBlock),
+    /// The page's WebMCP tools may have changed; the app reads the list again.
+    ToolsChanged,
     /// 페이지의 alert·confirm·prompt가 뜨거나 닫혔다(`js_dialogs`).
     Dialog,
     /// The user clicked an element in Design Mode.
@@ -251,6 +259,13 @@ fn submitted(body: &str, frame_url: &str, main: bool) -> Option<Submitted> {
         agent,
         at: std::time::Instant::now(),
     })
+}
+
+/// Whether an update can still be offered for a sign-in of `age` that ended on `before`, now that the store
+/// answered and the tab is at `now`.
+fn still_offered(age: std::time::Duration, before: &str, now: &str) -> bool {
+    let site = crate::logins::origin_of(before);
+    age <= SUBMIT_FRESH && site.is_some() && site == crate::logins::origin_of(now)
 }
 
 /// The save-password bar under the address bar.
@@ -870,6 +885,8 @@ pub struct Browser {
     login_menu: bool,
     /// 막은 패스키 요청 알림. 닫거나 외부 브라우저로 열면 지운다.
     passkey_notice: Option<PasskeyBlock>,
+    /// WebMCP tools of the page, for the address bar badge.
+    page_tools: page_tools::PageTools,
     /// Agent login requests waiting for the user, oldest first; the card shows the first.
     login_asks: LoginAsks,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
@@ -887,6 +904,8 @@ pub struct Browser {
     /// A sign-in the user submitted, waiting for the page to move.
     submitted: Option<Submitted>,
     save_offer: Option<SaveOffer>,
+    /// How many times a saved login was put into this tab, for reads that overlap a fill.
+    fills: u64,
     _pump: Task<()>,
     _address: Subscription,
 }
@@ -1214,10 +1233,14 @@ impl Browser {
                         // Sign-ins usually end in a new page, so save session cookies then.
                         Notice::Committed => {
                             crate::browser_data::save_soon(cx);
+                            this.page_tools.new_document();
+                            // The page's own notice may have come before this one.
+                            this.read_page_tools(cx);
                             this.page_moved(true, cx);
                         }
                         Notice::PageEnded => {
                             this.page_ended = true;
+                            this.page_tools.new_document();
                             if this.shown {
                                 this.restore_lost_page(cx);
                             }
@@ -1241,6 +1264,7 @@ impl Browser {
                                 this.logins.clear();
                                 this.login_menu = false;
                             }
+                            this.page_tools.keep_for(&url);
                             this.sync_address(window, cx);
                             this.page_moved(false, cx);
                             this.sync_drawings(false, cx);
@@ -1293,6 +1317,7 @@ impl Browser {
                             this.login_menu = false;
                         }
                         Notice::Passkey(block) => this.passkey_notice = Some(block),
+                        Notice::ToolsChanged => this.read_page_tools(cx),
                         #[cfg(page_dialogs)]
                         Notice::Dialog => this.sync_dialog(window, cx),
                         #[cfg(not(page_dialogs))]
@@ -1303,6 +1328,7 @@ impl Browser {
                         Notice::Design(_) => {}
                         Notice::PageFocused => {
                             this.device_menu = false;
+                            this.close_page_tools();
                             this.focus.focus(window, cx);
                         }
                         Notice::Cursor(cursor) => this.cursor = cursor,
@@ -1345,6 +1371,7 @@ impl Browser {
             logins: Vec::new(),
             login_menu: false,
             passkey_notice: None,
+            page_tools: page_tools::PageTools::new(cx.focus_handle()),
             login_asks: LoginAsks::default(),
             #[cfg(page_dialogs)]
             dialog_focus: cx.focus_handle(),
@@ -1356,6 +1383,7 @@ impl Browser {
             marks: Default::default(),
             submitted: None,
             save_offer: None,
+            fills: 0,
             _pump: pump,
             _address: address_sub,
         }
@@ -1703,6 +1731,10 @@ impl Browser {
         }
     }
 
+    pub fn fills(&self) -> u64 {
+        self.fills
+    }
+
     /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
     /// 별도 스크립트 세계에서 맨 위 문서에만 넣는다. 답(JSON 글)에는 비밀값이 없다.
     pub fn fill_saved(
@@ -1712,6 +1744,7 @@ impl Browser {
         submit: bool,
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
+        self.fills += 1;
         #[cfg(not(script_world))]
         {
             let url = self.url(cx);
@@ -1891,6 +1924,23 @@ impl Browser {
     fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
         self.login_menu = false;
         let secret = crate::logins::secret(&login.origin, &login.username);
+        let login = login.clone();
+        cx.spawn(async move |this, cx| {
+            let secret = secret.await;
+            this.update(cx, |this, cx| this.fill_read(&login, secret, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The second half of `fill_login`. The store may have kept the user waiting, so `fill_saved` checks the
+    /// page as it is now.
+    fn fill_read(
+        &mut self,
+        login: &crate::logins::Login,
+        secret: Result<crate::logins::Secret, String>,
+        cx: &mut Context<Self>,
+    ) {
         let answer = secret.and_then(|secret| {
             let fill = Fill::Login {
                 username: &login.username,
@@ -1945,7 +1995,7 @@ impl Browser {
 
     /// The page moved (`commit`: a new document). A fresh submit turns into the save bar; a bar
     /// shown a while ago closes, since the user went on.
-    fn page_moved(&mut self, commit: bool, cx: &App) {
+    fn page_moved(&mut self, commit: bool, cx: &mut Context<Self>) {
         let url = self.url(cx);
         if self
             .save_offer
@@ -1968,19 +2018,38 @@ impl Browser {
         if !crate::policy::current().saved_logins() || !crate::logins::unlocked() {
             return;
         }
-        let offer = crate::logins::offer(
-            &sign_in.origin,
-            &sign_in.username,
-            agent,
-            &crate::logins::load(),
-            &crate::logins::never_list(),
-            |login| {
-                let mut saved = crate::logins::secret(&login.origin, &login.username).ok()?;
-                let same = saved.password == *sign_in.password;
-                saved.wipe();
-                Some(same)
-            },
-        );
+        let saved = crate::logins::load();
+        let never = crate::logins::never_list();
+        let offer = |same: Option<bool>| {
+            crate::logins::offer(&sign_in.origin, &sign_in.username, agent, &saved, &never, |_| same)
+        };
+        // Only a saved login whose password may differ needs the store.
+        if offer(Some(false)) != Some(crate::logins::Offer::Update) {
+            let offer = offer(None);
+            self.show_offer(offer, sign_in, url);
+            return;
+        }
+        let read = crate::logins::secret(&sign_in.origin, &sign_in.username);
+        cx.spawn(async move |this, cx| {
+            let Ok(saved) = read.await else {
+                return;
+            };
+            let is_new = saved.password != *sign_in.password;
+            drop(saved);
+            this.update(cx, |this, cx| {
+                // The page may have its own sign-in or bar by now.
+                let is_free = this.save_offer.is_none() && this.submitted.is_none();
+                if is_new && is_free && still_offered(sign_in.at.elapsed(), &url, &this.url(cx)) {
+                    this.show_offer(Some(crate::logins::Offer::Update), sign_in, url);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_offer(&mut self, offer: Option<crate::logins::Offer>, sign_in: Submitted, url: String) {
         self.save_offer = offer.map(|offer| SaveOffer {
             offer,
             origin: sign_in.origin,
@@ -1998,53 +2067,31 @@ impl Browser {
             return;
         };
         let updated = offer.offer == crate::logins::Offer::Update;
-        let result = (|| {
-            let mut secret = crate::logins::Secret {
-                password: offer.password.to_string(),
-                totp: String::new(),
-            };
-            let saved = crate::logins::for_origin(&offer.origin)
-                .into_iter()
-                .find(|l| l.username == offer.username);
-            // An update keeps the note and the two-factor secret.
-            let Some(login) = saved.filter(|_| updated) else {
-                let login = crate::logins::Login {
-                    origin: offer.origin.clone(),
-                    username: offer.username.clone(),
-                    note: String::new(),
-                    totp: false,
-                };
-                return crate::logins::upsert(None, login, Some(secret));
-            };
-            match crate::logins::secret(&login.origin, &login.username) {
-                Ok(mut saved) => {
-                    secret.totp = std::mem::take(&mut saved.totp);
-                    saved.wipe();
-                }
-                Err(error) => {
-                    secret.wipe();
-                    return Err(error);
-                }
+        let mut secret = crate::logins::Secret::default();
+        secret.password.push_str(&offer.password);
+        let saving =
+            crate::logins::save_offered(offer.origin.clone(), offer.username.clone(), secret, updated);
+        cx.spawn(async move |this, cx| {
+            let result = saving.await;
+            let (origin, username) = (offer.origin.clone(), offer.username.clone());
+            if result.is_ok() {
+                crate::audit::event(
+                    None,
+                    "login.save",
+                    serde_json::json!({ "site": origin, "account": username }),
+                );
             }
-            let old = (login.origin.clone(), login.username.clone());
-            crate::logins::upsert(Some((&old.0, &old.1)), login, Some(secret))
-        })();
-        let (origin, username) = (offer.origin.clone(), offer.username.clone());
-        if result.is_ok() {
-            crate::audit::event(
-                None,
-                "login.save",
-                serde_json::json!({ "site": origin, "account": username }),
-            );
-        }
-        let error = result.as_ref().err().cloned();
-        self.save_offer = offer.answered(result);
-        cx.emit(LoginSaved {
-            origin,
-            username,
-            updated,
-            error,
-        });
+            let error = result.as_ref().err().cloned();
+            this.update(cx, |this, cx| {
+                if this.save_offer.is_none() {
+                    this.save_offer = offer.answered(result);
+                }
+                cx.emit(LoginSaved { origin, username, updated, error });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2484,6 +2531,7 @@ impl Browser {
             "native": self.native_frame(cx),
             "passkey_notice": self.passkey_notice.map(|b| format!("{b:?}")),
             "save_offer": self.save_offer.as_ref().map(|o| o.origin.clone()),
+            "page_tools": self.page_tools.dump(),
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
         })
@@ -3179,6 +3227,7 @@ impl Render for Browser {
         #[cfg(not(page_dialogs))]
         let dialog: Option<Stateful<Div>> = None;
         let design_card = self.design_view(cx);
+        let tools_badge = self.page_tools_badge(area_w, cx);
 
         div()
             .track_focus(&self.focus)
@@ -3186,6 +3235,13 @@ impl Render for Browser {
             .relative()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.page_tools_open() && event.keystroke.key == "escape" {
+                    this.close_page_tools();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .h(px(BAR_HEIGHT))
@@ -3248,6 +3304,7 @@ impl Render for Browser {
                                 .relative()
                                 .mx(px(6.))
                                 .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                    this.note_tools_press();
                                     this.select_address_on_up =
                                         !this.address.read(cx).focus_handle(cx).is_focused(window);
                                 }))
@@ -3271,7 +3328,7 @@ impl Render for Browser {
                                         }
                                     }),
                                 )
-                                .child(Input::new(&self.address))
+                                .child(Input::new(&self.address).when_some(tools_badge, Input::prefix))
                                 .children(key_badge(tr("shortcuts.focus_address"), hints)),
                         )
                     })
@@ -3391,6 +3448,7 @@ impl Render for Browser {
             .children(self.login_ask_view(cx))
             .children(dialog)
             .children(design_card)
+            .children(self.page_tools_list(cx))
             .child(
                 div()
                     .flex_1()
@@ -4524,6 +4582,18 @@ mod tests {
     }
 
     #[test]
+    fn a_late_store_answer_offers_nothing_on_another_site() {
+        use std::time::Duration;
+        let now = Duration::from_secs(1);
+        assert!(super::still_offered(now, "https://a.test/in", "https://a.test/home"));
+        for page in ["https://b.test/", "http://a.test/", "https://x.a.test/", "about:blank"] {
+            assert!(!super::still_offered(now, "https://a.test/in", page), "{page}");
+        }
+        assert!(!super::still_offered(now, "about:blank", "about:blank"));
+        assert!(!super::still_offered(Duration::from_secs(61), "https://a.test/in", "https://a.test/"));
+    }
+
+    #[test]
     fn reads_submitted_sign_ins_only_from_https_top_documents() {
         let body = r#"{"kind":"submitted","username":" me ","password":"pw"}"#;
         let sign_in = super::submitted(body, "https://Bank.test/login", true).unwrap();
@@ -5142,6 +5212,11 @@ mod tests {
         assert!(matches!(
             route(&v(r#"{"kind":"passkey","reason":"agent"}"#), url, false, Source::Page),
             Some(Notice::Passkey(_))
+        ));
+        // A page may say its tools changed, from any frame; the notice carries nothing else.
+        assert!(matches!(
+            route(&v(r#"{"kind":"tools","tools":[{"name":"x"}]}"#), url, false, Source::Page),
+            Some(Notice::ToolsChanged)
         ));
         assert!(route(&v(r#"{"kind":"other"}"#), url, true, Source::Private { trusted: true }).is_none());
     }

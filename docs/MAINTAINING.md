@@ -106,6 +106,7 @@ The package id is `teamBuzzle.Cozzle` in `microsoft/winget-pkgs`. `packaging/win
 
 - The package is a zip with two portable programs. winget puts them in `%LOCALAPPDATA%\Microsoft\WinGet\Packages\teamBuzzle.Cozzle_*` and makes the `cozzle` and `cozzle-cli` commands. It adds no Start menu entry.
 - The secret `WINGET_PKGS_TOKEN` is a classic personal access token with only the `public_repo` scope. It belongs to the account that owns the `winget-pkgs` fork, and that account must have accepted Microsoft's Contributor License Agreement (the CLA bot asks on the first pull request). Prefer a team machine account over a personal one. Without the secret the `winget` job prints a notice and opens nothing.
+- The pull request text ticks "Signed the Contributor License Agreement" only when the repository variable `WINGET_CLA_SIGNED` is `true`. Set it once that account has really accepted the agreement: `gh variable set WINGET_CLA_SIGNED -b true -R teamBuzzle/cozzle`. Without it the box stays unticked.
 - The script opens nothing while another pull request for the package is open upstream, so a release can be skipped. To submit by hand: `GH_TOKEN=<token> scripts/winget-submit.sh submit vX.Y.Z`.
 - Upstream reviews every pull request (automatic validation, then a moderator), so winget can be a few days behind the GitHub release.
 - Follow-up: the install pages do not mention winget until the package is published. Once `winget show teamBuzzle.Cozzle` finds it, put the wording back in the wiki (EN and KO), the landing pages (`docs/landing-map.md`) and the Windows install section of the 8 READMEs. The issue "Restore winget wording once the package is published" lists the places.
@@ -121,3 +122,61 @@ Rotate only when the key is lost or exposed. Never commit, paste or log the priv
 5. Replace the secret: `gh secret set COZZLE_UPDATE_SIGNING_KEY -R teamBuzzle/cozzle < new-key.pem`, then delete `new-key.pem` securely.
 6. Run a release and watch the "Sign checksums" step verify against the new key.
 7. Installed apps carry the old public key and refuse releases signed with the new one. Tell users to reinstall with `scripts/install.sh` (say so in the release notes and the wiki). If the old key is still safe, avoid this by first releasing a version that carries the new public key while still signed with the old secret, then switching the secret.
+
+### Linux package repositories
+
+A release carries a `.deb` and an `.rpm` per architecture. A second repository, `teamBuzzle/cozzle-packages`, serves them as signed apt and rpm repositories with GitHub Pages (`https://teambuzzle.github.io/cozzle-packages`). A release needs no package signing secret: without the key the repositories are skipped, the release still succeeds, and its `finalize` job prints a notice.
+
+| Where | What it does |
+|---|---|
+| `packaging/linux/nfpm.yaml`, `scripts/package-linux.sh` | Build both packages from the files of the release tar.gz (job `build-linux` in `release.yml`). Dependencies are listed by hand in the config |
+| `scripts/package-repo.sh` | Builds the site: `apt/`, `rpm/`, `cozzle.asc`. Signs the apt `Release`, the rpm packages and `repomd.xml` |
+| `scripts/package-repo-fetch.sh` | Downloads the packages of the newest 2 releases and checks them against the signed `SHA256SUMS.txt`. Runs in a step without the signing key |
+| `teamBuzzle/cozzle-packages` `.github/workflows/publish.yml` | Hourly: when a newer release exists, runs the two scripts from cozzle `main` and deploys. Its source is `packaging/linux/repository/publish.yml`; copy changes over by hand. Holds the secrets `COZZLE_PACKAGES_GPG_KEY` and `COZZLE_PACKAGES_GPG_PASSPHRASE` |
+| `src/update/install.rs` (`Method::Package`) | The app leaves updates of a package install to apt or dnf |
+
+- The rpm files in the repository are signed copies, so their checksums differ from the release files. The `.deb` files are the release files unchanged.
+- Supported: the images `scripts/check-linux-packages.sh` installs on (Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45). The floor is glibc 2.39, the build system's version. `scripts/package-linux.sh` refuses programs that need a newer one. Change the wiki and READMEs when the list changes.
+- The app offers the upgrade command in a terminal only when the repository file is there under the name in the install steps below (`repository_file` in `src/update/install.rs`). Otherwise it opens the release page.
+- Creating the hosting repository, once, from a cozzle checkout (the `gh` sign-in needs the `workflow` scope):
+
+  ```sh
+  dir=$(mktemp -d)
+  mkdir -p "$dir/.github/workflows"
+  cp packaging/linux/repository/README.md LICENSE "$dir/"
+  cp packaging/linux/repository/publish.yml "$dir/.github/workflows/"
+  git -C "$dir" init -q -b main
+  git -C "$dir" add .
+  git -C "$dir" commit -q -m "feat: publish the cozzle apt and dnf repositories"
+  gh repo create teamBuzzle/cozzle-packages --public --source "$dir" --push \
+    --description "apt and dnf repositories of cozzle"
+  gh api -X POST repos/teamBuzzle/cozzle-packages/pages -f build_type=workflow
+  ```
+- First-time setup, once, by the owner, as an admin of `teamBuzzle/cozzle-packages`: `scripts/package-key-setup.sh <new-backup-dir>` (needs `gpg`, `gh` and `openssl`). It creates the key (RSA 4096, 5 years), stores both secrets and writes the backup. Move the backup offline, delete it from the machine, then `gh workflow run publish.yml -R teamBuzzle/cozzle-packages`. Until then the workflow ends green with a notice.
+- Renewing before expiry (the fingerprint stays the same). On a trusted machine, in a temporary `GNUPGHOME`:
+  1. `gpg --import <backup>/private-key.asc`
+  2. `gpg --pinentry-mode loopback --passphrase-file <backup>/passphrase --quick-set-expire <fingerprint> 5y`
+  3. `gpg --pinentry-mode loopback --passphrase-file <backup>/passphrase --armor --export-secret-keys <fingerprint> | gh secret set COZZLE_PACKAGES_GPG_KEY -R teamBuzzle/cozzle-packages`
+  4. Replace `private-key.asc` in the backup with the same export, delete the temporary folder, and run the publish workflow by hand.
+  5. Tell users: apt users download `cozzle.asc` again to `/etc/apt/keyrings/cozzle.asc`; dnf asks to import the key from `gpgkey` again by itself.
+- Rotating after loss or exposure: `scripts/package-key-setup.sh --rotate <new-backup-dir>`, then run the publish workflow by hand. Every user must fetch the new `cozzle.asc` (dnf users also `rpm -e gpg-pubkey-<old id>`); say so in the release notes and the wiki. If the old key was exposed and you still have its backup, publish its revocation certificate.
+- Install steps for users. They go into the wiki, the 8 READMEs and the landing pages only once `https://teambuzzle.github.io/cozzle-packages/VERSION` answers; publish the key's fingerprint next to them.
+
+  ```sh
+  # Ubuntu 24.04 or later, Debian 13
+  sudo install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://teambuzzle.github.io/cozzle-packages/cozzle.asc | sudo tee /etc/apt/keyrings/cozzle.asc > /dev/null
+  sudo tee /etc/apt/sources.list.d/cozzle.sources > /dev/null <<'EOF'
+  Types: deb
+  URIs: https://teambuzzle.github.io/cozzle-packages/apt
+  Suites: stable
+  Components: main
+  Signed-By: /etc/apt/keyrings/cozzle.asc
+  EOF
+  sudo apt update && sudo apt install cozzle
+
+  # Fedora 44 or later
+  curl -fsSL https://teambuzzle.github.io/cozzle-packages/rpm/cozzle.repo | sudo tee /etc/yum.repos.d/cozzle.repo > /dev/null
+  sudo dnf install cozzle
+  ```
+- Test before changing any of this: `scripts/check-linux-packages.sh [unpacked release dir]` (needs Docker; job `linux-packages` in `ci.yml`). It packages, lints, builds repositories with a throwaway key and installs, upgrades and removes cozzle on Ubuntu, Debian and Fedora images. When a Fedora release reaches end of life, raise the pinned number at the top of the script.

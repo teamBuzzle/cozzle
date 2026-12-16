@@ -43,7 +43,34 @@
       enumerable: true,
     });
   }
-  const changed = () => later(() => fire("toolchange"));
+  // Tells the app that the list changed, so the address bar badge reads it again. It carries no data
+  // and a page can fake it, which only makes the app read this page's own list once more.
+  const handlers = window.webkit && window.webkit.messageHandlers;
+  const handler = handlers && handlers.cozzlePasskey;
+  const ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
+  // Tools of a frame from another origin are never listed, so such a frame (ads) stays silent.
+  let listed = false;
+  try {
+    listed = !!window.top.document;
+  } catch (_) {}
+  const tellNow = () => {
+    try {
+      if (listed && ipcPost) ipcPost('{"kind":"tools"}');
+    } catch (_) {}
+  };
+  let telling = false;
+  const tell = () => {
+    if (telling) return;
+    telling = true;
+    later(() => {
+      telling = false;
+      tellNow();
+    });
+  };
+  const changed = () => {
+    later(() => fire("toolchange"));
+    tell();
+  };
 
   // Schema problems the app shows as `warnings` (registerTool rejections here, form issues in
   // webmcp_form.rs). Capped and de-duplicated.
@@ -283,6 +310,32 @@
     }
     return out;
   };
+  // Form tools come and go with the DOM and fire no event. One check per burst of changes compares
+  // only the form attributes, so an ordinary page costs one selector query.
+  const FORM_CHECK_MS = 200;
+  const FORM_ATTRS = ["toolname", "tooldescription", "tooltitle"];
+  let formTools = "[]";
+  let formTimer = 0;
+  const checkForms = () => {
+    formTimer = 0;
+    const forms = [...document.querySelectorAll("form[toolname]")].slice(0, MAX_FORMS);
+    const now = stringify(forms.map((form) => FORM_ATTRS.map((a) => clip(form.getAttribute(a), 400))));
+    if (now === formTools) return;
+    formTools = now;
+    tell();
+  };
+  if (listed) {
+    new MutationObserver(() => {
+      if (!formTimer) formTimer = setTimeout(checkForms, FORM_CHECK_MS);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: FORM_ATTRS });
+    // A page back from the history cache runs no script again, and a removed frame takes its tools along.
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) tellNow();
+    });
+    window.addEventListener("pagehide", () => {
+      if (window.top !== window && (tools.size || formTools !== "[]")) tellNow();
+    });
+  }
   const formNamed = (name) =>
     [...document.querySelectorAll("form")].find((f) => f.getAttribute("toolname") === name && f.hasAttribute("tooldescription"));
 

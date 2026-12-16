@@ -66,7 +66,7 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 
 ## 공통 규칙
 
-- `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
+- `self`는 명령을 부른 터미널 탭이에요. 탭 id는 `cozzle tab list`로 보거나, 탭을 오른쪽 클릭해 **탭 ID 복사**를 눌러요(명령 팔레트에서는 앞에 보이는 탭, 탭 도움말에도 ID가 보여요). 모든 `tab` 명령이 같은 `<id>`나 `self`를 받아요. id를 빠뜨리거나 빈 값을 주면 `self`로 보지 않고 오류를 내요. 그래서 변수가 빈 스크립트가 자기 탭을 건드리지 않아요. id는 cozzle을 다시 켜면 바뀔 수 있어요.
 - 따옴표 없이 쓴 낱말들은 이어 붙여 한 문장으로 받아요(`cozzle notify 빌드 끝 모두 통과` → 제목 `빌드`, 내용 `끝 모두 통과`).
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
 - 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
@@ -100,7 +100,9 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, `blocked`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요.
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
-- `tab close`는 프로그램이 도는 탭이어도 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요.
+- `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. `workspace close`, `worktree merge`(`--close-others` 포함), `worktree remove`가 닫을 탭도 모두 같은 규칙으로 먼저 확인해요. 하나라도 거절되면 아무것도 바뀌지 않아요. `worktree merge`와 `worktree remove`는 닫을 편집 탭에 저장하지 않은 편집이 있으면 `--yes`를 줘도 거절해요. `workspace close`는 대신 저장할지 묻는 창을 띄워요. 에이전트가 띄운 다른 에이전트가 연 탭은 처음 띄운 에이전트가 연 탭으로 쳐요. 프롬프트에서 기다리는 그 탭의 원래 셸만 쉬는 것으로 봐요. 스크립트를 돌리는 셸은 프로그램으로 봐요. Windows에서는 cozzle이 이를 가려내지 못해서, 에이전트가 열지 않은 탭은 늘 프로그램이 도는 것으로 봐요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
+- 명령을 부른 탭(`self`나 그 id)에 에이전트 같은 프로그램이 돌고 있으면 `tab close`를 거절해요. 에이전트가 실수로 자기 세션을 끝내지 않게 해요. 셸 프롬프트에서는 닫혀요(Windows 제외).
+- `tab new`는 탭 id를 `id:`와 `tab:`으로 출력해요. `browser open`은 `tab:`으로 출력해요.
 
 ### 다른 탭에 입력하기
 
@@ -160,8 +162,8 @@ cozzle worktree list                    # branch, path, changes, workspace, base
 cozzle worktree diff [브랜치] [--stat]  # 기준 브랜치 이후의 변경
 cozzle worktree compare [브랜치...]     # 저장소 워크스페이스에 worktree마다 한 열씩
 cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사
-cozzle worktree merge [브랜치] [--close-others [--yes]]  # 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
-cozzle worktree remove [브랜치] [--yes] # worktree를 떼고 브랜치는 남깁니다
+cozzle worktree merge <브랜치|self> [--close-others [--yes]]  # self: 이 worktree. 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
+cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree를 떼고 브랜치는 남깁니다
 ```
 
 브랜치를 안 주면 `merge`·`remove`·`diff`는 부른 worktree를 다뤄요. `merge`는 커밋 안 한 변경이 있으면 하지 않고, 충돌하면 멈춘 뒤 저장소의 Git 그래프를 사용자에게 열어요. `remove`는 커밋 안 한 변경이 있으면 하지 않고, `--yes`면 폴더째 휴지통으로 보내요. 강제로 하는 것은 없어요.
@@ -205,8 +207,8 @@ cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이
 
 ```
 cozzle browser open <url> [--split] [--new] [--name 이름] [--session 이름] [--focus]   # goto도 같음. 로드 완료까지 기다림. url은 file:///…나 절대 경로도 됨(그 파일이 든 폴더만 읽음)
-cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device
-cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭)
+cozzle browser info                     # tab, url(아직 여는 중이 아닌 보이는 페이지), title, device, tools(페이지 도구 수)
+cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭), tools
 cozzle browser snapshot [--max 300]     # 클릭·입력 가능한 요소와 ref(e1, e2…). --limit도 같음
 cozzle browser screenshot [--full] [--selector <ref|css>]  # PNG 경로를 찍음. --full은 페이지 전체(높이 16000px까지)
 cozzle browser click <ref|css|text:글자>   # 페이지가 새 창을 열면 popup { tab, url }도 답함
@@ -355,6 +357,7 @@ cozzle settings --scope workspace
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
+cozzle media info <파일>               # 이 워크스페이스에 있는 이미지의 세부사항 (형식, 크기, 카메라, 위치 등)
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)

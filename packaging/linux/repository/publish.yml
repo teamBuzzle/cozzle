@@ -1,0 +1,129 @@
+# The workflow of teamBuzzle/cozzle-packages (.github/workflows/publish.yml there). The source of
+# this file is packaging/linux/repository in teamBuzzle/cozzle.
+# Rebuilds the apt and rpm repositories from the files of the newest cozzle releases and deploys
+# them to GitHub Pages. Nothing binary is committed here: every run starts from the release files.
+name: Publish
+
+on:
+  # Hourly, at an odd minute to stay clear of the busy top of the hour. A run that finds no new
+  # release ends in a few seconds.
+  schedule:
+    - cron: "23 * * * *"
+  # By hand: always rebuilds (after a key change, or to repair the site).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BASE_URL: https://teambuzzle.github.io/cozzle-packages
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.COZZLE_PACKAGES_GPG_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::notice::The signing key is not set up yet (secret COZZLE_PACKAGES_GPG_KEY); nothing was published. See docs/MAINTAINING.md in teamBuzzle/cozzle."
+            exit 0
+          fi
+          latest=$(gh api "repos/teamBuzzle/cozzle/releases?per_page=30" --jq '[.[]
+            | select((.draft or .prerelease) | not) | select(any(.assets[]; .name | endswith(".deb")))]
+            | .[0].tag_name // empty')
+          if [ -z "$latest" ]; then
+            echo "::notice::No cozzle release has packages yet; nothing was published."
+            exit 0
+          fi
+          live=$(curl -fsS --proto '=https' "$BASE_URL/VERSION" || true)
+          echo "latest=$latest live=$live"
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ "$latest" = "$live" ]; then
+            echo "Already published."
+            exit 0
+          fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+      - name: Install tools
+        if: steps.decide.outputs.tag != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm gnupg
+      # The scripts come from cozzle's main branch; this repository holds only this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.decide.outputs.tag != ''
+        with:
+          repository: teamBuzzle/cozzle
+          ref: main
+          persist-credentials: false
+      - name: Download and check the packages
+        if: steps.decide.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/package-repo-fetch.sh "$RUNNER_TEMP/packages"
+      # The only step that sees the signing key. It runs nothing but scripts/package-repo.sh.
+      - name: Build and sign the site
+        if: steps.decide.outputs.tag != ''
+        env:
+          GPG_KEY: ${{ secrets.COZZLE_PACKAGES_GPG_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.COZZLE_PACKAGES_GPG_PASSPHRASE }}
+          COZZLE_REPO_URL: ${{ env.BASE_URL }}
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          set -eu
+          umask 077
+          secrets=$(mktemp -d)
+          trap 'gpgconf --kill all || true; rm -rf "$secrets"' EXIT
+          export GNUPGHOME="$secrets/gnupg"
+          mkdir "$GNUPGHOME"
+          # The key goes in on stdin and the passphrase into a file only gpg reads.
+          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
+          printf '%s\n' "$GPG_PASSPHRASE" > "$secrets/passphrase"
+          unset GPG_KEY GPG_PASSPHRASE
+          COZZLE_SIGNING_FPR=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+          export COZZLE_SIGNING_FPR COZZLE_SIGNING_PASSPHRASE_FILE="$secrets/passphrase"
+          umask 022
+          scripts/package-repo.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/site"
+          printf '%s\n' "$TAG" > "$RUNNER_TEMP/site/VERSION"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.decide.outputs.tag != ''
+        with:
+          path: ${{ runner.temp }}/site
+
+  # Its own job, so the Pages permissions and the environment exist only when there is a site to deploy.
+  deploy:
+    needs: publish
+    if: needs.publish.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write # deploy the site
+      id-token: write # the Pages deployment proves where it comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
+
+  # GitHub turns a schedule off after 60 days without a commit, and this repository gets none.
+  # Enabling the workflow again restarts that count.
+  keep-alive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # enable this workflow
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/enable"
