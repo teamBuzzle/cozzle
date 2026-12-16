@@ -45,6 +45,8 @@ fi
 RC
 : > "$tmp/input"
 start_app() {
+  # The last app's are exported here. A helper shell of the new app would inherit them and write them to env first.
+  unset COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI
   rm -rf "$tmp/lock" "$tmp/env"
   HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_TEST_INPUT=$tmp/input "$bin/cozzle" "$@" >> "$tmp/app.log" 2>&1 &
   pid=$!
@@ -99,7 +101,7 @@ sleep 1
 start_app
 # The saved tabs come back right after the first terminal starts.
 n=0
-until cli browser tabs | grep -q ",qa$"; do
+until cli browser tabs | grep -q ",qa,"; do
   n=$((n + 1))
   [ $n -le 30 ] || { echo "FAIL the qa tab did not come back: $(cli browser tabs)" >&2; exit 1; }
   sleep 1
