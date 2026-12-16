@@ -28,8 +28,9 @@ Commit current changes, push the branch. Open the pull request afterwards with t
 4. **Check the content rules.**
    - Stage specific files with `git add <file>...`. Never use `git add -A` or `git add .`. Never stage `.env`, keys or tokens; warn instead.
    - Read `git diff --cached` for new brand names of other products (`.claude/rules/naming.md`) and text that is not English (`.claude/rules/language.md`).
-   - User-visible behavior changed: same commit updates wiki (`docs/wiki` EN and `*-ko.md`), `docs/wiki/log.md`, 8 `locales/*.json`, 8 `README*.md`, and `src/agent_guide.md` for agent-facing features (`.claude/rules/i18n-docs.md`). Add what is missing before committing.
-   - Wiki change alters what users read: update the mapped landing pages (`docs/landing-map.md`) in Korean and English in the same task, note it in `docs/wiki/log.md`.
+   - User-visible behavior changed: same commit updates wiki (`docs/wiki` EN and `*-ko.md`), 8 `locales/*.json`, 8 `README*.md`, and `src/agent_guide.md` for agent-facing features (`.claude/rules/i18n-docs.md`). Add what is missing before committing.
+   - Wiki change alters what users read: update the mapped landing pages (`docs/landing-map.md`) in Korean and English in the same task.
+   - Never edit `docs/wiki/log.md`: generated from commits on main (`cozzle-wiki` skill).
 5. **Write the message.**
    ```
    <type>(<scope>): <description>
