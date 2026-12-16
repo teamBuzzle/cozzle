@@ -232,6 +232,7 @@
   "app.palette.placeholder": "Buscar comandos",
   "app.paste.confirm": "Colar {lines} linhas?",
   "app.paste.detail": "Cada linha pode ser executada imediatamente",
+  "app.paste.unsafe_name": "Este nome de arquivo não pode ser digitado com segurança no {shell}. Renomeie o arquivo e tente de novo.",
   "app.scope_words.created": ".cozzle/settings.json criado",
   "app.scope_words.read_failed": "Não foi possível ler o arquivo; ignorado",
   "app.scope_words.reset": "Usar o valor de todos os projetos",

@@ -232,6 +232,7 @@
   "app.palette.placeholder": "Rechercher des commandes",
   "app.paste.confirm": "Coller {lines} lignes ?",
   "app.paste.detail": "Chaque ligne peut s’exécuter immédiatement",
+  "app.paste.unsafe_name": "Ce nom de fichier ne peut pas être saisi sans risque dans {shell}. Renommez le fichier et réessayez.",
   "app.scope_words.created": ".cozzle/settings.json créé",
   "app.scope_words.read_failed": "Fichier illisible, ignoré",
   "app.scope_words.reset": "Utiliser la valeur de tous les projets",

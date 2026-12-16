@@ -149,7 +149,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <h3>Terminales, pestañas y paneles</h3>
       <p>Las pestañas de terminal funcionan con el motor Ghostty y pueden usar tu tipografía y tus colores de Ghostty. Siguen en marcha cuando cozzle se reinicia o se actualiza, y cada pestaña toma el nombre de lo que se ejecuta en ella, como Claude Code o <code>npm run dev</code>. Divide la vista en paneles, arrastra pestañas entre ellos y ten varios proyectos abiertos como espacios de trabajo.</p>
       <ul>
-        <li>Busca en el historial de salida, abre un enlace en el navegador de cozzle o en el predeterminado, y pega una imagen para que la lea el agente. Los archivos se pegan como rutas, y un pegado de varias líneas pregunta antes.</li>
+        <li>Busca en el historial de salida, abre un enlace en el navegador de cozzle o en el predeterminado, y pega una imagen para que la lea el agente. Los archivos que pegas o sueltas en una terminal entran como rutas, y un pegado de varias líneas pregunta antes.</li>
         <li>Un menú contextual para copiar, pegar, limpiar, dividir o abrir una terminal en la misma carpeta; teclas de edición de línea de macOS como <code>⌘←</code> y <code>⌥⌫</code>; ajustes de tipografía, tema, cursor, campana, desplazamiento e historial.</li>
         <li>Cerrar una pestaña con un programa en marcha pregunta antes. Si sales con algo ejecutándose, eliges <b>Terminar todo y salir</b> o <b>Seguir en segundo plano</b>.</li>
         <li>Cuatro tipos de pestaña: terminal, navegador, grafo de Git y editor de archivos. Renómbralas, reordénalas, duplícalas y ciérralas; el icono muestra qué se ejecuta en cada una. Cambia el ancho de las dos barras laterales u ocúltalas.</li>
