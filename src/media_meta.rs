@@ -111,11 +111,23 @@ fn find<'b, 'a>(entries: &'b [Entry<'a>], tag: u16) -> Option<&'b Entry<'a>> {
     entries.iter().find(|e| e.tag == tag)
 }
 
-/// Text on one line without control characters, or None when nothing is left.
+/// Text on one line without control characters, or None when nothing is left. Text that was cut ends
+/// with `…` and has exactly `MAX_FIELD` characters.
 pub fn clean(text: &str) -> Option<String> {
-    let text: String = text.trim().chars().take(MAX_FIELD).map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    let is_long = text.chars().nth(MAX_FIELD).is_some();
+    let mut out: String = text.chars().take(MAX_FIELD - usize::from(is_long)).map(plain).collect();
+    if is_long {
+        out.push(CUT);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+const CUT: char = '…';
+
+pub fn is_cut(text: &str) -> bool {
+    text.ends_with(CUT) && text.chars().count() == MAX_FIELD
 }
 
 fn ascii(entry: &Entry) -> Option<String> {
@@ -229,18 +241,41 @@ pub fn exif(data: &[u8]) -> Fields {
 
 /// Words that go with a place. The fourth is how some cameras write the third.
 const PLACE_WORDS: [&[u8]; 7] = [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag"];
-/// Whether a short text a person may have written mentions a place: one of the words, `geo:` as photo
-/// sites write it, degrees, or two numbers that can be a latitude and a longitude.
+/// Whether a short text a person may have written mentions a place. Rather drops a harmless text than
+/// keeps a place.
 pub fn mentions_place(text: &str) -> bool {
-    /// About a kilometer.
-    const DECIMALS: usize = 2;
+    const PARTS: [&str; 15] = [
+        "gps", "latitude", "longitude", "longtitude", "iso6709", "geotag", "위도", "경도", "좌표", "위치", "maps", "goo.gl", "°",
+        "º", "˚",
+    ];
+    const WORDS: [&str; 8] = ["location", "locations", "located", "coordinates", "geo", "lat", "lon", "lng"];
     let low = text.to_lowercase();
-    let is_word = PLACE_WORDS.iter().filter_map(|w| std::str::from_utf8(w).ok()).any(|word| low.contains(word));
-    let numbers = low.split(|c: char| !c.is_ascii_digit() && c != '.').filter(|n| {
-        let decimals = n.split_once('.').map_or(0, |(_, behind)| behind.len());
-        decimals >= DECIMALS && n.parse::<f64>().is_ok_and(|n| n <= 180.)
-    });
-    is_word || low.contains("geo:") || low.contains(['°', 'º', '˚']) || numbers.count() > 1
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let is_number = |w: &&str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    // `37 33 59 N` or `N37`.
+    let has_side = |sides: [char; 2]| {
+        words.iter().enumerate().any(|(n, word)| {
+            let bare = word.strip_prefix(sides).or_else(|| word.strip_suffix(sides));
+            let near = [n.checked_sub(1), Some(n + 1)].into_iter().flatten().filter_map(|n| words.get(n)).any(is_number);
+            bare.is_some_and(|rest| is_number(&rest) || (rest.is_empty() && near))
+        })
+    };
+    // Anywhere in the text about a kilometer exact, or side by side in any exactness.
+    let is_pair = |text: &str, decimals: usize| decimal_numbers(text).filter(|d| *d >= decimals).count() > 1;
+    let is_separator = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '.' | ',' | ';' | '/' | '+' | '-');
+    PARTS.iter().any(|part| low.contains(part))
+        || words.iter().any(|word| WORDS.contains(word))
+        || (has_side(['n', 's']) && has_side(['e', 'w']))
+        || is_pair(&low, 2)
+        || low.split(|c| !is_separator(c)).any(|part| is_pair(part, 1))
+}
+
+/// How many decimals each number of `text` has that can be a latitude or a longitude.
+fn decimal_numbers(text: &str) -> impl Iterator<Item = usize> {
+    let runs = text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').map(|run| run.trim_matches(['.', ',']));
+    // `37,5665` is how many countries write it.
+    let parts = runs.flat_map(|run| if run.contains('.') { run.replace(',', " ") } else { run.replace(',', ".") }.split(' ').map(str::to_owned).collect::<Vec<_>>());
+    parts.filter(|n| n.parse::<f64>().is_ok_and(|n| n <= 180.)).filter_map(|n| Some(n.split_once('.')?.1.len()))
 }
 
 /// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
@@ -250,6 +285,11 @@ const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0
 /// Whether `bytes` mention a place in words. They may be compressed data, where three letters in a row
 /// mean nothing, so a short word counts only inside a longer stretch of text.
 pub fn names_place(bytes: &[u8]) -> bool {
+    names_place_in(bytes, false)
+}
+
+/// `is_stream`: in gigabytes of compressed data a short word turns up by chance.
+pub fn names_place_in(bytes: &[u8], is_stream: bool) -> bool {
     const LONG: usize = 6;
     const STRETCH: usize = 16;
     let is_text = |b: &&u8| matches!(b, b' '..=b'~');
@@ -258,8 +298,28 @@ pub fn names_place(bytes: &[u8]) -> bool {
         PLACE_WORDS.iter().filter(|word| starts(at, word)).any(|word| {
             let before = bytes[..at].iter().rev().take(STRETCH).take_while(is_text).count();
             let after = bytes[at..].iter().take(STRETCH).take_while(is_text).count();
-            word.len() >= LONG || before + after >= STRETCH.min(bytes.len())
+            word.len() >= LONG || (!is_stream && before + after >= STRETCH.min(bytes.len()))
         })
+    }) || has_coordinates(bytes)
+}
+
+/// Whether two numbers such as `+37.5665+126.9780` or `37.5665, 126.9780` follow each other.
+fn has_coordinates(bytes: &[u8]) -> bool {
+    const DECIMALS: usize = 3;
+    let digits = |list: &mut dyn Iterator<Item = &u8>| list.take_while(|b| b.is_ascii_digit()).take(10).count();
+    (1..bytes.len()).filter(|dot| bytes[*dot] == b'.' && bytes[dot - 1].is_ascii_digit()).any(|dot| {
+        let end = dot + 1 + digits(&mut bytes[dot + 1..].iter());
+        let next = end + bytes[end..].iter().take_while(|b| matches!(b, b' ' | b',' | b';' | b'/' | b'+' | b'-')).take(4).count();
+        let second = next + digits(&mut bytes[next..].iter());
+        let first = dot - digits(&mut bytes[..dot].iter().rev());
+        let is_shaped = end > dot + DECIMALS
+            && next > end
+            && (1..=3).contains(&(dot - first))
+            && (1..=3).contains(&(second - next))
+            && bytes.get(second) == Some(&b'.')
+            && digits(&mut bytes[second + 1..].iter()) >= DECIMALS;
+        // Colors are pairs below one.
+        is_shaped && (bytes[first..dot].iter().any(|b| *b != b'0') || bytes[next..second].iter().any(|b| *b != b'0'))
     })
 }
 
@@ -486,7 +546,11 @@ pub mod tests {
         for text in ["GPSLatitude", "[longtitude: 126.9]", "at GPS (126.9, 37.5) today", "com.apple.quicktime.location.ISO6709", "gps"] {
             assert!(names_place(text.as_bytes()), "{text}");
         }
-        for bytes in [&b"A hill under a clear sky"[..], b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
+        for text in ["\0+37.5665+126.9780/", "reel 37.5665, 126.9780"] {
+            assert!(names_place_in(text.as_bytes(), true), "{text}");
+        }
+        assert!(!names_place_in(b"a stream with gps in it by chance", true));
+        for bytes in [&b"A hill under a clear sky"[..], b"white 0.3127, 0.3290", b"18.0-55.0mm f/3.5-5.6",  b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
             assert!(!names_place(bytes), "{bytes:?}");
         }
     }
@@ -495,10 +559,15 @@ pub mod tests {
     fn a_place_is_found_in_what_people_write() {
         let places = [
             "+37.5665+126.9780/", "geo:lat=37.5665, geo:lon=126.9780", "37°33'59.4\"N 126°58'40.8\"E", "제주 GPS 33.4",
-            "Location: Jeju", "37.5665, 126.9780", "Taken in geo:seoul",
+            "Location: Jeju", "37.5665, 126.9780", "Taken in geo:seoul", "Taken at 37.5665, 126.9780.", "37,5665; 126,9780",
+            "37 33 59 N, 126 58 40 E", "N37 33.9 E126 58.6", "37′33′59″N 126′58′40″E", "37.5, 126.9", "위도 37 경도 126",
+            "https://maps.example/x",
         ];
         assert_eq!(places.into_iter().find(|text| !mentions_place(text)), None);
-        let others = ["A hill under a clear sky", "Version 1.25", "f/2.8 at 1.5 m", "2026.12.16", "하늘 아래", "3.14 and 2718.28"];
+        let others = [
+            "A hill under a clear sky", "Version 1.25", "f/2.8 at 1.5 m", "2026.12.16", "하늘 아래", "3.14 and 2718.28",
+            "Memory allocation talk", "1,200,000 people", "News of 2026", "Part 2 of 10",
+        ];
         assert_eq!(others.into_iter().find(|text| mentions_place(text)), None);
     }
 
@@ -545,7 +614,7 @@ pub mod tests {
     #[test]
     fn long_values_are_cut() {
         let packet = format!("<r:RDF xmlns:r='{RDF}' xmlns:d='{DC}'><r:Description><d:title>{}</d:title></r:Description></r:RDF>", "a".repeat(1_000_000));
-        assert_eq!(xmp(packet.as_bytes())[0].1.len(), MAX_FIELD);
+        assert!(is_cut(&xmp(packet.as_bytes())[0].1));
     }
 
     #[test]

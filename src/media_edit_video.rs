@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{BufRead as _, Read as _, Seek as _, SeekFrom, Write as _};
 
 use crate::media_edit::{DAMAGED, Edit, PLACE_LEFT, Result, damaged, text, xmp};
-use crate::media_meta::names_place;
+use crate::media_meta::{names_place, names_place_in};
 use crate::media_video::{self as video, Top, ITEMS, KEYS, KEY_PREFIX, boxes, child, key_names, meta_children, u32_at, u64_at};
 
 /// The id of a top-level box that holds XMP.
@@ -105,6 +105,8 @@ fn check_tracks(index: &[u8]) -> Result<()> {
 
 const UNKNOWN_PART: &str = "this video has parts cozzle does not know, which may hold the place or decide how it plays; nothing was changed";
 
+const HIDDEN_DATA: &str = "this video has hidden data between its streams that may hold the place; nothing was changed";
+
 /// Refuses a video with data among its streams that no track owns: some cameras hide the place of every
 /// second there.
 fn check_streams(file: &mut File, tops: &[Top], index: &[u8]) -> Result<()> {
@@ -112,21 +114,27 @@ fn check_streams(file: &mut File, tops: &[Top], index: &[u8]) -> Result<()> {
     for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
         parts.extend(stream_parts(track).ok_or(UNKNOWN_PART)?);
     }
+    parts.retain(|(from, to)| from < to);
     parts.sort_unstable();
+    let mut parts = parts.into_iter().peekable();
     for top in tops.iter().filter(|t| &t.kind == b"mdat") {
         let end = top.start + top.size;
         let mut at = top.start + top.header;
-        for (from, to) in parts.iter().copied().chain([(end, end)]) {
-            if from > at && !is_zero(file, at, from.min(end))? {
-                return Err("this video has hidden data between its streams that may hold the place; nothing was changed".into());
+        while let Some((from, to)) = parts.next_if(|(from, _)| *from < end) {
+            // Outside these boxes the edit empties or moves what it finds.
+            if from < top.start + top.header || to > end {
+                return Err(UNKNOWN_PART.into());
+            }
+            if from > at && !is_zero(file, at, from)? {
+                return Err(HIDDEN_DATA.into());
             }
             at = at.max(to);
-            if at >= end {
-                break;
-            }
+        }
+        if !is_zero(file, at, end)? {
+            return Err(HIDDEN_DATA.into());
         }
     }
-    Ok(())
+    if parts.next().is_some() { Err(UNKNOWN_PART.into()) } else { Ok(()) }
 }
 
 fn is_zero(file: &mut File, from: u64, to: u64) -> Result<bool> {
@@ -148,13 +156,17 @@ fn is_zero(file: &mut File, from: u64, to: u64) -> Result<bool> {
 /// Where in the file the samples of a track are. None when its tables do not say it in a known way.
 fn stream_parts(track: &[u8]) -> Option<Vec<(u64, u64)>> {
     let table = child(track, &[b"mdia", b"minf", b"stbl"])?;
+    // The entries a table says it has; more may hide behind them.
+    let entries = |list: &'_ [u8], width: usize| list.get(8..8_usize.checked_add((u32_at(list, 4)? as usize).checked_mul(width)?)?).map(<[u8]>::to_vec);
     let places: Vec<u64> = match child(table, &[b"stco"]) {
-        Some(list) => list.get(8..)?.as_chunks::<4>().0.iter().map(|b| u64::from(u32::from_be_bytes(*b))).collect(),
-        None => child(table, &[b"co64"])?.get(8..)?.as_chunks::<8>().0.iter().map(|b| u64::from_be_bytes(*b)).collect(),
+        Some(list) => entries(list, 4)?.as_chunks::<4>().0.iter().map(|b| u64::from(u32::from_be_bytes(*b))).collect(),
+        None => entries(child(table, &[b"co64"])?, 8)?.as_chunks::<8>().0.iter().map(|b| u64::from_be_bytes(*b)).collect(),
     };
     let sizes = child(table, &[b"stsz"])?;
     let (one_size, count) = (u64::from(u32_at(sizes, 4)?), u32_at(sizes, 8)? as usize);
-    let runs = child(table, &[b"stsc"])?.get(8..)?.as_chunks::<12>().0;
+    let one_size = if one_size == 1 { sound_frame(track).unwrap_or(1) } else { one_size };
+    let runs = entries(child(table, &[b"stsc"])?, 12)?;
+    let runs = runs.as_chunks::<12>().0;
     let mut run = 0;
     let mut sample = 0_usize;
     let mut parts = Vec::with_capacity(places.len());
@@ -173,6 +185,17 @@ fn stream_parts(track: &[u8]) -> Option<Vec<(u64, u64)>> {
         sample = next;
     }
     Some(parts)
+}
+
+/// The bytes of one moment of plain sound in all channels. MOV files may give its size as one.
+fn sound_frame(track: &[u8]) -> Option<u64> {
+    if child(track, &[b"mdia", b"hdlr"])?.get(8..12)? != b"soun" {
+        return None;
+    }
+    let (_, format) = boxes(child(track, &[b"mdia", b"minf", b"stbl", b"stsd"])?.get(8..)?).next()?;
+    let half = |at: usize| format.get(at..at + 2).map(|b| u64::from(u16::from_be_bytes([b[0], b[1]])));
+    let packed = (half(8)? == 1).then(|| u32_at(format, 36)).flatten().filter(|size| *size > 0);
+    Some(packed.map_or(half(16)? * half(18)? / 8, u64::from).max(1))
 }
 
 /// What a video needs to play, by the box it is in. Everything else goes with the place.
@@ -205,6 +228,17 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
         let body = match kind {
             b"mvhd" | b"tkhd" | b"mdhd" if is_all => undated(body)?,
             b"stsd" if handler == b"vide" => bare_samples(body)?,
+            b"stsd" if handler == b"soun" => bare_sounds(body)?,
+            b"stsd" if handler == b"tmcd" => bare_times(body)?,
+            // The kind of the track, without the name some program gave it.
+            b"hdlr" => [damaged(body.get(..24))?, &[0]].concat(),
+            b"dref" => {
+                // Twelve bytes mean "in this file"; more are the name of another one.
+                if all_boxes(damaged(body.get(8..))?)?.iter().any(|(_, body)| body.len() != 4) {
+                    return Err(UNKNOWN_PART.into());
+                }
+                body.to_vec()
+            }
             _ if known(kind).is_some() => bare(body, kind, handler, is_all)?,
             _ => body.to_vec(),
         };
@@ -238,9 +272,46 @@ fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
     Ok(new)
 }
 
+/// The same for a sound track, whose heads differ in length.
+fn bare_sounds(old: &[u8]) -> Result<Vec<u8>> {
+    const HEAD: usize = 8;
+    const KNOWN: [&[u8]; 24] = [
+        b"esds", b"wave", b"chan", b"chnl", b"btrt", b"dac3", b"dec3", b"dac4", b"dmlp", b"ddts", b"dfLa", b"dOps", b"alac",
+        b"pcmC", b"srat", b"damr", b"frma", b"enda", b"mhaC", b"mhaP", b"SA3D", b"ludt", b"pasp", b"d263",
+    ];
+    let formats = all_boxes(damaged(old.get(HEAD..))?)?;
+    for (_, body) in formats {
+        let is_known = |head: &usize| {
+            let boxes = body.get(*head..).map(all_boxes);
+            boxes.is_some_and(|list| list.is_ok_and(|list| list.iter().all(|(kind, _)| KNOWN.contains(kind))))
+        };
+        let heads: &[usize] = match body.get(8..10) {
+            Some([0, 0]) => &[28],
+            Some([0, 1]) => &[44, 28],
+            Some([0, 2]) => &[64],
+            _ => &[],
+        };
+        if !heads.iter().any(is_known) {
+            return Err(UNKNOWN_PART.into());
+        }
+    }
+    Ok(old.to_vec())
+}
+
+/// The formats of a time code track without the name of the reel.
+fn bare_times(old: &[u8]) -> Result<Vec<u8>> {
+    const HEAD: usize = 8;
+    const FORMAT: usize = 26;
+    let mut new = damaged(old.get(..HEAD))?.to_vec();
+    for (format, body) in all_boxes(&old[HEAD..])? {
+        new.extend(boxed(format, damaged(body.get(..FORMAT))?));
+    }
+    Ok(new)
+}
+
 /// Empties what may hold an old value in the boxes around the index and the streams. Sizes stay.
 fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
-    if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"pdin") {
+    if matches!(&top.kind, b"ftyp" | b"moov" | b"mdat" | b"pdin") || (&top.kind == b"wide" && top.size == top.header) {
         return Ok(());
     }
     let start = top.start + top.header;
@@ -277,6 +348,10 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
     // The fields themselves are in a `meta` box of the film.
     let fields = child(&index, &[b"udta"]).unwrap_or_default();
     let has_field = video::described(&index).iter().any(|(name, _)| *name == "location");
+    let head = damaged(tops.iter().find(|t| &t.kind == b"ftyp").map_or(Some(Vec::new()), |t| video::body(file, t)))?;
+    if names_place(&head) || names_place(&index) {
+        return Ok(true);
+    }
     if has_field || !tops.iter().all(is_known) || NAMES.iter().any(|name| contains(&index[..index.len() - fields.len()], name)) {
         return Ok(true);
     }
@@ -284,7 +359,7 @@ fn holds_place(file: &mut File, tops: &[Top]) -> Result<bool> {
     let mut part = Vec::new();
     loop {
         let read = (&*file).take(PART as u64).read_to_end(&mut part).map_err(text)?;
-        if names_place(&part) || MARKS.iter().any(|mark| contains(&part, mark)) {
+        if names_place_in(&part, true) || MARKS.iter().any(|mark| contains(&part, mark)) {
             return Ok(true);
         }
         if read == 0 {
@@ -598,6 +673,18 @@ mod tests {
         let error = super::bare_samples(&list(&picture(&boxed(b"uuid", b"126.9")))).unwrap_err();
         assert_eq!(error, super::UNKNOWN_PART);
 
+        let sound = |more: &[u8]| list(&boxed(b"mp4a", &[&[0; 28][..], &boxed(b"esds", b"setup"), more].concat()));
+        assert!(super::bare_sounds(&sound(b"")).is_ok());
+        assert_eq!(super::bare_sounds(&sound(&boxed(b"name", b"126.9"))).unwrap_err(), super::UNKNOWN_PART);
+        let times = super::bare_times(&list(&boxed(b"tmcd", &[&[0; 26][..], &boxed(b"name", b"126.9")].concat()))).expect("edits");
+        assert!(!has(&times, b"126.9"));
+        let named = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 12], b"Seoul"].concat());
+        assert!(!has(&super::bare(&named, b"mdia", b"", false).expect("edits"), b"Seoul"));
+        for (path, is_fine) in [(&b""[..], true), (b"http://a/126.9", false)] {
+            let links = [&words(&[0, 1])[..], &boxed(b"url ", &[&[0, 0, 0, 1], path].concat())].concat();
+            assert_eq!(super::bare(&boxed(b"dref", &links), b"dinf", b"", false).is_ok(), is_fine);
+        }
+
         let twice = [in_index.clone(), boxed(b"moov", b"")].concat();
         assert!(edited(&twice, &place).unwrap_err().contains("more than one index"));
         let pieces = [in_index.clone(), boxed(b"moof", b"")].concat();
@@ -621,6 +708,36 @@ mod tests {
             assert!(edited(&bytes, &change(&["title=a"])).is_ok());
         }
         assert!(edited(&[video(false, 0), boxed(b"mdat", &[0; 9])].concat(), &place).is_ok());
+    }
+
+    /// A track with one chunk at `start` that says it has one sample of `size` bytes.
+    fn claim(start: u32, size: u32) -> Vec<u8> {
+        let tables = [
+            boxed(b"stco", &words(&[0, 1, start])), boxed(b"stsc", &words(&[0, 1, 1, 1, 1])), boxed(b"stsz", &words(&[0, size, 1])),
+        ];
+        let kind = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 13]].concat());
+        boxed(b"trak", &boxed(b"mdia", &[kind, boxed(b"minf", &boxed(b"stbl", &tables.concat()))].concat()))
+    }
+
+    #[test]
+    fn a_track_cannot_claim_what_is_not_a_stream() {
+        let start = 24; // of the streams in a file whose index is last
+        let length = STREAMS.len() as u32;
+        assert!(edited(&with_boxes(&claim(start, length)), &change(&["location="])).is_ok());
+        for (start, size) in [(start, length + 1), (start, 0x1000_0000), (0, 9), (start + length + 20, 4), (u32::MAX, u32::MAX)] {
+            assert_eq!(edited(&with_boxes(&claim(start, size)), &change(&["location="])).unwrap_err(), super::UNKNOWN_PART);
+        }
+    }
+
+    #[test]
+    fn plain_sound_counts_moments_not_bytes() {
+        let sound = |version: u16, frame: u32| {
+            let head = [&[0; 8][..], &version.to_be_bytes(), &[0; 6], &[0, 2, 0, 16], &[0; 8], &words(&[1, 2, frame, 2])].concat();
+            let format = boxed(b"stsd", &[&words(&[0, 1])[..], &boxed(b"sowt", &head)].concat());
+            let kind = boxed(b"hdlr", &[&[0; 8][..], b"soun", &[0; 13]].concat());
+            boxed(b"mdia", &[kind, boxed(b"minf", &boxed(b"stbl", &format))].concat())
+        };
+        assert_eq!((super::sound_frame(&sound(0, 9)), super::sound_frame(&sound(1, 8))), (Some(4), Some(8)));
     }
 
     #[test]

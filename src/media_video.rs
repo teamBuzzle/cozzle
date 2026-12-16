@@ -266,7 +266,14 @@ pub fn described(index: &[u8]) -> Fields {
 }
 
 fn item_text(item: &[u8]) -> Option<String> {
-    clean(std::str::from_utf8(child(item, &[b"data"])?.get(8..)?).ok()?)
+    const UTF_16: u32 = 2;
+    let data = child(item, &[b"data"])?;
+    let text = data.get(8..)?;
+    if u32_at(data, 0)? == UTF_16 {
+        let letters: Vec<u16> = text.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect();
+        return clean(&String::from_utf16(&letters).ok()?);
+    }
+    clean(std::str::from_utf8(text).ok()?)
 }
 
 /// `+37.5665+126.9780/` as `37.5665, 126.9780`.

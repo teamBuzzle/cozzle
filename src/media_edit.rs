@@ -91,12 +91,17 @@ impl Edit {
     /// Texts that mention a place stay out.
     pub fn after_strip(&self, old: meta::Fields) -> Result<Self> {
         let mut changes: Vec<_> = self.changes.iter().filter(|(_, value)| value.is_some()).cloned().collect();
-        let is_kept = |name: &str, value: &str| {
-            !self.is_all && FIELDS.contains(&name) && self.get(name).is_none() && !meta::mentions_place(value)
-        };
-        for (name, value) in old.into_iter().filter(|(name, value)| is_kept(name, value)) {
-            // Reading cuts longer text, and the rest would be lost.
-            if value.chars().count() >= meta::MAX_FIELD {
+        let is_asked = |name: &str| !self.is_all && FIELDS.contains(&name) && self.get(name).is_none();
+        let is_place = |name: &str, value: &str| name != "date_taken" && meta::mentions_place(value);
+        let mut kept: Vec<_> = old.into_iter().filter(|(name, value)| is_asked(name) && !is_place(name, value)).collect();
+        // One half of a place may be in each of two fields.
+        let texts: Vec<&str> = kept.iter().filter(|(name, _)| *name != "date_taken").map(|(_, value)| value.as_str()).collect();
+        if meta::mentions_place(&texts.join(" ")) {
+            kept.retain(|(name, value)| *name == "date_taken" || !value.contains(|c: char| c.is_ascii_digit()));
+        }
+        for (name, value) in kept {
+            // The rest of it would be lost.
+            if meta::is_cut(&value) {
                 return Err(format!("{name} is too long to keep; shorten or remove it first; nothing was changed"));
             }
             changes.push((name, Some(value)));
@@ -537,8 +542,12 @@ fn tag_changes(edit: &Edit) -> (Vec<TagChange>, Vec<TagChange>) {
             "copyright" => main.push((0x8298, ascii(value))),
             "keywords" => main.push((0x9c9e, None)),
             "date_taken" => {
-                // Without a time zone, which other formats write behind the time.
-                let value = value.map(|v| v.chars().take(19).collect::<String>().replace('-', ":"));
+                // Without a time zone or a fraction, which other formats write behind the time.
+                let value = value.and_then(|v| {
+                    let (day, time) = v.split_once(' ')?;
+                    date(&format!("{day} {}", time.split(['+', '-', 'Z', '.']).next()?))
+                });
+                let value = value.map(|v| v.replace('-', ":"));
                 // The fraction and the time zone belong to the old date.
                 shot.extend([(0x9003, ascii(value.as_deref())), (0x9291, None), (0x9011, None)]);
             }
@@ -1013,6 +1022,8 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         "remove" => Some(Edit::remove(rest)?),
         _ => return Err(USAGE.into()),
     };
+    let read = || if crate::media::is_video(&path) { crate::media::load_video(&path).0 } else { crate::media::load(&path).details };
+    let before = if edit.as_ref().is_some_and(|e| e.drops_place() && !e.is_all) { read() } else { Vec::new() };
     if let Some(edit) = &edit {
         apply(&path, edit)?;
     }
@@ -1023,6 +1034,9 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         let loaded = crate::media::load(&path);
         (loaded.details, loaded.picture.err())
     };
+    let is_gone = |name: &str| FIELDS.contains(&name) && details.iter().all(|(n, _)| *n != name);
+    let is_asked = |name: &str| edit.as_ref().is_some_and(|e| e.get(name).is_some());
+    let lost: Vec<&str> = before.iter().map(|(n, _)| *n).filter(|n| is_gone(n) && !is_asked(n)).collect();
     let mut out = serde_json::Map::new();
     out.insert("file".into(), path.to_string_lossy().into());
     out.extend(details.into_iter().map(|(name, value)| (name.to_owned(), value.into())));
@@ -1032,6 +1046,9 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     out.insert("editable".into(), editable(&path).join(", ").into());
     if edit.is_some_and(|edit| edit.drops_place()) {
         out.insert("note".into(), NOTE.into());
+        if !lost.is_empty() {
+            out.insert("also_removed".into(), lost.join(", ").into());
+        }
     }
     Ok(out.into())
 }
@@ -1274,11 +1291,28 @@ mod tests {
     #[test]
     fn what_stays_after_removing_a_place_stays_whole() {
         let (_, jpeg) = samples().remove(1);
-        let long = image(&jpeg, &set(&[&format!("description={}", "a".repeat(MAX_VALUE))])).expect("edits");
-        assert!(image(&long, &remove(&["location"])).unwrap_err().contains("too long to keep"));
-        let zoned = Edit { changes: vec![("date_taken", Some("2026-12-16 09:30:00-05:00".to_owned()))], is_all: false };
-        let new = image(&jpeg, &zoned).expect("edits");
-        assert!(contains(&new, b"2026:12:16 09:30:00\0"));
+        let written = |name, value: String| image(&jpeg, &Edit { changes: vec![(name, Some(value))], is_all: false }).expect("edits");
+        for text in ["a".repeat(5000), "four ".repeat(1000)] {
+            let error = image(&written("description", text), &remove(&["location"])).unwrap_err();
+            assert!(error.contains("too long to keep"));
+        }
+        assert!(image(&written("description", "a".repeat(MAX_VALUE)), &remove(&["location"])).is_ok());
+        for (zoned, plain) in [("2026-12-16 09:30:07-05:00", "2026:12:16 09:30:07\0"), ("2026-12-16 09:30-05:00", "2026:12:16 09:30:00\0")] {
+            assert!(contains(&written("date_taken", zoned.to_owned()), plain.as_bytes()), "{zoned}");
+        }
+        let halves = Edit::set(&["title=37.5665".to_owned(), "description=126.9780".to_owned(), "author=Kim".to_owned()]).expect("valid");
+        let new = image(&image(&jpeg, &halves).expect("edits"), &remove(&["location"])).expect("edits");
+        assert!(!contains(&new, b"37.5665") && !contains(&new, b"126.9780") && contains(&new, b"Kim"));
+    }
+
+    #[test]
+    fn the_answer_names_every_field_that_went_with_the_place() {
+        let dir = Folder::new();
+        let path = dir.put("a.jpg", &samples()[1].1);
+        apply(&path, &set(&["title=At 37.5665, 126.9780.", "author=Kim"])).expect("edits");
+        let words = ["remove".to_owned(), path.to_string_lossy().into_owned(), "location".to_owned()];
+        let answer = command(&words, &dir.0).expect("removes the place");
+        assert_eq!((&answer["also_removed"], &answer["author"]), (&"title".into(), &"Kim".into()));
     }
 
     #[cfg(unix)]
