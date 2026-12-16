@@ -523,7 +523,7 @@ impl CozzleApp {
             Some("team") => {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
-            Some("workspace") => Answer::Now(self.workspace_command(&args, window, cx)),
+            Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: an eval grant belongs to a tab, so only a caller that proves its tab uses one.
             Some("debug") => {
                 self.debug_command(&args, me, caller, &reply, cx)
@@ -597,7 +597,7 @@ impl CozzleApp {
                     None => Answer::Later,
                 }
             }
-            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, window, cx)),
+            Some("worktree") => Answer::Now(self.worktree_command(&args, caller, me, window, cx)),
             Some("pr") => match self.pr_command(&args, caller, reply.clone(), cx) {
                 Ok(Some(value)) => Answer::Now(Ok(value)),
                 Ok(None) => Answer::Later,
@@ -862,41 +862,66 @@ impl CozzleApp {
         }
     }
 
-    /// The program in front of a terminal tab's shell, if any.
-    fn program_in_front(&self, w: usize, t: usize, cx: &App) -> Option<String> {
+    /// The program closing tab (w, t) would end, if any. Only the shell the tab started with, waiting at
+    /// its prompt, counts as none; what is unknown counts as a program. In the caller's `own` tab the
+    /// `cozzle` command itself is in front when the user types it at that prompt.
+    fn program_in_front(&self, w: usize, t: usize, own: bool, cx: &App) -> Option<String> {
         let tab = &self.workspaces[w].tabs[t];
-        let front = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
-        match front.filter(|p| !p.is_shell()) {
-            Some(program) => Some(program.name().to_owned()),
-            None => tab.busy.then(|| "a program".to_owned()),
+        match tab.terminal.as_ref()?.read(cx).foreground() {
+            Some(p) if crate::shell_front::at_shell(tab.id, p) && (own || p.is_shell()) => None,
+            Some(p) => Some(p.name().to_owned()),
+            None => Some("a program".to_owned()),
         }
     }
 
-    /// Whether a command may close tab (w, t), which ends the programs in it and in the teammate tabs
-    /// that close with it. Programs end only in tabs `me`, the proven caller, opened or may type into,
-    /// and never in its own tab.
-    fn check_close(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
-        let tabs = &self.workspaces[w].tabs;
-        let me_id = self.caller_id(me);
-        for (i, tab) in tabs.iter().enumerate() {
-            if i != t && tab.leader != Some(tabs[t].id) {
-                continue;
+    /// Whether tab `me` opened `tab`, itself or through tabs it opened (an agent it started in a worktree).
+    fn opened_by<'a>(&'a self, me: usize, mut tab: &'a crate::workspace::Tab) -> bool {
+        while let Some(parent) = tab.leader.or(tab.spawned_by) {
+            if parent == me {
+                return true;
             }
-            let Some(program) = self.program_in_front(w, i, cx) else {
-                continue;
-            };
-            let id = tab.id;
-            if me == Some((w, i)) {
-                // The command itself is in front when the user types it at the prompt.
-                if !matches!(program.trim_end_matches(".exe"), "cozzle" | "cozzle-cli") {
-                    return Err(format!(
-                        "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
-                    ));
-                }
-            } else if !self.may_type(me, w, i) && (me_id.is_none() || tab.leader != me_id) {
-                return Err(format!(
-                    "{program} is running in tab {id}, which you did not open, and closing it would end {program}; ask the user to close it"
-                ));
+            // A tab is always newer than the one that opened it, so this ends.
+            match self.find_tab(parent) {
+                Some((w, t)) if parent < tab.id => tab = &self.workspaces[w].tabs[t],
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether a command may end what runs in tab (w, t): only in tabs `me`, the proven caller, opened or
+    /// may type into, and never in its own tab. Every command that closes tabs checks all of them first.
+    fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
+        let own = me == Some((w, t));
+        let Some(program) = self.program_in_front(w, t, own, cx) else {
+            return Ok(());
+        };
+        let tab = &self.workspaces[w].tabs[t];
+        let id = tab.id;
+        if own {
+            return Err(format!(
+                "{program} is running in this tab ({id}) and closing it would end {program}; leave it open, or ask the user to close it"
+            ));
+        }
+        if self.may_type(me, w, t) || self.caller_id(me).is_some_and(|me| self.opened_by(me, tab)) {
+            return Ok(());
+        }
+        Err(format!(
+            "{program} is running in tab {id}, which you did not open, and closing it would end {program}; ask the user to close it"
+        ))
+    }
+
+    /// `check_end` for every tab of the workspaces open on `roots`.
+    pub(super) fn check_end_all(
+        &self,
+        me: Option<(usize, usize)>,
+        roots: &[PathBuf],
+        cx: &App,
+    ) -> Result<(), String> {
+        let closing = self.workspaces.iter().enumerate().filter(|(_, ws)| roots.contains(&ws.root));
+        for (w, ws) in closing {
+            for t in 0..ws.tabs.len() {
+                self.check_end(me, w, t, cx)?;
             }
         }
         Ok(())
@@ -962,7 +987,12 @@ impl CozzleApp {
                     return Err("the tab has unsaved changes; ask the user to save or close it".into());
                 }
                 let id = tab.id;
-                self.check_close(me, w, t, cx)?;
+                // Teammate tabs close with their leader.
+                for (i, other) in self.workspaces[w].tabs.iter().enumerate() {
+                    if i == t || other.leader == Some(id) {
+                        self.check_end(me, w, i, cx)?;
+                    }
+                }
                 if let Some(browser) = &tab.browser {
                     browser.update(cx, |b, cx| b.set_shown(false, cx));
                 }
@@ -1272,6 +1302,7 @@ impl CozzleApp {
     fn workspace_command(
         &mut self,
         args: &Args,
+        me: Option<(usize, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
@@ -1306,9 +1337,10 @@ impl CozzleApp {
                 self.focus_active(window, cx);
                 Value::Null
             }),
-            Some("close") => number(2).map(|w| {
+            Some("close") => number(2).and_then(|w| {
+                self.check_end_all(me, std::slice::from_ref(&self.workspaces[w].root), cx)?;
                 self.remove_workspace(w, cx);
-                Value::Null
+                Ok(Value::Null)
             }),
             Some(other) => Err(format!("모르는 workspace 명령입니다: {other}")),
         }

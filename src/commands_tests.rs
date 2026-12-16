@@ -186,6 +186,7 @@ fn tab_select_focus_rename_and_close(cx: &mut TestAppContext) {
     app.command(cx, None, &["tab", "rename", &id]).unwrap();
     assert_eq!(title(&app, cx), None, "an empty name restores the default");
 
+    app.at_prompt(cx, second);
     app.command(cx, None, &["tab", "close", &id]).unwrap();
     assert_eq!(app.read(cx, |a, _| a.find_tab(second)), None);
 }
@@ -204,6 +205,7 @@ fn a_command_never_prompts_for_a_running_terminal_but_the_user_is_asked(
     };
 
     let agent_closes = busy_terminal(&app, cx);
+    app.front(cx, agent_closes, "vim");
     let error = app.command(cx, None, &["tab", "close", &agent_closes.to_string()]).unwrap_err();
     assert!(error.contains(&format!("tab {agent_closes}")), "{error}");
     assert!(app.read(cx, |a, _| a.find_tab(agent_closes).is_some()), "the user's program runs on");
@@ -259,18 +261,6 @@ fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppCon
     assert_eq!(ids(&app, cx, 0), [me], "no new tab either");
 }
 
-/// Puts program `name` in front of the fake shell of tab `id`.
-fn front(app: &AppWindow, cx: &mut TestAppContext, id: usize, name: &'static str) {
-    test_ui::shell_runs(id, Some((42, name)));
-    test_ui::wait_until(cx, app.window, |cx| {
-        app.read(cx, |a, cx| {
-            let (w, t) = a.find_tab(id).expect("tab exists");
-            let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
-            terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
-        })
-    });
-}
-
 #[gpui_kit::test]
 fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-closeother");
@@ -286,13 +276,24 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     };
     // The exception for the command itself is only for the caller's own tab.
     for name in ["cozzle", "vim"] {
-        front(&app, cx, user, name);
+        app.front(cx, user, name);
         // Proven, unknown, and only claiming to be the tab itself.
         for (caller, key) in [(Some(me), key.clone()), (None, None), (Some(user), None)] {
             let error = close(cx, user, caller, key).unwrap_err();
             assert!(error.contains(name) && error.contains(&format!("tab {user}")), "{error}");
         }
     }
+    // Only the tab's own shell at its prompt counts as nothing running: not a shell with a script, not
+    // one started in it, and not one cozzle knows nothing about.
+    let own = std::process::id();
+    for (pid, argv) in [(own, &["zsh", "deploy.sh"][..]), (own, &["zsh", "-c", "deploy"]), (42, &["zsh"])] {
+        app.front_shell(cx, user, pid, argv);
+        assert!(close(cx, user, Some(me), key.clone()).is_err(), "{pid} {argv:?}");
+    }
+    app.at_prompt(cx, user);
+    crate::shell_front::set_root(user, None);
+    assert!(close(cx, user, Some(me), key.clone()).is_err(), "an unknown shell");
+    app.front(cx, user, "vim");
     assert!(!test_ui::shell_closed(user));
     // "Allow for This Tab" covers closing it, for the proven caller only.
     app.act(cx, move |a, _, _| a.tab_grants.insert((me, user)));
@@ -302,7 +303,7 @@ fn closing_a_tab_with_a_program_needs_a_tab_the_caller_opened_or_was_granted(cx:
     // A tab at its prompt closes for anyone.
     app.dispatch(cx, crate::shortcuts::NewTerminal);
     let idle = *ids(&app, cx, 0).last().expect("the new tab");
-    app.started(cx, idle);
+    app.at_prompt(cx, idle);
     close(cx, idle, None, None).unwrap();
 }
 
@@ -321,7 +322,8 @@ fn closing_a_leader_spares_the_programs_of_its_teammates(cx: &mut TestAppContext
     let mate = call(cx, &["team", "split"], leader).unwrap();
     let mate: usize = mate.as_str().unwrap()[1..].parse().unwrap();
     app.started(cx, mate);
-    front(&app, cx, mate, "claude");
+    app.front(cx, mate, "claude");
+    app.at_prompt(cx, leader);
     let target = leader.to_string();
     for caller in [other, mate] {
         let error = call(cx, &["tab", "close", &target], caller).unwrap_err();
@@ -343,8 +345,8 @@ fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) 
     assert_eq!(made["tab"], made["id"], "the id under the name `browser open` uses");
     let own = made["tab"].as_u64().unwrap() as usize;
     app.started(cx, own);
-    front(&app, cx, me, "claude");
-    front(&app, cx, own, "make");
+    app.front(cx, me, "claude");
+    app.front(cx, own, "make");
     for id in ["self".to_owned(), me.to_string()] {
         let error = app.command(cx, Some(me), &["tab", "close", &id]).unwrap_err();
         assert!(error.contains("claude"), "{error}");
@@ -355,8 +357,7 @@ fn close_self_is_refused_while_a_program_runs_in_front(cx: &mut TestAppContext) 
     assert!(app.read(cx, |a, _| a.find_tab(own).is_none()));
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(own));
     assert!(!test_ui::shell_closed(me));
-    // Typed at the prompt, only the command itself is in front.
-    front(&app, cx, me, "cozzle-cli");
+    app.at_prompt(cx, me);
     app.command(cx, Some(me), &["tab", "close", "self"]).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(me));
 }
@@ -367,7 +368,12 @@ fn closing_a_workspace_ends_its_shells(cx: &mut TestAppContext) {
     let app = test_ui::open_app(cx, &[&a.work, &b.work]);
     let id = ids(&app, cx, 1)[0];
     app.command(cx, None, &["workspace", "select", "2"]).unwrap();
-    app.started(cx, id);
+    // Refused as a whole while the user's program runs in one of its tabs.
+    app.front(cx, id, "vim");
+    let error = app.command(cx, None, &["workspace", "close", "2"]).unwrap_err();
+    assert!(error.contains("vim") && error.contains(&format!("tab {id}")), "{error}");
+    assert!(!test_ui::shell_closed(id));
+    app.at_prompt(cx, id);
     app.command(cx, None, &["workspace", "close", "2"]).unwrap();
     test_ui::wait_until(cx, app.window, |_| test_ui::shell_closed(id));
 }
@@ -389,6 +395,8 @@ fn workspace_open_select_list_and_close(cx: &mut TestAppContext) {
     assert_eq!(list[0]["active"], true);
     assert_eq!(list[1]["root"], json!(b.work.display().to_string()));
 
+    let shell = ids(&app, cx, 1)[0];
+    app.at_prompt(cx, shell);
     app.command(cx, None, &["workspace", "close", "2"]).unwrap();
     assert_eq!(app.read(cx, |a, _| a.workspaces.len()), 1);
 }

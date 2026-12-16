@@ -234,7 +234,7 @@ cozzle tab status <id|self>               # tab list fields plus program, agent,
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
-cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it)
+cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way
 cozzle workspace list | open <path> | select <n> | close <n>
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent claude|codex [--prompt <text>|-] [--count N]  # start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
@@ -242,8 +242,8 @@ cozzle worktree list                      # branch, path, changes, workspace (nu
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
 cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here
-cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
-cozzle worktree remove <branch|self> [--yes]   # self: this worktree; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
+cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (folder goes to the Trash)
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's Claude Code or Codex (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)

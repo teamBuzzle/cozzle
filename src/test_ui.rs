@@ -264,6 +264,42 @@ impl AppWindow {
         });
     }
 
+    /// Puts program `name` in front of the fake shell of tab `id`.
+    pub fn front(&self, cx: &mut TestAppContext, id: usize, name: &str) {
+        self.started(cx, id);
+        shell_runs(id, Some((42, name)));
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground().is_some_and(|p| p.name() == name)
+            })
+        });
+    }
+
+    /// Puts a shell with process `pid` and `argv` in front of tab `id`, whose own shell is the test
+    /// process.
+    pub fn front_shell(&self, cx: &mut TestAppContext, id: usize, pid: u32, argv: &[&str]) {
+        self.started(cx, id);
+        crate::shell_front::set_root(id, Some(std::process::id()));
+        let shell = gpui_cn::terminal::ForegroundProcess::new(pid, "zsh");
+        let shell = shell.with_shell(true).with_argv(argv.iter().copied());
+        fake(id, |io| io.foreground = Some(shell.clone()));
+        shell_says(id, " ");
+        wait_until(cx, self.window, |cx| {
+            self.read(cx, |a, cx| {
+                let (w, t) = a.find_tab(id).expect("tab exists");
+                let terminal = a.workspaces[w].tabs[t].terminal.as_ref().expect("started");
+                terminal.read(cx).foreground() == Some(&shell)
+            })
+        });
+    }
+
+    /// The shell of tab `id` waits at its prompt.
+    pub fn at_prompt(&self, cx: &mut TestAppContext, id: usize) {
+        self.front_shell(cx, id, std::process::id(), &["-zsh"]);
+    }
+
     /// Sends a `cozzle` CLI request from tab `tab` (with its input key, as its shell would) and
     /// returns the answer. Panics when the request is left unanswered.
     pub fn command(
