@@ -2,6 +2,8 @@
 
 ## 2026-12-16
 
+* **Update**: feat(terminal): preview an image when the pointer rests on its path (#128) [0b09ec30](https://github.com/teamBuzzle/cozzle/commit/0b09ec30a2d09f9b1a447ed61192f666a08334a6)
+* **Update**: fix(terminal): quote dropped paths only for the shell in front (#127) [f2cf535b](https://github.com/teamBuzzle/cozzle/commit/f2cf535b95145dbf9b83adc420aee9cf53b5124d)
 * **Fix**: Getting Started (EN and KO) has a troubleshooting row for x86_64 Linux. The builds from v0.24.0 to v0.29.0 need glibc 2.43, because their build machine moved to a newer Ubuntu, while the pages promise 2.39, so cozzle did not start on Ubuntu 24.04 and Debian 13. The release workflow now builds on Ubuntu 24.04 again, and packaging stops when a program needs a newer glibc than promised.
 * **Update**: releases carry a `.deb` and an `.rpm` for x86_64 and aarch64. Getting Started (EN and KO) has a section on installing, updating and removing them, with the tested systems. Platform Support, Security and Privacy, Releases and Versioning and Enterprise and Security Review say how such an install updates and how to check a package. The mapped landing pages (`/설치`, the install and update page, supported platforms, security, releases and organizations) need the same facts when the first release with packages is out. The apt and dnf repositories are not mentioned until they are live (`docs/MAINTAINING.md`, Linux package repositories).
 * **Update**: File editor has a new section, **View an image**: image files open in a viewer with zoom and details, with a table of formats per system. Cozzle CLI lists `cozzle media info`. The mapped landing page (`docs/landing-map.md`) still needs the same facts.

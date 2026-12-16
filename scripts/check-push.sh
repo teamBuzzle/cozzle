@@ -35,6 +35,12 @@ done
 if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
   echo "== build directory"
   scripts/check-build-dir.sh
+  # Each worktree has its own copy of cozzle's programs in the shared folder; keep them few.
+  shared=${CARGO_HOME:-$HOME/.cargo}/build/cozzle
+  [ ! -d "$shared" ] || scripts/prune-build-dir.py "$shared"
+  export CARGO_INCREMENTAL=0
+  free=$(df -Pk "$root" | awk 'NR == 2 { print int($4 / 1048576) }')
+  [ "$free" -ge 8 ] || fail "only $free GB of disk left; run scripts/clean-dev.sh"
   # vendor/ is not a workspace member, so worktrees that share a build directory share its build.
   if changes '^vendor/'; then export CARGO_BUILD_BUILD_DIR="$root/target/vendor-build"; fi
   log=$(mktemp)
