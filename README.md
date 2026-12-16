@@ -38,7 +38,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and since macOS 15 right-click → Open no longer gets past it. The install command and Homebrew avoid this because they clear the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place.
+**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place. To install for every user with your package manager instead, download the `.deb` (Ubuntu 24.04 or later, Debian 13) or `.rpm` (Fedora 44 or later) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) and run `sudo apt install ./cozzle_*.deb` or `sudo dnf install ./cozzle-*.rpm` ([details](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
 
 **Windows** (x86_64). Download `cozzle-v<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
 
@@ -137,6 +137,8 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Optional Vim keys, and a debugger for Python and for C, C++, Rust and Swift.</li>
         <li>Who changed the cursor line, when and in which commit.</li>
         <li>Files up to 20 MB open for editing and up to 50 MB read-only; long-line wrapping and language servers turn off where they would slow typing.</li>
+        <li>Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place. An SVG switches between picture and text.</li>
+        <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>Errors come in plain words with a fix: <b>Reload from Disk</b> or <b>Keep My Changes</b> when a file changed on disk, <b>Retry</b> when a save fails. Unsaved tabs are marked and ask before closing.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">More →</a></p>

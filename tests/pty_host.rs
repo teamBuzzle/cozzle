@@ -247,6 +247,77 @@ fn shell_exit_closes_terminal_despite_background_job() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The number after `name-` that a program printed, waiting for it.
+#[cfg(target_os = "macos")]
+fn printed_pid(s: &mut UnixStream, text: &mut String, name: &str) -> i32 {
+    loop {
+        let found = text.split(&format!("{name}-")).skip(1).find_map(|t| t.split_once('.')?.0.parse().ok());
+        if let Some(pid) = found {
+            return pid;
+        }
+        *text += &output_until(s, ".");
+    }
+}
+
+/// Closing a terminal whose shell `login` started, as the app starts it on macOS, ends the shell, its
+/// jobs and a foreground program that does not react to the hang-up. Detached programs live on.
+#[cfg(target_os = "macos")]
+#[test]
+fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-login-{}", std::process::id()));
+    let (mut host, dir, token) = start_host(&root);
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+    write_frame(
+        &mut a,
+        &Frame::Json(json!({
+            "t": "spawn", "program": "/usr/bin/login",
+            "argv": ["/usr/bin/login", "-q", "-flp", user.trim(), "/bin/bash", "--noprofile", "--norc",
+                "-c", "exec -l /bin/zsh -f"],
+            "env": [["PATH", "/usr/bin:/bin"], ["TERM", "xterm-256color"]],
+            "cwd": "/", "rows": 24, "cols": 200,
+        })),
+    )
+    .unwrap();
+    json_reply(&mut a, "spawned");
+    // The prompt: what is typed before it can be dropped while the shell sets up the terminal.
+    output_until(&mut a, "% ");
+    let script = concat!(
+        // `!` stays a plain character, as in `$!`.
+        "setopt nobanghist\n",
+        "echo shell-$$.; sleep 600 & echo job-$!.; nohup sleep 600 >/dev/null 2>&1 & echo nohup-$!.\n",
+        "perl -MPOSIX -e '$|=1; exit if fork; setsid; print \"setsid-$$.\"; sleep 600'\n",
+        "perl -e '$|=1; $SIG{HUP}=sub{}; print \"front-$$.\"; sleep 1 while 1'\n",
+    );
+    write_frame(&mut a, &Frame::Data(script.as_bytes().to_vec())).unwrap();
+    let mut text = String::new();
+    let mut pid = |name| printed_pid(&mut a, &mut text, name);
+    let ended = [pid("shell"), pid("job"), pid("front")];
+    let kept = [pid("nohup"), pid("setsid")];
+    // SAFETY: signal 0 only checks that the process exists.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    assert!(ended.iter().chain(&kept).all(|p| alive(*p)), "{text:?}");
+
+    write_frame(&mut a, &Frame::Json(json!({"t": "kill"}))).unwrap();
+    json_reply(&mut a, "exit");
+    // The host stays until the foreground program is gone, then ends as its last terminal closed.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while host.0.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = ended.map(alive);
+    let detached = kept.map(alive);
+    for pid in ended.into_iter().chain(kept).filter(|p| alive(*p)) {
+        // SAFETY: a plain signal to a program this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(host.0.try_wait().unwrap().is_some(), "host did not exit");
+    assert_eq!(left, [false; 3], "shell, job, front still running");
+    assert_eq!(detached, [true; 2], "nohup, setsid must survive");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Runs a shell (started as `program`) that prints Claude Code's status query and reads a line,
 /// and returns what it read.
 #[cfg(unix)]

@@ -85,6 +85,31 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 To update, run the command again or click **Update Now** on the update card. cozzle downloads the new `.tar.gz`, checks it against `SHA256SUMS.txt` and its signature, renames the new `cozzle` and `cozzle-cli` over the old ones in their folder and restarts. If it cannot write to that folder, the button opens the `.tar.gz` instead.[^update]
 
+### Install a .deb or .rpm (Linux)
+
+Releases also have a package for each CPU. It puts the same files in `/usr/bin` and the app menu for every user of the computer, and your package manager installs the libraries cozzle needs, WebKitGTK 4.1 included.[^release]
+
+| System | Tested versions | x86_64 | aarch64 |
+|---|---|---|---|
+| Ubuntu | 24.04, 26.04 | `cozzle_<version>-1_amd64.deb` | `cozzle_<version>-1_arm64.deb` |
+| Debian | 13 | `cozzle_<version>-1_amd64.deb` | `cozzle_<version>-1_arm64.deb` |
+| Fedora | 44, 45 | `cozzle-<version>-1.x86_64.rpm` | `cozzle-<version>-1.aarch64.rpm` |
+
+Older versions, such as Ubuntu 22.04 and Debian 12, have an older glibc than cozzle needs, so the package manager refuses the package.
+
+1. Download the file for your system from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest).
+2. Install it from the folder you downloaded it to:
+
+   ```sh
+   sudo apt install ./cozzle_*.deb      # Ubuntu, Debian
+   sudo dnf install ./cozzle-*.rpm      # Fedora
+   ```
+3. Start cozzle from the app menu, or run `cozzle`.
+
+To update, download the newer file, install it the same way and restart cozzle. cozzle never replaces files that belong to a package, so **Update Now** opens the release page instead.[^update] To uninstall, run `sudo apt remove cozzle` or `sudo dnf remove cozzle`.
+
+The packages carry no signature of their own. To check one before you install it, see [Verify a download](Enterprise-and-Security-Review.md#verify-a-download).
+
 ### Download from Releases (Windows)
 
 Download `cozzle-v<version>-windows-x86_64.zip` (for example `cozzle-v0.29.0-windows-x86_64.zip`) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest), unzip it anywhere and run `cozzle.exe`. Keep `cozzle-cli.exe` next to it so the `cozzle` command works in cozzle terminals. The binaries are not code-signed, so SmartScreen may warn on first launch: choose **More info → Run anyway**.[^release]
@@ -106,6 +131,7 @@ On Linux the app links WebKitGTK 4.1 for browser tabs and does not start without
 | `cozzle install: could not find the latest release` | The script could not reach `api.github.com`, or GitHub refused the request | Check the network or proxy and try again later, or download the file from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) |
 | `cozzle install: signature check failed` or `cozzle install: checksum mismatch` | The download does not match the release's signed `SHA256SUMS.txt`. Nothing was installed | Run the command again. If it fails again, do not install the file; [open an issue](Feedback-and-Issues.md) |
 | `No openssl with Ed25519 support; checking the SHA-256 checksum only` | Not an error. The `openssl` on this computer cannot check Ed25519 signatures (the one that comes with macOS cannot), so the script checks only the checksum | Nothing. The install goes on |
+| ``version `GLIBC_2.43' not found`` when you start `cozzle` | x86_64 Linux: the builds from v0.24.0 to v0.29.0 need a newer glibc than Ubuntu 24.04 and Debian 13 have, so the app doesn't start there | Install a release after v0.29.0: run the install command again. It doesn't need the app to start |
 | The app landed in `~/Applications`, not `/Applications` | macOS: you cannot write to `/Applications`, so the script used your own Applications folder | Nothing, or set `PREFIX` to choose the folder |
 | `Add <folder> to your PATH to run cozzle from a terminal` | Linux: `~/.local/bin` is not on your `PATH`. The menu entry works without it | Add the folder to `PATH` in your shell startup file |
 | macOS says it cannot verify cozzle or that it is from an unidentified developer | You installed from the dmg or zip. The app has no Apple Developer ID signature | System Settings → Privacy & Security → **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`. The install script clears the flag for you |
@@ -209,6 +235,8 @@ When a new version is out, the update card shows **Update Now**. The update does
 Terminals keep running through the restart. Shells, dev servers and Claude Code or Codex sessions stay alive in a terminal host, and the new version reattaches to them. See [Terminal → Terminals survive restarts](Terminal.md#terminals-survive-restarts).
 
 If you turned the terminal host off, cozzle lists the programs that will stop before it restarts. Checked commands, such as `npm run dev`, run again in the same tab, and Claude Code and Codex sessions resume.
+
+A `.deb` or `.rpm` install updates through your package manager. See [Install a .deb or .rpm (Linux)](#install-a-deb-or-rpm-linux).
 
 A source build (`target/…`) does not update itself. Its card offers **Open Installed App** when cozzle is installed, or **Install**, which runs the install script in a new terminal tab.
 
