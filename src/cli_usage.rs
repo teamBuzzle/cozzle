@@ -217,7 +217,7 @@ impl Args {
                     lines(guide, group, Some(sub)).next().is_some()
                         || OPTIONS.iter().any(|(c, _)| *c == command.join(" "))
                 }
-                _ => starts(command, "browser login save") && command.len() == 3,
+                _ => command.len() == 3 && ["browser login save", "browser engine"].iter().any(|c| starts(command, c)),
             }
     }
 
@@ -302,6 +302,7 @@ mod tests {
             assert!(text.contains("close <id>") && !text.contains("tab list"), "{line}: {text}");
         }
         assert!(review("browser uncheck --help").unwrap().unwrap().contains("uncheck <target>"));
+        assert!(review("browser engine use help").unwrap().unwrap().contains("engine use <system|chromium>"));
         assert!(review("settings get --help").unwrap().unwrap().contains("get <key>"));
         // No line of its own: the whole group.
         assert!(review("browser goto --help").unwrap().unwrap().lines().count() > 20);
