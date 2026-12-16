@@ -596,7 +596,8 @@ impl CozzleApp {
             Some("media") => {
                 let root = self.workspaces[self.caller_workspace(caller)].root.clone();
                 let words = args.words[1..].to_vec();
-                later(move || crate::media_edit::command(&words, &root), &reply, cx)
+                let flags = args.flags.clone();
+                later(move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash), &reply, cx)
             }
             Some("git") => self.git_command(&args, caller, reply.clone(), cx),
             Some("diagnostics") => Answer::Now(self.diagnostics_command(

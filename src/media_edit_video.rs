@@ -82,7 +82,7 @@ pub fn edit(original: &mut File, copy: &mut File, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
-fn contains(data: &[u8], part: &[u8]) -> bool {
+pub fn contains(data: &[u8], part: &[u8]) -> bool {
     data.windows(part.len()).any(|w| w == part)
 }
 
@@ -90,6 +90,22 @@ fn contains(data: &[u8], part: &[u8]) -> bool {
 /// forms.
 fn check_tracks(index: &[u8]) -> Result<()> {
     const KNOWN: [&[u8]; 3] = [b"vide", b"soun", b"tmcd"];
+    const LINKS: [&[u8]; 8] = [b"tmcd", b"sync", b"cdsc", b"auxl", b"vdep", b"vplx", b"fall", b"folw"];
+    let id = |head: &[u8]| u32_at(head, if head.first() == Some(&1) { 20 } else { 12 });
+    let tracks = || boxes(index).filter(|(kind, _)| *kind == b"trak").map(|(_, track)| track);
+    let ids: Vec<_> = tracks().filter_map(|track| child(track, &[b"tkhd"]).and_then(id)).collect();
+    for links in tracks().filter_map(|track| child(track, &[b"tref"])) {
+        let mut seen = Vec::new();
+        for (kind, list) in all_boxes(links)? {
+            for link in list.chunks(4) {
+                let name = (kind, link);
+                if !LINKS.contains(&kind) || seen.contains(&name) || !u32_at(link, 0).is_some_and(|link| ids.contains(&link)) {
+                    return Err(UNKNOWN_PART.into());
+                }
+                seen.push(name);
+            }
+        }
+    }
     for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
         let kind = child(track, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12)).unwrap_or(b"none");
         if !KNOWN.contains(&kind) {
@@ -206,6 +222,9 @@ fn sound_packet(track: &[u8]) -> Option<(u64, u64)> {
 }
 
 /// What a video needs to play, by the box it is in. Everything else goes with the place.
+///
+/// Copied as they are, so data hidden there on purpose stays: the streams, the setup of decoders, the
+/// grid of a round picture, the layout of speakers, tables of times, sizes and places, and flags.
 const HARMLESS: [(&[u8], &[&[u8]]); 8] = [
     (b"moov", &[b"mvhd", b"trak"]),
     (b"trak", &[b"tkhd", b"mdia", b"edts", b"tref", b"tapt", b"load"]),
@@ -217,7 +236,7 @@ const HARMLESS: [(&[u8], &[&[u8]]); 8] = [
     (
         b"stbl",
         &[
-            b"stsd", b"stts", b"ctts", b"cslg", b"stco", b"co64", b"stsc", b"stsz", b"stss", b"stps", b"stsh",
+            b"stsd", b"stts", b"ctts", b"cslg", b"stco", b"co64", b"stsc", b"stsz", b"stss", b"stps",
             b"sbgp", b"sgpd",
         ],
     ),
@@ -225,8 +244,8 @@ const HARMLESS: [(&[u8], &[&[u8]]); 8] = [
 
 /// The body of a box called `parent` with only its harmless boxes. `handler` is the kind of its track.
 fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u8>> {
-    /// Tracks a track can belong to.
-    const MAX_LINKS: usize = 16;
+    /// The head of a list with one entry.
+    const ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 1];
     let known = |name: &[u8]| HARMLESS.iter().find(|(kind, _)| *kind == name).map(|(_, children)| *children);
     let handler = child(old, &[b"hdlr"]).filter(|_| parent == b"mdia").and_then(|h| h.get(8..12)).unwrap_or(handler);
     let mut new = Vec::new();
@@ -255,16 +274,21 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
             b"tkhd" => blank(body, if body[0] == 1 { &[(24, 28), (36, 44), (50, 52)] } else { &[(16, 20), (24, 32), (38, 40)] }),
             b"mdhd" => blank(body, if body[0] == 1 { &[(34, 36)] } else { &[(22, 24)] }),
             b"dref" => {
-                // Twelve bytes mean "in this file"; more are the name of another one.
-                if all_boxes(damaged(body.get(8..))?)?.iter().any(|(kind, body)| !matches!(*kind, b"url " | b"alis") || body.len() != 4) {
-                    return Err(UNKNOWN_PART.into());
+                // One, and it means "in this file"; more bytes are the name of another one.
+                match all_boxes(damaged(body.get(8..))?)?[..] {
+                    [(kind @ (b"url " | b"alis"), [0, 0, 0, 1])] => [&ONE[..], &boxed(kind, &[0, 0, 0, 1])].concat(),
+                    _ => return Err(UNKNOWN_PART.into()),
                 }
-                body.to_vec()
             }
-            b"tref" => {
-                let is_known = all_boxes(body)?.iter().all(|(_, tracks)| tracks.len() % 4 == 0 && tracks.len() <= MAX_LINKS * 4);
-                if !is_known {
-                    return Err(UNKNOWN_PART.into());
+            b"sbgp" => {
+                let names = |(kind, other): &(&[u8], &[u8])| *kind == b"sgpd" && other.get(4..8) == body.get(4..8);
+                let groups = all_boxes(old)?.into_iter().find(names).and_then(|(kind, other)| exact(kind, other).ok().flatten());
+                let samples = child(old, &[b"stsz"]).and_then(|sizes| u32_at(sizes, 8)).unwrap_or_default();
+                // Runs of samples, each with the number of its group.
+                let runs = body[12..].as_chunks::<8>().0.iter().map(|run| (u32_at(run, 0), u32_at(run, 4)));
+                let most = groups.and_then(|groups| u32_at(groups, 12));
+                if most.is_none() || runs.clone().any(|(_, group)| group > most) || runs.map(|(n, _)| u64::from(n.unwrap_or_default())).sum::<u64>() > u64::from(samples) {
+                    continue;
                 }
                 body.to_vec()
             }
@@ -277,10 +301,11 @@ fn bare(old: &[u8], parent: &[u8], handler: &[u8], is_all: bool) -> Result<Vec<u
             body = undated(&body)?;
         }
         // A reader takes the first or the last of two; the other would go unchecked.
-        if seen.contains(&kind) && !matches!(kind, b"trak" | b"sbgp" | b"sgpd") {
+        let name = if matches!(kind, b"sbgp" | b"sgpd") { &body[4..8] } else { kind };
+        if kind != b"trak" && seen.contains(&(kind.to_vec(), name.to_vec())) {
             return Err(UNKNOWN_PART.into());
         }
-        seen.push(kind);
+        seen.push((kind.to_vec(), name.to_vec()));
         new.extend(boxed(kind, &body));
     }
     Ok(new)
@@ -360,15 +385,18 @@ fn format_part(kind: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     if body.len() == length { Ok(body.to_vec()) } else { Err(UNKNOWN_PART.into()) }
 }
 
-/// The parts of a format, each once. The bit rate is only a hint and goes.
+/// The parts of a format, each once. The bit rate and the mark for old players are only hints and go.
 fn format_parts(old: &[u8], part: impl Fn(&[u8], &[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    const OLD_PLAYER: [u8; 16] = [0x6b, 0x68, 0x40, 0xf2, 0x5f, 0x24, 0x4f, 0xc5, 0xba, 0x39, 0xa5, 0x1b, 0xcf, 0x03, 0x23, 0xf3];
     let mut new = Vec::new();
     let mut seen = Vec::new();
-    for (kind, body) in all_boxes(old)?.into_iter().filter(|(kind, _)| *kind != b"btrt") {
-        if seen.contains(&kind) {
+    for (kind, body) in all_boxes(old)?.into_iter().filter(|(kind, body)| *kind != b"btrt" && !(*kind == b"uuid" && body.starts_with(&OLD_PLAYER))) {
+        // Colors may be there as a number and as a profile.
+        let name = if kind == b"colr" { body.get(..4) } else { Some(kind) };
+        if seen.contains(&name) {
             return Err(UNKNOWN_PART.into());
         }
-        seen.push(kind);
+        seen.push(name);
         new.extend(boxed(kind, &part(kind, body)?));
     }
     Ok(new)
@@ -389,16 +417,16 @@ fn exact<'a>(kind: &[u8], body: &'a [u8]) -> Result<Option<&'a [u8]>> {
         b"smhd" => 8,
         b"nmhd" | b"sthd" => 4,
         b"cslg" => if is_wide { 44 } else { 24 },
-        b"stts" | b"ctts" | b"co64" | b"stsh" => list(8)?,
+        b"stts" | b"ctts" | b"co64" => list(8)?,
         b"stco" | b"stss" | b"stps" => list(4)?,
         b"stsc" => list(12)?,
         b"stsz" => 12 + if number(4)? == 0 { number(8)? * 4 } else { 0 },
-        b"sbgp" => if is_wide { 16 + number(12)? * 8 } else { 12 + number(8)? * 8 },
+        b"sbgp" if !is_wide => 12 + number(8)? * 8,
         // Entries of one or two bytes, which say how sound starts and where pictures stand alone.
-        b"sgpd" if is_wide && matches!(body.get(4..8), Some(b"roll" | b"prol" | b"rap ")) && matches!(number(8)?, 1 | 2) => 16 + number(12)?.saturating_mul(number(8)?),
+        b"sgpd" if is_wide && matches!(body.get(4..8), Some(b"roll" | b"prol" | b"rap ")) && matches!(number(8)?, 1 | 2) && number(12)? <= 4 => 16 + number(12)? * number(8)?,
         // `ko` or `en-US`.
         b"elng" if matches!(body.len(), 7 | 10) && is_language(&body[4..]) => body.len(),
-        b"sgpd" | b"elng" => return Ok(None),
+        b"sbgp" | b"sgpd" | b"elng" => return Ok(None),
         _ => body.len(),
     };
     damaged(body.get(..length)).map(Some)
@@ -407,46 +435,62 @@ fn exact<'a>(kind: &[u8], body: &'a [u8]) -> Result<Option<&'a [u8]>> {
 /// The list of a picture track's formats, where each may have boxes of its maker.
 fn bare_samples(old: &[u8]) -> Result<Vec<u8>> {
     const HEAD: usize = 8;
-    /// Size, color depth and the name of the encoder.
+    /// Size, sharpness, color depth and the name of the encoder.
     const FORMAT_HEAD: usize = 78;
-    const ENCODER: std::ops::Range<usize> = 42..74;
-    const MAKER: std::ops::Range<usize> = 8..24;
+    /// 72 dots an inch, across and down, and one picture a sample.
+    const USUAL: [u8; 14] = [0, 72, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 1];
     let mut new = damaged(old.get(..HEAD))?.to_vec();
     for (format, body) in all_boxes(&old[HEAD..])? {
-        let mut kept = damaged(body.get(..FORMAT_HEAD))?.to_vec();
-        kept[ENCODER].fill(0);
-        kept[MAKER].fill(0);
+        let mut kept = blank(damaged(body.get(..FORMAT_HEAD))?, &[(0, 6), (8, 24), (42, 74)]);
+        kept[28..42].copy_from_slice(&USUAL);
         kept.extend(format_parts(&body[FORMAT_HEAD..], format_part)?);
         new.extend(boxed(format, &kept));
     }
     Ok(new)
 }
 
+/// Whether `body` is the head that sound from other systems has, with nothing behind its numbers. `sound`
+/// is the head around it, with the same channels and rate.
+fn is_wave_head(format: &[u8], sound: &[u8], body: &[u8]) -> bool {
+    /// Samples a block, then the factors every file of that kind has.
+    const FACTORS: [u8; 30] = [
+        7, 0, 0, 1, 0, 0, 0, 2, 0, 255, 0, 0, 0, 0, 192, 0, 64, 0, 240, 0, 0, 0, 204, 1, 48, 255, 136, 1, 24, 255,
+    ];
+    let Some((head, more)) = body.split_at_checked(18) else { return false };
+    let is_same = head[2..4].iter().rev().eq(&sound[16..18]) && head[4..6].iter().rev().eq(&sound[24..26]) && head[6..8] == [0; 2];
+    if !is_same || head[..2] != [format[3], format[2]] || usize::from(head[16]) != more.len() || head[17] != 0 {
+        return false;
+    }
+    match &format[2..] {
+        [0, 2] => more.get(2..) == Some(&FACTORS[..]),
+        [0, 0x11] => more.len() == 2,
+        _ => more.is_empty(),
+    }
+}
+
 /// The same for a sound track, whose heads differ in length.
 fn bare_sounds(old: &[u8]) -> Result<Vec<u8>> {
     const HEAD: usize = 8;
-    const MAKER: (usize, usize) = (10, 16);
+    const FREE: [(usize, usize); 2] = [(0, 6), (10, 16)];
     let mut new = damaged(old.get(..HEAD))?.to_vec();
-    for (format, body) in all_boxes(&old[HEAD..])? {
+    for (format, sound) in all_boxes(&old[HEAD..])? {
         let part = |kind: &[u8], body: &[u8]| {
             // MOV puts the setup in a box of its own, with the format once more and an empty box at the end.
             let inner = |kind: &[u8], body: &[u8]| {
-                // Sound from other systems has a small head there.
-                let most = if format.starts_with(b"ms") { 64 } else { 4 };
-                let is_again = kind == format && body.len() <= most;
+                let is_again = kind == format && if format.starts_with(b"ms") { sound.len() >= 28 && is_wave_head(format, sound, body) } else { body.len() <= 4 };
                 if is_again || (kind == [0; 4] && body.is_empty()) { Ok(body.to_vec()) } else { format_part(kind, body) }
             };
             if kind == b"wave" { format_parts(body, inner) } else { format_part(kind, body) }
         };
-        let heads: &[usize] = match body.get(8..10) {
+        let heads: &[usize] = match sound.get(8..10) {
             Some([0, 0]) => &[28],
             Some([0, 1]) => &[44, 28],
             Some([0, 2]) => &[64],
             _ => &[],
         };
         let kept = heads.iter().find_map(|head| {
-            let parts = format_parts(body.get(*head..)?, part).ok()?;
-            Some([blank(&body[..*head], &[MAKER]), parts].concat())
+            let parts = format_parts(sound.get(*head..)?, part).ok()?;
+            Some([blank(&sound[..*head], &FREE), parts].concat())
         });
         new.extend(boxed(format, &kept.ok_or(UNKNOWN_PART)?));
     }
@@ -493,9 +537,9 @@ const BRANDS: [&[u8]; 42] = [
 fn clean_top(file: &mut File, top: &Top, edit: &Edit) -> Result<()> {
     if &top.kind == b"ftyp" && edit.drops_place() {
         let mut body = damaged(video::body(file, top))?;
-        // The kind of the file, its version, and the kinds it goes with.
-        for (n, brand) in body.chunks_mut(4).enumerate().filter(|(n, _)| *n != 1) {
-            if !BRANDS.contains(&&*brand) {
+        // The kind of the file, its version, which goes, and the kinds it goes with.
+        for (n, brand) in body.chunks_mut(4).enumerate() {
+            if n == 1 || !BRANDS.contains(&&*brand) {
                 if n == 0 {
                     return Err(UNKNOWN_PART.into());
                 }
@@ -963,6 +1007,34 @@ mod tests {
                 let dates = 12..12 + if version == 1 { 16 } else { 8 };
                 assert_eq!(new[dates].iter().all(|b| *b == 0), is_all, "{kind:?} {version}");
             }
+        }
+        let text: &[u8] = b"N2034 W1856 ";
+        let has = |bytes: &[u8]| super::contains(bytes, &text[..11]) || super::contains(bytes, b"W185");
+        let mut picture = vec![0; 78];
+        picture[28..40].copy_from_slice(text);
+        let formats = [&words(&[0, 1])[..], &boxed(b"avc1", &picture)].concat();
+        assert!(!has(&super::bare_samples(&formats).expect("edits")));
+        let wave = |inner: &[u8]| {
+            let again = boxed(b"wave", &boxed(b"ms\0U", inner));
+            [&words(&[0, 1])[..], &boxed(b"ms\0U", &[&[0; 28][..], &again].concat())].concat()
+        };
+        let plain = [&[0x55, 0][..], &[0; 16]].concat();
+        assert!(super::bare_sounds(&wave(&plain)).is_ok());
+        assert!(super::bare_sounds(&wave(&[&plain[..16], &[12, 0], text].concat())).is_err());
+        assert!(super::bare_sounds(&wave(&[&[0x55, 0][..], text, &[0; 4]].concat())).is_err());
+        let links = |part: &[u8]| boxed(b"dref", &[&words(&[0, 2])[..], part].concat());
+        assert!(super::bare(&links(&boxed(b"url ", b"N203")), b"dinf", b"", true).is_err());
+        let group = |kind: &[u8]| boxed(b"sbgp", &[&[0; 4], kind, &words(&[1]), &text[..8]].concat());
+        assert!(super::bare(&group(b"N203"), b"stbl", b"", true).expect("edits").is_empty());
+        let known = boxed(b"sgpd", &[&[1, 0, 0, 0][..], b"roll", &words(&[2, 1]), &[0xff, 0xff]].concat());
+        let sizes = boxed(b"stsz", &words(&[0, 9, 4]));
+        let kept = |group: &[u8]| super::bare(&[&known[..], &sizes, group].concat(), b"stbl", b"", true).expect("edits");
+        assert!(super::contains(&kept(&boxed(b"sbgp", &[&[0; 4][..], b"roll", &words(&[1, 4, 1])].concat())), b"sbgp"));
+        assert!(!super::contains(&kept(&group(b"roll")), b"sbgp"));
+        for (kind, list, is_fine) in [(b"tmcd", words(&[7]), true), (b"tmcd", text.to_vec(), false), (b"N203", words(&[7]), false)] {
+            let head = boxed(b"tkhd", &[&[0; 12][..], &words(&[7]), &[0; 68]].concat());
+            let kind = [head, boxed(b"tref", &boxed(kind, &list)), boxed(b"mdia", &boxed(b"hdlr", &[&[0; 8][..], b"vide", &[0; 13]].concat()))];
+            assert_eq!(super::check_tracks(&boxed(b"trak", &kind.concat())).is_ok(), is_fine);
         }
         let formats = boxed(b"stsd", b"Seoul, 126.9");
         assert_eq!(super::bare(&formats, b"stbl", b"none", true).unwrap_err(), super::UNKNOWN_PART);

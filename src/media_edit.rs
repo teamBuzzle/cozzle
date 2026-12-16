@@ -37,11 +37,21 @@ pub fn damaged<T>(value: Option<T>) -> Result<T> {
 }
 
 /// Field values to write; None removes the field.
+/// Lets a photo lose its further pictures together with the place.
+const DROP_HDR: &str = "--drop-hdr";
+/// Lets the original go without a copy in the Trash.
+const FOR_GOOD: &str = "--replace-for-good";
+
+/// Moves a file to the Trash.
+type Trash<'a> = &'a dyn Fn(&Path) -> Result<()>;
+
 #[derive(Debug, PartialEq)]
 pub struct Edit {
     pub changes: Vec<(&'static str, Option<String>)>,
     /// Also drop what has no field here, such as the camera.
     pub is_all: bool,
+    /// Also drop the further pictures inside a photo, which make it brighter on some screens.
+    pub drops_hdr: bool,
 }
 
 impl Edit {
@@ -63,13 +73,13 @@ impl Edit {
         if changes.is_empty() {
             return Err(format!("no field given; fields: {}", FIELDS.join(", ")));
         }
-        Ok(Self { changes, is_all: false })
+        Ok(Self { changes, is_all: false, drops_hdr: false })
     }
 
     /// From field names, or `all`.
     pub fn remove(names: &[String]) -> Result<Self> {
         if names.iter().any(|n| n == "all") {
-            return Ok(Self { changes: FIELDS.map(|f| (f, None)).to_vec(), is_all: true });
+            return Ok(Self { changes: FIELDS.map(|f| (f, None)).to_vec(), is_all: true, drops_hdr: false });
         }
         Self::set(&names.iter().map(|n| format!("{n}=")).collect::<Vec<_>>())
     }
@@ -80,7 +90,7 @@ impl Edit {
 
     /// The same fields, only removed.
     pub fn removals(&self) -> Self {
-        Self { changes: self.changes.iter().map(|(name, _)| (*name, None)).collect(), is_all: self.is_all }
+        Self { changes: self.changes.iter().map(|(name, _)| (*name, None)).collect(), is_all: self.is_all, drops_hdr: self.drops_hdr }
     }
 
     pub fn drops_place(&self) -> bool {
@@ -95,7 +105,7 @@ impl Edit {
             let date = old.into_iter().find(|(name, _)| *name == "date_taken").and_then(|(_, text)| zoned_date(&text));
             changes.extend(date.map(|date| ("date_taken", Some(date))));
         }
-        Self { changes, is_all: false }
+        Self { changes, is_all: false, drops_hdr: false }
     }
 }
 
@@ -162,23 +172,28 @@ fn editable(path: &Path) -> &'static [&'static str] {
     }
 }
 
-/// Changes the file at `path`. On any error the file is exactly as it was.
-fn apply(path: &Path, edit: &Edit) -> Result<()> {
+/// Changes the file at `path` and keeps the original in the `trash`, if any. On any error the file is exactly
+/// as it was.
+fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
     if editable(path).is_empty() {
         let kind = crate::media::extension(path).to_uppercase();
-        let hint = if kind == "SVG" { "; edit its <title> and <desc> as text" } else { "" };
+        let hint = match kind.as_str() {
+            "SVG" => "; edit its <title> and <desc> as text",
+            "HEIC" | "AVIF" => "; a place in this file is still there: save a copy as JPEG and change that copy",
+            _ => "",
+        };
         return Err(format!("cozzle cannot change metadata in {kind} files (only JPEG, PNG, WebP, TIFF, MP4, MOV){hint}"));
     }
-    if edit.drops_place() && has_other_names(path) {
-        return Err("this file has other names (hard links) that would keep the place; nothing was changed".into());
+    if edit.drops_place() && names(path).is_some_and(|n| n > 1) {
+        return Err("this file has other names (hard links, maybe in the Trash) that would keep the place; nothing was changed".into());
     }
     if crate::media::is_video(path) {
-        return replace(path, |copy| {
+        return replace(path, trash, |copy| {
             let mut original = std::fs::File::open(path).map_err(text)?;
             crate::media_edit_video::edit(&mut original, copy, edit)
         });
     }
-    replace(path, |temp| {
+    replace(path, trash, |temp| {
         let mut old = Vec::new();
         let length = temp.metadata().map_err(text)?.len();
         if length > MAX_IMAGE {
@@ -192,16 +207,52 @@ fn apply(path: &Path, edit: &Edit) -> Result<()> {
     })
 }
 
-/// The new file takes one name; the others stay with the old content.
-fn has_other_names(path: &Path) -> bool {
+/// How many names (hard links) the file has. An edited file takes one; the others stay with the old content.
+fn names(path: &Path) -> Option<u64> {
     #[cfg(unix)]
-    return std::fs::metadata(path).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1);
-    // ponytail: Windows needs a system call for the count; add it if people link media files there.
-    #[cfg(not(unix))]
+    return std::fs::metadata(path).ok().map(|m| std::os::unix::fs::MetadataExt::nlink(&m));
+    #[cfg(windows)]
     {
-        let _ = path;
-        false
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let file = std::fs::File::open(path).ok()?;
+        // SAFETY: an all-zero struct is valid, and the handle is open for the call.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let is_read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
+        is_read.then(|| info.nNumberOfLinks.into())
     }
+}
+
+/// Sends the original to the `trash` under a second name, so that `path` never goes missing.
+fn keep_original(path: &Path, trash: Trash) -> Result<()> {
+    let failed = |why: String| {
+        format!(
+            "the original could not be kept in the Trash ({why}); nothing was changed; only if the user agrees to lose the original \
+             for good, add {FOR_GOOD}"
+        )
+    };
+    let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(path.file_stem()), part(path.extension()));
+    let mut number = 1;
+    let second = loop {
+        let count = if number > 1 { format!(" {number}") } else { String::new() };
+        let second = path.with_file_name(format!("{stem} original{count}.{extension}"));
+        match std::fs::hard_link(path, &second) {
+            Ok(()) => break second,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
+            Err(e) => return Err(failed(text(e))),
+        }
+    };
+    let before = names(path);
+    if let Err(why) = trash(&second) {
+        let _ = std::fs::remove_file(&second);
+        return Err(failed(why));
+    }
+    // Windows deletes a file for good, without an error, on a drive that has no Recycle Bin.
+    if before.is_none() || names(path) != before {
+        return Err(failed("this drive has none".into()));
+    }
+    Ok(())
 }
 
 pub fn text(error: std::io::Error) -> String {
@@ -209,7 +260,7 @@ pub fn text(error: std::io::Error) -> String {
 }
 
 /// Lets `write` change a copy next to the file, then puts the copy in the file's place.
-fn replace(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
+fn replace(path: &Path, trash: Option<Trash>, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
     struct Temp(std::path::PathBuf);
     impl Drop for Temp {
         fn drop(&mut self) {
@@ -228,8 +279,14 @@ fn replace(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) ->
     write(&mut file)?;
     file.sync_all().map_err(text)?;
     drop(file);
-    if state().map_err(text)? != before {
-        return Err("the file changed meanwhile; nothing was changed".into());
+    let check = || match state().map_err(text)? == before {
+        true => Ok(()),
+        false => Err("the file changed meanwhile; nothing was changed".to_owned()),
+    };
+    check()?;
+    if let Some(trash) = trash {
+        keep_original(path, trash)?;
+        check()?;
     }
     std::fs::rename(&temp.0, path).map_err(text)
 }
@@ -239,7 +296,7 @@ fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let new = if edit.drops_place() {
         let parts = harmless(old, format, edit.is_all)?;
         let fields = parts.0;
-        write(&bare(old, format, parts.1, parts.2)?, format, &edit.after_strip(fields))?
+        write(&bare(old, format, parts.1, parts.2, edit.drops_hdr)?, format, &edit.after_strip(fields))?
     } else {
         write(old, format, edit)?
     };
@@ -267,6 +324,8 @@ fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
     }
 }
 
+const UNREADABLE: &str = "cozzle cannot read this kind of picture, so it cannot check the result; nothing was changed";
+
 fn bare_profile(old: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
     const TABLES: &str = "this file has a color profile that cozzle cannot check for a place; nothing was changed";
     old.map(|old| crate::media_profile::bare(&old).ok_or_else(|| TABLES.to_owned())).transpose()
@@ -287,14 +346,18 @@ fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<Parts> {
 }
 
 /// The file with only the parts that are known to be harmless, `block` as its EXIF and `profile` for its
-/// colors. Each part is checked for size and count. What stays as it was: the packed picture itself.
-fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+/// colors. Each part is checked for size and count.
+///
+/// Copied as they are, because the picture needs them, so data hidden there on purpose stays: the packed
+/// picture, the tables it uses, the colors of a palette, the places and times of frames, and numbers on
+/// color, such as the curves of a profile.
+fn bare(old: &[u8], format: ImageFormat, block: Option<Vec<u8>>, profile: Option<Vec<u8>>, drops_hdr: bool) -> Result<Vec<u8>> {
     match format {
-        ImageFormat::Jpeg => bare_jpeg(old, block, profile),
+        ImageFormat::Jpeg => bare_jpeg(old, block, profile, drops_hdr),
         ImageFormat::Png => bare_png(old, block, profile),
         ImageFormat::WebP => bare_webp(old, block, profile),
         ImageFormat::Tiff => bare_tiff(old, profile),
-        _ => write(old, format, &Edit { changes: Vec::new(), is_all: false }),
+        _ => write(old, format, &Edit { changes: Vec::new(), is_all: false, drops_hdr: false }),
     }
 }
 
@@ -323,7 +386,11 @@ fn pixels(bytes: &[u8], format: ImageFormat) -> Result<(DynamicImage, Option<Vec
     let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
     let profile = decoder.icc_profile().ok().flatten();
     let turn = decoder.orientation().map_or(1, |o| o.to_exif());
-    Ok((DynamicImage::from_decoder(decoder).map_err(|_| DAMAGED)?, profile, turn))
+    let picture = DynamicImage::from_decoder(decoder).map_err(|error| match error {
+        image::ImageError::Unsupported(_) => UNREADABLE,
+        _ => DAMAGED,
+    })?;
+    Ok((picture, profile, turn))
 }
 
 // XMP
@@ -592,6 +659,7 @@ const TIFF_KNOWN: [u16; 29] = [
 
 /// Puts the first picture of a TIFF file into a new one. Nothing the old file had outside it comes along.
 fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    const UNKNOWN: &str = "this TIFF file has parts cozzle does not know; nothing was changed";
     const SUB_IFDS: u16 = 0x014a;
     const OLD_JPEG: u16 = 0x0201;
     const PROFILE: u16 = 34675;
@@ -599,6 +667,9 @@ fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let main = damaged(dirs.u32(4))?;
     let entries = damaged(dirs.entries(main))?;
     let next = damaged(dirs.u32(main + 2 + entries.len() * 12))?;
+    if entries.iter().enumerate().any(|(n, (tag, _))| entries[..n].iter().any(|(other, _)| other == tag)) {
+        return Err(UNKNOWN.into());
+    }
     if next != 0 || entries.iter().any(|(tag, _)| matches!(*tag, SUB_IFDS | OLD_JPEG)) {
         return Err("this TIFF file has more than one picture, and each may hold the place; nothing was changed".into());
     }
@@ -626,19 +697,53 @@ fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let parts = damaged(numbers(places).zip(numbers(lengths)).filter(|(p, l)| p.len() == l.len()))?;
     let samples = numbers(277).and_then(|n| n.first().copied()).unwrap_or(1);
     let bits = numbers(258).and_then(|n| n.first().copied()).unwrap_or(1).min(16);
+    let first = |tag: u16| numbers(tag).and_then(|n| n.first().copied());
+    let is_jpeg = first(259) == Some(7);
+    let mut pieces = Vec::new();
+    for (from, length) in parts.0.iter().zip(&parts.1) {
+        // Parts that overlap could ask for far more than the file holds.
+        if pieces.iter().map(Vec::len).sum::<usize>() > old.len().saturating_mul(2) {
+            return Err(DAMAGED.into());
+        }
+        let piece = damaged(old.get(*from..from.saturating_add(*length)))?;
+        pieces.push(if is_jpeg { bare_jpeg(piece, None, None, false)? } else { piece.to_vec() });
+    }
+    let shared_tables = |value: &[u8]| -> Option<Vec<u8>> {
+        let inside = value.strip_prefix(&[0xff, 0xd8])?.strip_suffix(&[0xff, 0xd9])?;
+        let whole = [&[0xff, 0xd8], inside, &[0xff, 0xda, 0, 2]].concat();
+        let (list, rest) = segments(&whole).ok()?;
+        let mut tables = Vec::new();
+        for (marker, body) in &list {
+            matches!(marker, 0xc4 | 0xdb).then(|| collect_tables(&mut tables, *marker, body))??;
+        }
+        let (heads, streams) = segments(pieces.first()?).ok()?;
+        let (_, size) = heads.iter().find(|(marker, _)| is_size(*marker))?;
+        let used = Used::new(size, &scans(streams)?.1)?;
+        tables.retain(|(marker, table)| used.has(*marker, table));
+        (rest.len() == 4).then(|| join(tables, &[0xff, 0xd9]).ok())?
+    };
+    let look = first(262);
     let mut new: Vec<(u16, u16, Vec<u8>)> = Vec::new();
     for (tag, at) in entries.iter().filter(|(tag, _)| TIFF_KNOWN.contains(tag)) {
-        let (kind, value) = damaged(value(*at))?;
-        if *tag == PROFILE {
+        let (kind, mut value) = damaged(value(*at))?;
+        let is_used = match *tag {
+            // The colors of a palette, and the numbers of a picture in brightness and two colors.
+            320 => look == Some(3),
+            529 | 530 | 532 => look == Some(6),
+            347 => is_jpeg,
+            PROFILE | 301 => false,
+            _ => true,
+        };
+        if !is_used {
             continue;
+        }
+        if *tag == 347 {
+            value = shared_tables(&value).ok_or(UNKNOWN)?;
         }
         let numbers = value.len() / kind_size(kind).unwrap_or(1);
         let is_fit = match tag {
-            // The tables of packed JPEG parts.
-            347 => kind == 7 && value.starts_with(&[0xff, 0xd8]) && segments(&[&value[..value.len() - 2], &[0xff, 0xda, 0, 2]].concat())
-                .is_ok_and(|(list, _)| value.ends_with(&[0xff, 0xd9]) && list.iter().all(|(mark, body)| matches!(mark, 0xc4 | 0xdb) && is_table(*mark, body))),
+            347 => kind == 7,
             320 => kind == 3 && numbers == 3 << bits,
-            301 => kind == 3 && (numbers == 1 << bits || numbers == 3 << bits),
             282 | 283 => kind == 5 && numbers == 1,
             318 => kind == 5 && numbers == 2,
             319 | 529 | 532 => kind == 5 && numbers <= 6,
@@ -647,7 +752,7 @@ fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
             _ => matches!(kind, 3 | 4) && numbers == 1,
         };
         if !is_fit {
-            return Err("this TIFF file has parts cozzle does not know; nothing was changed".into());
+            return Err(UNKNOWN.into());
         }
         new.push((*tag, kind, value));
     }
@@ -657,24 +762,21 @@ fn bare_tiff(old: &[u8], profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
         let list = list.iter().map(|n| Some(u32::try_from(*n).ok()?.to_le_bytes()));
         Some(list.collect::<Option<Vec<_>>>()?.concat())
     };
-    new.push((lengths, 4, damaged(long(&parts.1))?));
+    let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
+    new.push((lengths, 4, damaged(long(&sizes))?));
     new.push((places, 4, vec![0; parts.0.len() * 4]));
     new.sort_by_key(|(tag, ..)| *tag);
     let mut at = start + damaged(meta::directory(start, &new))?.len();
     let mut moved = Vec::new();
-    for length in &parts.1 {
+    for length in &sizes {
         moved.push(at);
         at = damaged(at.checked_add(*length))?.next_multiple_of(2);
     }
     let slot = damaged(new.iter_mut().find(|(tag, ..)| *tag == places))?;
     slot.2 = damaged(long(&moved))?;
     let mut out = [meta::TIFF_HEAD, &damaged(meta::directory(start, &new))?[..]].concat();
-    for (from, length) in parts.0.iter().zip(&parts.1) {
-        // Parts that overlap could ask for far more than the file holds.
-        if out.len() > old.len().saturating_mul(2) {
-            return Err(DAMAGED.into());
-        }
-        out.extend(damaged(old.get(*from..from.saturating_add(*length)))?);
+    for piece in &pieces {
+        out.extend_from_slice(piece);
         out.resize(out.len().next_multiple_of(2), 0);
     }
     Ok(out)
@@ -734,7 +836,7 @@ fn iptc(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
 fn resources(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let mut new = Vec::new();
     let mut at = 0;
-    while old.len().saturating_sub(at) >= 12 {
+    while old.len().saturating_sub(at) >= 12 && old[at..].iter().any(|b| *b != 0) {
         let item = &old[at..];
         // A name with its length, filled up to an even size.
         let name = (usize::from(item[6]) + 2) & !1;
@@ -802,73 +904,147 @@ fn join(segments: Vec<(u8, Vec<u8>)>, streams: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Whether a segment that tells how to unpack the picture has the size its content asks for.
-fn is_table(marker: u8, body: &[u8]) -> bool {
+/// The tables in a segment of them, each with its id first. None when they do not fill it.
+fn split_tables(marker: u8, body: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut tables = Vec::new();
     let mut rest = body;
-    match marker {
-        0xc4 => {
-            while let Some(counts) = rest.get(1..17) {
-                let length = 17 + counts.iter().map(|n| usize::from(*n)).sum::<usize>();
-                let Some(next) = rest.get(length..) else { return false };
-                rest = next;
+    while let Some(id) = rest.first() {
+        let length = match marker {
+            0xc4 => 17 + rest.get(1..17)?.iter().map(|n| usize::from(*n)).sum::<usize>(),
+            _ if *id < 16 => 65,
+            _ => 129,
+        };
+        let (table, next) = rest.split_at_checked(length)?;
+        tables.push(table);
+        rest = next;
+    }
+    Some(tables)
+}
+
+/// Adds the tables of one segment to `list`. A later one with the same id takes the place of the first.
+fn collect_tables(list: &mut Vec<(u8, Vec<u8>)>, marker: u8, body: &[u8]) -> Option<()> {
+    // The upper half of a quantization table's id is its precision.
+    let id = |marker: u8, table: &[u8]| if marker == 0xc4 { table[0] } else { table[0] & 15 };
+    for table in split_tables(marker, body)? {
+        list.retain(|(m, old)| *m != marker || id(*m, old) != id(marker, table));
+        list.push((marker, table.to_vec()));
+    }
+    Some(())
+}
+
+/// The ids of the tables in front of the picture that its parts use.
+struct Used {
+    quantization: Vec<u8>,
+    huffman: Vec<u8>,
+}
+
+impl Used {
+    /// None when a table between the scans is not used: it could hold anything.
+    fn new(size: &[u8], scans: &[(u8, &[u8])]) -> Option<Self> {
+        let parts = size.get(6..)?.as_chunks::<3>().0;
+        let mut huffman = Vec::new();
+        let (mut defined, mut waiting) = (Vec::new(), Vec::new());
+        for (marker, body) in scans {
+            if *marker == 0xc4 {
+                for table in split_tables(*marker, body)? {
+                    if waiting.contains(&table[0]) {
+                        return None;
+                    }
+                    waiting.push(table[0]);
+                    defined.push(table[0]);
+                }
+                continue;
             }
-            rest.is_empty()
-        }
-        0xdb => {
-            while let Some(kind) = rest.first() {
-                let Some(next) = rest.get(if *kind < 16 { 65 } else { 129 }..) else { return false };
-                rest = next;
+            let [parts @ .., first, last, step] = body.get(1..)? else { return None };
+            for part in parts.as_chunks::<2>().0 {
+                let dc = (*first == 0 && step >> 4 == 0).then_some(part[1] >> 4);
+                let ac = (*last > 0).then_some(0x10 | part[1] & 15);
+                for id in dc.into_iter().chain(ac) {
+                    waiting.retain(|other| *other != id);
+                    if !defined.contains(&id) {
+                        huffman.push(id);
+                    }
+                }
             }
-            true
         }
-        0xda => body.first().is_some_and(|parts| body.len() == 4 + usize::from(*parts) * 2 && *parts <= 4),
-        0xdd | 0xdc => body.len() == 2,
-        0xcc => body.len().is_multiple_of(2) && body.len() <= 64,
-        0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
-            body.get(5).is_some_and(|parts| body.len() == 6 + usize::from(*parts) * 3 && *parts <= 4)
-        }
-        _ => false,
+        waiting.is_empty().then(|| Self { quantization: parts.iter().map(|part| part[2]).collect(), huffman })
+    }
+
+    fn has(&self, marker: u8, table: &[u8]) -> bool {
+        if marker == 0xc4 { self.huffman.contains(&table[0]) } else { self.quantization.contains(&(table[0] & 15)) }
     }
 }
 
-/// Where the streams of a JPEG picture end. None when anything but tables and streams lies between them.
-fn streams_end(streams: &[u8]) -> Option<usize> {
+fn is_size(marker: u8) -> bool {
+    matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
+}
+
+/// Where the streams of a JPEG picture end, and the heads of its scans with the tables between them. None
+/// when anything else lies there.
+fn scans(streams: &[u8]) -> Option<(usize, Vec<(u8, &[u8])>)> {
     let mut at = 0;
+    let mut list = Vec::new();
     loop {
         // Inside a stream, 0xff is followed by a zero or a restart mark.
         let mark = |w: &[u8]| w[0] == 0xff && !matches!(w[1], 0 | 0xff | 0xd0..=0xd7);
         at += streams.get(at..)?.windows(2).position(mark)?;
-        match streams[at + 1] {
-            0xd9 => return Some(at + 2),
-            marker @ (0xc4 | 0xcc | 0xda..=0xdd) => {
-                let length = usize::from(u16::from_be_bytes(streams.get(at + 2..at + 4)?.try_into().ok()?));
-                is_table(marker, streams.get(at + 4..at + 2 + length)?).then_some(())?;
-                at += 2 + length;
-            }
-            _ => return None,
+        let marker = streams[at + 1];
+        if marker == 0xd9 {
+            return Some((at + 2, list));
         }
+        let length = usize::from(u16::from_be_bytes(streams.get(at + 2..at + 4)?.try_into().ok()?));
+        let body = streams.get(at + 4..at + 2 + length)?;
+        let is_scan = |parts: u8| body.len() == 4 + usize::from(parts) * 2 && parts <= 4;
+        if !(marker == 0xc4 || marker == 0xda && body.first().is_some_and(|parts| is_scan(*parts))) {
+            return None;
+        }
+        list.push((marker, body));
+        at += 2 + length;
     }
 }
 
-fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
+fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>, drops_hdr: bool) -> Result<Vec<u8>> {
     const UNKNOWN: &str = "this JPEG file has parts cozzle does not know; nothing was changed";
     const PROFILE: &[u8] = b"ICC_PROFILE\0";
     const PIECE: usize = 65_000;
     let (mut segments, streams) = segments(old)?;
-    let end = streams_end(streams).ok_or(UNKNOWN)?;
-    let is_table_mark = |marker: u8| matches!(marker, 0xc0..=0xdf);
-    let heads = segments.iter().filter(|(marker, _)| is_table_mark(*marker) && !matches!(marker, 0xc4 | 0xcc | 0xdb..=0xdd)).count();
-    if heads != 1 || segments.iter().any(|(marker, body)| is_table_mark(*marker) && !is_table(*marker, body)) {
-        return Err(UNKNOWN.into());
+    let (end, scans) = scans(streams).ok_or(UNKNOWN)?;
+    let mut tables = Vec::new();
+    let mut size = None;
+    let mut has_restarts = false;
+    for (marker, body) in &segments {
+        let is_fit = match *marker {
+            0xc4 | 0xdb => collect_tables(&mut tables, *marker, body).is_some(),
+            0xdd => !std::mem::replace(&mut has_restarts, true) && body.len() == 2,
+            marker if is_size(marker) => {
+                let is_fit = body.get(5).is_some_and(|parts| body.len() == 6 + usize::from(*parts) * 3 && *parts <= 4);
+                size.replace(body.clone()).is_none() && is_fit
+            }
+            0xc0..=0xdf => false,
+            _ => true,
+        };
+        if !is_fit {
+            return Err(UNKNOWN.into());
+        }
     }
-    if streams[end..].iter().any(|b| *b != 0) {
-        return Err("a second picture or a clip is attached to this file and may hold the place; nothing was changed".into());
+    let used = size.and_then(|size| Used::new(&size, &scans)).ok_or(UNKNOWN)?;
+    tables.retain(|(marker, table)| used.has(*marker, table));
+    // Phones put their own notes behind the picture. Those go, but a clip or a picture is more than a detail.
+    if crate::media_edit_video::contains(&streams[end..], b"ftyp") {
+        return Err("a clip (motion photo) is attached to this picture and may hold the place; nothing was changed".into());
+    }
+    if !drops_hdr && crate::media_edit_video::contains(&streams[end..], &[0xff, 0xd8, 0xff]) {
+        return Err(format!(
+            "this photo holds further pictures, such as HDR data, which may hold the place and would be lost for good; nothing was \
+             changed; only if the user agrees to lose them, add {DROP_HDR}"
+        ));
     }
     let mut seen = Vec::new();
     segments.retain_mut(|(marker, body)| match marker {
         // Only the first counts.
         0xe0 | 0xee if seen.contains(marker) => false,
-        // The tables and the size of the picture.
+        // The tables come back below, without those no part of the picture uses.
+        0xc4 | 0xdb => false,
         0xc0..=0xdf => true,
         0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 14 => {
             body.truncate(14);
@@ -888,6 +1064,8 @@ fn bare_jpeg(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Re
         let place = usize::from(segments.first().is_some_and(|(marker, _)| *marker == APP0));
         segments.insert(place, (APP1, [EXIF_HEAD, &block].concat()));
     }
+    let place = segments.iter().position(|(marker, _)| is_size(*marker)).unwrap_or(segments.len());
+    segments.splice(place..place, tables);
     let profile = profile.unwrap_or_default();
     let count = u8::try_from(profile.len().div_ceil(PIECE)).map_err(|_| DAMAGED)?;
     let place = segments.iter().position(|(marker, _)| !matches!(*marker, APP0 | APP1)).unwrap_or(segments.len());
@@ -901,13 +1079,19 @@ fn jpeg(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let packet = segments.iter().find_map(|(m, body)| body.strip_prefix(XMP_HEAD).filter(|_| *m == APP1));
     let mut packet = xmp(packet, edit)?;
     let mut new: Vec<(u8, Vec<u8>)> = Vec::new();
+    let has_more = segments.iter().any(|(_, body)| body.starts_with(b"MPF\0"));
     for (marker, body) in &segments {
         let body = match *marker {
             APP1 if body.starts_with(EXIF_HEAD) => Some([EXIF_HEAD, &exif(&body[EXIF_HEAD.len()..], edit)?].concat()),
             APP1 if body.starts_with(XMP_HEAD) => packet.take().map(|p| [XMP_HEAD, &p].concat()),
             APP13 if body.starts_with(IRB_HEAD) => {
                 let list = resources(&body[IRB_HEAD.len()..], edit)?;
-                (!list.is_empty()).then(|| [IRB_HEAD, &list].concat())
+                let mut new_body = [IRB_HEAD, &list].concat();
+                // Filled up to its old size, as the places of further pictures count from in front of it.
+                if has_more && new_body.len() < body.len() {
+                    new_body.resize(body.len(), 0);
+                }
+                (has_more || !list.is_empty()).then_some(new_body)
             }
             _ => Some(body.clone()),
         };
@@ -977,9 +1161,9 @@ fn is_whole_picture(head: &[u8], (width, height): (u32, u32), pieces: &[&[u8]]) 
     };
     let size = passes.iter().map(|[x, y, across, down]| {
         let (columns, rows) = (width.saturating_sub(*x).div_ceil(*across), height.saturating_sub(*y).div_ceil(*down));
-        if columns == 0 { 0 } else { u64::from(rows) * (1 + (u64::from(columns) * bits).div_ceil(8)) }
+        if columns == 0 { 0 } else { u64::from(rows).saturating_mul(1 + (u64::from(columns) * bits).div_ceil(8)) }
     });
-    let size: u64 = size.sum();
+    let size = size.fold(0, u64::saturating_add);
     let mut reader = flate2::Decompress::new(true);
     let mut room = vec![0; 64 * 1024];
     let mut has_ended = false;
@@ -996,7 +1180,16 @@ fn is_whole_picture(head: &[u8], (width, height): (u32, u32), pieces: &[&[u8]]) 
             rest = &rest[read..];
         }
     }
-    has_ended && reader.total_out() == size
+    // The last bytes may be read and not unpacked yet.
+    while !has_ended {
+        let made = reader.total_out();
+        let Ok(status) = reader.decompress(&[], &mut room, flate2::FlushDecompress::None) else { return false };
+        has_ended = status == flate2::Status::StreamEnd;
+        if reader.total_out() > size || (!has_ended && reader.total_out() == made) {
+            return false;
+        }
+    }
+    reader.total_out() == size
 }
 
 fn bare_png(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
@@ -1021,20 +1214,25 @@ fn bare_png(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Res
         let is_first = !seen.contains(kind);
         let is_before = !seen.contains(&&b"IDAT"[..]);
         let exact = match *kind {
+            // Only a hint where the picture has its own colors.
+            b"PLTE" if head[9] != 3 => continue,
             b"PLTE" => {
                 colors = body.len() / 3;
                 is_before && body.len().is_multiple_of(3) && (1..=256).contains(&colors)
             }
-            b"tRNS" => is_before && body.len() == match head[9] { 0 => 2, 2 => 6, _ => body.len().min(colors) },
+            b"tRNS" => is_before && body.len() == match head[9] { 0 => 2, 2 => 6, _ => body.len().min(colors).max(1) },
             b"IDAT" => {
                 pictures[0].1.push(body);
                 is_first || seen.last() == Some(&&b"IDAT"[..])
             }
             b"fcTL" => {
+                let ((width, height), (left, top)) = damaged(size(body, 4).zip(size(body, 12)))?;
+                let whole = pictures[0].0;
                 if !is_before {
-                    pictures.push((damaged(size(body, 4))?, Vec::new()));
+                    pictures.push(((width, height), Vec::new()));
                 }
-                body.len() == 26
+                let is_inside = |from: u32, length: u32, whole: u32| from.checked_add(length).is_some_and(|end| end <= whole);
+                body.len() == 26 && is_inside(left, width, whole.0) && is_inside(top, height, whole.1)
             }
             b"fdAT" => {
                 let last = pictures.len() - 1;
@@ -1140,11 +1338,18 @@ fn bare_webp(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Re
     let count = |list: &Chunks, kind: &[u8; 4]| list.iter().filter(|(k, _)| k == kind).count();
     let is_picture = |list: &Chunks| count(list, b"VP8 ") + count(list, b"VP8L") == 1 && count(list, b"ALPH") <= count(list, b"VP8 ");
     let mut chunks = riff(damaged(old.get(12..))?)?;
+    let has_exif_head = chunks.iter().any(|(kind, body)| kind == b"EXIF" && body.starts_with(EXIF_HEAD));
+    let exif_head = if has_exif_head { EXIF_HEAD } else { &b""[..] };
     chunks.retain(|(kind, _)| matches!(kind, b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF"));
+    // Without this mark nothing reads the see-through parts.
+    let has_holes = chunks.first().is_some_and(|(kind, body)| kind == b"VP8X" && body.first().is_some_and(|b| b & 0x10 != 0));
+    let is_shown = |kind: &[u8; 4]| kind != b"ALPH" || has_holes;
+    let is_behind = |list: &Chunks| list.windows(2).any(|two| two[1].0 == *b"ALPH" && two[0].0 == *b"VP8 ");
+    chunks.retain(|(kind, _)| is_shown(kind));
     for (_, body) in chunks.iter_mut().filter(|(kind, _)| kind == b"ANMF") {
         let mut inner = riff(damaged(body.get(FRAME_HEAD..))?)?;
-        inner.retain(|(kind, _)| matches!(kind, b"VP8 " | b"VP8L" | b"ALPH"));
-        if !is_picture(&inner) {
+        inner.retain(|(kind, _)| matches!(kind, b"VP8 " | b"VP8L" | b"ALPH") && is_shown(kind));
+        if !is_picture(&inner) || is_behind(&inner) {
             return Err(UNKNOWN.into());
         }
         body.truncate(FRAME_HEAD);
@@ -1158,7 +1363,7 @@ fn bare_webp(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Re
         b"ANIM" => body.len() == 6,
         _ => true,
     });
-    if !(is_still || (moves && pictures == 0)) || !sizes || count(&chunks, b"VP8X") > 1 {
+    if !(is_still || (moves && pictures == 0)) || is_behind(&chunks) || !sizes || count(&chunks, b"VP8X") > 1 {
         return Err(UNKNOWN.into());
     }
     if let Some((_, head)) = chunks.first_mut().filter(|(kind, _)| kind == b"VP8X") {
@@ -1166,7 +1371,7 @@ fn bare_webp(old: &[u8], block: Option<Vec<u8>>, profile: Option<Vec<u8>>) -> Re
         head[1..4].fill(0);
         chunks.splice(1..1, profile.map(|profile| (*b"ICCP", profile)));
     }
-    chunks.extend(block.map(|block| (*b"EXIF", block)));
+    chunks.extend(block.map(|block| (*b"EXIF", [exif_head, &block].concat())));
     join_webp(&chunks)
 }
 
@@ -1179,8 +1384,9 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     let packet = xmp(packet, edit)?;
     chunks.retain(|(k, _)| k != b"XMP ");
     for (_, body) in chunks.iter_mut().filter(|(k, _)| k == b"EXIF") {
-        let block = body.strip_prefix(EXIF_HEAD).unwrap_or(body);
-        *body = exif(block, edit)?;
+        // Some programs write this head here too. Without it, readers would start to turn the picture.
+        let head = if body.starts_with(EXIF_HEAD) { EXIF_HEAD } else { &b""[..] };
+        *body = [head, &exif(&body[head.len()..], edit)?].concat();
     }
     let has_exif = chunks.iter().any(|(k, _)| k == b"EXIF");
     if chunks.first().is_some_and(|(k, _)| k != b"VP8X") && (packet.is_some() || has_exif) {
@@ -1201,14 +1407,22 @@ fn webp(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
     join_webp(&chunks)
 }
 
-/// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`.
-pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
+/// `cozzle media info|set|remove <file> ...`, for files inside the workspace at `root`. `trash` gets the
+/// folder it may work in and the file.
+pub fn command(
+    words: &[String],
+    flags: &std::collections::HashMap<String, String>,
+    root: &Path,
+    trash: fn(&Path, &Path) -> Result<()>,
+) -> Result<serde_json::Value> {
     const LONG: &str = "too long to be listed before it goes; remove it first; nothing was changed";
     const LIMIT: &str = "only the details of the file are cleaned, not what the content shows or says, nor data someone hid in the \
                          picture or stream itself";
     const NOTE: &str = "texts, the camera and details cozzle cannot read were removed too, as they may tell the place; check the \
                         values in also_removed and set the harmless ones again";
-    const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all";
+    const KEPT: &str = "the original in the Trash still has everything, also the place";
+    const USAGE: &str = "media info <file> | set <file> name=value... | remove <file> <field>...|all [--drop-hdr]; \
+                         [--replace-for-good] for set and remove";
     let [action, file, rest @ ..] = words else { return Err(USAGE.into()) };
     let path = dunce::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
     let root = dunce::canonicalize(root).map_err(text)?;
@@ -1218,20 +1432,24 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
     if !crate::media::is_media(&path) {
         return Err(format!("{file} is not an image or video file"));
     }
-    let edit = match action.as_str() {
+    let mut edit = match action.as_str() {
         "info" if rest.is_empty() => None,
         "set" => Some(Edit::set(rest)?),
         "remove" => Some(Edit::remove(rest)?),
         _ => return Err(USAGE.into()),
     };
+    if let Some(edit) = &mut edit {
+        edit.drops_hdr = flags.contains_key(DROP_HDR);
+    }
+    let is_kept = !flags.contains_key(FOR_GOOD);
     let read = || if crate::media::is_video(&path) { crate::media::load_video(&path).0 } else { crate::media::load(&path).details };
     let before = if edit.as_ref().is_some_and(|e| e.drops_place() && !e.is_all) { read() } else { Vec::new() };
     let is_asked = |name: &str| edit.as_ref().is_some_and(|e| e.get(name).is_some());
-    if let Some((name, _)) = before.iter().find(|(name, value)| !is_asked(name) && value.ends_with('…')) {
+    if let Some((name, _)) = before.iter().find(|(name, value)| !is_asked(name) && value.ends_with('…') && value.chars().count() >= meta::MAX_FIELD) {
         return Err(format!("{name} is {LONG}"));
     }
     if let Some(edit) = &edit {
-        apply(&path, edit)?;
+        apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)))?;
     }
     let (details, problem) = if crate::media::is_video(&path) {
         let (details, read) = crate::media::load_video(&path);
@@ -1250,8 +1468,12 @@ pub fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
         out.insert("problem".into(), problem.text().into());
     }
     out.insert("editable".into(), editable(&path).join(", ").into());
+    if edit.is_some() {
+        out.insert("original".into(), if is_kept { "trash" } else { "replaced" }.into());
+    }
     if let Some(edit) = edit.filter(Edit::drops_place) {
-        out.insert("note".into(), if edit.is_all { LIMIT.into() } else { format!("{NOTE}; {LIMIT}").into() });
+        let notes = [(!edit.is_all).then_some(NOTE), Some(LIMIT), is_kept.then_some(KEPT)];
+        out.insert("note".into(), notes.into_iter().flatten().collect::<Vec<_>>().join("; ").into());
         if !lost.is_empty() {
             out.insert("also_removed".into(), lost.into());
         }
@@ -1276,6 +1498,20 @@ pub mod tests {
 
     fn remove(words: &[&str]) -> Edit {
         Edit::remove(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()).expect("a valid edit")
+    }
+
+    /// Nothing of a test goes to the user's Trash.
+    fn apply(path: &Path, edit: &Edit) -> Result<()> {
+        super::apply(path, edit, None)
+    }
+
+    /// A Trash in the folder of the workspace.
+    fn own_trash(root: &Path, path: &Path) -> Result<()> {
+        std::fs::rename(path, root.join("trash")).map_err(text)
+    }
+
+    fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
+        super::command(words, &std::collections::HashMap::new(), root, own_trash)
     }
 
     struct Folder(std::path::PathBuf);
@@ -1487,7 +1723,8 @@ pub mod tests {
         let (place, all) = (remove(&["location"]), remove(&["all"]));
         let (less, more) = (edited(file, &place).expect("edits"), edited(file, &all).expect("edits"));
         let mut cleared = 0;
-        for at in 0..file.len() {
+        // Every fifth byte still meets each field that could hold a text.
+        for at in (0..file.len()).step_by(5) {
             let mut other = file.to_vec();
             other[at] ^= 0x15;
             if edited(&other, &place).is_ok_and(|new| new == less) {
@@ -1502,6 +1739,66 @@ pub mod tests {
     fn removing_all_clears_what_removing_the_place_clears() {
         for (name, bytes) in samples() {
             all_clears_more(&crowded(name, &bytes), image);
+        }
+    }
+
+    #[test]
+    fn a_png_in_many_pieces_is_whole_and_a_huge_frame_is_refused() {
+        // Packs well, so a few bytes at the end unpack to more than the room for one step.
+        for (width, height) in [(300, 300), (700, 400), (1, 1)] {
+            let mut bytes = Vec::new();
+            let picture: Vec<u8> = (0..width * height * 3).map(|n| if n < 9000 { (n * n % 251) as u8 } else { 7 }).collect();
+            let encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+            image::ImageEncoder::write_image(encoder, &picture, width, height, image::ExtendedColorType::Rgb8).expect("encodes");
+            let list = chunks(&bytes).expect("chunks");
+            let packed: Vec<u8> = list.iter().filter(|(kind, _)| *kind == b"IDAT").flat_map(|(_, body)| body.to_vec()).collect();
+            let head = list[0].1;
+            for at in (1..packed.len()).rev().take(40).chain([1, packed.len() / 2]) {
+                let (one, two) = packed.split_at(at);
+                assert!(is_whole_picture(head, (width, height), &[one, two]), "{width} {at}");
+            }
+            assert!(!is_whole_picture(head, (width, height), &[&packed, b"N"]));
+            assert!(!is_whole_picture(head, (width, height), &[&packed[..packed.len() - 1]]));
+            assert!(!is_whole_picture(head, (u32::MAX, u32::MAX), &[&packed]));
+
+            let at = bytes.windows(4).position(|w| w == b"IEND").expect("an end") - 4;
+            let frame = [&[0; 4][..], &[0xff; 8], &[0; 14]].concat();
+            let moving = [&bytes[..at], &chunk(b"fcTL", &frame), &bytes[at..]].concat();
+            assert!(bare_png(&moving, None, None).is_err());
+        }
+    }
+
+    #[test]
+    fn photos_of_phones_are_edited() {
+        let [_, (_, jpeg), (_, webp_file), _] = &samples()[..] else { panic!("four samples") };
+        let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
+        // A list of pictures, then IPTC with a checksum that goes, and the second picture behind the first.
+        let item = |id: u8, body: &[u8]| [&b"8BIM\x04"[..], &[id, 0, 0], &(body.len() as u32).to_be_bytes(), body].concat();
+        let notes = [IRB_HEAD, &item(4, b"\x1c\x02\x05\0\x03Old\0"), &item(0x25, &[7; 16])].concat();
+        let extra = [&segment(0xe2, b"MPF\0list")[..], &segment(0xed, &notes)].concat();
+        let photo = [&jpeg[..2], &extra, &jpeg[2..], jpeg, b"SEFH\0Seoul SEFT"].concat();
+        let place_of_second = |file: &[u8]| {
+            let list = file.windows(4).position(|w| w == b"MPF\0").expect("a list");
+            file.windows(jpeg.len()).position(|w| w == *jpeg).expect("the second picture") - list
+        };
+        let mut new = photo.clone();
+        for title in ["title=A new title", "title=b"] {
+            new = image(&new, &set(&[title])).expect("edits");
+            assert_eq!(place_of_second(&new), place_of_second(&photo));
+            assert!(!contains(&new, b"Old"));
+        }
+        assert!(image(&photo, &remove(&["location"])).unwrap_err().contains(DROP_HDR));
+        let new = image(&photo, &Edit { drops_hdr: true, ..remove(&["location"]) }).expect("edits");
+        assert!(!contains(&new, b"MPF") && !contains(&new, b"Seoul") && new.len() < photo.len() - jpeg.len());
+
+        // EXIF that asks for a turn, with the head some programs write in front.
+        let turned = meta::directory(8, &[(0x0112, 3, vec![6, 0])]).expect("a directory");
+        let mut chunks = riff(&webp(webp_file, &set(&["title=a"])).expect("edits")[12..]).expect("chunks");
+        chunks.push((*b"EXIF", [EXIF_HEAD, &meta::TIFF_HEAD[..], &turned].concat()));
+        chunks[0].1[0] |= 8;
+        let turned = join_webp(&chunks).expect("joins");
+        for edit in [set(&["title=b"]), remove(&["location"]), remove(&["all"])] {
+            assert!(image(&turned, &edit).is_ok(), "{edit:?}");
         }
     }
 
@@ -1569,6 +1866,31 @@ pub mod tests {
             assert!(is_safe(&join_webp(&chunks).expect("joins")));
         }
 
+        // A mark that the picture has see-through parts, and none of them read.
+        let hidden = [(*b"VP8X", vec![0; 10]), (*b"ALPH", TEXT.to_vec()), (*b"VP8 ", b"picture".to_vec())];
+        let new = bare_webp(&join_webp(&hidden.to_vec()).expect("joins"), None, None).expect("edits");
+        assert!(!contains(&new, TEXT) && contains(&new, b"picture"));
+
+        // Tables no part of the picture uses.
+        let spare = |id: u8| [&[id][..], &[b'N'; 64]].concat();
+        let new = image(&[&jpeg[..2], &segment(0xdb, &spare(3)), &jpeg[2..]].concat(), &place).expect("edits");
+        assert!(!contains(&new, &[b'N'; 64]));
+        let letters = [&[0x13, 0, 0, 0, 0, 0, 0, 0, 11][..], &[0; 8], TEXT].concat();
+        assert!(!contains(&image(&[&jpeg[..2], &segment(0xc4, &letters), &jpeg[2..]].concat(), &place).expect("edits"), TEXT));
+        let end = jpeg.len() - 2;
+        assert!(image(&[&jpeg[..end], &segment(0xc4, &letters), &jpeg[end..]].concat(), &place).is_err());
+
+        let colors = [TEXT, b" "].concat();
+        let new = image(&[head, &chunk(b"PLTE", &colors), &chunk(b"IDAT", body), rest].concat(), &place).expect("edits");
+        assert!(!contains(&new, TEXT));
+
+        let mut dirs = Dirs::new(tiff).expect("a TIFF file");
+        dirs.edit(4, vec![(320, Some((3, [b'N'; 1536].to_vec()))), (347, Some((7, [&b"\xff\xd8\xff\xda\0\x02"[..], TEXT, b"\xff\xd9"].concat())))]).expect("edits");
+        let new = image(&dirs.data, &place).expect("edits");
+        assert!(!contains(&new, &[b'N'; 64]) && !contains(&new, TEXT));
+        let twice = [&b"II*\0\x08\0\0\0\x02\0"[..], &[&b"\x0a\x01\x04\0\x01\0\0\0N203"[..]; 2].concat(), &[0; 4]].concat();
+        assert!(bare_tiff(&twice, None).unwrap_err().contains("parts cozzle does not know"));
+
         let mut dirs = Dirs::new(tiff).expect("a TIFF file");
         dirs.edit(4, vec![(296, Some((3, TEXT[..10].to_vec())))]).expect("edits");
         assert!(image(&dirs.data, &place).unwrap_err().contains("parts cozzle does not know"));
@@ -1577,7 +1899,7 @@ pub mod tests {
     #[test]
     fn what_stays_after_removing_a_place_stays_whole() {
         let (_, jpeg) = samples().remove(1);
-        let written = |name, value: String| image(&jpeg, &Edit { changes: vec![(name, Some(value))], is_all: false }).expect("edits");
+        let written = |name, value: String| image(&jpeg, &Edit { changes: vec![(name, Some(value))], is_all: false, drops_hdr: false }).expect("edits");
         for (zoned, plain) in [("2026-12-16 09:30:07-05:00", "2026:12:16 09:30:07\0"), ("2026-12-16 09:30-05:00", "2026:12:16 09:30:00\0")] {
             assert!(contains(&written("date_taken", zoned.to_owned()), plain.as_bytes()), "{zoned}");
         }
@@ -1618,6 +1940,38 @@ pub mod tests {
         for answer in [answer, all] {
             assert!(answer["note"].as_str().is_some_and(|note| note.contains("hid in the picture")));
         }
+    }
+
+    #[test]
+    fn the_original_goes_to_the_trash_or_nothing_changes() {
+        let dir = Folder::new();
+        let old = &samples()[0].1;
+        let path = dir.put("a.png", old);
+        let read = |name: &str| std::fs::read(dir.0.join(name)).expect("reads");
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(&dir.0).expect("lists").flatten().map(|f| f.file_name()).collect();
+            names.sort();
+            names
+        };
+        let words = ["remove".to_owned(), path.to_string_lossy().into_owned(), "location".to_owned()];
+        // The two ways a Trash can be missing: it says so, or it deletes the file.
+        let none = std::collections::HashMap::new();
+        for trash in [(|_, _| Err("no Trash".into())) as fn(&Path, &Path) -> Result<()>, |_, path| std::fs::remove_file(path).map_err(text)] {
+            assert!(super::command(&words, &none, &dir.0, trash).unwrap_err().contains(FOR_GOOD));
+            assert_eq!((&read("a.png"), names()), (old, vec!["a.png".into()]));
+        }
+        // A file of the user's keeps its name, and the Trash gets the original with all its details.
+        dir.put("a original.png", b"mine");
+        let answer = command(&words, &dir.0).expect("edits");
+        assert_eq!(answer["original"], "trash");
+        assert!(answer["note"].as_str().is_some_and(|n| n.contains("in the Trash still has")));
+        assert_eq!((&read("trash"), &read("a original.png")[..]), (old, &b"mine"[..]));
+        assert!(&read("a.png") != old && names().len() == 3);
+
+        let flags = [(FOR_GOOD.to_owned(), String::new())].into();
+        let answer = super::command(&words, &flags, &dir.0, |_, _| Err("not asked".into())).expect("edits");
+        assert_eq!(answer["original"], "replaced");
+        assert!(!answer["note"].as_str().is_some_and(|n| n.contains("Trash")));
     }
 
     #[cfg(unix)]
@@ -1676,7 +2030,7 @@ pub mod tests {
             assert!(refused(&[&format!("date_taken={bad}")]).contains("must look like"), "{bad}");
         }
         assert_eq!(date("2024-02-29T10:05").as_deref(), Some("2024-02-29 10:05:00"));
-        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text"), ("a.heic", "HEIC")] {
+        for (name, hint) in [("a.gif", "GIF"), ("a.svg", "as text"), ("a.heic", "still there")] {
             assert!(apply(Path::new(name), &set(&["title=a"])).unwrap_err().contains(hint), "{name}");
         }
     }

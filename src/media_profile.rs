@@ -17,7 +17,7 @@ fn number(data: &[u8], at: usize) -> Option<usize> {
 /// A new profile with the points and curves of `old`. None when its colors are in tables, which could
 /// hold anything, or when it is broken.
 pub fn bare(old: &[u8]) -> Option<Vec<u8>> {
-    const POINTS: [&[u8; 4]; 6] = [b"wtpt", b"bkpt", b"rXYZ", b"gXYZ", b"bXYZ", b"lumi"];
+    const POINTS: [&[u8; 4]; 4] = [b"wtpt", b"rXYZ", b"gXYZ", b"bXYZ"];
     const CURVES: [&[u8; 4]; 4] = [b"rTRC", b"gTRC", b"bTRC", b"kTRC"];
     const MAX_TAGS: usize = 100;
     let is_known = old.get(12..24).is_some_and(|kinds| {

@@ -191,8 +191,8 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     let app = test_ui::open_app(cx, &[&dir.0]);
     let id = open(&app, cx, &file);
     let file = file.to_str().expect("utf-8 temp path");
-    let answer = app.command(cx, None, &["media", "set", file, "title=Hill"]).expect("changes the file");
-    assert_eq!(answer["title"], "Hill");
+    let answer = app.command(cx, None, &["media", "set", file, "title=Hill", "--replace-for-good"]).expect("changes the file");
+    assert_eq!((&answer["title"], &answer["original"]), (&"Hill".into(), &"replaced".into()));
     let later = SystemTime::now() + Duration::from_secs(5);
     std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(later)).expect("own file");
     app.act(cx, |a, window, cx| a.check_files(window, cx));
