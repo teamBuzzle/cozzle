@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: AI Agents (EN and KO): on Windows the update card lies at the bottom of the left sidebar when that is open and at least as wide as at the start (240 px), so the web page stays in view. Otherwise the page hides while the card is up, as it does for a toast.
 * **Update**: Workspaces and Tabs (EN and KO): **Close Worktree** asks when a detached `HEAD` has commits on no branch, tag or remote, with **Create Branch and Close** and **Close Anyway**. It does not close a worktree where a rebase or bisect begun on a detached `HEAD` is stopped.
 * **Update**: Right panel (EN and KO): **Source Control**, also called the Git panel, is now **Changes** in the UI, the README (8 languages) and the wiki (Home, index, Side Panels, Keyboard Shortcuts, Git Graph, GitHub, Getting Started, For Organizations, Security and Privacy, File Editor, Workspaces and Tabs, Agent Containers, Cozzle CLI). The Agent panel search looks through every configuration section at once and lists matches under each section's name; a card with more than five entries shows five and a **Show all** row; a wide panel shows each section's count.
 * **Update**: Settings, File Editor, Terminal and Side Panels (EN and KO): icons replace colored dots. A project value has a folder icon and a Ghostty value a terminal icon; the editor gutter and problem cards show error, warning and info icons; a language server has no mark while it is fine and an error icon when it fails. The bell keeps its dot and an unsaved tab its `●`, and their tooltips say how many are unread and "Unsaved".
@@ -16,7 +17,7 @@
 * **Update**: File Editor (EN and KO) says what the palette shows when the language server cannot answer, and that Go to Symbol in Workspace asks again while the project loads.
 * **Update**: Settings, Terminal, Workspaces and Tabs, Cozzle CLI and Security and Privacy (EN and KO): saved SSH logins for terminals and `sftp`, and how their secrets are kept.
 * **Update**: Browser, Settings, Cozzle CLI, Platform Support and Security and Privacy (EN and KO): optional Chromium tabs on Macs with Apple silicon.
-* **Update**: Browser, FAQ and Platform Support (EN and KO): on Windows, notices, the update card and tooltips can be hidden over a web page or a video; a browser tab that stays white needs an update.
+* **Update**: Browser, FAQ and Platform Support (EN and KO): on Windows, the page hides while a notice is up, and a tooltip can be hidden over a page; a browser tab that stays white needs an update.
 * **Update**: Browser, Cozzle CLI, FAQ and Platform Support (EN and KO): known problem on Windows, where cozzle can refuse to fill a saved login or not offer to save one.
 * **Update**: README (8 languages) has a row for the Agent panel with a picture, names videos next to images, and says which agents get checkpoints. Platform Support (EN and KO) lists the video player and notification grouping.
 * **Update**: Git Graph, GitHub, Workspaces and Tabs, Cozzle CLI (EN and KO): Git actions stop before they replace a file Git ignores, a closed worktree with ignored files goes to the Trash, and **Create PR** stops when the push went to another repository (#148).
