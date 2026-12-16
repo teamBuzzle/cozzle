@@ -18,16 +18,27 @@ const MAX_XMP: usize = 4 * 1024 * 1024;
 const MAX_NAMESPACES: usize = 256;
 const MAX_ATTRIBUTES: usize = 10_000;
 /// Characters of one field that are shown.
-const MAX_FIELD: usize = 4000;
+pub const MAX_FIELD: usize = 4000;
 
-const EXIF_IFD: u16 = 0x8769;
-const GPS_IFD: u16 = 0x8825;
+pub const EXIF_IFD: u16 = 0x8769;
+pub const GPS_IFD: u16 = 0x8825;
 
 struct Entry<'a> {
     tag: u16,
     kind: u16,
     count: usize,
     value: &'a [u8],
+}
+
+/// Bytes one value of a TIFF type takes.
+pub fn kind_size(kind: u16) -> Option<usize> {
+    Some(match kind {
+        1 | 2 | 6 | 7 | 129 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 | 13 => 4,
+        5 | 10 | 12 => 8,
+        _ => return None,
+    })
 }
 
 /// A TIFF structure: the body of an EXIF block, or a whole TIFF file.
@@ -70,14 +81,7 @@ impl<'a> Tiff<'a> {
     fn entry(&self, raw: &'a [u8]) -> Option<Entry<'a>> {
         let (tag, kind) = (self.u16(raw, 0)?, self.u16(raw, 2)?);
         let count = self.u32(raw, 4)? as usize;
-        let size = match kind {
-            1 | 2 | 6 | 7 | 129 => 1,
-            3 | 8 => 2,
-            4 | 9 | 11 | 13 => 4,
-            5 | 10 | 12 => 8,
-            _ => return None,
-        };
-        let length = count.checked_mul(size)?;
+        let length = count.checked_mul(kind_size(kind)?)?;
         let value = if length <= 4 {
             raw.get(8..8 + length)?
         } else {
@@ -107,11 +111,17 @@ fn find<'b, 'a>(entries: &'b [Entry<'a>], tag: u16) -> Option<&'b Entry<'a>> {
     entries.iter().find(|e| e.tag == tag)
 }
 
-/// Text on one line without control characters, or None when nothing is left.
+/// Text on one line without control characters, or None when nothing is left. Text that was cut ends
+/// with `…`.
 pub fn clean(text: &str) -> Option<String> {
-    let text: String = text.trim().chars().take(MAX_FIELD).map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    let is_long = text.chars().nth(MAX_FIELD).is_some();
+    let mut out: String = text.chars().take(MAX_FIELD - usize::from(is_long)).map(plain).collect();
+    if is_long {
+        out.push('…');
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn ascii(entry: &Entry) -> Option<String> {
@@ -178,8 +188,8 @@ fn location(tiff: &Tiff, gps: &[Entry]) -> Option<String> {
 }
 
 fn present<const N: usize>(fields: [(&'static str, Option<String>); N]) -> Fields {
-    let short = |text: String| text.chars().take(MAX_FIELD).collect();
-    fields.into_iter().filter_map(|(name, value)| Some((name, short(value?)))).collect()
+    // Again, as a list of short texts can be long.
+    fields.into_iter().filter_map(|(name, value)| Some((name, clean(&value?)?))).collect()
 }
 
 /// What a tag of a TIFF file's first picture holds.
@@ -223,24 +233,200 @@ pub fn exif(data: &[u8]) -> Fields {
     ])
 }
 
-const DC: &str = "http://purl.org/dc/elements/1.1/";
-const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+/// Words that go with a place. The fourth is how some cameras write the third.
+const PLACE_WORDS: [&[u8]; 8] =
+    [b"gps", b"latitude", b"longitude", b"longtitude", b"location", b"iso6709", b"geotag", b"geoloc"];
+
+/// Tags that hold a place: the GPS directory, where a map lies on the ground, and the notes of camera
+/// makers, which often repeat the place in a form of their own.
+const PLACE_TAGS: [u16; 9] = [GPS_IFD, 0x830e, 0x8482, 0x85d8, 0x87af, 0x87b0, 0x87b1, MAKER_NOTE, 0xa480];
+const MAKER_NOTE: u16 = 0x927c;
+
+/// A maker's note with only the two numbers that tell how much brighter an HDR photo may get. Without them,
+/// it looks like any other photo.
+fn brightness_note(old: &[u8]) -> Option<Vec<u8>> {
+    const HEAD: &[u8] = b"Apple iOS\0\0\x01MM";
+    const ENTRY: usize = 12;
+    const RATIO: u16 = 10;
+    /// Cameras write at most about 1 here.
+    const MAX_RATIO: f64 = 16.0;
+    const STEPS: u32 = 100_000_000;
+    old.starts_with(HEAD).then_some(())?;
+    // Its numbers are stored in the other byte order, and places count from its start.
+    let note = Tiff { data: old, little: false };
+    let list = note.entries(HEAD.len());
+    let ratio = |tag: &u16| {
+        let entry = find(&list, *tag).filter(|e| e.kind == RATIO && e.count == 1)?;
+        let (top, bottom) = (note.u32(entry.value, 0)?, note.u32(entry.value, 4)?);
+        // Signed numbers: one with the first bit set is below zero.
+        let value = f64::from(i32::try_from(top).ok()?) / f64::from(i32::try_from(bottom).ok().filter(|n| *n > 0)?);
+        (value <= MAX_RATIO).then(|| (*tag, (value * f64::from(STEPS)).round() as u32))
+    };
+    let found: Vec<_> = [0x21, 0x30].iter().filter_map(ratio).collect();
+    let mut new = [HEAD, &(found.len() as u16).to_be_bytes()].concat();
+    let values = new.len() + found.len() * ENTRY + 4;
+    for (n, (tag, _)) in found.iter().enumerate() {
+        new.extend([*tag, RATIO].iter().flat_map(|n| n.to_be_bytes()));
+        new.extend([1, (values + n * 8) as u32].iter().flat_map(|n| n.to_be_bytes()));
+    }
+    new.extend([0; 4]);
+    new.extend(found.iter().flat_map(|(_, value)| [*value, STEPS]).flat_map(|n| n.to_be_bytes()));
+    (!found.is_empty()).then_some(new)
+}
+
+/// Whether `bytes` mention a place in words. They may be compressed data, where three letters in a row
+/// mean nothing, so a short word counts only inside a longer stretch of text.
+pub fn names_place(bytes: &[u8]) -> bool {
+    names_place_in(bytes, false)
+}
+
+/// `is_stream`: in gigabytes of compressed data a short word turns up by chance.
+pub fn names_place_in(bytes: &[u8], is_stream: bool) -> bool {
+    const LONG: usize = 6;
+    const STRETCH: usize = 16;
+    let is_text = |b: &&u8| matches!(b, b' '..=b'~');
+    let starts = |at: usize, word: &[u8]| bytes.get(at..at + word.len()).is_some_and(|b| b.eq_ignore_ascii_case(word));
+    (0..bytes.len()).filter(|at| matches!(bytes[*at] | 0x20, b'g' | b'l' | b'i')).any(|at| {
+        PLACE_WORDS.iter().filter(|word| starts(at, word)).any(|word| {
+            let before = bytes[..at].iter().rev().take(STRETCH).take_while(is_text).count();
+            let after = bytes[at..].iter().take(STRETCH).take_while(is_text).count();
+            word.len() >= LONG || (!is_stream && before + after >= STRETCH.min(bytes.len()))
+        })
+    }) || has_coordinates(bytes)
+}
+
+/// Whether two numbers such as `+37.5665+126.9780` or `37.5665, 126.9780` follow each other.
+fn has_coordinates(bytes: &[u8]) -> bool {
+    const DECIMALS: usize = 3;
+    let digits = |list: &mut dyn Iterator<Item = &u8>| list.take_while(|b| b.is_ascii_digit()).take(10).count();
+    (1..bytes.len()).filter(|dot| bytes[*dot] == b'.' && bytes[dot - 1].is_ascii_digit()).any(|dot| {
+        let end = dot + 1 + digits(&mut bytes[dot + 1..].iter());
+        let next = end + bytes[end..].iter().take_while(|b| matches!(b, b' ' | b',' | b';' | b'/' | b'+' | b'-')).take(4).count();
+        let second = next + digits(&mut bytes[next..].iter());
+        let first = dot - digits(&mut bytes[..dot].iter().rev());
+        let is_shaped = end > dot + DECIMALS
+            && next > end
+            && (1..=3).contains(&(dot - first))
+            && (1..=3).contains(&(second - next))
+            && bytes.get(second) == Some(&b'.')
+            && digits(&mut bytes[second + 1..].iter()) >= DECIMALS;
+        // Colors are pairs below one.
+        is_shaped && (bytes[first..dot].iter().any(|b| *b != b'0') || bytes[next..second].iter().any(|b| *b != b'0'))
+    })
+}
+
+/// Whether any directory of the TIFF structure at the start of `data` has a place.
+pub fn has_place(data: &[u8]) -> bool {
+    const MAX_DIRS: usize = 32;
+    const SUB_IFDS: u16 = 0x014a;
+    let Some(tiff) = Tiff::new(data) else { return false };
+    let mut dirs: Vec<u32> = tiff.u32(data, 4).into_iter().collect();
+    let mut at = 0;
+    while let Some(dir) = dirs.get(at).copied().filter(|_| at < MAX_DIRS) {
+        at += 1;
+        let dir = dir as usize;
+        for entry in tiff.entries(dir) {
+            let is_brightness = || entry.tag == MAKER_NOTE && brightness_note(entry.value).as_deref() == Some(entry.value);
+            if PLACE_TAGS.contains(&entry.tag) && !is_brightness() {
+                return true;
+            }
+            if matches!(entry.tag, EXIF_IFD | SUB_IFDS) {
+                dirs.extend((0..entry.count.min(MAX_DIRS)).filter_map(|n| tiff.u32(entry.value, n * 4)));
+            }
+        }
+        let count = tiff.u16(data, dir).map_or(0, usize::from);
+        dirs.extend(tiff.u32(data, dir.saturating_add(2 + count * 12)).filter(|next| *next != 0));
+    }
+    false
+}
+
+/// A directory of a little-endian TIFF structure and its values, to be put at `at`.
+pub fn directory(at: usize, entries: &[(u16, u16, Vec<u8>)]) -> Option<Vec<u8>> {
+    let mut out = u16::try_from(entries.len()).ok()?.to_le_bytes().to_vec();
+    let mut values = Vec::new();
+    let behind = at + 2 + entries.len() * 12 + 4;
+    for (tag, kind, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend(u32::try_from(value.len() / kind_size(*kind)?).ok()?.to_le_bytes());
+        if value.len() <= 4 {
+            out.extend(value.iter().chain(&[0; 4]).take(4));
+        } else {
+            out.extend(u32::try_from(behind + values.len()).ok()?.to_le_bytes());
+            values.extend_from_slice(value);
+            values.resize(values.len().next_multiple_of(2), 0);
+        }
+    }
+    out.extend([0; 4]);
+    out.extend(values);
+    Some(out)
+}
+
+pub const TIFF_HEAD: &[u8; 8] = b"II*\0\x08\0\0\0";
+
+/// A new EXIF block with what this code knows to be harmless in an old one: how the picture is turned
+/// and how bright it gets, and, unless only that is wanted, the exposure. Names of cameras and lenses are
+/// text, and text can tell a place.
+pub fn harmless_exif(old: &[u8], is_turn_only: bool) -> Option<Vec<u8>> {
+    let tiff = Tiff::new(old)?;
+    let main = tiff.entries(tiff.u32(old, 4)? as usize);
+    let shot = find(&main, EXIF_IFD).and_then(|e| tiff.number(e)).map_or_else(Vec::new, |at| tiff.entries(at as usize));
+    let copy = |list: &[Entry], tags: &[u16]| -> Vec<(u16, u16, Vec<u8>)> {
+        let value = |entry: &Entry| match entry.tag {
+            0x0112 => tiff.number(entry).filter(|n| (2..=8).contains(n)).map(|n| (3, (n as u16).to_le_bytes().to_vec())),
+            0x8827 => Some((3, u16::try_from(tiff.number(entry)?).ok()?.to_le_bytes().to_vec())),
+            0x829a | 0x829d | 0x920a => {
+                let parts = (tiff.u32(entry.value, 0)?, tiff.u32(entry.value, 4)?);
+                (entry.kind == 5).then(|| (5, [parts.0.to_le_bytes(), parts.1.to_le_bytes()].concat()))
+            }
+            _ => None,
+        };
+        let found = tags.iter().filter_map(|tag| find(list, *tag));
+        found.filter_map(|entry| value(entry).map(|(kind, value)| (entry.tag, kind, value))).collect()
+    };
+    let mut main = copy(&main, &[0x0112]);
+    let note = find(&shot, MAKER_NOTE).and_then(|e| brightness_note(e.value));
+    let mut shot = if is_turn_only { Vec::new() } else { copy(&shot, &[0x829a, 0x829d, 0x8827, 0x920a]) };
+    shot.extend(note.map(|note| (MAKER_NOTE, 7, note)));
+    let start = TIFF_HEAD.len();
+    if !shot.is_empty() {
+        main.push((EXIF_IFD, 4, vec![0; 4]));
+        let at = start + directory(start, &main)?.len();
+        main.last_mut()?.2 = u32::try_from(at).ok()?.to_le_bytes().to_vec();
+        return Some([&TIFF_HEAD[..], &directory(start, &main)?[..], &directory(at, &shot)?].concat());
+    }
+    (!main.is_empty()).then(|| Some([&TIFF_HEAD[..], &directory(start, &main)?].concat()))?
+}
+
+pub const DC: &str = "http://purl.org/dc/elements/1.1/";
+pub const XMP_EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+pub const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+pub const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/// An XMP packet, unless it is broken or too large.
+pub fn xmp_document(text: &str) -> Option<xml::Document<'_>> {
+    let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
+    let text = Some(text).filter(|t| {
+        t.len() <= MAX_XMP && t.matches("xmlns").count() <= MAX_NAMESPACES && t.matches('=').count() <= MAX_ATTRIBUTES
+    })?;
+    xml::Document::parse_with_options(text.trim_end_matches('\0'), options).ok()
+}
+
+/// The blocks that describe the file itself. Others, deeper down, describe files it was made from.
+pub fn descriptions<'a, 'b>(doc: &'a xml::Document<'b>) -> impl Iterator<Item = xml::Node<'a, 'b>> {
+    let root = doc.descendants().find(|n| n.has_tag_name((RDF, "RDF")));
+    root.into_iter().flat_map(|root| root.children()).filter(|n| n.has_tag_name((RDF, "Description")))
+}
 
 /// The descriptive fields of an XMP packet.
 pub fn xmp(packet: &[u8]) -> Fields {
-    let text = std::str::from_utf8(packet).ok().filter(|t| {
-        t.len() <= MAX_XMP && t.matches("xmlns").count() <= MAX_NAMESPACES && t.matches('=').count() <= MAX_ATTRIBUTES
-    });
-    let options = xml::ParsingOptions { nodes_limit: 100_000, ..Default::default() };
-    let Some(doc) = text.and_then(|t| xml::Document::parse_with_options(t.trim_end_matches('\0'), options).ok())
-    else {
-        return Vec::new();
-    };
+    let Some(doc) = std::str::from_utf8(packet).ok().and_then(xmp_document) else { return Vec::new() };
     // A property is an element or, written short, an attribute of its description.
     let read = |space: &str, name: &str| -> Vec<String> {
-        let Some(node) = doc.descendants().find(|n| n.has_tag_name((space, name))) else {
-            return doc.descendants().find_map(|n| n.attribute((space, name))).and_then(clean).into_iter().collect();
+        let mut properties = descriptions(&doc).flat_map(|block| block.children());
+        let Some(node) = properties.find(|n| n.has_tag_name((space, name))) else {
+            let short = descriptions(&doc).find_map(|block| block.attribute((space, name)));
+            return short.and_then(clean).into_iter().collect();
         };
         let list: Vec<_> =
             node.descendants().filter(|n| n.has_tag_name((RDF, "li"))).filter_map(|n| clean(n.text()?)).collect();
@@ -352,13 +538,65 @@ pub mod tests {
     }
 
     #[test]
+    fn a_place_is_told_from_compressed_data() {
+        for text in ["GPSLatitude", "[longtitude: 126.9]", "at GPS (126.9, 37.5) today", "com.apple.quicktime.location.ISO6709", "gps"] {
+            assert!(names_place(text.as_bytes()), "{text}");
+        }
+        for text in ["\0+37.5665+126.9780/", "reel 37.5665, 126.9780", "photoshop:LocationShown", "GPSLOCATION", "GPSLocation", "userlocation"] {
+            assert!(names_place_in(text.as_bytes(), true), "{text}");
+        }
+        assert!(!names_place_in(b"a stream with gps in it by chance", true));
+        for bytes in [&b"A hill under a clear sky"[..], b"white 0.3127, 0.3290", b"18.0-55.0mm f/3.5-5.6", b"\x01\x02gPs\x90\x03 more bytes follow", b""] {
+            assert!(!names_place(bytes), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_harmless_block_keeps_the_exposure_and_drops_the_rest() {
+        let new = harmless_exif(&sample_exif(), false).expect("a block");
+        let expected = [("exposure", "1/250 s, f/2.8, ISO 100, 35 mm")];
+        assert_eq!(exif(&new), expected.map(|(n, v)| (n, v.to_owned())));
+        assert!(has_place(&sample_exif()) && !has_place(&new));
+        assert_eq!(harmless_exif(&sample_exif(), true), None);
+    }
+
+    #[test]
+    fn of_a_makers_note_only_the_brightness_stays() {
+        let mut note = b"Apple iOS\0\0\x01MM\0\x03".to_vec();
+        for (tag, kind, count, at) in [(0x11u16, 2u16, 6u32, 56u32), (0x21, 10, 1, 64), (0x30, 10, 1, 72)] {
+            note.extend([tag.to_be_bytes(), kind.to_be_bytes()].concat());
+            note.extend([count.to_be_bytes(), at.to_be_bytes()].concat());
+        }
+        note.extend(b"\0\0\0\0Seoul\0\0\0");
+        note.extend([1_058_986u32, 1_048_501, 1349, 136_334].iter().flat_map(|n| n.to_be_bytes()));
+        let shot = TIFF_HEAD.len() + 18;
+        let main = directory(8, &[(EXIF_IFD, 4, (shot as u32).to_le_bytes().to_vec())]).expect("a directory");
+        let old = [&TIFF_HEAD[..], &main, &directory(shot, &[(MAKER_NOTE, 7, note)]).expect("a directory")].concat();
+        assert!(has_place(&old));
+        for is_turn_only in [false, true] {
+            let new = harmless_exif(&old, is_turn_only).expect("a block");
+            let is_in = |part: &[u8]| new.windows(part.len()).any(|w| w == part);
+            let numbers: Vec<u8> = [100_999_999u32, 100_000_000, 989_482, 100_000_000].iter().flat_map(|n| n.to_be_bytes()).collect();
+            assert!(is_in(&numbers) && !is_in(b"Seoul") && !has_place(&new));
+        }
+        // Below zero, over the limit and divided by zero.
+        for (top, bottom) in [(u32::MAX, 1), (17, 1), (1, 0)] {
+            let mut note = b"Apple iOS\0\0\x01MM\0\x01\0\x21\0\x0a\0\0\0\x01\0\0\0\x1c".to_vec();
+            note.extend([top, bottom].iter().flat_map(|n: &u32| n.to_be_bytes()));
+            assert_eq!(brightness_note(&note), None, "{top}/{bottom}");
+        }
+    }
+
+    #[test]
     fn broken_blocks_never_panic() {
         let whole = sample_exif();
         for at in 0..whole.len() {
             exif(&whole[..at]);
+            harmless_exif(&whole[..at], false);
             let mut bad = whole.clone();
             bad[at] = 0xff;
             exif(&bad);
+            harmless_exif(&bad, false);
         }
         assert!(xmp(b"<x:xmpmeta").is_empty());
         assert_eq!(profile_name(&[0xff; 200]), None);
@@ -383,7 +621,8 @@ pub mod tests {
     #[test]
     fn long_values_are_cut() {
         let packet = format!("<r:RDF xmlns:r='{RDF}' xmlns:d='{DC}'><r:Description><d:title>{}</d:title></r:Description></r:RDF>", "a".repeat(1_000_000));
-        assert_eq!(xmp(packet.as_bytes())[0].1.len(), MAX_FIELD);
+        let title = &xmp(packet.as_bytes())[0].1;
+        assert!(title.ends_with('…') && title.chars().count() == MAX_FIELD);
     }
 
     #[test]

@@ -1359,6 +1359,7 @@
   "app.ask.too_long": "内容过长，无法完整显示。请在终端中回答",
   "app.ask.session_rules": "“本次会话允许”还包括：{rules}",
   "app.ask.card_setting": "{agent} 想更改设置",
+  "app.ask.card_media": "{agent} 想更改文件且不保留原件",
   "app.ask.new_value": "新值：{value}",
   "app.ask.old_value": "当前值：{value}",
   "app.alert.agent_setting": "{agent} 更改了设置",

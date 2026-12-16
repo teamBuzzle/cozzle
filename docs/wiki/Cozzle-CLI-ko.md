@@ -411,11 +411,48 @@ cozzle settings unset terminalFontSize
 | 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.engine`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 
+## 이미지와 동영상 세부사항
+
+`cozzle media`는 워크스페이스에 있는 이미지나 동영상 파일의 세부사항을 읽고 바꿔요. 열려 있는 [뷰어](File-Editor-ko.md#이미지-보기)에도 바뀐 내용이 보여요.
+
+```sh
+cozzle media info photo.jpg
+cozzle media set photo.jpg title="첫눈" author="Kim" keywords="눈, 언덕"
+cozzle media set clip.mp4 date_taken="2026-12-16 09:30:00"
+cozzle media set photo.jpg title=
+cozzle media remove photo.jpg location
+cozzle media remove photo.jpg all
+```
+
+| 필드 | JPEG, PNG, WebP, TIFF, HEIC, AVIF | MP4, M4V, MOV | 그 밖의 형식 |
+|---|---|---|---|
+| `title`, `description`, `author`, `copyright`, `keywords`, `date_taken` | 바꾸기, 지우기 | 바꾸기, 지우기 | 읽기만 |
+| `location` | 지우기 | 지우기 | 읽기만 |
+| `all`(위 필드와 카메라, 렌즈, 노출) | 지우기 | 지우기 | 읽기만 |
+| 크기, 길이, 코덱처럼 내용에서 나오는 값 | 읽기만 | 읽기만 | 읽기만 |
+
+- 그림과 동영상 스트림은 다시 압축하지 않고 그대로 옮겨요. 이미지는 바꾸기 전과 후를 디코딩해 비교하고, 그림이 달라지면 바꾸지 않아요. HEIC와 AVIF는 모든 그림의 압축된 데이터가 같은지 비교해요. 시스템이 열 수 있는 파일이면 화면에 보이는 그림도 비교해요.
+- 새 파일이 옛 파일을 한 번에 대신해요. 오류가 나면 원본이 그대로 남아요. 원본은 `photo original.jpg` 같은 이름으로 휴지통에 들어가고, 결과에 `original: trash`가 나와요.
+- **휴지통에 있는 원본에는 위치가 그대로 남아 있어요.** 지운 다른 세부사항도 마찬가지예요. 원본이 더 필요 없으면 휴지통을 비우세요.
+- 원본을 휴지통에 넣을 수 없으면 cozzle은 변경을 거절해요. 네트워크 드라이브, exFAT처럼 하드 링크가 없는 드라이브, `gio`가 없는 Linux가 그래요. 사본 없이 원본을 바꾸려면 `--replace-for-good`을 붙이세요. 되돌릴 수 없는 일이라 cozzle이 요청 카드로 먼저 물어봐요.
+- `remove all`은 회전과 색상 프로파일을 남겨요. 그림이 보이는 모습을 정하는 값이에요.
+- 워크스페이스 밖의 파일은 거절해요.
+- 위치를 지우면 다른 세부사항도 함께 지워요. 어떤 글이 위치를 말하는지 확실히 가려낼 방법이 없기 때문이에요. 그림이나 스트림, 색 프로필의 색 값, 촬영일은 남고, TIFF가 아닌 이미지에는 노출도 남아요. 제목, 설명, 만든 사람, 저작권, 키워드, 카메라, 렌즈는 지워요. 지운 값은 답의 `also_removed`에 적으니, 괜찮은 값은 다시 넣으면 돼요. macOS에서는 Finder 댓글과 태그도 지워요.
+- 그다음 새 파일을 다시 읽어요. 위치로 보이는 것이 있으면 오류를 알리고 원본을 그대로 둬요. 이 검사는 흔한 형태를 찾고, 모든 형태를 찾지는 못해요.
+- 데이터나 자막 트랙, 스트림 사이의 데이터, 붙어 있는 동영상(모션 포토), TIFF의 여러 쪽, 두 번째 색인, cozzle이 모르는 부분(일부 공간 동영상 등)에 위치가 있을 수 있으면 위치 지우기와 모두 지우기를 거절해요. 파일에 다른 이름(하드 링크)이 있거나, 색 프로필이 표로 되어 있거나, 글이 답에 싣기에 너무 길 때도 거절해요. 글이 길면 그 글을 먼저 지우세요. iPhone으로 찍은 동영상에는 이런 데이터 트랙이 있을 수 있어서 거절할 수 있어요. 거절한 파일은 바뀌지 않고, 파일에 위치가 있으면 그대로 남아요.
+- iPhone 사진의 기본 형식인 HEIC는 위치를 지워도 HDR 데이터와 깊이 그림이 남아요. HDR은 아직 원본 HEIC 사진으로 시험하지 못했으니, 휴지통을 비우기 전에 HDR 화면에서 결과를 확인하세요. 인물 사진의 흐림 정도나 사진 스타일을 나중에 바꿀 때 쓰는 값은 지워져요.
+- 라이브 포토의 영상은 위치가 따로 들어 있는 별도 파일(`.mov`)이에요. 그 파일에서도 위치를 지우세요. 바꾼 뒤에는 사진과 영상이 라이브 포토로 이어지지 않아요.
+- 휴대전화나 카메라의 JPEG 사진에는 HDR 데이터나 미리보기 같은 그림이 더 들어 있을 때가 많아요. 위치를 지우면 이 그림들도 사라지기 때문에, cozzle은 먼저 거절하고 이유를 알려요. 계속하려면 `cozzle media remove photo.jpg location --drop-hdr`처럼 `--drop-hdr`를 붙이세요. 그러면 HDR 화면에서 사진이 덜 밝게 보일 수 있고, 그 데이터는 휴지통에 있는 원본에만 남아요.
+- 지우기는 파일의 세부사항만 정리해요. 그림에 보이는 장소나 소리로 말하는 장소, 누군가 그림이나 스트림 안에 숨긴 데이터는 지우지 않아요.
+- 자리를 만들려고 스트림을 옮길 수 없는 동영상은 이유와 함께 거절해요.
+
 ## 그 밖
 
 ```
 cozzle search <검색어>                 # 이 워크스페이스에서 git grep (path, line, text)
 cozzle media info <파일>               # 이 워크스페이스에 있는 이미지나 동영상의 세부사항 (형식, 크기, 길이, 카메라, 위치 등)
+cozzle media set <파일> <필드>=<값>... [--replace-for-good]   # 세부사항 바꾸기. 값을 비우면 지움. 원본은 휴지통으로
+cozzle media remove <파일> <필드>...|all [--drop-hdr] [--replace-for-good]  # 위치 같은 세부사항 지우기
 cozzle diagnostics [--file <경로>] [--severity error|warning]  # 편집 탭에 열린 파일의 문제 (file, line, column, severity, source, message)
 cozzle checkpoint list                 # 이 워크스페이스의 에이전트 차례 체크포인트 (id, tab 키, this_tab, at_ms, prompt, files_changed_since, commit)
 cozzle checkpoint diff <id>            # 그 뒤로 바뀐 파일 (status A|D|M, path)
