@@ -8,12 +8,20 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
 
+use crate::conflicts::Step;
 use crate::git_ops::{Op, PullMode, ResetMode, finish};
 use crate::i18n::{tr, tr_args};
 use crate::workspace as ws_git;
 
+/// For every action that merges: Git would otherwise put a new file of the other side into a folder renamed
+/// here, at a path that is not known before.
+pub const NO_FOLDER_RENAMES: [&str; 2] = ["-c", "merge.directoryRenames=false"];
+
 /// Path from the top of the repository, as Git holds it, and the blobs the action may put there.
 type Incoming = HashMap<Vec<u8>, HashSet<String>>;
+
+/// Stands for the blob of a submodule, which becomes a folder. What is inside such a folder stays.
+const SUBMODULE: &str = "submodule";
 
 /// The arguments to run `op` with, after checking it. Fails when it may write over a file that Git does not
 /// track, unless the file holds the same already. A pull fetches here and becomes the merge or rebase of
@@ -36,9 +44,14 @@ pub fn check(root: &Path, op: &Op) -> Result<(), String> {
     refuse(root, incoming(root, op)?)
 }
 
+/// The same for putting back tracked files: something untracked may have taken the place of one.
+pub fn check_restore(root: &Path, paths: &[String]) -> Result<(), String> {
+    refuse(root, paths.iter().map(|path| (path.trim_end_matches('/').as_bytes().to_vec(), HashSet::new())).collect())
+}
+
 /// The same for continuing or leaving out a step of what stopped on a conflict, or going back.
-pub fn check_step(root: &Path, is_abort: bool) -> Result<(), String> {
-    refuse(root, step(root, is_abort)?)
+pub fn check_step(root: &Path, kind: Step) -> Result<(), String> {
+    refuse(root, step(root, kind)?)
 }
 
 /// What `git pull` does after its fetch, for one exact commit.
@@ -84,6 +97,12 @@ fn rev(root: &Path, name: &str) -> Result<String, String> {
     if hash.is_empty() { Err(tr_args("graph.error.bad_name", &[("name", &name)])) } else { Ok(hash) }
 }
 
+/// The first parent, or None for a first commit.
+fn parent(root: &Path, hash: &str) -> Result<Option<String>, String> {
+    let line = git(root, &["rev-list", "--max-count=1", "--parents", hash])?;
+    Ok(String::from_utf8_lossy(&line).split_whitespace().nth(1).map(str::to_owned))
+}
+
 /// What `op` may write into the work tree. Every action decides for itself.
 fn incoming(root: &Path, op: &Op) -> Result<Incoming, String> {
     let mut files = Incoming::new();
@@ -101,10 +120,7 @@ fn incoming(root: &Path, op: &Op) -> Result<Incoming, String> {
         Op::Rebase(name) => replay(root, Some(&rev(root, name)?), &mut files)?,
         Op::Rewrite { hash, .. } => {
             let hash = rev(root, hash)?;
-            let is_root = git(root, &["rev-list", "--max-count=1", "--parents", &hash])?;
-            let is_root = String::from_utf8_lossy(&is_root).split_whitespace().count() == 1;
-            let onto = if is_root { None } else { Some(rev(root, &format!("{hash}^1"))?) };
-            replay(root, onto.as_deref(), &mut files)?;
+            replay(root, parent(root, &hash)?.as_deref(), &mut files)?;
         }
         Op::Pull(_) => return Err("a pull is checked as the merge or rebase it becomes".into()),
         Op::CherryPick { hash, .. } => commit(root, &rev(root, hash)?, Side::New, &mut files)?,
@@ -116,8 +132,8 @@ fn incoming(root: &Path, op: &Op) -> Result<Incoming, String> {
             switch(root, &rev(root, &format!("{stash}^1"))?, &mut files)?;
             commit(root, &rev(root, stash)?, Side::New, &mut files)?;
         }
-        Op::RebaseContinue => return step(root, false),
-        Op::RebaseAbort => return step(root, true),
+        Op::RebaseContinue => return step(root, Step::Continue),
+        Op::RebaseAbort => return step(root, Step::Abort),
         // These change only branches, tags, the index or the remote.
         Op::Fetch
         | Op::Push
@@ -139,7 +155,7 @@ fn incoming(root: &Path, op: &Op) -> Result<Incoming, String> {
     Ok(files)
 }
 
-fn step(root: &Path, is_abort: bool) -> Result<Incoming, String> {
+fn step(root: &Path, kind: Step) -> Result<Incoming, String> {
     // What is left to do lies in files of the repository.
     if crate::remote::locate(root).is_some() {
         return Err(tr("remote.unsupported").into());
@@ -155,12 +171,14 @@ fn step(root: &Path, is_abort: bool) -> Result<Incoming, String> {
     };
     let mut files = Incoming::new();
     let head = rev(root, "HEAD")?;
-    // Skipping puts the files back to it, and so does leaving a merge.
-    tree(root, &head, &mut files)?;
+    // Skipping puts the files back to it, and so does leaving a merge. Going on keeps what is there.
+    if kind != Step::Continue {
+        tree(root, &head, &mut files)?;
+    }
     for name in ["rebase-merge/orig-head", "rebase-apply/orig-head", "sequencer/head"] {
         let Some(start) = state(name)? else { continue };
         let start = rev(root, &start)?;
-        if is_abort {
+        if kind == Step::Abort {
             tree(root, &start, &mut files)?;
         } else if name != "sequencer/head" {
             log(root, &format!("{head}..{start}"), &mut files)?;
@@ -172,12 +190,10 @@ fn step(root: &Path, is_abort: bool) -> Result<Incoming, String> {
             commit(root, &rev(root, &stash)?, Side::New, &mut files)?;
         }
     }
-    if is_abort {
+    if kind == Step::Abort {
         return Ok(files);
     }
-    if let Some(onto) = state("rebase-merge/onto")? {
-        tree(root, &rev(root, &onto)?, &mut files)?;
-    }
+    let mut goes_back = kind == Step::Skip;
     for name in ["rebase-merge/git-rebase-todo", "sequencer/todo"] {
         for line in state(name)?.unwrap_or_default().lines() {
             let mut words = line.split_whitespace();
@@ -187,6 +203,7 @@ fn step(root: &Path, is_abort: bool) -> Result<Incoming, String> {
                 "", "exec", "x", "break", "b", "drop", "d", "label", "l", "reset", "t", "merge", "m", "update-ref", "u",
                 "noop", "#",
             ];
+            goes_back |= ["reset", "t", "merge", "m"].contains(&verb);
             if OTHER.contains(&verb) || verb.starts_with('#') {
                 continue;
             }
@@ -197,6 +214,9 @@ fn step(root: &Path, is_abort: bool) -> Result<Incoming, String> {
                 commit(root, &hash, Side::Old, &mut files)?;
             }
         }
+    }
+    if goes_back && let Some(onto) = state("rebase-merge/onto")? {
+        tree(root, &rev(root, &onto)?, &mut files)?;
     }
     Ok(files)
 }
@@ -248,11 +268,11 @@ enum Side {
 
 /// One commit, put on top of the work tree or taken back (`Side::Old`).
 fn commit(root: &Path, hash: &str, side: Side, files: &mut Incoming) -> Result<(), String> {
-    match rev(root, &format!("{hash}^1")) {
-        Ok(parent) => changes(root, &parent, hash, side, files),
+    match parent(root, hash)? {
+        Some(parent) => changes(root, &parent, hash, side, files),
         // The first commit. Taking it back only deletes.
-        Err(_) if side == Side::New => tree(root, hash, files),
-        Err(_) => Ok(()),
+        None if side == Side::New => tree(root, hash, files),
+        None => Ok(()),
     }
 }
 
@@ -262,8 +282,7 @@ fn tree(root: &Path, commit: &str, files: &mut Incoming) -> Result<(), String> {
         let tab = entry.iter().position(|b| *b == b'\t').ok_or("git ls-tree: unknown output")?;
         let meta = String::from_utf8_lossy(&entry[..tab]).into_owned();
         match meta.split(' ').collect::<Vec<_>>()[..] {
-            // A submodule stays a folder of its own.
-            [_, "commit", _] => {}
+            [_, "commit", _] => add(files, &entry[tab + 1..], SUBMODULE),
             [_, _, blob] => add(files, &entry[tab + 1..], blob),
             _ => return Err("git ls-tree: unknown output".into()),
         }
@@ -271,7 +290,7 @@ fn tree(root: &Path, commit: &str, files: &mut Incoming) -> Result<(), String> {
     Ok(())
 }
 
-const RAW: [&str; 5] = ["--raw", "--no-abbrev", "--no-renames", "--no-relative", "-z"];
+const RAW: [&str; 6] = ["--raw", "--no-abbrev", "--no-renames", "--no-relative", "--ignore-submodules=none", "-z"];
 
 fn changes(root: &Path, from: &str, to: &str, side: Side, files: &mut Incoming) -> Result<(), String> {
     parse(&git(root, &[&["diff"][..], &RAW, &[from, to, "--"]].concat())?, side, files)
@@ -279,7 +298,7 @@ fn changes(root: &Path, from: &str, to: &str, side: Side, files: &mut Incoming) 
 
 /// What each commit of a range changed.
 fn log(root: &Path, range: &str, files: &mut Incoming) -> Result<(), String> {
-    parse(&git(root, &[&["log", "--format=", "--root"][..], &RAW, &[range, "--"]].concat())?, Side::New, files)
+    parse(&git(root, &[&["log", "--no-show-signature", "--format=", "--root"][..], &RAW, &[range, "--"]].concat())?, Side::New, files)
 }
 
 /// Reads `:<old mode> <new mode> <old blob> <new blob> <status>`, NUL, `<path>`, NUL. Between two commits
@@ -297,9 +316,11 @@ fn parse(raw: &[u8], side: Side, files: &mut Incoming) -> Result<(), String> {
             return Err("git diff: unknown output".into());
         };
         let (mode, blob) = if side == Side::New { (new_mode, new) } else { (old_mode, old) };
-        // Gone on that side, or a submodule, which stays a folder of its own.
-        if !["000000", "160000"].contains(mode) {
-            add(files, path, blob);
+        match *mode {
+            // Gone on that side.
+            "000000" => {}
+            "160000" => add(files, path, SUBMODULE),
+            _ => add(files, path, blob),
         }
     }
     Ok(())
@@ -320,17 +341,36 @@ fn os(path: &[u8]) -> Result<OsString, String> {
 /// Names what the files would replace: something untracked at their place, below it, or where they need a
 /// folder.
 fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
-    // Git looks after the files it tracks. Most of them are, so that little is left to look for.
-    for path in git(root, &["ls-files", "-z", "--full-name", "--", ":/"])?.split(|b| *b == 0) {
-        files.remove(path);
+    // Git looks after the files it tracks. Most of them are, so that little is left to look for. A changed
+    // one is looked at: a folder, or a file where its folder was, may have taken its place.
+    let list = |more: &[&str]| git(root, &[&["ls-files", "-z", "--full-name"][..], more, &["--", ":/"]].concat());
+    let changed = list(&["--modified"])?;
+    let changed: HashSet<&[u8]> = changed.split(|b| *b == 0).collect();
+    let mut lost: Vec<Vec<u8>> = Vec::new();
+    // `<mode> <blob> <stage>`, tab, path.
+    for entry in list(&["--stage"])?.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let tab = entry.iter().position(|b| *b == b'\t').ok_or("git ls-files: unknown output")?;
+        let path = &entry[tab + 1..];
+        if entry.starts_with(b"160000 ") {
+            // Git lists nothing inside a submodule, and deletes what is there to put a file in its place.
+            let is_below = |p: &Vec<u8>| p.strip_prefix(path).is_some_and(|rest| rest.starts_with(b"/"));
+            let is_replaced = files.get(path).is_some_and(|blobs| blobs.iter().any(|b| b != SUBMODULE)) || files.keys().any(is_below);
+            if is_replaced && is_filled(root, path)? {
+                lost.push(path.to_vec());
+            }
+        }
+        if !changed.contains(path) {
+            files.remove(path);
+        }
     }
-    let ignores_case = git(root, &["config", "--type=bool", "--get", "core.ignorecase"]).is_ok_and(|v| v.starts_with(b"true"));
+    let ignores_case = git(root, &["config", "--type=bool", "--default=false", "--get", "core.ignorecase"])?.starts_with(b"true");
     let key = |path: &[u8]| {
-        if ignores_case { String::from_utf8_lossy(path).to_lowercase().into_bytes() } else { path.to_vec() }
+        let path = if cfg!(target_os = "macos") { composed(path) } else { path.to_vec() };
+        if ignores_case { String::from_utf8_lossy(&path).to_lowercase().into_bytes() } else { path }
     };
     let mut paths: Vec<&Vec<u8>> = files.keys().collect();
     paths.sort();
-    let mut lost: Vec<Vec<u8>> = Vec::new();
+    // ponytail: the `<path>~<side>` file that Git writes where a file meets a folder is not looked for.
     // Not more than a command line holds.
     for paths in paths.chunks(100) {
         let mut others = others(root, paths, ignores_case, &[])?;
@@ -344,14 +384,20 @@ fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
         for folders in folders.chunks(100) {
             let found = self::others(root, folders, ignores_case, &["--directory"])?;
             others.extend(found.into_iter().filter(|other| wanted.contains(&key(other))));
+            // A repository of its own, which Git names but does not look into.
+            let found = self::others(root, folders, ignores_case, &[])?;
+            let is_wanted = |other: &Vec<u8>| other.strip_suffix(b"/").is_some_and(|folder| wanted.contains(&key(folder)));
+            others.extend(found.into_iter().filter(is_wanted));
         }
         for path in paths {
             let wanted = key(path);
+            let is_submodule = files[*path].iter().any(|blob| blob == SUBMODULE) && files[*path].len() == 1;
             for other in &others {
                 let there = key(other);
                 let is_below = |a: &[u8], b: &[u8]| a.strip_prefix(b).is_some_and(|rest| b.ends_with(b"/") || rest.starts_with(b"/"));
                 let is_same = there == wanted && holds(root, other, &files[*path]);
-                if (there == wanted && !is_same || is_below(&there, &wanted) || is_below(&wanted, &there)) && !lost.contains(other) {
+                let is_lost = there == wanted && !is_same || is_below(&there, &wanted) && !is_submodule || is_below(&wanted, &there);
+                if is_lost && !lost.contains(other) {
                     lost.push(other.clone());
                 }
             }
@@ -369,15 +415,50 @@ fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
     Err(tr_args("graph.error.would_replace", &[("files", &names)]))
 }
 
+/// The name with each accent in its letter. To macOS both ways to write it are one file.
+fn composed(path: &[u8]) -> Vec<u8> {
+    #[cfg(target_os = "macos")]
+    if !path.is_ascii()
+        && let Ok(name) = std::str::from_utf8(path)
+    {
+        return objc2_foundation::NSString::from_str(name).precomposedStringWithCanonicalMapping().to_string().into_bytes();
+    }
+    path.to_vec()
+}
+
+/// Whether a folder holds anything.
+fn is_filled(root: &Path, path: &[u8]) -> Result<bool, String> {
+    // On a server it is not looked at, so that it counts as filled.
+    if crate::remote::locate(root).is_some() {
+        return Ok(true);
+    }
+    let top = git(root, &["rev-parse", "--show-toplevel"])?;
+    let folder = Path::new(&os(top.strip_suffix(b"\n").unwrap_or(&top))?).join(os(path)?);
+    match std::fs::read_dir(&folder) {
+        Ok(mut inside) => Ok(inside.next().is_some()),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(false),
+        Err(e) => Err(format!("{}: {e}", folder.display())),
+    }
+}
+
 /// The untracked files, ignored ones too, at `paths` and below them.
 fn others(root: &Path, paths: &[&Vec<u8>], ignores_case: bool, more: &[&str]) -> Result<Vec<Vec<u8>>, String> {
-    let magic = if ignores_case { ":(top,literal,icase)" } else { ":(top,literal)" };
     let args = [&["ls-files", "--others", "-z", "--full-name"][..], more, &["--"]].concat();
     let mut args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
     for path in paths {
-        let mut spec = OsString::from(magic);
+        let mut spec = OsString::from(if ignores_case { ":(top,literal,icase)" } else { ":(top,literal)" });
         spec.push(os(path)?);
         args.push(spec);
+        // Git compares only English letters without case, and no two ways to write one letter. The caller
+        // compares the rest.
+        if let Ok(name) = String::from_utf8(composed(path))
+            && (ignores_case || cfg!(target_os = "macos"))
+            && !name.is_ascii()
+        {
+            let any = name.replace(|c: char| !c.is_ascii() || "*?[\\".contains(c), "*");
+            // The pattern alone does not match what is below it.
+            args.extend([format!(":(top,glob,icase){any}").into(), format!(":(top,glob,icase){any}/**").into()]);
+        }
     }
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let (out, said) = run(root, &args)?;
@@ -398,7 +479,7 @@ fn holds(root: &Path, path: &[u8], blobs: &HashSet<String>) -> bool {
 mod tests {
     use super::*;
     use crate::app::test_ui::Repo;
-    use crate::conflicts::{self, Operation, Step};
+    use crate::conflicts::{self, Operation};
     use crate::git_ops::Rewrite;
 
     fn git(repo: &Repo, args: &[&str]) -> String {
@@ -444,6 +525,153 @@ mod tests {
 
     fn pick(hash: &str) -> Op {
         Op::CherryPick { hash: hash.into(), merge: false }
+    }
+
+    #[test]
+    fn what_took_the_place_of_a_tracked_file_stays() {
+        let repo = repo("guard-place");
+        std::fs::create_dir(repo.work.join("dir")).expect("makes a folder");
+        repo.commit("dir/one", "1\n", "folder");
+        std::fs::remove_file(repo.work.join("base.txt")).expect("removes");
+        std::fs::create_dir(repo.work.join("base.txt")).expect("makes a folder");
+        write(&repo, "base.txt/notes", "mine\n");
+        for op in [hard("HEAD"), Op::Stash] {
+            assert!(check(&repo.work, &op).expect_err("refused").contains("base.txt/notes"), "{op:?}");
+        }
+        assert!(check_restore(&repo.work, &["base.txt".into()]).expect_err("refused").contains("base.txt/notes"));
+        std::fs::remove_dir_all(repo.work.join("base.txt")).expect("removes");
+        assert_eq!(check(&repo.work, &hard("HEAD")), Ok(()), "a deleted file comes back");
+        std::fs::remove_dir_all(repo.work.join("dir")).expect("removes");
+        write(&repo, "dir", "mine\n");
+        assert!(check(&repo.work, &hard("HEAD")).expect_err("refused").contains("dir"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_lies_below_a_name_with_an_accent_is_found() {
+        let repo = Repo::new("guard-below");
+        repo.commit("base", "1\n", "base");
+        git(&repo, &["config", "core.ignorecase", "true"]);
+        git(&repo, &["switch", "-q", "-c", "other"]);
+        repo.commit("\u{e9}", "theirs\n", "a file");
+        // The same letter, written as a letter and an accent.
+        git(&repo, &["config", "core.precomposeunicode", "false"]);
+        repo.commit("e\u{301}.txt", "theirs\n", "an accent");
+        git(&repo, &["config", "core.precomposeunicode", "true"]);
+        git(&repo, &["switch", "-q", "main"]);
+        std::fs::write(repo.work.join(".git/info/exclude"), "notes\n*.txt\n").expect("writes");
+        let refused = || check(&repo.work, &Op::Merge("other".into())).expect_err("refused");
+        for folder in ["\u{e9}", "\u{c9}"] {
+            std::fs::create_dir(repo.work.join(folder)).expect("makes a folder");
+            write(&repo, &format!("{folder}/notes"), "mine\n");
+            assert!(refused().contains("/notes"), "{folder}");
+            std::fs::remove_dir_all(repo.work.join(folder)).expect("removes");
+        }
+        assert_eq!(check(&repo.work, &Op::Merge("other".into())), Ok(()));
+        write(&repo, "\u{e9}.txt", "mine\n");
+        assert!(refused().contains(".txt"));
+    }
+
+    #[test]
+    fn a_file_does_not_take_the_place_of_a_submodule() {
+        let repo = Repo::new("guard-gitlink");
+        repo.commit("base", "1\n", "base");
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["switch", "-q", "-c", "other"]);
+        repo.commit("sub", "a file\n", "a file");
+        git(&repo, &["switch", "-q", "-c", "below", "main"]);
+        std::fs::create_dir_all(repo.work.join("sub")).expect("makes a folder");
+        repo.commit("sub/mine", "theirs\n", "a folder");
+        git(&repo, &["switch", "-q", "main"]);
+        git(&repo, &["update-index", "--add", "--cacheinfo", &format!("160000,{head},sub")]);
+        git(&repo, &["commit", "-q", "-m", "a submodule"]);
+        std::fs::create_dir_all(repo.work.join("sub")).expect("makes a folder");
+        for to in ["other", "below"] {
+            assert_eq!(check(&repo.work, &hard(to)), Ok(()), "{to}: an empty folder holds nothing");
+        }
+        write(&repo, "sub/mine", "mine\n");
+        for op in [hard("other"), hard("below"), Op::Checkout("other".into()), pick("other")] {
+            assert!(check(&repo.work, &op).expect_err("refused").contains("sub"), "{op:?}");
+        }
+        assert_eq!(check(&repo.work, &hard("HEAD")), Ok(()), "a submodule stays one");
+    }
+
+    #[test]
+    fn going_on_with_a_rebase_looks_at_what_is_left_only() {
+        let repo = Repo::new("guard-onto");
+        repo.commit("base", "1\n", "base");
+        git(&repo, &["switch", "-q", "-c", "onto"]);
+        repo.commit(".env", "theirs\n", "env");
+        repo.commit("base", "onto\n", "onto");
+        git(&repo, &["switch", "-q", "main"]);
+        repo.commit("base", "main\n", "main");
+        assert!(crate::git_ops::run(&repo.work, &Op::Rebase("onto".into())).is_err(), "stops");
+        git(&repo, &["rm", "-q", "--cached", ".env"]);
+        std::fs::write(repo.work.join(".git/info/exclude"), ".env\n").expect("writes");
+        write(&repo, ".env", "mine\n");
+        assert_eq!(check_step(&repo.work, Step::Continue), Ok(()));
+        for kind in [Step::Skip, Step::Abort] {
+            assert!(check_step(&repo.work, kind).expect_err("refused").contains(".env"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_renamed_here_gets_no_new_file() {
+        let repo = Repo::new("guard-rename");
+        std::fs::create_dir(repo.work.join("a")).expect("makes a folder");
+        repo.commit("a/one", "1\n", "one");
+        git(&repo, &["switch", "-q", "-c", "other"]);
+        repo.commit("a/.env", "theirs\n", "env");
+        git(&repo, &["switch", "-q", "main"]);
+        git(&repo, &["mv", "a", "b"]);
+        git(&repo, &["commit", "-q", "-m", "rename"]);
+        std::fs::write(repo.work.join(".git/info/exclude"), ".env\n").expect("writes");
+        write(&repo, "b/.env", "mine\n");
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        for op in [Op::Merge("other".into()), pick("other"), Op::Rebase("other".into())] {
+            for run in [|root: &Path, op: &Op| crate::git_ops::run(root, op), |root: &Path, op: &Op| conflicts::run(root, op).0] {
+                run(&repo.work, &op).ok();
+                assert_eq!(std::fs::read_to_string(repo.work.join("b/.env")).expect("reads"), "mine\n", "{op:?}");
+                for left in ["merge", "cherry-pick", "rebase"] {
+                    repo.git_ok(&[left, "--abort"]);
+                }
+                git(&repo, &["reset", "-q", "--hard", &head]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_repository_a_submodule_and_other_letters_are_seen() {
+        let repo = repo("guard-more");
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["switch", "-q", "other"]);
+        for (dir, file) in [("v", "v/x"), ("", "\u{e9}.txt")] {
+            std::fs::create_dir_all(repo.work.join(dir)).expect("makes a folder");
+            repo.commit(file, "theirs\n", file);
+        }
+        git(&repo, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", head.trim())]);
+        git(&repo, &["commit", "-q", "-m", "sub"]);
+        git(&repo, &["switch", "-q", "-f", "main"]);
+        let refused = |what: &str| check(&repo.work, &Op::Merge("other".into())).expect_err("refused").contains(what);
+        std::fs::remove_dir_all(repo.work.join("sub")).ok();
+        std::fs::create_dir(repo.work.join("v")).expect("makes a folder");
+        git(&repo, &["init", "-q", "v"]);
+        git(&repo, &["-C", "v", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "own"]);
+        write(&repo, "v/mine", "mine\n");
+        assert!(refused("v/"));
+        std::fs::remove_dir_all(repo.work.join("v")).expect("removes");
+        std::fs::create_dir(repo.work.join("sub")).expect("makes a folder");
+        write(&repo, "sub/mine", "mine\n");
+        assert_eq!(check(&repo.work, &Op::Merge("other".into())), Ok(()), "the folder of a submodule keeps its files");
+        std::fs::remove_dir_all(repo.work.join("sub")).expect("removes");
+        write(&repo, "sub", "mine\n");
+        assert!(refused("sub"));
+        git(&repo, &["config", "diff.ignoreSubmodules", "all"]);
+        assert!(refused("sub"));
+        std::fs::remove_file(repo.work.join("sub")).expect("removes");
+        git(&repo, &["config", "core.ignorecase", "true"]);
+        write(&repo, "\u{c9}.txt", "mine\n");
+        assert!(refused("\u{c9}.txt"));
     }
 
     #[test]

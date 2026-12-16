@@ -282,7 +282,10 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-        worktree::remove(root, discard)?;
+        if worktree::remove(root, discard)? {
+            let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.alert(tr("worktree.in_trash"), name, false);
+        }
         self.close_worktree_workspace(root, &origin, cx);
         Ok(Value::Null)
     }

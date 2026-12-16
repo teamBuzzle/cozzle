@@ -172,7 +172,7 @@ cozzle worktree merge <branch|self> [--close-others [--yes]]  # self: this workt
 cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch
 ```
 
-Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. Nothing is forced.
+Without a branch, `merge`, `remove` and `diff` act on the calling worktree. `merge` refuses uncommitted changes and stops on conflicts, opening the repository's Git graph for the user. `remove` refuses uncommitted changes unless `--yes`, which moves the folder to the Trash. A folder with ignored files goes to the Trash too. Nothing is forced.
 
 Several agents on one task (see [Workspaces and tabs](Workspaces-and-Tabs.md#several-agents-on-one-task)):
 
