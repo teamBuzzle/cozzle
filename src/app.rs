@@ -50,6 +50,8 @@ mod asks;
 mod browser_ask_view;
 #[path = "checkpoints_view.rs"]
 mod checkpoints_view;
+#[path = "cli_access.rs"]
+mod cli_access;
 #[path = "commands.rs"]
 mod commands;
 #[path = "editor_agent_view.rs"]
@@ -83,6 +85,8 @@ mod app_media_tests;
 mod scm_view;
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "settings_cli.rs"]
+mod settings_cli;
 #[path = "settings_view.rs"]
 mod settings_view;
 #[path = "split.rs"]
@@ -548,6 +552,16 @@ impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
+}
+
+/// What every terminal tab starts from.
+fn terminal_options(cwd: PathBuf, engine: gpui_cn::terminal::EngineOptions) -> LocalTerminalOptions {
+    LocalTerminalOptions::default()
+        .with_cwd(WorkingDirectory::Path(cwd))
+        .with_engine(engine)
+        // `ssh` passes TERM on, and few servers know this engine's own entry. A shell there then prints its
+        // prompt once more, further right, at every resize.
+        .with_env("TERM", "xterm-256color")
 }
 
 /// 끌어서 정한 넓이. `room`은 다른 쪽과 가운데 최소 폭을 빼고 남은 폭이다.
@@ -1321,13 +1335,22 @@ impl CozzleApp {
         let before = self.settings_for(w);
         let mut after = before.clone();
         change(&mut after);
-        let changes = before.changes(&after);
+        let target = self.workspaces.get(w).map_or(settings::SaveTarget::All, |ws| ws.save_target);
+        self.save_changes(w, target, before.changes(&after), cx);
+    }
+
+    /// Saves `changes` (`settings.json` keys) for workspace `w` and applies them. The Settings screen and
+    /// `cozzle settings set` both end here. A failed save is left in `settings_error`.
+    fn save_changes(
+        &mut self,
+        w: usize,
+        target: settings::SaveTarget,
+        changes: std::collections::BTreeMap<String, serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) {
         let policy = crate::policy::current();
         let empty = settings::Overlay::default();
-        let (target, overlay) = match self.workspaces.get(w) {
-            Some(ws) => (ws.save_target, &ws.settings),
-            None => (settings::SaveTarget::All, &empty),
-        };
+        let overlay = self.workspaces.get(w).map_or(&empty, |ws| &ws.settings);
         let routed = settings::route(target, overlay, changes, |key| policy.locks(key));
         let mut error = None;
         if !routed.user.is_empty() {
@@ -4438,18 +4461,14 @@ impl CozzleApp {
         } else {
             (env, persistent)
         };
-        let mut options = LocalTerminalOptions::default()
-            .with_cwd(WorkingDirectory::Path(tab.cwd.clone()))
-            .with_engine(engine);
+        let mut options = terminal_options(tab.cwd.clone(), engine);
         if let Some(script) = container {
             options = options.with_program(PathBuf::from("/bin/sh"), ["-c".to_owned(), script]);
         } else if let Some(target) = &remote {
             let (program, args) = crate::remote::terminal_command(target);
             options = options
                 .with_program(program, args)
-                .with_cwd(WorkingDirectory::Home)
-                // The remote host rarely has this terminal's own terminfo entry.
-                .with_env("TERM", "xterm-256color");
+                .with_cwd(WorkingDirectory::Home);
         } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
         }
@@ -4506,7 +4525,7 @@ impl CozzleApp {
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                 .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent) {
@@ -4514,7 +4533,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
             }
             None => {
                 let inner = gpui_cn::terminal::LocalPty::new(options.clone());
@@ -4523,7 +4542,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));
@@ -6659,7 +6678,8 @@ impl CozzleApp {
         })
     }
 
-    /// 좌·우 사이드바 자리. 접고 펴는 동안은 넓이만 줄고 늘며, 내용은 제 넓이 그대로 밀려난다.
+    /// The place of the left or right sidebar. While it slides, it keeps its full width in the layout and
+    /// only its content moves: a width that changes each frame would resize every terminal each frame.
     fn side_slot(&self, left: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let (hidden, width, fold) = if left {
             (self.sidebar_hidden, self.sidebar_width, self.anim.sides[0])
@@ -6684,12 +6704,19 @@ impl CozzleApp {
         }
         Some(
             div()
-                .w(px(width * amount))
+                .w(px(width))
                 .flex_shrink_0()
                 .flex()
-                .overflow_hidden()
-                .when(left, |d| d.justify_end())
-                .child(side)
+                .when(!left, |d| d.justify_end())
+                .child(
+                    div()
+                        .w(px(width * amount))
+                        .flex_shrink_0()
+                        .flex()
+                        .overflow_hidden()
+                        .when(left, |d| d.justify_end())
+                        .child(side),
+                )
                 .into_any_element(),
         )
     }
@@ -8983,6 +9010,7 @@ impl CozzleApp {
                             }),
                             restore: Default::default(),
                             pty: Self::host_session(tab),
+                            size: crate::term_activity::times(tab.id).size.or(tab.size),
                             spawned_by: tab.spawned_by,
                             grants: tab.grants.clone(),
                             agents: tab.agents.clone(),
@@ -9291,6 +9319,7 @@ impl CozzleApp {
                         tab.recovered = saved.restore.buffer.clone();
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
+                        tab.size = saved.size;
                         tab.spawned_by = saved.spawned_by;
                         tab.grants = saved.grants.clone();
                         tab.agents = saved.agents.clone();
@@ -10045,6 +10074,7 @@ mod tests {
             cursor: None,
             restore: Default::default(),
             pty: None,
+            size: None,
             spawned_by: None,
             grants: Vec::new(),
             agents: Vec::new(),
