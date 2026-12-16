@@ -50,7 +50,7 @@ To build cozzle from source or run it for the first time, see [Getting started](
 |---|---|
 | Left sidebar | Workspaces (folders), their tabs, and the subagents of each tab. **New tab** and **New workspace** buttons |
 | Center | The tab bar and the current tab. You can split it into panes to show several tabs at once |
-| Right panel | Four icons: Files, Source Control, Search, Agent. **⋯** opens Problems and Debug. The bell button opens notifications and the gear button opens settings |
+| Right panel | Four icons: Files, Changes, Search, Agent. **⋯** opens Problems and Debug. The bell button opens notifications and the gear button opens settings |
 | Status bar | Model, remaining plan limits and remaining context of Claude Code or Codex running in a cozzle terminal. On the right, the working folder of the current tab |
 | Menu bar (macOS) | cozzle, File, Edit, View, Go, Window and Help menus[^menubar] |
 
@@ -63,7 +63,7 @@ Drag the edge of a sidebar to resize it. Press `⌘B` or `⌥⌘B` to hide it.
 
 **Screen**
 - [Workspaces and tabs](Workspaces-and-Tabs.md): tab types, split view, sidebar size
-- [Right panel](Side-Panels.md): Files, Source Control, Search, Agent, Notifications
+- [Right panel](Side-Panels.md): Files, Changes, Search, Agent, Notifications
 - [Terminal](Terminal.md): keys, find, terminal settings
 - [Browser](Browser.md): address bar, staying signed in, extensions, developer tools
 - [Git graph](Git-Graph.md)

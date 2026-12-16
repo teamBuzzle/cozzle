@@ -63,7 +63,7 @@ When the tab is too narrow for every button, the toolbar scrolls sideways; no bu
 | **Publish Branch** | `git push -u <remote> <branch>` | Shown instead of Push when the branch has no upstream |
 | **Branch** | `git switch -c <name>` | Always |
 | **Stash** / **Pop** | `git stash push` / `git stash pop` | Tracked files changed / a stash exists |
-| **Commit** | Opens Source Control and puts the cursor in this repository's commit box | Always |
+| **Commit** | Opens the Changes panel and puts the cursor in this repository's commit box | Always |
 
 `↑N` and `↓N` are the commits ahead of and behind the upstream. While a command runs, a progress line shows under the toolbar and the window stays usable. On success a notification appears; on failure the error shows in that line.
 
@@ -150,6 +150,8 @@ These actions show a line under the toolbar that says what will be lost, and run
 - **Delete on** the remote, and deleting a tag
 - **Force Push (With Lease)…**: runs `git push --force-with-lease`. Plain `--force` is never used
 - **Drop Commit…**, and **Drop Stash…**
+
+Merge, rebase, cherry-pick, revert, reset and the commit rewrites run only on the branch that was checked out when the line or the menu opened. If an agent, for example, switched to another branch meanwhile, cozzle stops and says so. It also stops when a branch got new commits before you confirm a reset or the deletion of an unmerged branch. A stash is found again by its commit, so a newer stash is never dropped in its place.
 
 Git replaces files that `.gitignore` hides, such as a local `.env`, when another commit holds the same path. cozzle stops before that and names the files. Move or rename them, then try again. This covers checkout, merge, rebase, pull, cherry-pick, revert, **Reset … Hard**, stashing and applying a stash, and continuing, skipping or aborting one that stopped.
 

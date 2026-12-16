@@ -497,7 +497,7 @@ pub fn search_dirs() -> Vec<PathBuf> {
 }
 
 /// 설치 프로그램을 찾기 폴더의 절대 경로에서 찾는다. 상대 PATH 항목은 보지 않는다.
-fn find_tool(name: &str) -> Option<PathBuf> {
+pub fn find_tool(name: &str) -> Option<PathBuf> {
     search_dirs()
         .into_iter()
         .filter(|d| d.is_absolute())

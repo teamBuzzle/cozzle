@@ -14,6 +14,9 @@ const SCOPES: [Scope; 5] = [
     Scope::Plugin,
 ];
 
+/// Rows a scope card shows before "Show all".
+const ROWS_BEFORE_SHOW_ALL: usize = 5;
+
 fn section_icon(section: Section) -> &'static str {
     match section {
         Section::Instructions => "file-text",
@@ -35,6 +38,29 @@ pub(super) fn session_matches(session: &Session, tool: Tool, query: &str) -> boo
                 .into_iter()
                 .flatten()
                 .any(|field| field.to_lowercase().contains(&query)))
+}
+
+/// Like Settings, a query on a config section searches every section. Sessions filters its own list.
+pub(super) fn searches_sections(section: AgentSection, query: &str) -> bool {
+    !query.is_empty() && section != AgentSection::Sessions
+}
+
+/// How many of a card's rows show: all once opened or when they are few, else the first ones.
+pub(super) fn rows_shown(total: usize, opened: bool) -> usize {
+    if opened { total } else { total.min(ROWS_BEFORE_SHOW_ALL) }
+}
+
+/// The rows of `tool` that match `query`, by section, without the sections that have none.
+pub(super) fn search_sections<'a>(
+    items: &'a [agent_config::Item],
+    tool: Tool,
+    query: &str,
+) -> Vec<(Section, Vec<agent_config::Row<'a>>)> {
+    Section::ALL
+        .into_iter()
+        .map(|section| (section, agent_config::section_rows(items, tool, section, query)))
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect()
 }
 
 /// Section title with its count in a lighter weight.
@@ -127,13 +153,35 @@ impl CozzleApp {
             return no_agents().into_any_element();
         };
         let query = self.agent_query(cx);
+        // While a search shows every section, no rail item is on.
+        let searching = searches_sections(self.agent_section, &query);
         let wide = self.inspector_width >= 440.;
-        let rail_button = |id: &str, icon_name, label, pick: AgentSection| {
-            self.rail_button(id, icon_name, label, self.agent_section == pick, wide, cx)
+        let rail_button = |id: &str, icon_name, label, pick: AgentSection, count: usize| {
+            let on = self.agent_section == pick && !searching;
+            self.rail_button(id, icon_name, label, on, wide, cx)
+                .when(wide && count > 0, |d| {
+                    d.child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(theme::TEXT_CAPTION))
+                            .text_color(theme::text_muted())
+                            .child(count.to_string()),
+                    )
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.pick_agent_section(pick, window, cx)
                 }))
         };
+        let section_count = |section| {
+            self.agent_config.as_ref().map_or(0, |(_, items)| {
+                agent_config::section_rows(items, tool, section, "").len()
+            })
+        };
+        let session_count = self
+            .sessions
+            .iter()
+            .filter(|s| session_matches(s, tool, ""))
+            .count();
         let rail = div()
             .flex_shrink_0()
             .w(px(if wide { 148. } else { 32. }))
@@ -146,6 +194,7 @@ impl CozzleApp {
                     section_icon(section),
                     section.label(),
                     AgentSection::Config(section),
+                    section_count(section),
                 )
             }))
             .child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(theme::border()))
@@ -154,9 +203,11 @@ impl CozzleApp {
                 "clock",
                 tr("app.agent_tab.sessions"),
                 AgentSection::Sessions,
+                session_count,
             ));
 
-        let (title, count, body) = match self.agent_section {
+        let (title, body) = match self.agent_section {
+            _ if searching => (None, self.render_agent_search(tool, &query, cx).into_any_element()),
             AgentSection::Sessions => {
                 let count = self
                     .sessions
@@ -164,11 +215,11 @@ impl CozzleApp {
                     .filter(|s| session_matches(s, tool, &query))
                     .count();
                 let body = self.render_sessions(tool, &query, cx).into_any_element();
-                (tr("app.agent_tab.sessions"), count, body)
+                (Some(section_title(tr("app.agent_tab.sessions"), count)), body)
             }
             AgentSection::Config(section) => {
                 let (count, body) = self.render_agent_section(tool, section, &query, cx);
-                (section.label(), count, body.into_any_element())
+                (Some(section_title(section.label(), count)), body.into_any_element())
             }
         };
         div()
@@ -196,7 +247,7 @@ impl CozzleApp {
                             .flex_1()
                             .min_h(px(0.))
                             .overflow_y_scroll()
-                            .child(section_title(title, count))
+                            .children(title)
                             .child(body),
                     ),
             )
@@ -245,6 +296,25 @@ impl CozzleApp {
             }))
     }
 
+    /// Matches from every section, each under its title and count, for a query typed on a
+    /// config section.
+    fn render_agent_search(&self, tool: Tool, query: &str, cx: &Context<Self>) -> Div {
+        let Some((ws_root, items)) = &self.agent_config else {
+            return note(text::loading());
+        };
+        let found = search_sections(items, tool, query);
+        if found.is_empty() {
+            return note(tr("agent.config.no_match"));
+        }
+        let mut list = div().flex().flex_col();
+        for (section, rows) in found {
+            list = list
+                .child(section_title(section.label(), rows.len()))
+                .child(self.agent_scope_cards(tool, section, &rows, ws_root, cx));
+        }
+        list
+    }
+
     /// The section's rows (and how many) in one card per scope.
     fn render_agent_section(
         &self,
@@ -265,7 +335,18 @@ impl CozzleApp {
             };
             return (0, note(empty));
         }
-        let count = rows.len();
+        (rows.len(), self.agent_scope_cards(tool, section, &rows, ws_root, cx))
+    }
+
+    /// One card per scope. A card past `ROWS_BEFORE_SHOW_ALL` rows ends in "Show all" until opened.
+    fn agent_scope_cards(
+        &self,
+        tool: Tool,
+        section: Section,
+        rows: &[agent_config::Row<'_>],
+        ws_root: &Path,
+        cx: &Context<Self>,
+    ) -> Div {
         let label = section.label();
         let mut list = div().flex().flex_col();
         for scope in SCOPES {
@@ -273,8 +354,10 @@ impl CozzleApp {
             if of.is_empty() {
                 continue;
             }
+            let show_key = (tool, section, scope);
+            let shown = rows_shown(of.len(), self.agent_show_all.contains(&show_key));
             let mut card = group();
-            for row in &of {
+            for row in &of[..shown] {
                 let key = (tool, label, row.item.name.clone());
                 let shadow_open = self.agent_shadow_open.contains(&key);
                 let overrides = (!row.shadowed.is_empty()).then(|| key.clone());
@@ -292,6 +375,31 @@ impl CozzleApp {
                     }
                 }
             }
+            if shown < of.len() {
+                let n = of.len().to_string();
+                card = card.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "agent-show-all-{tool:?}-{section:?}-{scope:?}"
+                        )))
+                        .pl(px(10.))
+                        .py(px(4.))
+                        .rounded(px(theme::RADIUS_CONTROL))
+                        .relative()
+                        .cursor_pointer()
+                        .text_size(px(theme::TEXT_SMALL))
+                        .text_color(theme::text_secondary())
+                        .child(crate::motion::hover_fill(
+                            theme::row_hover(),
+                            theme::RADIUS_CONTROL,
+                        ))
+                        .child(tr_args("agent.config.show_all", &[("n", &n)]))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.agent_show_all.insert(show_key);
+                            cx.notify();
+                        })),
+                );
+            }
             list = list
                 .child(
                     group_label(text::scope(scope))
@@ -305,6 +413,6 @@ impl CozzleApp {
                 )
                 .child(card);
         }
-        (count, list)
+        list
     }
 }

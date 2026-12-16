@@ -777,6 +777,8 @@ pub fn check_name(root: &Path, name: &str, kind: NameKind) -> Result<(), String>
 pub struct Status {
     /// 체크아웃한 브랜치. 브랜치 없이 커밋을 체크아웃했으면 None.
     pub branch: Option<String>,
+    /// The checked-out commit.
+    pub head: Option<String>,
     pub upstream: Option<String>,
     pub ahead: usize,
     pub behind: usize,
@@ -829,6 +831,7 @@ pub fn status(root: &Path) -> Status {
         .flatten()
         .and_then(|u| crate::forge::parse_remote(&u));
     Status {
+        head: read(&["rev-parse", "--verify", "-q", "HEAD"]).filter(|h| !h.is_empty()),
         upstream,
         ahead,
         behind,

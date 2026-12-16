@@ -176,6 +176,19 @@ mod tests {
         }
     }
 
+    /// A tooltip finds its shortcut by its text (`shortcuts::hint`), so a file status that reads like
+    /// a command would show that command's keys.
+    #[test]
+    fn no_file_status_reads_like_a_command() {
+        for (index, (code, _)) in LOCALES.iter().enumerate() {
+            let table = table(index);
+            for (key, text) in table.iter().filter(|(k, _)| k.starts_with("files.status.")) {
+                let same = table.iter().find(|(k, v)| k.starts_with("shortcuts.") && *v == text);
+                assert!(same.is_none(), "{code} {key} reads like {same:?}");
+            }
+        }
+    }
+
     #[test]
     fn missing_key_falls_back_and_args_fill() {
         assert_eq!(tr("no.such.key"), "no.such.key");

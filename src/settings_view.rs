@@ -1846,13 +1846,6 @@ impl CozzleApp {
                 .gap(px(5.))
                 .text_size(px(theme::TEXT_CAPTION))
         };
-        let dot = || {
-            div()
-                .flex_shrink_0()
-                .size(px(6.))
-                .rounded_full()
-                .bg(theme::accent())
-        };
         let notice = self
             .settings_notice
             .as_ref()
@@ -1862,7 +1855,7 @@ impl CozzleApp {
             return Some(
                 line()
                     .text_color(theme::accent())
-                    .child(dot())
+                    .child(icon("square-terminal", 12., theme::accent()))
                     .child("Ghostty")
                     .into_any_element(),
             );
@@ -1909,7 +1902,8 @@ impl CozzleApp {
         Some(
             line()
                 .text_color(theme::accent())
-                .child(dot())
+                // A folder icon, not a colored dot, marks a value this project sets (status-dots.md).
+                .child(icon("folder", 12., theme::accent()))
                 .child(match notice {
                     Some(n) => text(n.text),
                     None => div().min_w(px(0.)).truncate().child(name).into_any_element(),

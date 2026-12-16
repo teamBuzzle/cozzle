@@ -183,7 +183,7 @@ cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
 
 ```
 cozzle worktree new [브랜치] [--run <명령>] [--focus]  # 새 브랜치(기본 agent-N)를 <저장소>.worktrees/<브랜치>에 만들고 워크스페이스로 엽니다
-cozzle worktree new [브랜치] --agent claude|codex [--prompt <글>|-] [--count N]  # 일을 주어 에이전트를 띄웁니다
+cozzle worktree new [브랜치] --agent <id> [--prompt <글>|-] [--count N]  # 일을 주어 에이전트를 띄웁니다
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [브랜치] [--stat]  # 기준 브랜치 이후의 변경
 cozzle worktree compare [브랜치...]     # 저장소 워크스페이스에 worktree마다 한 열씩
@@ -196,7 +196,7 @@ cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree�
 
 한 가지 일을 여러 에이전트에게([워크스페이스와 탭](Workspaces-and-Tabs-ko.md#한-가지-일을-여러-에이전트에게) 참고):
 
-- `new --agent claude --count 3 --prompt "<일>"`은 저장소의 지금 브랜치에서 worktree 셋(`agent-N`)을 만들고, 일을 첫 메시지로 주어 각각에서 Claude Code를 띄워요. `--prompt -`는 표준 입력에서 일을 읽어요. 브랜치 이름은 에이전트가 하나일 때만 줄 수 있어요. `--prompt` 없이 `--agent`만 주면 `--run claude`처럼 일 없이 띄워요. 답에는 각각의 `branch`, `path`, `workspace`, 터미널 `tab`이 있어요.
+- `new --agent claude --count 3 --prompt "<일>"`은 저장소의 지금 브랜치에서 worktree 셋(`agent-N`)을 만들고, 일을 첫 메시지로 주어 각각에서 Claude Code를 띄워요. `--prompt -`는 표준 입력에서 일을 읽어요. 브랜치 이름은 에이전트가 하나일 때만 줄 수 있어요. `--agent`에는 `claude`, `codex`, `gemini`, `qwen`, `copilot`, `opencode`, `cursor-agent`, `goose`, `kiro-cli`를 줘요. `amp`, `aider`, `crush`는 `--prompt` 없이만 돼요. `--prompt` 없이 `--agent`만 주면 `--run claude`처럼 일 없이 띄워요. 답에는 각각의 `branch`, `path`, `workspace`, 터미널 `tab`이 있어요.
 - 한도: 한 번에 1~4개, 저장소마다 이렇게 만든 worktree는 8개까지. 부를 때마다 사용자에게 개수와 일의 앞부분을 알림으로 보여요.
 - `diff`는 worktree가 만들어진 브랜치에서 갈라진 뒤(`git merge-base`)의 변경을 커밋한 것과 안 한 것 모두 보이고, 새 파일은 `?? <경로>`로 덧붙여요. `--stat`은 요약만.
 - `compare`는 준 브랜치들의 worktree를 나란히 열어요. 브랜치를 안 주면 부른 worktree와 같은 실행의 다른 worktree들.
@@ -218,7 +218,7 @@ cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 
 cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
 ```
 
-`pr status`는 Git 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.
+`pr status`는 변경 사항 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.
 
 ## 브라우저
 

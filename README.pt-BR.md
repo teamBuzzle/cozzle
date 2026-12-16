@@ -78,7 +78,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
   <tr>
     <td width="50%" valign="top">
       <h3>Agentes lado a lado</h3>
-      <p>Inicie o Claude Code, o Codex ou um terminal comum no próprio git worktree e branch, direto do menu de contexto de um repositório. <b>Testar com vários agentes…</b> dá a mesma tarefa para até quatro agentes de uma vez. Quando terminam, <b>Comparar lado a lado</b> mostra uma coluna por tentativa, com as alterações e uma prévia da página, e <b>Mesclar este e fechar os outros</b> fica com a vencedora.</p>
+      <p>Inicie qualquer agente de código compatível instalado, ou um terminal comum, no próprio git worktree e branch, direto do menu de contexto de um repositório. <b>Testar com vários agentes…</b> dá a mesma tarefa para até quatro agentes de uma vez. Quando terminam, <b>Comparar lado a lado</b> mostra uma coluna por tentativa, com as alterações e uma prévia da página, e <b>Mesclar este e fechar os outros</b> fica com a vencedora.</p>
       <ul>
         <li><b>Pegar este arquivo</b> copia um único arquivo de outra tentativa.</li>
         <li><b>Mesclar e fechar worktree</b> traz o branch de volta e limpa tudo; <b>Fechar worktree</b> mantém o branch. Uma pasta com arquivos que o Git ignora, como <code>.env</code>, vai para a lixeira.</li>
