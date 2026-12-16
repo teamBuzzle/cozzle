@@ -346,6 +346,11 @@ fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
     let list = |more: &[&str]| git(root, &[&["ls-files", "-z", "--full-name"][..], more, &["--", ":/"]].concat());
     let changed = list(&["--modified"])?;
     let changed: HashSet<&[u8]> = changed.split(|b| *b == 0).collect();
+    let ignores_case = git(root, &["config", "--type=bool", "--default=false", "--get", "core.ignorecase"])?.starts_with(b"true");
+    let key = |path: &[u8]| {
+        let path = if cfg!(target_os = "macos") { composed(path) } else { path.to_vec() };
+        if ignores_case { String::from_utf8_lossy(&path).to_lowercase().into_bytes() } else { path }
+    };
     let mut lost: Vec<Vec<u8>> = Vec::new();
     // `<mode> <blob> <stage>`, tab, path.
     for entry in list(&["--stage"])?.split(|b| *b == 0).filter(|e| !e.is_empty()) {
@@ -353,8 +358,14 @@ fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
         let path = &entry[tab + 1..];
         if entry.starts_with(b"160000 ") {
             // Git lists nothing inside a submodule, and deletes what is there to put a file in its place.
-            let is_below = |p: &Vec<u8>| p.strip_prefix(path).is_some_and(|rest| rest.starts_with(b"/"));
-            let is_replaced = files.get(path).is_some_and(|blobs| blobs.iter().any(|b| b != SUBMODULE)) || files.keys().any(is_below);
+            // ponytail: a commit that holds the files of the submodule itself is refused too, though Git keeps
+            // what is there. Comparing each file would tell.
+            let here = key(path);
+            let is_replaced = files.iter().any(|(p, blobs)| {
+                let there = key(p);
+                there == here && blobs.iter().any(|b| b != SUBMODULE)
+                    || there.strip_prefix(&here[..]).is_some_and(|rest| rest.starts_with(b"/"))
+            });
             if is_replaced && is_filled(root, path)? {
                 lost.push(path.to_vec());
             }
@@ -363,11 +374,6 @@ fn refuse(root: &Path, mut files: Incoming) -> Result<(), String> {
             files.remove(path);
         }
     }
-    let ignores_case = git(root, &["config", "--type=bool", "--default=false", "--get", "core.ignorecase"])?.starts_with(b"true");
-    let key = |path: &[u8]| {
-        let path = if cfg!(target_os = "macos") { composed(path) } else { path.to_vec() };
-        if ignores_case { String::from_utf8_lossy(&path).to_lowercase().into_bytes() } else { path }
-    };
     let mut paths: Vec<&Vec<u8>> = files.keys().collect();
     paths.sort();
     // ponytail: the `<path>~<side>` file that Git writes where a file meets a folder is not looked for.
@@ -594,6 +600,15 @@ mod tests {
             assert!(check(&repo.work, &op).expect_err("refused").contains("sub"), "{op:?}");
         }
         assert_eq!(check(&repo.work, &hard("HEAD")), Ok(()), "a submodule stays one");
+        // The same name to a file system without case.
+        git(&repo, &["config", "core.ignorecase", "true"]);
+        let blob = git(&repo, &["rev-parse", "HEAD:base"]);
+        git(&repo, &["update-index", "--force-remove", "sub"]);
+        git(&repo, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},Sub")]);
+        let tree = git(&repo, &["write-tree"]);
+        git(&repo, &["read-tree", "HEAD"]);
+        let renamed = git(&repo, &["commit-tree", &tree, "-p", "HEAD", "-m", "case"]);
+        assert!(check(&repo.work, &hard(&renamed)).expect_err("refused").contains("sub"));
     }
 
     #[test]

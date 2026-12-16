@@ -92,12 +92,16 @@ pub fn changes(dir: &Path) -> Option<usize> {
 pub fn ignored(dir: &Path) -> Option<Vec<String>> {
     let args = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty"];
     let mut found: Vec<String> = ask(dir, &args)?.lines().filter_map(|l| l.strip_prefix("!! ")).map(str::to_owned).collect();
-    // Git was told not to look at these (`S` or a small letter), so that a change in one shows nowhere.
-    let unwatched = |l: &&str| l.starts_with('S') || l.starts_with(|c: char| c.is_ascii_lowercase());
-    let tracked = ask(dir, &["ls-files", "-v", "-z"])?;
-    let unwatched = tracked.split('\0').filter(unwatched).filter_map(|l| l.get(2..));
-    found.extend(unwatched.filter(|f| fs::symlink_metadata(dir.join(f)).is_ok()).map(str::to_owned));
+    found.extend(unwatched(dir, ".")?);
     Some(found)
+}
+
+/// Files at `rel` that Git was told not to look at, so that a change in one shows nowhere. None when git fails.
+fn unwatched(dir: &Path, rel: &str) -> Option<Vec<String>> {
+    let tracked = ask(dir, &["ls-files", "-v", "-z", "--", rel])?;
+    let is_unwatched = |l: &&str| l.starts_with('S') || l.starts_with(|c: char| c.is_ascii_lowercase());
+    let files = tracked.split('\0').filter(is_unwatched).filter_map(|l| l.get(2..));
+    Some(files.filter(|f| fs::symlink_metadata(dir.join(f)).is_ok()).map(str::to_owned).collect())
 }
 
 /// 폴더가 든 저장소의 원래 저장소. worktree면 그 원래 저장소, 아니면 저장소 맨 위.
@@ -331,7 +335,8 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
         &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--", rel],
     )
         .ok_or_else(|| tr("worktree.error.no_repo"))?;
-    if !dirty.trim().is_empty() {
+    let unwatched = unwatched(to, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if !dirty.trim().is_empty() || !unwatched.is_empty() {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
     if let Some(parent) = target.parent() {
@@ -658,6 +663,7 @@ mod tests {
         for (on, off) in [("--skip-worktree", "--no-skip-worktree"), ("--assume-unchanged", "--no-assume-unchanged")] {
             git(&dir, &["update-index", on, ".gitignore"]);
             assert_eq!(ignored(&dir), Some(vec![".gitignore".to_owned()]), "{on}");
+            assert!(take(&repo.work, &dir, ".gitignore").is_err(), "{on}");
             git(&dir, &["update-index", off, ".gitignore"]);
         }
         assert_eq!(ignored(&dir), Some(Vec::new()));
