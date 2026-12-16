@@ -287,8 +287,28 @@ pub fn context(session: Option<&str>) -> Result<RequestContext, String> {
         }
     };
     let context = context.ok_or("the Chromium engine made no store for this session")?;
+    forbid_certificate_overrides(&context)?;
     CONTEXTS.with_borrow_mut(|c| c.insert(key, context.clone()));
     Ok(context)
+}
+
+/// Makes certificate errors final, as in the system web view. By default the engine's warning page
+/// lets its reader go on to the site, and typing a certain word there is enough, also for an agent.
+fn forbid_certificate_overrides(context: &RequestContext) -> Result<(), String> {
+    const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+    let name = CefString::from("ssl.error_override_allowed");
+    // The default store opens in steps too, and takes no setting before that.
+    if !pump_until(OPEN_TIMEOUT, || context.can_set_preference(Some(&name)) == 1) {
+        return Err("the Chromium engine does not let cozzle refuse bad certificates".into());
+    }
+    let mut no = value_create().ok_or("the Chromium engine made no value")?;
+    no.set_bool(0);
+    // Not the default, which is a null pointer and makes the engine refuse the call.
+    let mut error = CefString::from("");
+    if context.set_preference(Some(&name), Some(&mut no), Some(&mut error)) != 1 {
+        return Err(format!("the Chromium engine does not refuse bad certificates: {error}"));
+    }
+    Ok(())
 }
 
 /// The folder of a named session, `session-<name>.<number>`: the newest one that was not deleted in

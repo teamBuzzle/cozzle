@@ -30,6 +30,10 @@ port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); p
 echo '<title>engine</title><p>hello' > "$tmp/web/index.html"
 python3 -m http.server "$port" --bind 127.0.0.1 -d "$tmp/web" >/dev/null 2>&1 &
 server=$!
+tls_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/tls.key" -out "$tmp/tls.crt" -days 2 -subj /CN=localhost 2>/dev/null
+openssl s_server -accept "$tls_port" -key "$tmp/tls.key" -cert "$tmp/tls.crt" -www >/dev/null 2>&1 &
+server="$server $!"
 cat > "$tmp/zdot/.zshrc" <<RC
 if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
   for v in COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_CLI; do print -r -- "export \$v=\${(q)\${(P)v}}"; done > "$tmp/env.tmp"
@@ -39,10 +43,10 @@ RC
 unset COZZLE_CHROMIUM
 
 b() { "$app_cli" browser "$@"; }
-start() {
+start() { # [folder]; without one the app restores its tabs
   rm -rf "$tmp/lock" "$tmp/env"
   mkdir -p "$tmp/run"
-  HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+  HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run "$bin/cozzle" "$@" > "$tmp/app.log" 2>&1 &
   pid=$!
   n=0
   until [ -s "$tmp/env" ]; do
@@ -73,9 +77,31 @@ tab_is() { # system|chromium what
   [ "$found" = "$1" ] || fail "$2: the tab is $found, not $1"
   echo "ok $2"
 }
+# A site with a certificate nobody trusts: `open` fails, and what the warning page of a Chromium browser
+# takes as "go on" (its link, or typing a word) does not open the site.
+bad_url=https://localhost:$tls_port/
+bad_tabs() { b tabs | grep -F "\"$bad_url" | sed -n 's/^  \([0-9][0-9]*\),.*/\1/p'; }
+stays_refused() { # what tab
+  for key in t h i s i s u n s a f e; do b press "$key" --tab "$2" >/dev/null 2>&1 || true; done
+  sleep 2
+  b eval 'document.getElementById("proceed-link")?.click()' --tab "$2" >/dev/null 2>&1 || true
+  sleep 2
+  now=$(b eval 'location.protocol + document.title' --tab "$2")
+  [ "$now" = "chrome-error:Privacy error" ] || fail "$1: the tab shows '$now'"
+  echo "ok $1"
+}
+bad_certificate_is_refused() { # what [browser options]
+  what=$1
+  shift
+  if opened=$(b open "$bad_url" --new "$@" 2>&1); then fail "$what: open says $opened"; fi
+  case $opened in *ERR_CERT_*) ;; *) fail "$what: open does not name the reason: $opened" ;; esac
+  tab=$(bad_tabs | sort -n | tail -1)
+  [ -n "$tab" ] || fail "$what: no tab to try it in"
+  stays_refused "$what" "$tab"
+}
 sealed() { codesign --verify --deep --strict "$app" 2>/dev/null; }
 
-start
+start "$tmp/ws"
 expect "system missing" "a new install"
 tab_is system "the system web view is the default"
 b engine use chromium >/dev/null
@@ -85,7 +111,7 @@ if [ -n "${CHECK_ENGINE_STORE:-}" ]; then
   stop
   mkdir -p "$store"
   cp -Rc "$CHECK_ENGINE_STORE/" "$store/"
-  start
+  start "$tmp/ws"
 else
   b engine install >/dev/null
   n=0
@@ -98,28 +124,48 @@ else
   echo "ok downloaded and checked in about ${n}s"
   tab_is system "no Chromium tab before the restart"
   stop
-  start
+  start "$tmp/ws"
 fi
 expect "chromium in-use" "after the restart"
 tab_is chromium "Chromium tabs after the restart"
+curl -sk "https://localhost:$tls_port/" | grep -q s_server || fail "the site with the bad certificate does not answer"
+bad_certificate_is_refused "a bad certificate is refused"
+bad_certificate_is_refused "a bad certificate is refused in a named session" --session bad
+tab_is chromium "a page that opens a window"
+before=$(bad_tabs | wc -l)
+b eval "Object.assign(document.createElement('a'), { href: '$bad_url', target: '_blank' }).click()" --tab "$tab" >/dev/null
+n=0
+until [ "$(bad_tabs | wc -l)" -gt "$before" ]; do
+  n=$((n + 1))
+  [ $n -le 20 ] || fail "the window did not open as a tab"
+  sleep 1
+done
+stays_refused "a bad certificate is refused in a window a page opened" "$(bad_tabs | sort -n | tail -1)"
 ! sealed || fail "the engine is in the bundle, yet the seal did not change"
+sleep 3 # the open tabs are saved with a delay
 stop
 
 fresh_app # what the updater does: the bundle is replaced, the engine is gone
 [ ! -e "$framework" ] || fail "the updated app has an engine"
 start
 tab_is chromium "Chromium tabs after an update of cozzle"
+restored=$(bad_tabs)
+[ "$(echo "$restored" | wc -l)" -eq 3 ] || fail "the tabs with the bad certificate did not come back: $restored"
+for tab in $restored; do
+  if opened=$(b reload --tab "$tab" 2>&1); then fail "a restored tab opens the bad certificate: $opened"; fi
+  stays_refused "a bad certificate is refused in a restored tab" "$tab"
+done
 stop
 
 printf x >> "$framework/Resources/Info.plist"
-start
+start "$tmp/ws"
 tab_is chromium "a changed engine in the app is replaced from the checked copy"
 stop
 
 version=$(ls "$store")
 printf x >> "$framework/Resources/icudtl.dat"
 printf x >> "$store/$version/Chromium Embedded Framework.framework/Resources/icudtl.dat"
-start
+start "$tmp/ws"
 expect "chromium failed" "both copies changed"
 [ ! -e "$framework" ] || fail "a changed engine stays in the app"
 tab_is system "a changed engine is never loaded"
@@ -127,7 +173,7 @@ b engine remove >/dev/null
 expect "system missing" "removed"
 [ ! -e "$store" ] || fail "the engine is still on the disk"
 stop
-start
+start "$tmp/ws"
 tab_is system "the system web view again after removing the engine"
 stop
 sealed || fail "the app's signature is not intact after removing the engine"

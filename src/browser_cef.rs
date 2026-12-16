@@ -460,6 +460,11 @@ impl CefPage {
 
     /// Opens `url`, or keeps it until the page scripts are in place.
     pub fn load(&self, url: &str) -> Navigation {
+        // An address that still waits is never loaded, so its navigation ends here. Otherwise it would
+        // take the failure of this one when both are the same (reloading a tab that is just restored).
+        if let Some(replaced) = self.0.waiting.take() {
+            self.fail_navigation(Some(&replaced), &load_error(ABORTED, &replaced));
+        }
         let navigation = self.track(Some(url));
         match self.0.setup.get() {
             Setup::Running => *self.0.waiting.borrow_mut() = Some(url.to_owned()),
@@ -796,7 +801,9 @@ fn find_navigation<'a>(navigations: impl Iterator<Item = Option<&'a str>>, url: 
     }
     let navigations: Vec<_> = navigations.collect();
     let exact = navigations.iter().position(|n| matches!((n, url), (Some(a), Some(b)) if same(a, b)));
-    exact.or((!navigations.is_empty()).then_some(0))
+    // A new tab's own blank page is no answer to the address that waits for it.
+    let is_blank = url == Some("about:blank");
+    exact.or((!navigations.is_empty() && !is_blank).then_some(0))
 }
 
 /// The history entry next to `current`. The blank pages a tab starts with (`set_up`) do not count.
@@ -1618,6 +1625,7 @@ mod tests {
         assert_eq!(find(Some("https://b.test/x")), Some(1));
         assert_eq!(find(Some("https://a.test/")), Some(0));
         assert_eq!(find(Some("https://elsewhere.test/")), Some(0));
+        assert_eq!(find(Some("about:blank")), None, "a new tab's first page settles nothing");
         assert_eq!(find_navigation([].into_iter(), Some("https://a.test")), None);
     }
 
