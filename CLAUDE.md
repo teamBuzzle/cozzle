@@ -64,4 +64,4 @@ cargo install --locked cargo-nextest
 - Write comments in English, short, explaining only why. Existing Korean comments need not be rewritten wholesale; translate a Korean comment when you touch that code.
 - Look for existing helpers and patterns first and use them. Do not add features or abstractions nobody asked for.
 - Leave one unit test that fails when a change with logic breaks.
-- When you change user-visible behavior, update the wiki (EN and KO) and `docs/wiki/log.md` in the same commit.
+- When you change user-visible behavior, update the wiki (EN and KO) in the same commit. Do not edit `docs/wiki/log.md`; it is generated (`.claude/rules/i18n-docs.md`).

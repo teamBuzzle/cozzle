@@ -919,6 +919,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> wry::Result<Entity<Self>> {
+        // A real web view needs the main thread and a desktop session, and crashes a test run.
+        if cfg!(test) {
+            return Err(std::io::Error::other("no web view in tests").into());
+        }
         let (notices, inbox) = unbounded();
         let titles = notices.clone();
         // The web view's own message channel: everything without script worlds, the page world's
@@ -2484,6 +2488,8 @@ impl Browser {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
             if shown {
+                // A login card that comes into view with the tab starts over.
+                self.login_asks.shown_at = Some(Instant::now());
                 self.restore_lost_page(cx);
             }
             self.shown = shown;

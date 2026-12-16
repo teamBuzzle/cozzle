@@ -9,4 +9,5 @@
 - Do not commit, push or fetch to a real repository. Use a temporary repository and a local bare remote.
 - Do not `--resume` a real Claude session. Do not test sound or the microphone. Do not delete user settings, and do not run `tccutil reset`.
 - Take screenshots for the README and wiki with the English UI and a fake example project, and before uploading, look at every image yourself to make sure it has no sensitive information (real paths, emails, tokens, repository names).
-- Before saying you are done, `cargo build --release` and `cargo test --release` must pass. Say so for anything you could not check in the app yourself.
+- Before a push, `scripts/check-push.sh` must pass (Clippy for macOS, Windows and Linux, the tests, workflow lint). Before saying you are done, `cargo build --release` and `cargo test --release` must pass too.
+- A test waits for a condition, never for a time: use `test_ui::wait_until` or a loop up to `LIMIT` (60 s, reached only by a hang). Never assert that something on the real clock has not finished yet; a busy machine makes it fail. A flaky test is a bug to fix, also when the CI retry hides it. Say so for anything you could not check in the app yourself.

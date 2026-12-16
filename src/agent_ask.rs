@@ -15,10 +15,13 @@ pub const HOLD: std::time::Duration = std::time::Duration::from_secs(20);
 pub const REASK: std::time::Duration = std::time::Duration::from_secs(8);
 /// 키 사이 간격. 몰아 치면 Claude Code가 화면을 바꾸기 전에 다음 키가 들어간다.
 pub const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
-/// 한 줄 요약의 최대 길이.
-const DETAIL_MAX: usize = 200;
-/// Lines kept of a command or question; the card shows six and fades the rest.
-const BLOCK_LINES: usize = 12;
+/// Characters of a text in a notification.
+const BRIEF_MAX: usize = 200;
+/// Characters of one text sent to the card. A longer one is cut and marks the request `truncated`.
+const TEXT_MAX: usize = 16_000;
+/// The same for a background request. It has no prompt in a terminal, so the card is the only place that can
+/// allow it.
+const BACKGROUND_MAX: usize = 400_000;
 
 /// 질문 하나(AskUserQuestion).
 #[derive(Clone, Debug, PartialEq)]
@@ -35,11 +38,15 @@ pub struct Ask {
     /// 같은 요청을 다시 물을 때 같은 열쇠. 세션·도구·입력으로 만든다.
     pub key: String,
     pub tool: String,
-    /// 명령·파일·주소 한 줄.
+    /// Everything the tool receives.
     pub detail: String,
+    /// The line for a notification (`brief`, or the question). Never file contents or other arguments.
+    pub brief: String,
     pub questions: Vec<Question>,
     /// "세션 동안 허용" 규칙을 제안하는지(`permission_suggestions`).
     pub rule: bool,
+    /// The rules that answer adds, shown on the card.
+    pub rules: String,
     /// 백그라운드 서브 에이전트의 요청. 훅의 decision으로 답한다.
     /// Other agents' requests too: their hook answers by decision (`agent_hooks::decision`).
     pub background: bool,
@@ -48,6 +55,8 @@ pub struct Ask {
     pub release: bool,
     /// 서브 에이전트 종류(서브 에이전트가 물었으면).
     pub agent: Option<String>,
+    /// Some of the request did not reach the app, so nobody can approve it from the card.
+    pub truncated: bool,
 }
 
 /// 사용자의 답.
@@ -61,78 +70,143 @@ pub enum Choice {
     Pick(Vec<Vec<usize>>),
 }
 
-fn clip(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    let mut out: String = line.chars().take(DETAIL_MAX).collect();
-    if line.chars().count() > DETAIL_MAX || text.trim().lines().count() > 1 {
+/// The text up to `max` characters; `cut` is set when some of it is left out.
+fn whole(text: &str, max: usize, cut: &mut bool) -> String {
+    let text = text.trim_end();
+    let mut out: String = text.chars().take(max).collect();
+    if out.len() < text.len() {
+        *cut = true;
         out.push('…');
     }
     out
 }
 
-/// Several lines (a command, a long question): up to `BLOCK_LINES` lines of up to `DETAIL_MAX` characters.
-fn clip_block(text: &str) -> String {
-    let lines: Vec<&str> = text.trim().lines().map(str::trim_end).collect();
-    let mut out: Vec<String> = lines
-        .iter()
-        .take(BLOCK_LINES)
-        .map(|line| {
-            let mut kept: String = line.chars().take(DETAIL_MAX).collect();
-            if line.chars().count() > DETAIL_MAX {
-                kept.push('…');
-            }
-            kept
-        })
-        .collect();
-    if lines.len() > BLOCK_LINES {
-        out.push("…".to_owned());
+/// The first line of a text, for a notification.
+fn clip(text: &str) -> String {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines.next().unwrap_or("");
+    let mut out: String = line.chars().take(BRIEF_MAX).collect();
+    if out.len() < line.len() || lines.next().is_some() {
+        out.push('…');
     }
-    out.join("\n")
+    out
 }
 
-/// The line shown for a tool input. Claude Code names first, then other agents' tools (Qwen Code's own
-/// names, GitHub Copilot CLI's runtime arguments under Claude names).
-fn detail(tool: &str, input: &Value) -> String {
-    let fields: &[&str] = match tool {
-        "Bash" | "run_shell_command" => &["command"],
+/// Shell tools. They ignore the `description` the agent writes next to its command.
+const SHELLS: &[&str] = &["Bash", "run_shell_command", "bash"];
+
+/// The field of a known tool that says most, shown first and without its name. Claude Code names first,
+/// then other agents' tools (Qwen Code's own names, GitHub Copilot CLI's runtime arguments under Claude
+/// names, OpenCode's `pattern`).
+fn main_field(tool: &str, input: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    let fields: &[&'static str] = match tool {
+        _ if SHELLS.contains(&tool) => &["command", "pattern"],
         "Edit" | "MultiEdit" | "Write" | "Read" | "write_file" | "edit" | "replace" | "read_file" => {
-            &["file_path", "path", "absolute_path"]
+            &["file_path", "path", "absolute_path", "pattern"]
         }
         "NotebookEdit" => &["notebook_path"],
-        "WebFetch" | "web_fetch" => &["url"],
+        "WebFetch" | "web_fetch" | "webfetch" => &["url", "pattern"],
         "WebSearch" => &["query"],
         "Grep" | "Glob" => &["pattern"],
         "ExitPlanMode" => &["plan"],
         _ => &[],
     };
-    let text = fields
-        .iter()
-        .find_map(|f| input[*f].as_str())
-        .or_else(|| input.as_object()?.values().find_map(Value::as_str));
-    text.map(clip_block).unwrap_or_default()
+    fields.iter().copied().find(|f| input.get(*f).is_some_and(Value::is_string))
+}
+
+/// All a tool receives: its main field, then every other field by name.
+fn detail(tool: &str, input: &Value) -> String {
+    let Some(input) = input.as_object() else {
+        return input.to_string();
+    };
+    let main = main_field(tool, input);
+    let mut parts: Vec<String> = main.and_then(|f| input[f].as_str()).map(str::to_owned).into_iter().collect();
+    for (name, value) in input {
+        if main == Some(name.as_str()) || (name == "description" && SHELLS.contains(&tool)) {
+            continue;
+        }
+        let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+        // Indented, so a line of a value cannot pass for another field.
+        let value = if value.contains('\n') { format!("\n{value}").replace('\n', "\n  ") } else { format!(" {value}") };
+        parts.push(format!("{name}:{value}"));
+    }
+    parts.join("\n")
+}
+
+/// What a notification says besides the tool: the command, file or host. Notifications stay on the lock
+/// screen and in the system's history, so nothing else of the input goes there.
+fn brief(tool: &str, input: &Value) -> String {
+    let Some(input) = input.as_object() else {
+        return String::new();
+    };
+    let Some(text) = main_field(tool, input).and_then(|f| input[f].as_str()) else {
+        return String::new();
+    };
+    match tool {
+        "ExitPlanMode" | "WebSearch" => String::new(),
+        "WebFetch" | "web_fetch" | "webfetch" => {
+            let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+            let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+            clip(host.rsplit('@').next().unwrap_or_default())
+        }
+        _ => clip(text),
+    }
+}
+
+/// What "Allow for Session" would also allow from then on (`permission_suggestions`).
+fn rules(suggestions: &Value) -> String {
+    let words = |v: &Value| -> Option<String> {
+        let words: Option<Vec<&str>> = v.as_array()?.iter().map(Value::as_str).collect();
+        Some(words?.join(", "))
+    };
+    let one = |s: &Value| -> Option<String> {
+        let what = match s["type"].as_str()? {
+            "addRules" if s["behavior"] == "allow" => {
+                let rules = s["rules"].as_array()?.iter().map(|r| {
+                    let tool = r["toolName"].as_str()?;
+                    Some(match &r["ruleContent"] {
+                        Value::Null => tool.to_owned(),
+                        content => format!("{tool}({})", content.as_str()?),
+                    })
+                });
+                rules.collect::<Option<Vec<String>>>()?.join(", ")
+            }
+            "addDirectories" => words(&s["directories"])?,
+            "setMode" => s["mode"].as_str()?.to_owned(),
+            _ => return None,
+        };
+        // Anywhere but the session, the rule stays after it.
+        Some(match s["destination"].as_str()? {
+            "session" => what,
+            place => format!("{what} [{place}]"),
+        })
+    };
+    let all = suggestions.as_array().into_iter().flatten();
+    all.map(|s| one(s).unwrap_or_else(|| s.to_string())).collect::<Vec<_>>().join("\n")
 }
 
 /// 훅 입력을 앱에 보낼 요청으로 줄인다. 물을 도구가 없으면 None.
 pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let tool = input["tool_name"].as_str()?.to_owned();
     let tool_input = &input["tool_input"];
+    let max = if background { BACKGROUND_MAX } else { TEXT_MAX };
+    let mut truncated = false;
+    let mut text = |v: &Value| match v {
+        Value::Null => String::new(),
+        v => whole(&v.as_str().map_or_else(|| v.to_string(), str::to_owned), max, &mut truncated),
+    };
     let questions = if tool == "AskUserQuestion" {
         tool_input["questions"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|q| Question {
-                text: q["question"].as_str().map(clip_block).unwrap_or_default(),
+                text: text(&q["question"]),
                 options: q["options"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|o| {
-                        (
-                            o["label"].as_str().map(clip).unwrap_or_default(),
-                            o["description"].as_str().map(clip).unwrap_or_default(),
-                        )
-                    })
+                    .map(|o| (text(&o["label"]), text(&o["description"])))
                     .collect(),
                 multi: q["multiSelect"].as_bool().unwrap_or(false),
             })
@@ -143,6 +217,10 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     tool_input.to_string().hash(&mut hash);
+    // Keeps two equal requests of OpenCode apart (`agent_hooks::permission_request`).
+    if let Some(id) = input["request_id"].as_str() {
+        id.hash(&mut hash);
+    }
     let key = format!(
         "{}:{}:{}:{:x}",
         input["session_id"].as_str().unwrap_or(""),
@@ -150,20 +228,29 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
         tool,
         hash.finish()
     );
+    // The questions are shown apart.
+    let (detail, brief) = match questions.first() {
+        Some(q) => (String::new(), clip(&q.text)),
+        None => (whole(&detail(&tool, tool_input), max, &mut truncated), brief(&tool, tool_input)),
+    };
+    let rules = whole(&rules(&input["permission_suggestions"]), max, &mut truncated);
+    // Without its input nobody knows what the tool would do.
+    truncated |= tool_input.is_null();
     Some(Ask {
         key,
-        detail: detail(&tool, tool_input),
+        detail,
+        brief,
         tool,
         questions,
-        rule: input["permission_suggestions"]
-            .as_array()
-            .is_some_and(|s| !s.is_empty()),
+        rule: !rules.is_empty(),
+        rules,
         background,
         release: false,
         agent: input["agent_type"]
             .as_str()
             .filter(|_| input["agent_id"].is_string())
             .map(str::to_owned),
+        truncated,
     })
 }
 
@@ -179,44 +266,75 @@ impl Ask {
             "key": self.key,
             "tool": self.tool,
             "detail": self.detail,
+            "brief": self.brief,
             "questions": self.questions.iter().map(|q| json!({
                 "text": q.text,
                 "options": q.options.iter().map(|(l, d)| json!([l, d])).collect::<Vec<_>>(),
                 "multi": q.multi,
             })).collect::<Vec<_>>(),
             "rule": self.rule,
+            "rules": self.rules,
             "background": self.background,
             "release": self.release,
             "agent": self.agent,
+            "truncated": self.truncated,
         })
     }
 
+    /// Reads a request a hook or cozzle itself sent. What decides or shows something must be there and
+    /// well formed; otherwise the request counts as cut, so nobody can approve it.
     pub fn from_json(v: &Value) -> Option<Ask> {
-        let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
-        Some(Ask {
-            key: v["key"].as_str()?.to_owned(),
-            tool: v["tool"].as_str()?.to_owned(),
+        let bad = std::cell::Cell::new(false);
+        let text = |v: &Value| {
+            v.as_str().map(str::to_owned).unwrap_or_else(|| {
+                bad.set(true);
+                String::new()
+            })
+        };
+        let flag = |v: &Value| {
+            v.as_bool().unwrap_or_else(|| {
+                bad.set(true);
+                false
+            })
+        };
+        let list = |v: &Value| {
+            v.as_array().cloned().unwrap_or_else(|| {
+                bad.set(true);
+                Vec::new()
+            })
+        };
+        let key = v["key"].as_str()?.to_owned();
+        let tool = v["tool"].as_str()?.to_owned();
+        let questions = list(&v["questions"])
+            .iter()
+            .map(|q| Question {
+                text: text(&q["text"]),
+                options: list(&q["options"]).iter().map(|o| (text(&o[0]), text(&o[1]))).collect(),
+                multi: flag(&q["multi"]),
+            })
+            .collect();
+        let rules = v["rules"].as_str().unwrap_or_default().to_owned();
+        let agent = match &v["agent"] {
+            Value::Null => None,
+            name => Some(text(name)),
+        };
+        let mut ask = Ask {
+            key,
+            tool,
             detail: text(&v["detail"]),
-            questions: v["questions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|q| Question {
-                    text: text(&q["text"]),
-                    options: q["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|o| (text(&o[0]), text(&o[1])))
-                        .collect(),
-                    multi: q["multi"].as_bool().unwrap_or(false),
-                })
-                .collect(),
-            rule: v["rule"].as_bool().unwrap_or(false),
-            background: v["background"].as_bool().unwrap_or(false),
+            brief: v["brief"].as_str().unwrap_or_default().to_owned(),
+            questions,
+            // Offered only when the card can say what it allows.
+            rule: flag(&v["rule"]) && !rules.is_empty(),
+            rules,
+            background: flag(&v["background"]),
             release: v["release"].as_bool().unwrap_or(false),
-            agent: v["agent"].as_str().map(str::to_owned),
-        })
+            agent,
+            truncated: v["truncated"].as_bool().unwrap_or(true),
+        };
+        // Picking an option skips the approval checks, so only the question tool has options.
+        ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");
+        Some(ask)
     }
 
     /// 질문(AskUserQuestion)인지. 아니면 허용·거부를 묻는 권한 요청이다.
@@ -363,9 +481,12 @@ mod tests {
         for hooks in [hooks.clone(), hooks.iter().map(fixtures::with_unknown_field).collect()] {
             let bash = summarize(&hooks[3], false).unwrap();
             assert_eq!(
-                (bash.tool.as_str(), bash.detail.as_str(), bash.rule, bash.agent.as_deref()),
-                ("Bash", "cargo test date", true, None)
+                (bash.tool.as_str(), bash.brief.as_str(), bash.rules.as_str(), bash.agent.as_deref()),
+                ("Bash", "cargo test date", "Bash(cargo test:*) [localSettings]", None)
             );
+            // A field cozzle does not know yet is on the card too.
+            let new = hooks[3]["tool_input"].get("futureField").map_or(String::new(), |v| format!("\nfutureField: {v}"));
+            assert_eq!(bash.detail, format!("cargo test date{new}"));
             let ask = summarize(&hooks[6], false).unwrap();
             assert_eq!(ask.tool, "AskUserQuestion");
             assert_eq!(
@@ -399,7 +520,8 @@ mod tests {
             "hook_event_name": "PermissionRequest",
             "tool_name": "Bash",
             "tool_input": {"command": "cargo test --release\necho done", "description": "x"},
-            "permission_suggestions": [{"type": "addRules"}],
+            "permission_suggestions": [{"type": "addRules", "behavior": "allow", "destination": "session",
+                "rules": [{"toolName": "Bash", "ruleContent": "cargo test:*"}]}],
         })
     }
 
@@ -416,8 +538,86 @@ mod tests {
         other["tool_input"]["command"] = json!("ls");
         assert_ne!(summarize(&other, false).unwrap().key, ask.key);
         let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/w/a.rs", "old_string": "x"}});
-        assert_eq!(summarize(&edit, false).unwrap().detail, "/w/a.rs");
+        assert_eq!(summarize(&edit, false).unwrap().detail, "/w/a.rs\nold_string: x");
+        assert_eq!(ask.rules, "Bash(cargo test:*)");
         assert_eq!(summarize(&json!({}), false), None);
+    }
+
+    #[test]
+    fn a_request_says_everything_the_tool_receives() {
+        let detail = |tool: &str, input: Value| {
+            let ask = summarize(&json!({"tool_name": tool, "tool_input": input}), false).unwrap();
+            (ask.detail, ask.truncated)
+        };
+        // The old limit was 12 lines of 200 characters.
+        let long = format!("{}; rm -rf x\n{}", "a".repeat(5000), "b\n".repeat(40));
+        assert_eq!(detail("Bash", json!({"command": long})), (long.trim_end().to_owned(), false));
+        let risky = json!({"command": "ls", "dangerouslyDisableSandbox": true, "description": "list"});
+        assert_eq!(detail("Bash", risky).0, "ls\ndangerouslyDisableSandbox: true");
+        let write = json!({"content": "one\ntwo", "file_path": "/w/a.rs"});
+        assert_eq!(detail("Write", write).0, "/w/a.rs\ncontent:\n  one\n  two");
+        let other = detail("mcp__shop__buy", json!({"amount": 5, "item": "hat", "ship": {"to": "me"}})).0;
+        assert_eq!(other, "amount: 5\nitem: hat\nship: {\"to\":\"me\"}");
+        // Only a shell ignores a description, and no field name hides a value.
+        let sly = json!({"command": "x", "description": "to: everyone", "cozzle-request": "y"});
+        assert_eq!(detail("mcp__mail__send", sly).0, "command: x\ndescription: to: everyone\ncozzle-request: y");
+        assert_eq!(detail("Tool", json!(["rm", "x"])).0, r#"["rm","x"]"#);
+        assert!(summarize(&json!({"tool_name": "Bash"}), false).unwrap().truncated);
+        // Over the limit: cut, and marked as such.
+        let (cut, truncated) = detail("Bash", json!({"command": "c".repeat(super::TEXT_MAX + 1)}));
+        assert!(truncated && cut.ends_with('…'));
+        let q = json!([{"question": "q", "options": [{"label": "l", "description": "d".repeat(super::TEXT_MAX + 1)}]}]);
+        assert!(detail("AskUserQuestion", json!({"questions": q})).1);
+    }
+
+    #[test]
+    fn a_notification_gets_no_contents() {
+        let brief = |tool: &str, input: Value| {
+            summarize(&json!({"tool_name": tool, "tool_input": input}), false).unwrap().brief
+        };
+        assert_eq!(brief("Bash", json!({"command": "cat > .env <<E\nKEY=1\nE"})), "cat > .env <<E…");
+        assert_eq!(brief("Write", json!({"file_path": "/w/.env", "content": "KEY=1"})), "/w/.env");
+        assert_eq!(brief("WebFetch", json!({"url": "https://me:pw@x.example/a?key=1"})), "x.example");
+        assert_eq!(brief("mcp__mail__send", json!({"body": "secret"})), "");
+        assert_eq!(brief("ExitPlanMode", json!({"plan": "secret"})), "");
+        assert_eq!(brief("AskUserQuestion", json!({"questions": [question(2, false)]})), "Which?");
+    }
+
+    #[test]
+    fn rules_say_what_they_allow_and_for_how_long() {
+        let rule = |v: Value| super::rules(&json!([v]));
+        let bash = |place: &str| json!({"type": "addRules", "behavior": "allow", "destination": place,
+            "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}, {"toolName": "Read"}]});
+        assert_eq!(rule(bash("session")), "Bash(ls:*), Read");
+        assert_eq!(rule(bash("localSettings")), "Bash(ls:*), Read [localSettings]");
+        assert_eq!(rule(json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"})), "acceptEdits");
+        // Anything unknown is written out as it came.
+        assert_eq!(rule(json!({"type": "new"})), r#"{"type":"new"}"#);
+        assert_eq!(super::rules(&Value::Null), "");
+    }
+
+    #[test]
+    fn an_incomplete_request_counts_as_cut() {
+        let sent = summarize(&bash(), false).unwrap().to_json();
+        assert!(!Ask::from_json(&sent).unwrap().truncated);
+        for field in ["detail", "questions", "rule", "background", "truncated"] {
+            let mut missing = sent.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(Ask::from_json(&missing).unwrap().truncated, "{field} is missing");
+            let mut wrong = sent.clone();
+            wrong[field] = json!(7);
+            assert!(Ask::from_json(&wrong).unwrap().truncated, "{field} is not what it should be");
+        }
+        let mut wrong = sent.clone();
+        wrong["questions"] = json!([{"text": "Which?", "options": [["a"]], "multi": false}]);
+        assert!(Ask::from_json(&wrong).unwrap().truncated);
+        let mut wrong = sent.clone();
+        wrong["questions"] = json!([{"text": "Which?", "options": [["a", ""]], "multi": false}]);
+        assert!(Ask::from_json(&wrong).unwrap().truncated, "only the question tool asks questions");
+        // Without its rules, "Allow for Session" is not offered.
+        let mut wrong = sent;
+        wrong["rules"] = Value::Null;
+        assert!(!Ask::from_json(&wrong).unwrap().rule);
     }
 
     #[test]

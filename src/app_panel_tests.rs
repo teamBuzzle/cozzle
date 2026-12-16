@@ -299,8 +299,13 @@ fn keys_with_a_menu_open_go_to_the_menu_first(cx: &mut TestAppContext) {
     // A modified escape is not taken first, but it still closes the menu.
     app.keys(cx, "shift-escape");
     assert!(app.read(cx, |a, _| a.menu.is_none()));
-    // The closing menu fades out, then is dropped on the next frame.
-    assert!(app.read(cx, |a, _| a.anim.menu.is_some()));
+    // The closing menu fades out, then is dropped on the next frame. The fade runs on the real clock,
+    // so look before the window draws again.
+    open_tab_menu(&app, cx);
+    app.act(cx, |a, _, cx| {
+        a.close_menu(cx);
+        assert!(a.anim.menu.is_some());
+    });
     test_ui::wait_until(cx, app.window, |cx| {
         app.act(cx, |_, _, cx| cx.notify());
         app.read(cx, |a, _| a.anim.menu.is_none())
