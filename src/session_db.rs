@@ -87,11 +87,16 @@ fn run(path: &Path, sql: &str, deadline: Duration, max_output: u64) -> Option<Ve
     if bytes.len() as u64 > max_output {
         return None;
     }
-    // sqlite3 prints nothing for no rows.
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Some(Vec::new());
+    parse(&bytes)
+}
+
+/// The rows in `-json` output. Older versions (3.45 in Ubuntu 24.04) first print the limit set with
+/// `.limit`, and no version prints anything for no rows.
+fn parse(out: &[u8]) -> Option<Vec<Value>> {
+    match out.iter().position(|b| *b == b'[') {
+        Some(start) => serde_json::from_slice(&out[start..]).ok(),
+        None => Some(Vec::new()),
     }
-    serde_json::from_slice(&bytes).ok()
 }
 
 /// `sqlite3` from an absolute folder in `PATH`. The current folder is never searched (Windows would
@@ -168,6 +173,15 @@ mod tests {
         // Printing without end stops at the byte limit instead.
         assert_eq!(run(&path, ENDLESS, Duration::from_secs(20), 1 << 16), None);
         assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[test]
+    fn rows_are_read_after_the_limit_an_older_sqlite3_prints() {
+        let rows = parse(b"              length 16000000\n[{\"id\":\"a\"}]\n").unwrap();
+        assert_eq!(rows[0]["id"], "a");
+        assert_eq!(parse(b"              length 16000000\n"), Some(Vec::new()));
+        assert_eq!(parse(b""), Some(Vec::new()));
+        assert_eq!(parse(b"[{\"id\":"), None);
     }
 
     #[test]
