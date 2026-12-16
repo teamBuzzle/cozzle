@@ -1915,7 +1915,8 @@ pub mod tests {
         }
         assert!(image(&photo, &remove(&["location"])).unwrap_err().contains(DROP_HDR));
         let new = image(&photo, &Edit { drops_hdr: true, ..remove(&["location"]) }).expect("edits");
-        assert!(!contains(&new, b"MPF") && !contains(&new, b"Seoul") && new.len() < photo.len() - jpeg.len());
+        assert!(!contains(&new, b"MPF") && !contains(&new, b"Seoul"));
+        assert_eq!(new.windows(3).filter(|w| *w == [0xff, 0xd8, 0xff]).count(), 1, "only the first picture");
 
         // EXIF that asks for a turn, with the head some programs write in front.
         let turned = meta::directory(8, &[(0x0112, 3, vec![6, 0])]).expect("a directory");
