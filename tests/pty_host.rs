@@ -264,7 +264,28 @@ fn printed_pid(s: &mut UnixStream, text: &mut String, name: &str) -> i32 {
 #[cfg(target_os = "macos")]
 #[test]
 fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
-    let root = std::env::temp_dir().join(format!("cozzle-pty-login-{}", std::process::id()));
+    // `!` stays a plain character, as in `$!`.
+    close_login_shell("zsh", "/bin/zsh -f", "% ", "setopt nobanghist\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn closing_a_login_bash_ends_its_programs_but_not_detached_ones() {
+    close_login_shell("bash", "/bin/bash --noprofile --norc", "$ ", "set +H\n");
+}
+
+/// The program `pid` runs; None when it has ended, also when nobody has collected it yet (a zombie).
+#[cfg(target_os = "macos")]
+fn running(pid: i32) -> Option<String> {
+    let out = Command::new("/bin/ps").args(["-o", "stat=,comm=", "-p", &pid.to_string()]).output().unwrap();
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let (stat, program) = line.split_once(char::is_whitespace)?;
+    (!stat.starts_with('Z')).then(|| program.trim().to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn close_login_shell(name: &str, shell: &str, prompt: &str, setup: &str) {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-login-{name}-{}", std::process::id()));
     let (mut host, dir, token) = start_host(&root);
     let mut a = connect(&dir, &token);
     json_reply(&mut a, "welcome");
@@ -274,7 +295,7 @@ fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
         &Frame::Json(json!({
             "t": "spawn", "program": "/usr/bin/login",
             "argv": ["/usr/bin/login", "-q", "-flp", user.trim(), "/bin/bash", "--noprofile", "--norc",
-                "-c", "exec -l /bin/zsh -f"],
+                "-c", format!("exec -l {shell}")],
             "env": [["PATH", "/usr/bin:/bin"], ["TERM", "xterm-256color"]],
             "cwd": "/", "rows": 24, "cols": 200,
         })),
@@ -282,11 +303,10 @@ fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
     .unwrap();
     json_reply(&mut a, "spawned");
     // The prompt: what is typed before it can be dropped while the shell sets up the terminal.
-    output_until(&mut a, "% ");
-    let script = concat!(
-        // `!` stays a plain character, as in `$!`.
-        "setopt nobanghist\n",
+    output_until(&mut a, prompt);
+    let script = setup.to_owned() + concat!(
         "echo shell-$$.; sleep 600 & echo job-$!.; nohup sleep 600 >/dev/null 2>&1 & echo nohup-$!.\n",
+        "sleep 600 & echo disown-$!.; disown\n",
         "perl -MPOSIX -e '$|=1; exit if fork; setsid; print \"setsid-$$.\"; sleep 600'\n",
         "perl -e '$|=1; $SIG{HUP}=sub{}; print \"front-$$.\"; sleep 1 while 1'\n",
     );
@@ -294,9 +314,16 @@ fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
     let mut text = String::new();
     let mut pid = |name| printed_pid(&mut a, &mut text, name);
     let ended = [pid("shell"), pid("job"), pid("front")];
-    let kept = [pid("nohup"), pid("setsid")];
-    // SAFETY: signal 0 only checks that the process exists.
-    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let kept = [pid("nohup"), pid("disown"), pid("setsid")];
+    let alive = |pid: i32| running(pid).is_some();
+    // A job is a copy of the shell until it starts its program, and zsh loses a hang-up in that moment.
+    let started = Instant::now() + LIMIT;
+    for job in [ended[1], kept[0], kept[1]] {
+        while !running(job).is_some_and(|program| program.ends_with("sleep")) {
+            assert!(Instant::now() < started, "job {job} did not start: {:?}", running(job));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     assert!(ended.iter().chain(&kept).all(|p| alive(*p)), "{text:?}");
 
     write_frame(&mut a, &Frame::Json(json!({"t": "kill"}))).unwrap();
@@ -314,7 +341,7 @@ fn closing_a_login_shell_ends_its_programs_but_not_detached_ones() {
     }
     assert!(host.0.try_wait().unwrap().is_some(), "host did not exit");
     assert_eq!(left, [false; 3], "shell, job, front still running");
-    assert_eq!(detached, [true; 2], "nohup, setsid must survive");
+    assert_eq!(detached, [true; 3], "nohup, disown, setsid must survive");
     let _ = std::fs::remove_dir_all(&root);
 }
 
