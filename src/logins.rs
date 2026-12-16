@@ -409,6 +409,36 @@ pub fn set_never(origin: &str, never: bool) -> Result<(), String> {
     fs::write(&path, Value::from(list).to_string()).map_err(|e| e.to_string())
 }
 
+/// What the fields of a submitted form were for, from `login_capture.js`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Form {
+    /// A new password: a sign-up, a change or a reset.
+    pub is_new: bool,
+    /// The form asked for the current password too.
+    pub is_change: bool,
+    /// Only passwords on the form, no other text.
+    pub bare: bool,
+}
+
+/// The account a submitted password belongs to. `on_form` is the username on the form, `earlier` the one
+/// the user typed on a step before. Empty: unclear, so the user fills it in on the bar. None: offer nothing.
+pub fn account_of(origin: &str, on_form: &str, earlier: Option<&str>, form: Form, saved: &[Login]) -> Option<String> {
+    if !on_form.is_empty() {
+        return Some(on_form.to_owned());
+    }
+    let site: Vec<&str> = saved.iter().filter(|l| l.origin == origin).map(|l| l.username.as_str()).collect();
+    // An address typed on an account page may be someone else's, so a change takes only a saved one.
+    if let Some(earlier) = earlier.filter(|e| !form.is_change || site.contains(e)) {
+        return Some(earlier.to_owned());
+    }
+    match site[..] {
+        [only] if form.is_new && form.bare => Some(only.to_owned()),
+        // The site asks for the password again in the middle of a session.
+        [_, ..] if !form.is_new => None,
+        _ => Some(String::new()),
+    }
+}
+
 /// What the save bar offers after the user signed in by hand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Offer {
@@ -418,7 +448,25 @@ pub enum Offer {
     AddAccount,
 }
 
-/// Decides the save bar for a sign-in submitted on `origin`. `agent`: an agent acted on or scripted
+impl Offer {
+    /// The offer for `username` on a site whose saved usernames are `saved`.
+    pub fn of(username: &str, saved: &[String]) -> Self {
+        if saved.iter().any(|s| s == username) {
+            Offer::Update
+        } else if saved.is_empty() {
+            Offer::Save
+        } else {
+            Offer::AddAccount
+        }
+    }
+}
+
+/// Usernames saved for exactly this origin.
+pub fn usernames(origin: &str, saved: &[Login]) -> Vec<String> {
+    saved.iter().filter(|l| l.origin == origin).map(|l| l.username.clone()).collect()
+}
+
+/// Decides the save bar for a sign-in submitted on `origin`. An empty `username` is one the user fills in. `agent`: an agent acted on or scripted
 /// the document, or user or extension scripts run there, so the submit is not trusted as the user's.
 /// `same_password` reads the saved password of an exact match; None (unreadable) offers nothing.
 pub fn offer(
@@ -429,20 +477,12 @@ pub fn offer(
     never: &[String],
     same_password: impl FnOnce(&Login) -> Option<bool>,
 ) -> Option<Offer> {
-    if agent
-        || !origin.starts_with("https://")
-        || username.trim().is_empty()
-        || never.iter().any(|o| o == origin)
-    {
+    if agent || !origin.starts_with("https://") || never.iter().any(|o| o == origin) {
         return None;
     }
-    let mut site = saved.iter().filter(|l| l.origin == origin).peekable();
-    if site.peek().is_none() {
-        return Some(Offer::Save);
-    }
-    match site.find(|l| l.username == username) {
+    match saved.iter().find(|l| l.origin == origin && l.username == username) {
         Some(login) => (!same_password(login)?).then_some(Offer::Update),
-        None => Some(Offer::AddAccount),
+        None => Some(Offer::of(username, &usernames(origin, saved))),
     }
 }
 
@@ -523,9 +563,49 @@ mod keychain {
         None
     }
 
+    /// Debug builds only: with `COZZLE_MEMORY_LOGINS` set, secrets stay in this process and no keychain is
+    /// touched. Release builds do not contain it.
+    #[cfg(debug_assertions)]
+    mod memory {
+        use super::Secret;
+        use std::sync::Mutex;
+
+        static ITEMS: Mutex<Vec<(String, Secret)>> = Mutex::new(Vec::new());
+
+        pub fn is_on() -> bool {
+            std::env::var_os("COZZLE_MEMORY_LOGINS").is_some()
+        }
+
+        fn with<T>(work: impl FnOnce(&mut Vec<(String, Secret)>) -> T) -> T {
+            work(&mut ITEMS.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+
+        pub fn set(account: &str, secret: &Secret) -> Result<(), String> {
+            with(|items| {
+                items.retain(|(a, _)| a != account);
+                items.push((account.to_owned(), secret.clone()));
+            });
+            Ok(())
+        }
+
+        pub fn get(account: &str) -> Result<Secret, String> {
+            let found = with(|items| items.iter().find(|(a, _)| a == account).map(|(_, s)| s.clone()));
+            found.ok_or_else(|| "no such item".into())
+        }
+
+        pub fn delete(account: &str) -> Result<(), String> {
+            with(|items| items.retain(|(a, _)| a != account));
+            Ok(())
+        }
+    }
+
     // 항목은 cozzle이 만들므로 키체인 접근 목록(ACL)에 cozzle이 들어가 이후 읽을 때 묻지 않는다.
     // 서명이 바뀐 실행 파일(새로 빌드한 것)은 macOS가 다른 앱으로 보아 한 번 다시 묻는다.
     pub fn set(service: &str, account: &str, secret: &Secret) -> Result<(), String> {
+        #[cfg(debug_assertions)]
+        if memory::is_on() {
+            return memory::set(account, secret);
+        }
         let mut bytes = encode(secret);
         let result = match test_keychain() {
             Some(keychain) => keychain.set_generic_password(service, account, &bytes),
@@ -536,6 +616,10 @@ mod keychain {
     }
 
     pub fn get(service: &str, account: &str) -> Result<Secret, String> {
+        #[cfg(debug_assertions)]
+        if memory::is_on() {
+            return memory::get(account);
+        }
         let bytes = match test_keychain() {
             Some(keychain) => keychain
                 .find_generic_password(service, account)
@@ -553,6 +637,10 @@ mod keychain {
     }
 
     pub fn delete(service: &str, account: &str) -> Result<(), String> {
+        #[cfg(debug_assertions)]
+        if memory::is_on() {
+            return memory::delete(account);
+        }
         match test_keychain() {
             Some(keychain) => keychain
                 .find_generic_password(service, account)
@@ -779,16 +867,54 @@ mod tests {
         assert_eq!(offer(site, "me", false, &saved, &never, same), None);
         // A password that cannot be read is not offered for update.
         assert_eq!(offer(site, "me", false, &saved, &never, |_| None), None);
-        // Never for this site, an agent's or a scripted submit, http, no username: nothing.
+        // Never for this site, an agent's or a scripted submit, http: nothing.
         assert_eq!(offer("https://never.test", "me", false, &saved, &never, same), None);
         for (origin, username) in [(site, "you"), ("https://new.test", "me"), (site, "me")] {
             assert_eq!(offer(origin, username, true, &saved, &never, differs), None);
         }
         assert_eq!(offer("http://new.test", "me", false, &saved, &never, same), None);
-        assert_eq!(offer("https://new.test", "  ", false, &saved, &never, same), None);
+        // An unclear username is left to the user.
+        assert_eq!(offer("https://new.test", "", false, &saved, &never, same), Some(Offer::Save));
+        assert_eq!(offer(site, "", false, &saved, &never, same), Some(Offer::AddAccount));
         // The exact origin is the key: another port or subdomain is a new site.
         assert_eq!(offer("https://bank.test:8443", "me", false, &saved, &never, same), Some(Offer::Save));
         assert_eq!(offer("https://www.bank.test", "me", false, &saved, &never, same), Some(Offer::Save));
+    }
+
+    #[test]
+    fn finds_the_account_of_a_password_without_guessing() {
+        use super::{Form, account_of};
+        let login = |origin: &str, username: &str| Login {
+            origin: origin.into(),
+            username: username.into(),
+            note: String::new(),
+            totp: false,
+        };
+        let one = vec![login("https://one.test", "me"), login("https://two.test", "a"), login("https://two.test", "b")];
+        let find = |site: &str, on_form: &str, earlier, form| account_of(site, on_form, earlier, form, &one);
+        let (new, one_site, two) = ("https://new.test", "https://one.test", "https://two.test");
+        let sign_in = Form::default();
+        let sign_up = Form { is_new: true, ..Form::default() };
+        let reset = Form { bare: true, ..sign_up };
+        let change = Form { is_change: true, ..reset };
+        let some = |s: &str| Some(s.to_owned());
+        // The form's own username first, then the one typed on the step before.
+        assert_eq!(find(new, "id", Some("typed"), sign_up), some("id"));
+        assert_eq!(find(new, "", Some("typed"), reset), some("typed"));
+        // Unclear: the user fills it in. Not for a site that only asks for the password again.
+        assert_eq!(find(new, "", None, sign_up), some(""));
+        assert_eq!(find(new, "", None, sign_in), some(""));
+        assert_eq!(find(one_site, "", None, sign_in), None);
+        // A reset or change names an account only when exactly one is saved for this origin.
+        assert_eq!(find(one_site, "", None, reset), some("me"));
+        assert_eq!(find(one_site, "", None, change), some("me"));
+        assert_eq!(find(two, "", None, reset), some(""));
+        assert_eq!(find("https://www.one.test", "", None, reset), some(""));
+        // A sign-up whose account was not found is not the saved one's.
+        assert_eq!(find(one_site, "", None, sign_up), some(""));
+        // A change ignores an address that is not saved, such as an invited person's.
+        assert_eq!(find(two, "", Some("b"), change), some("b"));
+        assert_eq!(find(one_site, "", Some("friend"), change), some("me"));
     }
 
     #[test]

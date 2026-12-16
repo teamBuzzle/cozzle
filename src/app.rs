@@ -5436,7 +5436,7 @@ impl CozzleApp {
         }
     }
 
-    fn active_browser(&self) -> Option<Entity<Browser>> {
+    pub(crate) fn active_browser(&self) -> Option<Entity<Browser>> {
         self.workspaces
             .get(self.active_workspace)?
             .tabs

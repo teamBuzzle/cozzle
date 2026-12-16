@@ -10,6 +10,8 @@
 //! - `key cmd-\` 키 누르기
 //! - `type 글` 글자를 차례로 입력하기
 //! - `ime-mark text` / `ime-commit text` (macOS) what an input method sends the focused view: composed text (empty ends it) / committed text
+//! - `page-click x y [text]` (macOS) a left click given straight to the native view there, then committed text. AppKit keeps `os-down` and the keyboard from a page while the window is in the background
+//! - `load-html url file` (macOS) show the file in the active browser tab as if `url` had served it
 //! - `wait ms` 쉬기
 //! - `open path [line]` open a file in an editor tab
 //! - `sh 명령` 셸 명령 실행
@@ -339,6 +341,25 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     Some(word @ ("ime-mark" | "ime-commit")) => {
                         native::compose(line[word.len()..].trim(), word == "ime-commit");
                     }
+                    #[cfg(target_os = "macos")]
+                    Some("page-click") => {
+                        for kind in [native::Kind::Down, native::Kind::Up] {
+                            native::deliver(kind, at(1), Some(""));
+                            cx.background_executor().timer(Duration::from_millis(50)).await;
+                        }
+                        if let Some(text) = words.get(3) {
+                            native::deliver(native::Kind::Move, at(1), Some(text));
+                        }
+                    }
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("load-html") if words.len() == 3 => {
+                        let html = std::fs::read_to_string(words[2]).unwrap_or_default();
+                        let _ = this.update(cx, |app, cx| {
+                            if let Some(browser) = app.active_browser() {
+                                browser.read(cx).load_test_html(words[1], &html, cx);
+                            }
+                        });
+                    }
                     // 화면을 찍지 않고 터미널 설정 화면·열린 터미널의 상태를 JSON으로 남긴다.
                     Some("dump-terminal") => {
                         let path = line["dump-terminal".len()..].trim().to_owned();
@@ -470,6 +491,12 @@ mod native {
     /// 뷰 메서드를 바로 부르면 그 나누는 단계를 건너뛴다. Quartz 이벤트(CGEventPost*)는 손쉬운 사용 권한을
     /// 묻고, HID로 보내면 사용자 커서가 움직여 쓰지 않는다.
     pub fn send(kind: Kind, position: Point<Pixels>) {
+        deliver(kind, position, None);
+    }
+
+    /// `send`, or with `direct` given to the view at `position` itself: a left press, a release, or
+    /// for a move the text.
+    pub fn deliver(kind: Kind, position: Point<Pixels>, direct: Option<&str>) {
         let Some(window) = main_window() else {
             eprintln!("os 입력: 창이 없습니다");
             return;
@@ -528,6 +555,22 @@ mod native {
             let Some(event) = event.and_then(|e| crate::browser::with_button(e, number)) else {
                 return;
             };
+            if let (Some(text), Some(target)) = (direct, &target) {
+                match kind {
+                    Kind::Down => {
+                        let _: () = msg_send![target, mouseDown: &*event];
+                    }
+                    Kind::Up => {
+                        let _: () = msg_send![target, mouseUp: &*event];
+                    }
+                    _ => {
+                        let text = objc2_foundation::NSString::from_str(text);
+                        let none = objc2_foundation::NSRange::new(isize::MAX as usize, 0);
+                        let _: () = msg_send![target, insertText: &*text, replacementRange: none];
+                    }
+                }
+                return;
+            }
             // 단추 없는 움직임은 AppKit이 실제 커서로 추적 영역을 따져 그 영역 주인 모두에게 보내므로, 대기열에
             // 넣으면 아무 뷰도 받지 않는다. 창 전체 추적 영역을 둔 앱 뷰와 그 자리 뷰(웹뷰 등)에 바로 준다.
             if let Kind::Move = kind {
