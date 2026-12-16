@@ -668,7 +668,9 @@ mod ui_tests {
     fn an_unanswered_request_ends_without_the_change(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("set-timeout");
         let (app, tab) = open(cx, &repo);
-        let rx = app.command_later(cx, Some(tab), &["settings", "set", "auditLogPath", "/tmp/x"]);
+        // Absolute on every system, or the command is refused before it asks.
+        let path = repo.work.join("x").to_string_lossy().into_owned();
+        let rx = app.command_later(cx, Some(tab), &["settings", "set", "auditLogPath", &path]);
         // The card was held as long as a command waits, and nobody answered.
         app.act(cx, |a, _, _| a.release_asks());
         test_ui::settle(cx, app.window);
