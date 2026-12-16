@@ -170,8 +170,10 @@ mod mac {
 
     /// The default store, or the store with this identifier.
     fn store_by_id(id: Option<[u8; 16]>) -> Option<Retained<AnyObject>> {
+        // WebKit ends the process when it starts on another thread, as in UI tests.
+        objc2::MainThreadMarker::new()?;
         let class = AnyClass::get(c"WKWebsiteDataStore")?;
-        // SAFETY: WebKit is linked by wry. Called on the main thread only; a named store is asked
+        // SAFETY: WebKit is linked by wry. This is the main thread; a named store is asked
         // for only where `browser_session::supported` passed (macOS 14+).
         unsafe {
             match id {

@@ -16,6 +16,7 @@ mod agent_config;
 // 플러그인·짧은 안내는 `cozzle` 명령만 쓴다.
 #[allow(dead_code)]
 mod agent_skill;
+mod cli_usage;
 mod agent_state;
 mod ai_edits;
 mod audit;
