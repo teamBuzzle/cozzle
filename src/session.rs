@@ -132,6 +132,8 @@ pub struct SavedTab {
     pub grants: Vec<String>,
     /// `Tab::agents`: agent tab ids and `agent_cli` ids, kept the same way as `spawned_by`.
     pub agents: Vec<(usize, &'static str)>,
+    /// `Tab::used`; its agent tab is kept the same way as `spawned_by`.
+    pub used: crate::workspace::Use,
 }
 
 /// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
@@ -246,6 +248,9 @@ fn to_json(saved: &Saved) -> Value {
                 "spawnedBy": tab.spawned_by,
                 "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
                 "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
+                "used": tab.used.made.then(|| json!({
+                    "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
+                })),
                 "repo": tab.repo,
                 "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
                 "continue": tab.cont,
@@ -353,6 +358,13 @@ fn from_json(value: &Value) -> Option<Saved> {
                                     Some((id, crate::agent_cli::by_id(a.get(1)?.as_str()?)?.id))
                                 })
                                 .collect(),
+                            used: crate::workspace::Use {
+                                made: tab["used"].is_object(),
+                                user: tab["used"]["user"].as_bool().unwrap_or(true),
+                                by: tab["used"]["by"].as_u64().map(|id| id as usize),
+                                at: tab["used"]["at"].as_u64().unwrap_or(0),
+                                held: tab["used"]["held"].as_str().map(str::to_owned),
+                            },
                         })
                     })
                     .collect(),
@@ -614,6 +626,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        used: Default::default(),
                     },
                     SavedTab {
                         id: None,
@@ -637,6 +650,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        used: Default::default(),
                     },
                     SavedTab {
                         id: None,
@@ -660,6 +674,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        used: Default::default(),
                     },
                     SavedTab {
                         id: None,
@@ -683,6 +698,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        used: Default::default(),
                     },
                 ],
             }],
@@ -808,6 +824,13 @@ mod tests {
             spawned_by: Some(7),
             grants: vec!["digest".into()],
             agents: vec![(7, "claude"), (9, "no-such-agent")],
+            used: crate::workspace::Use {
+                made: true,
+                user: false,
+                by: Some(7),
+                at: 5,
+                held: Some("https://a.test/form".into()),
+            },
         };
         let shell = Restore {
             scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
@@ -854,6 +877,11 @@ mod tests {
         assert_eq!(tabs[0].pty, Some(4));
         assert_eq!(tabs[0].size, Some((111, 45)));
         assert_eq!(tabs[0].spawned_by, Some(7), "the creating agent tab survives a restart");
+        assert_eq!((tabs[0].used.made, tabs[0].used.user, tabs[0].used.by), (true, false, Some(7)));
+        assert_eq!(tabs[0].used.held.as_deref(), Some("https://a.test/form"));
+        let old = json!({ "workspaces": [{ "root": "/", "tabs": [{ "kind": "terminal", "cwd": "/" }] }] });
+        let old = from_json(&old).expect("readable");
+        assert!(!old.workspaces[0].tabs[0].used.made, "a tab without the record is the user's");
         assert_eq!(tabs[0].grants, ["digest"]);
         assert_eq!(tabs[0].agents, vec![(7, "claude")], "the owning agent survives; unknown agents drop");
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
@@ -925,6 +953,7 @@ mod tests {
                     spawned_by: None,
                     grants: Vec::new(),
                     agents: Vec::new(),
+                    used: Default::default(),
                 }],
             }],
             active_workspace: 0,
