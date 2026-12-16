@@ -234,6 +234,7 @@
   "app.palette.placeholder": "コマンドを検索",
   "app.paste.confirm": "{lines} 行をペーストしますか？",
   "app.paste.detail": "各行がすぐに実行される可能性があります",
+  "app.paste.unsafe_name": "このファイル名は {shell} に安全に入力できません。名前を変更してもう一度お試しください。",
   "app.scope_words.created": ".cozzle/settings.json を作成しました",
   "app.scope_words.read_failed": "ファイルを読み込めないため無視します",
   "app.scope_words.reset": "全体の値を使う",

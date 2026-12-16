@@ -67,6 +67,19 @@ The name is chosen in this order:
 4. The program's file name, such as **htop**.
 5. **Terminal** while the shell is at its prompt.
 
+## Drop files onto a terminal
+
+1. Drag one or more files or folders from your file manager over a terminal. The terminal that will take them is highlighted, even if another pane has the focus.
+2. Drop them. Their quoted paths appear at the prompt, separated by spaces, and that terminal gets the focus. cozzle never presses Enter for you.
+
+| Where you drop | What happens |
+|---|---|
+| A shell | The paths are typed as arguments, quoted for the shell that is running: zsh, bash, sh, fish, Nushell, PowerShell or Command Prompt. |
+| Claude Code, Codex | The agent attaches an image from its path. Other files stay as paths in the prompt. |
+| A remote or container terminal | The paths on your computer are typed as they are. The file isn't copied, so the program there can't open it unless the same path exists. |
+
+In zsh and bash, a control character or line break in a file name is written as an escape such as `\012`, so a name can't press a key. If the shell has no safe way to write a name, cozzle types nothing and tells you to rename the file. That happens with control characters in other shells, and with two or more `%` in Command Prompt. Pasting copied files works the same way.
+
 ## Context menu
 
 Right-click in a terminal to open its menu. It opens even while a program that uses the mouse, such as Claude Code or Vim, is running.[^term-link]
@@ -77,7 +90,7 @@ Right-click in a terminal to open its menu. It opens even while a program that u
 | Item | Key | What it does |
 |---|---|---|
 | Copy | `⌘C` | Copies the selection. Dimmed when nothing is selected. |
-| Paste | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so Claude Code or Codex can read it (nothing is sent to a plain shell), files paste as quoted paths. |
+| Paste | `⌘V` | Same as `⌘V`: text is pasted (multi-line text asks first), an image sends `Ctrl+V` so Claude Code or Codex can read it (nothing is sent to a plain shell), files paste as [quoted paths](#drop-files-onto-a-terminal). |
 | Select All | `⌘A` | Selects the screen. |
 | Clear | `⌘K` | Sends form feed, which clears the screen in most shells. |
 | Find… | `⌘F` | Opens the [find bar](#find-in-the-terminal). |
