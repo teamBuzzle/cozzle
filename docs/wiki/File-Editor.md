@@ -23,6 +23,9 @@ sources:
   - id: blame
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/blame.rs
     title: "src/blame.rs"
+  - id: media
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/media.rs
+    title: "src/media.rs"
 ---
 
 English | [한국어](File-Editor-ko.md)
@@ -46,8 +49,33 @@ cozzle open src/app.rs --line 120 # cursor on line 120
 
 - If the file is already open, cozzle switches to that tab instead of opening a new one.
 - The tab opens in the workspace that contains the file. If no workspace contains it, it opens in the current workspace.
-- Files up to 20 MB open for editing. Files from 20 MB to 50 MB open read-only, with a bar above the text that says so; language servers do not start for them. Bigger files and files that are not UTF-8 text (images, binaries) do not open. A notification gives the reason.[^readme]
+- Files up to 20 MB open for editing. Files from 20 MB to 50 MB open read-only, with a bar above the text that says so; language servers do not start for them. Bigger files and files that are not UTF-8 text do not open, except [images](#view-an-image). A notification gives the reason.[^readme]
 - Files over 1 MB open with soft wrap off, so they show at once; turn it on with `⌥Z` (`Alt+Z`) if you need it.
+
+## View an image
+
+Open an image the same way as any file. It shows in a viewer, scaled to fit the pane.
+
+| Format | macOS | Linux | Windows |
+|---|---|---|---|
+| PNG, JPEG, GIF, WebP, SVG, BMP, ICO, TIFF | Yes | Yes | Yes |
+| HEIC, AVIF | Yes, with the system's decoder | When the system's image library has a decoder for it | No |
+
+Animated GIF, WebP and PNG files play.
+
+| Action | Mouse | Key |
+|---|---|---|
+| Zoom | `⌘` (`Ctrl`) + scroll, pinch, or the − and + buttons | `+`, `-` |
+| Fit to the pane | **Fit** | `0` |
+| Actual size | **Actual Size** | `1` |
+| Move around | Drag or scroll | Arrow keys |
+
+The bar under the image shows the file name, format, dimensions, size and date changed. Click it to fold the details below it: title, description, author, copyright, keywords, date taken, location, camera, lens, exposure, color depth and color profile. Only details the file has are listed. [`cozzle media info <file>`](Cozzle-CLI.md#other-commands) prints them too.
+
+- An SVG opens as a picture. Choose **Edit** at the top right, or press `⇧⌘V` (`Ctrl+Shift+V`), to change its text. cozzle doesn't run scripts in an SVG or load files it points to. An SVG that takes too much memory or time isn't previewed; use **Edit** for it.
+- When another program changes the file, the picture updates.
+- cozzle draws an image over 8192 pixels on a side from a reduced copy, and doesn't show one that needs more than 512 MB of memory. A longer animation plays as many of its first frames as fit in that.
+- An empty, damaged or unsupported file says so, with **Open in Default App**. Images in a [remote folder](Workspaces-and-Tabs.md) don't open yet.
 
 ## Move around
 

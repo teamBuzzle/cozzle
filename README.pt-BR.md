@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/cozzle/releases). O app não é assinado com um Apple Developer ID, então o macOS bloqueia a primeira abertura, e a partir do macOS 15 clicar com o botão direito → Abrir não resolve mais. O comando de instalação e o Homebrew evitam isso porque removem o atributo de quarentena do download. Com o `.dmg`, tente abrir o cozzle uma vez, depois vá em Ajustes do Sistema → Privacidade e Segurança e clique em **Abrir Mesmo Assim**, ou rode `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1). O mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode de novo ou clique em **Atualizar Agora** no cartão de atualização, que substitui os dois arquivos no lugar.
+**Linux** (x86_64 e aarch64; glibc 2.39 ou mais recente, como Ubuntu 24.04, com WebKitGTK 4.1). O mesmo comando coloca `cozzle` e `cozzle-cli` em `~/.local/bin` e uma entrada de menu em `~/.local/share/applications`. Para atualizar, rode de novo ou clique em **Atualizar Agora** no cartão de atualização, que substitui os dois arquivos no lugar. Para instalar para todos os usuários com o gerenciador de pacotes, baixe o `.deb` (Ubuntu 24.04 ou mais recente, Debian 13) ou o `.rpm` (Fedora 44 ou mais recente) em [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) e rode `sudo apt install ./cozzle_*.deb` ou `sudo dnf install ./cozzle-*.rpm` ([detalhes](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
 
 **Windows** (x86_64). Baixe `cozzle-v<versão>-windows-x86_64.zip` em [Releases](https://github.com/teamBuzzle/cozzle/releases), descompacte e rode `cozzle.exe`. Os binários não têm assinatura de código, então o SmartScreen pode avisar na primeira execução (Mais informações → Executar assim mesmo).
 
@@ -138,6 +138,8 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Teclas do Vim opcionais e um depurador para Python e para C, C++, Rust e Swift.</li>
         <li>Quem alterou a linha do cursor, quando e em qual commit.</li>
         <li>Arquivos de até 20 MB abrem para edição e até 50 MB em somente leitura; a quebra de linhas longas e os servidores de linguagem desligam onde deixariam a digitação lenta.</li>
+        <li>As imagens abrem em um visualizador com zoom, animação e detalhes: dimensões, cor, câmera, data e local. Um SVG alterna entre imagem e texto.</li>
+        <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Os erros vêm em linguagem simples e com uma saída: <b>Recarregar do disco</b> ou <b>Manter minhas alterações</b> quando um arquivo mudou no disco, <b>Tentar novamente</b> quando um salvamento falha. Abas não salvas ficam marcadas e perguntam antes de fechar.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md">Mais →</a></p>
