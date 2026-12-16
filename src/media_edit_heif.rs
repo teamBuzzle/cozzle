@@ -320,9 +320,6 @@ pub fn fields(file: &[u8]) -> meta::Fields {
 
 /// Changes the details of the picture that is shown, or with the place, of every picture in the file.
 pub fn edit(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
-    if old.get(4..8) != Some(b"ftyp") {
-        return Err("the content is not HEIC or AVIF".into());
-    }
     let mut heif = Heif::parse(old).ok_or(UNREADABLE)?;
     if heif.others.iter().any(|(kind, _)| matches!(*kind, b"moov" | b"moof")) {
         return Err("this file holds a sequence of pictures, which cozzle cannot change; nothing was changed".into());
@@ -762,6 +759,19 @@ mod tests {
             assert!(contains(iprp, &[0, 3, 2, 0x81, 0x83]));
             assert_eq!(edit(&new, &remove(&["location"])).map(|again| pictures(&again)), Ok(pictures(&old)));
         }
+    }
+
+    #[test]
+    fn the_content_decides_under_any_name() {
+        let path = std::env::temp_dir().join(format!("cozzle-{}.jpg", crate::ipc::token()));
+        std::fs::write(&path, sample()).expect("temp dir is writable");
+        let root = path.parent().expect("a folder");
+        let flags = [(crate::media_edit::FOR_GOOD.to_owned(), String::new())].into();
+        let words = words(&["remove", path.to_str().expect("utf-8"), "location"]);
+        let done = crate::media_edit::command(&words, &flags, root, |_, _| Err("not asked".into()));
+        let new = std::fs::read(&path).expect("reads");
+        std::fs::remove_file(&path).expect("own file");
+        assert!(done.is_ok() && !contains(&new, b"Seou"), "{done:?}");
     }
 
     #[test]

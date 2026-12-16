@@ -208,9 +208,7 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
             return Err("the file is too large to edit".into());
         }
         temp.read_to_end(&mut old).map_err(text)?;
-        // The content decides: phones and transfers often give a HEIC file the name of a JPEG.
-        let is_heif = old.get(4..8) == Some(b"ftyp");
-        let new = if is_heif { crate::media_edit_heif::edit(&old, edit)? } else { image(&old, edit)? };
+        let new = image(&old, edit)?;
         temp.seek(SeekFrom::Start(0)).map_err(text)?;
         temp.set_len(0).map_err(text)?;
         temp.write_all(&new).map_err(text)
@@ -334,6 +332,10 @@ fn replace(path: &Path, trash: Option<Trash>, write: impl FnOnce(&mut std::fs::F
 }
 
 fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
+    // Phones and transfers often give such a file the name of a JPEG.
+    if old.get(4..8) == Some(b"ftyp") {
+        return crate::media_edit_heif::edit(old, edit);
+    }
     let format = image::guess_format(old).map_err(|_| DAMAGED)?;
     let new = if edit.drops_place() {
         let parts = harmless(old, format, edit.is_all)?;
@@ -368,6 +370,13 @@ fn write(old: &[u8], format: ImageFormat, edit: &Edit) -> Result<Vec<u8>> {
 
 const UNREADABLE: &str = "cozzle cannot read this kind of picture, so it cannot check the result; nothing was changed";
 
+fn unread(error: image::ImageError) -> &'static str {
+    match error {
+        image::ImageError::Unsupported(_) => UNREADABLE,
+        _ => DAMAGED,
+    }
+}
+
 fn bare_profile(old: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
     const TABLES: &str = "this file has a color profile that cozzle cannot check for a location; nothing was changed";
     old.map(|old| crate::media_profile::bare(&old).ok_or_else(|| TABLES.to_owned())).transpose()
@@ -379,7 +388,7 @@ type Parts = (meta::Fields, Option<Vec<u8>>, Option<Vec<u8>>);
 fn harmless(old: &[u8], format: ImageFormat, is_all: bool) -> Result<Parts> {
     let mut reader = ImageReader::with_format(Cursor::new(old), format);
     reader.limits(crate::media::limits());
-    let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
+    let mut decoder = reader.into_decoder().map_err(unread)?;
     let mut fields = meta::Fields::new();
     crate::media::describe(&mut decoder, format, old, &mut fields);
     let block = decoder.exif_metadata().ok().flatten();
@@ -425,13 +434,10 @@ fn profile_names_place(bytes: &[u8], format: ImageFormat) -> Result<bool> {
 fn pixels(bytes: &[u8], format: ImageFormat) -> Result<(DynamicImage, Option<Vec<u8>>, u8)> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(crate::media::limits());
-    let mut decoder = reader.into_decoder().map_err(|_| DAMAGED)?;
+    let mut decoder = reader.into_decoder().map_err(unread)?;
     let profile = decoder.icc_profile().ok().flatten();
     let turn = decoder.orientation().map_or(1, |o| o.to_exif());
-    let picture = DynamicImage::from_decoder(decoder).map_err(|error| match error {
-        image::ImageError::Unsupported(_) => UNREADABLE,
-        _ => DAMAGED,
-    })?;
+    let picture = DynamicImage::from_decoder(decoder).map_err(unread)?;
     Ok((picture, profile, turn))
 }
 
@@ -1890,7 +1896,7 @@ pub mod tests {
         let segment = |marker: u8, body: &[u8]| [&[0xff, marker], &(body.len() as u16 + 2).to_be_bytes()[..], body].concat();
         // A list of pictures, then IPTC with a checksum that goes, and the second picture behind the first.
         let item = |id: u8, body: &[u8]| [&b"8BIM\x04"[..], &[id, 0, 0], &(body.len() as u32).to_be_bytes(), body].concat();
-        let notes = [IRB_HEAD, &item(4, b"\x1c\x02\x05\0\x03Old\0"), &item(0x25, &[7; 16])].concat();
+        let notes = [IRB_HEAD, &item(4, b"\x1c\x02\x05\0\x03Old"), &item(0x25, &[7; 16])].concat();
         let extra = [&segment(0xe2, b"MPF\0list")[..], &segment(0xed, &notes)].concat();
         let photo = [&jpeg[..2], &extra, &jpeg[2..], jpeg, b"SEFH\0Seoul SEFT"].concat();
         let place_of_second = |file: &[u8]| {
@@ -1905,7 +1911,8 @@ pub mod tests {
         }
         assert!(image(&photo, &remove(&["location"])).unwrap_err().contains(DROP_HDR));
         let new = image(&photo, &Edit { drops_hdr: true, ..remove(&["location"]) }).expect("edits");
-        assert!(!contains(&new, b"MPF") && !contains(&new, b"Seoul") && new.len() < photo.len() - jpeg.len());
+        assert!(!contains(&new, b"MPF") && !contains(&new, b"Seoul"));
+        assert_eq!(new.windows(3).filter(|w| *w == [0xff, 0xd8, 0xff]).count(), 1, "only the first picture");
 
         // EXIF that asks for a turn, with the head some programs write in front.
         let turned = meta::directory(8, &[(0x0112, 3, vec![6, 0])]).expect("a directory");
