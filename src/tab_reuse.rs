@@ -419,6 +419,9 @@ mod ui_tests {
         assert_eq!(reused, false);
         let (fresh, _) = new_tab(&app, cx, agent, &[]);
         assert_ne!(fresh, tab, "used a moment ago: its command may not have started");
+        if cfg!(windows) {
+            return; // A shell there is not moved to another folder: a new tab opens.
+        }
         rest(&app, cx, tab);
         let dir = repo.work.join("a b");
         std::fs::create_dir_all(&dir).unwrap();
