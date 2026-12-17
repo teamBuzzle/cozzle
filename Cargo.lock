@@ -1463,6 +1463,7 @@ dependencies = [
  "regex",
  "resvg 0.46.0",
  "ring",
+ "rustix",
  "ruzstd",
  "security-framework",
  "serde_json",

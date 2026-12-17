@@ -106,6 +106,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
     ("tab move", &["--pane", "--index"]),
     ("ssh open", &["--sftp", "--focus"]),
+    ("ssh get", &["--replace", "--keep-both"]),
+    ("ssh put", &["--replace", "--keep-both"]),
     ("ssh add", SSH_LOGIN),
     ("ssh edit", SSH_LOGIN),
     ("workspace move", &["--index"]),

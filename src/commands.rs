@@ -232,6 +232,7 @@ pub(super) fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Graph => "graph",
         TabKind::Editor => "editor",
         TabKind::Subagent => "subagent",
+        TabKind::Files => "files",
     }
 }
 

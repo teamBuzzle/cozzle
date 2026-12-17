@@ -129,8 +129,10 @@ shot = ["gpui-cn/test-support"]
 # `--features chromium-engine,cef/dox` type-checks without them.
 chromium-engine = ["dep:cef"]
 
+# `rustix` opens files below an open folder without following links (`safe_dir`). Already in Cargo.lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 # Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
 # (`js_dialogs_gtk`, WebKitGTK 2.40+), in the versions wry already uses; `png` writes the capture and

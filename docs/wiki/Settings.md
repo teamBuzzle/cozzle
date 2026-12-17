@@ -129,7 +129,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 
 ### SSH logins
 
-**Terminal → SSH logins** keeps the servers you sign in to. Each row has **Connect** and icons for **SFTP**, **Test**, **Edit** and **Delete**. Point at an icon to see its name.[^ssh-logins]
+**Terminal → SSH logins** keeps the servers you sign in to. Each row has **Connect** and icons for **SFTP**, **Test**, **Edit** and **Delete**. Point at an icon to see its name. **SFTP** opens the server's [files](Workspaces-and-Tabs.md#files-on-a-server). A tab opened with a saved login signs in on its own, even if another terminal is already connected to that server. In a remote folder, the panels then use the newest terminal's connection.[^ssh-logins]
 
 1. Click **Add**. To fill the form from a `Host` in `~/.ssh/config`, click **From SSH config**. cozzle only reads that file.
 2. Enter the host and user, and choose how to sign in.

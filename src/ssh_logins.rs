@@ -130,6 +130,10 @@ impl SshLogin {
         }
     }
 
+    pub fn is_same_but_name(&self, other: &SshLogin) -> bool {
+        *self == SshLogin { name: self.name.clone(), ..other.clone() }
+    }
+
     /// Whether signing in needs a secret from cozzle. Otherwise ssh runs as the user set it up.
     pub fn has_secret(&self) -> bool {
         match self.method {
@@ -461,11 +465,16 @@ fn upsert_now(old: Option<&SshLogin>, login: SshLogin, secret: Option<&str>) -> 
             && !others().any(|l| l.has_secret() && l.dest() == b.dest())
     });
     crate::ssh_auth::forget(&login.dest());
+    let replaced = at.map(|i| list[i].clone()).filter(|old| !old.is_same_but_name(&login));
     match at {
         Some(i) => list[i] = login,
         None => list.push(login),
     }
     save(&list)?;
+    if let Some(old) = replaced {
+        crate::ssh_auth::forget(&old.dest());
+        crate::remote::stop_sharing(&old.target());
+    }
     // Last, so that an error here leaves no new login without its row.
     gone.map_or(Ok(()), |gone| crate::logins::ssh_secret_delete(&account(&gone.dest())))
 }
@@ -486,7 +495,9 @@ fn remove_now(gone: &SshLogin) -> Result<(), String> {
         crate::logins::ssh_secret_delete(&account(&login.dest()))?;
     }
     crate::ssh_auth::forget(&login.dest());
-    save(&list)
+    save(&list)?;
+    crate::remote::stop_sharing(&login.target());
+    Ok(())
 }
 
 /// The list for agents: no secret, and not the key's path.

@@ -138,6 +138,8 @@ mod problems_view;
 use lsp_view::PaletteList;
 #[path = "remote_view.rs"]
 mod remote_view;
+#[path = "sftp_tab.rs"]
+mod sftp_tab;
 #[path = "ssh_view.rs"]
 mod ssh_view;
 #[path = "worktree_view.rs"]
@@ -3316,6 +3318,7 @@ impl CozzleApp {
                 browser.read(cx).reload(cx);
             }));
         }
+        entries.extend(self.files_entry(workspace));
         entries.extend(path_entries(cwd, None, tr("app.menu.copy_cwd")));
         entries.push(item(tr("shortcuts.copy_tab_id"), move |this: &mut Self, _, cx| {
             this.copy_tab_id(id, cx)
@@ -3434,6 +3437,7 @@ impl CozzleApp {
                 )
             })
             .collect();
+        entries.extend(self.files_entry(workspace));
         entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
         entries.extend(path_entries(root, None, tr("common.copy_path")));
@@ -5422,6 +5426,7 @@ impl CozzleApp {
                 }
                 return;
             }
+            Some(tab) if tab.files.is_some() => tab.files.as_ref().map(|f| f.read(cx).focus_target(cx)),
             Some(tab) if shown_media(tab).is_some() => {
                 shown_media(tab).map(|m| m.read(cx).focus.clone())
             }
@@ -5509,6 +5514,7 @@ impl CozzleApp {
             Some(_) => serde_json::json!({ "tab": "graph", "graph": null }),
             None => serde_json::json!({
                 "tab": tab.map(|t| t.title.clone()),
+                "files": tab.and_then(|t| t.files.as_ref()).map(|f| f.read(cx).debug_json()),
                 "active_tab": self.active_tab,
                 "tabs": self.workspaces.get(self.active_workspace).map(|ws| ws.tabs.len()),
             }),
@@ -5610,6 +5616,7 @@ impl Render for CozzleApp {
         self.run_issue_queue(window, cx);
         self.ensure_terminal(window, cx);
         self.ensure_graph(cx);
+        self.ensure_files(window, cx);
         self.watch_graphs(cx);
         self.prepare_source_control(window, cx);
         self.ensure_browser(window, cx);
@@ -6047,6 +6054,7 @@ fn tab_icon(kind: TabKind) -> (&'static str, Rgba) {
         TabKind::Graph => ("git-graph", theme::graph()),
         TabKind::Editor => ("file-code", theme::text_secondary()),
         TabKind::Subagent => ("bot", theme::claude()),
+        TabKind::Files => ("folder-sync", theme::text_secondary()),
     }
 }
 
@@ -6473,7 +6481,7 @@ fn kind_hint(kind: TabKind) -> Option<String> {
         TabKind::Shell => tr("shortcuts.new_terminal_tab"),
         TabKind::Browser => tr("shortcuts.new_browser_tab"),
         TabKind::Graph => tr("shortcuts.new_graph_tab"),
-        TabKind::Editor | TabKind::Subagent => return None,
+        TabKind::Editor | TabKind::Subagent | TabKind::Files => return None,
     })
 }
 
@@ -8036,6 +8044,9 @@ impl CozzleApp {
         }
         if tab.kind == TabKind::Subagent {
             return self.render_subagent(tab, cx);
+        }
+        if let Some(files) = &tab.files {
+            return div().flex_1().min_h(px(0.)).child(files.clone()).into_any_element();
         }
         if let Some(terminal) = &tab.terminal {
             let (menu_terminal, tab_id) = (terminal.clone(), tab.id);

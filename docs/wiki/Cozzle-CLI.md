@@ -329,6 +329,9 @@ cozzle browser login never [--site <origin> [--off]]  # sites where cozzle never
 ```
 cozzle ssh list                         # name, host, port, user, method; no secrets
 cozzle ssh open <name> [--sftp] [--focus]
+cozzle ssh ls <name> [path]
+cozzle ssh get <name> <remote path> [folder] [--replace | --keep-both]
+cozzle ssh put <name> <file or folder> [remote folder] [--replace | --keep-both]
 printf '%s' "$PASSWORD" | cozzle ssh add --name <name> --host <host> --user <user> [--port 22] [--jump user@host:port] --password-stdin
 cozzle ssh add --name <name> --host <host> --user <user> --key <file> | --agent-key
 cozzle ssh edit <name> [--name …] [--host …] [--port …] [--user …] [--jump …] [--key …] [--agent-key] [--password-stdin]
@@ -336,7 +339,10 @@ cozzle ssh remove <name>
 ```
 
 - `open` opens a terminal (or `sftp`) tab and prints its `id`. cozzle signs in; the command never returns the secret.
-- `open`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
+- `ls`, `get` and `put` work over SFTP in a [Files tab](Workspaces-and-Tabs.md#files-on-a-server), which you can watch and stop. The card shows the server and both paths, and what happens to files that are already there. Without `--replace` or `--keep-both`, `get` and `put` stop at a name that exists.
+- `get` and `put` read and write only inside the workspace folder, and never in `.git`. Put a path with spaces in quotes. `~/` is the home folder on the server.
+- `get` and `put` print the `path`, the number of `files` and `bytes`, and what was `skipped`.
+- `open`, `ls`, `get`, `put`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
 - Other commands that start a saved login, such as `tab new` or `tab select` in a remote workspace, ask in the same way.
 - With `--key`, `--password-stdin` gives the key's passphrase. Secrets in arguments are refused.
 - Changing the host, port, user or method needs the secret again.

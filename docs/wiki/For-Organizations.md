@@ -196,7 +196,8 @@ One JSON object per line:
 | `cli.action` | `action` | A command runs an app action (`cozzle action run`) |
 | `tab.input` | `target` (tab id), `kind` (`text`, `keys`, `clear`), `decision` (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | An agent types into a terminal tab (`cozzle tab run`, `send`, `clear`); the text is never logged |
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
-| `ssh.sign_in` | `login` (name), `destination` (`user@host:port`), `agent` (`true` when an agent opened it) | A terminal, `sftp` tab or test signs in with a saved secret. Background sign-ins of a remote folder on Windows are not recorded one by one |
+| `ssh.sign_in` | `login` (name), `destination` (`user@host:port`), `agent` (`true` when an agent opened it) | A terminal, SFTP connection or test signs in with a saved secret. Background sign-ins of a remote folder on Windows are not recorded one by one |
+| `ssh.files` | `what` (`ls`, `get`, `put`), `login`, `destination`, `remote` and `local` paths, `existing` (`replace`, `keep-both`, `none`), `decision` (`allowed_once`, `denied`, `unanswered`) | An agent asks to list or copy files with `cozzle ssh` |
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |

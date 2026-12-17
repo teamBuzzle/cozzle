@@ -212,7 +212,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 
 **Remote-Ordner und Container**
 - **Remote-Ordner öffnen …** öffnet `benutzer@host:/pfad` über das `ssh` deines Systems. Terminals und Agenten laufen auf diesem Host und verbinden sich nach einem Neustart wieder, und die Panels Dateien, Suche und Versionskontrolle, der Dateieditor und der Git-Graph arbeiten über dieselbe Verbindung auf dem Server ([Details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
-- **SSH-Anmeldungen** (Einstellungen → Terminal) melden dich ohne Tippen auf deinen Servern an, im Terminal und mit `sftp`. Passwörter und Schlüssel-Passphrasen bleiben im macOS-Schlüsselbund oder im verschlüsselten Tresor, und Agenten brauchen deine Zustimmung ([Details](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)).
+- **SSH-Anmeldungen** (Einstellungen → Terminal) melden dich ohne Tippen auf deinen Servern an, im Terminal und für Dateien. Der Dateien-Tab lädt über SFTP hoch und herunter: Dateien hineinziehen, den Fortschritt sehen und wählen, was bei gleichem Namen passiert. Passwörter und Schlüssel-Passphrasen bleiben im macOS-Schlüsselbund oder im verschlüsselten Tresor, und Agenten brauchen deine Zustimmung ([Details](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)).
 - **Neuer Agent im Container** führt Claude Code oder Codex in `docker` oder `podman` aus, nur mit dem Workspace-Ordner eingebunden: kein Home-Ordner, keine SSH-Schlüssel, keine anderen Repositorys, alle Capabilities entzogen, und die Anmeldung bleibt in einem Volume ([Details](docs/wiki/Agent-Containers.md)).
 
 **Suche** ([Details](docs/wiki/Side-Panels.md#search))

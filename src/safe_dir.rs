@@ -1,0 +1,420 @@
+//! A folder that stays the one that was opened, and the files below it, reached without following links.
+//!
+//! A path that was checked can lead elsewhere a moment later, when a program puts a link in its place. So
+//! nothing here goes back to the path: on macOS and Linux every step starts at the open folder. Windows has
+//! no such calls in its public interface; there the open folder cannot be moved or removed, and what was
+//! opened in it has to be where its name says.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+use crate::sftp::Kind;
+
+/// What is at a name itself, with its size.
+pub struct Found {
+    pub kind: Kind,
+    pub size: u64,
+}
+
+pub use imp::SafeDir;
+
+impl SafeDir {
+    /// The folder `rel` below this one, with `/` between the names. Empty for this folder itself.
+    pub fn folder(&self, rel: &str) -> io::Result<SafeDir> {
+        let mut dir = self.again()?;
+        for name in rel.split('/').filter(|n| !n.is_empty()) {
+            dir = dir.child(name)?;
+        }
+        Ok(dir)
+    }
+
+    /// What is in this folder.
+    pub fn entries(&self) -> io::Result<Vec<(OsString, Found)>> {
+        let mut all = Vec::new();
+        for name in self.names()? {
+            // None: removed since.
+            if let Some(found) = self.find(&name)? {
+                all.push((name, found));
+            }
+        }
+        Ok(all)
+    }
+
+    /// Opens a plain file to read it.
+    pub fn read(&self, name: &OsStr) -> io::Result<File> {
+        let file = self.open_to_read(name)?;
+        match file.metadata()?.is_file() {
+            true => Ok(file),
+            false => Err(io::Error::new(ErrorKind::InvalidInput, "not a plain file")),
+        }
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    use super::*;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fchmod, mkdirat, openat, renameat, statat, unlinkat};
+    use rustix::io::Errno;
+
+    pub struct SafeDir(OwnedFd);
+
+    /// A folder to go through. Linux does not need the right to list it for that.
+    #[cfg(target_os = "linux")]
+    const STEP: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+    #[cfg(not(target_os = "linux"))]
+    const STEP: OFlags = OFlags::DIRECTORY.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+
+    impl SafeDir {
+        /// Opens the folder at the absolute `path`. Fails if any part of it is a link.
+        #[cfg(target_os = "macos")]
+        pub fn open(path: &Path) -> io::Result<Self> {
+            // Step by step would need the right to list every folder on the way.
+            let flags = OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::from_bits_retain(libc::O_NOFOLLOW_ANY as _);
+            Ok(Self(rustix::fs::open(path, flags, Mode::empty())?))
+        }
+
+        /// Opens the folder at the absolute `path`. Fails if any part of it is a link.
+        #[cfg(not(target_os = "macos"))]
+        pub fn open(path: &Path) -> io::Result<Self> {
+            use std::path::Component;
+            let mut dir = Self(rustix::fs::open("/", STEP, Mode::empty())?);
+            for part in path.components() {
+                dir = match part {
+                    Component::RootDir => dir,
+                    Component::Normal(name) => dir.child(name)?,
+                    _ => return Err(ErrorKind::InvalidInput.into()),
+                };
+            }
+            Ok(dir)
+        }
+
+        pub(super) fn again(&self) -> io::Result<Self> {
+            Ok(Self(self.0.try_clone()?))
+        }
+
+        pub(super) fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
+            Ok(Self(openat(&self.0, name.as_ref(), STEP, Mode::empty())?))
+        }
+
+        pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+            let mut names = Vec::new();
+            for entry in Dir::read_from(&self.0)? {
+                let name = OsStr::from_bytes(entry?.file_name().to_bytes()).to_owned();
+                if name != "." && name != ".." {
+                    names.push(name);
+                }
+            }
+            Ok(names)
+        }
+
+        pub fn find(&self, name: &OsStr) -> io::Result<Option<Found>> {
+            let stat = match statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Err(Errno::NOENT) => return Ok(None),
+                stat => stat?,
+            };
+            let kind = match FileType::from_raw_mode(stat.st_mode as _) {
+                FileType::Directory => Kind::Folder,
+                FileType::RegularFile => Kind::File,
+                FileType::Symlink => Kind::Link,
+                _ => Kind::Special,
+            };
+            Ok(Some(Found { kind, size: u64::try_from(stat.st_size).unwrap_or(0) }))
+        }
+
+        pub(super) fn open_to_read(&self, name: &OsStr) -> io::Result<File> {
+            // Opening a pipe would wait for its other end.
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            Ok(openat(&self.0, name, flags, Mode::empty())?.into())
+        }
+
+        pub fn create_new(&self, name: &OsStr) -> io::Result<File> {
+            self.create(name, 0o666)
+        }
+
+        /// A new file that only the user can read.
+        pub fn create_private(&self, name: &OsStr) -> io::Result<File> {
+            self.create(name, 0o600)
+        }
+
+        /// Gives `file` the rights of the plain file `name`. A file that cannot have them stays as it is.
+        pub fn copy_mode(&self, name: &OsStr, file: &File) {
+            let Ok(old) = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW) else { return };
+            if FileType::from_raw_mode(old.st_mode as _) == FileType::RegularFile {
+                let _ = fchmod(file, Mode::from_raw_mode(old.st_mode as _) & Mode::from_raw_mode(0o777));
+            }
+        }
+
+        fn create(&self, name: &OsStr, mode: u16) -> io::Result<File> {
+            let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            Ok(openat(&self.0, name, flags, Mode::from_raw_mode(mode as _))?.into())
+        }
+
+        pub fn create_dir(&self, name: &OsStr) -> io::Result<()> {
+            Ok(mkdirat(&self.0, name, Mode::from_raw_mode(0o777))?)
+        }
+
+        /// Replaces what has the name `to`, a link itself and not what it leads to.
+        pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            Ok(renameat(&self.0, from, &self.0, to)?)
+        }
+
+        pub fn remove(&self, name: &OsStr) -> io::Result<()> {
+            Ok(unlinkat(&self.0, name, AtFlags::empty())?)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFinalPathNameByHandleW, SetFileInformationByHandle,
+    };
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+
+    pub struct SafeDir {
+        path: PathBuf,
+        /// Open without the right for others to move or remove the folder.
+        _held: File,
+    }
+
+    /// Where an open file or folder is.
+    fn place(file: &File) -> io::Result<PathBuf> {
+        let mut path = vec![0u16; 1024];
+        loop {
+            // SAFETY: an open handle, and a buffer of the given length.
+            let size = unsafe {
+                GetFinalPathNameByHandleW(file.as_raw_handle(), path.as_mut_ptr(), path.len() as u32, FILE_NAME_NORMALIZED)
+            } as usize;
+            match size {
+                0 => return Err(io::Error::last_os_error()),
+                _ if size < path.len() => return Ok(OsString::from_wide(&path[..size]).into()),
+                // With the final zero.
+                _ => path.resize(size, 0),
+            }
+        }
+    }
+
+    /// Removes the new file itself, wherever it is.
+    fn discard(file: &File) {
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true as _ };
+        // SAFETY: an open handle, and a struct of the size the call expects.
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            );
+        }
+    }
+
+    /// Fails unless the open `file` is where `path` says and no link led to it. The case may differ: Windows
+    /// does not tell names apart by it.
+    fn is_at(file: &File, path: &Path) -> io::Result<()> {
+        let real = place(file)?;
+        let low = |path: &Path| dunce::simplified(path).to_string_lossy().to_lowercase();
+        match low(&real) == low(path) {
+            true => Ok(()),
+            false => Err(io::Error::new(ErrorKind::InvalidInput, "a link is in the way")),
+        }
+    }
+
+    fn hold(path: &Path, flags: u32) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(flags | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+    }
+
+    impl SafeDir {
+        /// Opens the folder at the absolute `path`. Fails if any part of it is a link.
+        pub fn open(path: &Path) -> io::Result<Self> {
+            let held = hold(path, FILE_FLAG_BACKUP_SEMANTICS)?;
+            if !held.metadata()?.file_type().is_dir() {
+                return Err(ErrorKind::NotADirectory.into());
+            }
+            // After it is held, so that the answer stays true.
+            is_at(&held, path)?;
+            Ok(Self { path: path.to_owned(), _held: held })
+        }
+
+        pub(super) fn again(&self) -> io::Result<Self> {
+            Self::open(&self.path)
+        }
+
+        pub(super) fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
+            Self::open(&self.path.join(name.as_ref()))
+        }
+
+        pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+            fs::read_dir(&self.path)?.map(|entry| Ok(entry?.file_name())).collect()
+        }
+
+        pub fn find(&self, name: &OsStr) -> io::Result<Option<Found>> {
+            let meta = match fs::symlink_metadata(self.path.join(name)) {
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                meta => meta?,
+            };
+            let kind = match meta.file_type() {
+                file if file.is_symlink() => Kind::Link,
+                file if file.is_dir() => Kind::Folder,
+                file if file.is_file() => Kind::File,
+                _ => Kind::Special,
+            };
+            Ok(Some(Found { kind, size: meta.len() }))
+        }
+
+        pub(super) fn open_to_read(&self, name: &OsStr) -> io::Result<File> {
+            let path = self.path.join(name);
+            let file = hold(&path, 0)?;
+            is_at(&file, &path)?;
+            Ok(file)
+        }
+
+        pub fn create_new(&self, name: &OsStr) -> io::Result<File> {
+            let path = self.path.join(name);
+            let access = GENERIC_WRITE | DELETE;
+            let file = OpenOptions::new().write(true).create_new(true).access_mode(access).open(&path)?;
+            // An empty folder can be turned into a link while it is held, but not one with a file in it.
+            if let Err(e) = is_at(&file, &path) {
+                discard(&file);
+                return Err(e);
+            }
+            Ok(file)
+        }
+
+        pub fn create_dir(&self, name: &OsStr) -> io::Result<()> {
+            fs::create_dir(self.path.join(name))?;
+            self.child(name).map(drop)
+        }
+
+        /// A new file gets the rights of its folder on Windows.
+        pub fn create_private(&self, name: &OsStr) -> io::Result<File> {
+            self.create_new(name)
+        }
+
+        pub fn copy_mode(&self, _name: &OsStr, _file: &File) {}
+
+        /// Replaces what has the name `to`, a link itself and not what it leads to.
+        pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            fs::rename(self.path.join(from), self.path.join(to))
+        }
+
+        pub fn remove(&self, name: &OsStr) -> io::Result<()> {
+            fs::remove_file(self.path.join(name))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Place(PathBuf);
+
+    impl Place {
+        /// `work/sub/a` and `secret/a`.
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cozzle-safe-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("work/sub")).unwrap();
+            fs::create_dir_all(dir.join("secret")).unwrap();
+            fs::write(dir.join("work/sub/a"), "mine").unwrap();
+            fs::write(dir.join("secret/a"), "secret").unwrap();
+            Self(dunce::canonicalize(dir).unwrap())
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A link to a folder that needs no special right: a symbolic link, or a junction on Windows.
+    fn link(to: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, at).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
+    #[test]
+    fn works_in_the_folder_it_opened() {
+        let place = Place::new("plain");
+        let work = SafeDir::open(&place.0.join("work")).unwrap();
+        let sub = work.folder("sub").unwrap();
+        assert_eq!(io::read_to_string(sub.read("a".as_ref()).unwrap()).unwrap(), "mine");
+        assert!(sub.create_new("a".as_ref()).is_err() && sub.find("none".as_ref()).unwrap().is_none());
+        drop(sub.create_new("b".as_ref()).unwrap());
+        sub.rename("b".as_ref(), "a".as_ref()).unwrap();
+        assert_eq!(fs::read_to_string(place.0.join("work/sub/a")).unwrap(), "");
+        sub.create_dir("c".as_ref()).unwrap();
+        sub.remove("a".as_ref()).unwrap();
+        let all = sub.entries().unwrap();
+        assert!(all.len() == 1 && all[0].0 == "c" && all[0].1.kind == Kind::Folder);
+        assert!(work.read("sub".as_ref()).is_err(), "a folder is not read");
+    }
+
+    #[test]
+    fn a_link_is_not_followed_at_any_step() {
+        let place = Place::new("links");
+        let (work, secret) = (place.0.join("work"), place.0.join("secret"));
+        link(&secret, &work.join("out"));
+        link(&work, &place.0.join("again"));
+        assert!(SafeDir::open(&work.join("out")).is_err());
+        assert!(SafeDir::open(&place.0.join("again/sub")).is_err());
+        let work = SafeDir::open(&work).unwrap();
+        assert!(work.folder("out").is_err());
+        assert!(matches!(work.find("out".as_ref()).unwrap(), Some(Found { kind: Kind::Link, .. })));
+    }
+
+    /// A program swaps the folder for a link after it was opened.
+    #[test]
+    fn a_folder_swapped_for_a_link_gives_nothing_away() {
+        let place = Place::new("swap");
+        let (sub, secret) = (place.0.join("work/sub"), place.0.join("secret"));
+        let open = SafeDir::open(&sub).unwrap();
+        let is_moved = fs::rename(&sub, place.0.join("work/old")).is_ok();
+        assert_eq!(is_moved, cfg!(unix), "Windows keeps it in place");
+        if is_moved {
+            link(&secret, &sub);
+        }
+        assert_eq!(io::read_to_string(open.read("a".as_ref()).unwrap()).unwrap(), "mine");
+        drop(open.create_new("new".as_ref()).unwrap());
+        assert!(!secret.join("new").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_or_pipe_is_not_read() {
+        let place = Place::new("files");
+        let work = place.0.join("work");
+        link(&place.0.join("secret/a"), &work.join("a"));
+        let pipe = std::ffi::CString::new(work.join("pipe").to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let work = SafeDir::open(&work).unwrap();
+        assert!(work.read("a".as_ref()).is_err() && work.read("pipe".as_ref()).is_err());
+        assert!(work.create_new("a".as_ref()).is_err());
+    }
+}

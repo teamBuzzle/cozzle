@@ -20,6 +20,8 @@ pub enum TabKind {
     Editor,
     /// 서브에이전트 진행 보기. 사이드바의 서브에이전트 행으로만 연다. `file`이 그 기록 파일이다.
     Subagent,
+    /// The files of a server, over SFTP. Opened from an SSH login or a remote workspace.
+    Files,
 }
 
 impl TabKind {
@@ -32,6 +34,7 @@ impl TabKind {
             TabKind::Graph => tr("ws.tab.graph"),
             TabKind::Editor => tr("ws.tab.editor"),
             TabKind::Subagent => tr("ws.tab.subagent"),
+            TabKind::Files => tr("ws.tab.files"),
         }
     }
 }
@@ -94,6 +97,8 @@ pub struct Tab {
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
     /// The picture of an image file. An SVG has `editor` too, and `markdown_view` picks which one shows.
     pub media: Option<gpui_kit::Entity<crate::media_view::MediaView>>,
+    /// The view of a `Files` tab. Made when it is first shown or used.
+    pub files: Option<gpui_kit::Entity<crate::sftp_view::FilesView>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
     /// 미리보기 탭. 파일 목록에서 한 번 누른 파일을 열고, 다른 파일을 누르면 그 자리에 바뀐다.
@@ -161,7 +166,7 @@ pub struct SshTab {
     pub asking: bool,
     /// The user said no on that card. Saved, so a restart does not ask again.
     pub declined: bool,
-    /// An `sftp` prompt on this login, or None for a terminal of a remote workspace. Saved.
+    /// The login of an `sftp` prompt or a Files tab, or None for a tab of a remote workspace. Saved.
     pub sftp: Option<crate::ssh_logins::SshLogin>,
 }
 
@@ -199,6 +204,7 @@ impl Tab {
             file: None,
             editor: None,
             media: None,
+            files: None,
             dirty: false,
             preview: false,
             markdown_view: false,
@@ -2034,11 +2040,12 @@ mod tests {
             TabKind::Graph,
             TabKind::Editor,
             TabKind::Subagent,
+            TabKind::Files,
         ]
         .into_iter()
         .map(TabKind::label)
         .collect();
-        assert_eq!(labels.len(), 5);
+        assert_eq!(labels.len(), 6);
         assert!(labels.iter().all(|l| !l.is_empty()));
     }
 

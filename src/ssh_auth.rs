@@ -23,7 +23,8 @@
 //!   for one tab, one route and one connection;
 //! - the secret was not given to this connection before.
 //!
-//! Anything else is asked in the terminal as ssh would.
+//! Anything else is asked in the terminal as ssh would. The connection of a Files tab has no terminal, so
+//! there the window asks (`Event::Question`), as it does for logins without a saved secret.
 //!
 //! On macOS and Linux the file list, search and Git of a remote folder share the terminal's connection
 //! (ssh's ControlMaster). OpenSSH for Windows cannot share one, so there each of their commands signs in
@@ -33,6 +34,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use zeroize::Zeroizing;
 
 use crate::remote::Target;
 use crate::ssh_logins::{self, SshLogin};
@@ -61,6 +64,9 @@ pub enum Event {
         tab: Option<usize>,
         agent: bool,
     },
+    /// ssh or the server asks for something cozzle does not keep, such as a one-time code, and only the
+    /// window can ask the user. `text` can be the server's. No reply ends the connection.
+    Question { tab: usize, text: String, reply: smol::channel::Sender<Zeroizing<String>> },
     /// The connection ended for a reason the closing tab would hide, or the user has to sign in by hand.
     Warn { login: SshLogin, reason: String },
 }
@@ -98,9 +104,17 @@ pub struct Route {
     /// The address asked for, unless it says user, host and port exactly as the login does. The ssh
     /// config decided where it leads, and that file may have changed since the user last looked.
     pub asked: Option<String>,
+    /// It is another route than the last card of this tab showed. Only for the next card to say.
+    pub changed: bool,
+    /// `login` is in the list, and not just the name of another place (`elsewhere`).
+    is_saved: bool,
 }
 
 impl Route {
+    fn is_same(&self, other: &Route) -> bool {
+        (&self.login, &self.resolved, &self.asked) == (&other.login, &other.resolved, &other.asked)
+    }
+
     /// What differs from a plain direct connection, in the words of an ssh config, for the card.
     pub fn through(&self) -> Vec<String> {
         let jump = Some(self.login.jump.as_str()).filter(|j| !j.is_empty());
@@ -131,8 +145,8 @@ impl Route {
 enum Grant {
     /// The user's click, menu or key in the window opened the tab just now, on this login if it named one.
     Click(Instant, Option<SshLogin>),
-    /// The user clicked Allow on the card that showed this route.
-    Card(Route),
+    /// The last card showed this route, and whether what the user allowed on it still waits.
+    Card(Route, bool),
 }
 
 /// The right to start one connection. Made only by `permit`, not copied, and taken back when the
@@ -161,7 +175,7 @@ pub fn start(tab: usize, target: &Target, sftp: Option<&SshLogin>, joined: bool)
         return Start::Go(attach());
     }
     // Reading the ssh config can run its `Match exec` commands, so not before the policy.
-    let route = on.then(|| find(target)).flatten();
+    let route = on.then(|| find(target).or_else(|| elsewhere(tab, target))).flatten();
     match decide(on, tab, route) {
         Decision::Off => Start::Off,
         Decision::Ask(route, clicked) => Start::Ask(route, clicked),
@@ -181,15 +195,21 @@ enum Decision {
 fn decide(on: bool, tab: usize, route: Option<Route>) -> Decision {
     match route {
         _ if !on => Decision::Off,
-        // What the user allowed on a card leads elsewhere now, so it is asked about again and not just opened.
-        None => match take_card(tab) {
-            Some(shown) => Decision::Ask(shown, false),
+        // ssh does not say where what the card showed leads now, so it is asked about again and not opened.
+        None => match card(tab) {
+            Some(shown) => {
+                revoke(tab);
+                Decision::Ask(Route { changed: true, ..shown }, false)
+            }
             None => Decision::Plain,
         },
-        Some(route) => match permit(tab, &route) {
-            Ok(permit) => Decision::Permitted(permit),
-            Err(clicked) => Decision::Ask(route, clicked),
-        },
+        Some(mut route) => {
+            route.changed = card(tab).is_some_and(|shown| !shown.is_same(&route));
+            match permit(tab, &route) {
+                Ok(permit) => Decision::Permitted(permit),
+                Err(clicked) => Decision::Ask(route, clicked),
+            }
+        }
     }
 }
 
@@ -234,7 +254,12 @@ pub fn is_granted(tab: usize) -> bool {
 
 /// The user clicked Allow on the card that showed `route` for `tab`.
 pub fn allowed(tab: usize, route: Route) {
-    grant(tab, Grant::Card(route));
+    grant(tab, Grant::Card(route, true));
+}
+
+/// The user clicked Allow on that card, but the tab would run something else now. The next start asks.
+pub fn outdated(tab: usize, route: Route) {
+    grant(tab, Grant::Card(route, false));
 }
 
 /// Takes back what `clicked` or `allowed` gave `tab`.
@@ -242,14 +267,12 @@ pub fn revoke(tab: usize) {
     lock(&GRANTS).retain(|(t, _)| *t != tab);
 }
 
-/// The route of the card the user allowed for `tab`, which is used up.
-fn take_card(tab: usize) -> Option<Route> {
-    let mut grants = lock(&GRANTS);
-    let at = grants.iter().position(|(t, _)| *t == tab)?;
-    match grants.swap_remove(at).1 {
-        Grant::Card(route) => Some(route),
+/// The route on the last card of `tab`, if the user clicked Allow on it.
+fn card(tab: usize) -> Option<Route> {
+    lock(&GRANTS).iter().find(|(t, _)| *t == tab).and_then(|(_, grant)| match grant {
+        Grant::Card(route, _) => Some(route.clone()),
         Grant::Click(..) => None,
-    }
+    })
 }
 
 /// Turns the tab's grant, if it has one for this route, into the right to start once. The error says
@@ -267,7 +290,7 @@ fn permit(tab: usize, route: &Route) -> Result<Permit, bool> {
             }
             false
         }
-        Grant::Card(allowed) if allowed == *route => true,
+        Grant::Card(allowed, true) if allowed.is_same(route) => true,
         _ => return Err(false),
     };
     Ok(Permit { tab: Some(tab), route: route.clone(), agent })
@@ -275,7 +298,7 @@ fn permit(tab: usize, route: &Route) -> Result<Permit, bool> {
 
 #[cfg(test)]
 pub fn test_route(login: SshLogin, config: &str) -> Route {
-    Route { login, resolved: ssh_logins::Resolved::parse(config), asked: None }
+    Route { login, resolved: ssh_logins::Resolved::parse(config), asked: None, changed: false, is_saved: true }
 }
 
 /// Uses up the grant of `tab` and says whether it was for `route`.
@@ -295,7 +318,19 @@ pub fn find(target: &Target) -> Option<Route> {
     let resolved = ssh_logins::resolve(target)?;
     let login = match_login(&resolved, &logins)?;
     let asked = asked(target, &login);
-    Some(Route { login, resolved, asked })
+    Some(Route { login, resolved, asked, changed: false, is_saved: true })
+}
+
+/// Where `target` leads if that is no saved login, although the last card of `tab` showed one.
+/// Runs `ssh -G`, so never call it on the UI thread.
+fn elsewhere(tab: usize, target: &Target) -> Option<Route> {
+    let shown = card(tab)?;
+    let resolved = ssh_logins::resolve(target)?;
+    let (user, host, port) = resolved.dest()?;
+    // It has no secret to give: the user's ssh signs in as they set it up.
+    let login = SshLogin { name: shown.login.name, user, host, port, method: ssh_logins::Method::Agent, ..Default::default() };
+    let asked = asked(target, &login);
+    Some(Route { login, resolved, asked, changed: true, is_saved: false })
 }
 
 fn asked(target: &Target, login: &SshLogin) -> Option<String> {
@@ -331,9 +366,37 @@ pub fn forget(dest: &str) {
     broker::stop_rides(dest);
 }
 
-/// The program for a terminal on `target`, or for an `sftp` prompt on a login.
-fn connect(target: &Target, sftp: Option<&SshLogin>, permit: Option<Permit>) -> Launch {
-    let login = permit.as_ref().map(|p| p.route.login.clone());
+/// The way of the newest terminal on each address that a card or click allowed.
+static SHOWN: Mutex<Vec<(String, Route)>> = Mutex::new(Vec::new());
+
+/// None: the newest terminal started as the user's ssh config says.
+fn show(target: &Target, route: Option<Route>) {
+    let (mut all, address) = (lock(&SHOWN), target.destination());
+    all.retain(|(of, _)| *of != address);
+    all.extend(route.map(|route| (address, route)));
+}
+
+/// The login whose place a background command on `target` goes to, if a card or click said one. Err: that
+/// login was saved, and is not any more.
+fn follow(target: &Target, saved: &[SshLogin]) -> Result<Option<SshLogin>, String> {
+    let shown = lock(&SHOWN).iter().find(|(of, _)| *of == target.destination()).map(|(_, route)| route.clone());
+    match shown {
+        Some(route) if route.is_saved && !saved.iter().any(|l| l.is_same_but_name(&route.login)) => {
+            Err(crate::i18n::tr("ssh.note.signed_out").into())
+        }
+        shown => Ok(shown.map(|route| route.login)),
+    }
+}
+
+/// The program and its last arguments: after cozzle's own options for a secret, and after the user's setup.
+/// `is_allowed`: a card or click allowed this start, so it must not end up on a connection made elsewhere.
+fn words(target: &Target, sftp: Option<&SshLogin>, is_allowed: bool) -> (PathBuf, Vec<String>, Vec<String>) {
+    let own = is_allowed.then(|| match sftp {
+        Some(_) => UNSHARED.map(str::to_owned),
+        None => crate::remote::own_connection(target),
+    });
+    // ssh takes the first value of an option.
+    let own: Vec<String> = own.into_iter().flatten().collect();
     let (program, ours, theirs) = match sftp {
         Some(to) => {
             let host = format!("{}@{}", to.user, to.host);
@@ -346,6 +409,20 @@ fn connect(target: &Target, sftp: Option<&SshLogin>, permit: Option<Permit>) -> 
             (program, args.clone(), args)
         }
     };
+    (program, [own.clone(), ours].concat(), [own, theirs].concat())
+}
+
+/// The program for a terminal on `target`, or for an `sftp` prompt on a login.
+fn connect(target: &Target, sftp: Option<&SshLogin>, permit: Option<Permit>) -> Launch {
+    let login = permit.as_ref().map(|p| p.route.login.clone());
+    if sftp.is_none() {
+        // A plain terminal may share, but not the connection of a login that is gone.
+        if permit.is_none() && follow(target, &ssh_logins::load()).is_err() {
+            crate::remote::stop_sharing(target);
+        }
+        show(target, permit.as_ref().map(|p| p.route.clone()));
+    }
+    let (program, ours, theirs) = words(target, sftp, login.is_some());
     let note = match permit.map_or(Ok(None), |p| secret_launch(p, sftp.is_some())) {
         Ok(Some(mut launch)) => {
             launch.args.extend(ours);
@@ -362,7 +439,66 @@ fn connect(target: &Target, sftp: Option<&SshLogin>, permit: Option<Permit>) -> 
         Err(note) => Some(note),
     };
     let saved = login.as_ref().or(sftp).map(plain_args).unwrap_or_default();
-    by_hand(program, [ssh_logins::config_args(), saved, theirs].concat(), note)
+    let host = login.as_ref().map(shown_host).unwrap_or_default();
+    by_hand(program, [ssh_logins::config_args(), saved, host, theirs].concat(), note)
+}
+
+/// Goes to the place the card showed, whatever the ssh config says by now. A proxy added since is still used.
+fn shown_host(login: &SshLogin) -> Vec<String> {
+    let options = [format!("HostName={}", login.host), format!("Port={}", login.port), format!("User={}", login.user)];
+    options.into_iter().flat_map(|option| ["-o".to_owned(), option]).collect()
+}
+
+/// A shared connection is found by the address asked for, so it may have been made when the ssh config led
+/// elsewhere.
+const UNSHARED: [&str; 2] = ["-o", "ControlPath=none"];
+
+/// What became of the start of a Files tab's connection.
+pub enum Files {
+    /// ssh, to be started with pipes by the app itself, and the saved login's route if it leads there.
+    Go(std::process::Command, Option<Route>),
+    /// As `Start::Ask`.
+    Ask(Route, bool),
+    Off,
+    Failed(String),
+}
+
+/// The one connection of Files tab `tab`: ssh that runs the server's SFTP program. It starts by the same
+/// rules as a terminal (`start`), and the window asks what a terminal would. Without a
+/// saved login it joins the shared connection of a terminal on `target`, if there is one. Never call it on the UI thread.
+pub fn files(tab: usize, target: &Target, login: Option<&SshLogin>) -> Files {
+    let on = crate::policy::current().remote_workspaces();
+    let route = on.then(|| find(target).or_else(|| elsewhere(tab, target))).flatten();
+    let tail = crate::remote::sftp_command(target);
+    let by_hand = |login: Option<&SshLogin>, route: Option<Route>| {
+        let mut args = [ssh_logins::config_args(), login.map(plain_args).unwrap_or_default()].concat();
+        args.extend(["-o".to_owned(), "BatchMode=yes".into()]);
+        if let Some(route) = &route {
+            args.extend(shown_host(&route.login));
+        }
+        let mut command = crate::background::command(ssh_logins::ssh());
+        command.args(args).args(route.is_some().then_some(UNSHARED).into_iter().flatten());
+        broker::own_session(command.args(&tail));
+        Files::Go(command, route)
+    };
+    match decide(on, tab, route) {
+        Decision::Off => Files::Off,
+        Decision::Ask(route, clicked) => Files::Ask(route, clicked),
+        Decision::Plain => by_hand(login, None),
+        Decision::Permitted(permit) => {
+            let route = permit.route.clone();
+            match broker::launch(permit, Use::Files) {
+                Ok((_, launch)) => {
+                    let mut command = crate::background::command(launch.program);
+                    broker::own_session(command.args(launch.args).args(UNSHARED).args(&tail).envs(launch.env));
+                    Files::Go(command, Some(route))
+                }
+                // Only a secret needs the closed connection.
+                Err(_) if !route.login.has_secret() => by_hand(Some(&route.login), Some(route.clone())),
+                Err(reason) => Files::Failed(reason),
+            }
+        }
+    }
 }
 
 /// Joins the terminal that outlived the app. The program is not used and fails if it ever runs.
@@ -400,12 +536,14 @@ enum Use {
     Test,
     /// One command in the background of a remote folder whose terminal signed in (`ride`).
     Ride,
+    /// The connection of a Files tab. The window asks what ssh asks.
+    Files,
 }
 
 impl Use {
-    /// Nobody sees a question of this connection, so none may be asked.
+    /// No terminal shows a question of this connection, so the helper may not ask there.
     fn hidden(self) -> bool {
-        matches!(self, Use::Test | Use::Ride)
+        matches!(self, Use::Test | Use::Ride | Use::Files)
     }
 }
 
@@ -418,7 +556,7 @@ pub const HIDDEN: &str = "COZZLE_SSH_HIDDEN";
 
 #[cfg(all(test, unix))]
 pub use broker::TEST_LOCKED;
-pub use broker::{child_started, ended, expects_child, locked_out, ride, stop};
+pub use broker::{child_started, ended, expects_child, locked_out, ride, stop, why_not};
 
 /// Signs in once without a terminal and runs nothing. The error is ssh's own last line.
 pub fn test(login: &SshLogin) -> Result<(), String> {
@@ -540,6 +678,8 @@ mod broker {
         used: Option<Instant>,
         /// ssh said it is signed in.
         signed_in: bool,
+        /// Why the helper got no secret.
+        note: Option<String>,
     }
 
     static CONNS: Mutex<Option<HashMap<String, Conn>>> = Mutex::new(None);
@@ -557,6 +697,11 @@ mod broker {
     /// Whether the app still has to say which process it started for `tab`.
     pub fn expects_child(tab: usize) -> bool {
         with_tab(tab, |c| c.child.is_none()).unwrap_or(false)
+    }
+
+    /// Why the sign-in of `tab` could not use the saved secret.
+    pub fn why_not(tab: usize) -> Option<String> {
+        with_tab(tab, |c| c.note.clone()).flatten()
     }
 
     /// The app started process `pid` for `tab`. Only a child of the app counts.
@@ -592,6 +737,8 @@ mod broker {
     /// A background command must not keep the vault open: the file list alone reads every few seconds.
     fn read_stored(what: Use, login: &SshLogin) -> Result<Stored, String> {
         match what {
+            // Only a Files tab gets here without one. Nothing is stored, and the user is asked.
+            _ if !login.has_secret() => Ok(Stored { kind: login.method, ..Default::default() }),
             Use::Ride => ssh_logins::peek_stored(&login.dest()),
             _ => ssh_logins::stored(&login.dest()),
         }
@@ -637,6 +784,7 @@ mod broker {
             accepted: None,
             used: None,
             signed_in: false,
+            note: None,
         };
         let mut conns = lock(&CONNS);
         let conns = conns.get_or_insert_default();
@@ -693,13 +841,13 @@ mod broker {
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from. On
     /// Windows `background::command` gave it a hidden console.
     #[cfg(windows)]
-    fn own_session(command: &mut std::process::Command) -> &mut std::process::Command {
+    pub fn own_session(command: &mut std::process::Command) -> &mut std::process::Command {
         command
     }
 
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from.
     #[cfg(not(windows))]
-    fn own_session(command: &mut std::process::Command) -> &mut std::process::Command {
+    pub fn own_session(command: &mut std::process::Command) -> &mut std::process::Command {
         use std::os::unix::process::CommandExt as _;
         // SAFETY: setsid is async-signal-safe.
         unsafe {
@@ -920,11 +1068,18 @@ mod broker {
                 format!("IdentityFile=\"{}\"", login.key_option()?),
                 "PreferredAuthentications=publickey,keyboard-interactive,password".into(),
             ]),
-            _ => options.push("PreferredAuthentications=password,keyboard-interactive,publickey".into()),
+            Method::Agent => {
+                options.push("PreferredAuthentications=publickey,keyboard-interactive,password".into());
+                let keys = resolved.all("identityfile").filter(|k| safe(Path::new(k)).is_some());
+                options.extend(keys.map(|k| format!("IdentityFile=\"{k}\"")));
+            }
+            Method::Password => options.push("PreferredAuthentications=password,keyboard-interactive,publickey".into()),
         }
         if what.hidden() {
             // A background command asks for batch mode, in which ssh does not call the helper.
-            options.extend(["BatchMode=no".into(), "NumberOfPasswordPrompts=1".into(), "KbdInteractiveAuthentication=no".into(), "ClearAllForwardings=yes".into()]);
+            options.extend(["BatchMode=no".into(), "NumberOfPasswordPrompts=1".into(), "ClearAllForwardings=yes".into()]);
+            // Files are copied, nothing else.
+            options.push(if what == Use::Files { "ForwardAgent=no" } else { "KbdInteractiveAuthentication=no" }.into());
         }
         // Keep offering the kind of key that was trusted, or a server with several would look changed.
         if let Some((kind, _)) = pin.split_once(' ') {
@@ -1055,6 +1210,10 @@ mod broker {
 
     /// What ssh asks, by the exact words it uses (and cuts) itself.
     fn classify(text: &str, login: &SshLogin) -> Prompt {
+        // First, whatever the login signs in with: this question belongs on the card with the fingerprint.
+        if text.starts_with("The authenticity of host '") && text.ends_with("(yes/no/[fingerprint])? ") {
+            return Prompt::HostKey;
+        }
         let cut = |s: &str, max: usize| s.bytes().take(max).collect::<Vec<u8>>();
         let secret = match login.method {
             Method::Password => [
@@ -1072,11 +1231,8 @@ mod broker {
         if text.as_bytes() == secret {
             return Prompt::Secret;
         }
-        let asks_host_key = text.starts_with("The authenticity of host '")
-            && text.ends_with("(yes/no/[fingerprint])? ");
-        match asks_host_key {
-            true => Prompt::HostKey,
-            false if text.starts_with("Bad passphrase, try again for ") => Prompt::Refused,
+        match text.starts_with("Bad passphrase, try again for ") {
+            true => Prompt::Refused,
             false => Prompt::Other,
         }
     }
@@ -1088,10 +1244,40 @@ mod broker {
         match classify(text, &login) {
             Prompt::HostKey if as_on_windows() => trust_asked_key(id, &login, text),
             Prompt::HostKey => trust_host_key(id, &login),
-            Prompt::Secret => give_secret(id, &login),
-            Prompt::Refused => refused(&login),
-            Prompt::Other => tty(None),
+            Prompt::Secret if login.has_secret() => {
+                let answer = give_secret(id, &login);
+                let note = answer["note"].as_str().map(str::to_owned);
+                with_conn(id, |c| c.note = note);
+                answer
+            }
+            Prompt::Refused if login.has_secret() => refused(&login),
+            Prompt::Secret | Prompt::Refused | Prompt::Other => ask_user(id, text),
         }
+    }
+
+    /// Whether a text is about a server's key, in ssh's words of any version or a server's copy of them.
+    fn is_about_host_key(text: &str) -> bool {
+        let text = text.to_lowercase();
+        ["authenticity of host", "(yes/no", "continue connecting", "key fingerprint", "'yes', 'no'"].iter().any(|part| text.contains(part))
+    }
+
+    /// Lets the window ask what ssh asks, for a Files tab. Every other connection asks in its terminal.
+    fn ask_user(id: &str, text: &str) -> Value {
+        // A plain text field is no place to trust a server: without an answer the connection ends.
+        if is_about_host_key(text) {
+            return tty(None);
+        }
+        let tab = with_conn(id, |c| c.tab.filter(|_| c.what == Use::Files)).flatten();
+        let Some(tab) = tab else { return tty(None) };
+        let (reply, answer) = smol::channel::bounded(1);
+        if super::channel().0.try_send(Event::Question { tab, text: text.to_owned(), reply }).is_err() {
+            return tty(None);
+        }
+        let typed = smol::block_on(smol::future::or(async { answer.recv().await.ok() }, async {
+            smol::Timer::after(ASK_WITHIN).await;
+            None
+        }));
+        typed.map_or_else(|| tty(None), |typed| json!({ "answer": typed.as_str() }))
     }
 
     /// Answers ssh's own host key question with the fingerprint the user agreed to, which ssh compares
@@ -1136,7 +1322,10 @@ mod broker {
         if pin.is_empty() {
             let strict = matches!(resolved.get("stricthostkeychecking"), Some("true" | "yes"));
             let key = HostKey { key: String::new(), fingerprint: fingerprint.to_owned() };
-            if strict && known == Known::New || what == Use::Ride || !ask_host_key(&key, login, tab) {
+            // A login without a secret keeps no key of its own: the user's files decide, as for their ssh.
+            let is_known = known == Known::Same && !login.has_secret();
+            let is_refused = strict && known == Known::New || what == Use::Ride;
+            if !is_known && (is_refused || !ask_host_key(&key, login, tab)) {
                 return no;
             }
         }
@@ -1257,6 +1446,11 @@ mod broker {
 
     /// ssh says that the connection `id` is signed in.
     fn signed_in(id: &str) {
+        if with_conn(id, |c| c.what) == Some(Use::Files) {
+            // Nothing rides on it: only a terminal leads background commands.
+            with_conn(id, |c| c.signed_in = true);
+            return;
+        }
         if with_conn(id, |c| c.what) == Some(Use::Ride) {
             // Nothing more comes from it. Its known-hosts file goes too, which ssh has read by now.
             lock(&CONNS).as_mut().and_then(|conns| conns.remove(id));
@@ -1305,25 +1499,30 @@ mod broker {
         as_on_windows() && !crate::logins::unlocked() && leader(target).is_some_and(|p| p.route.login.has_secret())
     }
 
+    /// Where ssh shares the terminal's connection, the options only count once there is none: then the command
+    /// goes to the host of the last card too, and not where the ssh config leads by now.
     /// Where ssh cannot share a connection: ssh options for one background command on `target`, signed in
     /// like the terminal of the same remote folder that the user or a card allowed. None without such a
     /// terminal; then ssh runs as the user set it up. Err while the secret cannot be read, so that no
     /// command bothers the server before the vault is unlocked.
     pub fn ride(target: &Target) -> Result<Option<Launch>, String> {
-        if !as_on_windows() || !crate::policy::current().remote_workspaces() {
+        if !crate::policy::current().remote_workspaces() {
             return Ok(None);
         }
-        let Some(permit) = leader(target) else { return Ok(None) };
-        let login = &permit.route.login;
-        if !ssh_logins::load().contains(login) || lock(&REFUSED).contains(&login.dest()) {
-            return Ok(None);
+        let plain = |login: &SshLogin| {
+            let args = [ssh_logins::config_args(), super::plain_args(login), super::shown_host(login)].concat();
+            Launch { program: ssh_logins::ssh().into(), args, env: Vec::new(), in_app: true, attach_only: false }
+        };
+        let saved = ssh_logins::load();
+        let can_lead = |login: &SshLogin| saved.contains(login) && !lock(&REFUSED).contains(&login.dest());
+        match leader(target).filter(|p| as_on_windows() && can_lead(&p.route.login)) {
+            Some(permit) if permit.route.login.has_secret() => launch(permit, Use::Ride).map(|(_, launch)| Some(launch)),
+            Some(permit) => Ok(Some(plain(&permit.route.login))),
+            None => {
+                let login = super::follow(target, &saved).inspect_err(|_| crate::remote::stop_sharing(target))?;
+                Ok(login.as_ref().map(plain))
+            }
         }
-        if !login.has_secret() {
-            let args = [ssh_logins::config_args(), super::plain_args(login)].concat();
-            let program = ssh_logins::ssh().into();
-            return Ok(Some(Launch { program, args, env: Vec::new(), in_app: true, attach_only: false }));
-        }
-        launch(permit, Use::Ride).map(|(_, launch)| Some(launch))
     }
 
     #[derive(Debug, PartialEq)]
@@ -1570,6 +1769,95 @@ mod broker {
             assert!(closed_args(&login(Method::Password), &strict, "", Path::new("/a%h/c"), Use::Terminal, (9, 9), None).is_none());
         }
 
+        /// A Files tab asks in the window, so it may sign in in every way a terminal can.
+        #[test]
+        fn a_files_connection_asks_and_does_nothing_but_copy() {
+            let resolved = Resolved::parse("forwardagent yes\nlocalforward 8080 x:80\nidentityfile ~/.ssh/work\nidentityfile /a%h\n");
+            let args = |method| {
+                closed_args(&login(method), &resolved, "", Path::new("/app/c"), Use::Files, (9, 9), None).unwrap()
+            };
+            let has = |args: &[String], option: &str| args.iter().any(|a| a == option);
+            let agent = args(Method::Agent);
+            for option in [
+                "PreferredAuthentications=publickey,keyboard-interactive,password",
+                "IdentityFile=\"~/.ssh/work\"",
+                "BatchMode=no",
+                "ClearAllForwardings=yes",
+                "ForwardAgent=no",
+            ] {
+                assert!(has(&agent, option), "{option}: {agent:?}");
+            }
+            assert!(!agent.iter().any(|a| a.contains("/a%h") || a.starts_with("KbdInteractive")));
+            let first = |name: &str| agent.iter().find(|a| a.to_lowercase().starts_with(name)).cloned();
+            assert_eq!(first("forwardagent=").as_deref(), Some("ForwardAgent=no"), "ssh keeps the first value");
+            assert!(has(&args(Method::Password), "PreferredAuthentications=password,keyboard-interactive,publickey"));
+        }
+
+        #[test]
+        fn a_host_key_question_never_reaches_the_text_field() {
+            let text = "The authenticity of host 'box.test (192.0.2.1)' can't be established.\nED25519 key fingerprint is SHA256:x.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
+            for method in [Method::Password, Method::Key, Method::Agent] {
+                assert!(matches!(classify(text, &login(method)), Prompt::HostKey), "{method:?}");
+            }
+            let old = "Are you sure you want to continue connecting (yes/no)? ";
+            let copied = "(me@box.test) The Authenticity of Host 'x' is fine. Password: ";
+            for text in [text, old, copied, "Please type 'yes', 'no' or the fingerprint: "] {
+                // Before it looks at the connection, so one that exists does not matter.
+                assert!(is_about_host_key(text), "{text}");
+                assert_eq!(ask_user("no-such-connection", text), tty(None));
+            }
+            for text in ["(me@box.test) Verification code: ", "Enter passphrase for key '/k': "] {
+                assert!(!is_about_host_key(text), "{text}");
+            }
+        }
+
+        #[test]
+        fn only_a_files_connection_is_asked_in_the_window() {
+            let asks = |what, tab: usize| {
+                let conn = Conn {
+                    tab: Some(tab),
+                    login: login(Method::Password),
+                    route: crate::ssh_auth::test_route(login(Method::Password), ""),
+                    what,
+                    permit: None,
+                    by_agent: false,
+                    created: Instant::now(),
+                    child: None,
+                    ssh: None,
+                    host_key: None,
+                    trusted: false,
+                    known: None,
+                    accepted: None,
+                    used: None,
+                    signed_in: false,
+                    note: None,
+                };
+                let id = format!("asks-{tab}");
+                lock(&CONNS).get_or_insert_default().insert(id.clone(), conn);
+                let events = super::super::events();
+                let user = std::thread::spawn(move || {
+                    while let Ok(event) = events.recv_blocking() {
+                        if let Event::Question { tab: t, text, reply } = event
+                            && t == tab
+                        {
+                            return reply.try_send(format!("{text}123").into()).is_ok();
+                        }
+                    }
+                    false
+                });
+                let answer = ask_user(&id, "(me@box.test) Code: ");
+                if what == Use::Files {
+                    assert!(user.join().unwrap());
+                }
+                lock(&CONNS).as_mut().unwrap().remove(&id);
+                answer
+            };
+            assert_eq!(asks(Use::Files, 95_001), json!({ "answer": "(me@box.test) Code: 123" }));
+            for what in [Use::Terminal, Use::Sftp, Use::Test, Use::Ride] {
+                assert_eq!(asks(what, 95_002), tty(None), "{what:?}");
+            }
+        }
+
         #[test]
         fn another_process_gets_nothing() {
             let me = proc(std::process::id()).unwrap();
@@ -1593,6 +1881,7 @@ mod broker {
                 accepted: None,
                 used: None,
                 signed_in: false,
+                note: None,
             };
             lock(&CONNS).get_or_insert_default().insert("grant".into(), conn);
             let child = Proc { pid: 1, ppid: me.pid, start: 0 };
@@ -1615,13 +1904,14 @@ mod broker {
         #[test]
         fn every_start_needs_its_own_grant() {
             use super::super::{Decision, Route, allowed, clicked, connect, decide, grant, in_command};
-            use super::super::{CLICK_LASTS, Grant};
+            use super::super::{CLICK_LASTS, Grant, outdated, permit, words};
             let route = |change: &dyn Fn(&mut SshLogin), config: &str| {
                 let mut login = login(Method::Password);
                 change(&mut login);
-                Route { login, resolved: Resolved::parse(config), asked: None }
+                Route { login, resolved: Resolved::parse(config), asked: None, changed: false, is_saved: true }
             };
             let saved = || route(&|_| {}, "user me\nport 2222\n");
+            let moved = || route(&|l| (l.host, l.method) = ("new.test".into(), Method::Agent), "user me\nport 2222\n");
             let nothing = |_: usize| {};
             let click = |tab| clicked(tab, None);
             let card = |tab| allowed(tab, saved());
@@ -1650,7 +1940,10 @@ mod broker {
                 ("the config leads elsewhere", true, Box::new(click), Some(Route { asked: Some("prod".into()), ..saved() }), "ask, clicked"),
                 ("a click on this login", true, Box::new(|tab| super::super::clicked(tab, Some(&saved().login))), Some(saved()), "user"),
                 ("a click on another login", true, Box::new(|tab| super::super::clicked(tab, Some(&SshLogin { host: "staging.test".into(), ..saved().login }))), Some(saved()), "ask, clicked"),
-                ("the config changed after Allow", true, Box::new(card), None, "ask"),
+                ("ssh does not say where it leads after Allow", true, Box::new(card), None, "ask"),
+                ("the tab runs something else than the card showed", true, Box::new(|tab| outdated(tab, saved())), Some(saved()), "ask"),
+                ("so does it, and no login is saved for it now", true, Box::new(|tab| outdated(tab, saved())), None, "ask"),
+                ("Allow on the card with the new place", true, Box::new(|tab| { card(tab); decide(true, tab, Some(moved())); allowed(tab, moved()) }), Some(moved()), "agent"),
                 ("no saved login", true, Box::new(nothing), None, "plain"),
                 ("policy off, by click", false, Box::new(click), Some(saved()), "off"),
                 ("policy off, by card", false, Box::new(card), Some(saved()), "off"),
@@ -1664,7 +1957,11 @@ mod broker {
                         Decision::Off => "off",
                         Decision::Plain => "plain",
                         Decision::Ask(asked, clicked) => {
-                            assert_eq!(asked, route.clone().unwrap_or_else(saved), "{what}");
+                            let place = route.clone().unwrap_or_else(saved);
+                            assert!(asked.is_same(&place), "{what}");
+                            // The card says so.
+                            let is_other = what.starts_with("another ") || what.contains("in the config") || route.is_none();
+                            assert_eq!(asked.changed, is_other, "{what}");
                             if clicked { "ask, clicked" } else { "ask" }
                         }
                         Decision::Permitted(permit) => {
@@ -1676,6 +1973,40 @@ mod broker {
                     assert_eq!(got, want, "{what}, sftp: {sftp}");
                 }
             }
+            // An allowed start never joins a shared connection, with a saved secret or without: the first value
+            // counts. A start without a card shares as before.
+            let l = login(Method::Password);
+            for sftp in [None, Some(&l)] {
+                let first = |words: &[String]| words.iter().find(|w| w.starts_with("Control")).cloned().unwrap_or_default();
+                let (_, ours, theirs) = words(&l.target(), sftp, true);
+                for words in [&ours, &theirs] {
+                    assert!(["ControlMaster=yes", "ControlPath=none"].contains(&first(words).as_str()), "{words:?}");
+                }
+                let (_, ours, theirs) = words(&l.target(), sftp, false);
+                assert!(first(&ours) == first(&theirs) && ["", "ControlMaster=auto"].contains(&first(&ours).as_str()));
+            }
+            allowed(91_000, route(&|l| l.method = Method::Agent, "user me\n"));
+            let Ok(permit) = permit(91_000, &route(&|l| l.method = Method::Agent, "user me\n")) else { panic!("permit") };
+            let launch = connect(&l.target(), None, Some(permit));
+            let at = |word: &str| launch.args.iter().position(|w| w == word);
+            // The panels of the remote folder go to the same host, until a terminal starts without a card.
+            #[cfg(unix)]
+            {
+                let host = format!("HostName={}", l.host);
+                let follow = |saved: &[SshLogin]| super::super::follow(&l.target(), saved);
+                let agent = SshLogin { method: Method::Agent, ..l.clone() };
+                assert_eq!(follow(&[SshLogin { name: "new name".into(), ..agent.clone() }]), Ok(Some(agent.clone())));
+                assert!(follow(&[]).is_err(), "deleted");
+                assert!(follow(&[SshLogin { port: 1, ..agent.clone() }]).is_err(), "changed");
+                assert!(ride(&l.target()).is_err(), "says so, and does not follow the config");
+                // A place that never was a saved login has nothing to lose.
+                super::super::show(&l.target(), Some(Route { is_saved: false, ..route(&|l| l.method = Method::Agent, "") }));
+                assert!(ride(&l.target()).unwrap().is_some_and(|ride| ride.args.contains(&host)));
+                connect(&l.target(), None, None);
+                assert!(ride(&l.target()).unwrap().is_none());
+            }
+            let own = at("ControlMaster=yes").or(at("ControlPath=none"));
+            assert!(own.is_some() && at("ControlMaster=auto").is_none_or(|auto| own < Some(auto)), "{:?}", launch.args);
             // Without a permit the program is the user's own ssh, with nothing of the broker.
             let l = login(Method::Password);
             for sftp in [None, Some(&l)] {
@@ -1689,7 +2020,7 @@ mod broker {
             use super::super::Route;
             let mut login = login(Method::Password);
             let through = |login: &SshLogin, config: &str| {
-                Route { login: login.clone(), resolved: Resolved::parse(config), asked: None }.through()
+                Route { login: login.clone(), resolved: Resolved::parse(config), asked: None, changed: false, is_saved: true }.through()
             };
             assert!(through(&login, "proxyjump none\nforwardagent no\n").is_empty());
             assert_eq!(

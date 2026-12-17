@@ -196,7 +196,8 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `cli.action` | `action` | 명령이 앱 동작을 실행함(`cozzle action run`) |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
-| `ssh.sign_in` | `login`(이름), `destination`(`user@host:port`), `agent`(에이전트가 열면 `true`) | 터미널, `sftp` 탭, 테스트가 저장한 비밀값으로 로그인함. Windows에서 원격 폴더의 백그라운드 로그인은 하나씩 남기지 않음 |
+| `ssh.sign_in` | `login`(이름), `destination`(`user@host:port`), `agent`(에이전트가 열면 `true`) | 터미널, SFTP 연결, 테스트가 저장한 비밀값으로 로그인함. Windows에서 원격 폴더의 백그라운드 로그인은 하나씩 남기지 않음 |
+| `ssh.files` | `what`(`ls`, `get`, `put`), `login`, `destination`, `remote`·`local` 경로, `existing`(`replace`, `keep-both`, `none`), `decision`(`allowed_once`, `denied`, `unanswered`) | 에이전트가 `cozzle ssh`로 파일 목록이나 복사를 요청함 |
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |

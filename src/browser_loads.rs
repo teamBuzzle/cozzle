@@ -22,6 +22,8 @@ pub enum End {
 struct Pending {
     request: u64,
     expect: Option<String>,
+    /// It loads a document, whatever address the page shows meanwhile.
+    is_reload: bool,
     at: Instant,
 }
 
@@ -44,11 +46,20 @@ pub struct Loads {
 impl Loads {
     /// A command asks for a load. `expect` is its address, when known. Returns the request's number.
     pub fn request(&mut self, expect: Option<&str>, now: Instant) -> u64 {
+        self.ask(expect, false, now)
+    }
+
+    /// A command asks to load the page again.
+    pub fn request_reload(&mut self, now: Instant) -> u64 {
+        self.ask(None, true, now)
+    }
+
+    fn ask(&mut self, expect: Option<&str>, is_reload: bool, now: Instant) -> u64 {
         self.last += 1;
         if let Some(old) = self.pending.take() {
             self.end(old.request, Err("another navigation replaced it".into()));
         }
-        self.pending = Some(Pending { request: self.last, expect: expect.map(str::to_owned), at: now });
+        self.pending = Some(Pending { request: self.last, expect: expect.map(str::to_owned), is_reload, at: now });
         self.last
     }
 
@@ -83,7 +94,7 @@ impl Loads {
             End::Cancelled if load.shown && self.pending.is_none() => {
                 match self.running.iter_mut().rev().find(|r| r.request.is_none()) {
                     Some(next) => next.request = Some(request),
-                    None => self.pending = Some(Pending { request, expect: None, at: now }),
+                    None => self.pending = Some(Pending { request, expect: None, is_reload: false, at: now }),
                 }
             }
             End::Cancelled => self.end(request, Err("the navigation was cancelled".into())),
@@ -93,7 +104,7 @@ impl Loads {
     fn end(&mut self, request: u64, result: Result<(), String>) {
         self.ended.push((request, result));
         if self.ended.len() > KEPT {
-            self.ended.remove(0);
+            self.ended.drain(..1);
         }
     }
 
@@ -112,7 +123,7 @@ impl Loads {
     #[cfg(any(target_os = "windows", test))]
     pub fn moved_in_document(&mut self, url: &str) {
         let bare = |u: &str| u.trim_end_matches('/').to_owned();
-        let ours = |p: &mut Pending| p.expect.as_deref().is_none_or(|e| bare(e) == bare(url));
+        let ours = |p: &mut Pending| !p.is_reload && p.expect.as_deref().is_none_or(|e| bare(e) == bare(url));
         if let Some(pending) = self.pending.take_if(ours) {
             self.end(pending.request, Ok(()));
         }
@@ -157,8 +168,10 @@ mod tests {
     fn a_reload_loads_until_the_web_view_says_it_ended() {
         let (mut loads, now) = (Loads::default(), Instant::now());
         assert!(!loads.loading(now));
-        let reload = loads.request(None, now);
-        assert!(loads.loading(now), "asked for, not started yet");
+        let reload = loads.request_reload(now);
+        // A page may change its address before it goes.
+        loads.moved_in_document("https://a.test/#left");
+        assert!(loads.loading(now) && !loads.finished(reload), "asked for, not started yet");
         loads.started(7, "https://a.test/");
         assert!(loads.loading(now + START_WAIT * 9), "a slow server");
         assert!(!loads.finished(reload));

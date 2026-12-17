@@ -17,7 +17,8 @@ use crate::theme;
 /// The window opens tabs; the panel only says which.
 pub enum SshAction {
     Connect(SshLogin),
-    Sftp(SshLogin),
+    /// A Files tab.
+    Files(SshLogin),
 }
 
 struct Form {
@@ -278,13 +279,13 @@ impl SshPanel {
                     },
                 )));
         }
-        let (connect, sftp, test, edit) = (login.clone(), login.clone(), login.clone(), login.clone());
+        let (connect, files, test, edit) = (login.clone(), login.clone(), login.clone(), login.clone());
         row.when(crate::policy::current().remote_workspaces(), |d| {
             d.child(chip(("ssh-connect", i), tr("ssh.connect")).on_click(cx.listener(
                 move |_, _, _, cx| cx.emit(SshAction::Connect(connect.clone())),
             )))
             .child(icon_chip(("ssh-sftp", i), "folder-sync", "SFTP").on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SshAction::Sftp(sftp.clone()))
+                cx.emit(SshAction::Files(files.clone()))
             })))
             .child(icon_chip(("ssh-test", i), "plug-zap", tr("ssh.test")).on_click(cx.listener(
                 move |this, _, _, cx| this.test(test.clone(), cx),

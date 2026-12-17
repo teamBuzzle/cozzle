@@ -11,7 +11,7 @@ use crate::workspace::SshTab;
 use serde_json::json;
 
 /// Key prefix of these cards.
-const KIND: &str = "cozzle-ssh:";
+pub(super) const KIND: &str = "cozzle-ssh:";
 
 type Typed = Option<zeroize::Zeroizing<String>>;
 
@@ -66,6 +66,7 @@ fn ask_text(ask: &Ask) -> (String, Vec<String>) {
             let login = &route.login;
             let mut lines = vec![login.dest()];
             lines.extend(route.through());
+            lines.extend(route.changed.then(|| tr("ssh.ask.changed").to_owned()));
             let whys = [
                 (route.asked.is_some(), "ssh.ask.alias_body"),
                 (!agent && !clicked, "ssh.ask.start_body"),
@@ -80,7 +81,7 @@ fn ask_text(ask: &Ask) -> (String, Vec<String>) {
 }
 
 /// What an agent's command answers when the card did not allow it.
-fn refused(decision: Decision) -> String {
+pub(super) fn refused(decision: Decision) -> String {
     match decision {
         Decision::Unanswered => "the user did not answer",
         _ => "the user declined",
@@ -119,11 +120,11 @@ impl CozzleApp {
     pub(super) fn start_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.ssh_panel.clone();
         cx.subscribe_in(&panel, window, |this, _, action: &SshAction, window, cx| {
-            let (login, sftp) = match action {
-                SshAction::Connect(login) => (login, false),
-                SshAction::Sftp(login) => (login, true),
+            let login = match action {
+                SshAction::Connect(login) => login,
+                SshAction::Files(login) => return this.open_login_files(login, window, cx),
             };
-            match this.add_ssh_tab(login, sftp, this.active_workspace) {
+            match this.add_ssh_tab(login, false, this.active_workspace) {
                 Ok((w, t)) => {
                     crate::ssh_auth::clicked(this.workspaces[w].tabs[t].id, Some(login));
                     this.select_tab(w, t);
@@ -136,9 +137,9 @@ impl CozzleApp {
         })
         .detach();
         let events = crate::ssh_auth::events();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = events.recv().await {
-                if this.update(cx, |this, cx| this.ssh_event(event, cx)).is_err() {
+                if this.update_in(cx, |this, window, cx| this.ssh_event(event, window, cx)).is_err() {
                     break;
                 }
             }
@@ -146,7 +147,7 @@ impl CozzleApp {
         .detach();
     }
 
-    fn ssh_event(&mut self, event: Event, cx: &mut Context<Self>) {
+    fn ssh_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Ask { ask, tab, reply } => {
                 let waits = reply.clone();
@@ -160,6 +161,7 @@ impl CozzleApp {
                 let detail = json!({ "login": login.name, "destination": login.dest(), "agent": agent });
                 crate::audit::event(root.as_deref(), "ssh.sign_in", detail);
             }
+            Event::Question { tab, text, reply } => self.files_question(tab, &text, reply, window, cx),
             Event::Warn { login, reason } => {
                 self.alert(&reason, format!("{} · {}", login.name, login.dest()), false);
                 cx.notify();
@@ -168,7 +170,7 @@ impl CozzleApp {
     }
 
     /// A card about a login. The task gives the user's decision; only `Allowed` is a yes.
-    fn ask_ssh(
+    pub(super) fn ask_ssh(
         &mut self,
         ask: &Ask,
         tab: Option<usize>,
@@ -233,11 +235,13 @@ impl CozzleApp {
         let secret = secret.map(|mut s| zeroize::Zeroizing::new(std::mem::take(&mut s.password)));
         let usage = "ssh list | open <name> [--sftp] [--focus] | add --name N --host H --user U \
                      [--port P] [--jump J] (--password-stdin | --key FILE [--password-stdin] | --agent-key) \
-                     | edit <name> [same options] | remove <name>";
+                     | edit <name> [same options] | remove <name> | ls | get | put <name> ...";
         if !crate::policy::current().saved_logins() {
             return Answer::Now(Err(tr("policy.off").into()));
         }
-        let name = args.rest(2);
+        // The other commands take no words after the name, so it needs no quotes there.
+        let has_paths = matches!(args.word(1), Some("ls" | "get" | "put"));
+        let name = if has_paths { args.word(2).unwrap_or_default().to_owned() } else { args.rest(2) };
         let find = || {
             let login = ssh_logins::load().into_iter().find(|l| l.name == name);
             login.ok_or_else(|| tr("ssh.error.gone").to_owned())
@@ -246,6 +250,10 @@ impl CozzleApp {
             Some("list") | None => return Answer::Now(Ok(ssh_logins::list_json())),
             Some("open") => match find() {
                 Ok(login) => return self.open_ssh_for_agent(login, args, caller, me, reply, window, cx),
+                Err(error) => return Answer::Now(Err(error)),
+            },
+            Some("ls" | "get" | "put") => match find() {
+                Ok(login) => return self.files_for_agent(login, args, me, reply, window, cx),
                 Err(error) => return Answer::Now(Err(error)),
             },
             Some("add") if args.word(2).is_none() => from_args(SshLogin { port: 22, ..Default::default() }, args)
@@ -535,10 +543,11 @@ impl CozzleApp {
         let Some((route, runs)) = shown else {
             return false;
         };
-        // Another command waits than the card showed, or another route leads there now: the start finds no
-        // grant for it and asks again.
-        if tab.startup == runs {
-            crate::ssh_auth::allowed(id, route);
+        // Only what the card showed may start. With another command waiting, or another route by now, the start
+        // asks again.
+        match tab.startup == runs {
+            true => crate::ssh_auth::allowed(id, route),
+            false => crate::ssh_auth::outdated(id, route),
         }
         true
     }

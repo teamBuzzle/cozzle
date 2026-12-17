@@ -157,6 +157,22 @@ impl Target {
         args
     }
 
+    /// Arguments after `ssh` that run the server's SFTP program. `control`: join the terminals' connection
+    /// if there is one, and never become it.
+    fn sftp_args(&self, control: Option<&Path>) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut options = vec!["ConnectTimeout=10".to_owned(), "ServerAliveInterval=15".to_owned()];
+        if let Some(path) = control {
+            options.extend(["ControlMaster=no".to_owned(), format!("ControlPath={}", path.display())]);
+        }
+        for option in options {
+            args.extend(["-o".to_owned(), option]);
+        }
+        args.extend(self.port_args());
+        args.extend(["-s".to_owned(), "--".to_owned(), self.ssh_host(), "sftp".to_owned()]);
+        args
+    }
+
     /// Arguments after `ssh` for a background command: no terminal, never a password prompt (the
     /// terminal does that and opens the shared connection), a bounded connect wait, and the terminals'
     /// multiplexing socket. The login shell only starts `sh`, so `script` is POSIX sh whatever the
@@ -312,6 +328,59 @@ fn control_path(target: &Target) -> Option<PathBuf> {
     }
 }
 
+/// ssh options, before any others, for a terminal on `target` that a card or click allowed. It never joins a
+/// shared connection: that is found by the address asked for, and may have been made when the ssh config led
+/// elsewhere. It takes its place instead, so that the panels read and write where this terminal is. The
+/// terminals on the old one go on.
+/// Can wait for ssh, so never call it on the UI thread.
+pub fn own_connection(target: &Target) -> [String; 2] {
+    own_connection_at(control_path(target).as_deref())
+}
+
+/// Nothing new joins the shared connection of `target`. What runs on it goes on.
+/// Can wait for ssh, so never call it on the UI thread.
+pub fn stop_sharing(target: &Target) {
+    if let Some(path) = control_path(target).filter(|path| path.symlink_metadata().is_ok()) {
+        stop_sharing_at(&path);
+    }
+}
+
+fn stop_sharing_at(control: &Path) {
+    ask_to_stop(control);
+    // Also when that failed: nothing may stay on the old one.
+    let _ = std::fs::remove_file(control);
+}
+
+/// Tells the ssh behind a shared connection to take no more sessions and to free the path.
+fn ask_to_stop(control: &Path) {
+    use std::process::Stdio;
+    let mut ssh = crate::background::command("ssh");
+    ssh.args(["-F", "none", "-O", "stop", "-S"]).arg(control).args(["--", "shared"]);
+    let Ok(mut ssh) = ssh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while matches!(ssh.try_wait(), Ok(None)) {
+        if std::time::Instant::now() > until {
+            // Something that does not answer.
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn own_connection_at(control: Option<&Path>) -> [String; 2] {
+    let is_there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let is_free = control.is_some_and(|path| {
+        if is_there(path) {
+            stop_sharing_at(path);
+        }
+        // ssh prints an error for a path that is in use.
+        !is_there(path)
+    });
+    ["-o".to_owned(), if is_free { "ControlMaster=yes" } else { "ControlPath=none" }.to_owned()]
+}
+
 /// The ssh program and arguments for a terminal on `target`.
 pub fn terminal_command(target: &Target) -> (PathBuf, Vec<String>) {
     (PathBuf::from("ssh"), target.ssh_args(control_path(target).as_deref()))
@@ -320,6 +389,11 @@ pub fn terminal_command(target: &Target) -> (PathBuf, Vec<String>) {
 /// The ssh arguments that run `script` with `sh` on `target`, sharing the terminals' connection.
 pub fn exec_command(target: &Target, script: &str) -> Vec<String> {
     target.exec_args(control_path(target).as_deref(), script)
+}
+
+/// The ssh arguments for SFTP with `target`, over the terminals' connection where there is one.
+pub fn sftp_command(target: &Target) -> Vec<String> {
+    target.sftp_args(control_path(target).as_deref())
 }
 
 /// Whether ssh works here as on Windows: it neither reports host keys nor shares a connection. Debug
@@ -447,6 +521,22 @@ mod tests {
         assert_eq!(t.ssh_args(None)[..2], ["-t", "--"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_allowed_terminal_joins_no_shared_connection() {
+        let dir = std::env::temp_dir().join(format!("cz-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let option = |path: Option<&Path>| own_connection_at(path)[1].clone();
+        assert_eq!(option(Some(&path)), "ControlMaster=yes");
+        let live = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert_eq!(option(Some(&path)), "ControlMaster=yes");
+        assert!(!path.exists(), "freed, although nothing answers there");
+        drop(live);
+        assert_eq!(option(None), "ControlPath=none");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn control_path_is_short_and_plain() {
         let p = control_path_in(Path::new("/run/u/cozzle"), "me@h").unwrap();
@@ -536,6 +626,17 @@ mod tests {
         let command = &args[end + 2];
         let inner = command.strip_prefix("sh -c ").unwrap();
         assert_eq!(through_sh(inner), "echo 'a b'");
+    }
+
+    #[test]
+    fn sftp_joins_a_connection_and_never_shares_its_own() {
+        let t = Target::parse("me@h:2222").unwrap();
+        let args = t.sftp_args(Some(Path::new("/run/c/ssh-1")));
+        for option in ["ControlMaster=no", "ControlPath=/run/c/ssh-1"] {
+            assert!(args.contains(&option.to_owned()), "{option}");
+        }
+        assert!(!args.iter().any(|a| a.contains("StrictHostKeyChecking")));
+        assert_eq!(args[args.len() - 6..], ["-p", "2222", "-s", "--", "me@h", "sftp"]);
     }
 
     #[test]

@@ -1738,7 +1738,7 @@ impl Browser {
         };
         #[cfg(not(target_os = "macos"))]
         {
-            let request = self.loads.borrow_mut().request(None, Instant::now());
+            let request = self.loads.borrow_mut().request_reload(Instant::now());
             match &self.view {
                 PageView::System(view) => view.read(cx).raw().reload().ok(),
             };

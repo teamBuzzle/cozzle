@@ -327,6 +327,9 @@ cozzle browser login never [--site <origin> [--off]]  # 로그인 저장을 묻�
 ```
 cozzle ssh list                         # 이름·호스트·포트·사용자·방법. 비밀값은 없음
 cozzle ssh open <이름> [--sftp] [--focus]
+cozzle ssh ls <이름> [경로]
+cozzle ssh get <이름> <원격 경로> [폴더] [--replace | --keep-both]
+cozzle ssh put <이름> <파일이나 폴더> [원격 폴더] [--replace | --keep-both]
 printf '%s' "$PASSWORD" | cozzle ssh add --name <이름> --host <호스트> --user <사용자> [--port 22] [--jump user@host:port] --password-stdin
 cozzle ssh add --name <이름> --host <호스트> --user <사용자> --key <파일> | --agent-key
 cozzle ssh edit <이름> [--name …] [--host …] [--port …] [--user …] [--jump …] [--key …] [--agent-key] [--password-stdin]
@@ -334,7 +337,10 @@ cozzle ssh remove <이름>
 ```
 
 - `open`은 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
-- **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `add`, `edit`, `remove`는 항상 나에게 물어요.
+- `ls`, `get`, `put`은 [파일 탭](Workspaces-and-Tabs-ko.md#서버-파일-주고받기)에서 SFTP로 돌아요. 진행을 지켜보고 멈출 수 있어요. 카드에는 서버와 두 경로, 이미 있는 파일을 어떻게 하는지가 나와요. `--replace`나 `--keep-both`가 없으면 `get`과 `put`은 같은 이름이 있을 때 멈춰요.
+- `get`과 `put`은 워크스페이스 폴더 안에서만 읽고 써요. `.git` 안은 쓰지 않아요. 빈칸이 있는 경로는 따옴표로 감싸요. `~/`는 서버의 홈 폴더예요.
+- `get`과 `put`은 `path`, `files` 개수, `bytes`, 건너뛴 항목(`skipped`)을 출력해요.
+- **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `ls`, `get`, `put`, `add`, `edit`, `remove`는 항상 나에게 물어요.
 - 원격 워크스페이스의 `tab new`나 `tab select`처럼 저장한 로그인을 시작하는 다른 명령도 똑같이 물어요.
 - `--key`와 함께 쓰면 `--password-stdin`은 키의 암호 문구예요. 인자로 준 비밀값은 거절해요.
 - 호스트, 포트, 사용자, 로그인 방법을 바꾸면 비밀값을 다시 줘야 해요.
