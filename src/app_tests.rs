@@ -674,6 +674,32 @@ fn a_config_row_opens_its_file(cx: &mut TestAppContext) {
     assert_eq!(opened.as_deref(), Some(file.as_path()));
 }
 
+/// On Windows a toast hides the web pages below it, so one that stays must give them back.
+#[gpui_kit::test]
+fn the_notice_of_a_long_save_hides_pages_no_longer_than_a_toast(cx: &mut TestAppContext) {
+    let dir = Folder::new("close-notice");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let pass = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        test_ui::settle(cx, app.window);
+    };
+    let state = |cx: &mut TestAppContext| app.read(cx, |a, _| (a.toast.is_some(), a.toast_hides_pages()));
+    app.act(cx, |a, window, cx| {
+        let save = cx.background_executor().timer(std::time::Duration::from_secs(60));
+        a.close_after(super::CloseThen::Quit, vec![a.active_tab_id().expect("a tab")], vec![save], window, cx);
+    });
+    test_ui::settle(cx, app.window);
+    pass(cx, 510);
+    assert_eq!(state(cx), (true, true));
+    pass(cx, 1610);
+    assert_eq!(state(cx), (true, false), "the notice stays, the pages are back");
+    // Another toast hides them for its own time only.
+    app.dispatch(cx, super::CopyTabId);
+    assert_eq!(state(cx), (true, true));
+    pass(cx, 1610);
+    assert_eq!(state(cx), (false, false));
+}
+
 /// Saving files on a server can take long; what happens meanwhile counts.
 #[gpui_kit::test]
 fn a_close_that_waits_for_saves_says_so_and_heeds_what_changed(cx: &mut TestAppContext) {
