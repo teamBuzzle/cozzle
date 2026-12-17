@@ -115,6 +115,36 @@ fn timers_reread_settings_and_report_a_broken_file(cx: &mut TestAppContext) {
     assert_eq!(ignored(&app, cx), 1, "said once");
 }
 
+/// On macOS the app keeps running without its window, as Mac apps do, and an unsaved file is not asked
+/// about: nothing is lost. A window that really closed could not be opened again.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn the_close_button_hides_cozzle_on_macos_and_quits_elsewhere(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::the_close_button_hides_cozzle_on_macos_and_quits_elsewhere"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let app = open_started(cx, &[&dir]);
+    let hidden = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = hidden.clone();
+    cx.update(|cx| {
+        cx.on_action(move |_: &crate::shortcuts::Hide, _| seen.set(true));
+    });
+    let on_macos = cfg!(target_os = "macos");
+    if on_macos {
+        app.act(cx, |a, _, _| a.workspaces[0].tabs[0].dirty = true);
+    }
+    let is_closed = gpui_kit::VisualTestContext::from_window(app.window, cx).simulate_close();
+    test_ui::settle(cx, app.window);
+    assert!(!is_closed, "the window stays");
+    assert_eq!(hidden.get(), on_macos);
+    assert_eq!(app.read(cx, |a, _| a.quitting), !on_macos);
+    assert!(!cx.has_pending_prompt(), "nothing to ask");
+}
+
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
 // store and ends a test process; elsewhere that step does nothing.
 #[cfg(target_os = "linux")]

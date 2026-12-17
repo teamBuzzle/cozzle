@@ -85,7 +85,7 @@ These are in the table on macOS only. On other systems, the window manager handl
 | Action | Key |
 |---|---|
 | Quit cozzle | `⌘Q` |
-| Hide cozzle | `⌘H` |
+| Hide cozzle | `⌘H`, window close button |
 | Hide others | `⌥⌘H` |
 | Minimize window | `⌘M` |
 | Full screen | `⌃⌘F` |

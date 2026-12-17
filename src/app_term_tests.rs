@@ -640,7 +640,7 @@ fn an_agent_in_front_is_polled_with_its_pid(cx: &mut TestAppContext) {
 fn quitting_with_nothing_to_lose_goes_at_once(cx: &mut TestAppContext) {
     let dir = Folder::new("quit-clean");
     let (app, _) = open(cx, &dir);
-    assert!(app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Quit, cx)));
+    assert!(app.act(cx, |a, _, cx| a.confirm_exit(cx)));
     assert!(app.read(cx, |a, _| a.quitting));
 }
 
@@ -650,7 +650,7 @@ fn quitting_with_a_running_program_asks_and_cancel_keeps_it(cx: &mut TestAppCont
     let (app, id) = open(cx, &dir);
     test_ui::shell_runs(id, Some((std::process::id(), "vim")));
     wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.workspaces[0].tabs[0].busy));
-    assert!(!app.act(cx, |a, _, cx| a.confirm_exit(super::CloseThen::Quit, cx)));
+    assert!(!app.act(cx, |a, _, cx| a.confirm_exit(cx)));
     test_ui::settle(cx, app.window);
     assert!(cx.has_pending_prompt(), "the quit question");
     cx.simulate_prompt_answer(crate::i18n::tr("common.cancel"));

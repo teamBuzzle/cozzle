@@ -959,12 +959,18 @@ impl CozzleApp {
             }
             self.ensure_workspace();
         }
-        // 창 닫기 단추와 종료(⌘Q·메뉴)는 저장하지 않은 탭이 있으면 먼저 묻는다.
+        // On macOS the close button hides cozzle, like ⌘H: agents go on, and the Dock icon brings everything
+        // back. Elsewhere it quits, like the menu, and asks first in the same cases. The window itself never
+        // closes: nothing could open it again, and the quit hook below needs its state.
         window.on_window_should_close(cx, {
             let this = cx.entity().downgrade();
-            move |_, cx| {
-                this.update(cx, |this, cx| this.confirm_exit(CloseThen::Window, cx))
-                    .unwrap_or(true)
+            move |window, cx| {
+                if cfg!(target_os = "macos") {
+                    window.dispatch_action(Box::new(shortcuts::Hide), cx);
+                } else if this.update(cx, |this, cx| this.confirm_exit(cx)).unwrap_or(true) {
+                    cx.quit();
+                }
+                false
             }
         });
         cx.on_app_quit(|this, cx| {
@@ -1111,6 +1117,8 @@ impl CozzleApp {
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             crate::motion::sync_reduce_motion(cx);
+            // Not left to the next frame: a hidden window draws none, and its alerts must not count as seen.
+            this.window_active = window.is_window_active();
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
                 // IT may have pushed a new policy while the app was in the background.
@@ -1174,9 +1182,9 @@ impl CozzleApp {
         })
         .detach();
         // ponytail: 파일 감시 없이 몇 초마다 다시 읽는다. 늦게 보이는 게 거슬리면 파일 감시를 붙인다.
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
-                let alive = this.update(cx, |this, cx| {
+                let alive = this.update_in(cx, |this, window, cx| {
                     // A remote workspace is read over the network, so its panels poll less often.
                     this.follow_vault_lock(cx);
                     if this.remote_poll_due() {
@@ -1185,6 +1193,7 @@ impl CozzleApp {
                     }
                     this.reload_settings(cx);
                     this.github_tick(cx);
+                    this.run_issue_queue(window, cx);
                 });
                 if alive.is_err() {
                     break;
@@ -2142,7 +2151,8 @@ impl CozzleApp {
                             this.tab_branches = branches;
                             cx.notify();
                         }
-                        this.apply_agent_states(read, cx)
+                        this.apply_agent_states(read, cx);
+                        this.update_awake();
                     })
                     .is_err()
                 {
@@ -2534,7 +2544,7 @@ impl CozzleApp {
                 .closing_index(root, ids)
                 .map(|w| self.workspaces[w].tabs.iter().collect())
                 .unwrap_or_default(),
-            CloseThen::Quit | CloseThen::Window => self
+            CloseThen::Quit => self
                 .workspaces
                 .iter()
                 .flat_map(|ws| ws.tabs.iter())
@@ -2553,14 +2563,14 @@ impl CozzleApp {
     /// 확인 창을 창에 붙인다. 고른 단추에 따라 저장하고 닫거나, 버리고 닫거나, 그만둔다.
     fn show_close_prompt(&mut self, then: CloseThen, window: &mut Window, cx: &mut Context<Self>) {
         let (dirty, busy) = self.tabs_to_confirm(&then);
-        let exiting = matches!(then, CloseThen::Quit | CloseThen::Window);
+        let exiting = matches!(then, CloseThen::Quit);
         // 끝낼 때는 저장부터 묻고, 일하는 터미널은 그다음에 따로 묻는다.
         if exiting && dirty.is_empty() {
             let work = self.exit_work(cx);
             if work.is_empty() {
-                self.finish_exit(then, false, window, cx);
+                self.finish_exit(false, cx);
             } else {
-                self.show_quit_prompt(then, &work, window, cx);
+                self.show_quit_prompt(&work, window, cx);
             }
             return;
         }
@@ -2661,11 +2671,11 @@ impl CozzleApp {
                 }
             }
             // 저장은 끝났다. 일하는 터미널이 있으면 이어서 묻는다.
-            then @ (CloseThen::Quit | CloseThen::Window) => {
+            CloseThen::Quit => {
                 for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
                     tab.dirty = false;
                 }
-                self.close_prompt = Some(then);
+                self.close_prompt = Some(CloseThen::Quit);
             }
         }
         self.focus_active(window, cx);
@@ -2680,15 +2690,15 @@ impl CozzleApp {
         }
     }
 
-    /// 앱을 끝내거나 창을 닫기 전에 부른다. 저장하지 않은 탭이나 일하는 터미널이 있으면 창을 띄우고 false.
+    /// 앱을 끝내기 전에 부른다. 저장하지 않은 탭이나 일하는 터미널이 있으면 창을 띄우고 false.
     /// 묻는 창이 2초 안에 뜨지 않으면(화면이 멈춤) 저장할 글이 없을 때만 그냥 끝낸다. 갇히지 않게.
-    pub(super) fn confirm_exit(&mut self, then: CloseThen, cx: &mut Context<Self>) -> bool {
-        let dirty = !self.tabs_to_confirm(&then).0.is_empty();
+    pub(super) fn confirm_exit(&mut self, cx: &mut Context<Self>) -> bool {
+        let dirty = !self.tabs_to_confirm(&CloseThen::Quit).0.is_empty();
         if !dirty && self.exit_work(cx).is_empty() {
             self.quitting = true;
             return true;
         }
-        self.close_prompt.get_or_insert(then);
+        self.close_prompt.get_or_insert(CloseThen::Quit);
         if !dirty {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -2734,7 +2744,6 @@ impl CozzleApp {
     /// 백그라운드는 터미널 호스트에 든 터미널이 있을 때만 보인다(앱 안 터미널은 앱과 함께 끝난다).
     fn show_quit_prompt(
         &mut self,
-        then: CloseThen,
         work: &[usize],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2770,31 +2779,20 @@ impl CozzleApp {
             if choice >= cancel {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_exit(then, choice == 1, window, cx)
-            });
+            let _ = this.update(cx, |this, cx| this.finish_exit(choice == 1, cx));
         })
         .detach();
     }
 
-    /// 앱을 끝내거나 창을 닫는다. `background`면 업데이트 때처럼 터미널 호스트의 셸을 살려 두고,
+    /// 앱을 끝낸다. `background`면 업데이트 때처럼 터미널 호스트의 셸을 살려 두고,
     /// 다음에 켠 앱이 다시 붙는다.
-    fn finish_exit(
-        &mut self,
-        then: CloseThen,
-        background: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_exit(&mut self, background: bool, cx: &mut Context<Self>) {
         self.quitting = true;
         if background {
             crate::pty_client::DETACH.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.discard_all();
-        match then {
-            CloseThen::Window => window.remove_window(),
-            _ => cx.quit(),
-        }
+        cx.quit();
     }
 
     /// Closes the matching tabs without asking.
@@ -5629,7 +5627,7 @@ impl Render for CozzleApp {
         self.ensure_partner(window, cx);
         self.ensure_subagent_log(cx);
         self.show_active_browser(cx);
-        self.update_awake(cx);
+        self.update_awake();
         if window.focused(cx).is_none() {
             self.picker_focus(cx)
                 .unwrap_or_else(|| self.focus.clone())
@@ -6141,7 +6139,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.ask_remote(window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &shortcuts::Quit, _, cx| {
-        if this.confirm_exit(CloseThen::Quit, cx) {
+        if this.confirm_exit(cx) {
             cx.quit();
         }
     }))
@@ -6492,8 +6490,8 @@ pub(super) enum CloseThen {
     Tabs { root: PathBuf, ids: Vec<usize> },
     /// `ids` are its tabs when the user was asked.
     Workspace { root: PathBuf, ids: Vec<usize> },
+    /// ⌘Q, the menu or the window's close button.
     Quit,
-    Window,
 }
 
 /// 닫을 탭 (번호, 저장 안 함, 프로그램이 돎) 중 확인할 탭: (저장 안 한 탭, 프로그램이 도는 탭).
@@ -9636,7 +9634,8 @@ impl CozzleApp {
     /// macOS uses caffeinate, Linux systemd-inhibit and Windows a PowerShell helper calling
     /// SetThreadExecutionState. Each ends when cozzle dies.
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
-    fn update_awake(&mut self, cx: &mut Context<Self>) {
+    /// Runs on every frame and every agent state reading, because a hidden window draws no frames.
+    fn update_awake(&mut self) {
         let working = self
             .agent_states
             .values()
@@ -9647,16 +9646,6 @@ impl CozzleApp {
         } else {
             (false, None)
         };
-        // 멈춘 때를 처음 적으면 유예가 끝날 때 다시 보게 한다(그사이 그릴 일이 없을 수 있다).
-        if idle.is_some() && self.awake_idle.is_none() {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(crate::agent_state::AWAKE_GRACE)
-                    .await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
         self.awake_idle = idle;
         if need == on {
             return;
