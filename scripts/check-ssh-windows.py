@@ -550,7 +550,7 @@ for (const path of ["/open", "/blocked"]) fetch(path).then(() => say("let throug
         tab = opened(allowed("browser", "open", state["site"] + "/robot", "--new"))
         time.sleep(5)
         allowed("browser", "goto", state["site"] + "/robot", "--tab", tab)
-        text = until(lambda: next((t for t in [cli("browser", "text", "--tab", tab)] if t.count(" rules ") > 2), None),
+        text = until(lambda: next((t for t in [cli("browser", "text", "--tab", tab)] if t.count("rules ") > 2), None),
                      "the extension in the page; files: " + str(inside()), 30)
         assert "rules stopped /blocked" in text and "rules let through /open" in text, text[-600:]
         say("  ", what, "| files:", inside())
@@ -562,6 +562,8 @@ for (const path of ["/open", "/blocked"]) fetch(path).then(() => say("let throug
     started()
     # The user's own click on Add.
     say("  install:", answered("browser", "extensions", "install", source))
+    # The command opens nothing by itself. Ctrl+Shift+comma opens Settings; Windows names that key "<".
+    send("key ctrl-<")
     x, y = until(lambda: dump().get("ext_agree"), "the view that asks")
     send("wait 1500", "draw", f"move {int(x)} {int(y)}", "wait 50", f"down {int(x)} {int(y)}", f"up {int(x)} {int(y)}")
     until(lambda: os.path.isdir(folder), "the extension after the click")
