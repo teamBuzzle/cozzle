@@ -5211,7 +5211,7 @@ mod tests {
             username: zeroize::Zeroizing::new(username.into()),
             field: None,
             saved: saved.iter().map(|s| s.to_string()).collect(),
-            password: zeroize::Zeroizing::new("pw".into()),
+            password: zeroize::Zeroizing::new(crate::login_vault::tests::new_password()),
             url: "https://a.test/join".into(),
             steps: 0,
             shown: std::time::Instant::now(),
@@ -5716,7 +5716,7 @@ mod tests {
     fn fill_script_carries_values_only_as_json() {
         let fill = super::Fill::Login {
             username: "u\"); alert(1); (\"",
-            password: "p",
+            password: &crate::login_vault::tests::new_password(),
         };
         let js = super::fill_script("https://a.test", &fill, true);
         assert!(!js.contains("__ARGS__"));
@@ -5968,10 +5968,12 @@ mod tests {
     fn save_bar_stays_with_the_error_when_saving_fails() {
         let offer = || bar("me", &["you"]);
         assert!(offer().answered(Ok(())).is_none());
-        let kept = offer().answered(Err("Keychain said no".into())).unwrap();
+        let failed = offer();
+        let password = failed.password.clone();
+        let kept = failed.answered(Err("Keychain said no".into())).unwrap();
         assert_eq!(kept.error.as_deref(), Some("Keychain said no"));
         assert_eq!(kept.username.as_str(), "me");
-        assert_eq!(*kept.password, "pw");
+        assert!(kept.password == password);
         // The name in the field decides between a new login and an update.
         use crate::logins::Offer;
         let named = |username: &str| bar(username, &["you"]).kind();

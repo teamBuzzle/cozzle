@@ -486,41 +486,72 @@ def forged_extension():
 
 
 def blocking_rules():
-    "an extension with blocking rules keeps its files as the user agreed to them while it runs"
+    "an extension with blocking rules works and logins are filled; an extra file or a changed index holds them back"
     quit_app()
-    folder = P("home/.config/cozzle/extensions/rules")
     shutil.rmtree(P("home/.config/cozzle/extensions"))
-    os.makedirs(folder)
+    os.remove(P("home/.config/cozzle/extension-consents.json"))
+    source, folder = P("rules"), P("home/.config/cozzle/extensions/rules")
+    os.makedirs(source)
     rule = {"id": 1, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "/blocked"}}
     manifest = {"manifest_version": 3, "name": "rules", "version": "1", "permissions": ["declarativeNetRequest"],
                 "declarative_net_request": {"rule_resources": [{"id": "r", "enabled": True, "path": "rules.json"}]},
                 "content_scripts": [{"matches": ["https://localhost/*"], "js": ["a.js"]}]}
-    for name, text in (("manifest.json", json.dumps(manifest)), ("rules.json", json.dumps([rule])),
-                       ("a.js", 'document.body.append(" rules ran")')):
-        with open(os.path.join(folder, name), "w", newline="") as f:
+    script = """const say = (text) => document.body.append(" rules " + text);
+say("ran");
+for (const path of ["/open", "/blocked"]) fetch(path).then(() => say("let through " + path), () => say("stopped " + path));"""
+    for name, text in (("manifest.json", json.dumps(manifest)), ("rules.json", json.dumps([rule])), ("a.js", script)):
+        with open(os.path.join(source, name), "w", newline="") as f:
             f.write(text)
-    with open(P("home/.config/cozzle/extension-consents.json"), "w") as f:
-        json.dump({fingerprint(folder): {"on": True}}, f)
 
     def inside():
         return sorted(os.path.relpath(os.path.join(base, name), folder).replace("\\", "/")
                       for base, _, names in os.walk(folder) for name in names)
-    # The second start finds what the first one left.
-    for start in (1, 2):
+
+    def started():
         start_app()
         send(f"open-vault {P('master')}")
         until(vault_opened, "vault")
+
+    def login(what):
+        "Opens the page, where the rules must work, and asks for the saved login."
         tab = opened(allowed("browser", "open", state["site"] + "/robot", "--new"))
         time.sleep(5)
         allowed("browser", "goto", state["site"] + "/robot", "--tab", tab)
-        say("  start", start, "| files after loading:", inside())
-        until(lambda: "rules ran" in cli("browser", "text", "--tab", tab), "the extension in the page", 30)
-        _, out = answered("browser", "login", "--account", "robot", "--submit", "--tab", tab)
-        say("  start", start, "| files:", inside(), "|", out[-300:])
-        if start == 1:
+        text = until(lambda: next((t for t in [cli("browser", "text", "--tab", tab)] if t.count(" rules ") > 2), None),
+                     "the extension in the page; files: " + str(inside()), 30)
+        assert "rules stopped /blocked" in text and "rules let through /open" in text, text[-600:]
+        say("  ", what, "| files:", inside())
+        return tab
+
+    def fill(tab):
+        return answered("browser", "login", "--account", "robot", "--submit", "--tab", tab)
+
+    started()
+    # The user's own click on Add.
+    say("  install:", answered("browser", "extensions", "install", source))
+    x, y = until(lambda: dump().get("ext_agree"), "the view that asks")
+    send("wait 1500", "draw", f"move {int(x)} {int(y)}", "wait 50", f"down {int(x)} {int(y)}", f"up {int(x)} {int(y)}")
+    until(lambda: os.path.isdir(folder), "the extension after the click")
+    for what in ("added", "next start"):
+        tab = login(what)
+        code, out = fill(tab)
+        assert code == 0, (what, out[-600:])
+        if what == "added":
             quit_app()
-    # Without a consent in the app it is refused, but for that reason and not for changed files.
-    assert "rules" in out and "Settings" in out, out
+            started()
+    index = os.path.join(folder, "_metadata", "generated_indexed_rulesets", "_ruleset1")
+    for what, path in (("extra file", os.path.join(folder, "_metadata", "extra.js")), ("changed index", index)):
+        tab = login("before: " + what)
+        with open(path, "ab") as f:
+            f.write(b"x")
+        code, out = fill(tab)
+        say("  ", what, "| refused:", code, out[-300:])
+        assert code and "rules" in out and "estart" in out, out
+        quit_app()
+        started()
+    # The index of an earlier run does not count: it was made again, and the login is filled.
+    code, out = fill(login("after the changes"))
+    assert code == 0, out[-600:]
 
 
 def vault_opened():

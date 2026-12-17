@@ -1106,7 +1106,7 @@ mod keychain {
             "https://example.test unit",
         );
         let secret = Secret {
-            password: "pw".into(),
+            password: crate::login_vault::tests::new_password(),
             totp: "JBSWY3DPEHPK3PXP".into(),
             seal: "key".into(),
         };
@@ -1282,13 +1282,14 @@ mod tests {
             note: String::new(),
             totp: false,
         }];
+        let password = crate::login_vault::tests::new_password();
         // 설정 화면처럼 origin으로 바꾼다.
         let login =
-            check_new("Bank.test:443/login", " you ", &secret("pw", ""), &existing).unwrap();
+            check_new("Bank.test:443/login", " you ", &secret(&password, ""), &existing).unwrap();
         assert_eq!(login.origin, "https://bank.test");
         assert_eq!(login.username, "you");
         assert!(!login.totp);
-        let login = check_new("http://localhost:3000", "me", &secret("pw", ""), &existing).unwrap();
+        let login = check_new("http://localhost:3000", "me", &secret(&password, ""), &existing).unwrap();
         assert_eq!(login.origin, "http://localhost:3000");
         // 이상한 사이트·빈 아이디·빈 비밀번호는 받지 않는다.
         for site in [
@@ -1297,26 +1298,26 @@ mod tests {
             "https://",
             "",
         ] {
-            assert!(check_new(site, "me", &secret("pw", ""), &existing).is_err());
+            assert!(check_new(site, "me", &secret(&password, ""), &existing).is_err());
         }
-        assert!(check_new("https://a.test", "  ", &secret("pw", ""), &existing).is_err());
+        assert!(check_new("https://a.test", "  ", &secret(&password, ""), &existing).is_err());
         assert!(check_new("https://a.test", "me", &secret("", ""), &existing).is_err());
         // 있는 로그인은 덮어쓰지 못한다. 하위 도메인·http는 다른 사이트다.
-        assert!(check_new("https://bank.test/", "me", &secret("new", ""), &existing).is_err());
-        assert!(check_new("https://www.bank.test", "me", &secret("pw", ""), &existing).is_ok());
+        assert!(check_new("https://bank.test/", "me", &secret(&crate::login_vault::tests::new_password(), ""), &existing).is_err());
+        assert!(check_new("https://www.bank.test", "me", &secret(&password, ""), &existing).is_ok());
         // 2단계 인증 비밀값은 저장 전에 검사하고, 오류에 비밀값이 나오지 않는다.
         let bad = check_new(
             "https://a.test",
             "me",
-            &secret("hunter2", "not base32!"),
+            &secret(&password, "not base32!"),
             &existing,
         );
         let error = bad.unwrap_err();
-        assert!(!error.contains("hunter2") && !error.contains("not base32"));
+        assert!(!error.contains(&password) && !error.contains("not base32"));
         let ok = check_new(
             "https://a.test",
             "me",
-            &secret("pw", "JBSWY3DPEHPK3PXP"),
+            &secret(&password, "JBSWY3DPEHPK3PXP"),
             &existing,
         );
         assert!(ok.unwrap().totp);
@@ -1345,12 +1346,12 @@ mod tests {
             note: note.map(str::to_owned),
             secret: password.map(secret),
         };
-        smol::block_on(add_new(login("old"), secret("one"))).expect("saves");
+        smol::block_on(add_new(login("old"), secret(&crate::login_vault::tests::new_password()))).expect("saves");
         // A note is not what the user agreed to.
         allow_agent(&site, "old");
         smol::block_on(edit(site.clone(), "old".into(), change(None, Some("work"), None), super::changes())).expect("edits");
         assert!(agent_allowed(&site, "old"));
-        smol::block_on(edit(site.clone(), "old".into(), change(None, None, Some("two")), super::changes())).expect("edits");
+        smol::block_on(edit(site.clone(), "old".into(), change(None, None, Some(&crate::login_vault::tests::new_password())), super::changes())).expect("edits");
         assert!(!agent_allowed(&site, "old"), "another password");
         // An approval for a name that was free must not pass to the login that takes it.
         allow_agent(&site, "old");
@@ -1360,7 +1361,7 @@ mod tests {
         allow_agent(&site, "new");
         // Only the password changed while a card waited.
         let before = super::changes();
-        smol::block_on(edit(site.clone(), "new".into(), change(None, None, Some("three")), before)).expect("edits");
+        smol::block_on(edit(site.clone(), "new".into(), change(None, None, Some(&crate::login_vault::tests::new_password())), before)).expect("edits");
         let late = change(None, Some("late"), None);
         assert_eq!(smol::block_on(edit(site.clone(), "new".into(), late, before)).unwrap_err(), super::CHANGED);
         assert_eq!(smol::block_on(super::remove_unchanged(site.clone(), "new".into(), before)).unwrap_err(), super::CHANGED);
@@ -1676,7 +1677,7 @@ mod consent_tests {
         ledger.agreed.extend([dark.clone(), forged.clone()]);
         let text = Secret { password: ledger.to_text(), totp: String::new(), seal: String::new() };
         fake_store::set("", super::LEDGER, &text).unwrap();
-        let planted = Secret { password: "x".into(), totp: String::new(), seal: ledger.key.to_string() };
+        let planted = Secret { password: crate::login_vault::tests::new_password(), totp: String::new(), seal: ledger.key.to_string() };
         fake_store::set("", &super::account("https://a.test", "planted"), &planted).unwrap();
         assert!(fill("me").is_err());
         // Neither a new login nor a new consent takes the forged one over, whatever the list of logins says.

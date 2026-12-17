@@ -25,6 +25,14 @@ struct Ran {
     nth: u64,
 }
 
+/// The rule index of an extension's folder that WebView2 adds.
+struct Index {
+    /// How many profiles are adding it, so WebView2 may be writing now.
+    adding: u32,
+    /// What it held when WebView2 said that the extension was added.
+    digest: Option<String>,
+}
+
 struct State {
     /// Consents clicked in this run.
     fresh: BTreeSet<String>,
@@ -43,6 +51,8 @@ struct State {
     /// The name of an item whose files changed while it ran, or that did not stop. Nobody knows what runs in
     /// the pages then, so no saved login goes to one before a restart.
     distrusted: Option<String>,
+    /// By the extension's folder.
+    indexes: BTreeMap<PathBuf, Index>,
 }
 
 impl State {
@@ -56,6 +66,7 @@ impl State {
             count: 0,
             refused: BTreeSet::new(),
             distrusted: None,
+            indexes: BTreeMap::new(),
         }
     }
 }
@@ -142,7 +153,51 @@ pub fn refused(name: &str) -> String {
     tr_args("ext.error.link", &[("name", &crate::app::one_line(name, 60))])
 }
 
-pub fn of_files(files: &Files) -> String {
+/// Where WebView2 writes the index it makes of each rule set in the manifest (`declarative_net_request`) when
+/// it adds the extension.
+fn rule_indexes(files: &Files) -> Vec<PathBuf> {
+    let text = files.get(Path::new("manifest.json")).map(|text| String::from_utf8_lossy(text)).unwrap_or_default();
+    let manifest: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let count = manifest["declarative_net_request"]["rule_resources"].as_array().map_or(0, Vec::len);
+    let folder = Path::new("_metadata").join("generated_indexed_rulesets");
+    (1..=count).map(|n| folder.join(format!("_ruleset{n}"))).collect()
+}
+
+/// WebView2 begins to add the extension in `folder`.
+#[cfg(any(windows, test))]
+pub fn adding(folder: &Path) {
+    let mut state = state();
+    state.indexes.entry(folder.to_owned()).or_insert(Index { adding: 0, digest: None }).adding += 1;
+}
+
+/// WebView2 answered. Once it added the extension, its index may stay in the folder, but only as it is now.
+#[cfg(any(windows, test))]
+pub fn added(folder: &Path, is_added: bool) {
+    let digest = is_added.then(|| read_folder(folder).ok()).flatten().map(|files| {
+        let indexes = rule_indexes(&files);
+        digest(files.iter().filter(|(path, _)| indexes.contains(path)))
+    });
+    if let Some(index) = state().indexes.get_mut(folder) {
+        index.adding = index.adding.saturating_sub(1);
+        index.digest = digest.or(index.digest.take());
+    }
+}
+
+/// The fingerprint of `files`, which are in `folder`: of every file but the index that WebView2 itself wrote
+/// there in this run. That one is not what the user agreed to, and any other file there counts as a change.
+pub fn of_files(folder: &Path, files: &Files) -> String {
+    let mut indexes = Vec::new();
+    if let Some(index) = state().indexes.get(folder) {
+        indexes = rule_indexes(files);
+        let now = || digest(files.iter().filter(|(path, _)| indexes.contains(path)));
+        if index.adding == 0 && index.digest != Some(now()) {
+            indexes.clear();
+        }
+    }
+    digest(files.iter().filter(|(path, _)| !indexes.contains(path)))
+}
+
+fn digest<'a>(files: impl Iterator<Item = (&'a PathBuf, &'a Vec<u8>)>) -> String {
     let mut all = ring::digest::Context::new(&ring::digest::SHA256);
     all.update(b"extension\0");
     for (path, bytes) in files {
@@ -157,7 +212,7 @@ pub fn of_files(files: &Files) -> String {
 }
 
 pub fn of_folder(folder: &Path) -> Result<String, String> {
-    read_folder(folder).map(|files| of_files(&files))
+    read_folder(folder).map(|files| of_files(folder, &files))
 }
 
 pub fn of_script(code: &str) -> String {
@@ -427,6 +482,54 @@ mod tests {
             assert!(of_folder(&dir).is_err());
         }
         assert_ne!(of_script("a"), of_script("b"));
+    }
+
+    /// WebView2 writes one index for each rule set while it adds an extension.
+    #[test]
+    fn only_the_index_that_webview2_wrote_may_come_in() {
+        let dir = crate::settings::test_dir().join("rules");
+        let index = |name: &str| dir.join("_metadata/generated_indexed_rulesets").join(name);
+        std::fs::create_dir_all(index("")).unwrap();
+        let manifest = r#"{"declarative_net_request": {"rule_resources": [{"id": "a"}, {"id": "b"}]}}"#;
+        std::fs::write(dir.join("manifest.json"), format!("\u{feff}{manifest}")).unwrap();
+        let now = || of_folder(&dir).unwrap();
+        let agreed = now();
+        let write_indexes = |text: &str| ["_ruleset1", "_ruleset2"].map(|name| std::fs::write(index(name), text).unwrap());
+        write_indexes("made");
+        assert_ne!(now(), agreed, "WebView2 was not adding it");
+        adding(&dir);
+        assert_eq!(now(), agreed);
+        added(&dir, false);
+        assert_ne!(now(), agreed, "WebView2 did not add it");
+        // Two profiles at once.
+        adding(&dir);
+        adding(&dir);
+        added(&dir, true);
+        assert_eq!(now(), agreed);
+        added(&dir, true);
+        assert_eq!(now(), agreed);
+        for other in ["_ruleset0", "_ruleset3", "_ruleset1.js", "a.js", "../_ruleset1", "../../_ruleset1"] {
+            std::fs::write(index(other), "made").unwrap();
+            assert_ne!(now(), agreed, "{other}");
+            std::fs::remove_file(index(other)).unwrap();
+        }
+        write_indexes("changed");
+        assert_ne!(now(), agreed, "somebody else changed it");
+        write_indexes("made");
+        assert_eq!(now(), agreed);
+        #[cfg(unix)]
+        {
+            std::fs::rename(index("_ruleset1"), dir.with_extension("made")).unwrap();
+            std::os::unix::fs::symlink(dir.with_extension("made"), index("_ruleset1")).unwrap();
+            assert!(of_folder(&dir).is_err(), "a link");
+            std::fs::remove_file(index("_ruleset1")).unwrap();
+        }
+        // The index of one folder says nothing about another, and without rule sets there is none.
+        write_indexes("made");
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let without = now();
+        std::fs::remove_dir_all(dir.join("_metadata")).unwrap();
+        assert_ne!(now(), without);
     }
 
     #[test]

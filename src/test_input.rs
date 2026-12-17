@@ -94,6 +94,10 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                                 let mut sub = app.subagent_dump(cx);
                                 sub["selected_text"] = selected.into();
                                 state["subagents"] = sub;
+                                #[cfg(debug_assertions)]
+                                {
+                                    state["ext_agree"] = serde_json::json!(crate::extensions::agree_at());
+                                }
                                 state
                             })
                         });

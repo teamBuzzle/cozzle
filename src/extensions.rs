@@ -374,11 +374,23 @@ fn may_stay(id: &str) -> bool {
     let agreed = STORE.with_borrow(|store| {
         store.extensions.iter().find(|e| e.id == id && e.runs()).map(|e| e.fingerprint.clone())
     });
-    let now = extensions_dir().and_then(|dir| consent::of_folder(&dir.join(id))).ok();
+    let now = fingerprint_now(id);
     if agreed.is_some() && agreed != now {
         consent::distrust(&name_of(id));
     }
     crate::policy::current().extensions() && agreed.is_some() && agreed == now
+}
+
+#[cfg(not(target_os = "linux"))]
+fn fingerprint_now(id: &str) -> Option<String> {
+    extensions_dir().and_then(|dir| consent::of_folder(&dir.join(id))).ok()
+}
+
+/// Whether the files are still those the user agreed to, right before they are loaded.
+#[cfg(target_os = "windows")]
+fn is_unchanged(id: &str) -> bool {
+    let agreed = STORE.with_borrow(|store| store.extensions.iter().find(|e| e.id == id).map(|e| e.fingerprint.clone()));
+    agreed.is_some() && agreed == fingerprint_now(id)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -606,7 +618,7 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
             .iter()
             .any(|key| manifest.get(key).is_some()),
         access: access(&manifest),
-        fingerprint: consent::of_files(&files),
+        fingerprint: consent::of_files(dir, &files),
         agreed: false,
     })
 }
@@ -1321,10 +1333,30 @@ fn consent_view(store: &Store, asking: &Asking) -> Div {
                 .child(button("ext-cancel", tr("common.cancel")).on_click(|_, _, cx| update(cx, cancel)))
                 .child(
                     button("ext-agree", if is_new { tr("ext.add") } else { tr("ext.allow") })
+                        .relative()
+                        .children(agree_probe())
                         .bg(theme::accent())
                         .on_click(|_, _, cx| agree(cx)),
                 ),
         )
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static AGREE_AT: std::cell::Cell<Option<Bounds<Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where the button for the consent is in the window, for the tests that click it (`test_input`).
+#[cfg(debug_assertions)]
+pub fn agree_at() -> Option<[f32; 2]> {
+    AGREE_AT.get().map(|b| [f32::from(b.center().x), f32::from(b.center().y)])
+}
+
+fn agree_probe() -> Option<impl IntoElement> {
+    #[cfg(debug_assertions)]
+    return Some(canvas(|b, _, _| AGREE_AT.set(Some(b)), |_, _, _, _| {}).absolute().size_full());
+    #[cfg(not(debug_assertions))]
+    return None::<Div>;
 }
 
 /// The user's click on Add or Allow, the only way an item gets its consent.
@@ -1535,20 +1567,28 @@ mod webview2 {
     }
 
     fn add(this: &Rc<Profile>, id: &str) {
+        if !super::is_unchanged(id) {
+            let error = crate::i18n::tr("ext.error.changed");
+            return super::report(crate::i18n::tr_args("ext.error.enable", &[("id", &id), ("error", &error)]));
+        }
         let Some(folder) = super::begin(id) else { return };
-        let (id, answered) = (id.to_owned(), this.clone());
-        profile::add(&this.webview, &folder, move |added| match added {
-            Ok(extension) => {
-                answered.loaded.borrow_mut().insert(id.clone(), extension);
-                // The policy or the user may have turned it off while it was being added.
-                if !super::may_stay(&id) {
-                    remove(&answered, &id);
+        let (id, answered, target) = (id.to_owned(), this.clone(), folder.clone());
+        super::consent::adding(&folder);
+        profile::add(&this.webview, &folder, move |added| {
+            super::consent::added(&target, added.is_ok());
+            match added {
+                Ok(extension) => {
+                    answered.loaded.borrow_mut().insert(id.clone(), extension);
+                    // The policy or the user may have turned it off while it was being added.
+                    if !super::may_stay(&id) {
+                        remove(&answered, &id);
+                    }
                 }
-            }
-            Err(error) => {
-                // The version it was to replace may have been added in the meantime.
-                remove(&answered, &id);
-                super::report(crate::i18n::tr_args("ext.error.enable", &[("id", &id), ("error", &error)]));
+                Err(error) => {
+                    // The version it was to replace may have been added in the meantime.
+                    remove(&answered, &id);
+                    super::report(crate::i18n::tr_args("ext.error.enable", &[("id", &id), ("error", &error)]));
+                }
             }
         });
     }
@@ -2352,7 +2392,7 @@ mod tests {
         assert!(runs("dark") && runs("copy"));
         ended();
         // The consent cannot end: the item stays, off and stopped, and the user is told.
-        let secret = Secret { password: "x".into(), totp: String::new(), seal: String::new() };
+        let secret = Secret { password: crate::login_vault::tests::new_password(), totp: String::new(), seal: String::new() };
         fake_store::set("", "https://a.test me", &secret).unwrap();
         fake_store::FULL.lock().unwrap().push("extension consents".into());
         cx.update(|cx| super::remove_now("dark".into(), cx).detach());

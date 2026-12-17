@@ -540,19 +540,19 @@ pub(crate) mod tests {
     #[test]
     fn round_trip_and_wrong_password() {
         let v = vault("round");
-        let password = new_password();
+        let (password, saved) = (new_password(), new_password());
         assert!(v.create_with(&password[..5], TEST_COST).is_err());
         v.create_with(&password, TEST_COST).unwrap();
         assert!(v.create_with(&password, TEST_COST).is_err());
-        v.set("https://a.test me", &secret("hunter2")).unwrap();
+        v.set("https://a.test me", &secret(&saved)).unwrap();
         // The file holds no plain secret.
         let text = std::fs::read_to_string(&v.path).unwrap();
-        assert!(!text.contains("hunter2") && !text.contains("a.test"));
+        assert!(!text.contains(&saved) && !text.contains("a.test"));
         v.lock();
         assert!(v.unlock(&new_password()).is_err());
         assert!(!v.is_unlocked());
         v.unlock(&password).unwrap();
-        assert_eq!(v.get("https://a.test me").unwrap(), secret("hunter2"));
+        assert_eq!(v.get("https://a.test me").unwrap(), secret(&saved));
         v.delete("https://a.test me").unwrap();
         assert!(v.get("https://a.test me").is_err());
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
@@ -561,9 +561,9 @@ pub(crate) mod tests {
     #[test]
     fn tampering_is_detected() {
         let v = vault("tamper");
-        let password = new_password();
+        let (password, saved) = (new_password(), new_password());
         v.create_with(&password, TEST_COST).unwrap();
-        v.set("https://a.test me", &secret("hunter2")).unwrap();
+        v.set("https://a.test me", &secret(&saved)).unwrap();
         v.lock();
         let original = std::fs::read_to_string(&v.path).unwrap();
         let mut value: Value = serde_json::from_str(&original).unwrap();
@@ -587,27 +587,27 @@ pub(crate) mod tests {
     #[test]
     fn lock_clears_the_key() {
         let v = vault("lock");
-        let password = new_password();
+        let (password, saved) = (new_password(), new_password());
         v.create_with(&password, TEST_COST).unwrap();
-        v.set("https://a.test me", &secret("hunter2")).unwrap();
+        v.set("https://a.test me", &secret(&saved)).unwrap();
         v.lock();
         assert!(!v.is_unlocked());
         assert!(v.open.lock().unwrap().is_none());
         assert_eq!(v.get("https://a.test me").unwrap_err(), tr("logins.vault.locked"));
-        assert!(v.set("https://a.test me", &secret("x")).is_err());
+        assert!(v.set("https://a.test me", &secret(&new_password())).is_err());
         let _ = std::fs::remove_dir_all(v.path.parent().unwrap());
     }
 
     #[test]
     fn an_old_file_does_not_bring_back_a_longer_time() {
         let v = vault("old-copy");
-        let password = new_password();
+        let (password, saved) = (new_password(), new_password());
         v.create_with(&password, TEST_COST).unwrap();
         v.approve(VaultLock::Quit).unwrap();
         let old = std::fs::read(&v.path).unwrap();
         v.approve(VaultLock::Min15).unwrap();
         std::fs::write(&v.path, old).unwrap();
-        v.set("https://a.test me", &secret("hunter2")).unwrap();
+        v.set("https://a.test me", &secret(&saved)).unwrap();
         assert_eq!(v.approved(), Some(VaultLock::Min15));
         v.lock();
         v.unlock(&password).unwrap();
@@ -618,12 +618,12 @@ pub(crate) mod tests {
     #[test]
     fn only_a_use_by_the_user_puts_off_the_lock() {
         let v = vault("peek");
-        let password = new_password();
+        let (password, saved) = (new_password(), new_password());
         v.create_with(&password, TEST_COST).unwrap();
-        v.set("https://a.test me", &secret("hunter2")).unwrap();
+        v.set("https://a.test me", &secret(&saved)).unwrap();
         let used = || v.open.lock().unwrap().as_ref().unwrap().used;
         let before = used();
-        assert_eq!(v.peek("https://a.test me").unwrap(), secret("hunter2"));
+        assert_eq!(v.peek("https://a.test me").unwrap(), secret(&saved));
         assert_eq!(used(), before);
         v.get("https://a.test me").unwrap();
         assert!(used() > before);

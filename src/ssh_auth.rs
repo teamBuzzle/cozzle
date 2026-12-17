@@ -1508,7 +1508,7 @@ mod broker {
         fn a_secret_goes_only_to_the_trusted_key() {
             let stored = |kind, pin: &str| Stored {
                 kind,
-                secret: "pw".to_owned().into(),
+                secret: crate::login_vault::tests::new_password().into(),
                 host_key: pin.into(),
             };
             let l = login(Method::Password);

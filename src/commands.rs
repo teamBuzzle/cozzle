@@ -3788,13 +3788,14 @@ mod tests {
     #[test]
     fn login_fill_results_keep_only_known_words() {
         use super::scrub;
+        let password = crate::login_vault::tests::new_password();
         let page = json!({
             "ok": true,
-            "filled": ["username", "hunter2", "password"],
+            "filled": ["username", password, "password"],
             "submitted": "enter",
             "next": "secret page text",
         });
-        let out = scrub(Ok(page), &["hunter2"]).unwrap();
+        let out = scrub(Ok(page), &[&password]).unwrap();
         assert_eq!(out["filled"], json!(["username", "password"]));
         assert_eq!(out["submitted"], "enter");
         assert!(!out["next"].to_string().contains("secret"), "the page's words never pass");
@@ -3805,9 +3806,10 @@ mod tests {
     #[test]
     fn login_fill_errors_that_echo_a_secret_are_replaced() {
         use super::scrub;
-        let err = scrub(Err("bad password hunter2".into()), &["hunter2"]).unwrap_err();
-        assert!(!err.contains("hunter2"));
-        assert_eq!(scrub(Err("no field".into()), &["hunter2", ""]).unwrap_err(), "no field");
+        let password = crate::login_vault::tests::new_password();
+        let err = scrub(Err(format!("bad password {password}")), &[&password]).unwrap_err();
+        assert!(!err.contains(&password));
+        assert_eq!(scrub(Err("no field".into()), &[&password, ""]).unwrap_err(), "no field");
     }
 
     #[test]

@@ -546,7 +546,8 @@ mod tests {
         let login =
             Login { origin: "https://form.test".into(), username: "a".into(), note: String::new(), totp: true };
         let account = "https://form.test a";
-        fake_store::set("", account, &Secret { password: "from-store".into(), totp: "code".into(), seal: String::new() }).unwrap();
+        let password = crate::login_vault::tests::new_password();
+        fake_store::set("", account, &Secret { password: password.clone(), totp: "code".into(), seal: String::new() }).unwrap();
         fake_store::hold(account, true);
         let window = cx.add_window(|_, _| LoginsPanel::default());
         window.update(cx, |panel, window, cx| panel.open_form(Some(&login), window, cx)).unwrap();
@@ -569,7 +570,7 @@ mod tests {
         window
             .update(cx, |panel, _, cx| {
                 let form = panel.form.as_ref().expect("still open");
-                assert_eq!(form.password.read(cx).value().as_ref(), "from-store");
+                assert_eq!(form.password.read(cx).value().as_ref(), password);
                 assert_eq!(form.totp.read(cx).value().as_ref(), "typed", "what the user typed stays");
                 assert!(form.loaded && panel.error.is_none());
             })
@@ -608,7 +609,7 @@ mod tests {
         test_ui::init(cx);
         cx.executor().allow_parking();
         let account = "https://cancel.test a";
-        fake_store::set("", account, &Secret { password: "x".into(), totp: String::new(), seal: String::new() }).unwrap();
+        fake_store::set("", account, &Secret { password: crate::login_vault::tests::new_password(), totp: String::new(), seal: String::new() }).unwrap();
         fake_store::hold(account, true);
         let window = cx.add_window(|_, _| LoginsPanel::default());
         window

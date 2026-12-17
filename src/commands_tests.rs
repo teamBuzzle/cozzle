@@ -905,6 +905,12 @@ fn tabs_the_user_opens_have_no_owner(cx: &mut TestAppContext) {
     assert_eq!(menu_labels(&app, cx, id)[0], crate::i18n::tr("app.tab.rename"));
 }
 
+/// The saved password of these tests.
+fn hidden_word() -> &'static str {
+    static WORD: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::login_vault::tests::new_password);
+    &WORD
+}
+
 /// The store holds its answer back, as macOS does while it asks the user for keychain access.
 #[gpui_kit::test]
 fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut TestAppContext) {
@@ -912,14 +918,14 @@ fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut Te
     let repo = Repo::new("cmd-login-wait");
     let app = test_ui::open_app(cx, &[&repo.work]);
     let account = "https://wait.test a";
-    fake_store::set("", account, &Secret { password: "hidden-word".into(), totp: String::new(), seal: String::new() }).unwrap();
+    fake_store::set("", account, &Secret { password: hidden_word().into(), totp: String::new(), seal: String::new() }).unwrap();
     let read = |cx: &mut TestAppContext, page: Option<&'static str>| {
         let login =
             Login { origin: "https://wait.test".into(), username: "a".into(), note: String::new(), totp: false };
         let (tx, rx) = smol::channel::bounded(1);
         cx.spawn(async move |mut cx| {
             let result = super::read_login(&login, 1000, |_| page.map(str::to_owned), &mut cx).await;
-            tx.try_send(result.map(|(s, _)| s.password == "hidden-word")).ok();
+            tx.try_send(result.map(|(s, _)| s.password == hidden_word())).ok();
         })
         .detach();
         rx
@@ -941,7 +947,7 @@ fn a_password_store_that_waits_never_blocks_the_window_or_fills_late(cx: &mut Te
     cx.executor().advance_clock(std::time::Duration::from_millis(1100));
     let error = answer(cx, &late).unwrap_err();
     assert_eq!(error, crate::i18n::tr("logins.waiting"));
-    assert!(error.contains("macOS") && !error.contains("hidden-word"));
+    assert!(error.contains("macOS") && !error.contains(hidden_word()));
     // The secret that comes after that reaches nobody.
     fake_store::hold(account, false);
     test_ui::settle(cx, app.window);
@@ -972,7 +978,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
             tab: Some(tab),
             term,
-            secret: Some(Secret { password: "hidden-word".into(), totp: String::new(), seal: String::new() }),
+            secret: Some(Secret { password: hidden_word().into(), totp: String::new(), seal: String::new() }),
             scope: None,
             tab_key,
         };
@@ -990,7 +996,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
     };
     let rx = save(cx, "quick");
     let saved = answer(cx, &rx).expect("saved");
-    assert!(saved["saved"] == true && !saved.to_string().contains("hidden-word"), "{saved}");
+    assert!(saved["saved"] == true && !saved.to_string().contains(hidden_word()), "{saved}");
 
     fake_store::hold("https://save.test slow", true);
     let rx = save(cx, "slow");
@@ -1027,18 +1033,20 @@ fn the_save_bar_updates_only_the_password(cx: &mut TestAppContext) {
     let site = || "https://bar.test".to_owned();
     let secret = |password: &str, totp: &str| Secret { password: password.into(), totp: totp.into(), seal: String::new() };
     let login = Login { origin: site(), username: "a".into(), note: "mine".into(), totp: true };
+    use crate::login_vault::tests::new_password;
+    let new = new_password();
     smol::block_on(async {
-        upsert(None, login, Some(secret("old", "code"))).await.unwrap();
-        save_offered(site(), "a".into(), secret("new", ""), true).await.unwrap();
+        upsert(None, login, Some(secret(&new_password(), "code"))).await.unwrap();
+        save_offered(site(), "a".into(), secret(&new, ""), true).await.unwrap();
         let saved = fake_store::get("", "https://bar.test a").unwrap();
-        assert_eq!((saved.password.as_str(), saved.totp.as_str()), ("new", "code"));
+        assert_eq!((saved.password.as_str(), saved.totp.as_str()), (new.as_str(), "code"));
         assert!(!saved.seal.is_empty());
         assert!(for_origin(&site()).iter().all(|l| l.note == "mine" && l.totp));
-        save_offered(site(), "b".into(), secret("other", ""), false).await.unwrap();
+        save_offered(site(), "b".into(), secret(&new_password(), ""), false).await.unwrap();
         assert_eq!(for_origin(&site()).len(), 2);
         // The old secret cannot be read: nothing is overwritten.
         fake_store::delete("", "https://bar.test a").unwrap();
-        assert!(save_offered(site(), "a".into(), secret("lost", ""), true).await.is_err());
+        assert!(save_offered(site(), "a".into(), secret(&new_password(), ""), true).await.is_err());
         assert!(fake_store::get("", "https://bar.test a").is_err());
     });
 }
@@ -1065,7 +1073,7 @@ fn a_read_that_overlaps_a_fill_is_dropped(cx: &mut TestAppContext) {
                 super::shot_answer(file.clone(), false, &shot)
             } else {
                 // A page can put anything into what a script read from it.
-                json!({ "path": named, "local": "hidden-word" })
+                json!({ "path": named, "local": hidden_word() })
             };
             reply.try_send(Ok(sent)).unwrap();
             cx.run_until_parked();
@@ -1073,7 +1081,7 @@ fn a_read_that_overlaps_a_fill_is_dropped(cx: &mut TestAppContext) {
             assert_eq!(answer.is_err(), fills_during);
             assert_eq!(file.exists(), !(fills_during && screenshot), "only a dropped screenshot is deleted");
             assert!(named.exists(), "a path in an answer deletes nothing");
-            assert!(answer.err().is_none_or(|e| !e.contains("hidden-word")));
+            assert!(answer.err().is_none_or(|e| !e.contains(hidden_word())));
         }
     }
 }
@@ -1089,7 +1097,7 @@ fn the_login_list_is_replaced_whole_and_keeps_its_permissions(cx: &mut TestAppCo
     let file = test_ui::config_dir().join("logins.json");
     let add = |user: &str| {
         let login = Login { origin: "https://list.test".into(), username: user.into(), note: String::new(), totp: false };
-        smol::block_on(upsert(None, login, Some(Secret { password: "x".into(), totp: String::new(), seal: String::new() }))).unwrap();
+        smol::block_on(upsert(None, login, Some(Secret { password: crate::login_vault::tests::new_password(), totp: String::new(), seal: String::new() }))).unwrap();
     };
     add("a");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
