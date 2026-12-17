@@ -4759,7 +4759,7 @@ impl CozzleApp {
             let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                 .with_abnormal_exit_runtime(test_ui::failed_start_time())
                 .with_input(options.input().to_vec());
-            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
+            cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, cx: Some(cx.to_async()), inner: engine }, config, window, cx))
         };
         #[cfg(not(test))]
         let terminal = match Self::host_source(tab, &options, replay_file, persistent, attach_only) {
@@ -4767,7 +4767,7 @@ impl CozzleApp {
                 let source = crate::term_activity::Tap { tab: id, inner };
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, cx: Some(cx.to_async()), inner: engine }, config, window, cx))
             }
             // The terminal host went away just now: the next frame starts over, and asks.
             None if attach_only => {
@@ -4781,7 +4781,7 @@ impl CozzleApp {
                 let engine = gpui_cn::terminal::Engine::new(source, options.engine().clone())
                     .with_abnormal_exit_runtime(options.abnormal_exit_runtime())
                     .with_input(options.input().to_vec());
-                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, inner: engine }, config, window, cx))
+                cx.new(|cx| TerminalState::new(crate::term_activity::Typing { tab: id, size: tab.size, cx: Some(cx.to_async()), inner: engine }, config, window, cx))
             }
         };
         terminal.update(cx, |state, cx| state.set_font_size(font, cx));

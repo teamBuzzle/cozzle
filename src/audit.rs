@@ -34,8 +34,7 @@ pub fn configure(settings: &crate::settings::Settings) {
 }
 
 fn default_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".config/cozzle/audit.jsonl"))
+    Some(crate::settings::config_dir()?.join("audit.jsonl"))
 }
 
 thread_local! {
@@ -371,6 +370,12 @@ mod tests {
         assert!(Path::new(&format!("{}.{KEEP}", path.display())).exists());
         assert!(!Path::new(&format!("{}.{}", path.display(), KEEP + 1)).exists());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Tests that turn the log on wrote into the user's own one.
+    #[test]
+    fn the_default_path_in_tests_is_never_the_users() {
+        assert_eq!(default_path().unwrap(), crate::settings::test_dir().join("audit.jsonl"));
     }
 
     #[test]
