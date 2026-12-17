@@ -55,11 +55,17 @@ impl RenderOnce for ComposingTerminal {
             .size_full()
             .capture_key_down(move |event, _, cx| {
                 let key = &event.keystroke;
-                let is_plain_backspace = key.key == "backspace" && !key.modifiers.modified();
+                let m = key.modifiers;
+                let is_plain_backspace = key.key == "backspace" && !m.modified();
                 if is_plain_backspace && keys.read(cx).ended_by_this_key() {
                     cx.stop_propagation();
-                }
-                if matches!(key.key.as_str(), "enter" | "escape") || key.modifiers.control {
+                } else if is_plain_backspace {
+                    keys.update(cx, |c, cx| c.delete_sent(cx));
+                } else if m.control
+                    || m.alt
+                    || m.platform
+                    || key.key_char.as_ref().is_none_or(|text| text.chars().any(char::is_control))
+                {
                     keys.update(cx, |c, cx| c.forget_sent(cx));
                 }
             })
@@ -248,19 +254,29 @@ impl Composition {
             self.spot = None;
             return;
         }
-        let now = Spot::of(frame);
+        let mut now = Spot::of(frame);
+        // A program may blink the cursor it draws.
+        if self.spot.as_ref().is_some_and(|before| before.content.is_none()) {
+            now.content = None;
+        }
         let Some(before) = self.spot.take_if(|before| *before != now) else {
             return;
         };
-        if before.content.is_none() && now.head.starts_with(&before.head) && now.column > before.column {
-            let mut left = now.column - before.column;
+        let gained = now.head.strip_prefix(&before.head).filter(|_| now.content.is_none());
+        if let (Some(gained), Some(mut columns)) = (gained, now.column.checked_sub(before.column)) {
+            let mut gained = gained.trim_start();
             while let Some((_, text)) = self.sent.front() {
                 let width = graphemes(text).iter().map(|(_, w)| w).sum::<u16>();
-                if width > left {
+                let Some(rest) = gained.strip_prefix(text.trim()).filter(|_| width <= columns) else {
                     break;
-                }
-                left -= width;
+                };
+                columns -= width;
+                gained = rest.trim_start();
                 self.sent.pop_front();
+            }
+            // Something else, such as the stars of a password prompt.
+            if !gained.is_empty() {
+                self.sent.clear();
             }
         } else {
             self.sent.clear();
@@ -268,10 +284,21 @@ impl Composition {
         self.spot = (!self.sent.is_empty()).then_some(now);
     }
 
-    /// A key that ends the line or leaves it: the program may never print the text, or print and clear it at once.
+    /// A key after which the place of the text is not known, or that ends the line.
     fn forget_sent(&mut self, cx: &mut Context<Self>) {
         if !self.sent.is_empty() {
             self.sent.clear();
+            cx.notify();
+        }
+    }
+
+    /// Backspace: the program will never show the last character, or only for a moment.
+    fn delete_sent(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, last)) = self.sent.back_mut() {
+            last.pop();
+            if last.is_empty() {
+                self.sent.pop_back();
+            }
             cx.notify();
         }
     }

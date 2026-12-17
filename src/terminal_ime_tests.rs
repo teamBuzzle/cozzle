@@ -350,6 +350,21 @@ fn slow_programs_keep_the_text_and_refused_text_goes(cx: &mut TestAppContext) {
         t.app.keys(cx, "enter");
         assert_eq!(t.drawn(cx), None, "{name}: the line was sent");
     }
+    // A password prompt that edits its line shows a star for each character, never the text.
+    let t = Typing::new(cx, "ime-stars", "\x1b[?2004hPassword: ");
+    for _ in 0..2 {
+        t.mark(cx, "가");
+        t.commit(cx, "가");
+        t.says(cx, "*");
+        assert_eq!(t.drawn(cx), None);
+    }
+    // Deleted before the program printed it.
+    t.mark(cx, "가");
+    t.commit(cx, "가나");
+    t.app.keys(cx, "backspace");
+    assert_eq!(t.drawn(cx), at("가", 12, 0));
+    t.app.keys(cx, "left");
+    assert_eq!(t.drawn(cx), None);
     // vim takes the letter for a command.
     let t = Typing::new(cx, "ime-vim", "\x1b[?1049h\x1b[?2004h\x1b[2;1H");
     t.mark(cx, "ㅗ");

@@ -273,6 +273,8 @@ struct Line {
 /// The most text the engine takes at once.
 const ENGINE_BYTES: usize = 1 << 20;
 const RETRY: Duration = Duration::from_millis(10);
+/// While the program reads nothing at all.
+const SLOW_RETRY: Duration = Duration::from_millis(250);
 
 impl Line {
     /// Sends what waits, in order. False while some is left.
@@ -336,11 +338,16 @@ impl TypingHandle {
         if let Some(cx) = &self.cx {
             let line = Rc::downgrade(&self.line);
             cx.spawn(async move |cx| {
+                let mut wait = RETRY;
                 loop {
-                    cx.background_executor().timer(RETRY).await;
-                    if line.upgrade().is_none_or(|line| !matches!(line.flush(), Ok(false))) {
+                    cx.background_executor().timer(wait).await;
+                    let Some(line) = line.upgrade() else { break };
+                    let before = line.waiting.borrow().len();
+                    if !matches!(line.flush(), Ok(false)) {
                         break;
                     }
+                    let is_stuck = line.waiting.borrow().len() >= before;
+                    wait = if is_stuck { (wait * 2).min(SLOW_RETRY) } else { RETRY };
                 }
             })
             .detach();
@@ -591,7 +598,7 @@ mod tests {
         cx.executor().advance_clock(RETRY * 5);
         assert_eq!(got.borrow().len(), 2, "still full");
         room.set(1000);
-        cx.executor().advance_clock(RETRY * 2);
+        cx.executor().advance_clock(SLOW_RETRY);
         let expected = [text("안"), text("녕"), text("하"), moved(2.), enter(), text("세요")];
         assert_eq!(*got.borrow(), expected, "all of it, in order, without another key");
         // More than the engine takes at once comes in parts.
