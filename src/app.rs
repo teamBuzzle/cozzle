@@ -2660,6 +2660,12 @@ impl CozzleApp {
                     return;
                 }
             }
+            // The server may refuse these saves. A quit keeps the text anyway.
+            let waits = |id: &usize| self.find_tab(*id).is_some_and(|(w, t)| self.workspaces[w].tabs[t].unchecked);
+            if !matches!(then, CloseThen::Quit) && dirty.iter().any(waits) {
+                cx.notify();
+                return;
+            }
         }
         match then {
             CloseThen::Tabs { root, ids } => {
@@ -4306,6 +4312,9 @@ impl CozzleApp {
                 let modified = based_on.or_else(|| ws_git::modified_time(&file)).or(unknown);
                 self.install_editor(id, &file, text, modified, recovered.is_some(), window, cx);
                 if is_remote {
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.unchecked = true;
+                    }
                     self.check_remote_files(window, cx);
                 }
             }

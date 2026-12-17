@@ -209,6 +209,53 @@ fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppC
         a.find_tab(id).is_some_and(|(w, t)| a.workspaces[w].tabs[t].file_notice == Some(ws_git::FileNotice::Changed))
     });
     assert_eq!(text(&app, cx).as_deref(), Some("mine\n"));
+    // The same when the save comes before the server has answered.
+    let on_server = || std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    let notice = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.read(cx, |a, _| {
+            let (w, t) = a.find_tab(id).expect("the tab stays open");
+            let tab = &a.workspaces[w].tabs[t];
+            (tab.dirty, tab.file_notice.clone())
+        })
+    };
+    let restore = |app: &AppWindow, cx: &mut TestAppContext, text: &str, modified| {
+        let text = text.to_owned();
+        app.act(cx, move |a, _, cx| {
+            a.remote_checking = true;
+            let tab = a.tab_mut(id).expect("the tab");
+            (tab.editor, tab.modified, tab.recovered) = (None, modified, Some(text));
+            tab.file_notice = None;
+            cx.notify();
+        });
+        until(app, cx, "restored", |a| a.find_tab(id).is_some_and(|(w, t)| a.workspaces[w].tabs[t].editor.is_some()));
+    };
+    let changed = (true, Some(ws_git::FileNotice::Changed));
+    for modified in [None, Some(SystemTime::UNIX_EPOCH + Duration::from_secs(5))] {
+        restore(&app, cx, "mine\n", modified);
+        app.act(cx, |a, _, cx| a.save_tab(id, cx).expect("sent"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(on_server(), "changed\n");
+        assert_eq!(notice(&app, cx), changed);
+    }
+    // Save and close keeps the tab with the only copy of the text.
+    restore(&app, cx, "mine\n", None);
+    app.act(cx, |a, window, cx| {
+        let root = a.workspaces[a.active_workspace].root.clone();
+        a.apply_close_answer(super::super::CloseThen::Tabs { root, ids: vec![id] }, &[id], true, 0, window, cx);
+    });
+    test_ui::settle(cx, app.window);
+    assert_eq!((on_server().as_str(), notice(&app, cx)), ("changed\n", changed));
+    // Saving again after the warning is the answer to it.
+    app.act(cx, |a, _, cx| a.save_tab(id, cx).expect("sent"));
+    test_ui::settle(cx, app.window);
+    assert_eq!((on_server().as_str(), notice(&app, cx)), ("mine\n", (false, None)));
+    // A file that did not change is saved at once.
+    let modified = app.read(cx, |a, _| a.find_tab(id).and_then(|(w, t)| a.workspaces[w].tabs[t].modified));
+    restore(&app, cx, "more\n", modified);
+    app.act(cx, |a, _, cx| a.save_tab(id, cx).expect("sent"));
+    test_ui::settle(cx, app.window);
+    assert_eq!((on_server().as_str(), notice(&app, cx)), ("more\n", (false, None)));
+    app.act(cx, |a, _, _| a.remote_checking = false);
     // A save into a folder that is gone fails with a notice on the tab.
     let gone = root.join("missing/x.txt");
     let before = app.read(cx, |a, _| a.alerts.len());

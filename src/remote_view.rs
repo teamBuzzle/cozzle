@@ -454,6 +454,7 @@ impl CozzleApp {
                             tab.dirty = false;
                             tab.file_notice = None;
                             tab.modified = modified;
+                            tab.unchecked = false;
                         }
                     }
                     Err(error) => this.alert_at(
@@ -471,7 +472,7 @@ impl CozzleApp {
     }
 
     /// Saves an editor tab to the server in the background. The tab counts as saved only if its text
-    /// is still what was sent.
+    /// is still what was sent. Restored text asks the server first and warns instead if the file changed.
     pub(super) fn save_remote(
         &mut self,
         id: usize,
@@ -479,8 +480,10 @@ impl CozzleApp {
         text: String,
         cx: &mut Context<Self>,
     ) {
+        let mut base = None;
         if let Some(tab) = self.tab_mut(id) {
             tab.preview = false;
+            base = tab.modified.filter(|_| tab.unchecked);
         }
         let Some(root) = self.find_tab(id).map(|(w, _)| self.workspaces[w].root.clone()) else {
             return;
@@ -488,7 +491,15 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             let (path, bytes) = (file.clone(), text.clone());
             let written = cx
-                .background_spawn(async move { crate::remote_fs::write(&root, &path, bytes.as_bytes()) })
+                .background_spawn(async move {
+                    if let Some(base) = base {
+                        let now = crate::remote_fs::mtimes(std::slice::from_ref(&path)).map_err(|e| (e.clone(), e))?;
+                        if let Some(now) = now.first().copied().flatten().filter(|now| *now != base) {
+                            return Ok(Err(now));
+                        }
+                    }
+                    crate::remote_fs::write(&root, &path, bytes.as_bytes()).map(Ok)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 let Some((w, t)) = this.find_tab(id) else {
@@ -500,9 +511,11 @@ impl CozzleApp {
                     .map(|e| e.read(cx).value().to_string());
                 let tab = &mut this.workspaces[w].tabs[t];
                 match written {
-                    Ok(modified) => {
+                    Ok(Err(now)) => this.warn_remote_changed(id, &file, now),
+                    Ok(Ok(modified)) => {
                         tab.file_notice = None;
                         tab.modified = modified;
+                        tab.unchecked = false;
                         if current.as_deref() == Some(text.as_str()) {
                             tab.dirty = false;
                         }
@@ -531,6 +544,24 @@ impl CozzleApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Puts the "changed on disk" notice on a tab with unsaved edits, once per change.
+    fn warn_remote_changed(&mut self, id: usize, file: &Path, now: std::time::SystemTime) {
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        tab.unchecked = false;
+        if tab.modified.replace(now) == Some(now) {
+            return;
+        }
+        tab.file_notice = Some(ws_git::FileNotice::Changed);
+        self.alert_at(
+            Some(crate::notify::Target::File(file.to_path_buf())),
+            tr("app.alert.file_changed"),
+            tr_args("app.alert.file_changed_detail", &[("path", &display_path(file))]),
+            true,
+        );
     }
 
     /// Asks the server whether files open in remote editor tabs changed, in one round trip per host.
@@ -583,25 +614,17 @@ impl CozzleApp {
             this.update_in(cx, |this, window, cx| {
                 this.remote_checking = false;
                 for ((id, file, seen), now) in open.into_iter().zip(times) {
-                    let Some(now) = now.filter(|now| *now != seen) else {
+                    let (Some(now), Some(tab)) = (now, this.tab_mut(id)) else {
                         continue;
                     };
-                    let Some(tab) = this.tab_mut(id) else {
+                    tab.unchecked = false;
+                    if now == seen {
                         continue;
-                    };
-                    tab.modified = Some(now);
+                    }
                     if tab.dirty {
-                        tab.file_notice = Some(ws_git::FileNotice::Changed);
-                        this.alert_at(
-                            Some(crate::notify::Target::File(file.clone())),
-                            tr("app.alert.file_changed"),
-                            tr_args(
-                                "app.alert.file_changed_detail",
-                                &[("path", &display_path(&file))],
-                            ),
-                            true,
-                        );
+                        this.warn_remote_changed(id, &file, now);
                     } else if let Some(editor) = tab.editor.clone() {
+                        tab.modified = Some(now);
                         this.reload_remote(id, &editor, file, window, cx);
                     }
                 }
