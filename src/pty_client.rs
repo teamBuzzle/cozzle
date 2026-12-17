@@ -408,7 +408,8 @@ pub fn alive(id: u64) -> bool {
     ask().unwrap_or(false)
 }
 
-/// 보통으로 끝낼 때: 호스트의 터미널을 모두 닫는다. 호스트가 없으면 아무것도 하지 않는다.
+/// On a normal quit, after this app's endpoint file is gone: closes the host's terminals, or only this
+/// app's while another cozzle runs, because all of them share one host. Does nothing without a host.
 pub fn shutdown() {
     let Some(socket) = pty_proto::socket_path() else {
         return;
@@ -417,9 +418,29 @@ pub fn shutdown() {
     if std::fs::symlink_metadata(&socket).is_err() {
         return;
     }
-    if let Ok(mut stream) = connect() {
+    let is_shared = pty_proto::read_endpoint().is_some();
+    if is_shared {
+        let mine: Vec<u64> = lock(&SESSIONS).iter().flat_map(HashMap::values).copied().collect();
+        for id in mine {
+            let _ = connect().and_then(|mut stream| end_session(&mut stream, id));
+        }
+    } else if let Ok(mut stream) = connect() {
         let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
     }
+}
+
+/// Ends terminal `id` over a new connection: the tab's own one writes on a thread that the quit may cut off.
+fn end_session(stream: &mut UnixStream, id: u64) -> io::Result<()> {
+    write_frame(stream, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80})))?;
+    while let Some(frame) = read_frame(stream)? {
+        match frame {
+            Frame::Json(v) if v["t"] == "gone" => break,
+            // The host reads on only after it has sent the output it kept.
+            Frame::Data(_) => return write_frame(stream, &Frame::Json(json!({"t": "kill"}))),
+            Frame::Json(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// 호스트의 터미널. 다시 붙을 번호가 있으면 붙고, 없거나 그새 끝났으면 `spawn`으로 새로 띄운다.
@@ -985,6 +1006,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(woken.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn ending_one_terminal_leaves_the_others_of_the_host() {
+        let host = |answers: Vec<Frame>| {
+            let (mut app, mut host) = UnixStream::pair().unwrap();
+            let served = std::thread::spawn(move || {
+                let mut got = vec![read_frame(&mut host).unwrap()];
+                for answer in answers {
+                    write_frame(&mut host, &answer).unwrap();
+                }
+                while let Some(frame) = read_frame(&mut host).unwrap() {
+                    got.push(Some(frame));
+                }
+                got.into_iter()
+                    .map(|frame| match frame {
+                        Some(Frame::Json(v)) => (v["t"].as_str().unwrap().to_owned(), v["id"].as_u64()),
+                        other => panic!("unexpected frame {other:?}"),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            end_session(&mut app, 7).unwrap();
+            drop(app);
+            served.join().unwrap()
+        };
+        let attach = ("attach".to_owned(), Some(7));
+        let kept = vec![Frame::Json(json!({"t": "attached"})), Frame::Data(vec![b'x'; 2 * 1024 * 1024])];
+        assert_eq!(host(kept), [attach.clone(), ("kill".to_owned(), None)]);
+        assert_eq!(host(vec![Frame::Json(json!({"t": "gone"}))]), [attach]);
     }
 
     #[test]
