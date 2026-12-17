@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use gpui_cn::terminal::{
@@ -18,6 +18,12 @@ use crate::pty_proto::{self, Frame, UnixStream, VERSION, read_frame, write_frame
 
 /// 업데이트로 다시 켜는 중. 이때는 터미널을 닫아도 호스트의 셸을 끝내지 않는다.
 pub static DETACH: AtomicBool = AtomicBool::new(false);
+
+/// Whether the host ignores an app that another one took a terminal from (hosts of 0.30.0 and older do not).
+static HAS_TURNS: AtomicBool = AtomicBool::new(false);
+
+/// The connections of this app's terminals.
+static OPEN: Mutex<Vec<Weak<Outbox>>> = Mutex::new(Vec::new());
 
 /// 탭 id → 호스트의 터미널 번호. 세션에 적어 두었다가 다시 붙는다.
 static SESSIONS: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
@@ -343,7 +349,10 @@ fn connect() -> io::Result<UnixStream> {
         &Frame::Json(json!({"t": "hello", "v": VERSION, "token": token})),
     )?;
     match read_frame(&mut stream)? {
-        Some(Frame::Json(v)) if v["t"] == "welcome" => Ok(stream),
+        Some(Frame::Json(v)) if v["t"] == "welcome" => {
+            HAS_TURNS.store(v["turns"] == true, Ordering::Relaxed);
+            Ok(stream)
+        }
         _ => Err(io::Error::new(io::ErrorKind::ConnectionRefused, "pty host")),
     }
 }
@@ -408,7 +417,8 @@ pub fn alive(id: u64) -> bool {
     ask().unwrap_or(false)
 }
 
-/// 보통으로 끝낼 때: 호스트의 터미널을 모두 닫는다. 호스트가 없으면 아무것도 하지 않는다.
+/// On a normal quit, after this app's endpoint file is gone: closes the host's terminals, or only this
+/// app's while another cozzle runs, because all of them share one host. Does nothing without a host.
 pub fn shutdown() {
     let Some(socket) = pty_proto::socket_path() else {
         return;
@@ -417,8 +427,62 @@ pub fn shutdown() {
     if std::fs::symlink_metadata(&socket).is_err() {
         return;
     }
-    if let Ok(mut stream) = connect() {
-        let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
+    // The main thread waits here, so a host that does not answer must not hold the quit.
+    within(Duration::from_secs(1), || {
+        let is_shared = pty_proto::read_endpoint().is_some();
+        match quit_ends(is_shared, HAS_TURNS.load(Ordering::Relaxed)) {
+            Ends::All => {
+                if let Ok(mut stream) = connect() {
+                    let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
+                }
+            }
+            Ends::Own => {
+                let open: Vec<_> = lock(&OPEN).iter().filter_map(Weak::upgrade).collect();
+                end_over(&open);
+            }
+            // The tabs close as the app ends; they must not end their shells either.
+            Ends::Nothing => DETACH.store(true, Ordering::Relaxed),
+        }
+    });
+}
+
+/// Runs `work` on a thread and waits for it, but no longer than `limit`.
+fn within(limit: Duration, work: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _done = done;
+        work();
+    });
+    let _ = finished.recv_timeout(limit);
+}
+
+/// What a quit ends.
+#[derive(Debug, PartialEq)]
+enum Ends {
+    All,
+    Own,
+    Nothing,
+}
+
+/// All cozzle apps share one host, and two that restored the same session also share terminals. A host
+/// with turns ignores the app that a terminal was taken from. An older one would end the terminal under
+/// the other app, so there they all stay, and the next start finds them again.
+fn quit_ends(is_shared: bool, has_turns: bool) -> Ends {
+    match (is_shared, has_turns) {
+        (false, _) => Ends::All,
+        (true, true) => Ends::Own,
+        (true, false) => Ends::Nothing,
+    }
+}
+
+/// Ends the terminals of these connections and returns once the host has been told.
+fn end_over(open: &[Arc<Outbox>]) {
+    for outbox in open {
+        let _ = outbox.send(Frame::Json(json!({"t": "kill"})));
+        outbox.close();
+    }
+    for outbox in open {
+        outbox.wait_until_ended();
     }
 }
 
@@ -479,6 +543,18 @@ fn exit_of(v: &Value) -> ExitStatus {
     )
 }
 
+/// Shown in a terminal that another app took, on a new last line. Leaving the alternate screen may move the
+/// cursor up into the output, so it goes to the last line first.
+fn taken_notice() -> String {
+    format!("\x1b[?1049l\x1b[0m\x1b[999;1H\r\n{}", crate::i18n::tr("app.terminal.taken"))
+}
+
+/// Output for the engine. The first after `attached` is always the replay, even an empty one, and an older
+/// host leaves queries in it that the engine would answer again.
+fn shown(replay: &mut bool, output: Vec<u8>) -> Vec<u8> {
+    if std::mem::take(replay) { pty_proto::replayable(&output, false) } else { output }
+}
+
 impl ByteSource for HostPty {
     fn start(
         self: Box<Self>,
@@ -509,6 +585,7 @@ impl ByteSource for HostPty {
         };
         write_frame(&mut stream, &Frame::Json(first))?;
         let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
+        let mut attached = false;
         let id = loop {
             match read_frame(&mut stream)? {
                 Some(Frame::Json(v)) => match v["t"].as_str() {
@@ -518,6 +595,7 @@ impl ByteSource for HostPty {
                         }
                         shell_attached(self.tab, v["key"].as_str());
                         set_root(self.tab, &v);
+                        attached = true;
                         break self.attach;
                     }
                     Some("spawned") => {
@@ -541,6 +619,8 @@ impl ByteSource for HostPty {
             }
         };
         set_session(self.tab, id);
+        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
+        let mut replay = attached;
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
@@ -554,7 +634,7 @@ impl ByteSource for HostPty {
                     }
                     match read_frame(&mut reader) {
                         Ok(Some(Frame::Data(bytes))) => {
-                            if !sink.write(&bytes) {
+                            if !sink.write(&shown(&mut replay, bytes)) {
                                 break;
                             }
                         }
@@ -567,6 +647,12 @@ impl ByteSource for HostPty {
                                 sink.write(&[]);
                             }
                             Some("status") => set_status(tab, Some(&v)),
+                            // Another app shows this terminal now; nothing more comes here.
+                            Some("taken") => {
+                                *lock(&fg_r) = None;
+                                set_status(tab, None);
+                                sink.write(taken_notice().as_bytes());
+                            }
                             Some("exit") => {
                                 *lock(&exit_r) = Some(exit_of(&v));
                                 set_status(tab, None);
@@ -589,8 +675,12 @@ impl ByteSource for HostPty {
                     }
                 }
             })?;
+        let input = Outbox::start(stream, move || writable.writable())?;
+        let mut open = lock(&OPEN);
+        open.retain(|outbox| outbox.strong_count() > 0);
+        open.push(Arc::downgrade(&input));
         Ok(Box::new(Handle {
-            input: Outbox::start(stream, move || writable.writable())?,
+            input,
             exit,
             foreground: fg,
             tab,
@@ -619,6 +709,8 @@ struct Queue {
     full: bool,
     /// Closing, or the connection broke: take nothing more and stop after what is queued.
     closed: bool,
+    /// The thread wrote its last frame.
+    ended: bool,
 }
 
 impl Outbox {
@@ -649,6 +741,8 @@ impl Outbox {
                     }
                 }
                 let _ = stream.shutdown(std::net::Shutdown::Both);
+                lock(&this.queue).ended = true;
+                this.ready.notify_all();
             })?;
         Ok(outbox)
     }
@@ -703,6 +797,14 @@ impl Outbox {
     fn close(&self) {
         lock(&self.queue).closed = true;
         self.ready.notify_one();
+    }
+
+    fn wait_until_ended(&self) {
+        let queue = lock(&self.queue);
+        let _ended = self
+            .ready
+            .wait_while(queue, |queue| !queue.ended)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -985,6 +1087,141 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(woken.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_quit_ends_its_terminals_over_their_own_connections() {
+        let (apps, hosts): (Vec<_>, Vec<_>) = (0..2).map(|_| UnixStream::pair().unwrap()).unzip();
+        let open: Vec<_> = apps.into_iter().map(|app| Outbox::start(app, || {}).unwrap()).collect();
+        open[0].write(b"last words").unwrap();
+        end_over(&open);
+        // All of it is on its way once this returns, so the app may end.
+        for (mut host, input) in hosts.into_iter().zip([Some(b"last words".to_vec()), None]) {
+            if let Some(input) = input {
+                assert_eq!(read_frame(&mut host).unwrap(), Some(Frame::Data(input)));
+            }
+            assert_eq!(read_frame(&mut host).unwrap(), Some(Frame::Json(json!({"t": "kill"}))));
+            assert_eq!(read_frame(&mut host).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_quit_never_ends_the_terminals_of_another_app() {
+        assert_eq!(quit_ends(false, false), Ends::All);
+        assert_eq!(quit_ends(false, true), Ends::All);
+        assert_eq!(quit_ends(true, true), Ends::Own);
+        assert_eq!(quit_ends(true, false), Ends::Nothing);
+    }
+
+    #[test]
+    fn a_host_that_does_not_answer_holds_the_quit_only_for_the_limit() {
+        let (mut app, host) = UnixStream::pair().unwrap();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let silent = std::thread::spawn(move || {
+            let _ = held.recv_timeout(Duration::from_secs(10));
+            drop(host);
+        });
+        let started = Instant::now();
+        within(Duration::from_millis(100), move || {
+            let _ = read_frame(&mut app);
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = release.send(());
+        silent.join().unwrap();
+    }
+
+    #[test]
+    fn only_the_replay_of_an_older_host_loses_its_queries() {
+        let asks = b"hi\x1b[c".to_vec();
+        let mut replay = true;
+        assert_eq!(shown(&mut replay, asks.clone()), b"hi");
+        assert_eq!(shown(&mut replay, asks.clone()), asks, "live output is answered");
+    }
+
+    #[test]
+    fn a_terminal_that_another_app_took_says_so() {
+        let notice = crate::i18n::tr("app.terminal.taken");
+        let shell = screen_after(&format!("$ echo one\r\none\r\n$ {}", taken_notice()));
+        assert!(shell.starts_with("one\n$\n") && shell.trim_end().ends_with(notice), "{shell}");
+        let vim = screen_after(&format!("\x1b[?1049h\x1b[5;5Hfull screen{}", taken_notice()));
+        assert_eq!(vim.trim(), notice);
+    }
+
+    fn screen_after(output: &str) -> String {
+        use gpui_cn::terminal::{FixtureSource, FrameSink, FrameSource as _, StartOptions};
+        let frames = FrameSink::new().0;
+        let source = Box::new(FixtureSource::new(output));
+        let handle = source.start(frames.clone(), StartOptions::default()).expect("the fixture starts");
+        handle.request_frame();
+        frames.take().expect("a frame").frame.text()
+    }
+
+    /// What the app's terminal engine writes back when it reads `output`.
+    fn answers_to(output: &[u8]) -> Vec<u8> {
+        use gpui_cn::terminal::{Engine, FrameSink, FrameSource as _, StartOptions};
+        use std::sync::mpsc::{Sender, channel};
+        struct Shell(Sender<Vec<u8>>, Sender<ByteSink>);
+        struct Answers(Mutex<Sender<Vec<u8>>>);
+        impl ByteSource for Shell {
+            fn start(self: Box<Self>, sink: ByteSink, _: Viewport) -> io::Result<Box<dyn ByteHandle>> {
+                let _ = self.1.send(sink);
+                Ok(Box::new(Answers(Mutex::new(self.0))))
+            }
+        }
+        impl ByteHandle for Answers {
+            fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+                let _ = self.0.lock().unwrap().send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn resize(&self, _: Viewport) -> io::Result<()> {
+                Ok(())
+            }
+            fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+                Ok(None)
+            }
+            fn close(&self) {}
+        }
+        // Answered after everything before it.
+        const LAST: &[u8] = b"\x1b[5n";
+        const LAST_ANSWER: &[u8] = b"\x1b[0n";
+        let (tx, written) = channel();
+        let (started, sinks) = channel();
+        let engine = Box::new(Engine::new(Shell(tx, started), Default::default()));
+        let _handle = engine.start(FrameSink::new().0, StartOptions::default()).expect("the engine starts");
+        let sink = sinks.recv_timeout(Duration::from_secs(10)).expect("a sink");
+        assert!(sink.write(output) && sink.write(LAST));
+        let mut answers = Vec::new();
+        while !answers.ends_with(LAST_ANSWER) {
+            answers.extend(written.recv_timeout(Duration::from_secs(10)).expect("the engine answers"));
+        }
+        answers.truncate(answers.len() - LAST_ANSWER.len());
+        answers
+    }
+
+    /// The engine itself decides what counts as a query. Each is sent raw first, so a sequence that this engine
+    /// stopped answering does not stay here as a test of nothing.
+    #[test]
+    fn the_engine_answers_nothing_in_a_replay() {
+        for query in [
+            "\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[=c", "\x1bZ", "\x1b[5n", "\x1b[6n", "\x1b[?6n", "\x1b[?u", "\x1b[>q",
+            "\x1b[>0q", "\x1b[?2026$p", "\x1b[4$p", "\x1b[14t", "\x1b[16t", "\x1b[18t", "\x1b[19t", "\x1b]11;?\x07",
+            "\x1b]10;?;?\x1b\\", "\x1b]4;1;?\x07", "\x1b]21;foreground=?\x1b\\", "\x1bP$qm\x1b\\", "\x1bP$q q\x1b\\",
+            "\x1bP+q544e\x1b\\",
+            // Cut short, they are answered too.
+            "\x1b]11;?\x1b[m", "\x1bP$qm\x1b[m", "\x1bP$qm\x18",
+            // The clipboard and drag and drop of kitty
+            "\x1b]5522;type=read;Lg==\x1b\\", "\x1b]5522;type=write\x07\x1b]5522;type=wdata\x07", "\x1b]72;t=q\x1b\\",
+            "\x1b]72;t=q:i=1\x07", "\x1b]72;t=o\x1b\\", "\x1b]72;t=r:x=1\x1b\\",
+            // Reports that were turned off again
+            "\x1b[?2048h\x1b[?2048l", "\x1b[?2033h\x1b[?2033l", "\x1b[?1004;2033h\x1b[?2033;1004l", "\x1b[?2033;2048h\x1bc",
+            "\x1b_Gi=31,a=q,s=1,v=1,t=d,f=24;AAAA\x1b\\",
+        ] {
+            let query = query.as_bytes();
+            let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            assert!(!answers_to(query).is_empty(), "{:?} is no query", shown(query));
+            let answers = answers_to(&pty_proto::replayable(query, false));
+            assert!(answers.is_empty(), "{:?} is answered with {:?}", shown(query), shown(&answers));
+        }
     }
 
     #[test]

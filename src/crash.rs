@@ -16,6 +16,10 @@ const KEEP: usize = 20;
 /// The UI thread counts as hung after this long without a tick.
 const HANG_AFTER: Duration = Duration::from_secs(5);
 const PREFIX: &str = "cozzle-";
+/// Start of the name of an input record (`term_activity::write_input_log`).
+pub const INPUT_LOG: &str = "input-tab-";
+/// Input records older than this are removed at app launch.
+const INPUT_LOG_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 /// Name of the newest report the user was already told about.
 const SEEN: &str = "last-seen";
 
@@ -159,10 +163,20 @@ fn excess(names: &[String], keep: usize) -> &[String] {
     &names[..names.len().saturating_sub(keep)]
 }
 
-/// At app launch: removes old reports and returns (count, newest) of reports written since the
+fn remove_old_input_logs(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let is_old = || entry.metadata().ok()?.modified().ok()?.elapsed().ok().map(|age| age > INPUT_LOG_FOR);
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(INPUT_LOG) && n.ends_with(".txt")) && is_old() == Some(true) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// At app launch: removes old reports and input records and returns (count, newest) of reports written since the
 /// last launch, marking them seen.
 pub fn take_new() -> Option<(usize, PathBuf)> {
     let dir = dir()?;
+    remove_old_input_logs(&dir);
     let names = reports(&dir);
     for old in excess(&names, KEEP) {
         let _ = std::fs::remove_file(dir.join(old));
@@ -268,7 +282,15 @@ mod tests {
         for i in 0..KEEP + 2 {
             std::fs::write(dir.join(format!("{PREFIX}{i:04}-1-app-panic.txt")), "x").unwrap();
         }
+        let record = |tab: u32, age: Duration| {
+            let path = dir.join(format!("input-tab-{tab}.txt"));
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+            path
+        };
+        let (old, fresh) = (record(1, Duration::from_secs(2 * 86_400)), record(2, Duration::ZERO));
         let (count, newest) = take_new().unwrap();
+        assert!(!old.exists() && fresh.exists(), "a new input record may still be wanted for a bug report");
         assert_eq!(count, KEEP);
         assert!(newest.ends_with(format!("{PREFIX}{:04}-1-app-panic.txt", KEEP + 1)));
         assert_eq!(reports(&dir).len(), KEEP);

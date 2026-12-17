@@ -66,7 +66,8 @@ fn starting_without_folders_restores_the_last_session_and_reports_new_crashes(cx
     let (one, two) = (folder(&home, "one"), folder(&home, "two"));
     // The session an earlier run saved, with a restore file that only a restore clears.
     let earlier = test_ui::open_app(cx, &[&one, &two]);
-    let saved = earlier.read(cx, |a, cx| a.saved_state(cx));
+    let mut saved = earlier.read(cx, |a, cx| a.saved_state(cx));
+    saved.workspaces[0].tabs[0].restore.scrollback = vec!["built".into()];
     crate::session::save_with_restore(&saved).expect("temp home is writable");
     let restore = test_ui::config_dir().join("restore.json");
     assert!(restore.is_file());
@@ -113,6 +114,223 @@ fn timers_reread_settings_and_report_a_broken_file(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_millis(1500));
     test_ui::settle(cx, app.window);
     assert_eq!(ignored(&app, cx), 1, "said once");
+}
+
+/// On macOS the app keeps running without its window, as Mac apps do, and an unsaved file is not asked
+/// about: nothing is lost. A window that really closed could not be opened again.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn the_close_button_hides_cozzle_on_macos_and_quits_elsewhere(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::the_close_button_hides_cozzle_on_macos_and_quits_elsewhere"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let app = open_started(cx, &[&dir]);
+    let hidden = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = hidden.clone();
+    cx.update(|cx| {
+        cx.on_action(move |_: &crate::shortcuts::Hide, _| seen.set(true));
+    });
+    let on_macos = cfg!(target_os = "macos");
+    if on_macos {
+        app.act(cx, |a, _, _| a.workspaces[0].tabs[0].dirty = true);
+    }
+    let is_closed = gpui_kit::VisualTestContext::from_window(app.window, cx).simulate_close();
+    test_ui::settle(cx, app.window);
+    assert!(!is_closed, "the window stays");
+    assert_eq!(hidden.get(), on_macos);
+    assert_eq!(app.read(cx, |a, _| a.quitting), !on_macos);
+    assert!(!cx.has_pending_prompt(), "nothing to ask");
+}
+
+/// A quit from the Dock and a log out ask nothing.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn unsaved_text_of_a_quit_that_asked_nothing_comes_back(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::unsaved_text_of_a_quit_that_asked_nothing_comes_back"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let files = [dir.join("a.txt"), dir.join("b.txt")];
+    let app = open_started(cx, &[&dir]);
+    for file in &files {
+        std::fs::write(file, "one\n").expect("temp home is writable");
+        let file = file.clone();
+        app.act(cx, move |a, window, cx| {
+            a.open_file(&file, None, false, window, cx).expect("opens");
+            a.focus_active(window, cx);
+        });
+        cx.simulate_input(app.window, "new ");
+        test_ui::settle(cx, app.window);
+    }
+    app.read(cx, |a, cx| a.save_for_quit(cx));
+    // One file changes while cozzle is not running.
+    edit(&files[1], "theirs\n", 60);
+
+    let texts = |app: &AppWindow, cx: &mut TestAppContext| {
+        files.clone().map(|file| {
+            let shown = file.clone();
+            app.act(cx, move |a, _, _| {
+                let at = a.workspaces[0].tabs.iter().position(|t| t.file.as_ref() == Some(&shown));
+                a.select_tab(0, at.expect("the tab is back"));
+            });
+            test_ui::settle(cx, app.window);
+            // The check that a timer does every two seconds.
+            app.act(cx, |a, window, cx| a.check_files(window, cx));
+            app.read(cx, |a, cx| {
+                let tab = &a.workspaces[0].tabs[a.active_tab];
+                let text = tab.editor.as_ref().expect("an editor").read(cx).value().to_string();
+                (text, tab.dirty, tab.file_notice.clone())
+            })
+        })
+    };
+    let changed = Some(crate::workspace::FileNotice::Changed);
+    let expected = [("new one\n".to_owned(), true, None), ("new one\n".to_owned(), true, changed)];
+    let again = open_started(cx, &[]);
+    // A second quit before the tabs were looked at keeps the text too.
+    again.read(cx, |a, cx| a.save_for_quit(cx));
+    assert_eq!(texts(&again, cx), expected);
+    assert_eq!(std::fs::read_to_string(&files[0]).expect("there"), "one\n", "the file itself is untouched");
+    assert_eq!(std::fs::read_to_string(&files[1]).expect("there"), "theirs\n");
+    let third = open_started(cx, &[]);
+    assert_eq!(texts(&third, cx)[0], expected[0]);
+}
+
+/// The text of a restored tab that nobody looked at yet has no editor.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn closing_restored_texts_asks_and_save_writes_them(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::closing_restored_texts_asks_and_save_writes_them"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let files = ["a.txt", "b.txt", "c.txt", "c.txt"].map(|name| dir.join(name));
+    let app = open_started(cx, &[&dir]);
+    let mut saved = app.read(cx, |a, cx| a.saved_state(cx));
+    for (n, file) in files.iter().enumerate() {
+        std::fs::write(file, "one\n").expect("temp home is writable");
+        let mut tab = app.read(cx, |a, cx| a.saved_state(cx)).workspaces.remove(0).tabs.remove(0);
+        (tab.id, tab.kind, tab.file) = (None, crate::workspace::TabKind::Editor, Some(file.clone()));
+        tab.restore.buffer = Some(format!("new {n}\n"));
+        tab.restore.modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        saved.workspaces[0].tabs.push(tab);
+    }
+    crate::session::save_with_restore(&saved).expect("saved");
+    edit(&files[1], "theirs\n", 60);
+
+    let again = open_started(cx, &[]);
+    let ids = files.clone().map(|file| {
+        again.read(cx, |a, _| a.workspaces[0].tabs.iter().find(|t| t.file.as_ref() == Some(&file)).expect("back").id)
+    });
+    let on_disk = |n: usize| std::fs::read_to_string(&files[n]).expect("there");
+    let save_and_close = |cx: &mut TestAppContext, id: usize| {
+        again.act(cx, move |a, window, cx| {
+            a.close_tabs(0, |_, tab| tab == id, cx);
+            let then = a.close_prompt.take().expect("asks");
+            let dirty = a.tabs_to_confirm(&then).0;
+            assert_eq!(dirty, [id]);
+            a.apply_close_answer(then, &dirty, true, 0, window, cx);
+            a.find_tab(id).is_some()
+        })
+    };
+    assert!(!save_and_close(cx, ids[0]), "saved and closed");
+    assert_eq!(on_disk(0), "new 0\n");
+    assert!(save_and_close(cx, ids[1]), "the file changed meanwhile");
+    assert_eq!(on_disk(1), "theirs\n");
+    assert!(!save_and_close(cx, ids[1]), "saving again is the answer to the warning");
+    assert_eq!(on_disk(1), "new 1\n");
+    // Two texts of one file: saving both would lose the first.
+    again.act(cx, |a, window, cx| {
+        let then = super::CloseThen::Quit;
+        let dirty = a.tabs_to_confirm(&then).0;
+        assert_eq!(dirty.len(), 2);
+        a.apply_close_answer(then, &dirty, true, 0, window, cx);
+        assert!(!a.quitting);
+        assert_eq!(a.active_tab_id(), dirty.last().copied(), "shows one of them");
+        assert_eq!(a.alerts[0].title, tr("app.close.save_failed"));
+    });
+    assert_eq!(on_disk(2), "one\n");
+}
+
+/// Two apps that end together write one session file; the later one wins.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved"
+    )) else {
+        return;
+    };
+    let home = dunce::canonicalize(&home).expect("there");
+    let shared = folder(&home, "shared").join("same.txt");
+    std::fs::write(&shared, "on disk\n").expect("temp home is writable");
+    for name in ["one", "two"] {
+        let dir = folder(&home, name);
+        std::fs::write(dir.join("own.txt"), "on disk\n").expect("temp home is writable");
+        let app = open_started(cx, &[&dir]);
+        for file in [dir.join("own.txt"), shared.clone()] {
+            app.act(cx, move |a, window, cx| {
+                a.open_file(&file, None, false, window, cx).expect("opens");
+                a.focus_active(window, cx);
+            });
+            cx.simulate_input(app.window, name);
+            test_ui::settle(cx, app.window);
+        }
+        app.read(cx, |a, cx| a.save_for_quit(cx));
+    }
+    let texts = |app: &AppWindow, cx: &mut TestAppContext| {
+        let tabs: Vec<usize> = app.read(cx, |a, _| {
+            a.workspaces.iter().flat_map(|ws| &ws.tabs).filter(|t| t.file.is_some()).map(|t| t.id).collect()
+        });
+        let mut texts: Vec<(String, String)> = tabs
+            .into_iter()
+            .filter_map(|id| {
+                app.act(cx, move |a, _, _| {
+                    let (w, t) = a.find_tab(id).expect("the tab");
+                    a.select_tab(w, t);
+                });
+                test_ui::settle(cx, app.window);
+                app.read(cx, |a, cx| {
+                    let tab = a.find_tab(id).map(|(w, t)| &a.workspaces[w].tabs[t])?;
+                    let text = tab.editor.as_ref()?.read(cx).value().to_string();
+                    let name = tab.file.as_ref()?.strip_prefix(&home).ok()?.display().to_string();
+                    tab.dirty.then_some((name, text))
+                })
+            })
+            .collect();
+        texts.sort();
+        texts
+    };
+    let all = [
+        ("one/own.txt", "oneon disk\n"),
+        ("shared/same.txt", "oneon disk\n"),
+        ("shared/same.txt", "twoon disk\n"),
+        ("two/own.txt", "twoon disk\n"),
+    ]
+    .map(|(file, text)| (file.to_owned(), text.to_owned()));
+    let again = open_started(cx, &[]);
+    assert_eq!(texts(&again, cx), all);
+    // It crashes: nothing was saved again, and the texts are still kept.
+    let third = open_started(cx, &[]);
+    assert_eq!(texts(&third, cx), all);
+    // Saved or discarded, a text is kept no longer.
+    third.act(cx, |a, _, cx| {
+        for id in a.tabs_to_confirm(&super::CloseThen::Quit).0 {
+            a.save_tab(id, cx).expect("saved");
+        }
+        a.forget_settled_texts();
+    });
+    assert!(!test_ui::config_dir().join("restore.json").exists());
 }
 
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data

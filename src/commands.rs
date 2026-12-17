@@ -1064,7 +1064,7 @@ impl CozzleApp {
                     self.show_tab(w, t, None, None, args, caller, window, cx)
                 }
             },
-            Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "save" | "reload" | "move")) => {
+            Some(op @ ("run" | "send" | "clear" | "read" | "status" | "cwd" | "input-log" | "save" | "reload" | "move")) => {
                 return self.tab_control(op, args, caller, me, reply, window, cx);
             }
             Some("select" | "focus") => self.resolve_tab(args, 2, caller).map(|(w, t)| {

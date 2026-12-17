@@ -953,18 +953,30 @@ impl CozzleApp {
         self.load_ghostty(cx);
         self.settings = self.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
+        // The app file comes first: it tells other apps that this one is running and holds the texts it claims.
+        let server = crate::ipc::start();
         if restored {
+            if let Err(error) = crate::session::claim_texts() {
+                eprintln!("cozzle: restore.json was not updated: {error}");
+            }
             if let Some(saved) = crate::session::load() {
                 self.restore_session(&saved);
             }
             self.ensure_workspace();
+            self.open_texts_without_tab();
         }
-        // 창 닫기 단추와 종료(⌘Q·메뉴)는 저장하지 않은 탭이 있으면 먼저 묻는다.
+        // On macOS the close button hides cozzle, like ⌘H: agents go on, and the Dock icon brings everything
+        // back. Elsewhere it quits, like the menu, and asks first in the same cases. The window itself never
+        // closes: nothing could open it again, and the quit hook below needs its state.
         window.on_window_should_close(cx, {
             let this = cx.entity().downgrade();
-            move |_, cx| {
-                this.update(cx, |this, cx| this.confirm_exit(CloseThen::Window, cx))
-                    .unwrap_or(true)
+            move |window, cx| {
+                if cfg!(target_os = "macos") {
+                    window.dispatch_action(Box::new(shortcuts::Hide), cx);
+                } else if this.update(cx, |this, cx| this.confirm_exit(cx)).unwrap_or(true) {
+                    cx.quit();
+                }
+                false
             }
         });
         cx.on_app_quit(|this, cx| {
@@ -975,7 +987,7 @@ impl CozzleApp {
                 }
             }
             crate::browser_data::save_session_cookies();
-            crate::session::save(&this.saved_state(cx));
+            this.save_for_quit(cx);
             // Sleep is not held back past the app.
             if let Some(mut child) = this.awake.take() {
                 let _ = child.kill();
@@ -999,14 +1011,18 @@ impl CozzleApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(10))
                     .await;
-                if this.update(cx, |this, cx| this.save_session(cx)).is_err() {
+                let saved = this.update(cx, |this, cx| {
+                    this.save_session(cx);
+                    this.forget_settled_texts();
+                });
+                if saved.is_err() {
                     break;
                 }
             }
         })
         .detach();
         self.start_ssh(window, cx);
-        match crate::ipc::start() {
+        match server {
             Ok(server) => {
                 self.ipc_env = server.env;
                 let requests = server.requests;
@@ -1111,6 +1127,8 @@ impl CozzleApp {
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             crate::motion::sync_reduce_motion(cx);
+            // Not left to the next frame: a hidden window draws none, and its alerts must not count as seen.
+            this.window_active = window.is_window_active();
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
                 // IT may have pushed a new policy while the app was in the background.
@@ -1174,9 +1192,9 @@ impl CozzleApp {
         })
         .detach();
         // ponytail: 파일 감시 없이 몇 초마다 다시 읽는다. 늦게 보이는 게 거슬리면 파일 감시를 붙인다.
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
-                let alive = this.update(cx, |this, cx| {
+                let alive = this.update_in(cx, |this, window, cx| {
                     // A remote workspace is read over the network, so its panels poll less often.
                     this.follow_vault_lock(cx);
                     if this.remote_poll_due() {
@@ -1185,6 +1203,7 @@ impl CozzleApp {
                     }
                     this.reload_settings(cx);
                     this.github_tick(cx);
+                    this.run_issue_queue(window, cx);
                 });
                 if alive.is_err() {
                     break;
@@ -2142,7 +2161,8 @@ impl CozzleApp {
                             this.tab_branches = branches;
                             cx.notify();
                         }
-                        this.apply_agent_states(read, cx)
+                        this.apply_agent_states(read, cx);
+                        this.update_awake();
                     })
                     .is_err()
                 {
@@ -2534,7 +2554,7 @@ impl CozzleApp {
                 .closing_index(root, ids)
                 .map(|w| self.workspaces[w].tabs.iter().collect())
                 .unwrap_or_default(),
-            CloseThen::Quit | CloseThen::Window => self
+            CloseThen::Quit => self
                 .workspaces
                 .iter()
                 .flat_map(|ws| ws.tabs.iter())
@@ -2553,16 +2573,10 @@ impl CozzleApp {
     /// 확인 창을 창에 붙인다. 고른 단추에 따라 저장하고 닫거나, 버리고 닫거나, 그만둔다.
     fn show_close_prompt(&mut self, then: CloseThen, window: &mut Window, cx: &mut Context<Self>) {
         let (dirty, busy) = self.tabs_to_confirm(&then);
-        let exiting = matches!(then, CloseThen::Quit | CloseThen::Window);
+        let exiting = matches!(then, CloseThen::Quit);
         // 끝낼 때는 저장부터 묻고, 일하는 터미널은 그다음에 따로 묻는다.
         if exiting && dirty.is_empty() {
-            let work = self.exit_work(cx);
-            if work.is_empty() {
-                self.finish_exit(then, false, window, cx);
-            } else {
-                self.show_quit_prompt(then, &work, window, cx);
-            }
-            return;
+            return self.end_work_and_exit(false, window, cx);
         }
         let names: Vec<String> = dirty
             .iter()
@@ -2636,6 +2650,23 @@ impl CozzleApp {
             return;
         }
         if asks_save && choice == 0 {
+            // Saving both texts of one file would lose the first.
+            let texts: Vec<_> = dirty
+                .iter()
+                .filter_map(|id| self.find_tab(*id).map(|(w, t)| (&self.workspaces[w].tabs[t].file, self.unsaved(*id, cx).buffer)))
+                .collect();
+            let clash = (1..texts.len()).rev().find(|i| texts[..*i].iter().any(|a| a.0 == texts[*i].0 && a.1 != texts[*i].1));
+            if let Some((file, (w, t))) = clash.and_then(|i| Some((texts[i].0.clone()?, self.find_tab(dirty[i])?))) {
+                self.select_tab(w, t);
+                self.alert_at(
+                    Some(crate::notify::Target::File(file.clone())),
+                    tr("app.close.save_failed"),
+                    format!("{} · {}", display_path(&file), tr("app.close.two_texts")),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
             for id in dirty {
                 if let Err((file, error)) = self.save_tab(*id, cx) {
                     self.alert_at(
@@ -2647,6 +2678,12 @@ impl CozzleApp {
                     cx.notify();
                     return;
                 }
+            }
+            // The server may refuse these saves. A quit keeps the text anyway.
+            let waits = |id: &usize| self.find_tab(*id).is_some_and(|(w, t)| self.workspaces[w].tabs[t].unchecked);
+            if !matches!(then, CloseThen::Quit) && dirty.iter().any(waits) {
+                cx.notify();
+                return;
             }
         }
         match then {
@@ -2661,34 +2698,43 @@ impl CozzleApp {
                 }
             }
             // 저장은 끝났다. 일하는 터미널이 있으면 이어서 묻는다.
-            then @ (CloseThen::Quit | CloseThen::Window) => {
-                for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
-                    tab.dirty = false;
-                }
-                self.close_prompt = Some(then);
+            CloseThen::Quit => {
+                self.end_work_and_exit(asks_save && choice != 0, window, cx);
             }
         }
         self.focus_active(window, cx);
         cx.notify();
     }
 
-    /// 저장 안 함을 골랐으니 끝날 때 다시 묻지 않게 고친 표시를 지운다.
+    /// The second step of a quit: asks about working terminals if there are any. `drops_text`: the user
+    /// chose not to save, which counts only once cozzle really quits.
+    fn end_work_and_exit(&mut self, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let work = self.exit_work(cx);
+        if work.is_empty() {
+            self.finish_exit(false, drops_text, cx);
+        } else {
+            self.show_quit_prompt(&work, drops_text, window, cx);
+        }
+    }
+
+    /// For the restart of an update, whose restore file already holds the unsaved text.
     fn discard_all(&mut self) {
         for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
+            tab.recovered = None;
             tab.dirty = false;
             tab.busy = false;
         }
     }
 
-    /// 앱을 끝내거나 창을 닫기 전에 부른다. 저장하지 않은 탭이나 일하는 터미널이 있으면 창을 띄우고 false.
+    /// 앱을 끝내기 전에 부른다. 저장하지 않은 탭이나 일하는 터미널이 있으면 창을 띄우고 false.
     /// 묻는 창이 2초 안에 뜨지 않으면(화면이 멈춤) 저장할 글이 없을 때만 그냥 끝낸다. 갇히지 않게.
-    pub(super) fn confirm_exit(&mut self, then: CloseThen, cx: &mut Context<Self>) -> bool {
-        let dirty = !self.tabs_to_confirm(&then).0.is_empty();
+    pub(super) fn confirm_exit(&mut self, cx: &mut Context<Self>) -> bool {
+        let dirty = !self.tabs_to_confirm(&CloseThen::Quit).0.is_empty();
         if !dirty && self.exit_work(cx).is_empty() {
             self.quitting = true;
             return true;
         }
-        self.close_prompt.get_or_insert(then);
+        self.close_prompt.get_or_insert(CloseThen::Quit);
         if !dirty {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -2734,8 +2780,8 @@ impl CozzleApp {
     /// 백그라운드는 터미널 호스트에 든 터미널이 있을 때만 보인다(앱 안 터미널은 앱과 함께 끝난다).
     fn show_quit_prompt(
         &mut self,
-        then: CloseThen,
         work: &[usize],
+        drops_text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2770,31 +2816,25 @@ impl CozzleApp {
             if choice >= cancel {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_exit(then, choice == 1, window, cx)
-            });
+            let _ = this.update(cx, |this, cx| this.finish_exit(choice == 1, drops_text, cx));
         })
         .detach();
     }
 
-    /// 앱을 끝내거나 창을 닫는다. `background`면 업데이트 때처럼 터미널 호스트의 셸을 살려 두고,
+    /// 앱을 끝낸다. `background`면 업데이트 때처럼 터미널 호스트의 셸을 살려 두고,
     /// 다음에 켠 앱이 다시 붙는다.
-    fn finish_exit(
-        &mut self,
-        then: CloseThen,
-        background: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_exit(&mut self, background: bool, drops_text: bool, cx: &mut Context<Self>) {
         self.quitting = true;
         if background {
             crate::pty_client::DETACH.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.discard_all();
-        match then {
-            CloseThen::Window => window.remove_window(),
-            _ => cx.quit(),
+        if drops_text {
+            for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
+                tab.dirty = false;
+                tab.recovered = None;
+            }
         }
+        cx.quit();
     }
 
     /// Closes the matching tabs without asking.
@@ -4261,9 +4301,11 @@ impl CozzleApp {
         }
         let (id, file) = (tab.id, tab.file.clone().unwrap_or_default());
         let recovered = tab.recovered.clone();
+        // Recovered text was based on the file as it was then, so `check_files` warns if it changed since.
+        let based_on = tab.modified.filter(|_| recovered.is_some());
         if crate::remote::locate(&file).is_none() && crate::media::is_media(&file) {
             let media = self.make_viewer(&file, window, cx);
-            let modified = ws_git::modified_time(&file);
+            let modified = based_on.or_else(|| ws_git::modified_time(&file));
             if let Some(tab) = self.tab_mut(id) {
                 tab.media = Some(media);
                 tab.modified = modified;
@@ -4284,8 +4326,17 @@ impl CozzleApp {
         };
         match read {
             Ok(text) => {
-                let modified = ws_git::modified_time(&file);
+                let is_remote = crate::remote::locate(&file).is_some();
+                // Without a time nothing would ever warn that the file on the server changed.
+                let unknown = is_remote.then_some(std::time::UNIX_EPOCH);
+                let modified = based_on.or_else(|| ws_git::modified_time(&file)).or(unknown);
                 self.install_editor(id, &file, text, modified, recovered.is_some(), window, cx);
+                if is_remote {
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.unchecked = true;
+                    }
+                    self.check_remote_files(window, cx);
+                }
             }
             Err(error) => {
                 self.alert_at(
@@ -4459,15 +4510,30 @@ impl CozzleApp {
             return Ok(());
         };
         let tab = &self.workspaces[w].tabs[t];
-        let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
+        // Text that came back has no editor until its tab is looked at.
+        let is_unopened = tab.editor.is_none();
+        let text = tab.editor.as_ref().map(|e| e.read(cx).value().to_string()).or_else(|| tab.recovered.clone());
+        let (Some(file), Some(text)) = (tab.file.clone(), text) else {
             return Ok(());
         };
         if crate::remote::locate(&file).is_some() {
-            let text = editor.read(cx).value().to_string();
+            if is_unopened {
+                let tab = &mut self.workspaces[w].tabs[t];
+                tab.unchecked = true;
+                tab.modified.get_or_insert(std::time::UNIX_EPOCH);
+            }
             self.save_remote(id, file, text, cx);
             return Ok(());
         }
-        if let Err(error) = std::fs::write(&file, editor.read(cx).value().as_bytes()) {
+        // `check_files` asks only about opened tabs.
+        let now = ws_git::modified_time(&file);
+        if is_unopened && now.is_some() && now != tab.modified {
+            let tab = &mut self.workspaces[w].tabs[t];
+            tab.modified = now;
+            tab.file_notice = Some(ws_git::FileNotice::Changed);
+            return Err((file, tr("app.file_notice.changed").into()));
+        }
+        if let Err(error) = std::fs::write(&file, text.as_bytes()) {
             let reason = ws_git::io_reason(&error);
             let tab = &mut self.workspaces[w].tabs[t];
             tab.file_notice = Some(ws_git::FileNotice::SaveFailed {
@@ -4481,6 +4547,7 @@ impl CozzleApp {
         let tab = &mut self.workspaces[w].tabs[t];
         tab.file_notice = None;
         tab.dirty = false;
+        tab.recovered = None;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
         if let Some(media) = tab.media.clone() {
@@ -5629,7 +5696,7 @@ impl Render for CozzleApp {
         self.ensure_partner(window, cx);
         self.ensure_subagent_log(cx);
         self.show_active_browser(cx);
-        self.update_awake(cx);
+        self.update_awake();
         if window.focused(cx).is_none() {
             self.picker_focus(cx)
                 .unwrap_or_else(|| self.focus.clone())
@@ -6141,7 +6208,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.ask_remote(window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &shortcuts::Quit, _, cx| {
-        if this.confirm_exit(CloseThen::Quit, cx) {
+        if this.confirm_exit(cx) {
             cx.quit();
         }
     }))
@@ -6492,8 +6559,8 @@ pub(super) enum CloseThen {
     Tabs { root: PathBuf, ids: Vec<usize> },
     /// `ids` are its tabs when the user was asked.
     Workspace { root: PathBuf, ids: Vec<usize> },
+    /// ⌘Q, the menu or the window's close button.
     Quit,
-    Window,
 }
 
 /// 닫을 탭 (번호, 저장 안 함, 프로그램이 돎) 중 확인할 탭: (저장 안 한 탭, 프로그램이 도는 탭).
@@ -9152,6 +9219,80 @@ impl CozzleApp {
         saved
     }
 
+    /// The last save before cozzle ends. A quit from the Dock, a log out and a shutdown ask nothing, so
+    /// text that is still unsaved goes to the restore file for the next start.
+    fn save_for_quit(&self, cx: &App) {
+        let mut saved = self.saved_state(cx);
+        attach_restore(&mut saved, |id, _| self.unsaved(id, cx));
+        // Without unsaved text this leaves what an update's restart just wrote.
+        if let Err(error) = crate::session::save_with_restore(&saved) {
+            eprintln!("cozzle: unsaved text was not kept: {error}");
+        }
+    }
+
+    /// Drops the kept copy of each restored text that was saved or discarded since.
+    fn forget_settled_texts(&self) {
+        let is_unsaved = |file: &Path| {
+            let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+            tabs.any(|tab| tab.file.as_deref() == Some(file) && (tab.dirty || tab.recovered.is_some()))
+        };
+        if let Err(error) = crate::session::forget_texts(is_unsaved) {
+            eprintln!("cozzle: restore.json was not updated: {error}");
+        }
+    }
+
+    /// A text whose tab is not in the session: another app saved the session last, its folder is gone, or the
+    /// file had two texts.
+    fn open_texts_without_tab(&mut self) {
+        for (file, root, text) in crate::session::claimed_texts() {
+            let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+            if tabs.any(|tab| tab.file.as_ref() == Some(&file) && tab.recovered == text.buffer) {
+                continue;
+            }
+            let inside = self.workspaces.iter().enumerate().filter(|(_, ws)| file.starts_with(&ws.root));
+            let mut w = inside.max_by_key(|(_, ws)| ws.root.as_os_str().len()).map(|(w, _)| w);
+            // A file on a server can be saved only from a workspace on that server.
+            if w.is_none()
+                && crate::remote::locate(&file).is_some()
+                && let Some(target) = root.as_deref().or(file.parent()).and_then(crate::remote::locate)
+                && let Some(mut workspace) = Workspace::open_remote(target)
+            {
+                workspace.tabs.clear();
+                self.workspaces.push(workspace);
+                w = Some(self.workspaces.len() - 1);
+            }
+            let w = w.unwrap_or(self.active_workspace);
+            let mut tab = crate::workspace::Tab::new(TabKind::Editor, self.workspaces[w].root.clone());
+            tab.markdown_view = has_preview(&file);
+            tab.file = Some(file);
+            tab.recovered = text.buffer;
+            tab.dirty = true;
+            tab.modified = text.modified;
+            self.workspaces[w].tabs.push(tab);
+        }
+    }
+
+    /// The unsaved text of tab `id`, also when it came back from the last run and was not looked at yet.
+    fn unsaved(&self, id: usize, cx: &App) -> crate::session::Restore {
+        let none = crate::session::Restore::default();
+        let Some(tab) = self.find_tab(id).map(|(w, t)| &self.workspaces[w].tabs[t]) else {
+            return none;
+        };
+        let edited = tab.editor.as_ref().filter(|_| tab.dirty).map(|e| e.read(cx).value().to_string());
+        let Some(text) = edited.or_else(|| tab.recovered.clone()) else {
+            return none;
+        };
+        crate::session::Restore {
+            buffer: Some(text),
+            // A time the file never has brings the warning back.
+            modified: match tab.file_notice {
+                Some(ws_git::FileNotice::Changed) => Some(std::time::UNIX_EPOCH),
+                _ => tab.modified,
+            },
+            ..none
+        }
+    }
+
     /// 저장할 탭 목록에서의 자리. 저장하지 않는 팀원 탭을 빼고 세며, 팀원 탭이면 그 리더 자리.
     pub(super) fn saved_index(&self, w: usize, t: usize) -> usize {
         let Some(ws) = self.workspaces.get(w) else {
@@ -9403,17 +9544,13 @@ impl CozzleApp {
             let _ = this.update(cx, |this, cx| {
                 let mut saved = this.saved_state(cx);
                 attach_restore(&mut saved, |id, resumes| {
-                    let tab = this.find_tab(id).map(|(w, t)| &this.workspaces[w].tabs[t]);
                     crate::session::Restore {
                         scrollback: scrollback.remove(&id).unwrap_or_default(),
-                        buffer: tab
-                            .filter(|tab| tab.dirty)
-                            .and_then(|tab| tab.editor.as_ref())
-                            .map(|e| e.read(cx).value().to_string()),
                         rerun: (!resumes)
                             .then(|| rerun.iter().find(|(tab, _)| *tab == id))
                             .flatten()
                             .map(|(_, c)| c.clone()),
+                        ..this.unsaved(id, cx)
                     }
                 });
                 match crate::session::save_with_restore(&saved) {
@@ -9564,6 +9701,9 @@ impl CozzleApp {
                             .filter(|_| !is_remote && tab.ssh.is_none());
                         tab.replay = saved.restore.scrollback.clone();
                         tab.recovered = saved.restore.buffer.clone();
+                        tab.dirty = tab.recovered.is_some();
+                        tab.preview &= !tab.dirty;
+                        tab.modified = saved.restore.modified;
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;
                         tab.size = saved.size;
@@ -9636,7 +9776,8 @@ impl CozzleApp {
     /// macOS uses caffeinate, Linux systemd-inhibit and Windows a PowerShell helper calling
     /// SetThreadExecutionState. Each ends when cozzle dies.
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
-    fn update_awake(&mut self, cx: &mut Context<Self>) {
+    /// Runs on every frame and every agent state reading, because a hidden window draws no frames.
+    fn update_awake(&mut self) {
         let working = self
             .agent_states
             .values()
@@ -9647,16 +9788,6 @@ impl CozzleApp {
         } else {
             (false, None)
         };
-        // 멈춘 때를 처음 적으면 유예가 끝날 때 다시 보게 한다(그사이 그릴 일이 없을 수 있다).
-        if idle.is_some() && self.awake_idle.is_none() {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(crate::agent_state::AWAKE_GRACE)
-                    .await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
         self.awake_idle = idle;
         if need == on {
             return;

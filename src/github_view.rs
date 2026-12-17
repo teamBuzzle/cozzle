@@ -1220,7 +1220,7 @@ impl CozzleApp {
     }
 
     /// Starts waiting issues while fewer agents than the concurrency limit run. Called on every
-    /// frame, because starting a terminal needs the window.
+    /// frame, because starting a terminal needs the window, and on a timer, because a hidden window draws none.
     pub(super) fn run_issue_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(issue) = self.github.queue.next(worktree::max_agents()) {
             // It may start long after the command that asked for it.

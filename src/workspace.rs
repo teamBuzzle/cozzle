@@ -119,6 +119,8 @@ pub struct Tab {
     pub replay: Vec<String>,
     /// 업데이트로 다시 켰을 때: 저장하지 않았던 편집 글. 편집기를 만들 때 파일 대신 쓴다.
     pub recovered: Option<String>,
+    /// The text came back from the last run, and the server has not said yet whether its file changed.
+    pub unchecked: bool,
     /// File problem bar above the editor, and whether its details are open.
     pub file_notice: Option<FileNotice>,
     pub notice_details: bool,
@@ -214,6 +216,7 @@ impl Tab {
             attach: None,
             replay: Vec::new(),
             recovered: None,
+            unchecked: false,
             file_notice: None,
             notice_details: false,
             cursor: None,

@@ -321,6 +321,7 @@ impl CozzleApp {
             "read" => return self.read_tab(w, t, args, reply, cx),
             "status" => Ok(self.tab_status(w, t, me, cx)),
             "cwd" => Ok(json!(self.tab_cwd(w, t, cx))),
+            "input-log" => return self.write_input_log(w, t, me, reply, window, cx),
             "save" => {
                 let tab = &self.workspaces[w].tabs[t];
                 if tab.kind != TabKind::Editor {
@@ -337,6 +338,45 @@ impl CozzleApp {
             _ => Err(format!("unknown tab command: {op}")),
         };
         Answer::Now(result)
+    }
+
+    /// Writes when and how input reached a terminal tab (`term_activity`). It tells how the user types and
+    /// about how long a hidden password is, so it asks for every tab, the caller's own too.
+    fn write_input_log(
+        &mut self,
+        w: usize,
+        t: usize,
+        me: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let tab = &self.workspaces[w].tabs[t];
+        let id = tab.id;
+        let is_running = move |this: &Self| this.tab_ref(id).is_some_and(|tab| tab.terminal.is_some());
+        let not_running = move || Answer::Now(Err(format!("tab {id} is not a running terminal")));
+        if !is_running(self) {
+            return not_running();
+        }
+        let caller = super::approval::Caller::now(self.caller_id(me));
+        let label = super::approval::card_text(&tab_label(tab, cx));
+        let title = tr_args(
+            "app.ask.card_input_log",
+            &[("agent", &self.asker(caller.tab(), cx)), ("id", &id), ("title", &label)],
+        );
+        let lines = vec![format!("tab input-log {id}"), tr("app.ask.input_log_detail").to_owned()];
+        let what = "tab input-log".to_owned();
+        self.ask_first(what, title, lines, caller, reply.clone(), window, cx, move |this, _, _, _| {
+            if !is_running(this) {
+                return not_running();
+            }
+            let written = crate::term_activity::write_input_log(id);
+            Answer::Now(
+                written
+                    .map(|path| json!({ "file": path.display().to_string() }))
+                    .map_err(|e| format!("input record not written: {e}")),
+            )
+        })
     }
 
     /// Sends input to a terminal tab when `gate` allows it, else asks the user or refuses.
