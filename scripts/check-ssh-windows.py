@@ -589,6 +589,27 @@ for (const path of ["/open", "/blocked"]) fetch(path).then(() => say("let throug
     assert code == 0, out[-600:]
 
 
+def changed_while_closed():
+    "an extension changed while cozzle was closed runs in no page of the next start, not even in the first"
+    quit_app()
+    with open(P("home/.config/cozzle/extensions/rules/a.js"), "a", newline="") as f:
+        f.write('\nsay("changed");')
+    start_app()
+    send(f"open-vault {P('master')}")
+    until(vault_opened, "vault")
+    tab = opened(allowed("browser", "open", state["site"] + "/robot", "--new"))
+    text = cli("browser", "text", "--tab", tab)
+    assert "Sign in" in text, ("the command answered before the page was there", text[-600:])
+    time.sleep(5)
+    text, listed = cli("browser", "text", "--tab", tab), cli("browser", "extensions")
+    say("  ", listed)
+    assert "rules " not in text, text[-600:]
+    assert re.search(r'rules,rules,"1",\w+,true,', listed), listed
+    # Nothing of it runs, so it does not hold the login back.
+    code, out = answered("browser", "login", "--account", "robot", "--submit", "--tab", tab)
+    assert code == 0, out[-600:]
+
+
 def vault_opened():
     "Whether the vault is open again since the last call that said so."
     done = app_log().count("open-vault: Ok")
@@ -814,7 +835,7 @@ def main():
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
     for case in (password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
-                 forged_extension, blocking_rules):
+                 forged_extension, blocking_rules, changed_while_closed):
         try:
             case()
             say("ok  ", case.__name__, "-", case.__doc__)

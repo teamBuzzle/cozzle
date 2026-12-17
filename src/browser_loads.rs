@@ -41,9 +41,28 @@ pub struct Loads {
     pending: Option<Pending>,
     running: Vec<Running>,
     ended: Vec<(u64, Result<(), String>)>,
+    /// The address to load once the profile is clear of what a past run left there.
+    #[cfg(any(target_os = "windows", test))]
+    held: Option<String>,
 }
 
 impl Loads {
+    /// Keeps the load of `url` back until `release`. False when an older load is kept already: the newer
+    /// address takes its place.
+    #[cfg(any(target_os = "windows", test))]
+    pub fn hold(&mut self, url: &str) -> bool {
+        self.held.replace(url.to_owned()).is_none()
+    }
+
+    /// The address to load now. Its wait for a start begins here.
+    #[cfg(any(target_os = "windows", test))]
+    pub fn release(&mut self, now: Instant) -> Option<String> {
+        if let Some(pending) = &mut self.pending {
+            pending.at = now;
+        }
+        self.held.take()
+    }
+
     /// A command asks for a load. `expect` is its address, when known. Returns the request's number.
     pub fn request(&mut self, expect: Option<&str>, now: Instant) -> u64 {
         self.ask(expect, false, now)
@@ -133,6 +152,7 @@ impl Loads {
     #[cfg(any(target_os = "windows", test))]
     pub fn loading(&self, now: Instant) -> bool {
         !self.running.is_empty()
+            || self.held.is_some()
             || self.pending.as_ref().is_some_and(|p| now.duration_since(p.at) < START_WAIT)
     }
 }
@@ -200,6 +220,24 @@ mod tests {
         loads.started(4, "https://b.test/");
         loads.ended(4, End::Done, now);
         assert!(loads.failure(first).is_some() && loads.finished(second));
+    }
+
+    #[test]
+    fn a_held_load_goes_on_until_its_page_is_there() {
+        let (mut loads, now) = (Loads::default(), Instant::now());
+        let first = loads.request(Some("https://a.test/"), now);
+        assert!(loads.hold("https://a.test/"));
+        let second = loads.request(Some("https://b.test/"), now);
+        assert!(!loads.hold("https://b.test/"), "one load waits, with the newest address");
+        assert!(loads.failure(first).is_some());
+        let later = now + START_WAIT * 3;
+        assert!(loads.loading(later) && !loads.finished(second), "held for longer than a start may take");
+        assert_eq!(loads.release(later).as_deref(), Some("https://b.test/"));
+        assert!(loads.loading(later), "let go, not started yet");
+        loads.started(1, "https://b.test/");
+        loads.ended(1, End::Done, later);
+        assert!(loads.finished(second) && !loads.loading(later));
+        assert_eq!(loads.release(later), None);
     }
 
     #[test]

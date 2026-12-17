@@ -481,6 +481,19 @@ pub fn attach(session: Option<&str>, webview: &webview2_com::Microsoft::Web::Web
     webview2::attach(session, webview);
 }
 
+/// Runs `load` once nothing that a past run left in the profile of `session` can run any more. When WebView2
+/// does not answer in time the page loads, but no saved login is filled until a restart.
+#[cfg(target_os = "windows")]
+pub fn when_clear(session: Option<&str>, cx: &App, load: impl FnOnce() + 'static) {
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+    let Some(give_up) = webview2::when_clear(session, load) else { return };
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(WAIT).await;
+        give_up();
+    })
+    .detach();
+}
+
 /// Forgets the profile of a deleted session, so a new one of that name gets the extensions too.
 #[cfg(target_os = "windows")]
 pub fn forget(session: &str) {
@@ -1559,6 +1572,14 @@ mod webview2 {
         loaded: RefCell<HashMap<String, ICoreWebView2BrowserExtension>>,
         /// What a past run left there is gone.
         is_clear: Cell<bool>,
+        /// The first page loads, kept back until then.
+        waiting: RefCell<Vec<Box<dyn FnOnce()>>>,
+    }
+
+    impl Profile {
+        fn let_pages_load(&self) {
+            self.waiting.take().into_iter().for_each(|load| load());
+        }
     }
 
     thread_local! {
@@ -1570,7 +1591,28 @@ mod webview2 {
     }
 
     pub fn forget(session: &str) {
-        PROFILES.with_borrow_mut(|profiles| profiles.remove(&Some(session.to_owned())));
+        let gone = PROFILES.with_borrow_mut(|profiles| profiles.remove(&Some(session.to_owned())));
+        // Its tabs are closed.
+        if let Some(profile) = gone {
+            drop(profile.waiting.take());
+        }
+    }
+
+    /// Runs `load` now, or after the answer to `clear`. In that case returns what ends a wait that takes too
+    /// long.
+    pub fn when_clear(session: Option<&str>, load: impl FnOnce() + 'static) -> Option<impl FnOnce() + 'static> {
+        let found = PROFILES.with_borrow(|profiles| profiles.get(&session.map(str::to_owned)).cloned());
+        let Some(profile) = found.filter(|profile| !profile.is_clear.get()) else {
+            load();
+            return None;
+        };
+        profile.waiting.borrow_mut().push(Box::new(load));
+        Some(move || {
+            if !profile.waiting.borrow().is_empty() {
+                super::consent::distrust("WebView2");
+                profile.let_pages_load();
+            }
+        })
     }
 
     /// The first tab of a profile clears what a past run left there and adds the turned-on extensions; a
@@ -1590,7 +1632,12 @@ mod webview2 {
                 return;
             }
         };
-        let this = Rc::new(Profile { webview: found, loaded: RefCell::default(), is_clear: Cell::new(false) });
+        let this = Rc::new(Profile {
+            webview: found,
+            loaded: RefCell::default(),
+            is_clear: Cell::new(false),
+            waiting: RefCell::default(),
+        });
         PROFILES.with_borrow_mut(|profiles| profiles.insert(key, this.clone()));
         let answered = this.clone();
         profile::clear(&this.webview, move |left| {
@@ -1604,6 +1651,7 @@ mod webview2 {
             if crate::policy::current().extensions() {
                 super::running_ids().iter().for_each(|id| add(&answered, id));
             }
+            answered.let_pages_load();
         });
     }
 

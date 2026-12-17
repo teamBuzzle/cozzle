@@ -1091,6 +1091,9 @@ pub struct Browser {
     /// The web view's load events, for commands that wait for their own load.
     #[cfg(not(target_os = "macos"))]
     loads: Rc<std::cell::RefCell<loads::Loads>>,
+    /// The named session of the tab (None: the default one), for the first load of its profile.
+    #[cfg(target_os = "windows")]
+    session: Option<String>,
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
@@ -1348,6 +1351,10 @@ impl Browser {
             #[cfg(not(target_os = "macos"))]
             {
                 b.loads = page_loads;
+            }
+            #[cfg(target_os = "windows")]
+            {
+                b.session = session.map(str::to_owned);
             }
             cx.notify();
         });
@@ -1656,6 +1663,8 @@ impl Browser {
             marks: Default::default(),
             #[cfg(not(target_os = "macos"))]
             loads: Default::default(),
+            #[cfg(target_os = "windows")]
+            session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
             fills: 0,
@@ -2730,15 +2739,35 @@ impl Browser {
         #[cfg(not(target_os = "macos"))]
         {
             let request = self.loads.borrow_mut().request(Some(&url), Instant::now());
-            match &self.view {
-                PageView::System(view) => view.read(cx).raw().load_url(&url).ok(),
-            };
+            let PageView::System(view) = &self.view;
+            #[cfg(target_os = "linux")]
+            let _ = view.read(cx).raw().load_url(&url);
+            #[cfg(target_os = "windows")]
+            self.load_when_clear(view.read(cx).raw(), &url, cx);
             Navigation {
                 started: true,
                 expect: Some(url),
                 request,
             }
         }
+    }
+
+    /// Loads `url` once no extension that a past run left in the profile can run in the page.
+    #[cfg(target_os = "windows")]
+    fn load_when_clear(&self, view: &wry::WebView, url: &str, cx: &App) {
+        use wry::WebViewExtWindows as _;
+        if !self.loads.borrow_mut().hold(url) {
+            return;
+        }
+        let (webview, loads) = (view.webview(), self.loads.clone());
+        crate::extensions::when_clear(self.session.as_deref(), cx, move || {
+            // In a statement of its own: WebView2 may tell of the start at once, which borrows it too.
+            let url = loads.borrow_mut().release(Instant::now());
+            if let Some(url) = url {
+                // SAFETY: WebView2 public API on the UI thread.
+                let _ = unsafe { webview.Navigate(&windows::core::HSTRING::from(url)) };
+            }
+        });
     }
 
     /// 로컬 파일 이동 허락 범위를 바꾼다. 웹 주소를 열 때는 그대로 두고, 문서가 바뀌면 거둔다.
