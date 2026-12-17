@@ -94,7 +94,7 @@ A terminal tab with a running program closes only on the second try. To turn thi
 
 ### An editor tab with unsaved changes does not close
 
-cozzle stops the first attempt and shows a notification. Press `⌘S` to save, or close the tab again to discard the changes.
+cozzle asks first. Choose **Save**, or **Don't Save** to discard the changes. If saving fails, the tab stays open with your text and shows why.
 
 ### Checkout fails in the Git graph
 

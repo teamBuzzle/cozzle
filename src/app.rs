@@ -476,6 +476,8 @@ pub struct CozzleApp {
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
     /// 다음 그리기 때 창에 붙인다.
     close_prompt: Option<CloseThen>,
+    /// Counts the close questions: a new one withdraws a close that still waits for a server.
+    close_asks: usize,
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
     term_links: term_link::TermLinks,
@@ -924,6 +926,7 @@ impl CozzleApp {
             awake_idle: None,
             quitting: false,
             close_prompt: None,
+            close_asks: 0,
             find: None,
             term_links: Default::default(),
             term_scroll: Default::default(),
@@ -2572,6 +2575,7 @@ impl CozzleApp {
 
     /// 확인 창을 창에 붙인다. 고른 단추에 따라 저장하고 닫거나, 버리고 닫거나, 그만둔다.
     fn show_close_prompt(&mut self, then: CloseThen, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_asks += 1;
         let (dirty, busy) = self.tabs_to_confirm(&then);
         let exiting = matches!(then, CloseThen::Quit);
         // 끝낼 때는 저장부터 묻고, 일하는 터미널은 그다음에 따로 묻는다.
@@ -2667,25 +2671,88 @@ impl CozzleApp {
                 cx.notify();
                 return;
             }
+            let mut saves = Vec::new();
             for id in dirty {
-                if let Err((file, error)) = self.save_tab(*id, cx) {
-                    self.alert_at(
-                        Some(crate::notify::Target::File(file.clone())),
-                        tr("app.close.save_failed"),
-                        format!("{} · {error}", display_path(&file)),
-                        true,
-                    );
-                    cx.notify();
-                    return;
+                match self.start_save(*id, cx) {
+                    Ok(save) => saves.extend(save),
+                    Err((file, error)) => {
+                        // What was already sent to a server is still written.
+                        saves.into_iter().for_each(Task::detach);
+                        self.alert_at(
+                            Some(crate::notify::Target::File(file.clone())),
+                            tr("app.close.save_failed"),
+                            format!("{} · {error}", display_path(&file)),
+                            true,
+                        );
+                        cx.notify();
+                        return;
+                    }
                 }
             }
-            // The server may refuse these saves. A quit keeps the text anyway.
-            let waits = |id: &usize| self.find_tab(*id).is_some_and(|(w, t)| self.workspaces[w].tabs[t].unchecked);
-            if !matches!(then, CloseThen::Quit) && dirty.iter().any(waits) {
-                cx.notify();
-                return;
+            if !saves.is_empty() {
+                return self.close_after(then, dirty.to_vec(), saves, window, cx);
             }
         }
+        self.close_now(then, asks_save && choice != 0, window, cx);
+        self.focus_active(window, cx);
+    }
+
+    /// Closes what was asked about once `saves` have written the tabs `dirty` to their servers.
+    fn close_after(
+        &mut self,
+        then: CloseThen,
+        dirty: Vec<usize>,
+        saves: Vec<Task<()>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (asks, busy) = (self.close_asks, self.tabs_to_confirm(&then).1);
+        // A server can take up to a minute to fail; without a word that looks like a hang.
+        let at = std::time::Instant::now();
+        let notice = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.toast = Some((tr("app.close.saving").into(), at));
+                cx.notify();
+            });
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            for save in saves {
+                save.await;
+            }
+            drop(notice);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.toast.take_if(|(_, shown)| *shown == at);
+                cx.notify();
+                // If the tabs are gone, the user has closed them.
+                if this.close_asks != asks || dirty.iter().all(|id| this.find_tab(*id).is_none()) {
+                    return;
+                }
+                // A failed save, or an edit made meanwhile, leaves its tab unsaved.
+                let (unsaved, running) = this.tabs_to_confirm(&then);
+                if unsaved.iter().any(|id| dirty.contains(id)) {
+                    return;
+                }
+                // The answer did not cover what began during the wait. A quit asks about programs itself.
+                let is_new = !matches!(then, CloseThen::Quit) && running.iter().any(|id| !busy.contains(id));
+                if is_new || !unsaved.is_empty() {
+                    this.close_prompt.get_or_insert(then);
+                    return;
+                }
+                // The user may be typing elsewhere by now.
+                let shown = this.active_tab_id();
+                this.close_now(then, false, window, cx);
+                if this.active_tab_id() != shown {
+                    this.focus_active(window, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Closes what was asked about. `drops_text`: the user chose not to save.
+    fn close_now(&mut self, then: CloseThen, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         match then {
             CloseThen::Tabs { root, ids } => {
                 if let Some(w) = self.closing_index(&root, &ids) {
@@ -2699,10 +2766,9 @@ impl CozzleApp {
             }
             // 저장은 끝났다. 일하는 터미널이 있으면 이어서 묻는다.
             CloseThen::Quit => {
-                self.end_work_and_exit(asks_save && choice != 0, window, cx);
+                self.end_work_and_exit(drops_text, window, cx);
             }
         }
-        self.focus_active(window, cx);
         cx.notify();
     }
 
@@ -4506,15 +4572,23 @@ impl CozzleApp {
 
     /// 편집 탭 하나를 저장한다. 저장하면 미리보기 탭도 고정 탭이 된다.
     fn save_tab(&mut self, id: usize, cx: &mut Context<Self>) -> Result<(), (PathBuf, String)> {
+        if let Some(save) = self.start_save(id, cx)? {
+            save.detach();
+        }
+        Ok(())
+    }
+
+    /// Like `save_tab`. A file on a server is written by the returned task, which puts a failure on the tab.
+    fn start_save(&mut self, id: usize, cx: &mut Context<Self>) -> Result<Option<Task<()>>, (PathBuf, String)> {
         let Some((w, t)) = self.find_tab(id) else {
-            return Ok(());
+            return Ok(None);
         };
         let tab = &self.workspaces[w].tabs[t];
         // Text that came back has no editor until its tab is looked at.
         let is_unopened = tab.editor.is_none();
         let text = tab.editor.as_ref().map(|e| e.read(cx).value().to_string()).or_else(|| tab.recovered.clone());
         let (Some(file), Some(text)) = (tab.file.clone(), text) else {
-            return Ok(());
+            return Ok(None);
         };
         if crate::remote::locate(&file).is_some() {
             if is_unopened {
@@ -4522,8 +4596,7 @@ impl CozzleApp {
                 tab.unchecked = true;
                 tab.modified.get_or_insert(std::time::UNIX_EPOCH);
             }
-            self.save_remote(id, file, text, cx);
-            return Ok(());
+            return Ok(Some(self.save_remote(id, file, text, cx)));
         }
         // `check_files` asks only about opened tabs.
         let now = ws_git::modified_time(&file);
@@ -4554,7 +4627,7 @@ impl CozzleApp {
             media.update(cx, |media, cx| media.reload(cx));
         }
         self.workspaces[w].repos_stale = true;
-        Ok(())
+        Ok(None)
     }
 
     fn show_panel(&mut self, panel: Panel) {

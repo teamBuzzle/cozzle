@@ -119,6 +119,7 @@
   "app.close.save_many": "Enregistrer les modifications de {n} fichiers ?",
   "app.close.save_one": "Enregistrer les modifications apportées à « {name} » ?",
   "app.close.two_texts": "Deux onglets contiennent un texte différent pour ce fichier. Enregistrez ou abandonnez d’abord l’un des deux",
+  "app.close.saving": "Enregistrement sur le serveur…",
   "app.files.ai_edit_deleted": "Supprimé",
   "app.files.ai_edits": "Modifié par l’IA",
   "app.checkpoints.title": "Points de contrôle",

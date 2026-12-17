@@ -119,6 +119,7 @@
   "app.close.save_many": "{n} 個のファイルへの変更を保存しますか？",
   "app.close.save_one": "“{name}”への変更を保存しますか？",
   "app.close.two_texts": "このファイルの内容が異なるタブが 2 つあります。先にどちらかを保存または破棄してください",
+  "app.close.saving": "サーバーに保存しています…",
   "app.files.ai_edit_deleted": "削除済み",
   "app.files.ai_edits": "AI が編集中",
   "app.checkpoints.title": "チェックポイント",

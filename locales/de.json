@@ -119,6 +119,7 @@
   "app.close.save_many": "Änderungen an {n} Dateien sichern?",
   "app.close.save_one": "Änderungen an „{name}“ sichern?",
   "app.close.two_texts": "Zwei Tabs enthalten unterschiedlichen Text für diese Datei. Sichere oder verwirf zuerst einen davon",
+  "app.close.saving": "Wird auf dem Server gesichert…",
   "app.files.ai_edit_deleted": "Gelöscht",
   "app.files.ai_edits": "KI bearbeitet",
   "app.checkpoints.title": "Checkpoints",
