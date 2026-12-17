@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::TestAppContext;
 
-use super::{CloseThen, CozzleApp};
+use super::CozzleApp;
 use super::test_ui::{self, AppWindow};
 #[cfg(not(windows))]
 use crate::i18n::tr;
@@ -266,7 +266,7 @@ fn unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved(cx: &m
     assert_eq!(texts(&third, cx), all);
     // Saved or discarded, a text is kept no longer.
     third.act(cx, |a, _, cx| {
-        for id in a.tabs_to_confirm(&CloseThen::Quit).0 {
+        for id in a.tabs_to_confirm(&super::CloseThen::Quit).0 {
             a.save_tab(id, cx).expect("saved");
         }
         a.forget_settled_texts();
