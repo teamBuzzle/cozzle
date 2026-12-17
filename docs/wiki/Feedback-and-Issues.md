@@ -87,6 +87,14 @@ If cozzle crashes (a panic in the app, the `cozzle` command or the terminal host
 
 A report holds the time, cozzle version, operating system, which part failed, and for a crash the thread name, panic message, source location and backtrace; for a hang, how long the window did not respond. It does not collect terminal or page contents, but a panic message can quote a value, so read the file before you attach it. The newest 20 reports are kept. Crashes outside cozzle's own code (for example inside a system library) are not caught; use the operating system's crash report for those.
 
+## Unexpected input in a terminal
+
+If letters appear that you did not type, run `cozzle tab input-log <id>` soon after, in another terminal tab. Find the ID with `cozzle tab list`. cozzle asks you on a card first, also when an agent runs the command. Once you allow it, the command prints the path of a file in the folder above.
+
+The file shows the time and size of each input, so it can tell how long a password is that you typed in that tab. If you typed one, look at the file and delete those lines before you attach it to your bug report.
+
+cozzle keeps the last 200 inputs of each tab in memory only, and writes the file only when this command runs. Each line holds the time, the source (key, text, paste, mouse, focus, or the terminal's own reply to a program), the size (text and pastes only roughly, such as `10-99` characters), and whether you or cozzle sent it. On macOS it adds whether the input came with a new key press in this tab, the same one as an earlier line, or none, and for a key press how long before it was, whether it was a repeat, and whether another program made it. It never holds the text or which key it was, and tells nothing about keys pressed in other tabs. When cozzle starts, it removes such files that are more than a day old.
+
 ## Security problems
 
 **Do not report a vulnerability in a public issue.**[^security] Report it through a [private security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new).

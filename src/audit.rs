@@ -247,7 +247,11 @@ pub fn clean_url(url: &str) -> String {
 
 /// UTC time as `2026-12-03T09:15:02.123Z`.
 fn now_rfc3339() -> String {
-    let d = std::time::SystemTime::now()
+    rfc3339(std::time::SystemTime::now())
+}
+
+pub fn rfc3339(at: std::time::SystemTime) -> String {
+    let d = at
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = d.as_secs();

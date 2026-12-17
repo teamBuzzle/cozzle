@@ -478,7 +478,7 @@ fn merge_restore(saved: &mut Saved, value: &Value) {
 }
 
 /// 남에게 보이지 않게(0600) 임시 파일에 쓰고 바꿔 끼운다.
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

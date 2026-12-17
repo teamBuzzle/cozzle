@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "ID de pestaña {id}",
   "app.tab.unsaved": "Sin guardar",
   "app.ask.card_type": "{agent} quiere escribir en la pestaña {id} · {title}",
+  "app.ask.card_input_log": "{agent} quiere registrar cuándo llegaron entradas a la pestaña {id} · {title}",
+  "app.ask.input_log_detail": "Escribe las horas y los tamaños de lo introducido en esta pestaña en un archivo que el agente puede leer. No incluye el texto ni las teclas, pero puede revelar la longitud de una contraseña escrita aquí.",
   "app.ask.allow_tab": "Permitir en esta pestaña",
   "app.settings.format_on_save": "Formatear al guardar",
   "app.settings.vim_mode": "Teclas de Vim",

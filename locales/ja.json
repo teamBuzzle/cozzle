@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "タブID {id}",
   "app.tab.unsaved": "未保存",
   "app.ask.card_type": "{agent}がタブ {id} · {title} に入力しようとしています",
+  "app.ask.card_input_log": "{agent} がタブ {id} · {title} の入力時刻を記録しようとしています",
+  "app.ask.input_log_detail": "このタブへの入力の時刻と大きさを、エージェントが読めるファイルに書き込みます。入力した文字やキーは含みませんが、ここで入力したパスワードの長さが分かることがあります。",
   "app.ask.allow_tab": "このタブで許可",
   "app.settings.format_on_save": "保存時にフォーマット",
   "app.settings.vim_mode": "Vim キー",

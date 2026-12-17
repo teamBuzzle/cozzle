@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "Tab-ID {id}",
   "app.tab.unsaved": "Nicht gespeichert",
   "app.ask.card_type": "{agent} möchte in Tab {id} · {title} tippen",
+  "app.ask.card_input_log": "{agent} möchte aufzeichnen, wann in Tab {id} · {title} Eingaben ankamen",
+  "app.ask.input_log_detail": "Schreibt Zeitpunkt und Größe der Eingaben in diesem Tab in eine Datei, die der Agent lesen kann. Text und Tasten fehlen darin, aber die Länge eines hier getippten Passworts kann erkennbar sein.",
   "app.ask.allow_tab": "Für diesen Tab erlauben",
   "app.settings.format_on_save": "Beim Speichern formatieren",
   "app.settings.vim_mode": "Vim-Tasten",

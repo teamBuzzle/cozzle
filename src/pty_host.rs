@@ -20,7 +20,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use serde_json::{Value, json};
 
 use crate::program_status;
-use crate::pty_proto::{self, Frame, UnixListener, UnixStream, VERSION, read_frame, write_frame};
+use crate::pty_proto::{self, Frame, UnixListener, UnixStream, VERSION, read_frame, replayable, write_frame};
 
 /// 터미널마다 쌓는 출력. 다시 붙을 때 이만큼 다시 보낸다.
 const RING: usize = 2 * 1024 * 1024;
@@ -34,6 +34,8 @@ type Conn = Arc<Mutex<UnixStream>>;
 struct Out {
     ring: VecDeque<u8>,
     client: Option<Conn>,
+    /// Goes up with each attach. A connection that holds an older number handed the terminal over.
+    turn: u64,
 }
 
 struct Session {
@@ -377,11 +379,16 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
         return Ok(());
     }
     send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION})));
-    let mut session: Option<Arc<Session>> = None;
+    let mut session: Option<(Arc<Session>, u64)> = None;
+    // The terminal, unless another app took it over: that app's program must not get this one's input.
+    let held = |session: &Option<(Arc<Session>, u64)>| {
+        let (s, turn) = session.as_ref()?;
+        (lock(&s.out).turn == *turn).then(|| s.clone())
+    };
     while let Some(frame) = read_frame(&mut reader)? {
         match frame {
             Frame::Data(bytes) => {
-                if let Some(s) = &session {
+                if let Some(s) = held(&session) {
                     lock(&s.seen).input = Some(Instant::now());
                     let mut writer = lock(&s.writer);
                     let _ = writer.write_all(&bytes);
@@ -391,12 +398,12 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
             Frame::Json(m) => match m["t"].as_str().unwrap_or("") {
                 "spawn" if session.is_none() => match spawning(host, || spawn(host, &m)) {
                     Ok((id, s)) => {
-                        attach(&s, &conn, &m, false);
+                        let turn = attach(&s, &conn, &m, false);
                         send(
                             &conn,
                             &Frame::Json(json!({"t": "spawned", "id": id, "pid": s.pid})),
                         );
-                        session = Some(s);
+                        session = Some((s, turn));
                     }
                     Err(error) => {
                         send(
@@ -415,8 +422,8 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                                 &conn,
                                 &Frame::Json(json!({"t": "attached", "pid": s.pid, "key": s.tab_key})),
                             );
-                            attach(&s, &conn, &m, true);
-                            session = Some(s);
+                            let turn = attach(&s, &conn, &m, true);
+                            session = Some((s, turn));
                         }
                         None => {
                             send(&conn, &Frame::Json(json!({"t": "gone"})));
@@ -424,7 +431,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                     }
                 }
                 "resize" => {
-                    if let Some(s) = &session {
+                    if let Some(s) = held(&session) {
                         lock(&s.seen).input = Some(Instant::now());
                         if let Some(master) = lock(&s.master).as_ref() {
                             let _ = master.resize(size(&m));
@@ -432,8 +439,8 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                     }
                 }
                 "kill" => {
-                    if let Some(s) = &session {
-                        hang_up(host, s);
+                    if let Some(s) = held(&session) {
+                        hang_up(host, &s);
                     }
                 }
                 "list" => {
@@ -451,7 +458,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
         }
     }
     // 연결이 끊겼다: 터미널은 두고 떨어지기만 한다.
-    if let Some(s) = session {
+    if let Some((s, _)) = session {
         let mut out = lock(&s.out);
         if out.client.as_ref().is_some_and(|c| Arc::ptr_eq(c, &conn)) {
             out.client = None;
@@ -493,8 +500,9 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
 
 /// 이 연결을 터미널에 붙인다. 다시 붙을 때는 쌓아 둔 출력과 앞 프로그램을 먼저 보내고,
 /// 크기를 한 번 흔들어 전체 화면 프로그램이 다시 그리게 한다.
-fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
-    {
+/// Returns the connection's `Out::turn`.
+fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
+    let turn = {
         let mut out = lock(&s.out);
         let (a, b) = out.ring.as_slices();
         let mut all = a.to_vec();
@@ -513,11 +521,13 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
             send(conn, &Frame::Data(all));
         }
         out.client = Some(conn.clone());
-    }
+        out.turn += 1;
+        out.turn
+    };
     let want = size(m);
     let master = lock(&s.master);
     let Some(master) = master.as_ref() else {
-        return;
+        return turn;
     };
     if replay {
         let mut nudge = want;
@@ -526,6 +536,7 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) {
         std::thread::sleep(Duration::from_millis(30));
     }
     let _ = master.resize(want);
+    turn
 }
 
 fn tab_key_of(m: &Value) -> Option<String> {
@@ -601,6 +612,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         out: Mutex::new(Out {
             ring: VecDeque::new(),
             client: None,
+            turn: 0,
         }),
         fg: Mutex::new(None),
         status: Mutex::new(None),
@@ -650,46 +662,6 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         finish(&host, id, &s, status);
     });
     Ok((id, session))
-}
-
-/// Kept output as replayed to an app that attaches again. A cursor position query (ConPTY sends one
-/// as it starts) is left out: answered again, the answer would reach the shell as typed text. Image
-/// commands get `q=2` (no answers) for the same reason. `cut` says older output was dropped: the rest
-/// may start inside an image's data, which would show as text, so it begins at the next escape or line.
-fn replayable(data: &[u8], cut: bool) -> Vec<u8> {
-    const QUERY: &[u8] = b"\x1b[6n";
-    const IMAGE: &[u8] = b"\x1b_G";
-    let start = if cut {
-        data.iter().position(|b| matches!(b, 0x1b | b'\n')).unwrap_or(0)
-    } else {
-        0
-    };
-    let mut rest = &data[start..];
-    let mut kept = Vec::with_capacity(rest.len());
-    while let Some(at) = rest.iter().position(|b| *b == 0x1b) {
-        kept.extend_from_slice(&rest[..at]);
-        rest = &rest[at..];
-        if let Some(after) = rest.strip_prefix(QUERY) {
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix(IMAGE) {
-            // Still being written: the program sends the rest of it.
-            let Some(end) = after.iter().position(|b| matches!(b, b';' | 0x1b)) else {
-                break;
-            };
-            kept.extend_from_slice(IMAGE);
-            for key in after[..end].split(|b| *b == b',').filter(|k| !k.is_empty() && !k.starts_with(b"q=")) {
-                kept.extend_from_slice(key);
-                kept.push(b',');
-            }
-            kept.extend_from_slice(b"q=2");
-            rest = &after[end..];
-        } else {
-            kept.push(0x1b);
-            rest = &rest[1..];
-        }
-    }
-    kept.extend_from_slice(rest);
-    kept
 }
 
 /// Whether this terminal's agent is working. A foreground program that is no known agent is not work.
@@ -1013,6 +985,101 @@ mod tests {
     fn replay_leaves_out_cursor_position_queries() {
         assert_eq!(replayable(b"\x1b[6nhi\x1b[6n\x1b[6;1Hok\x1b[6n", false), b"hi\x1b[6;1Hok");
         assert_eq!(replayable(b"plain", false), b"plain");
+    }
+
+    /// Only the query goes, also one this engine does not answer yet. What it does answer is tested in
+    /// `pty_client` with the engine itself.
+    #[test]
+    fn replay_leaves_out_every_query() {
+        for query in [
+            "\x1b[c", "\x1bZ", "\x1b[?996n", "\x1b[?4m", "\x1b[21t", "\x1b[?2;1;0S", "\x1b[0x", "\x1b]11;?\x07",
+            "\x1b]52;c;?\x07", "\x1b]5522;type=read;Lg==\x1b\\", "\x1b]72;t=q\x07", "\x1bP$qm\x1b\\", "\x1bP$qm\x18",
+        ] {
+            assert_eq!(replayable(format!("a{query}b").as_bytes(), false), b"ab", "{query:?}");
+        }
+        // What sets a mode, a color, a title or the cursor is no query.
+        for kept in [
+            "\x1b[>1u", "\x1b[<u", "\x1b[u", "\x1b[>4;2m", "\x1b[>4n", "\x1b[?2031h", "\x1b[2 q", "\x1b[!p", "\x1b[22;0t",
+            "\x1b[8;24;80t", "\x1b[2S", "\x1b[1;31m", "\x1b]11;#282c34\x07", "\x1b]0;why?\x07", "\x1b]2;?\x07",
+            "\x1b]8;;https://a.test/?\x1b\\", "\x1b]52;c;aGk=\x07", "\x1bPq#0\x1b\\",
+            // Still being written: its rest comes as live output, and that is when it is answered.
+            "\x1b[?", "\x1b]11;?", "\x1bP$q", "\x1b",
+        ] {
+            assert_eq!(replayable(kept.as_bytes(), false), kept.as_bytes(), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn replay_turns_reports_on_only_while_they_are_wanted() {
+        let ended = b"\x1b[?2048ha\x1b[?2048lb";
+        assert_eq!(replayable(ended, false), b"a\x1b[?2048lb");
+        for wanted in ["\x1b[?2048l\x1b[?2048ha", "\x1b[?2033h\x1b[?2048l", "\x1bc\x1b[?2033;2048h"] {
+            assert_eq!(replayable(wanted.as_bytes(), false), wanted.as_bytes(), "{wanted:?}");
+        }
+        // Only the ended one of several modes goes.
+        assert_eq!(replayable(b"\x1b[?1004;2033ha\x1b[?2033l", false), b"\x1b[?1004ha\x1b[?2033l");
+    }
+
+    /// An app on its own connection, as `serve` would accept it.
+    #[cfg(unix)]
+    fn connect_app(host: &Arc<Host>) -> (UnixStream, std::sync::mpsc::Receiver<Frame>) {
+        let (ours, mut app) = UnixStream::pair().unwrap();
+        let host = host.clone();
+        std::thread::spawn(move || handle(&host, ours, "token"));
+        write_frame(&mut app, &Frame::Json(json!({"t": "hello", "v": VERSION, "token": "token"}))).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut reader = app.try_clone().unwrap();
+        std::thread::spawn(move || {
+            while let Ok(Some(frame)) = read_frame(&mut reader) {
+                if tx.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        (app, rx)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_handed_its_terminal_over_reaches_it_no_more() {
+        let host = Arc::new(Host::default());
+        let say = |app: &mut UnixStream, v: Value| write_frame(app, &Frame::Json(v)).unwrap();
+        let has = |messages: &[Value], t: &str| messages.iter().any(|v| v["t"] == t);
+        let script = "stty -echo; echo ready; while read x; do echo \"got:$x $(stty size)\"; done";
+        let (mut old, from_old) = connect_app(&host);
+        say(
+            &mut old,
+            json!({"t": "spawn", "program": "/bin/sh", "argv": ["/bin/sh", "-c", script],
+                "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 10, "cols": 60}),
+        );
+        let (_, mut messages) = read_until(&from_old, |t, m| t.contains("ready") && has(m, "spawned"));
+        let id = messages.iter().find(|v| v["t"] == "spawned").unwrap()["id"].clone();
+        write_frame(&mut old, &Frame::Data(b"one\n".to_vec())).unwrap();
+        let (mut text, _) = read_until(&from_old, |t, _| t.contains("got:one"));
+        assert!(text.contains("got:one 10 60"), "its own terminal hears it: {text:?}");
+
+        let (mut new, from_new) = connect_app(&host);
+        say(&mut new, json!({"t": "attach", "id": id, "rows": 12, "cols": 70}));
+        // The size comes after the replay: wait until the host takes this app's next word.
+        say(&mut new, json!({"t": "list"}));
+        (_, messages) = read_until(&from_new, |_, m| has(m, "sessions"));
+        assert!(has(&messages, "attached"));
+
+        write_frame(&mut old, &Frame::Data(b"ghost\n".to_vec())).unwrap();
+        say(&mut old, json!({"t": "resize", "rows": 5, "cols": 5}));
+        say(&mut old, json!({"t": "kill"}));
+        // Answered only after the host handled the three before it.
+        say(&mut old, json!({"t": "list"}));
+        (_, messages) = read_until(&from_old, |_, m| has(m, "sessions"));
+        assert!(has(&messages, "sessions"));
+
+        write_frame(&mut new, &Frame::Data(b"two\n".to_vec())).unwrap();
+        (text, _) = read_until(&from_new, |t, m| t.contains("got:two") || has(m, "exit"));
+        assert!(text.contains("got:two 12 70"), "{text:?}");
+        assert!(!text.contains("ghost"), "{text:?}");
+        say(&mut new, json!({"t": "kill"}));
+        (_, messages) = read_until(&from_new, |_, m| has(m, "exit"));
+        assert!(has(&messages, "exit"), "the app that has it now can end it");
     }
 
     #[test]

@@ -513,6 +513,12 @@ fn exit_of(v: &Value) -> ExitStatus {
     )
 }
 
+/// Output for the engine. The first after `attached` is always the replay, even an empty one, and an older
+/// host leaves queries in it that the engine would answer again.
+fn shown(replay: &mut bool, output: Vec<u8>) -> Vec<u8> {
+    if std::mem::take(replay) { pty_proto::replayable(&output, false) } else { output }
+}
+
 impl ByteSource for HostPty {
     fn start(
         self: Box<Self>,
@@ -543,6 +549,7 @@ impl ByteSource for HostPty {
         };
         write_frame(&mut stream, &Frame::Json(first))?;
         let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
+        let mut attached = false;
         let id = loop {
             match read_frame(&mut stream)? {
                 Some(Frame::Json(v)) => match v["t"].as_str() {
@@ -552,6 +559,7 @@ impl ByteSource for HostPty {
                         }
                         shell_attached(self.tab, v["key"].as_str());
                         set_root(self.tab, &v);
+                        attached = true;
                         break self.attach;
                     }
                     Some("spawned") => {
@@ -575,6 +583,8 @@ impl ByteSource for HostPty {
             }
         };
         set_session(self.tab, id);
+        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
+        let mut replay = attached;
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
@@ -588,7 +598,7 @@ impl ByteSource for HostPty {
                     }
                     match read_frame(&mut reader) {
                         Ok(Some(Frame::Data(bytes))) => {
-                            if !sink.write(&bytes) {
+                            if !sink.write(&shown(&mut replay, bytes)) {
                                 break;
                             }
                         }
@@ -1065,6 +1075,82 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         let _ = release.send(());
         silent.join().unwrap();
+    }
+
+    #[test]
+    fn only_the_replay_of_an_older_host_loses_its_queries() {
+        let asks = b"hi\x1b[c".to_vec();
+        let mut replay = true;
+        assert_eq!(shown(&mut replay, asks.clone()), b"hi");
+        assert_eq!(shown(&mut replay, asks.clone()), asks, "live output is answered");
+    }
+
+    /// What the app's terminal engine writes back when it reads `output`.
+    fn answers_to(output: &[u8]) -> Vec<u8> {
+        use gpui_cn::terminal::{Engine, FrameSink, FrameSource as _, StartOptions};
+        use std::sync::mpsc::{Sender, channel};
+        struct Shell(Sender<Vec<u8>>, Sender<ByteSink>);
+        struct Answers(Mutex<Sender<Vec<u8>>>);
+        impl ByteSource for Shell {
+            fn start(self: Box<Self>, sink: ByteSink, _: Viewport) -> io::Result<Box<dyn ByteHandle>> {
+                let _ = self.1.send(sink);
+                Ok(Box::new(Answers(Mutex::new(self.0))))
+            }
+        }
+        impl ByteHandle for Answers {
+            fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+                let _ = self.0.lock().unwrap().send(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn resize(&self, _: Viewport) -> io::Result<()> {
+                Ok(())
+            }
+            fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+                Ok(None)
+            }
+            fn close(&self) {}
+        }
+        // Answered after everything before it.
+        const LAST: &[u8] = b"\x1b[5n";
+        const LAST_ANSWER: &[u8] = b"\x1b[0n";
+        let (tx, written) = channel();
+        let (started, sinks) = channel();
+        let engine = Box::new(Engine::new(Shell(tx, started), Default::default()));
+        let _handle = engine.start(FrameSink::new().0, StartOptions::default()).expect("the engine starts");
+        let sink = sinks.recv_timeout(Duration::from_secs(10)).expect("a sink");
+        assert!(sink.write(output) && sink.write(LAST));
+        let mut answers = Vec::new();
+        while !answers.ends_with(LAST_ANSWER) {
+            answers.extend(written.recv_timeout(Duration::from_secs(10)).expect("the engine answers"));
+        }
+        answers.truncate(answers.len() - LAST_ANSWER.len());
+        answers
+    }
+
+    /// The engine itself decides what counts as a query. Each is sent raw first, so a sequence that this engine
+    /// stopped answering does not stay here as a test of nothing.
+    #[test]
+    fn the_engine_answers_nothing_in_a_replay() {
+        for query in [
+            "\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[=c", "\x1bZ", "\x1b[5n", "\x1b[6n", "\x1b[?6n", "\x1b[?u", "\x1b[>q",
+            "\x1b[>0q", "\x1b[?2026$p", "\x1b[4$p", "\x1b[14t", "\x1b[16t", "\x1b[18t", "\x1b[19t", "\x1b]11;?\x07",
+            "\x1b]10;?;?\x1b\\", "\x1b]4;1;?\x07", "\x1b]21;foreground=?\x1b\\", "\x1bP$qm\x1b\\", "\x1bP$q q\x1b\\",
+            "\x1bP+q544e\x1b\\",
+            // Cut short, they are answered too.
+            "\x1b]11;?\x1b[m", "\x1bP$qm\x1b[m", "\x1bP$qm\x18",
+            // The clipboard and drag and drop of kitty
+            "\x1b]5522;type=read;Lg==\x1b\\", "\x1b]5522;type=write\x07\x1b]5522;type=wdata\x07", "\x1b]72;t=q\x1b\\",
+            "\x1b]72;t=q:i=1\x07", "\x1b]72;t=o\x1b\\", "\x1b]72;t=r:x=1\x1b\\",
+            // Reports that were turned off again
+            "\x1b[?2048h\x1b[?2048l", "\x1b[?2033h\x1b[?2033l", "\x1b[?1004;2033h\x1b[?2033;1004l", "\x1b[?2033;2048h\x1bc",
+            "\x1b_Gi=31,a=q,s=1,v=1,t=d,f=24;AAAA\x1b\\",
+        ] {
+            let query = query.as_bytes();
+            let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            assert!(!answers_to(query).is_empty(), "{:?} is no query", shown(query));
+            let answers = answers_to(&pty_proto::replayable(query, false));
+            assert!(answers.is_empty(), "{:?} is answered with {:?}", shown(query), shown(&answers));
+        }
     }
 
     #[test]

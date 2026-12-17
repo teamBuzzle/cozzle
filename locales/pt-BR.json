@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "ID da aba {id}",
   "app.tab.unsaved": "Não salvo",
   "app.ask.card_type": "{agent} quer digitar na aba {id} · {title}",
+  "app.ask.card_input_log": "{agent} quer registrar quando chegaram entradas à aba {id} · {title}",
+  "app.ask.input_log_detail": "Grava os horários e os tamanhos das entradas desta aba em um arquivo que o agente pode ler. O texto e as teclas ficam de fora, mas o tamanho de uma senha digitada aqui pode aparecer.",
   "app.ask.allow_tab": "Permitir nesta aba",
   "app.settings.format_on_save": "Formatar ao salvar",
   "app.settings.vim_mode": "Teclas do Vim",

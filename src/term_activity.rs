@@ -5,10 +5,11 @@
 //! 엔진은 출력을 받은 뒤에만(최대 50ms마다) 앞 프로그램을 묻는다. 그 물음을 출력 신호로 쓴다.
 //! 숨은 탭은 화면을 그리지 않아 화면 갱신으로는 알 수 없다.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::Mutex;
-use std::time::Instant;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_cn::terminal::frame::{CellSelection, CursorShape};
 use gpui_cn::terminal::input::KeyAction;
@@ -53,6 +54,129 @@ pub fn retain(keep: impl Fn(usize) -> bool) {
     if let Some(map) = map.as_mut() {
         map.retain(|tab, _| keep(*tab));
     }
+    inputs().retain(|tab, _| keep(*tab));
+}
+
+/// Inputs kept for each tab.
+const INPUTS: usize = 200;
+/// Input this soon after a key event is taken to come from it.
+const FROM_EVENT: Duration = Duration::from_millis(250);
+
+/// One input that went to a tab's program, to find out where unexpected letters come from. Never its text or
+/// which key it was: an agent that the user allows can read the record. In memory only, until `cozzle tab input-log` writes it.
+struct Input {
+    at: SystemTime,
+    source: &'static str,
+    /// Characters, events of the mouse or bytes of a reply.
+    count: usize,
+    is_by_app: bool,
+    /// The key event it came with, and how long before this input the app handled that. `note` drops the
+    /// event of another tab.
+    event: Option<(crate::key_route::KeyEvent, Duration)>,
+    /// An earlier input of this tab came with the same event.
+    is_same_event: bool,
+}
+
+fn inputs() -> MutexGuard<'static, HashMap<usize, VecDeque<Input>>> {
+    static RECORD: LazyLock<Mutex<HashMap<usize, VecDeque<Input>>>> = LazyLock::new(Mutex::default);
+    RECORD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Input {
+    /// None for a released key, which types nothing.
+    fn new(input: &TerminalInput) -> Option<Self> {
+        let (source, count) = match input {
+            TerminalInput::Key(k) if k.action == KeyAction::Release => return None,
+            TerminalInput::Key(_) => ("key", 1),
+            TerminalInput::Text(text) => ("text", text.chars().count()),
+            TerminalInput::Paste(text) => ("paste", text.chars().count()),
+            TerminalInput::Mouse(_) => ("mouse", 1),
+            TerminalInput::Focus(_) => ("focus", 1),
+            _ => ("other", 1),
+        };
+        let is_by_app = BY_APP.get();
+        let event = crate::key_route::last_event()
+            .filter(|_| !is_by_app && is_typed(source))
+            .map(|event| (event, event.handled.elapsed()));
+        Some(Self { at: SystemTime::now(), source, count, is_by_app, event, is_same_event: false })
+    }
+
+    /// What the engine wrote to the program by itself.
+    fn reply(bytes: usize) -> Self {
+        Self { at: SystemTime::now(), source: "reply", count: bytes, is_by_app: true, event: None, is_same_event: false }
+    }
+
+    /// The exact length of a text could be a password's, so it goes in steps.
+    fn size(&self) -> String {
+        match (self.source, self.count) {
+            ("text" | "paste", 2..=9) => "2-9".into(),
+            ("text" | "paste", 10..=99) => "10-99".into(),
+            // A reply can hold what was copied.
+            ("text" | "paste" | "reply", 100..) => "100+".into(),
+            (_, count) => count.to_string(),
+        }
+    }
+
+    fn note(mut self, tab: usize) {
+        let mut all = inputs();
+        let list = all.entry(tab).or_default();
+        // The events are the whole app's: one that gave this tab nothing in time went to another tab or field,
+        // and the record must not tell of keys typed there.
+        let last = list.iter().rev().find_map(|i| i.event).map(|(event, _)| event.number);
+        self.is_same_event = self.event.is_some_and(|(event, _)| Some(event.number) == last);
+        self.event = self.event.filter(|(_, before)| self.is_same_event || *before < FROM_EVENT);
+        // Moving the mouse, or a program that keeps asking, would push everything else out.
+        let continues = |last: &Input| match self.source {
+            "mouse" => last.source == "mouse",
+            "reply" => last.source == "reply" && self.at.duration_since(last.at).is_ok_and(|d| d < Duration::from_secs(1)),
+            _ => false,
+        };
+        if let Some(last) = list.back_mut().filter(|last| continues(last)) {
+            *last = Self { count: last.count + self.count, ..self };
+            return;
+        }
+        if list.len() == INPUTS {
+            list.pop_front();
+        }
+        list.push_back(self);
+    }
+}
+
+/// Whether a key can be behind the input.
+fn is_typed(source: &str) -> bool {
+    matches!(source, "key" | "text" | "paste")
+}
+
+/// The tab's last inputs, oldest first, one on each line. The key event is "new", the "same" as that of an
+/// earlier line, or "none" when the tab got no key then.
+fn input_log(tab: usize) -> String {
+    let mut out = String::from("time\tsource\tsize\tby\tkey event\thandled before\twaited\tflags\n");
+    for i in inputs().get(&tab).into_iter().flatten() {
+        let by = if i.is_by_app { "app" } else { "user" };
+        out += &format!("{}\t{}\t{}\t{by}", crate::audit::rfc3339(i.at), i.source, i.size());
+        if let Some((event, before)) = &i.event {
+            let flags = match (event.is_repeat, event.is_from_program) {
+                (true, true) => "repeat,program",
+                (true, false) => "repeat",
+                (false, true) => "program",
+                (false, false) => "-",
+            };
+            let (before, late) = (before.as_millis(), event.late.as_millis());
+            let event = if i.is_same_event { "same" } else { "new" };
+            out += &format!("\t{event}\t{before} ms\t{late} ms\t{flags}");
+        } else if cfg!(target_os = "macos") && !i.is_by_app && is_typed(i.source) {
+            out += "\tnone";
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Writes the tab's record beside the crash reports, over the last one of that tab, and returns its path.
+pub fn write_input_log(tab: usize) -> io::Result<PathBuf> {
+    let path = crate::crash::dir().ok_or(io::ErrorKind::NotFound)?.join(format!("{}{tab}.txt", crate::crash::INPUT_LOG));
+    crate::session::write_private(&path, &input_log(tab))?;
+    Ok(path)
 }
 
 /// 사용자가 그 탭에 키를 누르거나 크기·포커스를 바꿨다. 그 직후의 출력은 메아리라 일로 치지 않는다.
@@ -137,7 +261,11 @@ struct TypingHandle {
 impl FrameHandle for TypingHandle {
     fn input(&self, input: TerminalInput) -> Result<(), InputRejected> {
         let answered = !BY_APP.get() && answers(&input);
+        let record = Input::new(&input);
         self.inner.input(input)?;
+        if let Some(record) = record {
+            record.note(self.tab);
+        }
         if answered {
             with(self.tab, |t| t.answered = Some(Instant::now()));
         }
@@ -216,6 +344,20 @@ struct TapHandle {
     inner: Box<dyn ByteHandle>,
 }
 
+/// Whether the engine wrote this as an answer to the program. Keys start with ESC too, but end otherwise;
+/// only F3 with a modifier looks like a cursor position.
+fn is_reply(bytes: &[u8]) -> bool {
+    match bytes {
+        // Alt with one of these keys is just the two bytes.
+        [0x1b, b']' | b'P' | b'_', _, ..] | [0x1b, b'[', b'?' | b'>', ..] => true,
+        [0x1b, b'[', rest @ ..] => {
+            let end = rest.iter().find(|b| (0x40..0x7f).contains(*b));
+            matches!(end, Some(b'c' | b'n' | b'R' | b't' | b'x' | b'y'))
+        }
+        _ => false,
+    }
+}
+
 impl ByteHandle for TapHandle {
     fn write(&self, bytes: &[u8]) -> io::Result<usize> {
         // Replies the engine writes to a program's queries start with ESC; so do arrow keys,
@@ -223,7 +365,12 @@ impl ByteHandle for TapHandle {
         if bytes.first().is_some_and(|b| *b != 0x1b) {
             with(self.tab, |t| t.typed = Some(Instant::now()));
         }
-        self.inner.write(bytes)
+        let written = self.inner.write(bytes)?;
+        // The engine writes its replies apart from input, and offers what was not taken again.
+        if written > 0 && is_reply(bytes) {
+            Input::reply(written).note(self.tab);
+        }
+        Ok(written)
     }
 
     fn resize(&self, viewport: Viewport) -> io::Result<()> {
@@ -383,6 +530,101 @@ mod tests {
             handle.input(input.clone()).unwrap();
             assert_eq!(times(tab).answered.is_some(), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn the_input_record_tells_counts_and_sources_but_no_text() {
+        use gpui_cn::terminal::input::KeyInput;
+        let tab = 66_401;
+        let handle = TypingHandle { tab, inner: Box::new(Sunk) };
+        let key = |action| TerminalInput::Key(KeyInput::new("q").with_text("q").with_action(action));
+        handle.input(key(KeyAction::Press)).unwrap();
+        handle.input(key(KeyAction::Release)).unwrap();
+        handle.input(TerminalInput::Text("비밀".into())).unwrap();
+        by_app(|| handle.input(TerminalInput::Paste("hunter2".into()))).unwrap();
+        handle.input(TerminalInput::Paste("hunter2hunter2".into())).unwrap();
+        let log = input_log(tab);
+        let rows: Vec<Vec<&str>> = log.lines().skip(1).map(|l| l.split('\t').skip(1).take(3).collect()).collect();
+        let expected = [["key", "1", "user"], ["text", "2-9", "user"], ["paste", "2-9", "app"], ["paste", "10-99", "user"]];
+        assert_eq!(rows, expected, "a password's exact length stays out");
+        assert!(!["비밀", "hunter2", "q"].iter().any(|typed| log.contains(typed)), "{log}");
+        for _ in 0..INPUTS {
+            handle.input(TerminalInput::Text("a".into())).unwrap();
+        }
+        assert_eq!(input_log(tab).lines().count(), INPUTS + 1, "only the last ones stay");
+        retain(|t| t != tab);
+        assert_eq!(input_log(tab).lines().count(), 1, "a closed tab is forgotten");
+    }
+
+    /// Keys typed elsewhere, perhaps a password in another tab, must not show: not how many, nor when.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_input_record_tells_only_of_key_events_of_its_own_tab() {
+        use crate::key_route::{KeyEvent, simulate_key_event};
+        let (mine, other) = (66_403, 66_404);
+        let handle = |tab| TypingHandle { tab, inner: Box::new(Sunk) };
+        let (mine_handle, other_handle) = (handle(mine), handle(other));
+        let press = |number, ago: Duration, is_repeat| {
+            let (handled, late) = (Instant::now() - ago, Duration::from_millis(7));
+            simulate_key_event(KeyEvent { number, handled, late, is_repeat, is_from_program: is_repeat });
+        };
+        let typed = |handle: &TypingHandle| handle.input(TerminalInput::Text("a".into())).unwrap();
+        press(4_101, Duration::ZERO, false);
+        typed(&mine_handle);
+        // The same event gives a second letter, and a third one much later.
+        typed(&mine_handle);
+        press(4_101, Duration::from_secs(90), false);
+        typed(&mine_handle);
+        for number in 4_102..4_110 {
+            press(number, Duration::ZERO, false);
+            typed(&other_handle);
+        }
+        // The app sends text just after a key went elsewhere, and a letter comes long after it.
+        by_app(|| typed(&mine_handle));
+        press(4_109, Duration::from_secs(3), false);
+        typed(&mine_handle);
+        press(4_110, Duration::ZERO, true);
+        typed(&mine_handle);
+        let log = input_log(mine);
+        let rows: Vec<Vec<&str>> = log.lines().skip(1).map(|l| l.split('\t').skip(3).collect()).collect();
+        let events: Vec<_> = rows.iter().map(|row| (row[0], row.get(1).copied())).collect();
+        let expected = [
+            ("user", Some("new")),
+            ("user", Some("same")),
+            ("user", Some("same")),
+            ("app", None),
+            ("user", Some("none")),
+            ("user", Some("new")),
+        ];
+        assert_eq!(events, expected, "{log}");
+        assert!(rows[2][2].starts_with("90"), "how long after its key a letter came: {log}");
+        assert_eq!(rows[4].len(), 2, "nothing about a key that went elsewhere: {log}");
+        assert_eq!(rows[5][3..], ["7 ms", "repeat,program"], "{log}");
+        retain(|t| t != mine && t != other);
+    }
+
+    /// A late or repeated answer to a query is what letters that nobody typed often are.
+    #[test]
+    fn the_input_record_holds_the_engines_replies_but_no_keys_as_replies() {
+        let tab = 66_402;
+        let handle = TapHandle { tab, inner: Box::new(Fake(Arc::default())) };
+        for key in ["a", "\x1b", "\x1b[A", "\x1b[1;5C", "\x1b[3~", "\x1b[97;5u", "\x1bOP", "\x1bP", "\x1b]", "\x1b[<0;3;4M",
+            "\x1b[I", "\x1b[200~abc\x1b[201~"]
+        {
+            handle.write(key.as_bytes()).unwrap();
+        }
+        assert_eq!(input_log(tab).lines().count(), 1, "{}", input_log(tab));
+        let replies = ["\x1b[?62;22c", "\x1b[0n", "\x1b[1;1R", "\x1b[?2026;2$y", "\x1b[8;24;80t", "\x1b]11;rgb:28/2c/34\x07",
+            "\x1bP>|gpui-cn\x1b\\", "\x1b_Gi=1;OK\x1b\\"];
+        for reply in replies {
+            handle.write(reply.as_bytes()).unwrap();
+        }
+        let log = input_log(tab);
+        let row: Vec<&str> = log.lines().nth(1).expect("a reply").split('\t').skip(1).collect();
+        let size = replies.iter().map(|reply| reply.len()).sum::<usize>();
+        assert_eq!(row, ["reply", &size.to_string(), "app"], "replies in a row share a line: {log}");
+        assert_eq!(log.lines().count(), 2, "{log}");
+        retain(|t| t != tab);
     }
 
     #[test]
