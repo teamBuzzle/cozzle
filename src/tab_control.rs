@@ -75,8 +75,8 @@ fn is_format_char(c: char) -> bool {
     )
 }
 
-/// How long the Copy Tab ID toast stays.
-const TOAST_FOR: Duration = Duration::from_millis(1600);
+/// How long the Copy Tab ID toast stays, and how long any toast may hide the web pages.
+pub(super) const TOAST_FOR: Duration = Duration::from_millis(1600);
 /// `tab read --until`: how often the screen is checked, the default wait and the longest one.
 const READ_POLL: Duration = Duration::from_millis(200);
 const READ_TIMEOUT: u64 = 10_000;
@@ -718,6 +718,11 @@ impl CozzleApp {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Whether the toast hides the web pages where they would cover it (`show_active_browser`).
+    pub(super) fn toast_hides_pages(&self) -> bool {
+        self.toast.as_ref().is_some_and(|(_, shown)| self.toast_behind_pages != Some(*shown))
     }
 
     /// The toast in the bottom-right stack (`render_corner`).
