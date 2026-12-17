@@ -4,6 +4,7 @@
 #
 #   scripts/check-push.sh [--cross]    --cross: Clippy for Windows and Linux even if no Rust file changed
 #
+# The tests run in the dev profile, which compiles much faster; CI runs them in the release profile.
 # Docs-only changes need no check. Windows and Linux run Clippy only (scripts/cross-cc.sh replaces
 # their C compilers); their tests run in CI.
 set -eu
@@ -36,12 +37,13 @@ if changes '^scripts/(check-)?package-repo-fetch\.sh$'; then scripts/check-packa
 if changes '^scripts/(check-)?install\.sh$'; then scripts/check-install.sh; fi
 
 if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
+  # cargo_here touches every file, and with incremental data only changed code compiles again.
+  export CARGO_INCREMENTAL=1
   echo "== build directory"
   scripts/check-build-dir.sh
   # Each worktree has its own copy of cozzle's programs in the shared folder; keep them few.
   shared=${CARGO_HOME:-$HOME/.cargo}/build/cozzle
   [ ! -d "$shared" ] || scripts/prune-build-dir.py "$shared"
-  export CARGO_INCREMENTAL=0
   free=$(df -Pk "$root" | awk 'NR == 2 { print int($4 / 1048576) }')
   [ "$free" -ge 8 ] || fail "only $free GB of disk left; run scripts/clean-dev.sh"
   # vendor/ is not a workspace member, so worktrees that share a build directory share its build.
@@ -58,6 +60,7 @@ if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
     [ "$status" = 0 ] || fail "cargo $1 failed"
     grep -Eq "(Checking|Compiling) cozzle v[^ ]+ \\($root\\)" "$log" || fail "cargo $1 did not compile $root"
   }
+  # The release profile, as in CI: code left out of debug builds has its own warnings.
   cargo_here clippy --release --locked --all-targets -- -D warnings
   if [ -n "$cross" ] || changes '^(src/|tests/|vendor/|build\.rs$|Cargo\.(toml|lock)$)'; then
     cc=$root/scripts/cross-cc.sh
@@ -75,9 +78,9 @@ if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
     done
   fi
   if command -v cargo-nextest > /dev/null; then
-    cargo_here nextest run --release --locked --no-fail-fast
+    cargo_here nextest run --locked --no-fail-fast
   else
-    cargo_here test --release --locked --no-fail-fast
+    cargo_here test --locked --no-fail-fast
   fi
 fi
 
