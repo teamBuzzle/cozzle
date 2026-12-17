@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{Entity, EntityId, EntityInputHandler as _, TestAppContext, WeakEntity, Window};
 
-use super::{Composition, ECHO_WAIT, Placed, graphemes, place, same_key_event};
+use super::{Composition, ECHO_WAIT, EDITOR_WAIT, Placed, graphemes, place, same_key_event};
 use crate::app::CozzleApp;
 use crate::app::test_ui::{self, AppWindow, Repo};
 
@@ -146,8 +146,17 @@ fn a_program_with_its_own_cursor_still_shows_the_composition(cx: &mut TestAppCon
     assert_eq!(t.drawn(cx), at("하", 3, 2));
     t.commit(cx, "하");
     assert_eq!(t.drawn(cx), at("하", 3, 2));
-    // It prints on another row and leaves the cursor: the text must not show twice.
+    // It prints on another row: the text is not there yet.
     t.says(cx, "\x1b[5;1Hdone\x1b[3;4H");
+    assert_eq!(t.drawn(cx), at("하", 3, 2));
+    t.says(cx, "\x1b[3;4H하\x1b[7m \x1b[27m\x1b[3;6H");
+    assert_eq!(t.drawn(cx), None);
+    // One that leaves the hidden cursor elsewhere prints at a place of its own: never twice.
+    t.says(cx, "\x1b[6;1H");
+    t.mark(cx, "나");
+    t.commit(cx, "나");
+    assert!(t.drawn(cx).is_some());
+    t.says(cx, "\x1b[3;6H나\x1b[7m \x1b[27m\x1b[6;1H");
     assert_eq!(t.drawn(cx), None);
 }
 
@@ -247,4 +256,104 @@ fn backspace_cancels_only_in_the_same_key_event() {
     assert!(!same_key_event(None, 7));
     // No system key numbers (outside macOS): never dropped.
     assert!(!same_key_event(Some(0), 0));
+}
+
+/// As in an agent's tab: the cursor is hidden, and the program prints elsewhere all the time. What it does
+/// between two steps of the input method must neither lose text nor take it off the screen.
+#[gpui_kit::test]
+fn output_while_composing_loses_nothing(cx: &mut TestAppContext) {
+    let t = Typing::new(cx, "ime-busy", "\x1b[?1049h\x1b[?25l\x1b[3;1H> \x1b[7m \x1b[27m\x1b[3;3H");
+    let mut count = 0;
+    let mut noise = || {
+        count += 1;
+        match count % 3 {
+            0 => format!("\x1b[?2026h\x1b[1;1Hworking {count}\x1b[3;3H\x1b[?2026l"),
+            1 => format!("\x1b]0;busy {count}\x07\x1b[1;1Hworking {count}\x1b[3;3H"),
+            _ => format!("\x1b[5;1Hdone {count}\x1b[3;3H"),
+        }
+    };
+    let mut sent = String::new();
+    for steps in [["ㅇ", "아", "안"], ["ㄴ", "녀", "녕"], ["ㅎ", "하", "하"], ["ㅅ", "세", "세"], ["ㅇ", "요", "요"]] {
+        for step in steps {
+            t.mark(cx, step);
+            t.says(cx, &noise());
+            assert_eq!(t.drawn(cx), at(&format!("{sent}{step}"), 2, 2), "composing {step} after {sent}");
+        }
+        t.commit(cx, steps[2]);
+        sent.push_str(steps[2]);
+        t.says(cx, &noise());
+        assert_eq!(t.drawn(cx), at(&sent, 2, 2), "the program has not printed {sent} yet");
+    }
+    assert_eq!(t.typed(cx), "안녕하세요");
+    // Claude Code prints the text with its own cursor behind it, and moves the hidden one there.
+    t.says(cx, "\x1b[?2026h\x1b[3;3H안녕하세요\x1b[7m \x1b[27m\x1b[3;13H\x1b[?2026l");
+    assert_eq!(t.drawn(cx), None, "never twice");
+}
+
+/// All keys typed while the app did not respond come in one turn of the main thread.
+#[gpui_kit::test]
+fn keys_that_waited_for_the_app_all_reach_the_program(cx: &mut TestAppContext) {
+    let t = Typing::new(cx, "ime-stall", "$ ");
+    let text: String = "안녕하세요".chars().cycle().take(2000).collect();
+    t.with(cx, |c, window, cx| {
+        for syllable in text.chars() {
+            let syllable = syllable.to_string();
+            c.replace_and_mark_text_in_range(None, &syllable, None, window, cx);
+            c.replace_text_in_range(None, &syllable, window, cx);
+        }
+    });
+    test_ui::wait_until(cx, t.app.window, |cx| {
+        // What the engine had no room for goes out by a timer.
+        cx.executor().advance_clock(std::time::Duration::from_millis(10));
+        test_ui::typed(t.tab).chars().count() >= text.chars().count()
+    });
+    assert!(t.typed(cx) == text, "in order, and once each");
+}
+
+/// Return pressed while the app did not respond, and Return that ends a composition: one for each press, in
+/// its place.
+#[gpui_kit::test]
+fn return_arrives_once_for_each_press(cx: &mut TestAppContext) {
+    let t = Typing::new(cx, "ime-return", "$ ");
+    for (text, key) in [("안녕", "enter"), ("하세요", "space"), ("또", "enter")] {
+        t.mark(cx, text);
+        t.commit(cx, text);
+        t.app.keys(cx, key);
+    }
+    assert_eq!(t.typed(cx), "안녕\r하세요 또\r");
+    // Late output and the end of the composition send nothing by themselves.
+    t.says(cx, "\r\n$ ");
+    cx.executor().advance_clock(std::time::Duration::from_secs(60));
+    assert_eq!(t.typed(cx), "안녕\r하세요 또\r");
+}
+
+/// A program under load prints the text long after it was typed. One that refuses it leaves nothing behind.
+#[gpui_kit::test]
+fn slow_programs_keep_the_text_and_refused_text_goes(cx: &mut TestAppContext) {
+    // A line editor (bracketed paste), and one with a cursor of its own.
+    for (name, screen) in [("ime-slow", "\x1b[?2004h$ "), ("ime-own", "\x1b[?25l$ \x1b[7m \x1b[27m\x1b[1;3H")] {
+        let t = Typing::new(cx, name, screen);
+        for text in ["한", " ", "글"] {
+            if text != " " {
+                t.mark(cx, text);
+            }
+            t.commit(cx, text);
+        }
+        cx.executor().advance_clock(ECHO_WAIT * 8);
+        assert_eq!(t.drawn(cx), at("한 글", 2, 0), "{name}");
+        t.says(cx, "\x1b[1;3H한 ");
+        assert_eq!(t.drawn(cx), at("글", 5, 0), "{name}");
+        cx.executor().advance_clock(EDITOR_WAIT);
+        assert_eq!(t.drawn(cx), None, "{name}: refused");
+        t.mark(cx, "나");
+        t.commit(cx, "나");
+        t.app.keys(cx, "enter");
+        assert_eq!(t.drawn(cx), None, "{name}: the line was sent");
+    }
+    // vim takes the letter for a command.
+    let t = Typing::new(cx, "ime-vim", "\x1b[?1049h\x1b[?2004h\x1b[2;1H");
+    t.mark(cx, "ㅗ");
+    t.commit(cx, "ㅗ");
+    cx.executor().advance_clock(ECHO_WAIT * 2);
+    assert_eq!(t.drawn(cx), None);
 }

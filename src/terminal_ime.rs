@@ -17,7 +17,7 @@ use ghostty_vt::unicode::grapheme_width;
 use gpui_cn::ActiveTheme as _;
 use gpui_cn::terminal::frame::{Rgb, TerminalFrame};
 use gpui_cn::terminal::input::ScrollRequest;
-use gpui_cn::terminal::{Geometry, RowId, Terminal, TerminalState};
+use gpui_cn::terminal::{Geometry, Terminal, TerminalState};
 use gpui_kit::*;
 
 const BLANK: &str = " ";
@@ -25,6 +25,10 @@ const BLANK: &str = " ";
 /// How long committed text stays drawn when the program prints nothing for it (a password prompt).
 /// The program's own output normally replaces it within a few milliseconds.
 const ECHO_WAIT: Duration = Duration::from_millis(250);
+
+/// The same for a program that draws its own input line (see `draws_input`). It can be busy for seconds, and
+/// the text must not vanish meanwhile.
+const EDITOR_WAIT: Duration = Duration::from_secs(5);
 
 /// The terminal with composed text drawn and handled by cozzle. Fills its parent.
 #[derive(IntoElement)]
@@ -54,6 +58,9 @@ impl RenderOnce for ComposingTerminal {
                 let is_plain_backspace = key.key == "backspace" && !key.modifiers.modified();
                 if is_plain_backspace && keys.read(cx).ended_by_this_key() {
                     cx.stop_propagation();
+                }
+                if matches!(key.key.as_str(), "enter" | "escape") || key.modifiers.control {
+                    keys.update(cx, |c, cx| c.forget_sent(cx));
                 }
             })
             .child(Terminal::new(("terminal", id), &terminal))
@@ -92,25 +99,47 @@ struct Painting {
 }
 
 /// Where the program's output stood when text was committed. The text is drawn until this changes.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Spot {
     column: u16,
-    row: u16,
-    line: Option<(RowId, u64)>,
-    /// With a hidden cursor the program may print the text on any row, so any change counts.
+    /// What is on the line before the cursor. Not the row: output above moves the whole line.
+    head: String,
+    /// A program that hides the cursor and points it at nothing may print the text on any row, so any
+    /// change counts.
     content: Option<u64>,
 }
 
 impl Spot {
     fn of(frame: &TerminalFrame) -> Self {
         let cursor = frame.cursor;
+        let head = frame.rows.get(usize::from(cursor.row)).map_or_else(String::new, |row| {
+            let before = row.cells.iter().filter(|c| c.column < cursor.column);
+            before.filter_map(|c| row.text.get(c.text.clone())).collect()
+        });
         Self {
             column: cursor.column,
-            row: cursor.row,
-            line: frame.rows.get(usize::from(cursor.row)).map(|r| (r.id, r.revision)),
-            content: (!cursor.visible).then_some(frame.content_revision),
+            head: head.trim_end().to_owned(),
+            content: (!cursor.visible && !points_at_own_cursor(frame)).then_some(frame.content_revision),
         }
     }
+}
+
+/// Whether the hidden cursor is on an inverse cell: the program draws its own cursor there, as Claude Code does.
+fn points_at_own_cursor(frame: &TerminalFrame) -> bool {
+    let cursor = frame.cursor;
+    !cursor.visible
+        && frame.rows.get(usize::from(cursor.row)).is_some_and(|row| {
+            row.runs.iter().any(|run| run.style.inverse && run.columns.contains(&cursor.column))
+        })
+}
+
+/// Whether the program edits a line of text itself, so it will print what is typed, however late. A password
+/// prompt does not.
+// ponytail: an editor on the full screen with the normal cursor counts as no line editor, because typed text is
+// often a refused command there (vim). Its text goes away after `ECHO_WAIT` also when it is only slow.
+fn draws_input(frame: &TerminalFrame) -> bool {
+    points_at_own_cursor(frame)
+        || (frame.cursor.visible && frame.modes.bracketed_paste && !frame.modes.alternate_screen)
 }
 
 struct Composition {
@@ -190,15 +219,17 @@ impl Composition {
             return self.set_marked("", window, cx);
         }
         let was_drawn = !std::mem::take(&mut self.marked).is_empty();
-        if was_drawn && !text.chars().any(char::is_control) {
+        // Text after some that is not printed yet, such as a space, keeps its place between the two.
+        if (was_drawn || !self.sent.is_empty()) && !text.chars().any(char::is_control) {
             let frame = self.terminal.read(cx).frame().clone();
             self.drop_printed(&frame);
             self.spot.get_or_insert_with(|| Spot::of(&frame));
             self.sent_count += 1;
             let number = self.sent_count;
             self.sent.push_back((number, text.to_owned()));
+            let wait = if draws_input(&frame) { EDITOR_WAIT } else { ECHO_WAIT };
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(ECHO_WAIT).await;
+                cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |this, cx| {
                     this.sent.retain(|(n, _)| *n > number);
                     cx.notify();
@@ -211,26 +242,38 @@ impl Composition {
     }
 
     /// Stops drawing committed text the program has printed: the part the cursor has moved past,
-    /// or all of it when the output changed in any other way.
+    /// or all of it when the line changed in any other way.
     fn drop_printed(&mut self, frame: &TerminalFrame) {
-        let now = Spot::of(frame);
         if self.sent.is_empty() {
             self.spot = None;
+            return;
         }
-        let Some(before) = self.spot.filter(|before| *before != now) else {
+        let now = Spot::of(frame);
+        let Some(before) = self.spot.take_if(|before| *before != now) else {
             return;
         };
-        let moved = now.column.checked_sub(before.column).filter(|m| *m > 0 && now.row == before.row);
-        let mut width = 0;
-        let printed = self.sent.iter().position(|(_, text)| {
-            width += graphemes(text).iter().map(|(_, w)| w).sum::<u16>();
-            Some(width) == moved
-        });
-        match printed {
-            Some(last) => drop(self.sent.drain(..=last)),
-            None => self.sent.clear(),
+        if before.content.is_none() && now.head.starts_with(&before.head) && now.column > before.column {
+            let mut left = now.column - before.column;
+            while let Some((_, text)) = self.sent.front() {
+                let width = graphemes(text).iter().map(|(_, w)| w).sum::<u16>();
+                if width > left {
+                    break;
+                }
+                left -= width;
+                self.sent.pop_front();
+            }
+        } else {
+            self.sent.clear();
         }
         self.spot = (!self.sent.is_empty()).then_some(now);
+    }
+
+    /// A key that ends the line or leaves it: the program may never print the text, or print and clear it at once.
+    fn forget_sent(&mut self, cx: &mut Context<Self>) {
+        if !self.sent.is_empty() {
+            self.sent.clear();
+            cx.notify();
+        }
     }
 
     /// The cells the committed and the composed text take now. The second part starts at the

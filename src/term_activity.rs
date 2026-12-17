@@ -5,14 +5,16 @@
 //! 엔진은 출력을 받은 뒤에만(최대 50ms마다) 앞 프로그램을 묻는다. 그 물음을 출력 신호로 쓴다.
 //! 숨은 탭은 화면을 그리지 않아 화면 갱신으로는 알 수 없다.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_cn::terminal::frame::{CellSelection, CursorShape};
-use gpui_cn::terminal::input::KeyAction;
+use gpui_cn::terminal::input::{KeyAction, MouseAction};
 use gpui_cn::terminal::{
     ByteHandle, ByteSink, ByteSource, ExitStatus, ForegroundProcess, FrameHandle, FrameSink, FrameSource,
     InputRejected, StartOptions, TerminalColors, TerminalInput, TerminalState, Viewport,
@@ -234,6 +236,8 @@ pub struct Typing<S> {
     pub tab: usize,
     /// Columns and rows to start with; None starts at the engine's default until the window is laid out.
     pub size: Option<(u16, u16)>,
+    /// Sends what the engine had no room for. None (tests) leaves it to the next input.
+    pub cx: Option<gpui_kit::AsyncApp>,
     pub inner: S,
 }
 
@@ -249,20 +253,107 @@ impl<S: FrameSource> FrameSource for Typing<S> {
             None => options,
         };
         let inner = Box::new(self.inner).start(sink, options)?;
-        Ok(Box::new(TypingHandle { tab: self.tab, inner }))
+        Ok(Box::new(TypingHandle::new(self.tab, inner, self.cx)))
     }
 }
 
 struct TypingHandle {
     tab: usize,
+    line: Rc<Line>,
+    cx: Option<gpui_kit::AsyncApp>,
+}
+
+/// The way into the engine. Its queue is short and it refuses input when that is full, which the terminal
+/// ignores: keys typed while the app or the program hung would be lost. They wait here instead.
+struct Line {
     inner: Box<dyn FrameHandle>,
+    waiting: RefCell<VecDeque<TerminalInput>>,
+}
+
+/// The most text the engine takes at once.
+const ENGINE_BYTES: usize = 1 << 20;
+const RETRY: Duration = Duration::from_millis(10);
+
+impl Line {
+    /// Sends what waits, in order. False while some is left.
+    fn flush(&self) -> Result<bool, InputRejected> {
+        let mut waiting = self.waiting.borrow_mut();
+        while let Some(next) = waiting.front() {
+            match self.inner.input(next.clone()) {
+                Ok(()) => drop(waiting.pop_front()),
+                Err(InputRejected::QueueFull) => return Ok(false),
+                Err(closed) => {
+                    waiting.clear();
+                    return Err(closed);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn push(&self, input: TerminalInput) {
+        let mut waiting = self.waiting.borrow_mut();
+        // As in the engine: Ctrl+C goes first and drops what waits.
+        if input.is_interrupt() {
+            waiting.clear();
+        }
+        let is_move = |i: &TerminalInput| matches!(i, TerminalInput::Mouse(m) if m.action == MouseAction::Move);
+        match input {
+            // Only the last place of the pointer matters.
+            input if is_move(&input) && waiting.back().is_some_and(is_move) => {
+                waiting.pop_back();
+                waiting.push_back(input);
+            }
+            TerminalInput::Text(text) => waiting.extend(pieces(&text).map(|t| TerminalInput::Text(t.into()))),
+            TerminalInput::Paste(text) => waiting.extend(pieces(&text).map(|t| TerminalInput::Paste(t.into()))),
+            input => waiting.push_back(input),
+        }
+    }
+}
+
+/// `text` in parts the engine takes, cut between characters.
+fn pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let (piece, tail) = rest.split_at(rest.floor_char_boundary(ENGINE_BYTES));
+        rest = tail;
+        (!piece.is_empty()).then_some(piece)
+    })
+}
+
+impl TypingHandle {
+    fn new(tab: usize, inner: Box<dyn FrameHandle>, cx: Option<gpui_kit::AsyncApp>) -> Self {
+        Self { tab, line: Rc::new(Line { inner, waiting: RefCell::default() }), cx }
+    }
+
+    fn send(&self, input: TerminalInput) -> Result<(), InputRejected> {
+        // Otherwise the loop below already runs.
+        let was_empty = self.line.waiting.borrow().is_empty();
+        self.line.push(input);
+        if self.line.flush()? || !was_empty {
+            return Ok(());
+        }
+        if let Some(cx) = &self.cx {
+            let line = Rc::downgrade(&self.line);
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(RETRY).await;
+                    if line.upgrade().is_none_or(|line| !matches!(line.flush(), Ok(false))) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        Ok(())
+    }
 }
 
 impl FrameHandle for TypingHandle {
     fn input(&self, input: TerminalInput) -> Result<(), InputRejected> {
         let answered = !BY_APP.get() && answers(&input);
         let record = Input::new(&input);
-        self.inner.input(input)?;
+        self.send(input)?;
         if let Some(record) = record {
             record.note(self.tab);
         }
@@ -273,36 +364,37 @@ impl FrameHandle for TypingHandle {
     }
 
     fn input_backlog(&self) -> usize {
-        self.inner.input_backlog()
+        self.line.inner.input_backlog() + self.line.waiting.borrow().iter().map(TerminalInput::budget).sum::<usize>()
     }
 
     fn resize(&self, viewport: Viewport) {
         with(self.tab, |t| t.size = Some((viewport.columns(), viewport.rows())));
-        self.inner.resize(viewport);
+        self.line.inner.resize(viewport);
     }
 
     fn set_visible(&self, visible: bool) {
-        self.inner.set_visible(visible);
+        self.line.inner.set_visible(visible);
     }
 
     fn request_frame(&self) {
-        self.inner.request_frame();
+        self.line.inner.request_frame();
     }
 
     fn set_colors(&self, colors: TerminalColors) {
-        self.inner.set_colors(colors);
+        self.line.inner.set_colors(colors);
     }
 
     fn set_cursor(&self, shape: CursorShape, blinking: bool) {
-        self.inner.set_cursor(shape, blinking);
+        self.line.inner.set_cursor(shape, blinking);
     }
 
     fn copy(&self, selection: CellSelection) -> Option<gpui_kit::base::async_util::Receiver<io::Result<String>>> {
-        self.inner.copy(selection)
+        self.line.inner.copy(selection)
     }
 
     fn close(&self) {
-        self.inner.close();
+        self.line.waiting.borrow_mut().clear();
+        self.line.inner.close();
     }
 }
 
@@ -461,6 +553,66 @@ mod tests {
         fn close(&self) {}
     }
 
+    /// An engine with room for two, until the program reads again.
+    struct Narrow {
+        room: Rc<std::cell::Cell<usize>>,
+        got: Rc<RefCell<Vec<TerminalInput>>>,
+    }
+
+    impl FrameHandle for Narrow {
+        fn input(&self, input: TerminalInput) -> Result<(), InputRejected> {
+            if self.room.get() == 0 || input.budget() > ENGINE_BYTES {
+                return Err(InputRejected::QueueFull);
+            }
+            self.room.set(self.room.get() - 1);
+            self.got.borrow_mut().push(input);
+            Ok(())
+        }
+        fn resize(&self, _: Viewport) {}
+        fn set_visible(&self, _: bool) {}
+        fn request_frame(&self) {}
+        fn close(&self) {}
+    }
+
+    #[gpui_kit::test]
+    fn input_waits_while_the_engine_is_full(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_cn::terminal::input::{KeyInput, Modifiers, MouseInput};
+        let (room, got) = (Rc::new(std::cell::Cell::new(2)), Rc::new(RefCell::new(Vec::new())));
+        let inner = Box::new(Narrow { room: room.clone(), got: got.clone() });
+        let handle = TypingHandle::new(66_501, inner, Some(cx.to_async()));
+        let text = |t: &str| TerminalInput::Text(t.into());
+        let enter = || TerminalInput::Key(KeyInput::new("enter"));
+        let moved = |x| TerminalInput::Mouse(MouseInput::new(MouseAction::Move, x, 0.));
+        for input in [text("안"), text("녕"), text("하"), moved(1.), moved(2.), enter(), text("세요")] {
+            handle.input(input).unwrap();
+        }
+        assert_eq!(got.borrow().len(), 2);
+        assert!(handle.input_backlog() > 0);
+        cx.executor().advance_clock(RETRY * 5);
+        assert_eq!(got.borrow().len(), 2, "still full");
+        room.set(1000);
+        cx.executor().advance_clock(RETRY * 2);
+        let expected = [text("안"), text("녕"), text("하"), moved(2.), enter(), text("세요")];
+        assert_eq!(*got.borrow(), expected, "all of it, in order, without another key");
+        // More than the engine takes at once comes in parts.
+        got.borrow_mut().clear();
+        let long = "가".repeat(ENGINE_BYTES / 2);
+        handle.input(TerminalInput::Paste(long.clone())).unwrap();
+        let parts: Vec<String> =
+            got.borrow().iter().map(|i| if let TerminalInput::Paste(t) = i { t.clone() } else { panic!("{i:?}") }).collect();
+        assert!(parts.len() == 2 && parts.concat() == long);
+        // Ctrl+C drops what waits and goes first.
+        got.borrow_mut().clear();
+        room.set(0);
+        handle.input(text("never")).unwrap();
+        room.set(2);
+        let mut control = Modifiers::default();
+        control.control = true;
+        let ctrl_c = TerminalInput::Key(KeyInput::new("c").with_modifiers(control));
+        handle.input(ctrl_c.clone()).unwrap();
+        assert_eq!(*got.borrow(), [ctrl_c]);
+    }
+
     struct StartsAt(Arc<Mutex<Option<Viewport>>>);
 
     impl FrameSource for StartsAt {
@@ -475,7 +627,7 @@ mod tests {
         let tab = 66_301;
         let start = |size| {
             let at = Arc::new(Mutex::new(None));
-            let source = Box::new(Typing { tab, size, inner: StartsAt(at.clone()) });
+            let source = Box::new(Typing { tab, size, cx: None, inner: StartsAt(at.clone()) });
             let handle = source.start(FrameSink::new().0, StartOptions::default()).unwrap();
             let viewport = at.lock().unwrap().expect("started");
             (handle, (viewport.columns(), viewport.rows()))
@@ -494,7 +646,7 @@ mod tests {
     fn only_input_of_the_user_that_reaches_the_program_answers() {
         use gpui_cn::terminal::input::{KeyInput, Modifiers};
         let tab = 66_201;
-        let handle = TypingHandle { tab, inner: Box::new(Sunk) };
+        let handle = TypingHandle::new(tab, Box::new(Sunk), None);
         let key = |name: &str| {
             let mut modifiers = Modifiers::default();
             let mut rest = name;
@@ -536,7 +688,7 @@ mod tests {
     fn the_input_record_tells_counts_and_sources_but_no_text() {
         use gpui_cn::terminal::input::KeyInput;
         let tab = 66_401;
-        let handle = TypingHandle { tab, inner: Box::new(Sunk) };
+        let handle = TypingHandle::new(tab, Box::new(Sunk), None);
         let key = |action| TerminalInput::Key(KeyInput::new("q").with_text("q").with_action(action));
         handle.input(key(KeyAction::Press)).unwrap();
         handle.input(key(KeyAction::Release)).unwrap();
@@ -562,7 +714,7 @@ mod tests {
     fn the_input_record_tells_only_of_key_events_of_its_own_tab() {
         use crate::key_route::{KeyEvent, simulate_key_event};
         let (mine, other) = (66_403, 66_404);
-        let handle = |tab| TypingHandle { tab, inner: Box::new(Sunk) };
+        let handle = |tab| TypingHandle::new(tab, Box::new(Sunk), None);
         let (mine_handle, other_handle) = (handle(mine), handle(other));
         let press = |number, ago: Duration, is_repeat| {
             let (handled, late) = (Instant::now() - ago, Duration::from_millis(7));
