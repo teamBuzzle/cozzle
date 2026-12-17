@@ -1498,6 +1498,10 @@ mod tests {
             let at = args.iter().position(|a| a == setting).unwrap_or_else(|| panic!("{setting}"));
             assert_eq!(args[at - 1], "-c");
         }
+        // Each stops fetches of missing objects: the first on new git, the second on every git.
+        for (key, value) in [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "")] {
+            assert!(command.get_envs().any(|(k, v)| k == key && v == Some(value.as_ref())), "{key}");
+        }
     }
 
     /// A repository with one commit, and a file that a program it names would make. The commands are for `sh`,

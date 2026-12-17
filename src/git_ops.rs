@@ -1222,8 +1222,17 @@ mod tests {
     fn an_automatic_fetch_does_not_use_the_repositorys_proxy() {
         let (base, work) = scratch("own-proxy");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
-        listener.set_nonblocking(true).expect("sets");
-        let proxy = format!("http://{}", listener.local_addr().expect("an address"));
+        let address = listener.local_addr().expect("an address");
+        let proxy = format!("http://{address}");
+        // Hangs up on whoever comes, so that git would not wait. Ends at the test's own word.
+        let visitors = std::thread::spawn(move || {
+            use std::io::Read as _;
+            let is_git = |stream: std::io::Result<std::net::TcpStream>| {
+                let mut word = [0; 4];
+                stream.and_then(|mut s| s.read_exact(&mut word)).is_err() || &word != b"done"
+            };
+            listener.incoming().map(is_git).take_while(|git| *git).count()
+        });
         git(&work, &["remote", "set-url", "origin", "https://git.example.invalid/a.git"]);
         for (key, value) in [("http.proxy", &proxy), ("remote.origin.proxy", &proxy), ("http.https://git.example.invalid/.proxy", &proxy)] {
             git(&work, &["config", key, value]);
@@ -1235,7 +1244,9 @@ mod tests {
             git(&work, &["config", "--unset", key]);
         }
         assert!(!connects_its_own_way(&work));
-        assert!(listener.accept().is_err(), "nothing connected");
+        use std::io::Write as _;
+        std::net::TcpStream::connect(address).and_then(|mut s| s.write_all(b"done")).expect("connects");
+        assert_eq!(visitors.join().expect("counts"), 0, "nothing connected");
         let _ = std::fs::remove_dir_all(&base);
     }
 
