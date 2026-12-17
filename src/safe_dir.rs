@@ -103,7 +103,9 @@ mod imp {
 
         pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
             let mut names = Vec::new();
-            for entry in Dir::read_from(&self.0)? {
+            // A `PATH` folder cannot be listed itself.
+            let list = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+            for entry in Dir::new(openat(&self.0, ".", list, Mode::empty())?)? {
                 let name = OsStr::from_bytes(entry?.file_name().to_bytes()).to_owned();
                 if name != "." && name != ".." {
                     names.push(name);
@@ -225,7 +227,7 @@ mod imp {
     /// does not tell names apart by it.
     fn is_at(file: &File, path: &Path) -> io::Result<()> {
         let real = place(file)?;
-        let low = |path: &Path| dunce::simplified(path).to_string_lossy().to_lowercase();
+        let low = |path: &Path| dunce::simplified(path).to_string_lossy().to_lowercase().replace('/', "\\");
         match low(&real) == low(path) {
             true => Ok(()),
             false => Err(io::Error::new(ErrorKind::InvalidInput, "a link is in the way")),

@@ -384,7 +384,7 @@ def files_tab():
     allowed("ssh", "get", "pass", "~/cz-site/big.bin", got, "--replace")
     assert content("big.bin") == big and len(os.listdir(got)) == 4, os.listdir(got)
     code, out = answered("ssh", "get", "pass", "~/no-such-file", got)
-    assert code and "Error" in out, (code, out)
+    assert code and "Not found" in out, (code, out)
 
 
 def wrong_password():
@@ -728,7 +728,7 @@ def page_loads():
 
     site = state["site"]
     tab = opened(allowed("browser", "open", site + "/again", "--new", "--session", "loads"))
-    assert "no page in the history" in fails_with("back")
+    assert "no page in the history" in fails_with("forward")
     shows("Sign in", "reload")
     shows("after a while", "goto", site + "/slow")
     shows("after a while", "goto", site + "/slow#x")

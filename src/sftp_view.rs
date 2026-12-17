@@ -1095,7 +1095,7 @@ mod tests {
             std::fs::write(dir.join("here/B.txt"), "new").unwrap();
             cx.executor().allow_parking();
             let first = dir.join("there").to_str().unwrap().to_owned();
-            let dial = move || -> Start { Box::new(move || Files::Go(crate::background::command(program), None)) };
+            let dial = move || -> Start { Box::new(move || Files::Go(crate::background::command(program).into(), None)) };
             let (window, view) = test_ui::open(cx, move |window, cx| FilesView::new(crate::sftp_session::test_tab(), Box::new(dial), first, window, cx));
             let tab = Self { dir, window, view };
             tab.act(cx, |v, _, cx| v.connect(cx));

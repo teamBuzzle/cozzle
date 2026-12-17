@@ -204,7 +204,7 @@ impl Worker {
             Files::Failed(reason) => return self.close(reason),
         };
         let mut said = None;
-        let lost = match self.connect(command, &mut said) {
+        let lost = match self.connect(*command, &mut said) {
             Ok(mut sftp) => self.serve(&mut sftp, route),
             Err(Error::Local(_)) => return self.close(tr("remote.error.no_ssh").into()),
             Err(e) => Some(e),
@@ -474,7 +474,7 @@ mod tests {
     /// A session with the system's own `sftp-server` in place of ssh.
     fn session(leftover: Option<String>) -> Option<(Session, smol::channel::Receiver<Event>)> {
         let program = test_server::program()?;
-        let start = Box::new(move || Files::Go(crate::background::command(program), None));
+        let start = Box::new(move || Files::Go(crate::background::command(program).into(), None));
         Some(Session::new(test_tab(), start, leftover))
     }
 
@@ -583,7 +583,7 @@ mod tests {
         // What ssh said is the reason.
         let mut command = crate::background::command("/bin/sh");
         command.args(["-c", "echo first >&2; printf 'no \\033[8mway\\n\\n' >&2; exit 255"]);
-        let (_session, events) = Session::new(test_tab(), Box::new(move || Files::Go(command, None)), None);
+        let (_session, events) = Session::new(test_tab(), Box::new(move || Files::Go(command.into(), None)), None);
         assert!(matches!(next(&events), Event::Closed(reason, None) if reason == "no [8mway"));
     }
 }

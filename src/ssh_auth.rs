@@ -456,7 +456,7 @@ const UNSHARED: [&str; 2] = ["-o", "ControlPath=none"];
 /// What became of the start of a Files tab's connection.
 pub enum Files {
     /// ssh, to be started with pipes by the app itself, and the saved login's route if it leads there.
-    Go(std::process::Command, Option<Route>),
+    Go(Box<std::process::Command>, Option<Route>),
     /// As `Start::Ask`.
     Ask(Route, bool),
     Off,
@@ -479,7 +479,7 @@ pub fn files(tab: usize, target: &Target, login: Option<&SshLogin>) -> Files {
         let mut command = crate::background::command(ssh_logins::ssh());
         command.args(args).args(route.is_some().then_some(UNSHARED).into_iter().flatten());
         broker::own_session(command.args(&tail));
-        Files::Go(command, route)
+        Files::Go(command.into(), route)
     };
     match decide(on, tab, route) {
         Decision::Off => Files::Off,
@@ -491,7 +491,7 @@ pub fn files(tab: usize, target: &Target, login: Option<&SshLogin>) -> Files {
                 Ok((_, launch)) => {
                     let mut command = crate::background::command(launch.program);
                     broker::own_session(command.args(launch.args).args(UNSHARED).args(&tail).envs(launch.env));
-                    Files::Go(command, Some(route))
+                    Files::Go(command.into(), Some(route))
                 }
                 // Only a secret needs the closed connection.
                 Err(_) if !route.login.has_secret() => by_hand(Some(&route.login), Some(route.clone())),
@@ -2006,7 +2006,7 @@ mod broker {
                 assert!(ride(&l.target()).unwrap().is_none());
             }
             let own = at("ControlMaster=yes").or(at("ControlPath=none"));
-            assert!(own.is_some() && at("ControlMaster=auto").is_none_or(|auto| own < Some(auto)), "{:?}", launch.args);
+            assert!(own.is_some() && at("ControlMaster=auto").is_none_or(|auto| own < Some(auto)));
             // Without a permit the program is the user's own ssh, with nothing of the broker.
             let l = login(Method::Password);
             for sftp in [None, Some(&l)] {
