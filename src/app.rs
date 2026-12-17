@@ -1555,11 +1555,12 @@ impl CozzleApp {
                 menu::Entry::Separator => json!("-"),
                 menu::Entry::Item {
                     label,
+                    checked,
                     keys,
                     disabled,
                     reason,
                     ..
-                } => json!({"label": label.as_ref(), "keys": keys.as_ref().map(|k| k.as_ref()), "disabled": disabled, "reason": reason.as_ref().map(|r| r.as_ref())}),
+                } => json!({"label": label.as_ref(), "checked": checked, "keys": keys.as_ref().map(|k| k.as_ref()), "disabled": disabled, "reason": reason.as_ref().map(|r| r.as_ref())}),
             })
             .collect();
         let terminals: Vec<_> = self
@@ -5622,8 +5623,8 @@ impl CozzleApp {
             m.entries
                 .iter()
                 .map(|e| match e {
-                    menu::Entry::Item { label, danger, .. } => {
-                        serde_json::json!({ "label": label.as_ref(), "danger": danger })
+                    menu::Entry::Item { label, checked, danger, .. } => {
+                        serde_json::json!({ "label": label.as_ref(), "checked": checked, "danger": danger })
                     }
                     menu::Entry::Separator => serde_json::json!("---"),
                 })

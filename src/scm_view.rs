@@ -349,15 +349,12 @@ impl CozzleApp {
             .into_iter()
             .map(|name| {
                 let (root, op) = (repo.clone(), git_ops::Op::Checkout(name.clone()));
-                let label = if name == current {
-                    format!("✓ {name}")
-                } else {
-                    name
-                };
-                item(label, move |this: &mut Self, _, cx| {
+                let is_current = name == current;
+                let entry = item(name, move |this: &mut Self, _, cx| {
                     let op = op.clone();
                     this.run_git_quiet(root.clone(), move |root| git_ops::run(root, &op), cx)
-                })
+                });
+                menu::checked(entry, is_current)
             })
             .collect();
         if !entries.is_empty() {
@@ -1478,6 +1475,7 @@ mod ui_tests {
     use gpui_kit::TestAppContext;
 
     use super::super::test_ui::{self, AppWindow};
+    use super::super::{CozzleApp, menu};
     use super::Group;
     use crate::i18n::tr;
     use crate::shortcuts::{Commit, ShowSourceControl};
@@ -1821,7 +1819,13 @@ mod ui_tests {
         assert_eq!(repo.git(&["branch", "--show-current"]), "other");
         reread(&app, cx);
         test_ui::settle(cx, app.window);
-        assert!(pick(&app, cx, "✓ other".into()), "the current branch is marked");
+        let path = path.clone();
+        app.act(cx, move |a, _, cx| a.open_branch_menu(path, Default::default(), cx));
+        let is_marked = |a: &CozzleApp, name: &str| {
+            let entries = &a.menu.as_ref().expect("the menu is open").entries;
+            entries.iter().any(|e| matches!(e, menu::Entry::Item { label, checked: Some(true), .. } if label == name))
+        };
+        assert!(app.read(cx, |a, _| is_marked(a, "other")), "the current branch is marked");
         assert!(pick(&app, cx, tr("app.git.new_branch").into()));
         assert!(app.read(cx, |a, _| a.scm.new_branch.is_some()));
     }

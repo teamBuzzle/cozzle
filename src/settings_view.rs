@@ -2,9 +2,12 @@
 //! 줄은 모두 왼쪽 이름·오른쪽 컨트롤 한 모양이고, 드물게 쓰는 것은 "고급" 아래 접어 둔다.
 //! 어느 분류에 어떤 줄이 있는지는 `SECTIONS` 한 표에 두어 찾기와 화면이 같은 목록을 쓴다.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::*;
+use crate::menu::DrawnAs as _;
 use crate::settings::VaultLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -415,18 +418,16 @@ fn popup_value(value: impl Into<SharedString>) -> Div {
         .child(icon("chevrons-up-down", 12., theme::text_secondary()))
 }
 
-/// 고르는 메뉴의 항목. 지금 값에는 체크를 붙인다.
+/// An entry of a choice menu. The current value is checked.
 fn check_item(
     label: impl Into<SharedString>,
     on: bool,
     change: impl Fn(&mut Settings) + 'static,
 ) -> menu::Entry<CozzleApp> {
-    let label = label.into();
-    let mark = if on { "✓" } else { "  " };
-    item(
-        format!("{mark}  {label}"),
-        move |this: &mut CozzleApp, _, cx| this.change_settings(cx, &change),
-    )
+    let pick = move |this: &mut CozzleApp, _: &mut Window, cx: &mut Context<CozzleApp>| {
+        this.change_settings(cx, &change)
+    };
+    menu::checked(item(label, pick), on)
 }
 
 impl CozzleApp {
@@ -861,6 +862,24 @@ impl CozzleApp {
         self.toggle(key, title, None, info, on, click, cx)
     }
 
+    /// Title and value on one line. The lines below take the full width, or a narrow panel squeezes
+    /// them beside the value.
+    fn choice_row(
+        &self,
+        key: &'static str,
+        focus: Option<&FocusHandle>,
+        title: &'static str,
+        hint: Option<AnyElement>,
+        value: Div,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let below: Vec<AnyElement> = hint.into_iter().chain(self.scope_tag(key, cx)).collect();
+        row_frame(key, focus, div().child(title), value).when(!below.is_empty(), |row| {
+            let lines = div().w_full().flex().flex_col().gap(px(2.)).children(below);
+            row.flex_wrap().gap_y(px(2.)).child(lines.drawn_as(|| format!("settings-below-{key}")))
+        })
+    }
+
     fn choice(
         &self,
         key: &'static str,
@@ -871,16 +890,19 @@ impl CozzleApp {
         entries: impl Fn(&mut CozzleApp, &mut Context<CozzleApp>) -> Vec<menu::Entry<CozzleApp>>
         + 'static,
     ) -> AnyElement {
-        row_frame(
-            key,
-            Some(&self.settings_focus(key, cx)),
-            self.row_label(key, title, hint, None, cx),
-            popup_value(value),
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            let list = entries(this, cx);
-            this.open_menu(event.position(), list, cx);
-        }))
+        // Where the value is drawn, so a click anywhere on the row and the keyboard open the menu there.
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let probe = place.clone();
+        let value = popup_value(value)
+            .drawn_as(|| format!("settings-value-{key}"))
+            .relative()
+            .child(canvas(move |b, _, _| probe.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
+        self.choice_row(key, Some(&self.settings_focus(key, cx)), title, hint, value, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let list = entries(this, cx);
+                this.menu = Some(Menu::below(place.get(), list));
+                cx.notify();
+            }))
         .into_any_element()
     }
 
@@ -1635,13 +1657,8 @@ impl CozzleApp {
         };
         if let Some(why) = fixed {
             let hint = caption(why).into_any_element();
-            return row_frame(
-                key,
-                None,
-                self.row_label(key, title, Some(hint), None, cx),
-                div().opacity(0.5).child(popup_value(name(current))),
-            )
-            .into_any_element();
+            let value = popup_value(name(current)).opacity(0.5).drawn_as(|| format!("settings-value-{key}"));
+            return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("logins.vault.auto_lock_detail")).into_any_element();
         let cap = policy.vault_lock_cap().unwrap_or(VaultLock::Quit);
@@ -1649,11 +1666,10 @@ impl CozzleApp {
             let choices = VaultLock::ALL.into_iter().filter(|lock| *lock <= cap);
             choices
                 .map(|lock| {
-                    let mark = if lock == current { "✓" } else { "  " };
                     let pick = move |this: &mut CozzleApp, _: &mut Window, cx: &mut Context<CozzleApp>| {
                         this.set_vault_lock(lock, cx)
                     };
-                    item(format!("{mark}  {}", name(lock)), pick)
+                    menu::checked(item(name(lock), pick), lock == current)
                 })
                 .collect()
         })
@@ -1691,13 +1707,8 @@ impl CozzleApp {
         };
         if crate::policy::current().locks(key) {
             let hint = caption(tr("policy.managed")).into_any_element();
-            return row_frame(
-                key,
-                None,
-                self.row_label(key, title, Some(hint), None, cx),
-                div().opacity(0.5).child(popup_value(name(current))),
-            )
-            .into_any_element();
+            let value = popup_value(name(current)).opacity(0.5).drawn_as(|| format!("settings-value-{key}"));
+            return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("app.settings.update_hour_detail")).into_any_element();
         self.choice(key, title, Some(hint), name(current), cx, move |_, _| {
@@ -2206,7 +2217,7 @@ mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{Bounds, Pixels, TestAppContext, VisualTestContext, point, px};
     use serde_json::Value;
 
     use super::super::test_ui::{self, AppWindow};
@@ -2524,6 +2535,49 @@ mod ui_tests {
         // Tests have no open vault, and only an open one takes the choice.
         expected.push("browser.loginVaultLock");
         assert_eq!(unchanged, expected);
+    }
+
+    /// Labels of checked and unchecked rows start at the same place, and the menu hangs below the value
+    /// it changes, however the row was pressed.
+    #[gpui_kit::test]
+    fn a_choice_menu_opens_below_its_value_with_labels_in_line(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-menu-place");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("updateHour", window, cx));
+        });
+        let drawn = |cx: &mut TestAppContext, name: &'static str| {
+            test_ui::DRAWN.with_borrow_mut(|drawn| drawn.clear());
+            test_ui::settle(cx, app.window);
+            test_ui::DRAWN.with_borrow(|drawn| drawn.get(name).copied()).unwrap_or_else(|| panic!("{name} is not drawn"))
+        };
+        let value = drawn(cx, "settings-value-updateHour");
+        for by_keyboard in [true, false] {
+            if by_keyboard {
+                press(&app, cx, "updateHour", "enter");
+            } else {
+                let mut cx = VisualTestContext::from_window(app.window, cx);
+                cx.simulate_click(value.center() - point(px(120.), px(0.)), Default::default());
+            }
+            test_ui::settle(cx, app.window);
+            assert!(app.read(cx, |a, _| a.menu.is_some()), "by_keyboard: {by_keyboard}");
+            // Marks lie inside the border, which is 1 wide.
+            let menu = drawn(cx, "menu").dilate(px(1.));
+            assert!(value.bottom() <= menu.top(), "{menu:?} covers {value:?}");
+            assert_eq!(menu.right(), value.right());
+            assert_eq!(drawn(cx, "menu-label-0").left(), drawn(cx, "menu-label-1").left());
+            app.act(cx, |a, _, cx| a.close_menu(cx));
+        }
+        let is_full_width = |description: Bounds<Pixels>, value: Bounds<Pixels>| {
+            value.bottom() <= description.top() && description.right() == value.right()
+        };
+        assert!(is_full_width(drawn(cx, "settings-below-updateHour"), value));
+        // Tests have no open vault, so this row is locked.
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("browser.loginVaultLock", window, cx));
+        });
+        let value = drawn(cx, "settings-value-browser.loginVaultLock");
+        assert!(is_full_width(drawn(cx, "settings-below-browser.loginVaultLock"), value));
     }
 
     /// The settings file changes only after the vault took the choice.

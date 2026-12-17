@@ -1535,9 +1535,8 @@ impl GraphView {
                             .iter()
                             .map(|&m| {
                                 let view = view.clone();
-                                let mark = if m == mode { "✓" } else { "  " };
-                                item(
-                                    format!("{mark} {}", m.label()),
+                                let entry = item(
+                                    m.label(),
                                     move |_: &mut CozzleApp, _, cx| {
                                         view.update(cx, |v, cx| {
                                             v.pull_mode = Some(m);
@@ -1549,7 +1548,8 @@ impl GraphView {
                                         })
                                         .ok();
                                     },
-                                )
+                                );
+                                menu::checked(entry, m == mode)
                             })
                             .collect();
                         app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
@@ -1894,14 +1894,15 @@ impl GraphView {
                     let entries = repos
                         .iter()
                         .map(|(label, path)| {
-                            let mark = if *path == root { "✓" } else { "  " };
+                            let is_shown = *path == root;
                             let path = path.clone();
-                            item(
-                                format!("{mark} {label}"),
+                            let entry = item(
+                                label.clone(),
                                 move |this: &mut CozzleApp, _, cx| {
                                     this.choose_graph_repo(tab, path.clone(), cx)
                                 },
-                            )
+                            );
+                            menu::checked(entry, is_shown)
                         })
                         .collect();
                     app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))

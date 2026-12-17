@@ -10,9 +10,16 @@ use crate::theme;
 
 pub type Run<T> = Rc<dyn Fn(&mut T, &mut Window, &mut Context<T>)>;
 
+/// Width of the column for the check mark, the same in every row of a menu that has one.
+const CHECK_W: f32 = 14.;
+/// Space between a control and the menu that opens below it.
+const CONTROL_GAP: f32 = 4.;
+
 pub enum Entry<T> {
     Item {
         label: SharedString,
+        /// A choice: whether it is the current one. `None` is an action.
+        checked: Option<bool>,
         danger: bool,
         /// 오른쪽에 흐리게 적는 단축키.
         keys: Option<SharedString>,
@@ -31,6 +38,7 @@ pub fn item<T>(
 ) -> Entry<T> {
     Entry::Item {
         label: label.into(),
+        checked: None,
         danger: false,
         keys: None,
         disabled: false,
@@ -43,6 +51,7 @@ pub fn item<T>(
 pub fn info<T>(label: impl Into<SharedString>) -> Entry<T> {
     Entry::Item {
         label: label.into(),
+        checked: None,
         danger: false,
         keys: None,
         disabled: true,
@@ -51,11 +60,20 @@ pub fn info<T>(label: impl Into<SharedString>) -> Entry<T> {
     }
 }
 
+/// Makes the entry one of several choices. `on` marks the current one.
+pub fn checked<T>(mut entry: Entry<T>, on: bool) -> Entry<T> {
+    if let Entry::Item { checked, .. } = &mut entry {
+        *checked = Some(on);
+    }
+    entry
+}
+
 /// 항목 오른쪽에 단축키를 적는다.
 pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> {
     match entry {
         Entry::Item {
             label,
+            checked,
             danger,
             disabled,
             reason,
@@ -63,6 +81,7 @@ pub fn with_keys<T>(entry: Entry<T>, keys: impl Into<SharedString>) -> Entry<T> 
             ..
         } => Entry::Item {
             label,
+            checked,
             danger,
             keys: Some(keys.into()),
             disabled,
@@ -83,12 +102,14 @@ pub fn disabled_for<T>(entry: Entry<T>, reason: Option<&str>) -> Entry<T> {
     match entry {
         Entry::Item {
             label,
+            checked,
             danger,
             keys,
             run,
             ..
         } => Entry::Item {
             label,
+            checked,
             danger,
             keys,
             disabled: reason.is_some(),
@@ -109,6 +130,7 @@ pub fn danger<T>(
     match item(label, run) {
         Entry::Item { label, run, .. } => Entry::Item {
             label,
+            checked: None,
             danger: true,
             keys: None,
             disabled: false,
@@ -125,6 +147,8 @@ pub fn separator<T>() -> Entry<T> {
 
 pub struct Menu<T> {
     pub at: Point<Pixels>,
+    /// The corner of the menu that sits at `at`.
+    corner: Anchor,
     pub entries: Vec<Entry<T>>,
     /// 화살표로 고른 항목.
     pub selected: Option<usize>,
@@ -134,8 +158,18 @@ impl<T> Menu<T> {
     pub fn new(at: Point<Pixels>, entries: Vec<Entry<T>>) -> Self {
         Self {
             at,
+            corner: Anchor::TopLeft,
             entries,
             selected: None,
+        }
+    }
+
+    /// A menu directly below `control`, with their right edges in line.
+    pub fn below(control: Bounds<Pixels>, entries: Vec<Entry<T>>) -> Self {
+        let at = control.bottom_right() + point(px(0.), px(CONTROL_GAP));
+        Self {
+            corner: Anchor::TopRight,
+            ..Self::new(at, entries)
         }
     }
 
@@ -194,6 +228,7 @@ pub fn render<T: 'static>(
     cx: &Context<T>,
 ) -> AnyElement {
     let outside = close.clone();
+    let has_checks = menu.entries.iter().any(|e| matches!(e, Entry::Item { checked: Some(_), .. }));
     let rows = menu
         .entries
         .iter()
@@ -207,6 +242,7 @@ pub fn render<T: 'static>(
                 .into_any_element(),
             Entry::Item {
                 label,
+                checked,
                 danger,
                 keys,
                 disabled,
@@ -217,6 +253,8 @@ pub fn render<T: 'static>(
                 let close = close.clone();
                 let disabled = *disabled;
                 let picked = menu.selected == Some(i);
+                let checked = *checked;
+                let text = div().drawn_as(|| format!("menu-label-{i}")).child(label.clone());
                 div()
                     .id(("menu-item", i))
                     .h(px(24.))
@@ -250,7 +288,15 @@ pub fn render<T: 'static>(
                             cx.notify();
                         }))
                     })
-                    .child(label.clone())
+                    .when_some(checked, |d, on| {
+                        d.role(Role::MenuItemRadio).aria_label(label.clone()).aria_toggled(on.into())
+                    })
+                    .child(if has_checks {
+                        let mark = div().w(px(CHECK_W)).flex_shrink_0().when(checked == Some(true), |d| d.child("✓"));
+                        div().flex().items_center().gap(px(4.)).child(mark).child(text)
+                    } else {
+                        text
+                    })
                     .children(keys.clone().map(|keys| {
                         div()
                             .flex_shrink_0()
@@ -272,6 +318,7 @@ pub fn render<T: 'static>(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
+        .drawn_as(|| "menu".into())
         .min_w(px(200.))
         // 글꼴 목록처럼 길면 스크롤한다.
         .max_h(px(420.))
@@ -302,10 +349,30 @@ pub fn render<T: 'static>(
     } else {
         crate::motion::drop_in(panel, ("menu-in", place)).into_any_element()
     };
-    deferred(anchored().position(menu.at).snap_to_window().child(panel))
+    deferred(anchored().anchor(menu.corner).position(menu.at).snap_to_window().child(panel))
         .with_priority(1)
         .into_any_element()
 }
+
+/// Lets a test read where an element was drawn (`test_ui::DRAWN`). gpui's `debug_selector` records
+/// nothing in release builds, and CI runs the tests in one.
+pub(crate) trait DrawnAs: ParentElement + Sized {
+    #[cfg(not(test))]
+    fn drawn_as(self, _: impl FnOnce() -> String) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn drawn_as(self, name: impl FnOnce() -> String) -> Self {
+        let name = name();
+        let note = move |bounds, _: &mut Window, _: &mut App| {
+            crate::app::test_ui::DRAWN.with_borrow_mut(|drawn| drawn.insert(name, bounds));
+        };
+        self.child(canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+    }
+}
+
+impl<E: ParentElement> DrawnAs for E {}
 
 /// 파일 관리자에서 보기. 운영체제마다 부르는 이름이 다르다.
 pub fn reveal_label() -> &'static str {

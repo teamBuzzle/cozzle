@@ -13,6 +13,12 @@ use gpui_kit::{
     Window, WindowBounds, WindowOptions, point, px,
 };
 
+thread_local! {
+    /// Where elements marked with `menu::DrawnAs` were last drawn. Gpui tests draw on their own thread.
+    pub(crate) static DRAWN: std::cell::RefCell<std::collections::HashMap<String, Bounds<gpui_kit::Pixels>>> =
+        std::cell::RefCell::default();
+}
+
 /// Components (inputs, menus) need the kit's globals, as in `main`.
 pub(crate) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {

@@ -827,17 +827,14 @@ impl CozzleApp {
                                             .bases
                                             .iter()
                                             .map(|b| {
-                                                let (label, pick) = if *b == form.base {
-                                                    (format!("✓ {b}"), b.clone())
-                                                } else {
-                                                    (b.clone(), b.clone())
-                                                };
-                                                item(label, move |this: &mut Self, _, cx| {
+                                                let pick = b.clone();
+                                                let entry = item(b.clone(), move |this: &mut Self, _, cx| {
                                                     if let Some(f) = &mut this.github.form {
                                                         f.base = pick.clone();
                                                     }
                                                     cx.notify();
-                                                })
+                                                });
+                                                menu::checked(entry, *b == form.base)
                                             })
                                             .collect();
                                         this.open_menu(event.position, entries, cx);
