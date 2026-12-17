@@ -112,7 +112,8 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 **Operating systems**
 - On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows).
-- On Windows, cozzle can refuse to fill a saved login, or not offer to save one. A refused fill names an extension script even when you have none. Type the login yourself until this is fixed. See [Browser](Browser.md#saved-logins).
+- On Windows, **Back** on the first page of a browser tab shows a blank page.
+- After cozzle restarts, the panels of a folder opened through an SSH alias can still use the open connection of a saved login that you deleted.
 - On Windows, the web page or video hides while a short notice or a request card is up. The update card lies at the bottom of the left sidebar, and hides the page only when the sidebar is closed or narrower than at the start. A tooltip can be hidden where it lies over the page.
 - On Windows, the area of a browser tab stays white: update cozzle. v0.30.0 had this problem.
 - On Linux, the leave-page question (`beforeunload`) is the web view engine's own dialog. `alert`, `confirm` and `prompt` are cozzle cards on every system.

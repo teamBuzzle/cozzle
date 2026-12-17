@@ -158,7 +158,7 @@ pub fn token() -> String {
 }
 
 /// CLI 실행 파일. 앱 실행 파일 옆에 있다.
-fn cli_path() -> Option<PathBuf> {
+pub fn cli_path() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "cozzle-cli.exe"
     } else {
@@ -511,6 +511,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         crate::logins::Secret {
             password: take("password"),
             totp: take("totp"),
+            seal: String::new(),
         }
     });
     Ok(Request {

@@ -117,13 +117,11 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
 
 1. The first time, choose a master password (at least 8 characters) and click **Create Vault**. It cannot be recovered; to start over, delete `~/.config/cozzle/logins.vault`.
 2. After each launch, enter it and click **Unlock**. Until then the logins are hidden, nothing is filled, and agent fills and saves answer that saved logins are locked.
-3. **Lock** closes it again. cozzle also locks it after 15 minutes without a fill or save, and when the computer wakes from sleep.
+3. **Lock** closes it again. cozzle also locks it after 15 minutes without a sign-in, fill or save (choose a longer time with **Lock saved logins after**), when the screen locks and when the computer wakes from sleep. On Linux, cozzle notices a screen lock only if the desktop reports it to systemd-logind, as GNOME and KDE Plasma do.
 
 [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows) explains why cozzle does not use the system password store there.
 
-> **Known problem**: On Windows, cozzle can refuse to fill a saved login, or not offer to save one. A refused fill names an extension script even when you have none. Type the login yourself until this is fixed.
-
-- An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and the agent never sees the password. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
+- An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and cozzle never gives the agent the password. An extension or user script you allowed can read what is filled on its pages, also one an agent asked you to add. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. It can also change or delete a login with `cozzle browser login edit` and `login delete`, and asks you each time. It can never read a saved password.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
 - With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits. The card sits above the page on every system; only a mouse click on **Allow** approves, so a page cannot approve it with forged key presses. The buttons answer only the request the card shows, and **Allow** is ignored for half a second after a new request takes the card. The same request while one is already waiting is refused.
@@ -134,7 +132,7 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
   - The bar appears when the page moves on, or when the password fields leave a page that stays. It waits while you type in the page and never takes the keyboard. It stays for up to two more pages of the same site, such as an email code step, and closes after 10 minutes. Nothing is saved until you click **Save**, so if it shows after a refused sign-up, click **Not now** or submit again; the newest submit replaces the bar.
   - Never offered: passwords that do not match, payment and card codes, PINs and one-time codes.
   - On Linux and Windows the bar also appears while the vault is locked or not created yet. **Save** then says so and the bar stays: unlock or create the vault in Settings, then click **Save** again. A sign-in to an account that is already saved shows no bar while the vault is locked, because cozzle cannot compare the password.
-  - No bar when an agent clicked, typed, filled or pressed keys on that page, ran `eval`, `tools` or `call` there, or when a user script or extension runs on it. A password that a script put in the field does not count; only one you typed or pasted does.
+  - No bar when an agent clicked, typed, filled or pressed keys on that page, or ran `eval`, `tools` or `call` there. A password that a script put in the field does not count; only one you typed or pasted does.
   - The password is read in a separate script world, which page scripts cannot reach: a WebKitGTK script world on Linux and a DevTools isolated world on Windows.
 
 ### Passkeys
@@ -168,19 +166,22 @@ A page's `alert`, `confirm` and `prompt` appear as a card under the address bar 
 
 ## Extensions and user scripts
 
-Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions**. Only what you choose yourself is installed. Agents have no command to install anything.[^extensions]
+Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions**. Before anything is installed, cozzle shows its name and the sites it can read and change, passwords included; click **Add** or **Cancel**. An agent can only ask.[^extensions]
 
 | Kind | Install | Where it applies |
 |---|---|---|
-| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab. macOS 15.4 or later and Windows; **Open** (toolbar popup) is macOS only. On Windows a policy that turns extensions off at start keeps them off for the run, and one pushed later drops the loaded extensions at once; until cozzle has confirmed what the browser profile runs, it fills and offers to save on no page |
+| Extension | **Install extension** → choose an extension folder, `.zip` or `.crx` | Every browser tab except [Chromium tabs](#chromium-tabs-optional). macOS 15.4 or later and Windows; **Open** (toolbar popup) is macOS only. On Windows a policy that turns extensions off at start keeps them off for the run, and one pushed later drops the loaded extensions at once |
 | User script | **Install script** → choose a `.user.js` file | Pages that match an `@match` line in the `// ==UserScript==` header and no `@exclude` or `@exclude-match` line. cozzle injects it after the document loads (DOMContentLoaded), also when the page has changed its address within the same site by then. All operating systems |
 
 - An extension with a toolbar action shows its popup with the **Open** button.
-- Installing an extension with the same name replaces the old one.
+- Installing an extension with the same name replaces the old one, after you agree again.
+- An extension or script you agreed to also runs on sign-in pages, and cozzle fills saved logins there. It can read what is in the fields, so add only what you trust.
+- Your consent is for the exact files. If another program changes an installed item or puts one in cozzle's folders, it stays off until you click **Review** and then **Allow**. Items installed before cozzle asked are off until you allow them once; one notification names them.
+- If cozzle doesn't fill a login because an item was added or changed outside cozzle, the message names it. Allow it in Settings → **Extensions**, or delete it and restart cozzle. If the message asks you to restart cozzle, an item changed while it ran. A question can also come up once for an item you allowed earlier: after you save your first login, or on Linux and Windows when the vault stayed locked since you allowed it.
 - Changes to on and off apply when you reload the page.
 - cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.
 
-Agents can only list them, with `cozzle browser extensions`. If a page looks different than expected, check the extensions you turned on first.
+An agent can list them with `cozzle browser extensions` and ask you to add, allow, turn off or delete one; only you decide. If a page looks different than expected, check the extensions you turned on first.
 
 ## Developer tools
 

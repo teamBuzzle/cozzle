@@ -127,6 +127,25 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 | Advanced › Shell | Shell | Login shell | Login shell, or a shell from `/etc/shells`. Choosing one adds a **Shell arguments** field |
 | Advanced › Shell | Scrollback | Default (10 MB) | Default (10 MB), 1,000 lines, 10,000 lines, 100,000 lines |
 
+### SSH logins
+
+**Terminal → SSH logins** keeps the servers you sign in to. Each row has **Connect** and icons for **SFTP**, **Test**, **Edit** and **Delete**. Point at an icon to see its name. **SFTP** opens the server's [files](Workspaces-and-Tabs.md#files-on-a-server). A tab opened with a saved login signs in on its own, even if another terminal is already connected to that server. In a remote folder, the panels then use the newest terminal's connection.[^ssh-logins]
+
+1. Click **Add**. To fill the form from a `Host` in `~/.ssh/config`, click **From SSH config**. cozzle only reads that file.
+2. Enter the host and user, and choose how to sign in.
+3. Click **Save**, then **Test**. The first time, a card shows the server's key fingerprint. Compare it with the server's and click **Allow**. The row shows **Sign-in works**.
+
+| Field | Values |
+|---|---|
+| Name | The name shown in the list and used by `cozzle ssh open` |
+| Host, Port, User | The server's address. The port is 22 when empty |
+| Sign in with | **Password**, **Key file** (with an optional passphrase) or **SSH agent**. |
+| Jump host (optional) | `user@host:port`. It signs in with your SSH config, key or agent, or you type its password in the terminal |
+
+- Changing the host, port, user or method of a login asks for the password again, because a saved secret never moves to another server.
+- If the server's key changed for a good reason, open **Edit** and click **Forget host key**. The next sign-in shows the new fingerprint.
+- Where the secrets are kept: [Security and Privacy](Security-and-Privacy.md#saved-ssh-logins).
+
 ## Language servers
 
 A language server is a program that gives the file editor code completion, go to definition and error marks for one language. The **Language Servers** category lists one server per language under **Servers**.[^lsp]
@@ -163,6 +182,7 @@ To install a server:
 | Browser engine | System web view | System web view or Chromium, for tabs opened after the next start. Macs with Apple silicon only. With Chromium chosen, **Chromium engine** shows the download size and has **Download**, **Remove** and **Licenses**. Key `browser.engine`. See [Browser](Browser.md#chromium-tabs-optional) |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
+| Lock saved logins after | 15 minutes | Linux and Windows. How long the vault stays open without a sign-in, fill or save: 15 minutes, 1 hour, 4 hours, or **Only on quit, sleep or screen lock**. Unlock the vault to change it. Key `browser.loginVaultLock` (`"15m"`, `"1h"`, `"4h"`, `"quit"`). All projects only; a longer time written into the file has no effect until you choose it here or allow `cozzle settings set` on the request card. With the vault locked, `cozzle settings set` shortens the time only in the file. `cozzle settings get browser.loginVaultLock` prints the time in use. See [Browser](Browser.md#saved-logins) |
 | Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too |
 | Advanced › Safe rendering | Automatic | Linux only. Turns on a WebKitGTK workaround for blank or crashing pages at the next launch: Automatic, On, Off. Key `browserSafeRendering`. See [Browser](Browser.md#linux-rendering). All projects only |
 
@@ -190,7 +210,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 ## Extensions
 
-Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
+Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). A view shows what an item can read and change before it is added; each row shows it too. An item that needs your consent has **Review** in place of the switch. To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
 
 ## Settings file
 
@@ -231,13 +251,14 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `<workspace root>/.cozzle/settings.json` | This project's settings. See [above](#your-settings-and-project-overrides) |
 | `~/.config/cozzle/session.json` | Workspaces, tabs, split view and sidebars to restore. See [Session restore](Getting-Started.md#session-restore) |
 | `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS, mode 600) |
-| `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | Installed extensions and user scripts, and the list of turned-off items |
+| `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 
 [^app]: [src/app.rs](../../src/app.rs), [src/settings_view.rs](../../src/settings_view.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^ssh-logins]: [src/ssh_logins.rs](../../src/ssh_logins.rs), [src/ssh_logins_view.rs](../../src/ssh_logins_view.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)
 [^lsp]: [src/lsp/servers.rs](../../src/lsp/servers.rs)

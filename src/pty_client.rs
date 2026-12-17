@@ -394,6 +394,20 @@ fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::proces
         .or_else(|_| command.creation_flags(flags).spawn())
 }
 
+/// Whether terminal `id` still runs in the host. Does not start a host.
+pub fn alive(id: u64) -> bool {
+    let ask = || -> Option<bool> {
+        std::fs::symlink_metadata(pty_proto::socket_path()?).ok()?;
+        let mut stream = connect().ok()?;
+        write_frame(&mut stream, &Frame::Json(json!({"t": "list"}))).ok()?;
+        match read_frame(&mut stream).ok()?? {
+            Frame::Json(v) => Some(v["ids"].as_array()?.iter().any(|i| i.as_u64() == Some(id))),
+            Frame::Data(_) => None,
+        }
+    };
+    ask().unwrap_or(false)
+}
+
 /// 보통으로 끝낼 때: 호스트의 터미널을 모두 닫는다. 호스트가 없으면 아무것도 하지 않는다.
 pub fn shutdown() {
     let Some(socket) = pty_proto::socket_path() else {
@@ -412,7 +426,8 @@ pub fn shutdown() {
 pub struct HostPty {
     pub tab: usize,
     pub attach: Option<u64>,
-    pub spawn: Spawn,
+    /// None: only join `attach`, and fail if it is gone.
+    pub spawn: Option<Spawn>,
     /// 다시 붙으면 쓰지 않는 복원 파일(새로 띄울 때만 셸이 읽고 지운다).
     pub cleanup: Option<PathBuf>,
 }
@@ -473,8 +488,8 @@ impl ByteSource for HostPty {
         let mut stream = connect()?;
         let grid = json!({"rows": viewport.rows(), "cols": viewport.columns()});
         let spawn = || {
-            let s = &self.spawn;
-            json!({
+            let s = self.spawn.as_ref().ok_or(io::ErrorKind::NotFound)?;
+            Ok::<_, io::Error>(json!({
                 "t": "spawn",
                 "program": s.program,
                 "argv": s.argv,
@@ -483,13 +498,14 @@ impl ByteSource for HostPty {
                 "input": s.input,
                 "rows": grid["rows"],
                 "cols": grid["cols"],
-            })
+            }))
         };
+        let shell = self.spawn.as_ref().map(|s| s.shell.clone()).unwrap_or_default();
         let first = match self.attach {
             Some(id) => {
                 json!({"t": "attach", "id": id, "rows": grid["rows"], "cols": grid["cols"]})
             }
-            None => spawn(),
+            None => spawn()?,
         };
         write_frame(&mut stream, &Frame::Json(first))?;
         let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
@@ -508,8 +524,8 @@ impl ByteSource for HostPty {
                         set_root(self.tab, &v);
                         break v["id"].as_u64();
                     }
-                    Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()))?,
-                    Some("fg") => *lock(&fg) = foreground(&v, &self.spawn.shell),
+                    Some("gone") => write_frame(&mut stream, &Frame::Json(spawn()?))?,
+                    Some("fg") => *lock(&fg) = foreground(&v, &shell),
                     Some("status") => set_status(self.tab, Some(&v)),
                     Some("error") => {
                         return Err(io::Error::other(
@@ -528,7 +544,6 @@ impl ByteSource for HostPty {
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
-        let shell = self.spawn.shell.clone();
         let writable = sink.clone();
         std::thread::Builder::new()
             .name("cozzle-pty-client".into())

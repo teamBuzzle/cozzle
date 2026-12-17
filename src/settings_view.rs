@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::settings::VaultLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum SettingsTab {
@@ -74,14 +75,16 @@ struct Section {
 /// 설정 값이 아닌 동작 줄. 범위 표시를 붙이지 않는다.
 const NOTIFY_TEST: &str = "notifyTest";
 const LOGINS: &str = "logins";
+const SSH_LOGINS: &str = "sshLogins";
 const SITE_DATA: &str = "siteData";
 const CHROMIUM: &str = "chromiumEngine";
 const CODEX_SKILL: &str = "codexSkill";
 const GEMINI_EXTENSION: &str = "geminiExtension";
 const AGENTS: &str = "agents";
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     NOTIFY_TEST,
     LOGINS,
+    SSH_LOGINS,
     SITE_DATA,
     CHROMIUM,
     CODEX_SKILL,
@@ -209,6 +212,13 @@ const SECTIONS: &[Section] = &[
             ),
         ],
     },
+    // Its own title and Add button, like the browser logins.
+    Section {
+        tab: SettingsTab::Terminal,
+        title: None,
+        advanced: false,
+        rows: &[(SSH_LOGINS, "ssh.title")],
+    },
     Section {
         tab: SettingsTab::Terminal,
         title: Some("app.terminal_settings.shell"),
@@ -247,6 +257,7 @@ const SECTIONS: &[Section] = &[
                 "browser.agentLoginConfirm",
                 "app.browser_settings.agent_login_confirm",
             ),
+            ("browser.loginVaultLock", "logins.vault.auto_lock"),
         ],
     },
     Section {
@@ -1443,6 +1454,9 @@ impl CozzleApp {
                 |s| s.browser.agent_login_confirm = !s.browser.agent_login_confirm,
                 cx,
             ),
+            // macOS keeps saved logins in the Keychain and has no vault.
+            "browser.loginVaultLock" if cfg!(all(target_os = "macos", not(test))) => return None,
+            "browser.loginVaultLock" => self.vault_lock_choice(title, s.vault_lock_in_use(), cx),
             // Systems without the engine show neither row.
             "browser.engine" if crate::chromium_engine::IS_AVAILABLE => self.choices(
                 key,
@@ -1456,6 +1470,7 @@ impl CozzleApp {
             #[cfg(chromium)]
             CHROMIUM => self.chromium_row(key, title, cx)?,
             LOGINS => self.logins_panel.clone().into_any_element(),
+            SSH_LOGINS => self.ssh_panel.clone().into_any_element(),
             SITE_DATA => self.site_data_row(key, title, cx),
             _ => return None,
         })
@@ -1598,6 +1613,68 @@ impl CozzleApp {
                 })
                 .collect()
         })
+    }
+
+    /// Auto-lock of the saved-login vault. Only an unlocked vault can take the choice, since the vault
+    /// keeps it; a longer time that someone wrote into the settings file is not shown as in use.
+    fn vault_lock_choice(&self, title: &'static str, current: VaultLock, cx: &Context<Self>) -> AnyElement {
+        let key = "browser.loginVaultLock";
+        let name = |lock: VaultLock| match lock {
+            VaultLock::Min15 => tr("logins.vault.auto_lock_15m"),
+            VaultLock::Hour1 => tr("logins.vault.auto_lock_1h"),
+            VaultLock::Hour4 => tr("logins.vault.auto_lock_4h"),
+            VaultLock::Quit => tr("logins.vault.auto_lock_quit"),
+        };
+        let policy = crate::policy::current();
+        let fixed = if policy.locks(key) {
+            Some(tr("policy.managed"))
+        } else if !crate::login_vault::shared().is_unlocked() {
+            Some(tr("logins.vault.auto_lock_unlock"))
+        } else {
+            None
+        };
+        if let Some(why) = fixed {
+            let hint = caption(why).into_any_element();
+            return row_frame(
+                key,
+                None,
+                self.row_label(key, title, Some(hint), None, cx),
+                div().opacity(0.5).child(popup_value(name(current))),
+            )
+            .into_any_element();
+        }
+        let hint = caption(tr("logins.vault.auto_lock_detail")).into_any_element();
+        let cap = policy.vault_lock_cap().unwrap_or(VaultLock::Quit);
+        self.choice(key, title, Some(hint), name(current), cx, move |_, _| {
+            let choices = VaultLock::ALL.into_iter().filter(|lock| *lock <= cap);
+            choices
+                .map(|lock| {
+                    let mark = if lock == current { "✓" } else { "  " };
+                    let pick = move |this: &mut CozzleApp, _: &mut Window, cx: &mut Context<CozzleApp>| {
+                        this.set_vault_lock(lock, cx)
+                    };
+                    item(format!("{mark}  {}", name(lock)), pick)
+                })
+                .collect()
+        })
+    }
+
+    /// The user chose how long the saved-login vault stays open. A command must ask the user first
+    /// when `lock` is longer than `Vault::approved`.
+    pub(super) fn set_vault_lock(&mut self, lock: VaultLock, cx: &mut Context<Self>) {
+        let approved = crate::logins::in_store(false, move || crate::login_vault::shared().approve(lock));
+        cx.spawn(async move |this, cx| {
+            let result = approved.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.change_settings(cx, |s| s.browser.login_vault_lock = lock),
+                Err(error) => {
+                    this.settings_error = Some(error);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Hour of the day for the automatic update check, or any time. A policy hour shows dimmed.
@@ -1824,7 +1901,8 @@ impl CozzleApp {
                 })
                 .when(on, |s| s.bg(theme::segment_on()))
                 .when(!on, |s| s.hover(|s| s.text_color(theme::text())))
-                .child(label);
+                // Text wraps only in a box of a set width.
+                .child(div().w_full().min_w(px(0.)).child(label));
             focusable(seg, &self.settings_focus(&id, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_save_target(to, cx)))
         };
@@ -2443,6 +2521,21 @@ mod ui_tests {
         if crate::app::system_shells().is_empty() {
             expected.insert(2, "terminalShell");
         }
+        // Tests have no open vault, and only an open one takes the choice.
+        expected.push("browser.loginVaultLock");
         assert_eq!(unchanged, expected);
+    }
+
+    /// The settings file changes only after the vault took the choice.
+    #[gpui_kit::test]
+    fn a_locked_vault_refuses_a_new_auto_lock(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let repo = test_ui::Repo::new("settings-vault-lock");
+        let app = settings_on(cx, &repo, SettingsTab::Browser);
+        let before = saved("browser.loginVaultLock");
+        app.act(cx, |a, _, cx| a.set_vault_lock(super::VaultLock::Quit, cx));
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.settings_error.is_some()));
+        assert_eq!(saved("browser.loginVaultLock"), before);
+        assert_eq!(app.read(cx, |a, _| a.settings.browser.login_vault_lock), super::VaultLock::Min15);
     }
 }

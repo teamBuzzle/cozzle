@@ -82,6 +82,7 @@ cozzle이 절대 보내지 않는 것:
 
 - 설정, 세션 상태, 로그, 캐시는 사용자 홈 폴더 아래의 일반 파일이에요. 파일별 표는 [보안과 개인정보](Security-and-Privacy-ko.md#디스크에-남는-것)에 있어요.
 - 저장된 브라우저 로그인: macOS에서는 비밀번호와 2단계 인증 비밀이 cozzle 자신의 항목(서비스 이름 `Cozzle Browser Login`)으로 키체인에 있어요. Linux와 Windows에서는 `~/.config/cozzle/logins.vault`에 있고, 마스터 비밀번호에서 Argon2id로 만든 키와 ChaCha20-Poly1305로 암호화돼요. cozzle은 저장한 비밀번호를 에이전트에게 주지 않아요.
+- 저장한 SSH 로그인: 같은 저장소를 쓰고, 키체인 서비스 이름은 `Cozzle SSH Login`이에요. 서버가 내가 허용한 호스트 키를 보인 뒤에만 시스템 `ssh`에 비밀값을 건네요([자세히](Security-and-Privacy-ko.md#저장한-ssh-로그인)).
 - 브라우저 쿠키와 사이트 데이터는 다른 브라우저처럼 운영체제의 웹 뷰 저장소에 남고, 사용자가 설정에서 지울 수 있어요.
 - 에이전트 동작의 로컬 감사 기록(기본 꺼짐)은 정책으로 강제로 켤 수 있어요. 어디로도 보내지 않아요. [조직에서 쓰기](For-Organizations-ko.md#감사-기록)를 보세요.
 
@@ -106,6 +107,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 | `allowedAgents` | cozzle이 연동할 에이전트를 제한해요 |
 | `extensions`, `userScripts` | 브라우저 확장과 사용자 스크립트를 꺼요 |
 | `savedLogins`, `agentLoginConfirm` | 저장된 로그인을 끄거나, 에이전트가 쓰기 전에 묻도록 강제해요 |
+| `loginVaultLock` | Linux·Windows에서 로그인 정보 보관함을 열어 두는 시간의 상한을 정해요 |
 | `editorAgentActions`, `designMode` | 코드나 페이지 선택을 에이전트에게 보내는 기능을 꺼요 |
 | `remoteWorkspaces` | 원격 폴더를 꺼요 |
 | `agentTabInput` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못하게 해요 |

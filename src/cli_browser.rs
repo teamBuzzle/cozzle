@@ -1,21 +1,24 @@
-//! `cozzle browser` commands for what the browser keeps: saved logins and site data. A secret comes only on stdin and is never printed.
+//! `cozzle browser` commands for what the browser keeps: saved logins, extensions, user scripts and site data.
+//! A secret comes only on stdin and is never printed.
 
 use serde_json::{Value, json};
 
 use super::approval::Caller;
 use super::commands::{Answer, Args};
 use super::*;
-use crate::logins;
+use crate::{extensions, logins};
 
 const EDIT: &str = "browser login edit --site <origin> --username <name> [--new-username <name>] [--note <text>] [--password-stdin [--totp-secret-stdin]]";
 const DELETE: &str = "browser login delete --site <origin> --username <name>";
 const NEVER: &str = "browser login never [--site <origin> [--off]]";
+const EXTENSIONS: &str = "browser extensions [install <absolute path> | enable|disable|remove <id>]";
 
 /// The commands this file answers; `browser_command` has the rest.
 pub(super) fn handles(args: &Args) -> bool {
     matches!(
         (args.word(1), args.word(2)),
         (Some("login"), Some("edit" | "delete" | "never"))
+            | (Some("extensions"), Some(_))
             | (Some("session"), Some("delete"))
             | (Some("clear-data"), _)
     )
@@ -37,6 +40,7 @@ impl CozzleApp {
         match (args.word(1), args.word(2)) {
             (Some("login"), Some("never")) => Answer::Now(never(args)),
             (Some("login"), _) => self.manage_login(args, caller, title, secret, reply, window, cx),
+            (Some("extensions"), _) => self.manage_extension(args, caller, title, reply, window, cx),
             (Some("session"), _) => {
                 let (Some(name), 4) = (args.word(3).map(str::to_owned), args.words.len()) else {
                     return Answer::Now(Err("browser session delete <name>".into()));
@@ -151,6 +155,81 @@ impl CozzleApp {
             Answer::Later
         })
     }
+
+    /// An extension or user script runs code on pages and can read what is filled there. So adding one or
+    /// turning it on only raises the view in Settings, where the user sees what it can read and agrees.
+    /// Turning one off or removing it asks on the request card, because it may be what protects the user.
+    fn manage_extension(
+        &mut self,
+        args: &Args,
+        caller: Caller,
+        title: String,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let (Some(verb @ ("install" | "enable" | "disable" | "remove")), Some(key), 4) =
+            (args.word(2), args.word(3).map(str::to_owned), args.words.len())
+        else {
+            return Answer::Now(Err(EXTENSIONS.into()));
+        };
+        if verb == "install" {
+            let path = PathBuf::from(key);
+            if !path.is_absolute() {
+                return Answer::Now(Err(EXTENSIONS.into()));
+            }
+            let staged = cx.background_spawn(async move { extensions::stage(&path) });
+            cx.spawn(async move |this, cx| {
+                let staged = staged.await;
+                let asked = this.update(cx, |this, cx| this.raise_extension(staged, cx));
+                reply.try_send(asked.unwrap_or_else(|e| Err(e.to_string()))).ok();
+            })
+            .detach();
+            return Answer::Later;
+        }
+        if verb == "enable" {
+            return Answer::Now(self.raise_extension(extensions::stage_installed(&key), cx));
+        }
+        let Some(seen) = extensions::installed(&key) else {
+            return Answer::Now(Err(extensions::UNKNOWN.into()));
+        };
+        let remove = verb == "remove";
+        let lines = vec![args.words[..3].join(" "), seen.0.clone(), key.clone()];
+        self.ask_first(args.words[..3].join(" "), title, lines, caller, reply, window, cx, move |_, reply, _, cx| {
+            // The user may have put another one in its place while the card waited.
+            if extensions::installed(&key).as_ref() != Some(&seen) {
+                return Answer::Now(Err("it changed while the user was asked; nothing was done".into()));
+            }
+            if remove {
+                let removed = extensions::remove_now(key.clone(), cx);
+                let reply = reply.clone();
+                cx.spawn(async move |_, _| {
+                    reply.try_send(removed.await.map(|()| extensions::list_json())).ok();
+                })
+                .detach();
+                return Answer::Later;
+            }
+            extensions::set_enabled(key.clone(), false, cx);
+            Answer::Now(extensions::last_error().map(|()| extensions::list_json()))
+        })
+    }
+
+    /// Shows the view in Settings and a notice that leads there. Answers at once: only the user decides.
+    fn raise_extension(&mut self, asking: Result<extensions::Asking, String>, cx: &mut Context<Self>) -> Result<Value, String> {
+        let (name, reads) = extensions::ask_for_agent(asking?, cx)?;
+        // Never under the pointer of a user who is at another page of Settings.
+        if !matches!(self.panel, Panel::Settings) {
+            self.settings_tab = SettingsTab::Extensions;
+        }
+        let root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
+        self.push_alert(
+            root.map(crate::notify::Target::Settings),
+            tr_args("ext.ask.add", &[("name", &name)]),
+            [tr("ext.ask.agent").to_owned()].into_iter().chain(reads).collect::<Vec<_>>().join(" · "),
+            false,
+        );
+        Ok(json!({ "asked": name, "next": "the user decides in Settings > Extensions; `cozzle browser extensions` shows the result" }))
+    }
 }
 
 /// The sites that are never offered to save a login. Only the offer changes, so it does not ask.
@@ -184,6 +263,10 @@ mod ui_tests {
             &["browser", "login", "delete", "--site", "https://a.test"],
             &["browser", "login", "delete", "--site", "https://gone.test", "--username", "me"],
             &["browser", "login", "never", "--off"],
+            &["browser", "extensions", "install", "relative.zip"],
+            &["browser", "extensions", "remove", "gone"],
+            &["browser", "extensions", "enable", "gone"],
+            &["browser", "extensions", "explode", "x"],
             &["browser", "session", "delete", "Bad Name"],
             &["browser", "clear-data", "now"],
         ] {
@@ -200,5 +283,29 @@ mod ui_tests {
             test_ui::settle(cx, app.window);
             assert!(rx.try_recv().expect("answered").unwrap_err().contains("declined"));
         }
+    }
+
+    /// `install` and `enable` never do it themselves, whatever the answer says.
+    #[gpui_kit::test]
+    fn an_extension_command_only_asks(cx: &mut TestAppContext) {
+        let test = concat!(module_path!(), "::an_extension_command_only_asks");
+        let Some(home) = crate::test_home::isolated(test) else { return };
+        let repo = Repo::new("cli-extension");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let script = home.join("x.user.js");
+        std::fs::write(&script, "// ==UserScript==\n// @name Offered\n// @match https://a.test/*\n// ==/UserScript==\n")
+            .expect("writes");
+        let path = script.to_string_lossy().into_owned();
+        let rx = app.command_later(cx, Some(tab), &["browser", "extensions", "install", &path]);
+        test_ui::settle(cx, app.window);
+        let asked = rx.try_recv().expect("answered at once").expect("asked");
+        assert_eq!(asked["asked"], "Offered");
+        assert!(app.read(cx, |a, _| a.asks.is_empty()), "no card that could allow it");
+        assert_eq!(crate::extensions::list_json()["userScripts"], serde_json::json!([]), "nothing is installed");
+        // One the user's other programs put there is off, and stays off until the user agrees.
+        let scripts = home.join(".config/cozzle/userscripts");
+        assert!(!scripts.join("offered.user.js").exists());
+        assert!(app.command(cx, Some(tab), &["browser", "extensions", "enable", "offered.user.js"]).is_err());
     }
 }

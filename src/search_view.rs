@@ -182,6 +182,13 @@ impl CozzleApp {
         self.start_search(generation, cx);
     }
 
+    /// Searches again when the last search failed, such as while the saved logins were locked.
+    pub(super) fn retry_search(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.search.result, Some(Err(_))) {
+            self.run_search(cx);
+        }
+    }
+
     fn start_search(&mut self, generation: u64, cx: &mut Context<Self>) {
         let options = self.search.options(cx);
         if options.query.text.is_empty() || self.workspaces.is_empty() {
@@ -563,7 +570,9 @@ impl CozzleApp {
                     ),
                 )
         });
+        let locked = self.locked_row("search-unlock", self.active_workspace, cx);
         let error = match &ui.result {
+            _ if locked.is_some() => locked.map(|row| div().child(row)),
             Some(Err(error)) => Some(
                 div()
                     .pl(px(24.))
@@ -1090,6 +1099,13 @@ mod ui_tests {
         app.act(cx, |a, _, _| a.search.regex = true);
         search(&app, cx, "(unclosed");
         assert!(app.read(cx, |a, _| matches!(a.search.result, Some(Err(_)))));
+        // What made it fail is gone.
+        app.act(cx, |a, _, cx| {
+            a.search.regex = false;
+            a.retry_search(cx);
+        });
+        test_ui::settle(cx, app.window);
+        assert!(app.read(cx, |a, _| matches!(a.search.result, Some(Ok(_)))));
     }
 
     #[gpui_kit::test]

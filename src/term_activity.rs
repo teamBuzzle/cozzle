@@ -191,10 +191,23 @@ impl<S: ByteSource> ByteSource for Tap<S> {
         viewport: Viewport,
     ) -> io::Result<Box<dyn ByteHandle>> {
         let inner = Box::new(self.inner).start(sink, viewport)?;
+        note_ssh_child(self.tab, inner.as_ref());
         Ok(Box::new(TapHandle {
             tab: self.tab,
             inner,
         }))
+    }
+}
+
+/// Tells the sign-in broker which process the app just started. A program that just got its own
+/// terminal leads the foreground group there, so that group's id is the process.
+fn note_ssh_child(tab: usize, handle: &dyn ByteHandle) {
+    let until = Instant::now() + std::time::Duration::from_secs(1);
+    while crate::ssh_auth::expects_child(tab) && Instant::now() < until {
+        if let Some(program) = handle.foreground() {
+            crate::ssh_auth::child_started(tab, program.pid());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
