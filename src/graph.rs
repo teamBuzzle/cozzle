@@ -334,7 +334,7 @@ pub fn compare(root: &Path, hash: &str, to: Option<&str>) -> Result<Vec<FileChan
         return Err(tr_args("graph.error.dash_arg", &[("name", &bad)]));
     }
     let output = ws_git::quiet_git(root)
-        .args(["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", hash])
+        .args(["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--numstat", "-z", hash])
         .args(to)
         .arg("--")
         .output()

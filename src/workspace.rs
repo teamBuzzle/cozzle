@@ -739,16 +739,15 @@ pub fn git_at(dir: &Path) -> Command {
     command
 }
 
-/// Read-only git for calls the user did not ask for. Nothing the repository's own config, attributes or
-/// hooks name is run, and nothing is fetched, missing objects included. Commits, pushes and checkouts the
+/// Read-only git for calls the user did not ask for. It runs no program that the repository's config named
+/// when it was read here, and fetches nothing, missing objects included. Commits, pushes and checkouts the
 /// user starts do not use this, because their hooks have to run.
 ///
 /// Git has no switch to leave out the repository's config, so each setting that can name a program is set
-/// here, where it wins over every config file. When the names cannot be read, the command fails.
+/// here, where it wins over every config file. When the names cannot be read, the command fails. Git inside
+/// a submodule does not get these settings: give `--ignore-submodules=dirty` to what compares the work tree.
 ///
-/// Older git: `GIT_NO_LAZY_FETCH` needs 2.45, but the empty `GIT_ALLOW_PROTOCOL` stops the same fetches on
-/// every version. `GIT_ATTR_SOURCE` needs 2.41; before it the drivers are still blanked by name.
-/// `safe.bareRepository` needs 2.38, and a driver name with `=` is blanked from 2.31 on.
+/// Full protection needs git 2.45.
 pub fn quiet_git(dir: &Path) -> Command {
     let mut command = git_at(dir);
     command
@@ -803,28 +802,16 @@ pub fn quiet_git(dir: &Path) -> Command {
         command.args(["-c", "cozzle could not read which programs the repository config names"]);
         return command;
     };
-    let mut by_env = 0;
     for (kind, name) in programs {
-        let keys: &[(&str, &str)] = match kind.as_str() {
-            "filter" => &[("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")],
+        let keys: &[&str] = match kind.as_str() {
+            "filter" => &["clean=", "smudge=", "process=", "required=false"],
             // `core.hooksPath` does not cover hooks that are set in the config.
-            "hook" => &[("enabled", "false")],
-            _ => &[("textconv", ""), ("command", "")],
+            "hook" => &["enabled=false"],
+            _ => &["textconv=", "command="],
         };
-        for (key, value) in keys {
-            let key = format!("{kind}.{name}.{key}");
-            // `-c` ends the key at the first `=`.
-            if key.contains('=') {
-                command.env(format!("GIT_CONFIG_KEY_{by_env}"), key);
-                command.env(format!("GIT_CONFIG_VALUE_{by_env}"), value);
-                by_env += 1;
-            } else {
-                command.arg("-c").arg(format!("{key}={value}"));
-            }
+        for key in keys {
+            command.arg("-c").arg(format!("{kind}.{name}.{key}"));
         }
-    }
-    if by_env > 0 {
-        command.env("GIT_CONFIG_COUNT", by_env.to_string());
     }
     command
 }
@@ -871,7 +858,12 @@ type Stamp = Vec<(PathBuf, Option<Vec<u8>>)>;
 fn config_stamp(dir: &Path) -> Option<Stamp> {
     // Git looks up from the real folder.
     let dir = dunce::canonicalize(dir).ok()?;
-    let (git_dir, common) = git_dirs(&dot_git(&dir)?)?;
+    let dot_git = dot_git(&dir)?;
+    // Git before 2.38 takes a folder that looks like a bare repository for one, with a config of its own.
+    if dir.ancestors().take_while(|d| Some(*d) != dot_git.parent()).any(|d| d.join("HEAD").exists()) {
+        return None;
+    }
+    let (git_dir, common) = git_dirs(&dot_git)?;
     let mut stamp = Stamp::new();
     for file in [common.join("config"), git_dir.join("config.worktree")] {
         let text = fs::read(&file).ok();
@@ -959,7 +951,7 @@ fn read_programs(dir: &Path) -> Option<Programs> {
 }
 
 /// Parses `git config -z --name-only` output: NUL-separated keys such as `filter.a=b.clean`. The name may be
-/// empty. None when one is no UTF-8: it could not be passed on as it is on every system.
+/// empty. None when one cannot be given to `-c`: it is no UTF-8, or holds `=`, where `-c` ends the key.
 fn parse_programs(out: &[u8]) -> Option<Programs> {
     let is_program = |key: &&[u8]| {
         let name = key.rsplit(|b| *b == b'.').next().unwrap_or_default();
@@ -974,6 +966,9 @@ fn parse_programs(out: &[u8]) -> Option<Programs> {
         if let Some((kind, rest)) = key.split_once('.')
             && let Some((name, _)) = rest.rsplit_once('.')
         {
+            if name.contains('=') {
+                return None;
+            }
             names.push((kind.to_owned(), name.to_owned()));
         }
     }
@@ -1639,6 +1634,7 @@ mod tests {
     #[test]
     fn a_name_that_is_no_text_stops_background_reads() {
         assert_eq!(parse_programs(b"filter.\xff.clean\0"), None);
+        assert_eq!(parse_programs(b"filter.x=y.clean\0"), None);
         // Other names may be anything, such as a branch from an old system.
         assert_eq!(parse_programs(b"branch.\xe9.merge\0filter.a.clean\0"), Some(vec![("filter".into(), "a".into())]));
         let named = Named::new("bytes");
@@ -1655,13 +1651,17 @@ mod tests {
     #[test]
     fn hooks_set_in_the_config_do_not_run() {
         let named = Named::new("hook");
-        for name in ["x", "", "a=b"] {
+        for name in ["x", "", "a b"] {
             let text = format!("[hook \"{name}\"]\n\tcommand = {}\n\tevent = reference-transaction\n", named.touch);
             named.append(&named.repo.join(".git/config"), text.as_bytes());
         }
         assert!(git(&named.repo, &["update-ref", "refs/heads/two", "HEAD"]).is_some());
         assert!(!named.ran());
-        // Plain git runs them from 2.54 on.
+        // Git before 2.54 runs none of them, so look at the settings too.
+        let command = quiet_git(&named.repo);
+        for setting in ["hook.x.enabled=false", "hook..enabled=false", "hook.a b.enabled=false"] {
+            assert!(command.get_args().any(|a| a == setting), "{setting}");
+        }
     }
 
     #[test]
@@ -1685,6 +1685,41 @@ mod tests {
         let change = Change { path: "sub".into(), code: 'M', staged: 'M', unstaged: ' ', orig: None };
         assert!(crate::scm::diff(&named.repo, &change, true).expect("reads").contains("Subproject commit"));
         assert!(!named.ran());
+    }
+
+    /// Every diff of the work tree leaves out what is changed inside a submodule.
+    #[test]
+    fn a_changed_file_in_a_submodule_runs_nothing() {
+        let named = Named::new("subdirty");
+        let lib = named.dir.join("lib");
+        named.init(&lib);
+        let url = lib.display().to_string();
+        let file = ["-c", "protocol.file.allow=always", "submodule"];
+        git_result(&named.repo, &[&file[..], &["add", "-q", &url, "sub"]].concat()).expect("adds");
+        git_result(&named.repo, &["commit", "-qm", "sub"]).expect("commits");
+        let tree = named.dir.join("tree");
+        git_result(&named.repo, &["worktree", "add", "-q", "-b", "side", &tree.display().to_string()]).expect("adds");
+        git_result(&named.repo, &["config", "branch.side.cozzlebase", "main"]).expect("sets");
+        git_result(&tree, &[&file[..], &["update", "-q", "--init"]].concat()).expect("updates");
+        for root in [&named.repo, &tree] {
+            let sub = root.join("sub");
+            let git_dir = PathBuf::from(git_result(&sub, &["rev-parse", "--absolute-git-dir"]).expect("reads"));
+            named.append(&git_dir.join("info/attributes"), b"* filter=x\n");
+            git_result(&sub, &["config", "filter.x.clean", &format!("{}; cat", named.touch)]).expect("sets");
+            // The same size, so that git has to compare what the files hold.
+            fs::write(sub.join("a.txt"), "jello\n").expect("writes");
+            git_result(root, &["diff", "HEAD"]).expect("plain git");
+            assert!(named.ran(), "plain git looks inside");
+            // It kept the result in the index of the submodule.
+            fs::write(sub.join("a.txt"), "cello\n").expect("writes");
+        }
+        assert_eq!(crate::graph::compare(&named.repo, "HEAD", None), Ok(Vec::new()));
+        assert!(!named.ran(), "compare");
+        let change = Change { path: "sub".into(), code: 'M', staged: ' ', unstaged: 'M', orig: None };
+        assert_eq!(crate::scm::diff(&named.repo, &change, false).as_deref(), Ok(""));
+        assert!(!named.ran(), "scm");
+        assert_eq!(crate::worktree::diff(&tree, false).as_deref(), Ok(""));
+        assert!(!named.ran(), "worktree");
     }
 
     /// A change that keeps the time and the size of the config is still seen.
@@ -2128,14 +2163,14 @@ mod tests {
     }
 
     #[test]
-    fn driver_names_keep_equals_and_spaces() {
-        let out = b"filter.x=y.clean\0filter.a b.smudge\0diff.t.textconv\0core.editor\0";
+    fn driver_names_keep_spaces() {
+        let out = b"filter.x.y.clean\0filter.a b.smudge\0diff.t.textconv\0core.editor\0";
         assert_eq!(
             parse_programs(out).expect("text"),
             vec![
                 ("diff".into(), "t".into()),
                 ("filter".into(), "a b".into()),
-                ("filter".into(), "x=y".into()),
+                ("filter".into(), "x.y".into()),
             ]
         );
     }
@@ -2162,10 +2197,9 @@ mod tests {
         let evil = evil.display().to_string();
         git_result(&repo, &["config", "log.showSignature", "true"]).unwrap();
         git_result(&repo, &["config", "gpg.program", &evil]).unwrap();
-        // A driver name with `=` used to slip past the `-c` blanking.
-        git_result(&repo, &["config", "filter.x=y.clean", &evil]).unwrap();
+        git_result(&repo, &["config", "filter.x y.clean", &evil]).unwrap();
         git_result(&repo, &["config", "diff.t.textconv", &evil]).unwrap();
-        fs::write(repo.join(".git/info/attributes"), "* filter=x=y diff=t\n").unwrap();
+        fs::write(repo.join(".git/info/attributes"), "* diff=t\n").unwrap();
         fs::write(repo.join("a.txt"), "changed").unwrap();
 
         let _ = read_repo(&dir, repo.clone());
@@ -2454,7 +2488,7 @@ mod prop_tests {
         fn git_output_parsers_never_panic(out in "[ MADRCU?!#a가é\0\t\n:.\\[\\],0-9/ref:hd-]{0,60}") {
             parse_status(&out);
             parse_hits(&out);
-            parse_programs(out.as_bytes()).expect("text");
+            let _ = parse_programs(out.as_bytes());
             parse_marks(Path::new("/w"), &out);
             for line in out.lines() {
                 parse_branch(line);

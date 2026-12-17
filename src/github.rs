@@ -929,7 +929,7 @@ pub fn pr_files(root: &Path, remote: &str, base: &str) -> Result<Vec<String>, St
 pub fn pr_file_diff(root: &Path, remote: &str, base: &str, path: &str) -> Result<String, String> {
     check_branch(root, base)?;
     let range = format!("refs/remotes/{remote}/{base}...HEAD");
-    let out = ask(root, &["diff", "--no-ext-diff", "--no-color", &range, "--", path])
+    let out = ask(root, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", &range, "--", path])
         .ok_or_else(|| tr("github.diff_failed").to_owned())?;
     let start = out.find("\n@@").map_or(out.len(), |i| i + 1);
     Ok(out[start..].to_owned())

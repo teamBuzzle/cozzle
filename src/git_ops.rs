@@ -325,13 +325,20 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
     finish(output)
 }
 
-/// What `name` (`refs/…`) holds at a push address. With the transports and the hardening of `quiet_fetch`.
+/// What `name` (`refs/…`) holds at a push address. With the transports and the hardening of `quiet_fetch`, unless
+/// the repository sets how git connects. Only for a push the user approved, which connects that way too.
 pub fn remote_hash(root: &Path, url: &str, name: &str) -> Result<String, String> {
     remote_hash_over(root, url, name, AUTO_TRANSPORTS)
 }
 
 fn remote_hash_over(root: &Path, url: &str, name: &str, transports: &[&str]) -> Result<String, String> {
-    let mut command = quiet_remote(root, transports)?;
+    let mut command = if connects_its_own_way(root) {
+        let mut command = ws_git::git_at(root);
+        command.env("GIT_TERMINAL_PROMPT", "0");
+        command
+    } else {
+        quiet_remote(root, transports)?
+    };
     command.args(build(&[Opt("ls-remote"), Opt("--upload-pack=git-upload-pack"), Val(url), Val(name)])?);
     let output = command.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let found = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1160,6 +1167,9 @@ mod tests {
         assert_eq!(held, run(&["rev-parse", "HEAD"]));
         assert!(read("refs/tags/v2", &["file"]).is_err());
         assert!(read(name, AUTO_TRANSPORTS).is_err(), "a local path is not opened by itself");
+        run(&["config", "http.proxy", "http://127.0.0.1:9"]);
+        assert_eq!(read(name, AUTO_TRANSPORTS), Ok(held.clone()), "the approved push connects that way too");
+        run(&["config", "--unset", "http.proxy"]);
         // Git refuses to push to a name that fits two.
         run(&["push", "-q", "origin", ":refs/heads/refs/tags/v1"]);
         repo.commit("a.txt", "two\n", "second");
@@ -1240,7 +1250,6 @@ mod tests {
             let name = format!("{}.proxy", key.split('.').next().expect("a section"));
             let error = quiet_fetch(&work).expect_err("stops");
             assert_eq!(error, tr_args("graph.error.own_connection", &[("key", &name)]));
-            assert!(remote_hash(&work, "https://git.example.invalid/a.git", "refs/heads/main").is_err());
             git(&work, &["config", "--unset", key]);
         }
         assert!(!connects_its_own_way(&work));
