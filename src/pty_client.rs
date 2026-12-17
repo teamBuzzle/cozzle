@@ -418,15 +418,28 @@ pub fn shutdown() {
     if std::fs::symlink_metadata(&socket).is_err() {
         return;
     }
-    let is_shared = pty_proto::read_endpoint().is_some();
-    if is_shared {
-        let mine: Vec<u64> = lock(&SESSIONS).iter().flat_map(HashMap::values).copied().collect();
-        for id in mine {
-            let _ = connect().and_then(|mut stream| end_session(&mut stream, id));
+    // The main thread waits here, so a host that does not answer must not hold the quit.
+    within(Duration::from_secs(1), || {
+        let is_shared = pty_proto::read_endpoint().is_some();
+        if is_shared {
+            let mine: Vec<u64> = lock(&SESSIONS).iter().flat_map(HashMap::values).copied().collect();
+            for id in mine {
+                let _ = connect().and_then(|mut stream| end_session(&mut stream, id));
+            }
+        } else if let Ok(mut stream) = connect() {
+            let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
         }
-    } else if let Ok(mut stream) = connect() {
-        let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
-    }
+    });
+}
+
+/// Runs `work` on a thread and waits for it, but no longer than `limit`.
+fn within(limit: Duration, work: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _done = done;
+        work();
+    });
+    let _ = finished.recv_timeout(limit);
 }
 
 /// Ends terminal `id` over a new connection: the tab's own one writes on a thread that the quit may cut off.
@@ -1035,6 +1048,23 @@ mod tests {
         let kept = vec![Frame::Json(json!({"t": "attached"})), Frame::Data(vec![b'x'; 2 * 1024 * 1024])];
         assert_eq!(host(kept), [attach.clone(), ("kill".to_owned(), None)]);
         assert_eq!(host(vec![Frame::Json(json!({"t": "gone"}))]), [attach]);
+    }
+
+    #[test]
+    fn a_host_that_does_not_answer_holds_the_quit_only_for_the_limit() {
+        let (mut app, host) = UnixStream::pair().unwrap();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let silent = std::thread::spawn(move || {
+            let _ = held.recv_timeout(Duration::from_secs(10));
+            drop(host);
+        });
+        let started = Instant::now();
+        within(Duration::from_millis(100), move || {
+            let _ = read_frame(&mut app);
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = release.send(());
+        silent.join().unwrap();
     }
 
     #[test]
