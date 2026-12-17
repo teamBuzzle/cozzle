@@ -377,8 +377,11 @@ fn answer_to_status_query(dir: &Path, token: &str, program: &Path) -> String {
 #[test]
 fn status_query_is_answered_only_for_claude_code() {
     let root = std::env::temp_dir().join(format!("cozzle-pty-osc-{}", std::process::id()));
-    let (_host, dir, token) = start_host(&root);
+    // A host ends with its last terminal, so each shell gets its own.
+    let (host, dir, token) = start_host(&root);
     assert!(answer_to_status_query(&dir, &token, Path::new("/bin/sh")).starts_with("ok."));
+    drop(host);
+    let (_host, dir, token) = start_host(&root);
     let claude = root.join("claude");
     std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
     let read = answer_to_status_query(&dir, &token, &claude);
