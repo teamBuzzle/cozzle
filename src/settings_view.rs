@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::*;
+use crate::menu::DrawnAs as _;
 use crate::settings::VaultLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -875,7 +876,7 @@ impl CozzleApp {
         let below: Vec<AnyElement> = hint.into_iter().chain(self.scope_tag(key, cx)).collect();
         row_frame(key, focus, div().child(title), value).when(!below.is_empty(), |row| {
             let lines = div().w_full().flex().flex_col().gap(px(2.)).children(below);
-            row.flex_wrap().gap_y(px(2.)).child(lines.debug_selector(|| format!("settings-below-{key}")))
+            row.flex_wrap().gap_y(px(2.)).child(lines.drawn_as(|| format!("settings-below-{key}")))
         })
     }
 
@@ -893,7 +894,7 @@ impl CozzleApp {
         let place = Rc::new(Cell::new(Bounds::default()));
         let probe = place.clone();
         let value = popup_value(value)
-            .debug_selector(|| format!("settings-value-{key}"))
+            .drawn_as(|| format!("settings-value-{key}"))
             .relative()
             .child(canvas(move |b, _, _| probe.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
         self.choice_row(key, Some(&self.settings_focus(key, cx)), title, hint, value, cx)
@@ -1656,7 +1657,7 @@ impl CozzleApp {
         };
         if let Some(why) = fixed {
             let hint = caption(why).into_any_element();
-            let value = popup_value(name(current)).opacity(0.5).debug_selector(|| format!("settings-value-{key}"));
+            let value = popup_value(name(current)).opacity(0.5).drawn_as(|| format!("settings-value-{key}"));
             return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("logins.vault.auto_lock_detail")).into_any_element();
@@ -1706,7 +1707,7 @@ impl CozzleApp {
         };
         if crate::policy::current().locks(key) {
             let hint = caption(tr("policy.managed")).into_any_element();
-            let value = popup_value(name(current)).opacity(0.5).debug_selector(|| format!("settings-value-{key}"));
+            let value = popup_value(name(current)).opacity(0.5).drawn_as(|| format!("settings-value-{key}"));
             return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("app.settings.update_hour_detail")).into_any_element();
@@ -2546,8 +2547,9 @@ mod ui_tests {
             a.settings_search.update(cx, |s, cx| s.set_value("updateHour", window, cx));
         });
         let drawn = |cx: &mut TestAppContext, name: &'static str| {
-            let mut cx = VisualTestContext::from_window(app.window, cx);
-            cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn"))
+            test_ui::DRAWN.with_borrow_mut(|drawn| drawn.clear());
+            test_ui::settle(cx, app.window);
+            test_ui::DRAWN.with_borrow(|drawn| drawn.get(name).copied()).unwrap_or_else(|| panic!("{name} is not drawn"))
         };
         let value = drawn(cx, "settings-value-updateHour");
         for by_keyboard in [true, false] {
@@ -2559,7 +2561,8 @@ mod ui_tests {
             }
             test_ui::settle(cx, app.window);
             assert!(app.read(cx, |a, _| a.menu.is_some()), "by_keyboard: {by_keyboard}");
-            let menu = drawn(cx, "menu");
+            // Marks lie inside the border, which is 1 wide.
+            let menu = drawn(cx, "menu").dilate(px(1.));
             assert!(value.bottom() <= menu.top(), "{menu:?} covers {value:?}");
             assert_eq!(menu.right(), value.right());
             assert_eq!(drawn(cx, "menu-label-0").left(), drawn(cx, "menu-label-1").left());

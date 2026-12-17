@@ -254,7 +254,7 @@ pub fn render<T: 'static>(
                 let disabled = *disabled;
                 let picked = menu.selected == Some(i);
                 let checked = *checked;
-                let text = div().debug_selector(|| format!("menu-label-{i}")).child(label.clone());
+                let text = div().drawn_as(|| format!("menu-label-{i}")).child(label.clone());
                 div()
                     .id(("menu-item", i))
                     .h(px(24.))
@@ -318,7 +318,7 @@ pub fn render<T: 'static>(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
-        .debug_selector(|| "menu".into())
+        .drawn_as(|| "menu".into())
         .min_w(px(200.))
         // 글꼴 목록처럼 길면 스크롤한다.
         .max_h(px(420.))
@@ -353,6 +353,26 @@ pub fn render<T: 'static>(
         .with_priority(1)
         .into_any_element()
 }
+
+/// Lets a test read where an element was drawn (`test_ui::DRAWN`). gpui's `debug_selector` records
+/// nothing in release builds, and CI runs the tests in one.
+pub(crate) trait DrawnAs: ParentElement + Sized {
+    #[cfg(not(test))]
+    fn drawn_as(self, _: impl FnOnce() -> String) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn drawn_as(self, name: impl FnOnce() -> String) -> Self {
+        let name = name();
+        let note = move |bounds, _: &mut Window, _: &mut App| {
+            crate::app::test_ui::DRAWN.with_borrow_mut(|drawn| drawn.insert(name, bounds));
+        };
+        self.child(canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+    }
+}
+
+impl<E: ParentElement> DrawnAs for E {}
 
 /// 파일 관리자에서 보기. 운영체제마다 부르는 이름이 다르다.
 pub fn reveal_label() -> &'static str {
