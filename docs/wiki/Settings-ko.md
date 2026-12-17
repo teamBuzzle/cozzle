@@ -127,6 +127,25 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요
 | 고급 › 셸 | 셸 | 로그인 셸 | 로그인 셸, `/etc/shells`의 셸. 고르면 **셸 인자** 칸이 생겨요 |
 | 고급 › 셸 | 스크롤백 | 기본 (10MB) | 기본 (10MB), 1천 줄, 1만 줄, 10만 줄 |
 
+### SSH 로그인
+
+**터미널 → SSH 로그인**에 접속하는 서버를 저장해요. 줄마다 **연결**과 **SFTP**, **테스트**, **고치기**, **지우기** 아이콘이 있어요. 아이콘에 포인터를 올리면 이름이 나와요. **SFTP**는 [서버의 파일](Workspaces-and-Tabs-ko.md#서버-파일-주고받기)을 열어요. 저장한 로그인으로 연 탭은 다른 터미널이 그 서버에 이미 연결돼 있어도 따로 로그인해요. 원격 폴더의 패널은 가장 나중에 연 터미널의 연결을 써요.[^ssh-logins]
+
+1. **추가**를 눌러요. **SSH 설정에서 고르기**를 누르면 `~/.ssh/config`의 `Host`로 칸을 채울 수 있어요. cozzle은 이 파일을 읽기만 해요.
+2. 호스트와 사용자를 적고 로그인 방법을 골라요.
+3. **저장**을 누르고 **테스트**를 눌러요. 처음에는 서버 키의 지문이 카드로 나와요. 서버의 지문과 같으면 **허용**을 눌러요. 줄에 **로그인 확인됨**이 보이면 끝이에요.
+
+| 칸 | 값 |
+|---|---|
+| 이름 | 목록에 보이고 `cozzle ssh open`에 쓰는 이름 |
+| 호스트, 포트, 사용자 | 서버 주소. 포트를 비우면 22 |
+| 로그인 방법 | **비밀번호**, **키 파일**(암호 문구는 선택), **SSH 에이전트**. |
+| 점프 호스트(선택 사항) | `user@host:port`. 내 SSH 설정, 키, 에이전트로 로그인하거나, 비밀번호를 터미널에 직접 입력해요 |
+
+- 호스트, 포트, 사용자, 로그인 방법을 바꾸면 비밀번호를 다시 입력해요. 저장한 비밀값은 다른 서버로 옮겨 가지 않아요.
+- 서버 키가 바뀐 이유를 알고 있으면 **고치기**에서 **호스트 키 잊기**를 눌러요. 다음 로그인 때 새 지문이 나와요.
+- 비밀값을 두는 곳은 [보안과 개인정보](Security-and-Privacy-ko.md#저장한-ssh-로그인)에 있어요.
+
 ## 언어 서버
 
 언어 서버는 파일 편집기에서 언어마다 코드 완성, 정의로 이동, 오류 표시를 맡는 프로그램이에요. **언어 서버** 분류의 **언어별 서버**에 언어마다 서버가 한 줄씩 있어요.[^lsp]
@@ -163,6 +182,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요
 | 브라우저 엔진 | 시스템 웹뷰 | 시스템 웹뷰나 Chromium. 다시 켠 뒤 여는 탭부터 적용돼요. Apple 실리콘 Mac에서만 보여요. Chromium을 고르면 **Chromium 엔진** 줄에 내려받을 용량과 **내려받기**, **제거**, **라이선스**가 보여요. 키는 `browser.engine`이에요. [브라우저](Browser-ko.md#chromium-탭-선택)를 보세요 |
 | 로그인 정보 | | 저장한 로그인과 **추가**. Linux·Windows에서는 먼저 보관함 마스터 비밀번호와 **보관함 만들기** 또는 **열기**, 그리고 **잠그기**. [브라우저](Browser-ko.md#저장한-로그인) |
 | 에이전트가 로그인 정보를 쓸 때 묻기 | 켜짐 | 켜고 끌 때의 차이는 ⓘ에 있어요 |
+| 로그인 정보 보관함 자동 잠금 | 15분 | Linux·Windows만. 접속·채우기·저장 없이 보관함을 열어 두는 시간이에요: 15분, 1시간, 4시간, **종료·잠자기·화면 잠금 때만**. 보관함을 열어야 바꿀 수 있어요. 키 `browser.loginVaultLock`(`"15m"`, `"1h"`, `"4h"`, `"quit"`). 모든 프로젝트에서만. 파일에 더 긴 시간을 적어도 여기서 고르거나 `cozzle settings set` 요청을 카드에서 허용하기 전에는 적용하지 않아요. 보관함이 잠겨 있을 때 `cozzle settings set`으로 줄이면 파일에서만 줄어요. `cozzle settings get browser.loginVaultLock`은 실제로 적용되는 시간을 보여줘요. [브라우저](Browser-ko.md#저장한-로그인) |
 | 고급 › 사이트 데이터 | | **지우기…** → **모두 지우기**. 모든 사이트의 로그인이 풀려요. [별도 브라우저 세션](Browser-ko.md#별도-세션)의 로그인도 풀려요 |
 | 고급 › 안전한 렌더링 | 자동 | Linux만. 페이지가 비거나 꺼질 때 쓰는 WebKitGTK 우회책을 다음 실행부터 켜요: 자동, 켜기, 끄기. 키 `browserSafeRendering`. [브라우저](Browser-ko.md#linux-렌더링). 모든 프로젝트에서만 |
 
@@ -190,7 +210,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 아래 �
 
 ## 확장
 
-브라우저 확장(폴더, `.zip`, `.crx`)과 사용자 스크립트(`.user.js`)를 설치하고, 켜고 끄고, 지워요. 지우기는 **삭제**를 누른 뒤 **정말 삭제**로 한 번 더 확인해요. 확장은 macOS 15.4 이상과 Windows에서 돌아가요. Linux 웹뷰는 확장을 불러오지 못해요. [브라우저](Browser-ko.md#확장과-사용자-스크립트)[^extensions]
+브라우저 확장(폴더, `.zip`, `.crx`)과 사용자 스크립트(`.user.js`)를 설치하고, 켜고 끄고, 지워요. 추가하기 전에 무엇을 읽고 바꿀 수 있는지 보여 주고, 각 줄에도 나와요. 동의가 필요한 항목에는 스위치 대신 **확인**이 있어요. 지우기는 **삭제**를 누른 뒤 **정말 삭제**로 한 번 더 확인해요. 확장은 macOS 15.4 이상과 Windows에서 돌아가요. Linux 웹뷰는 확장을 불러오지 못해요. [브라우저](Browser-ko.md#확장과-사용자-스크립트)[^extensions]
 
 ## 설정 파일
 
@@ -231,13 +251,14 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 아래 �
 | `<워크스페이스 루트>/.cozzle/settings.json` | 이 프로젝트 설정. [위](#내-설정과-프로젝트-값) |
 | `~/.config/cozzle/session.json` | 다시 켤 때 복원할 워크스페이스·탭·화면 나누기·사이드바. [세션 복원](Getting-Started-ko.md#세션-복원) |
 | `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS, 권한 600) |
-| `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록 |
+| `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
 | `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | cozzle 터미널용 `cozzle` 명령 링크 |
 
 [^app]: [src/app.rs](../../src/app.rs), [src/settings_view.rs](../../src/settings_view.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
+[^ssh-logins]: [src/ssh_logins.rs](../../src/ssh_logins.rs), [src/ssh_logins_view.rs](../../src/ssh_logins_view.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)
 [^lsp]: [src/lsp/servers.rs](../../src/lsp/servers.rs)

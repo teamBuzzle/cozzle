@@ -68,8 +68,6 @@ sha2 = "0.11"
 unicode-properties = "0.1.3"
 # Verifies the release signature on SHA256SUMS.txt (ed25519). Already in the tree through rustls.
 ring = { version = "0.17", default-features = false }
-# 로그인 정보의 2단계 인증 코드(HMAC-SHA1). 이미 다른 의존성이 쓰는 판이다.
-sha1_smol = "1.0.1"
 # 에이전트가 넘긴 비밀번호를 다 쓴 뒤 메모리에서 지운다. 이미 의존 트리에 있는 판이다.
 zeroize = "1.9"
 # Derives the saved-login vault key from the master password on Linux and Windows (login_vault.rs).
@@ -131,8 +129,10 @@ shot = ["gpui-cn/test-support"]
 # `--features chromium-engine,cef/dox` type-checks without them.
 chromium-engine = ["dep:cef"]
 
+# `rustix` opens files below an open folder without following links (`safe_dir`). Already in Cargo.lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 # Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
 # (`js_dialogs_gtk`, WebKitGTK 2.40+), in the versions wry already uses; `png` writes the capture and
@@ -145,7 +145,7 @@ gtk = "0.18"
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
 # process checks (`pty_proto::alive`, `pty_host::front`). Already in the dependency tree.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
 # DevTools protocol calls for the isolated script world (`browser_world_win`). Same versions wry uses.
 webview2-com = "0.38"
 windows = "0.61"

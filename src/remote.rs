@@ -15,12 +15,14 @@ use crate::sessions::shell_quote;
 pub struct Target {
     pub user: Option<String>,
     pub host: String,
+    /// From `host:port:/path`; None leaves it to the ssh config.
+    pub port: Option<u16>,
     /// Absolute path, `~` or `~/...`.
     pub path: String,
 }
 
 /// User and host names: plain words only, never starting with `-` (ssh would read an option).
-fn word_ok(word: &str) -> bool {
+pub fn word_ok(word: &str) -> bool {
     !word.is_empty()
         && !word.starts_with('-')
         && word
@@ -45,10 +47,18 @@ fn path_ok(path: &str) -> bool {
 }
 
 impl Target {
-    /// Parses `[user@]host[:path]`. A missing path is the remote home. Errors are locale keys.
+    /// Parses `[user@]host[:port][:path]`. A missing path is the remote home. Errors are locale keys.
     pub fn parse(text: &str) -> Result<Target, &'static str> {
         let text = text.trim();
         let (dest, path) = text.split_once(':').unwrap_or((text, "~"));
+        // Digits after the host are a port: a path starts with `/` or `~`.
+        let (port, path) = if path.starts_with(|c: char| c.is_ascii_digit()) {
+            let (port, path) = path.split_once(':').unwrap_or((path, "~"));
+            let port = port.parse().ok().filter(|p| *p > 0).ok_or("remote.error.invalid")?;
+            (Some(port), path)
+        } else {
+            (None, path)
+        };
         let path = path.trim_end_matches('/');
         let path = if path.is_empty() {
             if text.contains(":/") { "/" } else { "~" }
@@ -65,16 +75,29 @@ impl Target {
         Ok(Target {
             user: user.map(str::to_owned),
             host: host.to_owned(),
+            port,
             path: path.to_owned(),
         })
     }
 
     /// What ssh connects to: `user@host` or a config alias.
-    pub fn destination(&self) -> String {
+    fn ssh_host(&self) -> String {
         match &self.user {
             Some(user) => format!("{user}@{}", self.host),
             None => self.host.clone(),
         }
+    }
+
+    /// `ssh_host` with the port, if one was given. Names the connection in paths, messages and `parse`.
+    pub fn destination(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.ssh_host()),
+            None => self.ssh_host(),
+        }
+    }
+
+    fn port_args(&self) -> Vec<String> {
+        self.port.map_or_else(Vec::new, |p| vec!["-p".to_owned(), p.to_string()])
     }
 
     /// The saved form, read back by `parse`.
@@ -101,20 +124,18 @@ impl Target {
         Some(self.root_in(&base_dir()?))
     }
 
-    /// What the remote shell runs: go to the folder, then become the user's login shell.
+    /// What the remote shell runs: go to the folder, then become the user's login shell. None for the
+    /// home folder, where ssh opens the server's own shell: that also works where no POSIX shell runs.
     /// The path is single-quoted; only a leading `~/` stays outside the quotes so it expands.
-    pub fn remote_command(&self) -> String {
-        let cd = if self.path == "~" {
-            None
-        } else if let Some(rest) = self.path.strip_prefix("~/") {
-            Some(format!("~/{}", shell_quote(rest)))
-        } else {
-            Some(shell_quote(&self.path))
-        };
-        match cd {
-            Some(dir) => format!("cd -- {dir} && exec \"$SHELL\" -l"),
-            None => "exec \"$SHELL\" -l".to_owned(),
+    pub fn remote_command(&self) -> Option<String> {
+        if self.path == "~" {
+            return None;
         }
+        let dir = match self.path.strip_prefix("~/") {
+            Some(rest) => format!("~/{}", shell_quote(rest)),
+            None => shell_quote(&self.path),
+        };
+        Some(format!("cd -- {dir} && exec \"$SHELL\" -l"))
     }
 
     /// Arguments after `ssh`. `--` ends the options before the destination; host key checking is left
@@ -130,7 +151,25 @@ impl Target {
                 args.extend(["-o".to_owned(), option]);
             }
         }
-        args.extend(["--".to_owned(), self.destination(), self.remote_command()]);
+        args.extend(self.port_args());
+        args.extend(["--".to_owned(), self.ssh_host()]);
+        args.extend(self.remote_command());
+        args
+    }
+
+    /// Arguments after `ssh` that run the server's SFTP program. `control`: join the terminals' connection
+    /// if there is one, and never become it.
+    fn sftp_args(&self, control: Option<&Path>) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut options = vec!["ConnectTimeout=10".to_owned(), "ServerAliveInterval=15".to_owned()];
+        if let Some(path) = control {
+            options.extend(["ControlMaster=no".to_owned(), format!("ControlPath={}", path.display())]);
+        }
+        for option in options {
+            args.extend(["-o".to_owned(), option]);
+        }
+        args.extend(self.port_args());
+        args.extend(["-s".to_owned(), "--".to_owned(), self.ssh_host(), "sftp".to_owned()]);
         args
     }
 
@@ -157,9 +196,10 @@ impl Target {
         for option in options {
             args.extend(["-o".to_owned(), option]);
         }
+        args.extend(self.port_args());
         args.extend([
             "--".to_owned(),
-            self.destination(),
+            self.ssh_host(),
             format!("sh -c {}", shell_quote(script)),
         ]);
         args
@@ -274,6 +314,9 @@ pub fn base_dir() -> Option<PathBuf> {
 }
 
 fn control_path(target: &Target) -> Option<PathBuf> {
+    if as_on_windows() {
+        return None;
+    }
     #[cfg(unix)]
     return crate::pty_proto::private_dir()
         .ok()
@@ -283,6 +326,59 @@ fn control_path(target: &Target) -> Option<PathBuf> {
         let _ = target;
         None
     }
+}
+
+/// ssh options, before any others, for a terminal on `target` that a card or click allowed. It never joins a
+/// shared connection: that is found by the address asked for, and may have been made when the ssh config led
+/// elsewhere. It takes its place instead, so that the panels read and write where this terminal is. The
+/// terminals on the old one go on.
+/// Can wait for ssh, so never call it on the UI thread.
+pub fn own_connection(target: &Target) -> [String; 2] {
+    own_connection_at(control_path(target).as_deref())
+}
+
+/// Nothing new joins the shared connection of `target`. What runs on it goes on.
+/// Can wait for ssh, so never call it on the UI thread.
+pub fn stop_sharing(target: &Target) {
+    if let Some(path) = control_path(target).filter(|path| path.symlink_metadata().is_ok()) {
+        stop_sharing_at(&path);
+    }
+}
+
+fn stop_sharing_at(control: &Path) {
+    ask_to_stop(control);
+    // Also when that failed: nothing may stay on the old one.
+    let _ = std::fs::remove_file(control);
+}
+
+/// Tells the ssh behind a shared connection to take no more sessions and to free the path.
+fn ask_to_stop(control: &Path) {
+    use std::process::Stdio;
+    let mut ssh = crate::background::command("ssh");
+    ssh.args(["-F", "none", "-O", "stop", "-S"]).arg(control).args(["--", "shared"]);
+    let Ok(mut ssh) = ssh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while matches!(ssh.try_wait(), Ok(None)) {
+        if std::time::Instant::now() > until {
+            // Something that does not answer.
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn own_connection_at(control: Option<&Path>) -> [String; 2] {
+    let is_there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let is_free = control.is_some_and(|path| {
+        if is_there(path) {
+            stop_sharing_at(path);
+        }
+        // ssh prints an error for a path that is in use.
+        !is_there(path)
+    });
+    ["-o".to_owned(), if is_free { "ControlMaster=yes" } else { "ControlPath=none" }.to_owned()]
 }
 
 /// The ssh program and arguments for a terminal on `target`.
@@ -295,10 +391,35 @@ pub fn exec_command(target: &Target, script: &str) -> Vec<String> {
     target.exec_args(control_path(target).as_deref(), script)
 }
 
+/// The ssh arguments for SFTP with `target`, over the terminals' connection where there is one.
+pub fn sftp_command(target: &Target) -> Vec<String> {
+    target.sftp_args(control_path(target).as_deref())
+}
+
+/// Whether ssh works here as on Windows: it neither reports host keys nor shares a connection. Debug
+/// builds can pretend, so that this way can be tried on any system.
+pub fn as_on_windows() -> bool {
+    cfg!(windows) || cfg!(debug_assertions) && std::env::var_os("COZZLE_SSH_AS_ON_WINDOWS").is_some()
+}
+
+/// How `cozzle-cli remote-git` signs in where ssh cannot share the terminal's connection
+/// (`ssh_auth::ride`): program, options and environment as JSON. It holds no secret.
+pub const RIDE: &str = "COZZLE_SSH_RIDE";
+
+#[allow(dead_code)] // the app writes it and `cozzle-cli` reads it
+pub fn ride_json(program: &Path, options: &[String], env: &[(String, String)]) -> String {
+    serde_json::json!([program.to_string_lossy(), options, env]).to_string()
+}
+
+#[allow(dead_code)]
+pub fn parse_ride(text: &str) -> Option<(String, Vec<String>, Vec<(String, String)>)> {
+    serde_json::from_str(text).ok()
+}
+
 /// Asks the local ssh whether it accepts the destination (config aliases included). No network.
 pub fn check(target: &Target) -> Result<(), &'static str> {
     let status = crate::background::command("ssh")
-        .args(["-G", "--", &target.destination()])
+        .args(["-G", "--", &target.ssh_host()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -332,6 +453,18 @@ mod tests {
         assert_eq!(t.spec(), "me@box.local:/srv/app");
         assert_eq!(Target::parse(&t.spec()), Ok(t.clone()));
         assert_eq!(t.name(), "box.local:app");
+        // A port comes between the host and the path.
+        let port = Target::parse("me@box:2222:/srv/app").unwrap();
+        assert_eq!((port.port, port.path.as_str()), (Some(2222), "/srv/app"));
+        assert_eq!(port.destination(), "me@box:2222");
+        assert_eq!(Target::parse(&port.spec()), Ok(port.clone()));
+        let args = port.exec_args(None, "true");
+        assert!(args.windows(2).any(|w| w == ["-p", "2222"]) && args.contains(&"me@box".to_owned()));
+        assert_eq!(locate_in(Path::new("/b"), &port.root_in(Path::new("/b"))), Some(port));
+        assert_eq!(Target::parse("box:2222").unwrap().path, "~");
+        for bad in ["box:0", "box:70000", "box:22x:/a"] {
+            assert!(Target::parse(bad).is_err(), "{bad}");
+        }
         // An alias alone is the remote home.
         let home = Target::parse("dev").unwrap();
         assert_eq!((home.user, home.path.as_str()), (None, "~"));
@@ -365,10 +498,12 @@ mod tests {
     #[test]
     fn quotes_the_remote_command() {
         let t = Target::parse("h:/srv/it's here").unwrap();
-        assert_eq!(t.remote_command(), r#"cd -- '/srv/it'\''s here' && exec "$SHELL" -l"#);
+        assert_eq!(t.remote_command().unwrap(), r#"cd -- '/srv/it'\''s here' && exec "$SHELL" -l"#);
         let t = Target::parse("h:~/a $(b)").unwrap();
-        assert_eq!(t.remote_command(), r#"cd -- ~/'a $(b)' && exec "$SHELL" -l"#);
-        assert_eq!(Target::parse("h").unwrap().remote_command(), r#"exec "$SHELL" -l"#);
+        assert_eq!(t.remote_command().unwrap(), r#"cd -- ~/'a $(b)' && exec "$SHELL" -l"#);
+        // The home folder: the server's own shell, whatever it is.
+        let args = Target::parse("me@h:2222").unwrap().ssh_args(None);
+        assert_eq!(args, ["-t", "-p", "2222", "--", "me@h"]);
     }
 
     #[test]
@@ -384,6 +519,22 @@ mod tests {
         assert_eq!(&args[end + 1..], ["me@h", "cd -- '/srv' && exec \"$SHELL\" -l"]);
         assert!(!args.iter().any(|a| a.contains("StrictHostKeyChecking")));
         assert_eq!(t.ssh_args(None)[..2], ["-t", "--"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_allowed_terminal_joins_no_shared_connection() {
+        let dir = std::env::temp_dir().join(format!("cz-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let option = |path: Option<&Path>| own_connection_at(path)[1].clone();
+        assert_eq!(option(Some(&path)), "ControlMaster=yes");
+        let live = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert_eq!(option(Some(&path)), "ControlMaster=yes");
+        assert!(!path.exists(), "freed, although nothing answers there");
+        drop(live);
+        assert_eq!(option(None), "ControlPath=none");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -478,6 +629,17 @@ mod tests {
     }
 
     #[test]
+    fn sftp_joins_a_connection_and_never_shares_its_own() {
+        let t = Target::parse("me@h:2222").unwrap();
+        let args = t.sftp_args(Some(Path::new("/run/c/ssh-1")));
+        for option in ["ControlMaster=no", "ControlPath=/run/c/ssh-1"] {
+            assert!(args.contains(&option.to_owned()), "{option}");
+        }
+        assert!(!args.iter().any(|a| a.contains("StrictHostKeyChecking")));
+        assert_eq!(args[args.len() - 6..], ["-p", "2222", "-s", "--", "me@h", "sftp"]);
+    }
+
+    #[test]
     fn git_script_maps_the_root_and_quotes_the_rest() {
         let base = Path::new("/base");
         let root = Target::parse("me@h:~/app").unwrap().root_in(base);
@@ -519,6 +681,15 @@ mod tests {
             .unwrap()
             .ends_with(&shell_quote(&other)));
         assert!(git_script(base, "me@h", &[format!("{root}/../../etc")], &[]).is_err());
+    }
+
+    #[test]
+    fn ride_options_reach_the_cli_unchanged() {
+        let options = vec!["-o".to_owned(), r#"LocalCommand=""C:/a b" x""#.to_owned()];
+        let env = vec![("A".to_owned(), String::new())];
+        let text = ride_json(Path::new("/usr/bin/ssh"), &options, &env);
+        assert_eq!(parse_ride(&text), Some(("/usr/bin/ssh".to_owned(), options, env)));
+        assert_eq!(parse_ride("[]"), None);
     }
 
     #[test]

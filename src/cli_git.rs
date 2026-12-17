@@ -637,7 +637,7 @@ fn look(root: &Path, job: &Job) -> Result<(Vec<Change>, Seen), String> {
         sources,
         under_way,
         content: [content(root, &changes)?, notes].concat(),
-        files: changes.iter().map(|c| format!("{} {}", c.label(), c.path)).collect(),
+        files: changes.iter().map(|c| format!("{}: {}", c.label(), c.path)).collect(),
     };
     Ok((changes, seen))
 }

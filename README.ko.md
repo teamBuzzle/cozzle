@@ -212,6 +212,7 @@ Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이
 
 **원격 폴더와 컨테이너**
 - **원격 폴더 열기…**로 `user@host:/경로`를 시스템 `ssh`로 열어요. 터미널과 에이전트가 그 호스트에서 돌고 다시 켜면 다시 연결되며, 파일·검색·소스 제어 패널과 파일 편집기, Git 그래프도 같은 연결로 서버에서 동작해요([자세히](docs/wiki/Workspaces-and-Tabs-ko.md#ssh-원격-폴더)).
+- **SSH 로그인**(설정 → 터미널)을 저장하면 터미널과 파일 탭에 입력 없이 로그인해요. 파일 탭에서는 SFTP로 파일을 끌어다 놓아 올리고, 내려받고, 진행을 보고, 같은 이름이 있을 때 어떻게 할지 골라요. 비밀번호와 키 암호 문구는 macOS 키체인이나 암호화된 보관함에만 두고, 에이전트는 내 허락을 받아야 써요([자세히](docs/wiki/Security-and-Privacy-ko.md#저장한-ssh-로그인)).
 - **컨테이너에서 새 에이전트**는 Claude Code나 Codex를 워크스페이스 폴더만 보이는 `docker`·`podman` 컨테이너에서 돌려요. 홈 폴더, SSH 키, 다른 저장소는 보이지 않고, 모든 capability를 빼며, 로그인은 볼륨에 남아요([자세히](docs/wiki/Agent-Containers-ko.md)).
 
 **검색** ([자세히](docs/wiki/Side-Panels-ko.md#검색))

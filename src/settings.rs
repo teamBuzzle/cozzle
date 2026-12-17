@@ -315,6 +315,54 @@ impl SearchEngine {
     }
 }
 
+/// When the saved-login vault (Linux and Windows) locks itself, shortest first. It also always locks
+/// when cozzle quits, the computer sleeps or the screen locks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VaultLock {
+    #[default]
+    Min15,
+    Hour1,
+    Hour4,
+    /// No time limit.
+    Quit,
+}
+
+#[allow(dead_code)] // cozzle-cli uses only part of it
+impl VaultLock {
+    pub const ALL: [Self; 4] = [Self::Min15, Self::Hour1, Self::Hour4, Self::Quit];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Min15 => "15m",
+            Self::Hour1 => "1h",
+            Self::Hour4 => "4h",
+            Self::Quit => "quit",
+        }
+    }
+
+    pub fn parse(value: &Value) -> Option<Self> {
+        Self::ALL.into_iter().find(|lock| value == lock.name())
+    }
+
+    /// Time without a fill or save after which the vault locks.
+    pub fn idle(self) -> Option<std::time::Duration> {
+        let minutes = match self {
+            Self::Min15 => 15,
+            Self::Hour1 => 60,
+            Self::Hour4 => 240,
+            Self::Quit => return None,
+        };
+        Some(std::time::Duration::from_secs(minutes * 60))
+    }
+}
+
+/// The time stored in the vault file at `vault`; the default without one. A forged time only misleads
+/// here: the vault then no longer opens (`login_vault::Header`).
+fn approved_vault_lock(vault: &Path) -> VaultLock {
+    let file = fs::read(vault).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    file.and_then(|file| VaultLock::parse(&file["lock"])).unwrap_or_default()
+}
+
 /// 브라우저 탭 설정.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrowserSettings {
@@ -332,6 +380,8 @@ pub struct BrowserSettings {
     pub engine: &'static str,
     /// Asks the user the first time an agent fills or saves each account. On by default, the safer choice.
     pub agent_login_confirm: bool,
+    /// User file only. The app uses a longer time only after the user chose it there (`login_vault`).
+    pub login_vault_lock: VaultLock,
 }
 
 /// Engines for browser tabs. Chromium is an optional download, and only some systems have it.
@@ -355,6 +405,7 @@ impl Default for BrowserSettings {
             external_links: false,
             engine: ENGINES[0].0,
             agent_login_confirm: true,
+            login_vault_lock: VaultLock::default(),
         }
     }
 }
@@ -388,6 +439,7 @@ impl BrowserSettings {
             agent_login_confirm: value["agentLoginConfirm"]
                 .as_bool()
                 .unwrap_or(default.agent_login_confirm),
+            login_vault_lock: VaultLock::parse(&value["loginVaultLock"]).unwrap_or(default.login_vault_lock),
         }
     }
 
@@ -400,6 +452,7 @@ impl BrowserSettings {
             "externalLinks": self.external_links,
             "engine": self.engine,
             "agentLoginConfirm": self.agent_login_confirm,
+            "loginVaultLock": self.login_vault_lock.name(),
         })
     }
 }
@@ -745,7 +798,8 @@ impl Overlay {
         let stamp = link_modified(&workspace_file(root));
         let read = checked_file(root).and_then(|file| match fs::read_to_string(file) {
             Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // The folder that stands for a server (`user@host:port`) is no valid name on Windows.
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidFilename) => Ok(None),
             Err(e) => Err(e.to_string()),
         });
         let overlay = match read {
@@ -929,7 +983,17 @@ impl Settings {
                 _ => {}
             }
         }
+        if let Some(cap) = policy.vault_lock_cap() {
+            self.browser.login_vault_lock = self.browser.login_vault_lock.min(cap);
+        }
         self
+    }
+
+    /// The vault auto-lock that really applies: a longer time than the user approved in the app, which
+    /// the vault file keeps, does not count. Call it on `managed` settings.
+    pub fn vault_lock_in_use(&self) -> VaultLock {
+        let approved = path().map(|p| approved_vault_lock(&p.with_file_name("logins.vault")));
+        self.browser.login_vault_lock.min(approved.unwrap_or_default())
     }
 
     /// 이 설정 위에 워크스페이스 값을 덮어쓴 실제 값.
@@ -1299,6 +1363,16 @@ mod tests {
         assert_eq!(nine.clone().with_policy(&three).update_hour, Some(3));
         assert_eq!(nine.to_json()["updateHour"], json!(9));
         assert!(user_only("updateHour"));
+        // loginVaultLock caps the auto-lock and leaves a shorter choice alone.
+        for (cap, user, used) in [("1h", "quit", "1h"), ("4h", "15m", "15m"), ("15m", "4h", "15m")] {
+            let user = Settings::from_json(&json!({ "browser": { "loginVaultLock": user } }));
+            let (policy, dropped) = crate::policy::Policy::from_json(&json!({ "loginVaultLock": cap }));
+            assert!(dropped.is_empty());
+            assert_eq!(user.with_policy(&policy).browser.login_vault_lock.name(), used);
+            assert_eq!(policy.locks("browser.loginVaultLock"), cap == "15m");
+        }
+        let (_, dropped) = crate::policy::Policy::from_json(&json!({ "loginVaultLock": "never" }));
+        assert_eq!(dropped, ["loginVaultLock"]);
         // agentLoginConfirm forces the saved-login prompt on over a user who turned it off.
         let off = Settings::from_json(&json!({ "browser": { "agentLoginConfirm": false } }));
         let (ask, _) = crate::policy::Policy::from_json(&json!({ "agentLoginConfirm": true }));
@@ -1326,6 +1400,7 @@ mod tests {
             zoom: 1.25,
             external_links: true,
             agent_login_confirm: true,
+            login_vault_lock: VaultLock::Hour4,
         };
         assert_eq!(BrowserSettings::from_json(&browser.to_json()), browser);
         // A file without the key asks before agents use saved logins.
@@ -1574,6 +1649,34 @@ mod tests {
         assert_eq!((secs(json!(-1)), secs(json!("x"))), (30, 180));
         let overlay = Overlay::parse(r#"{"editorAgentTimeout": 1800}"#);
         assert!(overlay.values.is_empty() && user_only("editorAgentTimeout"));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_exist_has_no_settings_and_no_error() {
+        let root = std::env::temp_dir().join("x".repeat(300));
+        assert_eq!(super::Overlay::load(&root).error, None);
+    }
+
+    #[test]
+    fn vault_lock_is_15_minutes_by_default_and_user_only() {
+        assert_eq!(Settings::default().browser.login_vault_lock, VaultLock::Min15);
+        for lock in VaultLock::ALL {
+            let s = Settings::from_json(&json!({ "browser": { "loginVaultLock": lock.name() } }));
+            assert_eq!(s.browser.login_vault_lock, lock);
+            assert_eq!(s.to_json()["browser"]["loginVaultLock"], lock.name());
+            assert!(!super::allowed("browser.loginVaultLock", &json!(lock.name())), "not from a project");
+        }
+        assert!(user_only("browser.loginVaultLock"));
+        let odd = Settings::from_json(&json!({ "browser": { "loginVaultLock": "8h" } }));
+        assert_eq!(odd.browser.login_vault_lock, VaultLock::Min15);
+        // What applies is never longer than the time kept in the vault file.
+        let vault = std::env::temp_dir().join(format!("cozzle-vault-lock-{}.vault", std::process::id()));
+        for (file, approved) in [(r#"{"lock":"4h"}"#, VaultLock::Hour4), ("{}", VaultLock::Min15), ("junk", VaultLock::Min15)] {
+            fs::write(&vault, file).unwrap();
+            assert_eq!(super::approved_vault_lock(&vault), approved);
+        }
+        fs::remove_file(&vault).unwrap();
+        assert_eq!(super::approved_vault_lock(&vault), VaultLock::Min15);
     }
 
     #[test]

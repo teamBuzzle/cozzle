@@ -120,6 +120,46 @@ fn an_unreachable_server_shows_the_reason(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn locked_logins_stop_the_panels_until_unlocked(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::locked_logins_stop_the_panels_until_unlocked"
+    )) else {
+        return;
+    };
+    let _runtime = Runtime::new();
+    let fake = FakeCli::new("remote-locked", json!({}));
+    let (dir, target) = server(&home);
+    let app = open(cx, &home, target);
+    let w = app.read(cx, |a, _| a.active_workspace);
+    let names = |app: &AppWindow, cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.workspaces[w].remote_files.dirs[&a.workspaces[w].root].len())
+    };
+    app.act(cx, |a, _, cx| a.refresh_marks(cx));
+    until(&app, cx, "the list", |a| !a.workspaces[w].remote_files.dirs.is_empty() && !a.workspaces[w].marks_busy);
+    let lock = |on| crate::ssh_auth::TEST_LOCKED.store(on, std::sync::atomic::Ordering::SeqCst);
+    lock(true);
+    std::fs::write(dir.join("later.txt"), "x").expect("writable");
+    let calls = fake.calls_with("ssh", &["--"]).len();
+    app.act(cx, |a, window, cx| {
+        a.follow_vault_lock(cx);
+        a.refresh_remote_on_focus(window, cx);
+        assert!(a.remote_files_status(w, cx).is_some() && a.remote_repos_status(cx).is_some());
+    });
+    test_ui::settle(cx, app.window);
+    assert_eq!(fake.calls_with("ssh", &["--"]).len(), calls, "the server is left alone");
+    assert_eq!(names(&app, cx), 2, "the last list stays");
+    lock(false);
+    app.act(cx, |a, _, cx| {
+        a.follow_vault_lock(cx);
+        assert!(a.remote_poll_due(), "reads at once");
+        a.refresh_marks(cx);
+    });
+    until(&app, cx, "the new list", |a| a.workspaces[w].remote_files.dirs[&a.workspaces[w].root].len() == 3);
+    assert!(app.act(cx, move |a, _, cx| a.remote_files_status(w, cx).is_none()));
+}
+
+#[gpui_kit::test]
 fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppContext) {
     let Some(home) = crate::test_home::isolated(concat!(
         module_path!(),

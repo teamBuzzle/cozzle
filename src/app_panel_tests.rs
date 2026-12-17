@@ -912,6 +912,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         spawned_by: None,
         grants: Vec::new(),
         agents: Vec::new(),
+        ssh: Default::default(),
         used: Default::default(),
     };
     let base = crate::workspace::Tab::next_id() + 1000;

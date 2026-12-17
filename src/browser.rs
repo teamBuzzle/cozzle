@@ -26,6 +26,9 @@ use crate::theme;
 mod browser_cef;
 #[cfg(chromium)]
 pub use browser_cef::{close_pages as close_chromium_pages, open_pages as chromium_pages};
+#[cfg(any(not(target_os = "macos"), test))]
+#[path = "browser_loads.rs"]
+mod loads;
 #[path = "browser_tools.rs"]
 mod page_tools;
 
@@ -482,6 +485,9 @@ pub struct Navigation {
     /// WKNavigation. 붙잡아 둬서 다른 이동이 같은 주소를 다시 쓰지 않게 한다.
     #[cfg(target_os = "macos")]
     pub(crate) handle: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+    /// Its number in `Browser::loads`.
+    #[cfg(not(target_os = "macos"))]
+    request: u64,
 }
 
 /// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
@@ -862,7 +868,7 @@ fn same_origin(url: &str, origin: &str) -> bool {
 }
 
 /// 표준 base64를 푼다. 잘못된 글자가 있으면 None.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut buffer, mut bits) = (0u32, 0);
     for byte in text.bytes().filter(|b| *b != b'=') {
@@ -1082,6 +1088,12 @@ pub struct Browser {
     /// Without a separate script world the filled and eval marks live here, per document.
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
+    /// The web view's load events, for commands that wait for their own load.
+    #[cfg(not(target_os = "macos"))]
+    loads: Rc<std::cell::RefCell<loads::Loads>>,
+    /// The named session of the tab (None: the default one), for the first load of its profile.
+    #[cfg(target_os = "windows")]
+    session: Option<String>,
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
@@ -1287,7 +1299,7 @@ impl Browser {
         }
         #[cfg(target_os = "windows")]
         {
-            install_windows_hooks(&view, &private_script(WORLD_POST), move |notice| {
+            install_windows_hooks(&view, session, &private_script(WORLD_POST), move |notice| {
                 world_notices.try_send(notice).ok();
             });
             let watched = on_page_end_windows(&view, move || {
@@ -1316,6 +1328,14 @@ impl Browser {
             }
             crate::js_dialogs::attach(&webview);
         }
+        #[cfg(not(target_os = "macos"))]
+        let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+        #[cfg(target_os = "windows")]
+        if let Err(error) = watch_loads(&view, &page_loads) {
+            eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
+        }
+        #[cfg(target_os = "linux")]
+        watch_loads(&view, &page_loads);
         let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
@@ -1327,6 +1347,14 @@ impl Browser {
             #[cfg(not(script_world))]
             {
                 b.marks = marks;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                b.loads = page_loads;
+            }
+            #[cfg(target_os = "windows")]
+            {
+                b.session = session.map(str::to_owned);
             }
             cx.notify();
         });
@@ -1633,6 +1661,10 @@ impl Browser {
             design_card: None,
             #[cfg(not(script_world))]
             marks: Default::default(),
+            #[cfg(not(target_os = "macos"))]
+            loads: Default::default(),
+            #[cfg(target_os = "windows")]
+            session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
             fills: 0,
@@ -1715,12 +1747,14 @@ impl Browser {
         };
         #[cfg(not(target_os = "macos"))]
         {
+            let request = self.loads.borrow_mut().request_reload(Instant::now());
             match &self.view {
                 PageView::System(view) => view.read(cx).raw().reload().ok(),
             };
             Navigation {
                 started: true,
                 expect: None,
+                request,
             }
         }
     }
@@ -1961,10 +1995,19 @@ impl Browser {
             let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
             loading.as_bool()
         }
-        #[cfg(not(target_os = "macos"))]
+        // WebKitGTK says so itself, from the request on.
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix as _;
+            match &self.view {
+                PageView::System(view) => view.read(cx).raw().webview().is_loading(),
+            }
+        }
+        #[cfg(target_os = "windows")]
         {
             let _ = cx;
-            false
+            self.loads.borrow().loading(Instant::now())
         }
     }
 
@@ -2007,13 +2050,18 @@ impl Browser {
 
     /// 저장한 로그인 정보를 채운다. 채우기 직전에 탭 주소를 다시 확인하고, 페이지 스크립트와 떨어진
     /// 별도 스크립트 세계에서 맨 위 문서에만 넣는다. 답(JSON 글)에는 비밀값이 없다.
+    /// `checked` is for this one fill. An extension or user script may have started since.
     pub fn fill_saved(
         &mut self,
         origin: &str,
         fill: &Fill,
         submit: bool,
+        checked: crate::ext_consent::Checked,
         cx: &App,
     ) -> Result<smol::channel::Receiver<String>, String> {
+        if !checked.is_current() {
+            return Err(tr("logins.error.try_again").into());
+        }
         self.fills += 1;
         // An agent's fill may have waited for the user or the store since its command began.
         self.note_agent_move();
@@ -2021,7 +2069,6 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(crate::extensions::injects_into(&url))?;
             if self.marks.scripted() {
                 return Err(tr("logins.error.scripted").into());
             }
@@ -2047,7 +2094,6 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            no_injected_scripts(crate::extensions::injects_into(&url))?;
             Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
         }
     }
@@ -2196,11 +2242,16 @@ impl Browser {
     /// 사용자가 열쇠 단추로 고른 로그인을 이 페이지 폼에 채운다(제출은 사용자가 한다).
     fn fill_login(&mut self, login: &crate::logins::Login, cx: &mut Context<Self>) {
         self.login_menu = false;
-        let secret = crate::logins::secret(&login.origin, &login.username);
+        let secret = crate::logins::secret_for_page(&login.origin, &login.username);
         let login = login.clone();
         cx.spawn(async move |this, cx| {
-            let secret = secret.await;
-            this.update(cx, |this, cx| this.fill_read(&login, secret, cx)).ok();
+            let read = match secret.await {
+                Ok((secret, basis)) => {
+                    cx.background_spawn(async move { basis.check().map(|checked| (secret, checked)) }).await
+                }
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| this.fill_read(&login, read, cx)).ok();
         })
         .detach();
         cx.notify();
@@ -2211,15 +2262,15 @@ impl Browser {
     fn fill_read(
         &mut self,
         login: &crate::logins::Login,
-        secret: Result<crate::logins::Secret, String>,
+        secret: Result<(crate::logins::Secret, crate::ext_consent::Checked), String>,
         cx: &mut Context<Self>,
     ) {
-        let answer = secret.and_then(|secret| {
+        let answer = secret.and_then(|(secret, checked)| {
             let fill = Fill::Login {
                 username: &login.username,
                 password: &secret.password,
             };
-            self.fill_saved(&login.origin, &fill, false, cx)
+            self.fill_saved(&login.origin, &fill, false, checked, cx)
         });
         if answer.is_ok() {
             crate::audit::event(
@@ -2330,8 +2381,7 @@ impl Browser {
             return;
         }
         let url = self.url(cx);
-        // Pages with user or extension scripts get no fill, and no save either.
-        let agent = sign_in.agent || self.agent_acted_since(sign_in.at) || crate::extensions::injects_into(&sign_in.url);
+        let agent = sign_in.agent || self.agent_acted_since(sign_in.at);
         let saved = crate::logins::load();
         let never = crate::logins::never_list();
         let Some(account) = self.sign_in.account_for(&sign_in, &saved) else {
@@ -2419,7 +2469,7 @@ impl Browser {
     }
 
     /// Save or Update on the save bar: through the same store as Settings (Keychain or vault).
-    fn save_offered(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_offered(&mut self, cx: &mut Context<Self>) {
         let Some(offer) = self.sign_in.answer() else {
             return;
         };
@@ -2688,14 +2738,36 @@ impl Browser {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            match &self.view {
-                PageView::System(view) => view.read(cx).raw().load_url(&url).ok(),
-            };
+            let request = self.loads.borrow_mut().request(Some(&url), Instant::now());
+            let PageView::System(view) = &self.view;
+            #[cfg(target_os = "linux")]
+            let _ = view.read(cx).raw().load_url(&url);
+            #[cfg(target_os = "windows")]
+            self.load_when_clear(view.read(cx).raw(), &url, cx);
             Navigation {
                 started: true,
                 expect: Some(url),
+                request,
             }
         }
+    }
+
+    /// Loads `url` once no extension that a past run left in the profile can run in the page.
+    #[cfg(target_os = "windows")]
+    fn load_when_clear(&self, view: &wry::WebView, url: &str, cx: &App) {
+        use wry::WebViewExtWindows as _;
+        if !self.loads.borrow_mut().hold(url) {
+            return;
+        }
+        let (webview, loads) = (view.webview(), self.loads.clone());
+        crate::extensions::when_clear(self.session.as_deref(), cx, move || {
+            // In a statement of its own: WebView2 may tell of the start at once, which borrows it too.
+            let url = loads.borrow_mut().release(Instant::now());
+            if let Some(url) = url {
+                // SAFETY: WebView2 public API on the UI thread.
+                let _ = unsafe { webview.Navigate(&windows::core::HSTRING::from(url)) };
+            }
+        });
     }
 
     /// 로컬 파일 이동 허락 범위를 바꾼다. 웹 주소를 열 때는 그대로 두고, 문서가 바뀌면 거둔다.
@@ -2728,10 +2800,19 @@ impl Browser {
             .as_ref()
             .and_then(crate::browser_nav::failure);
         #[cfg(not(target_os = "macos"))]
+        self.loads.borrow().failure(nav.request)
+    }
+
+    /// Whether the web view reported that this navigation ended well. macOS has no such report here;
+    /// there the address and `loading` tell it.
+    pub fn nav_finished(&self, nav: &Navigation) -> bool {
+        #[cfg(target_os = "macos")]
         {
             let _ = nav;
-            None
+            false
         }
+        #[cfg(not(target_os = "macos"))]
+        self.loads.borrow().finished(nav.request)
     }
 
     /// 지금 문서의 주소. 아직 열고 있는(commit 전) 주소가 아니라 실제로 보이는 문서의 주소이고,
@@ -2822,38 +2903,66 @@ impl Browser {
         }
     }
 
+    /// Moves in the page history; `started` is false when there is no page to go to.
+    #[cfg(target_os = "linux")]
+    fn go(&self, back: bool, cx: &App) -> Navigation {
+        use webkit2gtk::{BackForwardListExt as _, BackForwardListItemExt as _, WebViewExt as _};
+        use wry::WebViewExtUnix as _;
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let item = webview
+            .back_forward_list()
+            .and_then(|list| if back { list.back_item() } else { list.forward_item() });
+        let Some(item) = item else {
+            return Navigation { started: false, expect: None, request: 0 };
+        };
+        #[cfg(not(script_world))]
+        self.marks.navigating();
+        let expect = item.uri().map(|uri| uri.to_string());
+        let request = self.loads.borrow_mut().request(expect.as_deref(), Instant::now());
+        if back {
+            webview.go_back();
+        } else {
+            webview.go_forward();
+        }
+        Navigation { started: true, expect, request }
+    }
+
+    /// Moves in the page history; `started` is false when there is no page to go to. WebView2 does
+    /// not tell the address, so the end of the load answers.
+    #[cfg(target_os = "windows")]
+    fn go(&self, back: bool, cx: &App) -> Navigation {
+        use wry::WebViewExtWindows as _;
+        let webview = match &self.view {
+            PageView::System(view) => view.read(cx).raw().webview(),
+        };
+        let mut can = windows::core::BOOL::default();
+        // SAFETY: WebView2 public API on the UI thread.
+        let asked = unsafe { if back { webview.CanGoBack(&mut can) } else { webview.CanGoForward(&mut can) } };
+        if asked.is_err() || !can.as_bool() {
+            return Navigation { started: false, expect: None, request: 0 };
+        }
+        #[cfg(not(script_world))]
+        self.marks.navigating();
+        let request = self.loads.borrow_mut().request(None, Instant::now());
+        // SAFETY: as above.
+        let went = unsafe { if back { webview.GoBack() } else { webview.GoForward() } };
+        Navigation { started: went.is_ok(), expect: None, request }
+    }
+
     pub fn back(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
         return self.go(true, cx);
         #[cfg(not(target_os = "macos"))]
-        {
-            #[cfg(not(script_world))]
-            self.marks.navigating();
-            match &self.view {
-                PageView::System(view) => view.update(cx, |view, _| view.back().ok()),
-            };
-            Navigation {
-                started: true,
-                expect: None,
-            }
-        }
+        self.go(true, cx)
     }
 
     pub fn forward(&self, cx: &mut App) -> Navigation {
         #[cfg(target_os = "macos")]
         return self.go(false, cx);
         #[cfg(not(target_os = "macos"))]
-        {
-            #[cfg(not(script_world))]
-            self.marks.navigating();
-            match &self.view {
-                PageView::System(view) => view.update(cx, |view, _| view.forward().ok()),
-            };
-            Navigation {
-                started: true,
-                expect: None,
-            }
-        }
+        self.go(false, cx)
     }
 
     pub fn set_device(&mut self, device: Device, cx: &mut Context<Self>) {
@@ -4535,8 +4644,143 @@ fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::c
     unsafe { view.raw().webview().add_ProcessFailed(&handler, &mut token) }
 }
 
+/// Passes WebView2's main frame load events to `loads`.
 #[cfg(target_os = "windows")]
-fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Notice) + 'static) {
+fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2, ICoreWebView2ContentLoadingEventArgs,
+        ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+        ICoreWebView2NavigationStartingEventArgs, ICoreWebView2SourceChangedEventArgs,
+    };
+    use windows::core::{BOOL, Interface as _, PWSTR};
+    use wry::WebViewExtWindows as _;
+    let webview = view.raw().webview();
+    let mut token = 0i64;
+
+    let state = loads.clone();
+    let starting = webview2_com::NavigationStartingEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut id, mut uri, mut blocked) = (0u64, PWSTR::null(), BOOL::default());
+            // SAFETY: WebView2 event args, read on the UI thread during the event.
+            let uri = unsafe {
+                args.NavigationId(&mut id)?;
+                args.Uri(&mut uri)?;
+                args.Cancel(&mut blocked)?;
+                webview2_com::take_pwstr(uri)
+            };
+            let mut loads = state.borrow_mut();
+            loads.started(id, &uri);
+            // cozzle's own navigation handler ran before this one.
+            if blocked.as_bool() {
+                loads.ended(id, loads::End::Failed("cozzle blocked this address".into()), Instant::now());
+            }
+            Ok(())
+        },
+    ));
+    // SAFETY: WebView2 public API on the UI thread. The web view keeps the handlers alive.
+    unsafe { webview.add_NavigationStarting(&starting, &mut token)? };
+
+    let state = loads.clone();
+    let content = webview2_com::ContentLoadingEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2ContentLoadingEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let mut id = 0u64;
+            // SAFETY: as above.
+            unsafe { args.NavigationId(&mut id)? };
+            state.borrow_mut().shown(id);
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_ContentLoading(&content, &mut token)? };
+
+    let state = loads.clone();
+    let source = webview2_com::SourceChangedEventHandler::create(Box::new(
+        move |webview: Option<ICoreWebView2>, args: Option<ICoreWebView2SourceChangedEventArgs>| {
+            let (Some(webview), Some(args)) = (webview, args) else { return Ok(()) };
+            let (mut new_document, mut uri) = (BOOL::default(), PWSTR::null());
+            // SAFETY: as above.
+            let uri = unsafe {
+                args.IsNewDocument(&mut new_document)?;
+                webview.Source(&mut uri)?;
+                webview2_com::take_pwstr(uri)
+            };
+            if !new_document.as_bool() {
+                state.borrow_mut().moved_in_document(&uri);
+            }
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_SourceChanged(&source, &mut token)? };
+
+    let state = loads.clone();
+    let completed = webview2_com::NavigationCompletedEventHandler::create(Box::new(
+        move |_, args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut id, mut success, mut http) = (0u64, BOOL::default(), 0i32);
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            // SAFETY: as above.
+            unsafe {
+                args.NavigationId(&mut id)?;
+                args.IsSuccess(&mut success)?;
+                args.WebErrorStatus(&mut status)?;
+                // Older runtimes do not tell the HTTP status.
+                if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    args.HttpStatusCode(&mut http).ok();
+                }
+            }
+            let end = loads::webview2_end(success.as_bool(), status.0, http);
+            state.borrow_mut().ended(id, end, Instant::now());
+            Ok(())
+        },
+    ));
+    // SAFETY: as above.
+    unsafe { webview.add_NavigationCompleted(&completed, &mut token) }
+}
+
+/// Passes WebKitGTK's main frame load events to `loads`. It runs one load at a time, so they all
+/// have the same number.
+#[cfg(target_os = "linux")]
+fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) {
+    use webkit2gtk::{LoadEvent, NetworkError, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+    const ONLY: u64 = 0;
+    let webview = view.raw().webview();
+    let state = loads.clone();
+    webview.connect_load_changed(move |webview, event| {
+        let mut loads = state.borrow_mut();
+        match event {
+            LoadEvent::Started => loads.started(ONLY, &webview.uri().unwrap_or_default()),
+            LoadEvent::Committed => loads.shown(ONLY),
+            LoadEvent::Finished => loads.ended(ONLY, loads::End::Done, Instant::now()),
+            _ => {}
+        }
+    });
+    let state = loads.clone();
+    webview.connect_load_failed(move |_, _, url, error| {
+        let end = if error.matches(NetworkError::Cancelled) {
+            loads::End::Cancelled
+        } else {
+            loads::End::Failed(error.message().to_owned())
+        };
+        let mut loads = state.borrow_mut();
+        // A load can fail before it starts; a started one keeps its own request.
+        loads.started(ONLY, url);
+        loads.ended(ONLY, end, Instant::now());
+        // Leaves the error page to WebKitGTK.
+        false
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_hooks(
+    view: &WebView,
+    session: Option<&str>,
+    private_js: &str,
+    deliver: impl Fn(Notice) + 'static,
+) {
     use windows::core::Interface as _;
     use wry::WebViewExtWindows as _;
     let webview = view.raw().webview();
@@ -4549,7 +4793,7 @@ fn install_windows_hooks(view: &WebView, private_js: &str, deliver: impl Fn(Noti
     if !worlds {
         eprintln!("cozzle: WebView2 refused the script world; shortcuts and sign-in capture are off in this tab");
     }
-    crate::extensions::attach(&webview);
+    crate::extensions::attach(session, &webview);
     let key = webview.as_raw() as usize;
     let dialogs = crate::js_dialogs_win::install(&webview, &view.raw().controller(), move |d| {
         let origin = crate::js_dialogs::uri_origin(&d.uri);
@@ -4591,6 +4835,81 @@ thread_local! {
 #[cfg(not(target_os = "macos"))]
 pub fn forget_web_context(session: &str) {
     CONTEXTS.with_borrow_mut(|contexts| crate::browser_session::drop_context(contexts, session));
+    #[cfg(target_os = "windows")]
+    crate::extensions::forget(session);
+}
+
+/// Ends the wait for a WebView2 that never answers, which would freeze the app: wry waits in a message
+/// loop that gives up on WM_QUIT.
+#[cfg(target_os = "windows")]
+struct BoundedWait {
+    timer: usize,
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// The timer of the wait that goes on, 0 without one.
+    static TIMER: Cell<usize> = const { Cell::new(0) };
+    static WAIT_IS_OVER: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(target_os = "windows")]
+impl BoundedWait {
+    const MILLISECONDS: u32 = 20_000;
+
+    fn start() -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::SetTimer;
+        WAIT_IS_OVER.set(false);
+        // SAFETY: a timer of this thread without a window; the callback is a plain function.
+        let timer = unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) };
+        TIMER.set(timer);
+        Self { timer }
+    }
+
+    fn is_over(&self) -> bool {
+        WAIT_IS_OVER.get()
+    }
+
+    /// Runs inside the message loop that waits, so the quit message reaches that loop.
+    unsafe extern "system" fn end(_: windows::Win32::Foundation::HWND, _: u32, timer: usize, _: u32) {
+        // `KillTimer` leaves a message that is already queued, which the app's own loop or the next wait
+        // then gets.
+        if TIMER.get() != timer {
+            return;
+        }
+        WAIT_IS_OVER.set(true);
+        // SAFETY: posts to this thread's own queue.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for BoundedWait {
+    fn drop(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
+        TIMER.set(0);
+        // SAFETY: this thread's own timer and queue. WebView2 may have answered just as the time was over;
+        // a quit message left behind would end the app.
+        unsafe {
+            let _ = KillTimer(None, self.timer);
+            if self.is_over() {
+                let _ = PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE);
+            }
+        }
+    }
+}
+
+/// Runs `build`, which makes a web view, and gives up when WebView2 does not answer.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn bounded(build: impl FnOnce() -> wry::Result<WebView>) -> wry::Result<WebView> {
+    #[cfg(target_os = "windows")]
+    let wait = BoundedWait::start();
+    let view = build();
+    #[cfg(target_os = "windows")]
+    if wait.is_over() && view.is_err() {
+        return Err(wry::Error::Io(std::io::Error::other(tr("browser.error.no_answer"))));
+    }
+    view
 }
 
 /// Makes the web view. Without a data folder Windows and Linux keep data next to the executable
@@ -4633,11 +4952,8 @@ pub(crate) fn build_view(
                 contexts.len() - 1
             }
         };
-        WebView::build(
-            configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1)),
-            window,
-            cx,
-        )
+        let builder = configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1));
+        bounded(|| WebView::build(builder, window, cx))
     });
     #[cfg(target_os = "linux")]
     if view.is_ok() {
@@ -4676,16 +4992,6 @@ pub fn fill_target_ok(url: &str, loading: bool, origin: &str) -> Result<(), Stri
             "지금 탭 주소가 {origin}이 아니라 채우지 않았습니다(사이트가 정확히 같을 때만 채웁니다)"
         )),
     }
-}
-
-/// 사용자 스크립트나 확장 content script가 이 주소에 들어갈 수 있으면 채우지 않는다.
-/// 그 코드는 페이지 안에서 돌아 채운 칸을 읽을 수 있다.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn no_injected_scripts(injected: bool) -> Result<(), String> {
-    if injected {
-        return Err("이 주소에 사용자 스크립트나 확장 스크립트가 들어가서 로그인 정보를 채우지 않았습니다. 설정 > 확장에서 이 사이트에 맞는 것을 끄면 채울 수 있습니다".into());
-    }
-    Ok(())
 }
 
 /// The only page commands that run in a document where a saved login was filled. Everything else
@@ -5137,7 +5443,7 @@ mod tests {
             username: zeroize::Zeroizing::new(username.into()),
             field: None,
             saved: saved.iter().map(|s| s.to_string()).collect(),
-            password: zeroize::Zeroizing::new("pw".into()),
+            password: zeroize::Zeroizing::new(crate::login_vault::tests::new_password()),
             url: "https://a.test/join".into(),
             steps: 0,
             shown: std::time::Instant::now(),
@@ -5530,12 +5836,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn refuses_pages_with_injected_scripts() {
-        assert!(super::no_injected_scripts(false).is_ok());
-        assert!(super::no_injected_scripts(true).is_err());
-    }
-
     /// 값을 숨길 칸 판정(secret_field.js)을 node로 돌려 본다. node가 없으면 건너뛴다.
     #[test]
     fn hides_password_and_otp_values() {
@@ -5648,7 +5948,7 @@ mod tests {
     fn fill_script_carries_values_only_as_json() {
         let fill = super::Fill::Login {
             username: "u\"); alert(1); (\"",
-            password: "p",
+            password: &crate::login_vault::tests::new_password(),
         };
         let js = super::fill_script("https://a.test", &fill, true);
         assert!(!js.contains("__ARGS__"));
@@ -5900,10 +6200,12 @@ mod tests {
     fn save_bar_stays_with_the_error_when_saving_fails() {
         let offer = || bar("me", &["you"]);
         assert!(offer().answered(Ok(())).is_none());
-        let kept = offer().answered(Err("Keychain said no".into())).unwrap();
+        let failed = offer();
+        let password = failed.password.clone();
+        let kept = failed.answered(Err("Keychain said no".into())).unwrap();
         assert_eq!(kept.error.as_deref(), Some("Keychain said no"));
         assert_eq!(kept.username.as_str(), "me");
-        assert_eq!(*kept.password, "pw");
+        assert!(kept.password == password);
         // The name in the field decides between a new login and an update.
         use crate::logins::Offer;
         let named = |username: &str| bar(username, &["you"]).kind();

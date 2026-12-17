@@ -15,6 +15,8 @@ use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 
+use crate::settings::VaultLock;
+
 /// Bundle id from `assets/macos/Info.plist`; managed preferences are stored under it.
 #[cfg(target_os = "macos")]
 const BUNDLE_ID: &str = "tools.buzzle.cozzle";
@@ -54,6 +56,7 @@ pub const KEYS: &[&str] = &[
     "agentTabInput",
     "chromiumEngine",
     "agentLoginConfirm",
+    "loginVaultLock",
     "agentContainers",
     "auditLog",
     "auditLogPath",
@@ -88,6 +91,7 @@ impl Policy {
                 "auditLogPath" => v.as_str().is_some_and(|p| PathBuf::from(p).is_absolute()),
                 "fanOut" => v.as_u64().is_some(),
                 "updateHour" => v.as_u64().is_some_and(|h| h < 24),
+                "loginVaultLock" => VaultLock::parse(v).is_some(),
                 "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
                 "allowedAgents" => v
                     .as_array()
@@ -176,8 +180,17 @@ impl Policy {
             .map_or(max, |n| max.min(n as usize))
     }
 
+    /// `loginVaultLock`: the longest auto-lock of the saved-login vault a user may choose.
+    pub fn vault_lock_cap(&self) -> Option<VaultLock> {
+        self.values.get("loginVaultLock").and_then(VaultLock::parse)
+    }
+
     /// The settings row `key` (a settings key) is fixed by the policy.
     pub fn locks(&self, key: &str) -> bool {
+        // A cap at the shortest time leaves nothing to choose.
+        if key == "browser.loginVaultLock" {
+            return self.vault_lock_cap() == Some(VaultLock::Min15);
+        }
         SETTING_KEYS
             .iter()
             .any(|(policy, setting)| *setting == key && self.values.contains_key(*policy))
