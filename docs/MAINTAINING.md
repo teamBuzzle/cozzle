@@ -8,6 +8,18 @@ For team members. cozzle leans on three things that move fast: the pre-1.0 UI cr
 - User docs and team policy pages: `docs/wiki/` (English and `*-ko.md`, log in `docs/wiki/log.md`). Releases: `docs/wiki/Releases-and-Versioning.md`.
 - Text injected into agents: `src/agent_guide.md`.
 
+## Building and testing locally
+
+| When | Command | Profile |
+|---|---|---|
+| While you edit | `cargo clippy --all-targets`, `cargo nextest run [name]` | dev: not optimized, compiles much faster, debug assertions on |
+| Before a push | `scripts/check-push.sh` | Clippy as in CI, tests in the dev profile |
+| Before a merge | `cargo build --release` and `cargo test --release`; CI runs the same tests on macOS, Linux and Windows | release, as shipped |
+
+- The checks in `scripts/check-push.sh` build incrementally (`CARGO_INCREMENTAL=1`), so a second run compiles only what changed.
+- A test that passes in one profile and fails in the other is a bug. Fix it; do not skip it.
+- Debug builds read test hooks from the environment (`COZZLE_TEST_INPUT`, `COZZLE_KEYCHAIN_SERVICE` and others); release builds do not contain them. Tests use stand-ins for the Keychain and the settings folder in both profiles.
+
 ## Weekly inputs
 
 | What | Where it shows up | What to do |
