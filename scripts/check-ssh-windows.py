@@ -354,6 +354,39 @@ def sftp():
     until(lambda: os.path.exists(P("up.txt.back")) and os.path.getsize(P("up.txt.back")) > 10, "download: " + read(tab)[-600:])
 
 
+def files_tab():
+    "the Files tab lists, uploads and downloads a folder; a taken name is left alone, kept beside or replaced"
+    here = P("ws/demo-app")
+    big = secrets.token_bytes(3_000_000)
+    os.makedirs(os.path.join(here, "cz-site", "in ner"))
+    for name, data in (("big.bin", big), ("in ner/\ud55c\uae00.txt", b"one\n"), ("empty.txt", b"")):
+        with open(os.path.join(here, "cz-site", name), "wb") as f:
+            f.write(data)
+    allowed("ssh", "put", "pass", os.path.join(here, "cz-site"), "~/")
+    out = allowed("ssh", "ls", "pass", "~/cz-site")
+    assert "big.bin" in out and "in ner" in out, out
+    back = os.path.join(here, "back")
+    os.makedirs(back)
+    allowed("ssh", "get", "pass", "~/cz-site", back)
+    got = os.path.join(back, "cz-site")
+
+    def content(*name):
+        with open(os.path.join(got, *name), "rb") as f:
+            return f.read()
+
+    assert content("big.bin") == big and content("in ner", "\ud55c\uae00.txt") == b"one\n" and content("empty.txt") == b""
+    with open(os.path.join(got, "big.bin"), "wb") as f:
+        f.write(b"mine")
+    code, out = answered("ssh", "get", "pass", "~/cz-site/big.bin", got)
+    assert code and content("big.bin") == b"mine", (code, out)
+    allowed("ssh", "get", "pass", "~/cz-site/big.bin", got, "--keep-both")
+    assert content("big.bin") == b"mine" and len(os.listdir(got)) == 4, os.listdir(got)
+    allowed("ssh", "get", "pass", "~/cz-site/big.bin", got, "--replace")
+    assert content("big.bin") == big and len(os.listdir(got)) == 4, os.listdir(got)
+    code, out = answered("ssh", "get", "pass", "~/no-such-file", got)
+    assert code and "Error" in out, (code, out)
+
+
 def wrong_password():
     "a wrong password is tried once; then the user types it in the terminal"
     add("wrong", "localhost", secret=WRONG)
@@ -580,15 +613,22 @@ class Site(http.server.BaseHTTPRequestHandler):
     CODE = """<form method=post action=/code><input name=code autocomplete=one-time-code inputmode=numeric
         maxlength=6><button>Verify</button></form>"""
 
-    def page(self, body):
+    def page(self, body, status=200):
         data = f"<!doctype html><title>Site</title><body style='height:100vh'>{body}".encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/slow":
+            time.sleep(3)
+            return self.page("after a while")
+        if self.path == "/jump":
+            return self.page("<script>location = '/slow'</script>")
+        if self.path == "/missing":
+            return self.page("Not here", 404)
         self.page(self.FORM)
 
     def do_POST(self):
@@ -674,6 +714,33 @@ def browser_login():
     assert not any(s in out for s in SECRETS)
 
 
+def page_loads():
+    "a page command answers when the page is there, or with the reason why not"
+    def fails_with(*args):
+        code, out = answered("browser", *args, "--tab", tab)
+        assert code, (args, out)
+        say("  ", *args, "|", out.strip()[-200:])
+        return out
+
+    def shows(text, *args):
+        allowed("browser", *args, "--tab", tab)
+        assert text in cli("browser", "text", "--tab", tab), (args, text)
+
+    site = state["site"]
+    tab = opened(allowed("browser", "open", site + "/again", "--new", "--session", "loads"))
+    assert "no page in the history" in fails_with("back")
+    shows("Sign in", "reload")
+    shows("after a while", "goto", site + "/slow")
+    shows("after a while", "goto", site + "/slow#x")
+    shows("Sign in", "goto", site + "/again")
+    shows("after a while", "back")
+    shows("Sign in", "forward")
+    shows("after a while", "goto", site + "/jump")
+    shows("Not here", "goto", site + "/missing")
+    fails_with("goto", "http://127.0.0.1:1/")
+    fails_with("goto", "http://no-such-host.invalid/")
+
+
 def save_bar():
     "after a sign-in by hand the save bar offers to save it, and then it fills"
     allowed("browser", "open", state["site"] + "/hand", "--new", "--focus")
@@ -744,7 +811,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (password, files, locked_files, second, sftp, wrong_password, key, changed_key, browser_login, save_bar, named_session, second_app, restart, restored,
+    for case in (password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules):
         try:
             case()

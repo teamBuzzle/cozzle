@@ -1,6 +1,6 @@
 # Drives the real app and CLI on Windows against a local OpenSSH server and a local HTTPS site: saved SSH
-# and SFTP logins with a password and with a key, host keys, the remote file list, a restart, and saved
-# browser logins. Runs only when the code that signs in changes, and is not a required check.
+# and SFTP logins with a password and with a key, host keys, the remote file list, copying files, a restart, saved
+# browser logins, and page loads. Runs only when the code that signs in changes, and is not a required check.
 name: Saved logins on Windows
 
 on:
@@ -9,6 +9,9 @@ on:
       - src/ssh_*.rs
       - src/login*.rs
       - src/ext*.rs
+      - src/sftp*.rs
+      - src/safe_dir.rs
+      - src/browser_loads.rs
       - src/remote.rs
       - src/remote_fs.rs
       - src/pty_proto.rs
