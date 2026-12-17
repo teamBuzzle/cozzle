@@ -473,20 +473,21 @@ impl CozzleApp {
 
     /// Saves an editor tab to the server in the background. The tab counts as saved only if its text
     /// is still what was sent. Restored text asks the server first and warns instead if the file changed.
+    /// Dropping the task stops the save.
     pub(super) fn save_remote(
         &mut self,
         id: usize,
         file: PathBuf,
         text: String,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<()> {
         let mut base = None;
         if let Some(tab) = self.tab_mut(id) {
             tab.preview = false;
             base = tab.modified.filter(|_| tab.unchecked);
         }
         let Some(root) = self.find_tab(id).map(|(w, _)| self.workspaces[w].root.clone()) else {
-            return;
+            return Task::ready(());
         };
         cx.spawn(async move |this, cx| {
             let (path, bytes) = (file.clone(), text.clone());
@@ -545,7 +546,6 @@ impl CozzleApp {
             })
             .ok();
         })
-        .detach();
     }
 
     /// Puts the "changed on disk" notice on a tab with unsaved edits, once per change.

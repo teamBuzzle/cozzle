@@ -2667,25 +2667,49 @@ impl CozzleApp {
                 cx.notify();
                 return;
             }
+            let mut saves = Vec::new();
             for id in dirty {
-                if let Err((file, error)) = self.save_tab(*id, cx) {
-                    self.alert_at(
-                        Some(crate::notify::Target::File(file.clone())),
-                        tr("app.close.save_failed"),
-                        format!("{} · {error}", display_path(&file)),
-                        true,
-                    );
-                    cx.notify();
-                    return;
+                match self.start_save(*id, cx) {
+                    Ok(save) => saves.extend(save),
+                    Err((file, error)) => {
+                        // What was already sent to a server is still written.
+                        saves.into_iter().for_each(Task::detach);
+                        self.alert_at(
+                            Some(crate::notify::Target::File(file.clone())),
+                            tr("app.close.save_failed"),
+                            format!("{} · {error}", display_path(&file)),
+                            true,
+                        );
+                        cx.notify();
+                        return;
+                    }
                 }
             }
-            // The server may refuse these saves. A quit keeps the text anyway.
-            let waits = |id: &usize| self.find_tab(*id).is_some_and(|(w, t)| self.workspaces[w].tabs[t].unchecked);
-            if !matches!(then, CloseThen::Quit) && dirty.iter().any(waits) {
+            if !saves.is_empty() {
+                let dirty = dirty.to_vec();
+                cx.spawn_in(window, async move |this, cx| {
+                    for save in saves {
+                        save.await;
+                    }
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        // A failed save, or an edit made meanwhile, leaves its tab unsaved. If the tabs are
+                        // gone, the user has closed them.
+                        let is_open = dirty.iter().any(|id| this.find_tab(*id).is_some());
+                        if is_open && this.tabs_to_confirm(&then).0.is_empty() {
+                            this.close_now(then, false, window, cx);
+                        }
+                    });
+                })
+                .detach();
                 cx.notify();
                 return;
             }
         }
+        self.close_now(then, asks_save && choice != 0, window, cx);
+    }
+
+    /// Closes what was asked about. `drops_text`: the user chose not to save.
+    fn close_now(&mut self, then: CloseThen, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         match then {
             CloseThen::Tabs { root, ids } => {
                 if let Some(w) = self.closing_index(&root, &ids) {
@@ -2699,7 +2723,7 @@ impl CozzleApp {
             }
             // 저장은 끝났다. 일하는 터미널이 있으면 이어서 묻는다.
             CloseThen::Quit => {
-                self.end_work_and_exit(asks_save && choice != 0, window, cx);
+                self.end_work_and_exit(drops_text, window, cx);
             }
         }
         self.focus_active(window, cx);
@@ -4506,15 +4530,23 @@ impl CozzleApp {
 
     /// 편집 탭 하나를 저장한다. 저장하면 미리보기 탭도 고정 탭이 된다.
     fn save_tab(&mut self, id: usize, cx: &mut Context<Self>) -> Result<(), (PathBuf, String)> {
+        if let Some(save) = self.start_save(id, cx)? {
+            save.detach();
+        }
+        Ok(())
+    }
+
+    /// Like `save_tab`. A file on a server is written by the returned task, which puts a failure on the tab.
+    fn start_save(&mut self, id: usize, cx: &mut Context<Self>) -> Result<Option<Task<()>>, (PathBuf, String)> {
         let Some((w, t)) = self.find_tab(id) else {
-            return Ok(());
+            return Ok(None);
         };
         let tab = &self.workspaces[w].tabs[t];
         // Text that came back has no editor until its tab is looked at.
         let is_unopened = tab.editor.is_none();
         let text = tab.editor.as_ref().map(|e| e.read(cx).value().to_string()).or_else(|| tab.recovered.clone());
         let (Some(file), Some(text)) = (tab.file.clone(), text) else {
-            return Ok(());
+            return Ok(None);
         };
         if crate::remote::locate(&file).is_some() {
             if is_unopened {
@@ -4522,8 +4554,7 @@ impl CozzleApp {
                 tab.unchecked = true;
                 tab.modified.get_or_insert(std::time::UNIX_EPOCH);
             }
-            self.save_remote(id, file, text, cx);
-            return Ok(());
+            return Ok(Some(self.save_remote(id, file, text, cx)));
         }
         // `check_files` asks only about opened tabs.
         let now = ws_git::modified_time(&file);
@@ -4554,7 +4585,7 @@ impl CozzleApp {
             media.update(cx, |media, cx| media.reload(cx));
         }
         self.workspaces[w].repos_stale = true;
-        Ok(())
+        Ok(None)
     }
 
     fn show_panel(&mut self, panel: Panel) {

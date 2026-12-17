@@ -185,7 +185,7 @@ fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppC
     assert_eq!(text(&app, cx).as_deref(), Some("one\n"));
     // Saving writes the server's file.
     let f = file.clone();
-    app.act(cx, move |a, _, cx| a.save_remote(id, f, "one\nsaved\n".into(), cx));
+    app.act(cx, move |a, _, cx| a.save_remote(id, f, "one\nsaved\n".into(), cx).detach());
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\nsaved\n");
     let modified = app.read(cx, |a, _| a.find_tab(id).and_then(|(w, t)| a.workspaces[w].tabs[t].modified));
     assert!(modified.is_some(), "the saved time is kept for the change check");
@@ -259,13 +259,72 @@ fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppC
     // A save into a folder that is gone fails with a notice on the tab.
     let gone = root.join("missing/x.txt");
     let before = app.read(cx, |a, _| a.alerts.len());
-    app.act(cx, move |a, _, cx| a.save_remote(id, gone, "x".into(), cx));
+    app.act(cx, move |a, _, cx| a.save_remote(id, gone, "x".into(), cx).detach());
     let (notice, alerts) = app.read(cx, |a, _| {
         let (w, t) = a.find_tab(id).expect("the tab");
         (a.workspaces[w].tabs[t].file_notice.clone(), a.alerts.len())
     });
     assert!(matches!(notice, Some(ws_git::FileNotice::SaveFailed { .. })), "{notice:?}");
     assert_eq!(alerts, before + 1);
+}
+
+#[gpui_kit::test]
+fn save_and_close_waits_for_the_server(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(module_path!(), "::save_and_close_waits_for_the_server")) else {
+        return;
+    };
+    let _runtime = Runtime::new();
+    let _fake = FakeCli::new("remote-close", json!({}));
+    let (dir, target) = server(&home);
+    let app = open(cx, &home, target);
+    let root = app.read(cx, |a, _| a.workspaces[a.active_workspace].root.clone());
+    let file = root.join("sub/b.txt");
+    let edited = |cx: &mut TestAppContext, text: &'static str| {
+        let opened = app.command(cx, None, &["open", file.to_str().expect("utf-8")]).expect("opened");
+        let id = opened["id"].as_u64().expect("an id") as usize;
+        until(&app, cx, "loaded", |a| a.find_tab(id).is_some_and(|(w, t)| a.workspaces[w].tabs[t].editor.is_some()));
+        app.act(cx, move |a, window, cx| {
+            let tab = a.tab_mut(id).expect("the tab");
+            tab.dirty = true;
+            let editor = tab.editor.clone().expect("an editor");
+            editor.update(cx, |state, cx| state.set_value(text, window, cx));
+        });
+        id
+    };
+    let save_and = |cx: &mut TestAppContext, then: super::super::CloseThen| {
+        app.act(cx, move |a, window, cx| {
+            let dirty = a.tabs_to_confirm(&then).0;
+            a.apply_close_answer(then, &dirty, true, 0, window, cx);
+        });
+        test_ui::settle(cx, app.window);
+    };
+    let tabs = |id| super::super::CloseThen::Tabs { root: root.clone(), ids: vec![id] };
+    let workspace = |id| super::super::CloseThen::Workspace { root: root.clone(), ids: vec![id] };
+
+    // The server refuses the write: the tab has the only copy of the text.
+    let id = edited(cx, "mine\n");
+    let (sub, away) = (dir.join("sub"), dir.join("away"));
+    std::fs::rename(&sub, &away).expect("writable");
+    for then in [tabs(id), workspace(id), super::super::CloseThen::Quit] {
+        app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").file_notice = None);
+        save_and(cx, then);
+        app.read(cx, |a, cx| {
+            let (w, t) = a.find_tab(id).expect("the tab stays open");
+            let tab = &a.workspaces[w].tabs[t];
+            assert_eq!(tab.editor.as_ref().expect("an editor").read(cx).value().as_ref(), "mine\n");
+            assert!(tab.dirty && !a.quitting);
+            assert!(matches!(tab.file_notice, Some(ws_git::FileNotice::SaveFailed { .. })), "{:?}", tab.file_notice);
+        });
+    }
+    // Once the write succeeds, they close.
+    std::fs::rename(&away, &sub).expect("writable");
+    save_and(cx, tabs(id));
+    assert_eq!(std::fs::read_to_string(sub.join("b.txt")).unwrap(), "mine\n");
+    assert!(app.read(cx, |a, _| a.find_tab(id).is_none()));
+    let id = edited(cx, "more\n");
+    save_and(cx, workspace(id));
+    assert_eq!(std::fs::read_to_string(sub.join("b.txt")).unwrap(), "more\n");
+    assert!(app.read(cx, |a, _| a.workspaces.iter().all(|ws| ws.root != root)));
 }
 
 /// Another cozzle saved the session last, so the server's workspace is not in it.
