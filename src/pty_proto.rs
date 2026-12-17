@@ -83,6 +83,146 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
     }
 }
 
+/// Kept output as replayed to an app that attaches again, without the queries in it: the terminal would
+/// answer them again, and the answers would reach the program as typed text. Image commands get `q=2`
+/// (no answers) for the same reason. `cut` says older output was dropped: the rest may start inside an
+/// image's data, which would show as text, so it begins at the next escape or line.
+///
+/// The host does this, and the app again: a host from before an update may know fewer queries. A query sent
+/// while no app was attached gets no answer either: by then its program may have ended, and nobody can tell.
+pub fn replayable(data: &[u8], cut: bool) -> Vec<u8> {
+    const IMAGE: &[u8] = b"\x1b_G";
+    // Reports of the window's visibility and size. Turning them on sends one at once, which nobody reads
+    // after they were turned off again.
+    const REPORTS: [&[u8]; 2] = [b"2033", b"2048"];
+    let ended = REPORTS.map(|mode| last_off(data, mode));
+    let is_ended = |mode: &[u8], at: usize| {
+        REPORTS.iter().zip(ended).any(|(report, off)| *report == mode && off.is_some_and(|off| at < off))
+    };
+    let start = if cut {
+        data.iter().position(|b| matches!(b, 0x1b | b'\n')).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut rest = &data[start..];
+    let mut kept = Vec::with_capacity(rest.len());
+    while let Some(at) = rest.iter().position(|b| *b == 0x1b) {
+        kept.extend_from_slice(&rest[..at]);
+        rest = &rest[at..];
+        let at = data.len() - rest.len();
+        if let Some(len) = query_len(rest) {
+            rest = &rest[len..];
+        } else if let Some(modes) = private_modes(rest, b'h')
+            && modes.split(|b| *b == b';').any(|mode| is_ended(mode, at))
+        {
+            let wanted: Vec<&[u8]> = modes.split(|b| *b == b';').filter(|mode| !is_ended(mode, at)).collect();
+            if !wanted.is_empty() {
+                kept.extend_from_slice(b"\x1b[?");
+                kept.extend(wanted.join(&b';'));
+                kept.push(b'h');
+            }
+            rest = &rest[modes.len() + 4..];
+        } else if let Some(after) = rest.strip_prefix(IMAGE) {
+            // Still being written: the program sends the rest of it.
+            let Some(end) = after.iter().position(|b| matches!(b, b';' | 0x1b)) else {
+                break;
+            };
+            kept.extend_from_slice(IMAGE);
+            for key in after[..end].split(|b| *b == b',').filter(|k| !k.is_empty() && !k.starts_with(b"q=")) {
+                kept.extend_from_slice(key);
+                kept.push(b',');
+            }
+            kept.extend_from_slice(b"q=2");
+            rest = &after[end..];
+        } else {
+            kept.push(0x1b);
+            rest = &rest[1..];
+        }
+    }
+    kept.extend_from_slice(rest);
+    kept
+}
+
+/// The modes that `CSI ? modes h` (or `l`, as `end` says) at the start of `seq` sets.
+fn private_modes(seq: &[u8], end: u8) -> Option<&[u8]> {
+    let body = seq.strip_prefix(b"\x1b[?")?;
+    let len = body.iter().position(|b| !matches!(b, b'0'..=b'9' | b';'))?;
+    (body[len] == end).then(|| &body[..len])
+}
+
+/// Where `mode` was last turned off, alone, with others or by a reset.
+fn last_off(data: &[u8], mode: &[u8]) -> Option<usize> {
+    (0..data.len()).rev().filter(|at| data[*at] == 0x1b).find(|at| {
+        let seq = &data[*at..];
+        seq.starts_with(b"\x1bc")
+            || private_modes(seq, b'l').is_some_and(|modes| modes.split(|b| *b == b';').any(|m| m == mode))
+    })
+}
+
+/// The length of the query at the start of `seq`, which begins with ESC. `None` for anything else, also
+/// for a query whose end has not come yet: that one is answered when the rest arrives.
+fn query_len(seq: &[u8]) -> Option<usize> {
+    let body = seq.get(2..)?;
+    match seq[1] {
+        // DECID
+        b'Z' => Some(2),
+        b'[' => {
+            let end = body.iter().position(|b| !(0x20..0x40).contains(b))?;
+            let params = body[..end].iter().position(|b| *b < 0x30).unwrap_or(end);
+            let (params, intermediate) = body[..end].split_at(params);
+            let private = params.first().copied().filter(|b| (b'<'..=b'?').contains(b));
+            let is_query = match (body[end], intermediate) {
+                // Device attributes and terminal parameters
+                (b'c' | b'x', b"") => true,
+                // Status reports; `CSI > n` sets a mode
+                (b'n', b"") => private != Some(b'>'),
+                // Keyboard flags, key modifiers, graphics limits
+                (b'u' | b'm' | b'S', b"") => private == Some(b'?'),
+                // Terminal name and version
+                (b'q', b"") => private == Some(b'>'),
+                // Window, cell and grid size, title
+                (b't', b"") => {
+                    let first = params.split(|b| *b == b';').next();
+                    matches!(first, Some(b"11" | b"13" | b"14" | b"15" | b"16" | b"18" | b"19" | b"20" | b"21"))
+                }
+                // Mode, presentation state, checksum
+                (b'p' | b'w', b"$") | (b'y', b"*") => true,
+                _ => false,
+            };
+            is_query.then_some(end + 3)
+        }
+        b']' => {
+            let end = body.iter().position(|b| matches!(b, 0x07 | 0x1b))?;
+            let mut fields = body[..end].split(|b| *b == b';');
+            let is_query = match std::str::from_utf8(fields.next()?).ok()?.parse::<u16>().ok()? {
+                // Clipboard transfers and drag and drop: nearly every step is answered, and none is worth
+                // doing again.
+                72 | 5522 => true,
+                // Colors and the clipboard: "?" stands where the value would be.
+                4 | 5 | 10..=19 | 21 | 52 => fields.any(|f| f == b"?" || f.ends_with(b"=?")),
+                _ => false,
+            };
+            string_len(body, end).filter(|_| is_query)
+        }
+        // Settings (DECRQSS) and terminfo entries (XTGETTCAP)
+        b'P' if body.starts_with(b"$q") || body.starts_with(b"+q") => {
+            string_len(body, body.iter().position(|b| matches!(b, 0x18 | 0x1a | 0x1b))?)
+        }
+        _ => None,
+    }
+}
+
+/// The length of a string sequence whose `body` ends at `end`: with ESC \, with one byte (BEL, CAN, SUB), or
+/// cut short by the next sequence. `None` while the byte after the ESC has not come.
+fn string_len(body: &[u8], end: usize) -> Option<usize> {
+    Some(match (body[end], body.get(end + 1)) {
+        (0x1b, None) => return None,
+        (0x1b, Some(b'\\')) => end + 4,
+        (0x1b, Some(_)) => end + 2,
+        _ => end + 3,
+    })
+}
+
 /// 유닉스 소켓 경로 길이 상한(macOS `sun_path`는 104바이트, 끝 0 포함).
 const MAX_SOCKET_PATH: usize = 100;
 
