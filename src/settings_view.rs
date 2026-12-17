@@ -861,6 +861,24 @@ impl CozzleApp {
         self.toggle(key, title, None, info, on, click, cx)
     }
 
+    /// Title and value on one line. The lines below take the full width, or a narrow panel squeezes
+    /// them beside the value.
+    fn choice_row(
+        &self,
+        key: &'static str,
+        focus: Option<&FocusHandle>,
+        title: &'static str,
+        hint: Option<AnyElement>,
+        value: Div,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let below: Vec<AnyElement> = hint.into_iter().chain(self.scope_tag(key, cx)).collect();
+        row_frame(key, focus, div().child(title), value).when(!below.is_empty(), |row| {
+            let lines = div().w_full().flex().flex_col().gap(px(2.)).children(below);
+            row.flex_wrap().gap_y(px(2.)).child(lines.debug_selector(|| format!("settings-below-{key}")))
+        })
+    }
+
     fn choice(
         &self,
         key: &'static str,
@@ -878,13 +896,7 @@ impl CozzleApp {
             .debug_selector(|| format!("settings-value-{key}"))
             .relative()
             .child(canvas(move |b, _, _| probe.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
-        // The lines below the title take the full width, or a narrow panel squeezes them beside the value.
-        let below: Vec<AnyElement> = hint.into_iter().chain(self.scope_tag(key, cx)).collect();
-        row_frame(key, Some(&self.settings_focus(key, cx)), div().child(title), value)
-            .when(!below.is_empty(), |row| {
-                let lines = div().w_full().flex().flex_col().gap(px(2.)).children(below);
-                row.flex_wrap().gap_y(px(2.)).child(lines.debug_selector(|| format!("settings-below-{key}")))
-            })
+        self.choice_row(key, Some(&self.settings_focus(key, cx)), title, hint, value, cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let list = entries(this, cx);
                 this.menu = Some(Menu::below(place.get(), list));
@@ -1644,13 +1656,8 @@ impl CozzleApp {
         };
         if let Some(why) = fixed {
             let hint = caption(why).into_any_element();
-            return row_frame(
-                key,
-                None,
-                self.row_label(key, title, Some(hint), None, cx),
-                div().opacity(0.5).child(popup_value(name(current))),
-            )
-            .into_any_element();
+            let value = popup_value(name(current)).opacity(0.5).debug_selector(|| format!("settings-value-{key}"));
+            return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("logins.vault.auto_lock_detail")).into_any_element();
         let cap = policy.vault_lock_cap().unwrap_or(VaultLock::Quit);
@@ -1699,13 +1706,8 @@ impl CozzleApp {
         };
         if crate::policy::current().locks(key) {
             let hint = caption(tr("policy.managed")).into_any_element();
-            return row_frame(
-                key,
-                None,
-                self.row_label(key, title, Some(hint), None, cx),
-                div().opacity(0.5).child(popup_value(name(current))),
-            )
-            .into_any_element();
+            let value = popup_value(name(current)).opacity(0.5).debug_selector(|| format!("settings-value-{key}"));
+            return self.choice_row(key, None, title, Some(hint), value, cx).into_any_element();
         }
         let hint = caption(tr("app.settings.update_hour_detail")).into_any_element();
         self.choice(key, title, Some(hint), name(current), cx, move |_, _| {
@@ -2214,7 +2216,7 @@ mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use gpui_kit::{TestAppContext, VisualTestContext, point, px};
+    use gpui_kit::{Bounds, Pixels, TestAppContext, VisualTestContext, point, px};
     use serde_json::Value;
 
     use super::super::test_ui::{self, AppWindow};
@@ -2563,9 +2565,16 @@ mod ui_tests {
             assert_eq!(drawn(cx, "menu-label-0").left(), drawn(cx, "menu-label-1").left());
             app.act(cx, |a, _, cx| a.close_menu(cx));
         }
-        let description = drawn(cx, "settings-below-updateHour");
-        assert!(value.bottom() <= description.top(), "{description:?} is beside {value:?}");
-        assert_eq!(description.right(), value.right());
+        let is_full_width = |description: Bounds<Pixels>, value: Bounds<Pixels>| {
+            value.bottom() <= description.top() && description.right() == value.right()
+        };
+        assert!(is_full_width(drawn(cx, "settings-below-updateHour"), value));
+        // Tests have no open vault, so this row is locked.
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("browser.loginVaultLock", window, cx));
+        });
+        let value = drawn(cx, "settings-value-browser.loginVaultLock");
+        assert!(is_full_width(drawn(cx, "settings-below-browser.loginVaultLock"), value));
     }
 
     /// The settings file changes only after the vault took the choice.

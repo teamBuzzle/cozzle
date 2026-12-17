@@ -5623,8 +5623,8 @@ impl CozzleApp {
             m.entries
                 .iter()
                 .map(|e| match e {
-                    menu::Entry::Item { label, danger, .. } => {
-                        serde_json::json!({ "label": label.as_ref(), "danger": danger })
+                    menu::Entry::Item { label, checked, danger, .. } => {
+                        serde_json::json!({ "label": label.as_ref(), "checked": checked, "danger": danger })
                     }
                     menu::Entry::Separator => serde_json::json!("---"),
                 })
