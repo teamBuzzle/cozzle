@@ -119,6 +119,7 @@
   "app.close.save_many": "¿Guardar los cambios en {n} archivos?",
   "app.close.save_one": "¿Guardar los cambios en “{name}”?",
   "app.close.two_texts": "Dos pestañas tienen un texto distinto para este archivo. Guarda o descarta primero una de ellas",
+  "app.close.saving": "Guardando en el servidor…",
   "app.files.ai_edit_deleted": "Eliminado",
   "app.files.ai_edits": "Editando la IA",
   "app.checkpoints.title": "Puntos de control",

@@ -119,6 +119,7 @@
   "app.close.save_many": "要存储对 {n} 个文件的更改吗？",
   "app.close.save_one": "要存储对“{name}”的更改吗？",
   "app.close.two_texts": "有两个标签页包含此文件的不同内容。请先存储或放弃其中一个",
+  "app.close.saving": "正在存储到服务器…",
   "app.files.ai_edit_deleted": "已删除",
   "app.files.ai_edits": "AI 正在编辑",
   "app.checkpoints.title": "检查点",

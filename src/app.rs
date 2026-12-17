@@ -476,6 +476,8 @@ pub struct CozzleApp {
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
     /// 다음 그리기 때 창에 붙인다.
     close_prompt: Option<CloseThen>,
+    /// Counts the close questions: a new one withdraws a close that still waits for a server.
+    close_asks: usize,
     /// 터미널 찾기 줄. 한 번에 한 탭에만 띄운다.
     find: Option<term_find::TermFind>,
     term_links: term_link::TermLinks,
@@ -924,6 +926,7 @@ impl CozzleApp {
             awake_idle: None,
             quitting: false,
             close_prompt: None,
+            close_asks: 0,
             find: None,
             term_links: Default::default(),
             term_scroll: Default::default(),
@@ -2572,6 +2575,7 @@ impl CozzleApp {
 
     /// 확인 창을 창에 붙인다. 고른 단추에 따라 저장하고 닫거나, 버리고 닫거나, 그만둔다.
     fn show_close_prompt(&mut self, then: CloseThen, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_asks += 1;
         let (dirty, busy) = self.tabs_to_confirm(&then);
         let exiting = matches!(then, CloseThen::Quit);
         // 끝낼 때는 저장부터 묻고, 일하는 터미널은 그다음에 따로 묻는다.
@@ -2686,26 +2690,65 @@ impl CozzleApp {
                 }
             }
             if !saves.is_empty() {
-                let dirty = dirty.to_vec();
-                cx.spawn_in(window, async move |this, cx| {
-                    for save in saves {
-                        save.await;
-                    }
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        // A failed save, or an edit made meanwhile, leaves its tab unsaved. If the tabs are
-                        // gone, the user has closed them.
-                        let is_open = dirty.iter().any(|id| this.find_tab(*id).is_some());
-                        if is_open && this.tabs_to_confirm(&then).0.is_empty() {
-                            this.close_now(then, false, window, cx);
-                        }
-                    });
-                })
-                .detach();
-                cx.notify();
-                return;
+                return self.close_after(then, dirty.to_vec(), saves, window, cx);
             }
         }
         self.close_now(then, asks_save && choice != 0, window, cx);
+        self.focus_active(window, cx);
+    }
+
+    /// Closes what was asked about once `saves` have written the tabs `dirty` to their servers.
+    fn close_after(
+        &mut self,
+        then: CloseThen,
+        dirty: Vec<usize>,
+        saves: Vec<Task<()>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (asks, busy) = (self.close_asks, self.tabs_to_confirm(&then).1);
+        // A server can take up to a minute to fail; without a word that looks like a hang.
+        let at = std::time::Instant::now();
+        let notice = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.toast = Some((tr("app.close.saving").into(), at));
+                cx.notify();
+            });
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            for save in saves {
+                save.await;
+            }
+            drop(notice);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.toast.take_if(|(_, shown)| *shown == at);
+                cx.notify();
+                // If the tabs are gone, the user has closed them.
+                if this.close_asks != asks || dirty.iter().all(|id| this.find_tab(*id).is_none()) {
+                    return;
+                }
+                // A failed save, or an edit made meanwhile, leaves its tab unsaved.
+                let (unsaved, running) = this.tabs_to_confirm(&then);
+                if unsaved.iter().any(|id| dirty.contains(id)) {
+                    return;
+                }
+                // The answer did not cover what began during the wait. A quit asks about programs itself.
+                let is_new = !matches!(then, CloseThen::Quit) && running.iter().any(|id| !busy.contains(id));
+                if is_new || !unsaved.is_empty() {
+                    this.close_prompt.get_or_insert(then);
+                    return;
+                }
+                // The user may be typing elsewhere by now.
+                let shown = this.active_tab_id();
+                this.close_now(then, false, window, cx);
+                if this.active_tab_id() != shown {
+                    this.focus_active(window, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Closes what was asked about. `drops_text`: the user chose not to save.
@@ -2726,7 +2769,6 @@ impl CozzleApp {
                 self.end_work_and_exit(drops_text, window, cx);
             }
         }
-        self.focus_active(window, cx);
         cx.notify();
     }
 

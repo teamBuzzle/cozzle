@@ -276,7 +276,7 @@ fn save_and_close_waits_for_the_server(cx: &mut TestAppContext) {
     let _runtime = Runtime::new();
     let _fake = FakeCli::new("remote-close", json!({}));
     let (dir, target) = server(&home);
-    let app = open(cx, &home, target);
+    let app = open(cx, &home, target.clone());
     let root = app.read(cx, |a, _| a.workspaces[a.active_workspace].root.clone());
     let file = root.join("sub/b.txt");
     let edited = |cx: &mut TestAppContext, text: &'static str| {
@@ -321,10 +321,43 @@ fn save_and_close_waits_for_the_server(cx: &mut TestAppContext) {
     save_and(cx, tabs(id));
     assert_eq!(std::fs::read_to_string(sub.join("b.txt")).unwrap(), "mine\n");
     assert!(app.read(cx, |a, _| a.find_tab(id).is_none()));
+    // A program that started during the wait was not asked about.
     let id = edited(cx, "more\n");
+    let then = workspace(id);
+    let shell = app.act(cx, move |a, window, cx| {
+        let dirty = a.tabs_to_confirm(&then).0;
+        a.apply_close_answer(then, &dirty, true, 0, window, cx);
+        let w = a.active_workspace;
+        let mut shell = crate::workspace::Tab::new(TabKind::Shell, a.workspaces[w].root.clone());
+        shell.busy = true;
+        let shown = shell.id;
+        a.workspaces[w].tabs.push(shell);
+        shown
+    });
+    until(&app, cx, "saved", |a| a.find_tab(id).is_some_and(|(w, t)| !a.workspaces[w].tabs[t].dirty));
+    assert!(app.act(cx, |a, _, _| a.close_prompt.take().is_some()) || cx.has_pending_prompt(), "asks again");
+    app.act(cx, move |a, _, _| {
+        let w = a.active_workspace;
+        a.workspaces[w].tabs.retain(|tab| tab.id != shell);
+        a.tab_mut(id).expect("the tab stays open").dirty = true;
+    });
+    // A new question withdraws the close that still waits.
+    let (then, next) = (workspace(id), workspace(id));
+    app.act(cx, move |a, window, cx| {
+        let dirty = a.tabs_to_confirm(&then).0;
+        a.apply_close_answer(then, &dirty, true, 0, window, cx);
+        a.show_close_prompt(next, window, cx);
+    });
+    until(&app, cx, "saved", |a| a.find_tab(id).is_some_and(|(w, t)| !a.workspaces[w].tabs[t].dirty));
+    app.act(cx, |a, _, _| a.tab_mut(id).expect("the tab stays open").dirty = true);
     save_and(cx, workspace(id));
     assert_eq!(std::fs::read_to_string(sub.join("b.txt")).unwrap(), "more\n");
     assert!(app.read(cx, |a, _| a.workspaces.iter().all(|ws| ws.root != root)));
+    app.act(cx, |a, _, _| a.open_remote(target.clone()).expect("a runtime folder"));
+    edited(cx, "last\n");
+    save_and(cx, super::super::CloseThen::Quit);
+    assert_eq!(std::fs::read_to_string(sub.join("b.txt")).unwrap(), "last\n");
+    assert!(app.read(cx, |a, _| a.quitting));
 }
 
 /// Another cozzle saved the session last, so the server's workspace is not in it.

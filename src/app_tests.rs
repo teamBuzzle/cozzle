@@ -673,3 +673,56 @@ fn a_config_row_opens_its_file(cx: &mut TestAppContext) {
     });
     assert_eq!(opened.as_deref(), Some(file.as_path()));
 }
+
+/// Saving files on a server can take long; what happens meanwhile counts.
+#[gpui_kit::test]
+fn a_close_that_waits_for_saves_says_so_and_heeds_what_changed(cx: &mut TestAppContext) {
+    use super::CloseThen;
+    let dir = Folder::new("close-after");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let mut ids = Vec::new();
+    for name in ["a.txt", "b.txt"] {
+        let file = dir.0.join(name);
+        std::fs::write(&file, "one\n").unwrap();
+        ids.push(app.act(cx, move |a, window, cx| {
+            a.open_file(&file, None, false, window, cx).expect("opens");
+            a.active_tab_id().expect("a tab")
+        }));
+    }
+    let [first, second] = ids[..] else { unreachable!() };
+    let wait = |cx: &mut TestAppContext, then: CloseThen, id: usize| {
+        app.act(cx, move |a, window, cx| {
+            let save = cx.background_executor().timer(std::time::Duration::from_secs(1));
+            a.close_after(then, vec![id], vec![save], window, cx);
+        });
+    };
+    let pass = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        test_ui::settle(cx, app.window);
+    };
+    // The shown tab stays, and the user types in a field by now.
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    wait(cx, CloseThen::Tabs { root, ids: vec![first] }, first);
+    app.act(cx, |a, window, cx| a.ask_remote(window, cx));
+    test_ui::settle(cx, app.window);
+    pass(cx, 400);
+    assert!(app.read(cx, |a, _| a.toast.is_none()), "a short wait says nothing");
+    pass(cx, 200);
+    assert_eq!(app.read(cx, |a, _| a.toast.as_ref().map(|t| t.0.clone())).as_deref(), Some(tr("app.close.saving")));
+    assert!(app.read(cx, |a, _| a.find_tab(first).is_some()));
+    pass(cx, 500);
+    assert!(app.read(cx, |a, _| a.toast.is_none() && a.find_tab(first).is_none()), "closed");
+    assert_eq!(app.read(cx, |a, _| a.remote_ask), Some(None), "the field keeps the focus");
+    // Another text became unsaved before the quit.
+    let file = dir.0.join("a.txt");
+    let third = app.act(cx, move |a, window, cx| {
+        a.open_file(&file, None, false, window, cx).expect("opens");
+        a.active_tab_id().expect("a tab")
+    });
+    wait(cx, CloseThen::Quit, third);
+    app.act(cx, move |a, _, _| a.tab_mut(second).expect("open").dirty = true);
+    assert!(!cx.has_pending_prompt());
+    pass(cx, 1100);
+    assert!(!app.read(cx, |a, _| a.quitting));
+    assert!(cx.has_pending_prompt() || app.read(cx, |a, _| a.close_prompt.is_some()), "asks about it");
+}

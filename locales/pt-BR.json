@@ -119,6 +119,7 @@
   "app.close.save_many": "Salvar as alterações em {n} arquivos?",
   "app.close.save_one": "Salvar as alterações em “{name}”?",
   "app.close.two_texts": "Duas abas têm textos diferentes para este arquivo. Salve ou descarte uma delas primeiro",
+  "app.close.saving": "Salvando no servidor…",
   "app.files.ai_edit_deleted": "Excluído",
   "app.files.ai_edits": "IA editando",
   "app.checkpoints.title": "Pontos de restauração",
