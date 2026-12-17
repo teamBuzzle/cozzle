@@ -3480,6 +3480,18 @@ mod ui_tests {
         assert_eq!(s["status"]["upstream"], Value::Null);
     }
 
+    /// The fetch before an action stops for such a repository; the action the user started does not.
+    #[gpui_kit::test]
+    fn a_repository_with_its_own_connection_settings_can_still_be_pushed(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-own-connection");
+        repo.git(&["config", "http.proxy", "http://127.0.0.1:9"]);
+        let w = open_graph(cx, &repo);
+        assert!(click(cx, &w, "push"));
+        let s = state(cx, &w);
+        assert!(s["notice"]["ok"].is_string(), "{}", s["notice"]);
+        assert_eq!(s["status"]["upstream"], "origin/main");
+    }
+
     #[gpui_kit::test]
     fn disabled_toolbar_action_does_nothing(cx: &mut TestAppContext) {
         let repo = two_commits("graph-disabled");

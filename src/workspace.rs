@@ -1493,6 +1493,10 @@ mod tests {
             let at = args.iter().position(|a| a == setting).unwrap_or_else(|| panic!("{setting}"));
             assert_eq!(args[at - 1], "-c");
         }
+        // Housekeeping after a fetch, and git inside submodules, could run what the config names.
+        for setting in ["gc.auto=0", "maintenance.auto=false", "submodule.recurse=false", "status.submoduleSummary=false"] {
+            assert!(args.iter().any(|a| a == setting), "{setting}");
+        }
         // Each stops fetches of missing objects: the first on new git, the second on every git.
         for (key, value) in [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "")] {
             assert!(command.get_envs().any(|(k, v)| k == key && v == Some(value.as_ref())), "{key}");
@@ -1597,6 +1601,8 @@ mod tests {
         missing_commit(&named, &inner);
         fs::write(inner.join("notes.txt"), "x\n").expect("writes");
         assert!(in_outer_repo(&inner) && in_outer_repo(&named.repo));
+        // Git before 2.38 would read the config of the inner one, so what it names is not kept.
+        assert!(config_stamp(&inner).is_none() && config_stamp(&named.repo.join("docs")).is_some());
         for args in [&["rev-parse", "--absolute-git-dir"][..], &["show", "HEAD:./notes.txt"], &["log", "-1"]] {
             assert!(git(&inner, args).is_none(), "{args:?}");
         }
