@@ -953,6 +953,8 @@ impl CozzleApp {
         self.load_ghostty(cx);
         self.settings = self.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
+        // The app file comes first: it tells other apps that this one is running and holds the texts it claims.
+        let server = crate::ipc::start();
         if restored {
             if let Err(error) = crate::session::claim_texts() {
                 eprintln!("cozzle: restore.json was not updated: {error}");
@@ -1020,7 +1022,7 @@ impl CozzleApp {
         })
         .detach();
         self.start_ssh(window, cx);
-        match crate::ipc::start() {
+        match server {
             Ok(server) => {
                 self.ipc_env = server.env;
                 let requests = server.requests;
@@ -2648,6 +2650,23 @@ impl CozzleApp {
             return;
         }
         if asks_save && choice == 0 {
+            // Saving both texts of one file would lose the first.
+            let texts: Vec<_> = dirty
+                .iter()
+                .filter_map(|id| self.find_tab(*id).map(|(w, t)| (&self.workspaces[w].tabs[t].file, self.unsaved(*id, cx).buffer)))
+                .collect();
+            let clash = (1..texts.len()).rev().find(|i| texts[..*i].iter().any(|a| a.0 == texts[*i].0 && a.1 != texts[*i].1));
+            if let Some((file, (w, t))) = clash.and_then(|i| Some((texts[i].0.clone()?, self.find_tab(dirty[i])?))) {
+                self.select_tab(w, t);
+                self.alert_at(
+                    Some(crate::notify::Target::File(file.clone())),
+                    tr("app.close.save_failed"),
+                    format!("{} · {}", display_path(&file), tr("app.close.two_texts")),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
             for id in dirty {
                 if let Err((file, error)) = self.save_tab(*id, cx) {
                     self.alert_at(
@@ -2812,6 +2831,7 @@ impl CozzleApp {
         if drops_text {
             for tab in self.workspaces.iter_mut().flat_map(|ws| ws.tabs.iter_mut()) {
                 tab.dirty = false;
+                tab.recovered = None;
             }
         }
         cx.quit();
@@ -4490,15 +4510,30 @@ impl CozzleApp {
             return Ok(());
         };
         let tab = &self.workspaces[w].tabs[t];
-        let (Some(file), Some(editor)) = (tab.file.clone(), tab.editor.clone()) else {
+        // Text that came back has no editor until its tab is looked at.
+        let is_unopened = tab.editor.is_none();
+        let text = tab.editor.as_ref().map(|e| e.read(cx).value().to_string()).or_else(|| tab.recovered.clone());
+        let (Some(file), Some(text)) = (tab.file.clone(), text) else {
             return Ok(());
         };
         if crate::remote::locate(&file).is_some() {
-            let text = editor.read(cx).value().to_string();
+            if is_unopened {
+                let tab = &mut self.workspaces[w].tabs[t];
+                tab.unchecked = true;
+                tab.modified.get_or_insert(std::time::UNIX_EPOCH);
+            }
             self.save_remote(id, file, text, cx);
             return Ok(());
         }
-        if let Err(error) = std::fs::write(&file, editor.read(cx).value().as_bytes()) {
+        // `check_files` asks only about opened tabs.
+        let now = ws_git::modified_time(&file);
+        if is_unopened && now.is_some() && now != tab.modified {
+            let tab = &mut self.workspaces[w].tabs[t];
+            tab.modified = now;
+            tab.file_notice = Some(ws_git::FileNotice::Changed);
+            return Err((file, tr("app.file_notice.changed").into()));
+        }
+        if let Err(error) = std::fs::write(&file, text.as_bytes()) {
             let reason = ws_git::io_reason(&error);
             let tab = &mut self.workspaces[w].tabs[t];
             tab.file_notice = Some(ws_git::FileNotice::SaveFailed {
@@ -4512,6 +4547,7 @@ impl CozzleApp {
         let tab = &mut self.workspaces[w].tabs[t];
         tab.file_notice = None;
         tab.dirty = false;
+        tab.recovered = None;
         tab.preview = false;
         tab.modified = ws_git::modified_time(&file);
         if let Some(media) = tab.media.clone() {
@@ -9208,17 +9244,29 @@ impl CozzleApp {
     /// A text whose tab is not in the session: another app saved the session last, its folder is gone, or the
     /// file had two texts.
     fn open_texts_without_tab(&mut self) {
-        for (file, text) in crate::session::claimed_texts() {
+        for (file, root, text) in crate::session::claimed_texts() {
             let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
             if tabs.any(|tab| tab.file.as_ref() == Some(&file) && tab.recovered == text.buffer) {
                 continue;
             }
             let inside = self.workspaces.iter().enumerate().filter(|(_, ws)| file.starts_with(&ws.root));
-            let w = inside.max_by_key(|(_, ws)| ws.root.as_os_str().len()).map_or(self.active_workspace, |(w, _)| w);
+            let mut w = inside.max_by_key(|(_, ws)| ws.root.as_os_str().len()).map(|(w, _)| w);
+            // A file on a server can be saved only from a workspace on that server.
+            if w.is_none()
+                && crate::remote::locate(&file).is_some()
+                && let Some(target) = root.as_deref().or(file.parent()).and_then(crate::remote::locate)
+                && let Some(mut workspace) = Workspace::open_remote(target)
+            {
+                workspace.tabs.clear();
+                self.workspaces.push(workspace);
+                w = Some(self.workspaces.len() - 1);
+            }
+            let w = w.unwrap_or(self.active_workspace);
             let mut tab = crate::workspace::Tab::new(TabKind::Editor, self.workspaces[w].root.clone());
             tab.markdown_view = has_preview(&file);
             tab.file = Some(file);
             tab.recovered = text.buffer;
+            tab.dirty = true;
             tab.modified = text.modified;
             self.workspaces[w].tabs.push(tab);
         }
@@ -9653,6 +9701,8 @@ impl CozzleApp {
                             .filter(|_| !is_remote && tab.ssh.is_none());
                         tab.replay = saved.restore.scrollback.clone();
                         tab.recovered = saved.restore.buffer.clone();
+                        tab.dirty = tab.recovered.is_some();
+                        tab.preview &= !tab.dirty;
                         tab.modified = saved.restore.modified;
                         tab.cursor = saved.cursor;
                         tab.pty = saved.pty;

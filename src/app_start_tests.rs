@@ -202,6 +202,65 @@ fn unsaved_text_of_a_quit_that_asked_nothing_comes_back(cx: &mut TestAppContext)
     assert_eq!(texts(&third, cx)[0], expected[0]);
 }
 
+/// The text of a restored tab that nobody looked at yet has no editor.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn closing_restored_texts_asks_and_save_writes_them(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::closing_restored_texts_asks_and_save_writes_them"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let files = ["a.txt", "b.txt", "c.txt", "c.txt"].map(|name| dir.join(name));
+    let app = open_started(cx, &[&dir]);
+    let mut saved = app.read(cx, |a, cx| a.saved_state(cx));
+    for (n, file) in files.iter().enumerate() {
+        std::fs::write(file, "one\n").expect("temp home is writable");
+        let mut tab = app.read(cx, |a, cx| a.saved_state(cx)).workspaces.remove(0).tabs.remove(0);
+        (tab.id, tab.kind, tab.file) = (None, crate::workspace::TabKind::Editor, Some(file.clone()));
+        tab.restore.buffer = Some(format!("new {n}\n"));
+        tab.restore.modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        saved.workspaces[0].tabs.push(tab);
+    }
+    crate::session::save_with_restore(&saved).expect("saved");
+    edit(&files[1], "theirs\n", 60);
+
+    let again = open_started(cx, &[]);
+    let ids = files.clone().map(|file| {
+        again.read(cx, |a, _| a.workspaces[0].tabs.iter().find(|t| t.file.as_ref() == Some(&file)).expect("back").id)
+    });
+    let on_disk = |n: usize| std::fs::read_to_string(&files[n]).expect("there");
+    let save_and_close = |cx: &mut TestAppContext, id: usize| {
+        again.act(cx, move |a, window, cx| {
+            a.close_tabs(0, |_, tab| tab == id, cx);
+            let then = a.close_prompt.take().expect("asks");
+            let dirty = a.tabs_to_confirm(&then).0;
+            assert_eq!(dirty, [id]);
+            a.apply_close_answer(then, &dirty, true, 0, window, cx);
+            a.find_tab(id).is_some()
+        })
+    };
+    assert!(!save_and_close(cx, ids[0]), "saved and closed");
+    assert_eq!(on_disk(0), "new 0\n");
+    assert!(save_and_close(cx, ids[1]), "the file changed meanwhile");
+    assert_eq!(on_disk(1), "theirs\n");
+    assert!(!save_and_close(cx, ids[1]), "saving again is the answer to the warning");
+    assert_eq!(on_disk(1), "new 1\n");
+    // Two texts of one file: saving both would lose the first.
+    again.act(cx, |a, window, cx| {
+        let then = super::CloseThen::Quit;
+        let dirty = a.tabs_to_confirm(&then).0;
+        assert_eq!(dirty.len(), 2);
+        a.apply_close_answer(then, &dirty, true, 0, window, cx);
+        assert!(!a.quitting);
+        assert_eq!(a.active_tab_id(), dirty.last().copied(), "shows one of them");
+        assert_eq!(a.alerts[0].title, tr("app.close.save_failed"));
+    });
+    assert_eq!(on_disk(2), "one\n");
+}
+
 /// Two apps that end together write one session file; the later one wins.
 #[cfg(not(windows))]
 #[gpui_kit::test]

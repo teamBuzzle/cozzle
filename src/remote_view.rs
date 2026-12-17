@@ -508,7 +508,8 @@ impl CozzleApp {
                 let current = this.workspaces[w].tabs[t]
                     .editor
                     .as_ref()
-                    .map(|e| e.read(cx).value().to_string());
+                    .map(|e| e.read(cx).value().to_string())
+                    .or_else(|| this.workspaces[w].tabs[t].recovered.clone());
                 let tab = &mut this.workspaces[w].tabs[t];
                 match written {
                     Ok(Err(now)) => this.warn_remote_changed(id, &file, now),
@@ -518,6 +519,7 @@ impl CozzleApp {
                         tab.unchecked = false;
                         if current.as_deref() == Some(text.as_str()) {
                             tab.dirty = false;
+                            tab.recovered = None;
                         }
                         let ws = &mut this.workspaces[w];
                         ws.repos_stale = true;

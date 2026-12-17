@@ -118,6 +118,7 @@
   "app.close.save_failed": "Couldn't save the file, so it wasn't closed",
   "app.close.save_many": "Save changes to {n} files?",
   "app.close.save_one": "Save changes to “{name}”?",
+  "app.close.two_texts": "Two tabs have different text for this file. Save or discard one of them first",
   "app.files.ai_edit_deleted": "Deleted",
   "app.files.ai_edits": "AI Editing",
   "app.checkpoints.title": "Checkpoints",

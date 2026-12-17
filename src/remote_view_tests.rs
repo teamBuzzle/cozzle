@@ -268,6 +268,46 @@ fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppC
     assert_eq!(alerts, before + 1);
 }
 
+/// Another cozzle saved the session last, so the server's workspace is not in it.
+#[gpui_kit::test]
+fn a_kept_text_of_a_server_file_comes_back_in_its_workspace(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::a_kept_text_of_a_server_file_comes_back_in_its_workspace"
+    )) else {
+        return;
+    };
+    let _runtime = Runtime::new();
+    let _fake = FakeCli::new("remote-kept", json!({}));
+    let (dir, target) = server(&home);
+    let app = open(cx, &home, target);
+    let root = app.read(cx, |a, _| a.workspaces[a.active_workspace].root.clone());
+    let file = root.join("sub/b.txt");
+    let f = file.clone();
+    app.act(cx, move |a, _, cx| {
+        let mut tab = crate::workspace::Tab::new(TabKind::Editor, a.workspaces[a.active_workspace].root.clone());
+        (tab.file, tab.recovered, tab.dirty) = (Some(f), Some("mine\n".into()), true);
+        let w = a.active_workspace;
+        a.workspaces[w].tabs.push(tab);
+        a.save_for_quit(cx);
+    });
+    let again = test_ui::open_app(cx, &[&home.join("local")]);
+    let id = again.act(cx, |a, _, _| {
+        crate::session::claim_texts().expect("claimed");
+        a.open_texts_without_tab();
+        let mut tabs = a.workspaces.iter().flat_map(|ws| ws.tabs.iter().map(move |t| (&ws.root, t)));
+        let (shown, tab) = tabs.find(|(_, t)| t.file.as_ref() == Some(&file)).expect("the tab");
+        assert_eq!(shown, &root);
+        tab.id
+    });
+    // The time of the file was never known, so the first save warns and the second one writes.
+    for expected in ["two\n", "mine\n"] {
+        again.act(cx, move |a, _, cx| a.save_tab(id, cx).expect("sent"));
+        test_ui::settle(cx, again.window);
+        assert_eq!(std::fs::read_to_string(dir.join("sub/b.txt")).unwrap(), expected);
+    }
+}
+
 #[gpui_kit::test]
 fn a_bad_address_keeps_the_field_open_with_the_reason(cx: &mut TestAppContext) {
     let Some(home) = crate::test_home::isolated(concat!(

@@ -417,12 +417,13 @@ fn entries_of(saved: &Saved) -> Vec<Value> {
         .workspaces
         .iter()
         .enumerate()
-        .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, t, tab)))
-        .filter(|(_, _, tab)| !tab.restore.is_empty())
-        .map(|(w, t, tab)| {
+        .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| (w, &ws.root, t, tab)))
+        .filter(|(_, _, _, tab)| !tab.restore.is_empty())
+        .map(|(w, root, t, tab)| {
             json!({
                 "w": w,
                 "t": t,
+                "root": root,
                 "scrollback": tab.restore.scrollback,
                 "file": tab.file,
                 "buffer": tab.restore.buffer,
@@ -492,13 +493,16 @@ fn held_by_another_app(entry: &Value) -> bool {
     !is_mine(entry) && app.is_some_and(crate::pty_proto::app_runs)
 }
 
-fn read_entries() -> Vec<Value> {
-    restore_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(|value| value["version"].as_u64() == Some(1))
-        .and_then(|mut value| value["tabs"].as_array_mut().map(std::mem::take))
-        .unwrap_or_default()
+/// No file means no entries. Any other failure is an error, so that nobody deletes texts they could not read.
+fn read_entries() -> std::io::Result<Vec<Value>> {
+    let path = restore_path().ok_or(std::io::ErrorKind::NotFound)?;
+    let text = match fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        text => text?,
+    };
+    let mut value: Value = serde_json::from_str(&text)?;
+    let tabs = (value["version"].as_u64() == Some(1)).then(|| value["tabs"].as_array_mut()).flatten();
+    tabs.map(std::mem::take).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 /// Changes the entries of `restore.json` while no other cozzle does. Without entries there is no file.
@@ -507,13 +511,14 @@ fn change_entries(change: impl FnOnce(&mut Vec<Value>)) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let lock = fs::File::create(path.with_extension("lock"))?;
+    // Windows refuses to empty a file that another app has locked.
+    let lock = fs::OpenOptions::new().write(true).create(true).truncate(false).open(path.with_extension("lock"))?;
     // Others hold it for one small write. A stuck one must not stop the quit.
     let deadline = Instant::now() + Duration::from_secs(1);
     while matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let before = read_entries();
+    let before = read_entries()?;
     let mut entries = before.clone();
     change(&mut entries);
     if entries.is_empty() {
@@ -533,7 +538,7 @@ static HAS_TEXTS: AtomicBool = AtomicBool::new(false);
 
 /// Before `load` in an app that restores: the texts that no running app shows become this app's.
 pub fn claim_texts() -> std::io::Result<()> {
-    if read_entries().is_empty() {
+    if read_entries()?.is_empty() {
         return Ok(());
     }
     change_entries(|entries| {
@@ -544,10 +549,11 @@ pub fn claim_texts() -> std::io::Result<()> {
     })
 }
 
-/// The texts this app claimed, with their files.
-pub fn claimed_texts() -> Vec<(PathBuf, Restore)> {
-    let mine = read_entries().into_iter().filter(is_mine);
-    mine.filter_map(|e| Some((e["file"].as_str()?.into(), restore_of(&e)))).collect()
+/// The texts this app claimed, with their files and the folders of their workspaces.
+pub fn claimed_texts() -> Vec<(PathBuf, Option<PathBuf>, Restore)> {
+    let mine = read_entries().unwrap_or_default().into_iter().filter(is_mine);
+    let path = |v: &Value| v.as_str().map(PathBuf::from);
+    mine.filter_map(|e| Some((path(&e["file"])?, path(&e["root"]), restore_of(&e)))).collect()
 }
 
 /// Forgets this app's texts of files that `is_unsaved` denies: they were saved or discarded.
@@ -584,6 +590,13 @@ pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Resu
 pub fn save_with_restore(saved: &Saved) -> std::io::Result<()> {
     save(saved);
     let new = entries_of(saved);
+    // A file that cannot be understood is moved aside, or the new texts would have no place.
+    if !new.is_empty()
+        && read_entries().is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData || e.kind() == std::io::ErrorKind::UnexpectedEof)
+        && let Some(path) = restore_path()
+    {
+        fs::rename(&path, path.with_extension("unreadable.json"))?;
+    }
     change_entries(|entries| {
         entries.retain(|e| !is_mine(e));
         if !new.is_empty() {
@@ -597,7 +610,7 @@ pub fn save_with_restore(saved: &Saved) -> std::io::Result<()> {
 
 /// 복원을 마쳤으면 지운다. 저장하지 않은 글은 남긴다(`forget_texts`).
 pub fn clear_restore() {
-    if !read_entries().is_empty() {
+    if read_entries().is_ok_and(|entries| !entries.is_empty()) {
         let _ = change_entries(|entries| entries.retain(|e| e["buffer"].is_string()));
     }
 }
@@ -651,7 +664,7 @@ fn split_from_json(value: &Value) -> Option<SavedSplit> {
 pub fn load() -> Option<Saved> {
     let text = fs::read_to_string(path()?).ok()?;
     let mut saved = from_json(&serde_json::from_str(&text).ok()?)?;
-    merge_restore(&mut saved, &read_entries());
+    merge_restore(&mut saved, &read_entries().unwrap_or_default());
     Some(saved)
 }
 
@@ -1160,12 +1173,12 @@ mod tests {
         let endpoint = |pid| crate::pty_proto::Endpoint { addr: "127.0.0.1:1".into(), token: "t".into(), pid, started: 1 };
         crate::pty_proto::write_endpoint(&endpoint(runner)).unwrap();
         let entry = |file: &str, app: Option<u32>| json!({"w": 0, "t": 0, "file": file, "buffer": file, "app": app});
-        let files = || read_entries().iter().map(|e| e["file"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let files = || read_entries().unwrap().iter().map(|e| e["file"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         // A process that is no cozzle (any more): the app crashed.
         change_entries(|e| e.extend([entry("/running", Some(runner)), entry("/crashed", Some(1)), entry("/quit", None)]))
             .unwrap();
         claim_texts().unwrap();
-        let mine: Vec<_> = claimed_texts().into_iter().map(|(file, _)| file).collect();
+        let mine: Vec<_> = claimed_texts().into_iter().map(|(file, ..)| file).collect();
         assert_eq!(mine, [PathBuf::from("/crashed"), PathBuf::from("/quit")]);
         clear_restore();
         assert_eq!(files(), ["/running", "/crashed", "/quit"], "shown, but not saved yet");
@@ -1174,6 +1187,32 @@ mod tests {
         forget_texts(|_| false).unwrap();
         assert_eq!(files(), ["/running"]);
         let _ = fs::remove_dir_all(run);
+    }
+
+    #[test]
+    fn a_restore_file_that_cannot_be_read_is_never_deleted() {
+        let Some(_home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::a_restore_file_that_cannot_be_read_is_never_deleted"
+        )) else {
+            return;
+        };
+        let path = restore_path().unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let tab = json!({"kind": "editor", "cwd": "/", "file": "/a"});
+        let mut saved = from_json(&json!({"workspaces": [{"root": "/", "tabs": [tab]}]})).unwrap();
+        for text in ["{\"version\":1,\"tabs\":[{\"buf", r#"{"version":2,"tabs":[]}"#] {
+            fs::write(&path, text).unwrap();
+            saved.workspaces[0].tabs[0].restore = Restore::default();
+            assert!(change_entries(|entries| entries.clear()).is_err());
+            assert!(save_with_restore(&saved).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            // New unsaved text is kept, and so is the old file.
+            saved.workspaces[0].tabs[0].restore.buffer = Some("mine".into());
+            save_with_restore(&saved).unwrap();
+            assert!(fs::read_to_string(&path).unwrap().contains("mine"));
+            assert_eq!(fs::read_to_string(path.with_extension("unreadable.json")).unwrap(), text);
+        }
     }
 
     #[test]

@@ -118,6 +118,7 @@
   "app.close.save_failed": "Não foi possível salvar o arquivo, então ele não foi fechado",
   "app.close.save_many": "Salvar as alterações em {n} arquivos?",
   "app.close.save_one": "Salvar as alterações em “{name}”?",
+  "app.close.two_texts": "Duas abas têm textos diferentes para este arquivo. Salve ou descarte uma delas primeiro",
   "app.files.ai_edit_deleted": "Excluído",
   "app.files.ai_edits": "IA editando",
   "app.checkpoints.title": "Pontos de restauração",
