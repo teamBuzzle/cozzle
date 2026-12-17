@@ -299,6 +299,29 @@ fn quitting_with_a_running_program_asks_and_ends_it_with_the_window_still_there(
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
 
+#[gpui_kit::test]
+fn dropping_unsaved_text_and_then_cancelling_the_quit_keeps_it(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-quit-cancel");
+    std::fs::write(dir.0.join("a.txt"), "one\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let busy = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.act(cx, move |a, _, _| a.tab_mut(busy).expect("the tab").busy = true);
+    let id = open_editor(&app, cx, &dir.0.join("a.txt"));
+    type_text(&app, cx, "new ");
+    let asks_to_save = crate::i18n::tr_args("app.close.save_one", &[("name", &"a.txt")]);
+    for _ in 0..2 {
+        assert!(!app.act(cx, |a, _, cx| a.confirm_exit(cx)));
+        test_ui::settle(cx, app.window);
+        assert_eq!(cx.pending_prompt().expect("the save prompt").0, asks_to_save);
+        cx.simulate_prompt_answer(tr("app.close.dont_save"));
+        test_ui::settle(cx, app.window);
+        assert_eq!(cx.pending_prompt().expect("the quit prompt").0, tr("app.quit.title"));
+        cx.simulate_prompt_answer(tr("common.cancel"));
+        test_ui::settle(cx, app.window);
+        assert!(app.act(cx, move |a, _, _| a.tab_mut(id).expect("the tab").dirty), "still unsaved");
+    }
+}
+
 /// The key a page reports for the macOS shortcut `mac` on this system.
 fn page_key(mac: &str, trusted: bool) -> crate::browser::PageKey {
     let keys = crate::shortcuts::host_keys(mac);

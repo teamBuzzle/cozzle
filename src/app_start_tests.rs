@@ -145,6 +145,62 @@ fn the_close_button_hides_cozzle_on_macos_and_quits_elsewhere(cx: &mut TestAppCo
     assert!(!cx.has_pending_prompt(), "nothing to ask");
 }
 
+/// A quit from the Dock and a log out ask nothing.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn unsaved_text_of_a_quit_that_asked_nothing_comes_back(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::unsaved_text_of_a_quit_that_asked_nothing_comes_back"
+    )) else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let files = [dir.join("a.txt"), dir.join("b.txt")];
+    let app = open_started(cx, &[&dir]);
+    for file in &files {
+        std::fs::write(file, "one\n").expect("temp home is writable");
+        let file = file.clone();
+        app.act(cx, move |a, window, cx| {
+            a.open_file(&file, None, false, window, cx).expect("opens");
+            a.focus_active(window, cx);
+        });
+        cx.simulate_input(app.window, "new ");
+        test_ui::settle(cx, app.window);
+    }
+    app.read(cx, |a, cx| a.save_for_quit(cx));
+    // One file changes while cozzle is not running.
+    edit(&files[1], "theirs\n", 60);
+
+    let texts = |app: &AppWindow, cx: &mut TestAppContext| {
+        files.clone().map(|file| {
+            let shown = file.clone();
+            app.act(cx, move |a, _, _| {
+                let at = a.workspaces[0].tabs.iter().position(|t| t.file.as_ref() == Some(&shown));
+                a.select_tab(0, at.expect("the tab is back"));
+            });
+            test_ui::settle(cx, app.window);
+            // The check that a timer does every two seconds.
+            app.act(cx, |a, window, cx| a.check_files(window, cx));
+            app.read(cx, |a, cx| {
+                let tab = &a.workspaces[0].tabs[a.active_tab];
+                let text = tab.editor.as_ref().expect("an editor").read(cx).value().to_string();
+                (text, tab.dirty, tab.file_notice.clone())
+            })
+        })
+    };
+    let changed = Some(crate::workspace::FileNotice::Changed);
+    let expected = [("new one\n".to_owned(), true, None), ("new one\n".to_owned(), true, changed)];
+    let again = open_started(cx, &[]);
+    // A second quit before the tabs were looked at keeps the text too.
+    again.read(cx, |a, cx| a.save_for_quit(cx));
+    assert_eq!(texts(&again, cx), expected);
+    assert_eq!(std::fs::read_to_string(&files[0]).expect("there"), "one\n", "the file itself is untouched");
+    assert_eq!(std::fs::read_to_string(&files[1]).expect("there"), "theirs\n");
+    let third = open_started(cx, &[]);
+    assert_eq!(texts(&third, cx)[0], expected[0]);
+}
+
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
 // store and ends a test process; elsewhere that step does nothing.
 #[cfg(target_os = "linux")]

@@ -1,10 +1,11 @@
 //! 종료했다가 다시 켤 때 복원할 상태. `~/.config/cozzle/session.json`에 둔다.
 //!
 //! 업데이트로 다시 켤 때만 `restore.json`(0600)을 함께 남긴다: 터미널 스크롤백 글, 저장하지 않은 편집 글,
-//! 다시 돌릴 명령. 다음에 켜서 읽으면 지운다. 터미널 출력을 디스크에 쓰는 곳은 이 파일뿐이다.
+//! 다시 돌릴 명령. A quit that leaves unsaved editor text writes it too, with that text only. 다음에 켜서 읽으면 지운다. 터미널 출력을 디스크에 쓰는 곳은 이 파일뿐이다.
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -148,13 +149,15 @@ pub struct SavedSsh {
     pub sftp: Option<String>,
 }
 
-/// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
+/// What one tab hands to the next run: unsaved text after a quit, all of it after an update's restart.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Restore {
     /// 터미널의 마지막 줄들. 새 프롬프트 앞에 흐리게 다시 보인다.
     pub scrollback: Vec<String>,
     /// 저장하지 않은 편집 글.
     pub buffer: Option<String>,
+    /// When the file that text was based on was last changed.
+    pub modified: Option<SystemTime>,
     /// 같은 탭에서 다시 돌릴 명령(줄 바꿈 없이).
     pub rerun: Option<String>,
 }
@@ -418,7 +421,9 @@ fn restore_json(saved: &Saved) -> Value {
                 "w": w,
                 "t": t,
                 "scrollback": tab.restore.scrollback,
+                "file": tab.file,
                 "buffer": tab.restore.buffer,
+                "modified": tab.restore.modified.and_then(nanos),
                 "rerun": tab.restore.rerun,
             })
         })
@@ -426,7 +431,12 @@ fn restore_json(saved: &Saved) -> Value {
     json!({ "version": 1, "tabs": tabs })
 }
 
+fn nanos(time: SystemTime) -> Option<u64> {
+    time.duration_since(UNIX_EPOCH).ok()?.as_nanos().try_into().ok()
+}
+
 /// `restore.json`을 탭에 붙인다. 모양이 다른 항목은 버린다.
+/// Another cozzle may have written its own tabs to session.json since, so text goes only to its own file's tab.
 fn merge_restore(saved: &mut Saved, value: &Value) {
     if value["version"].as_u64() != Some(1) {
         return;
@@ -435,11 +445,21 @@ fn merge_restore(saved: &mut Saved, value: &Value) {
         let (Some(w), Some(t)) = (entry["w"].as_u64(), entry["t"].as_u64()) else {
             continue;
         };
-        let Some(tab) = saved
-            .workspaces
-            .get_mut(w as usize)
-            .and_then(|ws| ws.tabs.get_mut(t as usize))
-        else {
+        let (w, t) = (w as usize, t as usize);
+        let place = match entry["file"].as_str().map(PathBuf::from) {
+            None => Some((w, t)),
+            file => {
+                let tabs = saved.workspaces.iter().enumerate();
+                let mut places = tabs
+                    .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| ((w, t), tab)))
+                    .filter(|(_, tab)| tab.file == file)
+                    .map(|(place, _)| place)
+                    .peekable();
+                let first = places.peek().copied();
+                places.find(|place| *place == (w, t)).or(first)
+            }
+        };
+        let Some(tab) = place.and_then(|(w, t)| saved.workspaces.get_mut(w)?.tabs.get_mut(t)) else {
             continue;
         };
         let text = |v: &Value| v.as_str().map(str::to_owned);
@@ -451,6 +471,7 @@ fn merge_restore(saved: &mut Saved, value: &Value) {
                 .filter_map(|l| l.as_str().map(str::to_owned))
                 .collect(),
             buffer: text(&entry["buffer"]),
+            modified: entry["modified"].as_u64().map(|n| UNIX_EPOCH + Duration::from_nanos(n)),
             rerun: text(&entry["rerun"]).filter(|c| !c.contains(['\n', '\r'])),
         };
     }
@@ -858,11 +879,12 @@ mod tests {
         };
         let shell = Restore {
             scrollback: vec!["$ npm run dev".into(), "ready on :3000".into()],
-            buffer: None,
             rerun: Some("npm run dev".into()),
+            ..Restore::default()
         };
         let editor = Restore {
             buffer: Some("fn main() {}\n// 고친 글".into()),
+            modified: Some(UNIX_EPOCH + Duration::from_nanos(1_797_000_000_123_456_700)),
             ..Restore::default()
         };
         let saved = Saved {
@@ -970,6 +992,7 @@ mod tests {
                     restore: Restore {
                         scrollback: vec!["built".into()],
                         buffer: None,
+                        modified: None,
                         rerun: rerun.map(str::to_owned),
                     },
                     pty: None,
@@ -1014,6 +1037,29 @@ mod tests {
         // A periodic save of an older state does not replace the newer file.
         save_at(&one_terminal(None), 0);
         assert!(load().is_some());
+    }
+
+    #[test]
+    fn unsaved_text_goes_back_to_its_own_file_only() {
+        let at = |file: &str| {
+            let mut tab = one_terminal(None).workspaces.remove(0).tabs.remove(0);
+            tab.restore = Restore::default();
+            tab.kind = TabKind::Editor;
+            tab.file = Some(file.into());
+            tab
+        };
+        let mut saved = one_terminal(None);
+        saved.workspaces[0].tabs = vec![at("/a"), at("/b")];
+        saved.workspaces[0].tabs[0].restore.buffer = Some("text of a".into());
+        let written = restore_json(&saved);
+        // Another cozzle wrote its own tabs to session.json since.
+        saved.workspaces[0].tabs = vec![at("/b"), at("/a")];
+        merge_restore(&mut saved, &written);
+        let tabs = &saved.workspaces[0].tabs;
+        assert_eq!((&tabs[0].restore.buffer, tabs[1].restore.buffer.as_deref()), (&None, Some("text of a")));
+        saved.workspaces[0].tabs = vec![at("/c")];
+        merge_restore(&mut saved, &written);
+        assert!(saved.workspaces[0].tabs[0].restore.is_empty());
     }
 
     #[test]
