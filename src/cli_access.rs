@@ -121,6 +121,8 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("tab read", Read),
         ("tab status", Read),
         ("tab cwd", Read),
+        // Holds no text, but when and how much the user typed, also in the caller's own tab.
+        ("tab input-log", Asks),
         ("tab new", Asks),
         ("tab split", Act),
         ("tab unsplit", Act),

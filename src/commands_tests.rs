@@ -244,6 +244,49 @@ fn tab_commands_name_the_calling_tab_as_self(cx: &mut TestAppContext) {
     assert!(app.command(cx, None, &["tab", "dance"]).unwrap_err().contains("dance"));
 }
 
+// The log folder on Windows is `%LOCALAPPDATA%`, which the isolated child does not move.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn tab_input_log_writes_the_record_and_names_the_file(cx: &mut TestAppContext) {
+    let Some(_home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::tab_input_log_writes_the_record_and_names_the_file"
+    )) else {
+        return;
+    };
+    let repo = Repo::new("cmd-inputlog");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let id = app.command(cx, None, &["tab", "new"]).unwrap()["id"].as_u64().unwrap() as usize;
+    let log = ["tab", "input-log", &id.to_string()];
+    app.started(cx, id);
+    app.act(cx, move |a, _, cx| {
+        let terminal = a.tab_mut(id).expect("the tab").terminal.clone().expect("started");
+        terminal.update(cx, |t, cx| crate::term_activity::send_text(t, "secret", cx));
+    });
+    test_ui::wait_until(cx, app.window, |_| test_ui::typed(id).contains("secret"));
+    let folder = crate::crash::dir().expect("a home");
+    let other = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    let answer = |cx: &mut TestAppContext, caller, choice| {
+        let rx = app.command_later(cx, Some(caller), &log);
+        assert!(rx.try_recv().is_err(), "the command waits for the user");
+        let (seq, title) = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.tool.clone()))).expect("a card");
+        assert!(title.contains(&id.to_string()), "names the tab: {title}");
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+        test_ui::settle(cx, app.window);
+        rx.try_recv().expect("answered")
+    };
+    // Also its own tab: the user types there, perhaps a password.
+    for caller in [other, id] {
+        assert!(answer(cx, caller, crate::agent_ask::Choice::Deny).unwrap_err().contains("declined"));
+        assert!(!folder.exists(), "nothing is written before the user allows it");
+    }
+    let file = answer(cx, other, crate::agent_ask::Choice::Allow).unwrap()["file"].as_str().expect("a path").to_owned();
+    assert!(std::path::Path::new(&file).starts_with(&folder), "{file}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\ttext\t2-9\tapp"), "{text}");
+    assert!(!text.contains("secret"), "{text}");
+}
+
 #[gpui_kit::test]
 fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppContext) {
     let repo = Repo::new("cmd-tabnoid");
@@ -251,7 +294,7 @@ fn a_missing_or_empty_tab_id_is_an_error_not_the_calling_tab(cx: &mut TestAppCon
     let me = ids(&app, cx, 0)[0];
     for op in [
         "close", "select", "focus", "split", "rename", "run", "send", "clear", "read", "status", "cwd",
-        "save", "reload", "move",
+        "input-log", "save", "reload", "move",
     ] {
         for args in [&["tab", op][..], &["tab", op, ""], &["tab", op, "", "x"]] {
             let error = app.command(cx, Some(me), args).unwrap_err();

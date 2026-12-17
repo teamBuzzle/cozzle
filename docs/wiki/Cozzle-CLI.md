@@ -91,6 +91,7 @@ cozzle tab clear <id|self>             # Ctrl+L: clears the screen at a shell pr
 cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]
 cozzle tab status <id|self>            # what runs there and whether you may type
 cozzle tab cwd <id|self>               # the shell's current folder
+cozzle tab input-log <id|self>         # asks you, then writes when input came, without its text
 cozzle tab save <id>                   # editor: save the buffer
 cozzle tab reload <id>                 # editor: read the file again; browser: reload the page
 cozzle tab move <id> [--pane N] [--index N]  # into pane N and/or to place N in the tab list

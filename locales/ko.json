@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "탭 ID {id}",
   "app.tab.unsaved": "저장 안 됨",
   "app.ask.card_type": "{agent}가 탭 {id} · {title}에 입력하려 해요",
+  "app.ask.card_input_log": "{agent}가 탭 {id} · {title}의 입력 시각을 파일로 남기려 해요",
+  "app.ask.input_log_detail": "이 탭에 입력한 시각과 크기를 파일에 적고, 에이전트가 그 파일을 읽을 수 있어요. 입력한 글과 키는 적지 않지만, 여기서 친 비밀번호의 길이는 드러날 수 있어요.",
   "app.ask.allow_tab": "이 탭에서 허용",
   "app.settings.format_on_save": "저장할 때 서식 정리",
   "app.settings.vim_mode": "Vim 키",

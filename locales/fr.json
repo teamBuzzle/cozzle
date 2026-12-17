@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "ID d’onglet {id}",
   "app.tab.unsaved": "Non enregistré",
   "app.ask.card_type": "{agent} veut écrire dans l’onglet {id} · {title}",
+  "app.ask.card_input_log": "{agent} veut enregistrer quand des saisies sont arrivées dans l’onglet {id} · {title}",
+  "app.ask.input_log_detail": "Écrit les heures et les tailles des saisies de cet onglet dans un fichier que l’agent peut lire. Le texte et les touches n’y figurent pas, mais la longueur d’un mot de passe saisi ici peut se deviner.",
   "app.ask.allow_tab": "Autoriser pour cet onglet",
   "app.settings.format_on_save": "Formater à l’enregistrement",
   "app.settings.vim_mode": "Touches Vim",

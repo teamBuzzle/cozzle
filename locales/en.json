@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "Tab ID {id}",
   "app.tab.unsaved": "Unsaved",
   "app.ask.card_type": "{agent} wants to type into tab {id} · {title}",
+  "app.ask.card_input_log": "{agent} wants to record when input reached tab {id} · {title}",
+  "app.ask.input_log_detail": "Writes the times and sizes of input in this tab to a file that the agent can read. The text and the keys are left out, but how long a password typed there is can show.",
   "app.ask.allow_tab": "Allow for This Tab",
   "app.settings.format_on_save": "Format on save",
   "app.settings.vim_mode": "Vim keys",

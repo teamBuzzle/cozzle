@@ -5,16 +5,60 @@
 //! - Any key pressed with a modifier, to hide the shortcut hints: an input method can take it first.
 //! - Repeats of a held key that waited while the app did not respond: dropped.
 //! - The number of the key event being handled, for `terminal_ime` to tell one key from the next.
+//! - When that event came, for the input record (`term_activity`).
 //!
 //! macOS 밖은 운영체제 키를 여기서 받지 않아 둘 다 하는 일이 없다.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::cell::Cell;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 thread_local! {
     /// 창에 들어온 keyDown 수. 같은 키 이벤트인지 가리는 데 쓴다. macOS 밖은 0에 머문다.
     static KEY_SEQ: Cell<u64> = const { Cell::new(0) };
+    static LAST_EVENT: Cell<Option<KeyEvent>> = const { Cell::new(None) };
+}
+
+/// A keyDown the window got, without which key it was.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyEvent {
+    /// As `key_seq`.
+    pub number: u64,
+    pub handled: Instant,
+    /// How long it waited before the app handled it.
+    pub late: Duration,
+    pub is_repeat: bool,
+    /// Another program made it, not the keyboard.
+    pub is_from_program: bool,
+}
+
+/// The last keyDown of the whole app. Input that comes long after it, or twice for one, was not typed. None
+/// outside macOS.
+pub fn last_event() -> Option<KeyEvent> {
+    LAST_EVENT.get()
+}
+
+/// The process that made the event, 0 for the keyboard.
+#[cfg(target_os = "macos")]
+fn source_pid(event: &objc2::runtime::AnyObject) -> i64 {
+    use objc2::encode::{Encoding, RefEncode};
+    #[repr(C)]
+    struct CGEvent([u8; 0]);
+    // SAFETY: the encoding AppKit declares for `-[NSEvent CGEvent]`.
+    unsafe impl RefEncode for CGEvent {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventGetIntegerValueField(event: *const CGEvent, field: u32) -> i64;
+    }
+    const SOURCE_UNIX_PROCESS_ID: u32 = 41;
+    // SAFETY: `event` is an NSEvent. Its CGEvent lives as long, and is not read when null.
+    unsafe {
+        let native: *const CGEvent = objc2::msg_send![event, CGEvent];
+        if native.is_null() { 0 } else { CGEventGetIntegerValueField(native, SOURCE_UNIX_PROCESS_ID) }
+    }
 }
 
 type EarlyKeys = (smol::channel::Sender<Option<char>>, smol::channel::Receiver<Option<char>>);
@@ -98,6 +142,13 @@ pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::An
         return true;
     }
     KEY_SEQ.set(KEY_SEQ.get() + 1);
+    LAST_EVENT.set(Some(KeyEvent {
+        number: KEY_SEQ.get(),
+        handled: Instant::now(),
+        late: Duration::try_from_secs_f64(age).unwrap_or_default(),
+        is_repeat,
+        is_from_program: source_pid(event) != 0,
+    }));
     let (flags, key_code): (usize, u16) =
         unsafe { (msg_send![event, modifierFlags], msg_send![event, keyCode]) };
     let Some(digit) = option_digit(flags, key_code) else {
@@ -127,6 +178,12 @@ pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::An
 /// The number of the key event being handled. Stays 0 outside macOS.
 pub fn key_seq() -> u64 {
     KEY_SEQ.get()
+}
+
+/// Tests stand in for the window: it got this keyDown.
+#[cfg(test)]
+pub(crate) fn simulate_key_event(event: KeyEvent) {
+    LAST_EVENT.set(Some(event));
 }
 
 /// Tests stand in for the window: the next key was pressed.
@@ -176,6 +233,8 @@ mod tests {
         assert!(!taken(now, true), "a key held now repeats");
         assert!(!taken(0., true), "a repeat that a program made without a time did not wait");
         assert!(!taken(now - 100., false), "a real press always arrives");
+        let last = super::last_event().expect("the press");
+        assert!(last.late.as_secs() >= 99 && !last.is_repeat);
     }
 
     #[test]

@@ -89,6 +89,7 @@ cozzle tab clear <id|self>              # Ctrl+L: 셸 프롬프트에서 화면�
 cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <정규식> [--timeout 10000]]
 cozzle tab status <id|self>             # 거기서 도는 것과 입력해도 되는지
 cozzle tab cwd <id|self>                # 셸의 지금 폴더
+cozzle tab input-log <id|self>          # 사용자에게 물은 뒤 언제 입력됐는지 파일로 남깁니다(내용 제외)
 cozzle tab save <id>                    # 편집 탭: 버퍼 저장
 cozzle tab reload <id>                  # 편집 탭: 파일 다시 읽기, 브라우저 탭: 새로고침
 cozzle tab move <id> [--pane N] [--index N]  # N번 칸으로, 그리고/또는 탭 목록 N번째로

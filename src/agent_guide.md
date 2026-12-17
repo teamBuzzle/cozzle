@@ -252,6 +252,7 @@ cozzle tab clear <id|self>                # Ctrl+L (clears the screen at a shell
 cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; editor tab: file, dirty, text incl. unsaved edits
 cozzle tab status <id|self>               # tab list fields plus program, agent, agent_state, input (allowed|ask|blocked), file, dirty, url
 cozzle tab cwd <id|self>                  # the shell's current folder
+cozzle tab input-log <id|self>            # only when user asks (unexpected letters in terminal); asks user, also for your own tab; writes record of tab's last 200 inputs, prints file path; times, source, rough sizes, flags, no text, no key names
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
 cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
 cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes

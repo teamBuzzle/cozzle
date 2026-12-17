@@ -1403,6 +1403,8 @@
   "app.tab.id_tip": "标签页 ID {id}",
   "app.tab.unsaved": "未保存",
   "app.ask.card_type": "{agent} 想在标签页 {id} · {title} 中输入",
+  "app.ask.card_input_log": "{agent} 想记录标签页 {id} · {title} 的输入时间",
+  "app.ask.input_log_detail": "将此标签页中输入的时间和大小写入代理可以读取的文件。不包含输入的文字和按键，但可能会看出在此输入的密码有多长。",
   "app.ask.allow_tab": "在此标签页允许",
   "app.settings.format_on_save": "保存时格式化",
   "app.settings.vim_mode": "Vim 按键",
