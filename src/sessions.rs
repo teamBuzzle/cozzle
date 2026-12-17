@@ -1298,9 +1298,11 @@ mod tests {
         let dir = dunce::canonicalize(temp("pid")).unwrap();
         let held = dir.join("rollout-held.jsonl");
         fs::write(dir.join("rollout-other.jsonl"), "").unwrap();
+        // `wait` closes the input, so `cat` ends too; killing the shell alone would leave its child.
         let mut child = std::process::Command::new("sh")
             .arg("-c")
-            .arg(format!("exec 3>>'{}'; sleep 30 & wait", held.display()))
+            .arg(format!("exec 3>>'{}' 4<&0; cat <&4 & wait", held.display()))
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let mut found = None;
