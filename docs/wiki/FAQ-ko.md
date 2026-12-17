@@ -49,6 +49,14 @@ xattr -dr com.apple.quarantine /Applications/cozzle.app
 
 cozzle 밖 터미널이거나, 환경 변수 `COZZLE_ADDR`·`COZZLE_TOKEN`이 사라진 셸이에요(`sudo -i`, `env -i`, 원격 접속 등). cozzle 터미널 탭에서 다시 실행하세요.
 
+### "this terminal cannot prove which cozzle tab it is"
+
+무언가를 바꾸는 `cozzle` 명령은 어느 탭에서 왔는지 증명해야 해요. 이 터미널에 탭의 키(`COZZLE_TAB_KEY`)가 없거나, 키를 받은 탭이 이미 닫혔어요. 읽기만 하는 명령은 그대로 돼요.
+
+- **tmux 안이라면**: tmux 서버를 처음 켠 탭이 닫힌 거예요. tmux에서 하던 일을 마치고 `tmux kill-server`로 끝낸 뒤(그 서버의 세션이 모두 끝나요), 새 cozzle 터미널 탭에서 tmux를 다시 켜세요.
+- **에이전트에서만 그렇다면**: 이름에 `TOKEN`이나 `KEY`가 든 환경 변수를 빼는 에이전트 설정을 찾아, `COZZLE_TAB_KEY`와 `COZZLE_TOKEN`은 통과시키세요. `COZZLE_TOKEN`까지 빠지면 "cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요"가 나와요.
+- **그 밖에는**: 새 cozzle 터미널 탭에서 다시 실행하세요.
+
 ### `claude`를 켰는데 에이전트가 `cozzle` 명령을 모른다
 
 - 셸이 zsh·bash·sh가 아니면(fish, nu 등) 안내를 붙이는 셸 함수가 정의되지 않아요. 셸을 바꾸거나 `cozzle guide` 내용을 직접 알려 주세요.
@@ -104,6 +112,10 @@ macOS는 개인정보 권한(파일·폴더, 카메라, 마이크 등)과 키체
 
 **운영체제**
 - Linux와 Windows에서는 브라우저 로그인 정보를 운영체제 비밀번호 저장소가 아니라 마스터 비밀번호로 여는 암호화한 보관함에 둬요. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요.
+- Windows에서는 브라우저 탭의 첫 페이지에서 **뒤로**를 누르면 빈 페이지가 보여요.
+- cozzle을 다시 켠 뒤에는 SSH 별칭으로 연 폴더의 패널이, 지운 저장 로그인의 열려 있는 연결을 계속 쓸 수 있어요.
+- Windows에서는 짧은 알림이나 요청 카드가 떠 있는 동안 웹 페이지와 동영상이 숨어요. 업데이트 카드는 왼쪽 사이드바 아래쪽에 나오고, 사이드바가 닫혀 있거나 처음 너비보다 좁을 때만 페이지를 숨겨요. 도움말 풍선은 페이지와 겹치는 곳에서 가려질 수 있어요.
+- Windows에서 브라우저 탭 자리가 하얗게 남아 있으면 cozzle을 업데이트하세요. v0.30.0에 있던 문제예요.
 - Linux에서 페이지를 떠날지 묻는 창(`beforeunload`)은 웹뷰 엔진의 대화상자예요. `alert`·`confirm`·`prompt`는 모든 운영체제에서 cozzle 카드로 떠요.
 - 브라우저 확장은 macOS 15.4 이상이나 Windows에서 돌아가요. Linux 웹뷰는 확장을 불러오지 못해요.
 - 정보 창(cozzle에 관하여)과 메뉴 막대는 macOS에만 있어요.
