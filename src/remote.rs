@@ -246,12 +246,14 @@ pub fn locate(path: &Path) -> Option<Target> {
 /// Variables the app sets on its git commands that mean the same on the server. Path- and
 /// program-valued ones stay local.
 #[allow(dead_code)] // the app runs it through `cozzle-cli remote-git`
-fn forwarded_env(key: &str) -> bool {
+pub fn forwarded_env(key: &str) -> bool {
     matches!(
         key,
         "GIT_TERMINAL_PROMPT"
             | "GIT_OPTIONAL_LOCKS"
             | "GIT_ATTR_SOURCE"
+            | "GIT_NO_LAZY_FETCH"
+            | "GIT_ALLOW_PROTOCOL"
             | "GIT_LITERAL_PATHSPECS"
             | "GIT_CONFIG_COUNT"
     ) || key.starts_with("GIT_CONFIG_KEY_")

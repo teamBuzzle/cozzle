@@ -550,8 +550,10 @@ impl GraphView {
         cx.spawn(async move |this, cx| {
             let (result, commits, status, (state, after, refused)) = cx
                 .background_spawn(async move {
-                    // Remote actions fetch first and stop with the fetch error when it fails.
-                    let fetched = if op.fetch_first() {
+                    // Remote actions fetch first and stop with the fetch error when it fails. A repository with
+                    // connection settings of its own is not fetched here: the action itself, which the user
+                    // started, uses them.
+                    let fetched = if op.fetch_first() && !git_ops::connects_its_own_way(&root) {
                         git_ops::quiet_fetch(&root)
                     } else {
                         Ok(())

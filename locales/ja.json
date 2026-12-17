@@ -669,6 +669,7 @@
   "graph.done": "{action}：完了",
   "graph.empty": "まだコミットはありません",
   "graph.error.auth": "認証が必要です。ターミナルタブで実行してください。",
+  "graph.error.own_connection": "このリポジトリの Git 設定に {key} があるため、cozzle は自動では接続しません。その設定を使うには「フェッチ」を押してください。",
   "graph.error.bad_name": "使えない名前: {name}",
   "graph.error.dash_arg": "「-」で始まる名前は使用できません: {name}",
   "graph.error.detail_failed": "コミットを読み込めませんでした",

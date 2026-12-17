@@ -669,6 +669,7 @@
   "graph.done": "{action}：完成",
   "graph.empty": "还没有提交",
   "graph.error.auth": "需要登录。请在终端标签页中运行。",
+  "graph.error.own_connection": "此仓库在自己的 Git 配置中设置了 {key}，因此 cozzle 不会自动连接。要使用该设置，请点按“获取”。",
   "graph.error.bad_name": "名称无效：{name}",
   "graph.error.dash_arg": "不允许以“-”开头的名称：{name}",
   "graph.error.detail_failed": "无法读取提交",

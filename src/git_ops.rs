@@ -617,9 +617,63 @@ impl Op {
     }
 }
 
-/// 원격과 이야기할 때 명령을 실행하는 설정. `quiet_fetch`가 저장소 몫을 지운다.
-const EXEC_KEYS: &str =
-    r"^(credential\..*helper|core\.sshcommand|core\.askpass|protocol\..*\.allow)$";
+/// What a repository may say about its connections: nothing that changes where data goes or who is trusted.
+fn is_harmless(key: &str) -> bool {
+    let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+    let name = rest.rsplit('.').next().unwrap_or(rest);
+    // A name that is no text could not be set back to the user's own value.
+    let is_text = !key.contains(char::REPLACEMENT_CHARACTER);
+    match section {
+        "http" => matches!(
+            name,
+            "postbuffer" | "lowspeedlimit" | "lowspeedtime" | "maxrequests" | "minsessions" | "version"
+        ),
+        // `fetch_overrides` puts the user's helpers back instead.
+        "credential" => is_text && matches!(name, "helper" | "username" | "usehttppath"),
+        "remote" => !name.starts_with("proxy"),
+        // A group: git would fetch its members without the options given here.
+        "remotes" => false,
+        "fetch" | "transfer" => name != "bundleuri",
+        _ => true,
+    }
+}
+
+/// `git config --show-scope -z` output as (scope, key, value).
+fn scoped(config: &str) -> Vec<(&str, &str, &str)> {
+    let mut parts = config.split_terminator('\0');
+    let mut entries = Vec::new();
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        entries.push((scope, key, value));
+    }
+    entries
+}
+
+/// The first setting of the repository itself that changes how git connects, without the address in it.
+fn own_connection(config: &str) -> Option<String> {
+    let (_, key, _) = scoped(config)
+        .into_iter()
+        .find(|(scope, key, _)| matches!(*scope, "local" | "worktree") && !is_harmless(key))?;
+    let (section, rest) = key.split_once('.')?;
+    Some(format!("{section}.{}", rest.rsplit('.').next().unwrap_or(rest)))
+}
+
+fn remote_config(root: &Path) -> Result<String, String> {
+    let found = ws_git::quiet_git(root)
+        .args(["config", "--show-scope", "-z", "--list"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    // It could hide a setting that has to be turned off.
+    if !found.status.success() {
+        return Err(format!("git could not read its config: {}", String::from_utf8_lossy(&found.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&found.stdout).into_owned())
+}
+
+/// Whether the repository has connection settings of its own, so that only git the user starts may use them.
+pub fn connects_its_own_way(root: &Path) -> bool {
+    remote_config(root).is_ok_and(|config| own_connection(&config).is_some())
+}
 
 /// 사용자가 누르지 않아도 도는 가져오기(그래프가 보일 때, 동작 앞). `quiet_git` 위에서 돌려 훅·fsmonitor 등이
 /// 꺼진 채로, 원격과 이야기하는 데 필요한 것만 다시 연다. 원격이 없으면 아무것도 하지 않는다.
@@ -633,16 +687,15 @@ const AUTO_TRANSPORTS: &[&str] = &["https", "ssh"];
 
 /// `quiet_git` that may talk to a remote over `transports`, with nothing the repository's config could run.
 fn quiet_remote(root: &Path, transports: &[&str]) -> Result<Command, String> {
-    let found = ws_git::quiet_git(root)
-        .args(["config", "--show-scope", "-z", "--get-regexp", EXEC_KEYS])
-        .output()
-        .map_err(|e| e.to_string())?;
-    // 1 is "no such key". Anything else could hide one that has to be turned off.
-    if !matches!(found.status.code(), Some(0 | 1)) {
-        return finish(Ok(found)).and_then(|_| Err("git could not read its config".into()));
+    let config = remote_config(root)?;
+    // The user's credentials would go over a connection that the repository chose.
+    if let Some(key) = own_connection(&config) {
+        return Err(tr_args("graph.error.own_connection", &[("key", &key)]));
     }
     let mut command = ws_git::quiet_git(root);
-    for pair in fetch_overrides(&String::from_utf8_lossy(&found.stdout), transports) {
+    // Wins over every `protocol.<name>.allow`.
+    command.env("GIT_ALLOW_PROTOCOL", transports.join(":"));
+    for pair in fetch_overrides(&config) {
         command.arg("-c").arg(pair);
     }
     Ok(command)
@@ -683,25 +736,19 @@ fn quiet_fetch_over(root: &Path, transports: &[&str]) -> Result<(), String> {
     first_error.map_or(Ok(()), Err)
 }
 
-/// `git config --show-scope -z --get-regexp` 출력에서 가져오기에 덧붙일 `-c` 값들.
-/// 저장소(local·worktree) 설정이 명령을 끼워 넣지 못하게 그 키를 비우거나 기본값으로 두고,
-/// 사용자 몫(전역·시스템·git 내장) 값은 같은 순서로 되살린다. 전송은 `transports`만 연다.
-fn fetch_overrides(config: &str, transports: &[&str]) -> Vec<String> {
-    let mut parts = config.split_terminator('\0');
-    let mut entries: Vec<(&str, &str, &str)> = Vec::new();
-    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
-        entries.push((scope, key, value));
-    }
+/// The `-c` values for a fetch: programs the repository names are left out, and the user's own (global, system
+/// or built into git), which `quiet_git` turned off, come back in the same order.
+fn fetch_overrides(config: &str) -> Vec<String> {
+    let entries = scoped(config);
     let trusted = |scope: &str| !matches!(scope, "local" | "worktree" | "command");
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    // `quiet_git`이 비워 둔 두 키는 저장소에 없어도 사용자 값이나 기본값으로 되돌린다.
-    let keys = ["credential.helper", "core.sshcommand"]
-        .into_iter()
-        .chain(entries.iter().map(|e| e.1));
-    for key in keys {
-        if key.starts_with("protocol.") || !seen.insert(key) {
+    let is_program = |key: &&str| {
+        matches!(*key, "core.sshcommand" | "core.askpass") || key.starts_with("credential.") && key.ends_with(".helper")
+    };
+    let keys = ["credential.helper", "core.sshcommand", "core.askpass"];
+    for key in keys.into_iter().chain(entries.iter().map(|e| e.1).filter(is_program)) {
+        if !seen.insert(key) {
             continue;
         }
         let mine: Vec<&str> = entries
@@ -714,22 +761,10 @@ fn fetch_overrides(config: &str, transports: &[&str]) -> Vec<String> {
             out.push(format!("{key}="));
             out.extend(mine.iter().map(|v| format!("{key}={v}")));
         } else {
-            // 하나만 쓰는 키는 마지막 값이 이긴다. 비우면 ssh·upload-pack을 못 찾으므로 기본값을 둔다.
+            // 하나만 쓰는 키는 마지막 값이 이긴다. 비우면 ssh를 못 찾으므로 기본값을 둔다.
             let default = if key == "core.sshcommand" { "ssh" } else { "" };
             out.push(format!("{key}={}", mine.last().copied().unwrap_or(default)));
         }
-    }
-    // 이름별 허용(`protocol.ext.allow` 같은)이 `protocol.allow=never`를 이기므로 모두 막고 쓸 전송만 연다.
-    for &(_, key, _) in &entries {
-        if key.starts_with("protocol.") && seen.insert(key) {
-            out.push(format!("{key}=never"));
-        }
-    }
-    // 이름 없는 기본값과 `git://` 프록시 명령도 막는다.
-    out.push("protocol.allow=never".to_owned());
-    out.push("core.gitProxy=".to_owned());
-    for name in transports {
-        out.push(format!("protocol.{name}.allow=always"));
     }
     out
 }
@@ -1140,19 +1175,68 @@ mod tests {
         let config = "command\0credential.helper\n\0unknown\0credential.helper\nosxkeychain\0\
             local\0credential.helper\n!evil\0local\0credential.https://x.helper\n!evil\0\
             local\0core.sshcommand\ntouch x\0local\0core.askpass\ntouch y\0\
-            local\0protocol.ext.allow\nalways\0";
-        let out = fetch_overrides(config, AUTO_TRANSPORTS);
+            global\0core.askpass\nmine\0";
+        let out = fetch_overrides(config);
         let has = |s: &str| out.iter().any(|o| o == s);
         assert!(has("credential.helper=") && has("credential.helper=osxkeychain"));
         assert!(has("credential.https://x.helper="));
-        assert!(has("core.sshcommand=ssh") && has("core.askpass="));
-        assert!(has("protocol.ext.allow=never") && has("protocol.https.allow=always"));
-        assert!(has("protocol.allow=never") && has("core.gitProxy="));
-        assert!(!has("protocol.file.allow=always") && !has("protocol.git.allow=always"));
+        assert!(has("core.sshcommand=ssh") && has("core.askpass=mine"));
         assert!(
             !out.iter()
                 .any(|o| o.contains("evil") || o.contains("touch"))
         );
+    }
+
+    #[test]
+    fn only_the_repositorys_own_connection_settings_stop_a_fetch() {
+        let own = |scope: &str, key: &str| own_connection(&format!("{scope}\0{key}\nx\0"));
+        for (key, shown) in [
+            ("http.proxy", "http.proxy"),
+            ("http.sslverify", "http.sslverify"),
+            ("http.https://user:secret@x.y/.sslcainfo", "http.sslcainfo"),
+            ("http.curloptresolve", "http.curloptresolve"),
+            ("http.cookiefile", "http.cookiefile"),
+            ("remote.origin.proxy", "remote.proxy"),
+            ("remote.a.b.proxyauthmethod", "remote.proxyauthmethod"),
+            ("remotes.origin", "remotes.origin"),
+            ("credential.uihelper", "credential.uihelper"),
+            ("credential.https://x.protectprotocol", "credential.protectprotocol"),
+            ("fetch.bundleuri", "fetch.bundleuri"),
+            ("credential.https://\u{fffd}.helper", "credential.helper"),
+        ] {
+            for scope in ["local", "worktree"] {
+                assert_eq!(own(scope, key).as_deref(), Some(shown), "{key}");
+            }
+            // The user's company proxy and certificates stay.
+            for scope in ["system", "global", "unknown", "command"] {
+                assert_eq!(own(scope, key), None, "{key}");
+            }
+        }
+        for key in ["http.postbuffer", "http.https://x/.lowspeedtime", "credential.helper", "credential.https://x.username", "core.askpass", "remote.origin.url", "fetch.prune", "user.name"] {
+            assert_eq!(own("local", key), None, "{key}");
+        }
+    }
+
+    /// Listens where the repository's proxy would be: an automatic fetch does not go there.
+    #[test]
+    fn an_automatic_fetch_does_not_use_the_repositorys_proxy() {
+        let (base, work) = scratch("own-proxy");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listens");
+        listener.set_nonblocking(true).expect("sets");
+        let proxy = format!("http://{}", listener.local_addr().expect("an address"));
+        git(&work, &["remote", "set-url", "origin", "https://git.example.invalid/a.git"]);
+        for (key, value) in [("http.proxy", &proxy), ("remote.origin.proxy", &proxy), ("http.https://git.example.invalid/.proxy", &proxy)] {
+            git(&work, &["config", key, value]);
+            assert!(connects_its_own_way(&work));
+            let name = format!("{}.proxy", key.split('.').next().expect("a section"));
+            let error = quiet_fetch(&work).expect_err("stops");
+            assert_eq!(error, tr_args("graph.error.own_connection", &[("key", &name)]));
+            assert!(remote_hash(&work, "https://git.example.invalid/a.git", "refs/heads/main").is_err());
+            git(&work, &["config", "--unset", key]);
+        }
+        assert!(!connects_its_own_way(&work));
+        assert!(listener.accept().is_err(), "nothing connected");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     fn git(dir: &Path, args: &[&str]) {
