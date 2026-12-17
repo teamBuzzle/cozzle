@@ -633,11 +633,25 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
 /// fingerprint. So none of them can be run as a script.
 fn names_metadata(value: &Value) -> bool {
     match value {
-        Value::String(text) => text.to_ascii_lowercase().contains("_metadata"),
+        Value::String(text) => is_in_metadata(text),
         Value::Array(list) => list.iter().any(names_metadata),
         Value::Object(map) => map.values().any(names_metadata),
         _ => false,
     }
+}
+
+fn is_in_metadata(path: &str) -> bool {
+    let mut parts = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            _ => parts.push(part),
+        }
+    }
+    // Windows opens `_metadata.` and `_metadata::$INDEX_ALLOCATION` as the same folder.
+    let first = parts.first().and_then(|part| part.split(':').next()).unwrap_or_default();
+    first.trim_end_matches(['.', ' ']).eq_ignore_ascii_case("_metadata")
 }
 
 /// Removes an index that WebView2 did not write in this run, before the files are compared or shown.
@@ -2122,11 +2136,13 @@ mod tests {
         write_all(dir, &[("js/.DS_Store", "y")]);
         assert!(super::add(odd).is_err());
         // Nor may the manifest use the engine's folder.
-        for path in ["_metadata/generated_indexed_rulesets/_ruleset1", "js/../\\u005fMetadata/a.js"] {
+        for path in ["_metadata/generated_indexed_rulesets/_ruleset1", "js/../\\u005fMetadata/a.js", "./_METADATA/x"] {
             let text = format!(r#"{{"name": "Bad", "content_scripts": [{{"js": ["{path}"]}}]}}"#);
             write_all(&home, &[("named/manifest.json", &text)]);
             assert_eq!(super::stage_extension(&home.join("named")).err(), Some(super::tr("ext.error.metadata").to_owned()));
         }
+        assert!([r"\_metadata\x", "/_metadata", "_metadata./x", "_metadata::$INDEX_ALLOCATION/x"].into_iter().all(super::is_in_metadata));
+        assert!(!["js/extract_metadata.js", "_metadata.js", "js/_metadata/x", "Reads _metadata", ""].into_iter().any(super::is_in_metadata));
         // The same three forms without the bad entry are fine.
         let zip = crate::ext_zip::tests::zip(&[manifest]);
         let crx = [b"Cr24".as_slice(), &3u32.to_le_bytes(), &2u32.to_le_bytes(), b"xx", &zip].concat();
