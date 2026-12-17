@@ -422,6 +422,7 @@
   "app.terminal.restored": "── Antes del reinicio ──",
   "app.terminal.signal": "señal",
   "app.terminal.start_failed": "No se pudo iniciar la terminal",
+  "app.terminal.taken": "── Esta terminal ahora está abierta en otro cozzle. ──",
   "app.terminal_settings.appearance": "Apariencia",
   "app.terminal_settings.behavior": "Comportamiento",
   "app.terminal_settings.bell": "Campana",

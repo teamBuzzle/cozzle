@@ -422,6 +422,7 @@
   "app.terminal.restored": "── 다시 시작하기 전 화면 ──",
   "app.terminal.signal": "신호",
   "app.terminal.start_failed": "터미널을 시작하지 못했어요",
+  "app.terminal.taken": "── 이 터미널은 이제 다른 cozzle에 열려 있어요. ──",
   "app.terminal_settings.appearance": "모양",
   "app.terminal_settings.behavior": "동작",
   "app.terminal_settings.bell": "벨",

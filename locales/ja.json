@@ -422,6 +422,7 @@
   "app.terminal.restored": "── 再起動前の画面 ──",
   "app.terminal.signal": "シグナル",
   "app.terminal.start_failed": "ターミナルを起動できませんでした",
+  "app.terminal.taken": "── このターミナルは別の cozzle で開かれました。 ──",
   "app.terminal_settings.appearance": "外観",
   "app.terminal_settings.behavior": "動作",
   "app.terminal_settings.bell": "ベル",

@@ -422,6 +422,7 @@
   "app.terminal.restored": "── Vor dem Neustart ──",
   "app.terminal.signal": "Signal",
   "app.terminal.start_failed": "Terminal konnte nicht gestartet werden",
+  "app.terminal.taken": "── Dieses Terminal ist jetzt in einem anderen cozzle geöffnet. ──",
   "app.terminal_settings.appearance": "Erscheinungsbild",
   "app.terminal_settings.behavior": "Verhalten",
   "app.terminal_settings.bell": "Glocke",

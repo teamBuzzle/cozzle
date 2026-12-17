@@ -378,7 +378,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
         send(&conn, &Frame::Json(json!({"t": "error", "error": "token"})));
         return Ok(());
     }
-    send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION})));
+    send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION, "turns": true})));
     let mut session: Option<(Arc<Session>, u64)> = None;
     // The terminal, unless another app took it over: that app's program must not get this one's input.
     let held = |session: &Option<(Arc<Session>, u64)>| {
@@ -502,7 +502,7 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
 /// 크기를 한 번 흔들어 전체 화면 프로그램이 다시 그리게 한다.
 /// Returns the connection's `Out::turn`.
 fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
-    let turn = {
+    let (turn, before) = {
         let mut out = lock(&s.out);
         let (a, b) = out.ring.as_slices();
         let mut all = a.to_vec();
@@ -520,10 +520,14 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
             // cursor query is among it, and ConPTY waits for the answer.
             send(conn, &Frame::Data(all));
         }
-        out.client = Some(conn.clone());
+        let before = out.client.replace(conn.clone());
         out.turn += 1;
-        out.turn
+        (out.turn, before)
     };
+    if let Some(before) = before {
+        // On a thread: an app that reads nothing must not hold up this one.
+        std::thread::spawn(move || send(&before, &Frame::Json(json!({"t": "taken"}))));
+    }
     let want = size(m);
     let master = lock(&s.master);
     let Some(master) = master.as_ref() else {
@@ -1064,6 +1068,9 @@ mod tests {
         say(&mut new, json!({"t": "list"}));
         (_, messages) = read_until(&from_new, |_, m| has(m, "sessions"));
         assert!(has(&messages, "attached"));
+        assert!(has(&messages, "welcome") && messages.iter().any(|v| v["turns"] == true), "{messages:?}");
+        (_, messages) = read_until(&from_old, |_, m| has(m, "taken"));
+        assert!(has(&messages, "taken"), "the old app learns that it lost the terminal");
 
         write_frame(&mut old, &Frame::Data(b"ghost\n".to_vec())).unwrap();
         say(&mut old, json!({"t": "resize", "rows": 5, "cols": 5}));

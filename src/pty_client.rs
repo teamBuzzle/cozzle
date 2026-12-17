@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use gpui_cn::terminal::{
@@ -18,6 +18,12 @@ use crate::pty_proto::{self, Frame, UnixStream, VERSION, read_frame, write_frame
 
 /// 업데이트로 다시 켜는 중. 이때는 터미널을 닫아도 호스트의 셸을 끝내지 않는다.
 pub static DETACH: AtomicBool = AtomicBool::new(false);
+
+/// Whether the host ignores an app that another one took a terminal from (hosts of 0.30.0 and older do not).
+static HAS_TURNS: AtomicBool = AtomicBool::new(false);
+
+/// The connections of this app's terminals.
+static OPEN: Mutex<Vec<Weak<Outbox>>> = Mutex::new(Vec::new());
 
 /// 탭 id → 호스트의 터미널 번호. 세션에 적어 두었다가 다시 붙는다.
 static SESSIONS: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
@@ -343,7 +349,10 @@ fn connect() -> io::Result<UnixStream> {
         &Frame::Json(json!({"t": "hello", "v": VERSION, "token": token})),
     )?;
     match read_frame(&mut stream)? {
-        Some(Frame::Json(v)) if v["t"] == "welcome" => Ok(stream),
+        Some(Frame::Json(v)) if v["t"] == "welcome" => {
+            HAS_TURNS.store(v["turns"] == true, Ordering::Relaxed);
+            Ok(stream)
+        }
         _ => Err(io::Error::new(io::ErrorKind::ConnectionRefused, "pty host")),
     }
 }
@@ -421,13 +430,18 @@ pub fn shutdown() {
     // The main thread waits here, so a host that does not answer must not hold the quit.
     within(Duration::from_secs(1), || {
         let is_shared = pty_proto::read_endpoint().is_some();
-        if is_shared {
-            let mine: Vec<u64> = lock(&SESSIONS).iter().flat_map(HashMap::values).copied().collect();
-            for id in mine {
-                let _ = connect().and_then(|mut stream| end_session(&mut stream, id));
+        match quit_ends(is_shared, HAS_TURNS.load(Ordering::Relaxed)) {
+            Ends::All => {
+                if let Ok(mut stream) = connect() {
+                    let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
+                }
             }
-        } else if let Ok(mut stream) = connect() {
-            let _ = write_frame(&mut stream, &Frame::Json(json!({"t": "shutdown"})));
+            Ends::Own => {
+                let open: Vec<_> = lock(&OPEN).iter().filter_map(Weak::upgrade).collect();
+                end_over(&open);
+            }
+            // The tabs close as the app ends; they must not end their shells either.
+            Ends::Nothing => DETACH.store(true, Ordering::Relaxed),
         }
     });
 }
@@ -442,18 +456,34 @@ fn within(limit: Duration, work: impl FnOnce() + Send + 'static) {
     let _ = finished.recv_timeout(limit);
 }
 
-/// Ends terminal `id` over a new connection: the tab's own one writes on a thread that the quit may cut off.
-fn end_session(stream: &mut UnixStream, id: u64) -> io::Result<()> {
-    write_frame(stream, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80})))?;
-    while let Some(frame) = read_frame(stream)? {
-        match frame {
-            Frame::Json(v) if v["t"] == "gone" => break,
-            // The host reads on only after it has sent the output it kept.
-            Frame::Data(_) => return write_frame(stream, &Frame::Json(json!({"t": "kill"}))),
-            Frame::Json(_) => {}
-        }
+/// What a quit ends.
+#[derive(Debug, PartialEq)]
+enum Ends {
+    All,
+    Own,
+    Nothing,
+}
+
+/// All cozzle apps share one host, and two that restored the same session also share terminals. A host
+/// with turns ignores the app that a terminal was taken from. An older one would end the terminal under
+/// the other app, so there they all stay, and the next start finds them again.
+fn quit_ends(is_shared: bool, has_turns: bool) -> Ends {
+    match (is_shared, has_turns) {
+        (false, _) => Ends::All,
+        (true, true) => Ends::Own,
+        (true, false) => Ends::Nothing,
     }
-    Ok(())
+}
+
+/// Ends the terminals of these connections and returns once the host has been told.
+fn end_over(open: &[Arc<Outbox>]) {
+    for outbox in open {
+        let _ = outbox.send(Frame::Json(json!({"t": "kill"})));
+        outbox.close();
+    }
+    for outbox in open {
+        outbox.wait_until_ended();
+    }
 }
 
 /// 호스트의 터미널. 다시 붙을 번호가 있으면 붙고, 없거나 그새 끝났으면 `spawn`으로 새로 띄운다.
@@ -511,6 +541,12 @@ fn exit_of(v: &Value) -> ExitStatus {
         v["code"].as_i64().map(|c| c as i32),
         v["signal"].as_str().map(str::to_owned),
     )
+}
+
+/// Shown in a terminal that another app took, on a new last line. Leaving the alternate screen may move the
+/// cursor up into the output, so it goes to the last line first.
+fn taken_notice() -> String {
+    format!("\x1b[?1049l\x1b[0m\x1b[999;1H\r\n{}", crate::i18n::tr("app.terminal.taken"))
 }
 
 /// Output for the engine. The first after `attached` is always the replay, even an empty one, and an older
@@ -611,6 +647,12 @@ impl ByteSource for HostPty {
                                 sink.write(&[]);
                             }
                             Some("status") => set_status(tab, Some(&v)),
+                            // Another app shows this terminal now; nothing more comes here.
+                            Some("taken") => {
+                                *lock(&fg_r) = None;
+                                set_status(tab, None);
+                                sink.write(taken_notice().as_bytes());
+                            }
                             Some("exit") => {
                                 *lock(&exit_r) = Some(exit_of(&v));
                                 set_status(tab, None);
@@ -633,8 +675,12 @@ impl ByteSource for HostPty {
                     }
                 }
             })?;
+        let input = Outbox::start(stream, move || writable.writable())?;
+        let mut open = lock(&OPEN);
+        open.retain(|outbox| outbox.strong_count() > 0);
+        open.push(Arc::downgrade(&input));
         Ok(Box::new(Handle {
-            input: Outbox::start(stream, move || writable.writable())?,
+            input,
             exit,
             foreground: fg,
             tab,
@@ -663,6 +709,8 @@ struct Queue {
     full: bool,
     /// Closing, or the connection broke: take nothing more and stop after what is queued.
     closed: bool,
+    /// The thread wrote its last frame.
+    ended: bool,
 }
 
 impl Outbox {
@@ -693,6 +741,8 @@ impl Outbox {
                     }
                 }
                 let _ = stream.shutdown(std::net::Shutdown::Both);
+                lock(&this.queue).ended = true;
+                this.ready.notify_all();
             })?;
         Ok(outbox)
     }
@@ -747,6 +797,14 @@ impl Outbox {
     fn close(&self) {
         lock(&self.queue).closed = true;
         self.ready.notify_one();
+    }
+
+    fn wait_until_ended(&self) {
+        let queue = lock(&self.queue);
+        let _ended = self
+            .ready
+            .wait_while(queue, |queue| !queue.ended)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -1032,32 +1090,27 @@ mod tests {
     }
 
     #[test]
-    fn ending_one_terminal_leaves_the_others_of_the_host() {
-        let host = |answers: Vec<Frame>| {
-            let (mut app, mut host) = UnixStream::pair().unwrap();
-            let served = std::thread::spawn(move || {
-                let mut got = vec![read_frame(&mut host).unwrap()];
-                for answer in answers {
-                    write_frame(&mut host, &answer).unwrap();
-                }
-                while let Some(frame) = read_frame(&mut host).unwrap() {
-                    got.push(Some(frame));
-                }
-                got.into_iter()
-                    .map(|frame| match frame {
-                        Some(Frame::Json(v)) => (v["t"].as_str().unwrap().to_owned(), v["id"].as_u64()),
-                        other => panic!("unexpected frame {other:?}"),
-                    })
-                    .collect::<Vec<_>>()
-            });
-            end_session(&mut app, 7).unwrap();
-            drop(app);
-            served.join().unwrap()
-        };
-        let attach = ("attach".to_owned(), Some(7));
-        let kept = vec![Frame::Json(json!({"t": "attached"})), Frame::Data(vec![b'x'; 2 * 1024 * 1024])];
-        assert_eq!(host(kept), [attach.clone(), ("kill".to_owned(), None)]);
-        assert_eq!(host(vec![Frame::Json(json!({"t": "gone"}))]), [attach]);
+    fn a_quit_ends_its_terminals_over_their_own_connections() {
+        let (apps, hosts): (Vec<_>, Vec<_>) = (0..2).map(|_| UnixStream::pair().unwrap()).unzip();
+        let open: Vec<_> = apps.into_iter().map(|app| Outbox::start(app, || {}).unwrap()).collect();
+        open[0].write(b"last words").unwrap();
+        end_over(&open);
+        // All of it is on its way once this returns, so the app may end.
+        for (mut host, input) in hosts.into_iter().zip([Some(b"last words".to_vec()), None]) {
+            if let Some(input) = input {
+                assert_eq!(read_frame(&mut host).unwrap(), Some(Frame::Data(input)));
+            }
+            assert_eq!(read_frame(&mut host).unwrap(), Some(Frame::Json(json!({"t": "kill"}))));
+            assert_eq!(read_frame(&mut host).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_quit_never_ends_the_terminals_of_another_app() {
+        assert_eq!(quit_ends(false, false), Ends::All);
+        assert_eq!(quit_ends(false, true), Ends::All);
+        assert_eq!(quit_ends(true, true), Ends::Own);
+        assert_eq!(quit_ends(true, false), Ends::Nothing);
     }
 
     #[test]
@@ -1083,6 +1136,24 @@ mod tests {
         let mut replay = true;
         assert_eq!(shown(&mut replay, asks.clone()), b"hi");
         assert_eq!(shown(&mut replay, asks.clone()), asks, "live output is answered");
+    }
+
+    #[test]
+    fn a_terminal_that_another_app_took_says_so() {
+        let notice = crate::i18n::tr("app.terminal.taken");
+        let shell = screen_after(&format!("$ echo one\r\none\r\n$ {}", taken_notice()));
+        assert!(shell.starts_with("one\n$\n") && shell.trim_end().ends_with(notice), "{shell}");
+        let vim = screen_after(&format!("\x1b[?1049h\x1b[5;5Hfull screen{}", taken_notice()));
+        assert_eq!(vim.trim(), notice);
+    }
+
+    fn screen_after(output: &str) -> String {
+        use gpui_cn::terminal::{FixtureSource, FrameSink, FrameSource as _, StartOptions};
+        let frames = FrameSink::new().0;
+        let source = Box::new(FixtureSource::new(output));
+        let handle = source.start(frames.clone(), StartOptions::default()).expect("the fixture starts");
+        handle.request_frame();
+        frames.take().expect("a frame").frame.text()
     }
 
     /// What the app's terminal engine writes back when it reads `output`.

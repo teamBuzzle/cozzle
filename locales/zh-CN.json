@@ -422,6 +422,7 @@
   "app.terminal.restored": "── 重新启动前的画面 ──",
   "app.terminal.signal": "信号",
   "app.terminal.start_failed": "无法启动终端",
+  "app.terminal.taken": "── 此终端现已在另一个 cozzle 中打开。 ──",
   "app.terminal_settings.appearance": "外观",
   "app.terminal_settings.behavior": "行为",
   "app.terminal_settings.bell": "响铃",
