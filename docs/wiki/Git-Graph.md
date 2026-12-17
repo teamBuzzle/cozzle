@@ -76,7 +76,7 @@ The graph stays current without a refresh button. cozzle runs `git fetch --all -
 
 If that fetch fails (offline, no sign-in, no remote), the remote action stops and shows the fetch error in the line under the toolbar. A failed background fetch shows only that line, never a dialog.
 
-The automatic fetch does not run commands from the repository's own Git config: hooks, `core.sshCommand`, `core.askPass`, credential helpers and `remote.<name>.uploadpack` set in the repository are ignored (each remote is fetched with `--upload-pack=git-upload-pack`), and only the `https` and `ssh` transports are allowed (remotes using `http`, `git://` or a local path are fetched only when you press **Fetch**). Credential helpers and SSH settings from your global Git config still apply. Submodules are not fetched. **Fetch** and **Pull** leave them alone too.[^ops]
+The automatic fetch does not run commands from the repository's own Git config: hooks, `core.sshCommand`, `core.askPass`, credential helpers and `remote.<name>.uploadpack` set in the repository are ignored (each remote is fetched with `--upload-pack=git-upload-pack`), and only the `https` and `ssh` transports are allowed (remotes using `http`, `git://` or a local path are fetched only when you press **Fetch**). Credential helpers and SSH settings from your global Git config still apply. Submodules are not fetched. **Fetch** and **Pull** leave them alone too; to update them, run `git submodule update --init --recursive` in a terminal after the pull.[^ops]
 
 Commands run as normal `git`, so your hooks and credential helpers apply. cozzle never shows a password prompt: if Git needs to sign in, the error says to run the command in a terminal tab.
 
