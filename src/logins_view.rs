@@ -23,10 +23,65 @@ struct Form {
     loaded: bool,
 }
 
-/// Master password fields for the vault (Linux, Windows): one to unlock, two to create.
-struct Unlock {
+/// Master password fields for the vault (Linux, Windows): one to unlock, two to create. The SSH logins
+/// use them too.
+pub struct Unlock {
     password: Entity<InputState>,
     confirm: Entity<InputState>,
+}
+
+impl Unlock {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let mut field = |placeholder: &'static str| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true))
+        };
+        Self {
+            password: field(tr("logins.vault.password")),
+            confirm: field(tr("logins.vault.confirm")),
+        }
+    }
+
+    /// Creates the vault (both fields must match) or unlocks it, then clears the fields.
+    pub fn open(&self, window: &mut Window, cx: &mut App) -> Result<Task<Result<(), String>>, String> {
+        let vault = crate::login_vault::shared();
+        let password = zeroize::Zeroizing::new(self.password.read(cx).value().to_string());
+        let matches = self.confirm.read(cx).value().as_ref() == password.as_str();
+        for field in [&self.password, &self.confirm] {
+            field.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        if !vault.exists() && !matches {
+            return Err(tr("logins.vault.mismatch").to_owned());
+        }
+        // Deriving the key is slow on purpose.
+        Ok(cx.background_executor().spawn(async move {
+            if vault.exists() { vault.unlock(&password) } else { vault.create(&password) }?;
+            logins::keep_consents();
+            Ok(())
+        }))
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.password.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// The fields and one button, which should call `open`.
+    pub fn render(
+        &self,
+        root: Div,
+        on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let creating = !crate::login_vault::shared().exists();
+        let (hint, label) = match creating {
+            true => ("logins.vault.create_hint", "logins.vault.create"),
+            false => ("logins.vault.locked_here", "logins.vault.unlock"),
+        };
+        root.child(muted(tr(hint)))
+            .child(Input::new(&self.password).mask_toggle())
+            .when(creating, |d| d.child(Input::new(&self.confirm).mask_toggle()))
+            .child(div().flex().child(
+                chip("login-unlock", tr(label)).bg(theme::accent()).on_click(on_open),
+            ))
+    }
 }
 
 #[derive(Default)]
@@ -42,7 +97,14 @@ pub struct LoginsPanel {
     reading: bool,
 }
 
-impl LoginsPanel {
+/// A settings panel that saves and reads secrets. The store can take long, so one thing at a time and never
+/// on the UI thread.
+pub trait UsesStore: Sized + 'static {
+    /// Work the secret store has not finished.
+    fn waiting(&mut self) -> &mut Option<Task<()>>;
+    fn error(&mut self) -> &mut Option<String>;
+    fn starts_waiting(&mut self) {}
+
     /// Waits for the store without blocking the window, then hands its answer to `done`.
     fn wait<T: 'static>(
         &mut self,
@@ -51,9 +113,9 @@ impl LoginsPanel {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        self.error = None;
-        self.reading = false;
-        self.waiting = Some(cx.spawn_in(window, async move |this, cx| {
+        *self.error() = None;
+        self.starts_waiting();
+        let task = cx.spawn_in(window, async move |this, cx| {
             let mut work = Box::pin(work);
             let timer = cx.background_executor().timer(std::time::Duration::from_secs(2));
             let first = smol::future::or(async { Some((&mut work).await) }, async {
@@ -64,7 +126,7 @@ impl LoginsPanel {
                 Some(result) => result,
                 None => {
                     let note = |this: &mut Self, cx: &mut Context<Self>| {
-                        this.error = Some(tr("logins.waiting").to_owned());
+                        *this.error() = Some(tr("logins.waiting").to_owned());
                         cx.notify();
                     };
                     this.update(cx, note).ok();
@@ -72,19 +134,46 @@ impl LoginsPanel {
                 }
             };
             this.update_in(cx, |this, window, cx| {
-                this.waiting = None;
-                this.error = None;
+                *this.waiting() = None;
+                *this.error() = None;
                 match result {
                     Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.error = Some(error),
+                    Err(error) => *this.error() = Some(error),
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        *self.waiting() = Some(task);
         cx.notify();
     }
 
+    /// True while the store is busy with something else, which the panel then says.
+    fn refuses_while_waiting(&mut self, cx: &mut Context<Self>) -> bool {
+        let busy = self.waiting().is_some();
+        if busy {
+            *self.error() = Some(tr("logins.waiting").to_owned());
+            cx.notify();
+        }
+        busy
+    }
+}
+
+impl UsesStore for LoginsPanel {
+    fn waiting(&mut self) -> &mut Option<Task<()>> {
+        &mut self.waiting
+    }
+
+    fn error(&mut self) -> &mut Option<String> {
+        &mut self.error
+    }
+
+    fn starts_waiting(&mut self) {
+        self.reading = false;
+    }
+}
+
+impl LoginsPanel {
     fn open_form(&mut self, login: Option<&Login>, window: &mut Window, cx: &mut Context<Self>) {
         let mut input = |placeholder: &str, masked: bool, cx: &mut Context<Self>| {
             let placeholder = placeholder.to_owned();
@@ -155,16 +244,6 @@ impl LoginsPanel {
         cx.notify();
     }
 
-    /// True while the store is busy with something else, which the panel then says.
-    fn refuses_while_waiting(&mut self, cx: &mut Context<Self>) -> bool {
-        let busy = self.waiting.is_some();
-        if busy {
-            self.error = Some(tr("logins.waiting").to_owned());
-            cx.notify();
-        }
-        busy
-    }
-
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuses_while_waiting(cx) {
             return;
@@ -196,6 +275,7 @@ impl LoginsPanel {
             let secret = (!keep).then(|| Secret {
                 password: password.clone(),
                 totp: totp.clone(),
+                seal: String::new(),
             });
             let login = Login {
                 origin,
@@ -212,27 +292,13 @@ impl LoginsPanel {
         cx.notify();
     }
 
-    /// Creates the vault (both fields must match) or unlocks it, then clears the fields.
     fn open_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(unlock) = &self.unlock else {
-            return;
-        };
-        let vault = crate::login_vault::shared();
-        let password = zeroize::Zeroizing::new(unlock.password.read(cx).value().to_string());
-        let matches = unlock.confirm.read(cx).value().as_ref() == password.as_str();
-        for field in [&unlock.password, &unlock.confirm] {
-            field.update(cx, |s, cx| s.set_value("", window, cx));
+        match self.unlock.as_ref().map(|u| u.open(window, cx)) {
+            Some(Ok(work)) => self.wait(work, window, cx, |_, (), _, _| {}),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
         }
-        if !vault.exists() && !matches {
-            self.error = Some(tr("logins.vault.mismatch").to_owned());
-            cx.notify();
-            return;
-        }
-        // Deriving the key is slow on purpose.
-        let work = cx.background_executor().spawn(async move {
-            if vault.exists() { vault.unlock(&password) } else { vault.create(&password) }
-        });
-        self.wait(work, window, cx, |_, (), _, _| {});
+        cx.notify();
     }
 
     fn delete(&mut self, origin: &str, username: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,7 +310,7 @@ impl LoginsPanel {
     }
 }
 
-fn chip(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+pub fn chip(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(26.))
@@ -258,7 +324,7 @@ fn chip(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-fn muted(text: impl Into<SharedString>) -> Div {
+pub fn muted(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.))
         .text_color(theme::text_muted())
@@ -453,41 +519,9 @@ impl Render for LoginsPanel {
 impl LoginsPanel {
     /// The locked vault: master password (and its repeat when there is no vault yet) and one button.
     fn render_locked(&mut self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let creating = !crate::login_vault::shared().exists();
-        if self.unlock.is_none() {
-            let mut field = |placeholder: &'static str| {
-                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(true))
-            };
-            let password = field(tr("logins.vault.password"));
-            let confirm = field(tr("logins.vault.confirm"));
-            self.unlock = Some(Unlock { password, confirm });
-        }
-        let Some(unlock) = &self.unlock else {
-            return root;
-        };
-        let (password, confirm) = (unlock.password.clone(), unlock.confirm.clone());
-        root.child(muted(if creating {
-            tr("logins.vault.create_hint")
-        } else {
-            tr("logins.vault.locked")
-        }))
-        .child(Input::new(&password).mask_toggle())
-        .when(creating, |d| d.child(Input::new(&confirm).mask_toggle()))
-        .child(
-            div().flex().child(
-                chip(
-                    "login-unlock",
-                    if creating {
-                        tr("logins.vault.create")
-                    } else {
-                        tr("logins.vault.unlock")
-                    },
-                )
-                .bg(theme::accent())
-                .on_click(cx.listener(|this, _, window, cx| this.open_vault(window, cx))),
-            ),
-        )
-        .children(self.error.clone().map(|e| {
+        let unlock = self.unlock.get_or_insert_with(|| Unlock::new(window, cx));
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_vault(window, cx));
+        unlock.render(root, open).children(self.error.clone().map(|e| {
             div()
                 .text_size(px(12.))
                 .text_color(theme::deleted())
@@ -512,7 +546,8 @@ mod tests {
         let login =
             Login { origin: "https://form.test".into(), username: "a".into(), note: String::new(), totp: true };
         let account = "https://form.test a";
-        fake_store::set("", account, &Secret { password: "from-store".into(), totp: "code".into() }).unwrap();
+        let password = crate::login_vault::tests::new_password();
+        fake_store::set("", account, &Secret { password: password.clone(), totp: "code".into(), seal: String::new() }).unwrap();
         fake_store::hold(account, true);
         let window = cx.add_window(|_, _| LoginsPanel::default());
         window.update(cx, |panel, window, cx| panel.open_form(Some(&login), window, cx)).unwrap();
@@ -535,7 +570,7 @@ mod tests {
         window
             .update(cx, |panel, _, cx| {
                 let form = panel.form.as_ref().expect("still open");
-                assert_eq!(form.password.read(cx).value().as_ref(), "from-store");
+                assert_eq!(form.password.read(cx).value().as_ref(), password);
                 assert_eq!(form.totp.read(cx).value().as_ref(), "typed", "what the user typed stays");
                 assert!(form.loaded && panel.error.is_none());
             })
@@ -574,7 +609,7 @@ mod tests {
         test_ui::init(cx);
         cx.executor().allow_parking();
         let account = "https://cancel.test a";
-        fake_store::set("", account, &Secret { password: "x".into(), totp: String::new() }).unwrap();
+        fake_store::set("", account, &Secret { password: crate::login_vault::tests::new_password(), totp: String::new(), seal: String::new() }).unwrap();
         fake_store::hold(account, true);
         let window = cx.add_window(|_, _| LoginsPanel::default());
         window

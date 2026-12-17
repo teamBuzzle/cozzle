@@ -49,6 +49,14 @@ The install script (`curl -fsSL https://raw.githubusercontent.com/teamBuzzle/coz
 
 You are in a terminal outside cozzle, or in a shell that lost the `COZZLE_ADDR` and `COZZLE_TOKEN` environment variables (`sudo -i`, `env -i`, a remote session and so on). Run the command again in a cozzle terminal tab.
 
+### "this terminal cannot prove which cozzle tab it is"
+
+A `cozzle` command that changes something has to prove which tab it comes from. This terminal does not have the tab's key (`COZZLE_TAB_KEY`), or the tab that got the key is closed. Commands that only read still work.
+
+- **In tmux**: the tab that started the tmux server is closed. Finish your work in tmux, end it with `tmux kill-server` (this ends every session of that server), and start tmux again in a new cozzle terminal tab.
+- **Only in an agent**: look for an agent setting that removes environment variables with `TOKEN` or `KEY` in the name, and let `COZZLE_TAB_KEY` and `COZZLE_TOKEN` through. Without `COZZLE_TOKEN` the message is "Works only in a terminal opened in the cozzle app".
+- **Otherwise**: run the command again in a new cozzle terminal tab.
+
 ### The agent does not know the `cozzle` command
 
 - If the shell is not zsh, bash or sh (fish, nu and so on), the shell functions that add the guide are not defined. Switch shells, or give the agent the output of `cozzle guide` yourself.
@@ -104,6 +112,10 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 
 **Operating systems**
 - On Linux and Windows, saved browser logins live in an encrypted vault you unlock with a master password, not in the system password store; see [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows).
+- On Windows, **Back** on the first page of a browser tab shows a blank page.
+- After cozzle restarts, the panels of a folder opened through an SSH alias can still use the open connection of a saved login that you deleted.
+- On Windows, the web page or video hides while a short notice or a request card is up. The update card lies at the bottom of the left sidebar, and hides the page only when the sidebar is closed or narrower than at the start. A tooltip can be hidden where it lies over the page.
+- On Windows, the area of a browser tab stays white: update cozzle. v0.30.0 had this problem.
 - On Linux, the leave-page question (`beforeunload`) is the web view engine's own dialog. `alert`, `confirm` and `prompt` are cozzle cards on every system.
 - Browser extensions need macOS 15.4 or later, or Windows. The Linux web view cannot load them.
 - The info panel (About cozzle) and the menu bar exist only on macOS.

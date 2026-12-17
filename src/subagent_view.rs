@@ -59,9 +59,6 @@ pub(super) struct Log {
     stamp: Stamp,
     /// `tail -f`처럼 끝을 따라가는지. 위로 굴리면 멈추고, 맨 아래로 돌아오거나 "맨 아래로"를 누르면 다시 켜진다.
     follow: bool,
-    /// 마지막으로 그린 기록 칸의 창 안 자리. 디버그 상태 덤프가 입력 좌표를 고르려고 읽는다.
-    #[cfg(debug_assertions)]
-    bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 fn stamp(path: &Path) -> Stamp {
@@ -317,8 +314,6 @@ impl CozzleApp {
                 agent: None,
                 stamp: None,
                 follow: true,
-                #[cfg(debug_assertions)]
-                bounds: Default::default(),
             }
         })
     }
@@ -815,16 +810,6 @@ impl CozzleApp {
                     .min_h(px(0.))
                     .overflow_y_scroll()
                     .when_some(log, |list, log| list.track_scroll(&log.scroll))
-                    .when_some(log, |list, _log| {
-                        #[cfg(debug_assertions)]
-                        let list = list.child({
-                            let cell = _log.bounds.clone();
-                            canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .size_full()
-                        });
-                        list
-                    })
                     // 위로 올리면 따라가기를 멈추고 "맨 아래로"를 보인다. 끝까지 내리면 다시 따라간다.
                     .on_scroll(cx.listener({
                         let id = tab.id;
@@ -1029,7 +1014,7 @@ impl CozzleApp {
                     "background": hex(view.background),
                     "foreground": hex(view.tone.text),
                     "following": log.is_none_or(|l| l.follow),
-                    "log_bounds": log.and_then(|l| l.bounds.get()).map(|b| [
+                    "log_bounds": log.map(|l| l.scroll.bounds()).map(|b| [
                         f32::from(b.origin.x), f32::from(b.origin.y),
                         f32::from(b.size.width), f32::from(b.size.height),
                     ]),
@@ -1617,6 +1602,25 @@ mod ui_tests {
             test_ui::settle(cx, app.window);
         }
         assert!(app.read(cx, move |a, _| !a.sub.lists.contains_key(&tab)));
+    }
+
+    /// The log follows its end, so any extra scroll range hides the first line under the header.
+    #[gpui_kit::test]
+    fn a_log_that_fits_does_not_scroll(cx: &mut TestAppContext) {
+        let Some(home) =
+            crate::test_home::isolated(concat!(module_path!(), "::a_log_that_fits_does_not_scroll"))
+        else {
+            return;
+        };
+        let (app, tab, _) = open(cx, &home);
+        let id = view_log(&app, cx, tab);
+        test_ui::settle(cx, app.window);
+        let (height, range) = app.read(cx, move |a, _| {
+            let scroll = &a.sub.logs.get(&id).expect("the log tab is open").scroll;
+            (scroll.bounds().size.height, scroll.max_offset().y)
+        });
+        assert!(height > gpui_kit::px(0.), "the log is drawn");
+        assert_eq!(range, gpui_kit::px(0.));
     }
 
     #[gpui_kit::test]

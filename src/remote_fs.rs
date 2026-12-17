@@ -34,6 +34,10 @@ pub fn run(target: &Target, script: &str, input: Option<&[u8]>) -> Result<Output
     #[cfg(not(test))]
     let ssh = PathBuf::from("ssh");
     let mut command = crate::background::command(ssh);
+    if let Some(ride) = crate::ssh_auth::ride(target)? {
+        command = crate::background::command(ride.program);
+        command.args(ride.args).envs(ride.env);
+    }
     command.args(remote::exec_command(target, script));
     finish(command, input)
 }

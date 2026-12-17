@@ -96,6 +96,8 @@ mod remote;
 #[path = "../cli_usage.rs"]
 #[allow(dead_code)]
 mod cli_usage;
+#[path = "../ssh_askpass.rs"]
+mod ssh_askpass;
 
 use agent_skill::{BRIEF, GUIDE};
 
@@ -188,6 +190,10 @@ fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // The terminal host holds the user's shells, so its panics matter most.
     crash::install(if args.first().map(String::as_str) == Some("pty-host") { "pty-host" } else { "cli" });
+    // ssh asks here with any text as the first argument, so this comes before every command.
+    if let Some(code) = ssh_askpass::dispatch(&args) {
+        return code;
+    }
     // 앱 bin 폴더의 `tmux`는 이 실행 파일이다. 에이전트 팀 칸만 앱으로 보내고 나머지는 진짜 tmux로.
     #[cfg(unix)]
     if std::env::args_os()
@@ -297,15 +303,11 @@ fn main() -> ExitCode {
                 && (args.get(2).map(String::as_str) == Some("save")
                     || args.get(2).map(String::as_str) == Some("edit") && args.iter().any(|a| a == "--password-stdin")) =>
         {
-            use std::io::IsTerminal as _;
-            let stdin = std::io::stdin();
-            match login_secret(&args[3..], stdin.is_terminal(), stdin.lock()) {
-                Ok(secret) => request(&addr, &token, &args, Some(secret)),
-                Err(error) => {
-                    eprintln!("cozzle: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+            request_with_secret(&addr, &token, &args)
+        }
+        // Without a secret option the request goes as it is: an SSH agent or a key needs none.
+        Some("ssh") if args.iter().any(|a| a.starts_with("--pass")) => {
+            request_with_secret(&addr, &token, &args)
         }
         Some("worktree") => match prompt_from_stdin(args.clone(), std::io::stdin().lock()) {
             Ok(args) => request(&addr, &token, &args, None),
@@ -315,6 +317,19 @@ fn main() -> ExitCode {
             }
         },
         _ => request(&addr, &token, &args, None),
+    }
+}
+
+/// Sends a command whose password comes on standard input.
+fn request_with_secret(addr: &str, token: &str, args: &[String]) -> ExitCode {
+    use std::io::IsTerminal as _;
+    let stdin = std::io::stdin();
+    match login_secret(args, stdin.is_terminal(), stdin.lock()) {
+        Ok(secret) => request(addr, token, args, Some(secret)),
+        Err(error) => {
+            eprintln!("cozzle: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -339,7 +354,7 @@ const MAX_SECRET: u64 = 64 * 1024;
 
 /// A password or 2FA secret given as an argument, which `ps` shows to every user.
 fn secret_in_argv(arg: &String) -> bool {
-    (arg.starts_with("--password") && arg != "--password-stdin")
+    (arg.starts_with("--pass") && arg != "--password-stdin")
         || (arg.starts_with("--totp") && arg != "--totp-secret-stdin")
 }
 
@@ -764,7 +779,11 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
     let overlay = settings::Overlay::load(&workspace_root());
     let managed = policy::current();
     let mut all = match scope {
-        None => user.with_overlay(&overlay).managed().to_json(),
+        None => {
+            let mut used = user.with_overlay(&overlay).managed();
+            used.browser.login_vault_lock = used.vault_lock_in_use();
+            used.to_json()
+        }
         Some("policy") => managed.to_json(),
         Some("user") => user.to_json(),
         Some("workspace") => {
@@ -1308,8 +1327,17 @@ fn remote_git(args: &[String]) -> ExitCode {
         Ok(script) => script,
         Err(error) => return fail(&error),
     };
+    // Where ssh cannot share the terminal's connection, the app says how this one signs in, or why not.
+    let (program, options, env) = match std::env::var(remote::RIDE) {
+        Ok(text) => match remote::parse_ride(&text) {
+            Some(ride) => ride,
+            None => return fail(&text),
+        },
+        Err(_) => ("ssh".to_owned(), Vec::new(), Vec::new()),
+    };
     #[allow(clippy::disallowed_methods, reason = "shares the console this command was started with")]
-    let mut ssh = std::process::Command::new("ssh");
+    let mut ssh = std::process::Command::new(program);
+    ssh.args(options).envs(env).env_remove(remote::RIDE);
     ssh.args(remote::exec_command(&target, &script));
     #[cfg(unix)]
     {

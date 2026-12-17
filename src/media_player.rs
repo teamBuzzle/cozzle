@@ -46,7 +46,8 @@ impl Player {
         #[cfg(windows)]
         let view = {
             let mut context = wry::WebContext::new(folder());
-            WebView::build(page(wry::WebViewBuilder::new_with_web_context(&mut context), &file, report), window, cx)?
+            let builder = page(wry::WebViewBuilder::new_with_web_context(&mut context), &file, report);
+            crate::browser::bounded(|| WebView::build(builder, window, cx))?
         };
         #[cfg(target_os = "macos")]
         allow_full_screen(&view);

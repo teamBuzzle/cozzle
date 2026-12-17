@@ -40,7 +40,7 @@ type Table = HashMap<&'static str, &'static str>;
 static TABLES: [OnceLock<Table>; 8] = [const { OnceLock::new() }; 8];
 
 /// 언어마다 처음 쓸 때 한 번 읽는다. 글은 앱이 끝날 때까지 쓰므로 놓아 둔다(언어당 한 번뿐이다).
-fn table(index: usize) -> &'static Table {
+pub(crate) fn table(index: usize) -> &'static Table {
     TABLES[index].get_or_init(|| {
         let map: HashMap<String, String> =
             serde_json::from_str(SOURCES[index]).expect("locales/*.json이 깨졌습니다");

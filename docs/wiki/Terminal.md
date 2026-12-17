@@ -62,6 +62,8 @@ Terminal tabs are drawn by the Ghostty engine.[^readme] The shell starts in the 
 
 Terminals keep running when you are not looking at them. Agents read background terminals with `cozzle tab read`.
 
+To open a terminal on a saved server without typing the password, see [SSH logins](Settings.md#ssh-logins).
+
 ## Tab name
 
 A terminal tab is named after the program running in it, in the tab strip, in the left sidebar and in `cozzle tab list`.[^workspace] For example, starting Claude Code names the tab **Claude Code**. When the program exits and the shell is back, the tab is named **Terminal** again.

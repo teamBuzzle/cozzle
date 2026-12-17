@@ -53,7 +53,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 
 - **Agent Browser Point: Tu agente señala en la página.** En lugar de describir un problema con palabras, dibuja un recuadro, una flecha y una etiqueta en el punto exacto de la pestaña del navegador que estás mirando. No hace falta que se lo pidas.
 - **Mira la página mientras tu agente la construye.** Tu agente escribe el código y prueba la página en la pestaña del navegador que tienes delante. Ves cada clic, y el agente puede dibujar un recuadro alrededor de lo que quiere señalar. Si algo falla, lo arregla y vuelve a comprobarlo.
-- **Revisa los cambios antes de quedártelos.** cozzle guarda los archivos antes de cada turno del agente, lista los que un agente está editando en ese momento y te deja comentar líneas de su diff para el agente.
+- **Revisa los cambios antes de quedártelos.** cozzle guarda los archivos antes de cada turno de Claude Code, lista los que un agente está editando en ese momento y te deja comentar líneas de su diff para el agente.
 - **Sabes qué agente te necesita.** La pestaña que te espera se pone amarilla en la barra lateral, y las solicitudes de permiso llegan como una tarjeta que respondes sin ir a buscar la terminal.
 - **Da una tarea a varios agentes y quédate con el mejor resultado.** Cada agente tiene su propio git worktree, así que los intentos no chocan. Compáralos lado a lado, fusiona el que te guste y cierra el resto.
 - **Sigue donde lo dejaste.** Las terminales siguen en marcha cuando cozzle se reinicia o se actualiza. Vuelven los espacios de trabajo, las pestañas y las páginas del navegador, y los agentes continúan su sesión.
@@ -81,7 +81,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <p>Inicia cualquier agente de programación compatible que tengas instalado, o una terminal sin más, en su propio git worktree y su propia rama, directamente desde el menú contextual de un repositorio. <b>Probar con varios agentes…</b> da la misma tarea a hasta cuatro agentes a la vez. Cuando terminan, <b>Comparar lado a lado</b> muestra una columna por intento con sus cambios y una vista previa de su página, y <b>Fusionar este y cerrar los demás</b> se queda con el ganador.</p>
       <ul>
         <li><b>Tomar este archivo</b> copia un solo archivo de otro intento.</li>
-        <li><b>Fusionar y cerrar worktree</b> trae la rama de vuelta y limpia; <b>Cerrar worktree</b> conserva la rama.</li>
+        <li><b>Fusionar y cerrar worktree</b> trae la rama de vuelta y limpia; <b>Cerrar worktree</b> conserva la rama. Una carpeta con archivos que Git ignora, como <code>.env</code>, va a la papelera.</li>
         <li>Si hay un conflicto, todo se detiene y se abre el grafo de Git. El trabajo sin confirmar nunca se descarta sin preguntarte.</li>
         <li>Los agentes pueden crear y fusionar worktrees por su cuenta con la CLI de cozzle.</li>
       </ul>
@@ -116,6 +116,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Checkout, ramas, tags, cherry-pick, revert, merge, rebase, reset, squash, eliminar un commit, editar un mensaje, comparar commits y abrir en el host de código.</li>
         <li>Barra de herramientas con fetch, pull, push, publicar, nueva rama y stash; los stashes aparecen en el grafo.</li>
         <li>Una barra de conflictos con <b>Aceptar actual</b>, <b>Aceptar entrante</b> y <b>Aceptar ambos</b>. Los conflictos con una respuesta segura se resuelven solos, y una resolución que hiciste una vez se reutiliza.</li>
+        <li>Antes de que Git reemplace un archivo que ignora, como un <code>.env</code> local, cozzle se detiene y te dice cuál es.</li>
         <li>Búsqueda y columnas que se redimensionan arrastrando; en una pestaña estrecha todo se desplaza en horizontal.</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">Más →</a></p>
@@ -145,8 +146,8 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
   </tr>
   <tr>
     <td valign="top">
-      <h3>Imágenes</h3>
-      <p>Mira una imagen sin salir de cozzle. Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar.</p>
+      <h3>Imágenes y vídeos</h3>
+      <p>Mira una imagen o un vídeo sin salir de cozzle. Las imágenes se abren en un visor con zoom, animación y sus detalles: dimensiones, color, cámara, fecha y lugar.</p>
       <ul>
         <li>Deja el puntero sobre la ruta de una imagen en el terminal para verla al lado, y haz ⌘-clic para abrirla en el visor.</li>
         <li>Un SVG alterna entre imagen y texto.</li>
@@ -177,7 +178,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
   <tr>
     <td valign="top">
       <h3>Revisa lo que cambiaron los agentes</h3>
-      <p><b>Editando la IA</b>, bajo el árbol de archivos, lista los archivos que un agente está editando en ese momento, con el nombre del agente. Antes de cada turno del agente, cozzle guarda un punto de control de los archivos del espacio de trabajo aparte de tu historial de Git, así que puedes ver qué cambió en un turno y devolver los archivos a cualquier turno anterior. En el panel Control de código fuente puedes comentar líneas de un cambio y enviar los comentarios al agente que editó el archivo por última vez.</p>
+      <p><b>Editando la IA</b>, bajo el árbol de archivos, lista los archivos que un agente está editando en ese momento, con el nombre del agente. Antes de cada turno de Claude Code, Gemini CLI, Qwen Code y GitHub Copilot CLI, cozzle guarda un punto de control de los archivos del espacio de trabajo aparte de tu historial de Git, así que puedes ver qué cambió en un turno y devolver los archivos a cualquier turno anterior. En el panel Cambios puedes comentar líneas de un cambio y enviar los comentarios al agente que editó el archivo por última vez.</p>
       <ul>
         <li>Stage, unstage, descartar, commit, enmendar, <b>Commit y subir</b> y <b>Commit y sincronizar</b> por repositorio.</li>
         <li>La tarjeta del pull request muestra los checks, la decisión de revisión y los comentarios abiertos, y con un clic envía al agente el log de un check fallido o los comentarios.</li>
@@ -185,6 +186,18 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">Más →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Los puntos de control listan los archivos que cambió un turno del agente y los restauran a ese punto"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Lo que carga cada agente</h3>
+      <p>El panel Agente tiene una pestaña por cada agente encontrado en tu equipo o en el proyecto, para que veas con qué trabaja antes de pedirle algo.</p>
+      <ul>
+        <li>Sus instrucciones, reglas, skills, subagentes, comandos, servidores MCP y hooks, con el archivo del que sale cada uno.</li>
+        <li><b>Sesiones</b> lista las sesiones anteriores, y un clic reanuda una.</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">Más →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="El panel Agente con una pestaña para cada uno de cinco agentes, mostrando las skills que Claude Code carga en el proyecto"></td>
   </tr>
 </table>
 
@@ -195,23 +208,26 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 - La pestaña de cada agente muestra su rama y una insignia **Trabajando**, **Esperando respuesta** o **Listo**. Las pestañas cuentan las notificaciones sin leer, y **Pendiente** reúne arriba en Notificaciones todas las solicitudes abiertas.
 - Las solicitudes de permiso, las preguntas y las aprobaciones de planes llegan como una tarjeta con **Permitir**, **Permitir en la sesión**, **Denegar** o las opciones, e **Ir a la terminal** te lleva a la pestaña que preguntó. La tarjeta muestra la solicitud entera, y en macOS, Linux y Windows la notificación del sistema trae **Denegar** ([detalles](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Mientras la pregunta del agente no está visible en su terminal, los botones de la tarjeta se desactivan y aparece **Responde en el terminal**. Vuelven a activarse cuando la pregunta aparece.
-- Notificaciones del sistema para turnos terminados, solicitudes y fallos; cada tipo y su sonido se pueden desactivar ([detalles](docs/wiki/Settings.md#general)). Si varias pestañas reanudan la misma sesión de Claude Code, solo avisa la más reciente.
+- Notificaciones del sistema para turnos terminados, solicitudes y fallos; cada tipo y su sonido se pueden desactivar ([detalles](docs/wiki/Settings.md#general)). Si varias pestañas reanudan la misma sesión de Claude Code, solo avisa la más reciente. En macOS se agrupan por espacio de trabajo, por pestaña o todas juntas.
 - Los subagentes aparecen bajo la pestaña que los inició, con su estado, y un clic abre su registro en vivo, de solo lectura, junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)). Los compañeros de un equipo de agentes se abren como pestañas junto a su líder.
-- Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir en esta pestaña** sigue valiendo después de reiniciar cozzle.
+- Los agentes hacen commits, push y abren pull requests con `cozzle git` y `cozzle pr`; cada cambio espera antes tu permiso ([detalles](docs/wiki/Cozzle-CLI.md)).
 - Los agentes aprovechan una pestaña que dejaron inactiva antes de abrir otra. Las que tú abriste, miras o tocaste siguen siendo tuyas ([detalles](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Los agentes cambian ajustes con `cozzle settings set`. Un cambio que debilita una protección, como el aviso al pegar, espera a que elijas **Permitir** ([detalles](docs/wiki/Cozzle-CLI.md#change-settings)).
 - Los agentes pueden usar lo mismo que tú: acciones de Git, archivos, pull requests, puntos de interrupción, servidores de lenguaje e inicios de sesión guardados. Lo que borra, publica o instala algo espera tu permiso ([detalles](docs/wiki/Cozzle-CLI.md#other-commands)).
 - La barra de estado muestra, para cada agente en marcha, el modelo, el contexto restante y los límites del plan: 5 horas, semanal, semanal por modelo y uso adicional.
-- El panel Agente muestra las reglas, skills, subagentes, comandos, servidores MCP y hooks que carga cada agente, con una pestaña por cada agente encontrado en tu equipo o en el proyecto, y la lista Sesiones reanuda una sesión anterior.
 - El equipo no entra en reposo mientras un agente trabaja. Omitir las confirmaciones de permisos es un interruptor opcional, desactivado por defecto.
 
 **Pull requests e issues** ([detalles](docs/wiki/GitHub.md))
-- El panel de Git muestra el pull request de la rama a través de tu `gh` con sesión iniciada, con **Crear PR** y **Fusionar** (con confirmación en línea).
+- El panel Cambios muestra el pull request de la rama a través de tu `gh` con sesión iniciada, con **Crear PR** y **Fusionar** (con confirmación en línea).
 - **Issues** lista los issues abiertos; **Iniciar** crea un worktree, abre una pestaña `#123` y pone a tu agente con el issue. Los que superan el límite de agentes esperan en una cola.
 - GitLab (gitlab.com y autoalojado) funciona igual con `glab`, y Gitea y Forgejo con `tea`, sin comentarios de revisión ni logs. Bitbucket solo tiene enlaces. Un servidor autoalojado se indica en el ajuste `gitHosts`; cualquier otro remoto es git normal.
 
 **Carpetas remotas y contenedores**
-- **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Control de código fuente, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- Arrastra los espacios de trabajo en la barra lateral para reordenarlos; los worktrees se mueven con su repositorio.
+- Al cerrar un worktree no se pierden commits sin avisar: si no están en ninguna rama, cozzle pregunta y puede guardarlos en una nueva.
+- **Abrir carpeta remota…** abre `usuario@host:/ruta` con el `ssh` de tu sistema. Las terminales y los agentes se ejecutan en ese host y se reconectan tras un reinicio, y los paneles Archivos, Búsqueda y Cambios, el editor y el grafo de Git trabajan en el servidor por la misma conexión ([detalles](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **Inicios de sesión SSH** (Ajustes → Terminal) entran en tus servidores sin escribir, en terminales y para archivos. La pestaña Archivos sube y descarga por SFTP: suelta archivos, mira el progreso y elige qué pasa si el nombre ya existe. Las contraseñas y frases de paso se quedan en el llavero de macOS o en el almacén cifrado, y los agentes necesitan tu aprobación ([detalles](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)).
 - **Nuevo agente en contenedor** ejecuta Claude Code o Codex en `docker` o `podman` con solo la carpeta del espacio de trabajo montada: sin carpeta personal, claves SSH ni otros repositorios, sin ninguna capability del sistema, y el inicio de sesión guardado en un volumen ([detalles](docs/wiki/Agent-Containers.md)).
 
 **Búsqueda** ([detalles](docs/wiki/Side-Panels.md#search))
@@ -263,7 +279,7 @@ Todos los comandos están en la página [cozzle CLI](docs/wiki/Cozzle-CLI.md) de
 | Dividir a la derecha / abajo con una terminal nueva | `⌘D` / `⇧⌘D` |
 | Pestaña siguiente / anterior | `⇧⌘]` / `⇧⌘[` |
 | Ir a la pestaña 1–10 / al espacio de trabajo 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Archivos / Control de código fuente / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Archivos / Cambios / Buscar / Agente | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Preguntar al agente (en el editor) | `⇧⌘I` |
 | Ajustes | `⌘,` |
 
@@ -296,7 +312,7 @@ Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard short
 
 **Lo que cozzle guarda en disco.** Los ajustes, el estado para restaurar, y las cookies y los datos de sitios del navegador para que sigas con la sesión iniciada. cozzle nunca guarda tokens ni claves de Claude o Codex. Ajustes → Navegador → Avanzado → Datos de sitios → **Borrar…** elimina los datos del navegador. ([todos los archivos](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
-**Los agentes nunca ven las contraseñas guardadas.** En macOS, las contraseñas se quedan en el Llavero, donde cada elemento pertenece a la app que lo guardó. En Linux y Windows, cualquier programa que se ejecute con el mismo usuario puede leer el almacén de contraseñas del sistema, así que cozzle guarda los inicios de sesión en su propio almacén, cifrado y desbloqueado con una contraseña maestra. Los agentes pueden rellenar un inicio de sesión en el sitio exacto pero no leerlo, y solo tú puedes iniciar una solicitud de llave de acceso. ([detalles](docs/wiki/Browser.md#saved-logins))
+**cozzle nunca entrega las contraseñas guardadas a los agentes.** En macOS, las contraseñas se quedan en el Llavero, donde cada elemento pertenece a la app que lo guardó. En Linux y Windows, cualquier programa que se ejecute con el mismo usuario puede leer el almacén de contraseñas del sistema, así que cozzle guarda los inicios de sesión en su propio almacén, cifrado y desbloqueado con una contraseña maestra. Los agentes pueden rellenar un inicio de sesión en el sitio exacto, pero no reciben la contraseña, y solo tú puedes iniciar una solicitud de llave de acceso. Una extensión o un script de usuario que hayas permitido puede leer lo que se rellena en sus páginas, también si fue un agente quien te pidió añadirlo. ([detalles](docs/wiki/Browser.md#saved-logins))
 
 **Tú controlas los permisos de los agentes.** Omitir las confirmaciones de permisos está desactivado por defecto y solo tú puedes activarlo, en Ajustes. Un archivo de ajustes que viene con un proyecto puede desactivarlo, pero nunca activarlo. ([detalles](docs/wiki/AI-Agents.md#skip-permission-prompts))
 

@@ -488,6 +488,7 @@ impl CozzleApp {
                 "error": ws.remote_error,
                 "name": ws.name,
                 "files_error": ws.remote_files.error,
+                "locked": ws.remote_files.locked,
                 "repos": ws.repos.iter().map(|r| serde_json::json!({
                     "branch": r.branch,
                     "changes": r.changes.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),

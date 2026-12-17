@@ -450,7 +450,7 @@ pub fn bytes_text(bytes: u64) -> String {
 
 /// `2026-12-16 09:30` on this computer's clock.
 #[cfg(unix)]
-fn local_time(time: SystemTime) -> Option<String> {
+pub fn local_time(time: SystemTime) -> Option<String> {
     let seconds = time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
     // SAFETY: `tm` is plain data that `localtime_r` fills; both pointers live for the call.
     let tm = unsafe {
@@ -465,7 +465,7 @@ fn local_time(time: SystemTime) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn local_time(time: SystemTime) -> Option<String> {
+pub fn local_time(time: SystemTime) -> Option<String> {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     /// Seconds between 1601 (FILETIME) and 1970.

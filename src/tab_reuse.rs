@@ -111,7 +111,10 @@ impl CozzleApp {
             TabKind::Shell => {
                 let settled = now_ms().saturating_sub(tab.used.at) >= SETTLE.as_millis() as u64;
                 let plain = tab.container.is_none() && tab.leader.is_none() && tab.attach.is_none() && tab.env.is_empty();
+                // A server, where a command for this computer does not belong, also while it signs in.
+                let local = tab.ssh.is_none() && crate::remote::locate(&tab.cwd).is_none();
                 plain
+                    && local
                     && settled
                     && match &tab.terminal {
                         Some(_) => self.at_shell(tab.id, cx) && !self.awaits_user(tab.id, cx),
@@ -433,6 +436,18 @@ mod ui_tests {
         // `--new` always opens one.
         rest(&app, cx, tab);
         assert_ne!(new_tab(&app, cx, agent, &["--new"]).0, tab);
+        // The same tab on a server is not taken.
+        let ssh = |app: &AppWindow, cx: &mut TestAppContext, on: bool| {
+            app.act(cx, |a, _, _| {
+                let (w, t) = a.find_tab(tab).unwrap();
+                a.workspaces[w].tabs[t].ssh = on.then(Default::default);
+            });
+        };
+        let cwd = ["--cwd", dir.to_str().unwrap()];
+        ssh(&app, cx, true);
+        assert_ne!(new_tab(&app, cx, agent, &cwd).0, tab);
+        ssh(&app, cx, false);
+        assert_eq!(new_tab(&app, cx, agent, &cwd).0, tab);
     }
 
     #[gpui_kit::test]

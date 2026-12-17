@@ -20,6 +20,8 @@ pub enum TabKind {
     Editor,
     /// 서브에이전트 진행 보기. 사이드바의 서브에이전트 행으로만 연다. `file`이 그 기록 파일이다.
     Subagent,
+    /// The files of a server, over SFTP. Opened from an SSH login or a remote workspace.
+    Files,
 }
 
 impl TabKind {
@@ -32,6 +34,7 @@ impl TabKind {
             TabKind::Graph => tr("ws.tab.graph"),
             TabKind::Editor => tr("ws.tab.editor"),
             TabKind::Subagent => tr("ws.tab.subagent"),
+            TabKind::Files => tr("ws.tab.files"),
         }
     }
 }
@@ -94,6 +97,8 @@ pub struct Tab {
     pub editor: Option<gpui_kit::Entity<gpui_kit::component::input::EditorState>>,
     /// The picture of an image file. An SVG has `editor` too, and `markdown_view` picks which one shows.
     pub media: Option<gpui_kit::Entity<crate::media_view::MediaView>>,
+    /// The view of a `Files` tab. Made when it is first shown or used.
+    pub files: Option<gpui_kit::Entity<crate::sftp_view::FilesView>>,
     /// 저장하지 않은 변경이 있는지.
     pub dirty: bool,
     /// 미리보기 탭. 파일 목록에서 한 번 누른 파일을 열고, 다른 파일을 누르면 그 자리에 바뀐다.
@@ -147,6 +152,22 @@ pub struct Tab {
     /// Set for an agent in a container: the terminal runs the container. Not saved; dropping it removes
     /// the container.
     pub container: Option<crate::container::Running>,
+    /// Set for a tab that signs in over SSH and needs more than its workspace says.
+    pub ssh: Option<SshTab>,
+}
+
+#[derive(Default)]
+pub struct SshTab {
+    /// `ssh_auth::start` runs in the background. The program does not start yet.
+    pub starting: bool,
+    /// What that gave: the program to start now.
+    pub ready: Option<crate::ssh_auth::Launch>,
+    /// The card that asks to use the login is open. The program does not start.
+    pub asking: bool,
+    /// The user said no on that card. Saved, so a restart does not ask again.
+    pub declined: bool,
+    /// The login of an `sftp` prompt or a Files tab, or None for a tab of a remote workspace. Saved.
+    pub sftp: Option<crate::ssh_logins::SshLogin>,
 }
 
 impl Tab {
@@ -183,6 +204,7 @@ impl Tab {
             file: None,
             editor: None,
             media: None,
+            files: None,
             dirty: false,
             preview: false,
             markdown_view: false,
@@ -206,6 +228,7 @@ impl Tab {
             run: None,
             env: Vec::new(),
             container: None,
+            ssh: None,
         }
     }
 }
@@ -483,6 +506,8 @@ pub struct RemoteFiles {
     pub error: Option<String>,
     /// When the panels last read the server on their own timer; they poll it less often.
     pub polled: Option<std::time::Instant>,
+    /// The saved login it needs was locked at the last look.
+    pub locked: bool,
 }
 
 impl Workspace {
@@ -665,14 +690,22 @@ impl Change {
             .collect()
     }
 
-    pub fn label(&self) -> &'static str {
+    /// The status as a fixed word for the CLI's JSON, the same in every language, and the locale key
+    /// of the name that the user reads.
+    pub fn status(&self) -> (&'static str, &'static str) {
         match self.code {
-            'A' => "추가",
-            'D' => "삭제",
-            'R' => "이름 변경",
-            '?' => "새 파일",
-            _ => "수정",
+            _ if self.conflict() => ("conflict", "files.status.conflict"),
+            'A' | 'C' => ("added", "files.status.added"),
+            'D' => ("deleted", "files.status.deleted"),
+            'R' => ("renamed", "files.status.renamed"),
+            '?' => ("untracked", "files.status.untracked"),
+            _ => ("modified", "files.status.modified"),
         }
+    }
+
+    /// The status in the user's language.
+    pub fn label(&self) -> &'static str {
+        tr(self.status().1)
     }
 }
 
@@ -686,6 +719,16 @@ pub fn git_at(dir: &Path) -> Command {
         let mut command = crate::background::command(cli);
         command.args(["remote-git", &target.destination()]);
         command.arg("-C").arg(dir);
+        match crate::ssh_auth::ride(&target) {
+            Ok(Some(ssh)) => {
+                command.env(crate::remote::RIDE, crate::remote::ride_json(&ssh.program, &ssh.args, &ssh.env));
+            }
+            Ok(None) => {}
+            // The CLI shows it as its error instead of connecting.
+            Err(reason) => {
+                command.env(crate::remote::RIDE, reason);
+            }
+        }
         return command;
     }
     let mut command = crate::background::command("git");
@@ -1997,11 +2040,12 @@ mod tests {
             TabKind::Graph,
             TabKind::Editor,
             TabKind::Subagent,
+            TabKind::Files,
         ]
         .into_iter()
         .map(TabKind::label)
         .collect();
-        assert_eq!(labels.len(), 5);
+        assert_eq!(labels.len(), 6);
         assert!(labels.iter().all(|l| !l.is_empty()));
     }
 
@@ -2031,8 +2075,24 @@ mod tests {
             unstaged: ' ',
             orig: None,
         };
-        let words: Vec<&str> = ['A', 'D', 'R', '?', 'M'].into_iter().map(|c| change(c).label()).collect();
-        assert_eq!(words, ["추가", "삭제", "이름 변경", "새 파일", "수정"]);
+        let words: Vec<&str> = ['A', 'D', 'R', '?', 'M', 'U'].into_iter().map(|c| change(c).status().0).collect();
+        assert_eq!(words, ["added", "deleted", "renamed", "untracked", "modified", "conflict"]);
+    }
+
+    /// The card of a `cozzle git` command names the status of each file in the user's language.
+    #[test]
+    fn every_change_status_is_translated() {
+        use crate::i18n::{LOCALES, table};
+        let english = LOCALES.iter().position(|l| l.0 == "en").expect("English is a locale");
+        for code in ['A', 'D', 'R', '?', 'M', 'U'] {
+            let change = Change { path: "a".into(), code, staged: code, unstaged: ' ', orig: None };
+            let key = change.status().1;
+            assert_eq!(change.label(), tr(key));
+            for (index, (locale, _)) in LOCALES.iter().enumerate() {
+                let name = table(index).get(key).unwrap_or_else(|| panic!("{locale} has no {key}"));
+                assert!(index == english || *name != table(english)[key], "{locale} {key} is still English");
+            }
+        }
     }
 
     #[test]

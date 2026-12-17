@@ -81,7 +81,8 @@ Every request follows `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`; see [For organi
 ## Data on the computer
 
 - Settings, session state, logs and caches are plain files under the user's home folder. The table of every file is in [Security and privacy](Security-and-Privacy.md#what-stays-on-disk).
-- Saved browser logins: on macOS the passwords and two-factor secrets are in the Keychain, as cozzle's own items (service `Cozzle Browser Login`). On Linux and Windows they are in `~/.config/cozzle/logins.vault`, encrypted with ChaCha20-Poly1305 under a key derived from a master password with Argon2id. Agents cannot read or edit saved passwords.
+- Saved browser logins: on macOS the passwords and two-factor secrets are in the Keychain, as cozzle's own items (service `Cozzle Browser Login`). On Linux and Windows they are in `~/.config/cozzle/logins.vault`, encrypted with ChaCha20-Poly1305 under a key derived from a master password with Argon2id. cozzle never gives saved passwords to agents.
+- Saved SSH logins: the same storage, with the Keychain service `Cozzle SSH Login`. The system's `ssh` gets the secret only after the server showed the host key you allowed ([details](Security-and-Privacy.md#saved-ssh-logins)).
 - Browser cookies and site data stay in the operating system's web view store, as in any browser. The user can clear them in Settings.
 - An optional local audit log of agent actions (off by default) can be forced on by policy. Nothing is sent anywhere. See [For organizations](For-Organizations.md#audit-log).
 
@@ -106,6 +107,7 @@ IT sets a managed policy that users cannot override: a configuration profile for
 | `allowedAgents` | Limits which agents cozzle integrates with |
 | `extensions`, `userScripts` | Turn off browser extensions and user scripts |
 | `savedLogins`, `agentLoginConfirm` | Turn off saved logins, or force a question before agents use them |
+| `loginVaultLock` | Cap how long the saved-login vault stays open on Linux and Windows |
 | `editorAgentActions`, `designMode` | Turn off sending code or page picks to agents |
 | `remoteWorkspaces` | Turns off remote folders |
 | `agentTabInput` | Stops agents from typing into terminal tabs they did not create |

@@ -132,8 +132,20 @@ pub struct SavedTab {
     pub grants: Vec<String>,
     /// `Tab::agents`: agent tab ids and `agent_cli` ids, kept the same way as `spawned_by`.
     pub agents: Vec<(usize, &'static str)>,
+    /// `Tab::ssh`.
+    pub ssh: SavedSsh,
     /// `Tab::used`; its agent tab is kept the same way as `spawned_by`.
     pub used: crate::workspace::Use,
+}
+
+/// What an SSH tab keeps over a restart. Who opened it is not kept: a restored tab was not started by
+/// the user's click, so signing in again asks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedSsh {
+    /// The user refused to let this tab sign in.
+    pub declined: bool,
+    /// `SshLogin::dest` of an `sftp` prompt.
+    pub sftp: Option<String>,
 }
 
 /// 업데이트로 다시 켤 때 탭 하나가 넘겨받는 것.
@@ -183,6 +195,7 @@ pub fn kind_name(kind: TabKind) -> &'static str {
         TabKind::Graph => "graph",
         TabKind::Editor => "editor",
         TabKind::Subagent => "subagent",
+        TabKind::Files => "files",
     }
 }
 
@@ -248,6 +261,7 @@ fn to_json(saved: &Saved) -> Value {
                 "spawnedBy": tab.spawned_by,
                 "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
                 "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
+                "ssh": (tab.ssh != SavedSsh::default()).then(|| json!({ "declined": tab.ssh.declined, "sftp": tab.ssh.sftp })),
                 "used": tab.used.made.then(|| json!({
                     "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
                 })),
@@ -293,6 +307,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             "graph" => TabKind::Graph,
                             "editor" => TabKind::Editor,
                             "subagent" => TabKind::Subagent,
+                            "files" => TabKind::Files,
                             _ => return None,
                         };
                         let resume = tab["resume"].as_object().and_then(|r| {
@@ -348,6 +363,10 @@ fn from_json(value: &Value) -> Option<Saved> {
                                 Some((side(0)?, side(1)?))
                             }),
                             spawned_by: tab["spawnedBy"].as_u64().map(|id| id as usize),
+                            ssh: SavedSsh {
+                                declined: tab["ssh"]["declined"].as_bool().unwrap_or(false),
+                                sftp: text(&tab["ssh"]["sftp"]),
+                            },
                             grants: tab["grants"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_owned)).collect(),
                             agents: tab["agents"]
                                 .as_array()
@@ -626,6 +645,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        ssh: Default::default(),
                         used: Default::default(),
                     },
                     SavedTab {
@@ -650,6 +670,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        ssh: Default::default(),
                         used: Default::default(),
                     },
                     SavedTab {
@@ -674,6 +695,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        ssh: Default::default(),
                         used: Default::default(),
                     },
                     SavedTab {
@@ -698,6 +720,7 @@ mod tests {
                         spawned_by: None,
                         grants: Vec::new(),
                         agents: Vec::new(),
+                        ssh: Default::default(),
                         used: Default::default(),
                     },
                 ],
@@ -824,6 +847,7 @@ mod tests {
             spawned_by: Some(7),
             grants: vec!["digest".into()],
             agents: vec![(7, "claude"), (9, "no-such-agent")],
+            ssh: SavedSsh { declined: true, sftp: Some("me@box.test:22".into()) },
             used: crate::workspace::Use {
                 made: true,
                 user: false,
@@ -953,6 +977,7 @@ mod tests {
                     spawned_by: None,
                     grants: Vec::new(),
                     agents: Vec::new(),
+                    ssh: Default::default(),
                     used: Default::default(),
                 }],
             }],

@@ -52,7 +52,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 
 - **Agent Browser Point: your agent points at the page.** Instead of describing a problem in words, it draws a box, an arrow and a label on the exact spot in the browser tab you're looking at. You don't have to ask for it.
 - **See the page while your agent builds it.** Your agent writes the code, then tests the page in the browser tab in front of you. You see every click, and the agent can draw a box around the thing it means. If something's off, it fixes it and checks again.
-- **Check what changed before you keep it.** cozzle saves the files before every agent turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
+- **Check what changed before you keep it.** cozzle saves the files before every Claude Code turn, lists the files an agent is editing right now, and lets you leave line comments for the agent on its diff.
 - **Know which agent needs you.** A tab that waits for you turns yellow in the sidebar, and permission requests arrive as a card you can answer without hunting for the terminal.
 - **Give one task to several agents and keep the best result.** Each agent gets its own git worktree, so attempts never collide. Compare them side by side, merge the one you like and close the rest.
 - **Pick up where you left off.** Terminals keep running when cozzle restarts or updates. Workspaces, tabs and browser pages come back, and agents continue their sessions.
@@ -80,7 +80,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p>Start any supported coding agent you have installed, or a plain terminal, in its own git worktree and branch, straight from a repository's right-click menu. <b>Try with Several Agents…</b> gives the same task to up to four agents at once. When they finish, <b>Compare Side by Side</b> shows one column per attempt with its changes and a preview of its page, and <b>Merge This and Close the Others</b> keeps the winner.</p>
       <ul>
         <li><b>Take This File</b> copies a single file from another attempt.</li>
-        <li><b>Merge and Close Worktree</b> brings a branch home and cleans up; <b>Close Worktree</b> keeps the branch.</li>
+        <li><b>Merge and Close Worktree</b> brings a branch home and cleans up; <b>Close Worktree</b> keeps the branch. A folder with files Git ignores, such as <code>.env</code>, goes to the Trash.</li>
         <li>A conflict stops and opens the Git graph. Uncommitted work is never thrown away without asking.</li>
         <li>Agents can start and merge worktrees themselves through the cozzle CLI.</li>
       </ul>
@@ -115,6 +115,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Check out, branch, tag, cherry-pick, revert, merge, rebase, reset, squash, drop, edit a message, compare commits and open on the code host.</li>
         <li>Toolbar for fetch, pull, push, publish, new branch and stash; stashes sit on the graph.</li>
         <li>A conflicts bar with <b>Accept Current</b>, <b>Accept Incoming</b> and <b>Accept Both</b>. Conflicts with a certain answer resolve themselves, and a resolution you made once is reused.</li>
+        <li>Before Git would replace a file it ignores, such as a local <code>.env</code>, cozzle stops and names the file.</li>
         <li>Search, and columns you resize by dragging; a narrow tab scrolls sideways.</li>
       </ul>
       <p><a href="docs/wiki/Git-Graph.md">More →</a></p>
@@ -144,8 +145,8 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   </tr>
   <tr>
     <td valign="top">
-      <h3>Images</h3>
-      <p>Check a picture without leaving cozzle. Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place.</p>
+      <h3>Images and videos</h3>
+      <p>Check a picture or a video without leaving cozzle. Images open in a viewer with zoom, animation and their details: dimensions, color, camera, date and place.</p>
       <ul>
         <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>An SVG switches between picture and text.</li>
@@ -176,7 +177,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
   <tr>
     <td valign="top">
       <h3>Review what agents changed</h3>
-      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each agent turn, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Source Control panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
+      <p><b>AI Editing</b> under the file tree lists the files an agent is editing right now, with the agent's name. Before each turn of Claude Code, Gemini CLI, Qwen Code and GitHub Copilot CLI, cozzle saves a checkpoint of the workspace files apart from your Git history, so you can see what a turn changed and restore the files to any earlier turn. In the Changes panel you can comment on lines of a change and send the comments to the agent that last edited the file.</p>
       <ul>
         <li>Stage, unstage, discard, commit, amend, <b>Commit &amp; Push</b> and <b>Commit &amp; Sync</b> per repository.</li>
         <li>The pull request card shows checks, the review decision and open comments, and sends a failing log or the comments to the agent in one click.</li>
@@ -184,6 +185,18 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p><a href="docs/wiki/Side-Panels.md#checkpoints">More →</a></p>
     </td>
     <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="Checkpoints list the files an agent turn changed, and Restore Files to Here brings them back"></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>What each agent loads</h3>
+      <p>The Agent panel has one tab for every agent found on your computer or in the project, so you see what it works with before you ask.</p>
+      <ul>
+        <li>Its instructions, rules, skills, subagents, commands, MCP servers and hooks, with the file each one comes from.</li>
+        <li><b>Sessions</b> lists earlier sessions, and a click resumes one.</li>
+      </ul>
+      <p><a href="docs/wiki/Side-Panels.md#agent">More →</a></p>
+    </td>
+    <td valign="top"><img src="assets/screenshots/features/agent-panel.png" width="480" alt="The Agent panel with a tab for each of five agents, showing the skills Claude Code loads in the project"></td>
   </tr>
 </table>
 
@@ -194,23 +207,26 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Each agent's tab shows its branch and a **Working**, **Needs Input** or **Done** badge. Tabs count unread notifications, and **Needs You** collects every open request at the top of Notifications.
 - Permission requests, questions and plan approvals show as a card with **Allow**, **Allow for Session**, **Deny** or the options, and **Go to Terminal** jumps to the tab that asked. The card shows the whole request, and the system notification has **Deny**, on macOS, Linux and Windows ([details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - While the agent's prompt isn't up in its terminal, the card's buttons are off and it says **Answer in the terminal**. They turn on again when the prompt comes up.
-- System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports.
+- System notifications for finished turns, requests and failures, each kind and its sound switchable ([details](docs/wiki/Settings.md#general)). When several tabs resume the same Claude Code session, only the newest one reports. On macOS they are grouped per workspace, per tab or all together.
 - Subagents appear under the tab that started them with their state, and a click shows a live, read-only log beside the lead ([details](docs/wiki/AI-Agents.md#subagents)). Agent team teammates open as tabs beside their lead.
-- Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)).
+- Agents control any tab by its ID: they type, send keys such as Ctrl+C, wait for output, read an editor's unsaved text, and save, reload or move tabs. Before one types into a terminal it did not open, you choose **Allow**, **Allow for This Tab** or **Deny** ([details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Allow for This Tab** still holds after cozzle restarts.
+- Agents commit, push and open pull requests with `cozzle git` and `cozzle pr`; every change waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md)).
 - Agents take over a tab they left idle before they open another one. A tab you opened, look at or touched stays yours ([details](docs/wiki/Cozzle-CLI.md#reused-tabs)).
 - Agents change settings with `cozzle settings set`. A change that weakens a safeguard, such as the paste warning, waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#change-settings)).
 - Agents can use what you use: Git actions, files, pull requests, breakpoints, language servers and saved logins. What deletes, publishes or installs something waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#other-commands)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
-- The Agent panel shows the rules, skills, subagents, commands, MCP servers and hooks each agent loads, with one tab for every agent found on your computer or in the project, and the Sessions list resumes an earlier session.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
 
 **Pull requests and issues** ([details](docs/wiki/GitHub.md))
-- The Git panel shows the branch's pull request through your signed-in `gh`, with **Create PR** and **Merge** (confirmed inline).
+- The Changes panel shows the branch's pull request through your signed-in `gh`, with **Create PR** and **Merge** (confirmed inline).
 - **Issues** lists open issues; **Start** creates a worktree, opens a `#123` tab and starts your agent on the issue. Issues beyond the agent limit wait in a queue.
 - GitLab (gitlab.com and self-hosted) works the same through `glab`, and Gitea and Forgejo through `tea`, without review comments and logs. Bitbucket gets links only. A self-hosted server is set in the `gitHosts` setting; any other remote is plain git.
 
 **Remote folders and containers**
-- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Source Control panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- Drag workspaces in the sidebar to reorder them; worktrees stay with their repository.
+- Closing a worktree never drops commits silently: if they are on no branch, cozzle asks and can keep them on a new one.
+- **Open Remote Folder…** opens `user@host:/path` over your system `ssh`. Terminals and agents run on that host and reconnect after a restart, and the Files, Search and Changes panels, the file editor and the Git graph work on the server through the same connection ([details](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)).
+- **SSH logins** (Settings → Terminal) sign in to your servers without typing, for terminals and files. The Files tab uploads and downloads over SFTP: drop files in, watch the progress, and choose what happens when a name already exists. Passwords and key passphrases stay in the macOS Keychain or the encrypted vault, and agents need your approval to use a login ([details](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)).
 - **New Agent in Container** runs Claude Code or Codex in `docker` or `podman` with only the workspace folder mounted: no home folder, SSH keys or other repositories, all capabilities dropped, and the login kept in a volume ([details](docs/wiki/Agent-Containers.md)).
 
 **Search** ([details](docs/wiki/Side-Panels.md#search))
@@ -262,7 +278,7 @@ Every command is in the [cozzle CLI](docs/wiki/Cozzle-CLI.md) wiki page.
 | Split right / down with a new terminal | `⌘D` / `⇧⌘D` |
 | Next / previous tab | `⇧⌘]` / `⇧⌘[` |
 | Go to tab 1–10 / workspace 1–10 | `⌘1`…`⌘0` / `⌥1`…`⌥0` |
-| Files / Source Control / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
+| Files / Changes / Search / Agent | `⇧⌘E` / `⇧⌘G` / `⇧⌘F` / `⇧⌘S` |
 | Ask Agent (in the editor) | `⇧⌘I` |
 | Settings | `⌘,` |
 
@@ -295,7 +311,7 @@ All shortcuts, with the keys for Linux and Windows, are in [Keyboard shortcuts](
 
 **What cozzle keeps on disk.** Settings, the state to restore, and browser cookies and site data so you stay signed in. cozzle never stores Claude or Codex tokens or keys. Settings → Browser → Advanced → Site data → **Clear…** removes the browser data. ([every file](docs/wiki/Security-and-Privacy.md#what-stays-on-disk))
 
-**Agents never see saved passwords.** On macOS, passwords stay in the Keychain, where an item belongs to the app that saved it. On Linux and Windows any program running as the same user can read the system password store, so cozzle keeps logins in its own vault, encrypted and unlocked with a master password. Agents can fill a login on the exact site but cannot read it, and only you can start a passkey request. ([details](docs/wiki/Browser.md#saved-logins))
+**cozzle never gives saved passwords to agents.** On macOS, passwords stay in the Keychain, where an item belongs to the app that saved it. On Linux and Windows any program running as the same user can read the system password store, so cozzle keeps logins in its own vault, encrypted and unlocked with a master password. Agents can fill a login on the exact site but get no password back, and only you can start a passkey request. An extension or user script that you allowed can read what is filled on its pages, also one that an agent asked you to add. ([details](docs/wiki/Browser.md#saved-logins))
 
 **You control agent permissions.** Skipping permission prompts is off by default, and only you can turn it on, in Settings. A settings file that comes with a project can turn it off but never on. ([details](docs/wiki/AI-Agents.md#skip-permission-prompts))
 
