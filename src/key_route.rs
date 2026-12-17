@@ -3,6 +3,7 @@
 //! - ⌥+숫자(워크스페이스 고르기): gpui는 한글 같은 조합형 입력기가 켜져 있으면 글자 키를 입력기에 먼저 주고,
 //!   입력기가 그 키를 글자로 넣어 버리면 단축키가 돌지 않는다. 그래서 창의 `sendEvent:`에서 입력기보다 먼저 받는다.
 //! - Any key pressed with a modifier, to hide the shortcut hints: an input method can take it first.
+//! - Repeats of a held key that waited while the app did not respond: dropped.
 //! - The number of the key event being handled, for `terminal_ime` to tell one key from the next.
 //!
 //! macOS 밖은 운영체제 키를 여기서 받지 않아 둘 다 하는 일이 없다.
@@ -63,6 +64,15 @@ fn option_digit(flags: usize, key_code: u16) -> Option<char> {
     })
 }
 
+/// How old a repeat may be, in seconds. The system queues the repeats of a held key while the app does not
+/// respond; sent afterwards, they would type or press Enter many times at once.
+const STALE_REPEAT: f64 = 1.0;
+
+/// Whether to drop a keyDown of this age in seconds. Never a real press, however late it comes.
+fn is_stale_repeat(is_repeat: bool, age: f64) -> bool {
+    is_repeat && age > STALE_REPEAT
+}
+
 /// gpui 창의 `sendEvent:`가 받은 이벤트. true면 앱이 가져갔으니 원래 길로 보내지 않는다.
 #[cfg(target_os = "macos")]
 pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::AnyObject) -> bool {
@@ -74,6 +84,18 @@ pub fn send_event(window: &objc2::runtime::AnyObject, event: &objc2::runtime::An
     let kind: usize = unsafe { msg_send![event, type] };
     if kind != KEY_DOWN {
         return false;
+    }
+    // SAFETY: a key event answers both; its timestamp counts from the same start as the uptime.
+    let (is_repeat, age) = unsafe {
+        let is_repeat: Bool = msg_send![event, isARepeat];
+        let sent: f64 = msg_send![event, timestamp];
+        let info: *mut AnyObject = msg_send![objc2::class!(NSProcessInfo), processInfo];
+        let now: f64 = msg_send![info, systemUptime];
+        // An event that a program made can have no time.
+        (is_repeat.as_bool(), if sent > 0. { now - sent } else { 0. })
+    };
+    if is_stale_repeat(is_repeat, age) {
+        return true;
     }
     KEY_SEQ.set(KEY_SEQ.get() + 1);
     let (flags, key_code): (usize, u16) =
@@ -116,6 +138,45 @@ pub(crate) fn simulate_key_down() {
 #[cfg(test)]
 mod tests {
     use super::{COMMAND, CONTROL, OPTION, SHIFT, option_digit};
+
+    /// Events like those the system queues while the app does not respond.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn repeats_that_waited_are_dropped_and_presses_never() {
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+        use objc2_foundation::{NSPoint, NSString};
+        // SAFETY: the process's own object, which answers this.
+        let now: f64 = unsafe {
+            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            msg_send![info, systemUptime]
+        };
+        let taken = |sent: f64, is_repeat: bool| {
+            let enter = NSString::from_str("\r");
+            // SAFETY: a class method of NSEvent with its documented arguments; the event outlives its use.
+            unsafe {
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: 10usize,
+                    location: NSPoint::new(0., 0.),
+                    modifierFlags: 0usize,
+                    timestamp: sent,
+                    windowNumber: 0isize,
+                    context: std::ptr::null::<AnyObject>(),
+                    characters: &*enter,
+                    charactersIgnoringModifiers: &*enter,
+                    isARepeat: Bool::new(is_repeat),
+                    keyCode: 36u16
+                ];
+                let event = event.as_ref().expect("an event");
+                super::send_event(event, event)
+            }
+        };
+        assert!(taken(now - 5., true), "a repeat from before the app responded again");
+        assert!(!taken(now, true), "a key held now repeats");
+        assert!(!taken(0., true), "a repeat that a program made without a time did not wait");
+        assert!(!taken(now - 100., false), "a real press always arrives");
+    }
 
     #[test]
     fn only_bare_option_digits_are_taken() {
