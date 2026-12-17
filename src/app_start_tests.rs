@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::TestAppContext;
 
-use super::CozzleApp;
+use super::{CloseThen, CozzleApp};
 use super::test_ui::{self, AppWindow};
 #[cfg(not(windows))]
 use crate::i18n::tr;
@@ -66,7 +66,8 @@ fn starting_without_folders_restores_the_last_session_and_reports_new_crashes(cx
     let (one, two) = (folder(&home, "one"), folder(&home, "two"));
     // The session an earlier run saved, with a restore file that only a restore clears.
     let earlier = test_ui::open_app(cx, &[&one, &two]);
-    let saved = earlier.read(cx, |a, cx| a.saved_state(cx));
+    let mut saved = earlier.read(cx, |a, cx| a.saved_state(cx));
+    saved.workspaces[0].tabs[0].restore.scrollback = vec!["built".into()];
     crate::session::save_with_restore(&saved).expect("temp home is writable");
     let restore = test_ui::config_dir().join("restore.json");
     assert!(restore.is_file());
@@ -199,6 +200,78 @@ fn unsaved_text_of_a_quit_that_asked_nothing_comes_back(cx: &mut TestAppContext)
     assert_eq!(std::fs::read_to_string(&files[1]).expect("there"), "theirs\n");
     let third = open_started(cx, &[]);
     assert_eq!(texts(&third, cx)[0], expected[0]);
+}
+
+/// Two apps that end together write one session file; the later one wins.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved(cx: &mut TestAppContext) {
+    let Some(home) = crate::test_home::isolated(concat!(
+        module_path!(),
+        "::unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved"
+    )) else {
+        return;
+    };
+    let home = dunce::canonicalize(&home).expect("there");
+    let shared = folder(&home, "shared").join("same.txt");
+    std::fs::write(&shared, "on disk\n").expect("temp home is writable");
+    for name in ["one", "two"] {
+        let dir = folder(&home, name);
+        std::fs::write(dir.join("own.txt"), "on disk\n").expect("temp home is writable");
+        let app = open_started(cx, &[&dir]);
+        for file in [dir.join("own.txt"), shared.clone()] {
+            app.act(cx, move |a, window, cx| {
+                a.open_file(&file, None, false, window, cx).expect("opens");
+                a.focus_active(window, cx);
+            });
+            cx.simulate_input(app.window, name);
+            test_ui::settle(cx, app.window);
+        }
+        app.read(cx, |a, cx| a.save_for_quit(cx));
+    }
+    let texts = |app: &AppWindow, cx: &mut TestAppContext| {
+        let tabs: Vec<usize> = app.read(cx, |a, _| {
+            a.workspaces.iter().flat_map(|ws| &ws.tabs).filter(|t| t.file.is_some()).map(|t| t.id).collect()
+        });
+        let mut texts: Vec<(String, String)> = tabs
+            .into_iter()
+            .filter_map(|id| {
+                app.act(cx, move |a, _, _| {
+                    let (w, t) = a.find_tab(id).expect("the tab");
+                    a.select_tab(w, t);
+                });
+                test_ui::settle(cx, app.window);
+                app.read(cx, |a, cx| {
+                    let tab = a.find_tab(id).map(|(w, t)| &a.workspaces[w].tabs[t])?;
+                    let text = tab.editor.as_ref()?.read(cx).value().to_string();
+                    let name = tab.file.as_ref()?.strip_prefix(&home).ok()?.display().to_string();
+                    tab.dirty.then_some((name, text))
+                })
+            })
+            .collect();
+        texts.sort();
+        texts
+    };
+    let all = [
+        ("one/own.txt", "oneon disk\n"),
+        ("shared/same.txt", "oneon disk\n"),
+        ("shared/same.txt", "twoon disk\n"),
+        ("two/own.txt", "twoon disk\n"),
+    ]
+    .map(|(file, text)| (file.to_owned(), text.to_owned()));
+    let again = open_started(cx, &[]);
+    assert_eq!(texts(&again, cx), all);
+    // It crashes: nothing was saved again, and the texts are still kept.
+    let third = open_started(cx, &[]);
+    assert_eq!(texts(&third, cx), all);
+    // Saved or discarded, a text is kept no longer.
+    third.act(cx, |a, _, cx| {
+        for id in a.tabs_to_confirm(&CloseThen::Quit).0 {
+            a.save_tab(id, cx).expect("saved");
+        }
+        a.forget_settled_texts();
+    });
+    assert!(!test_ui::config_dir().join("restore.json").exists());
 }
 
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data

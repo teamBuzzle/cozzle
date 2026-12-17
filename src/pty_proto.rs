@@ -437,6 +437,12 @@ fn remove_ended_endpoints(dir: &std::path::Path, mine: u32) {
     }
 }
 
+/// Whether `pid` is a running cozzle.
+#[allow(dead_code, reason = "only the app asks, not cozzle-cli")]
+pub fn app_runs(pid: u32) -> bool {
+    dir().is_some_and(|dir| dir.join(endpoint_name(pid)).is_file()) && alive(pid)
+}
+
 /// The running app: of the app files that pass the checks (folder and file are mine, nobody else can
 /// open them (0700, 0600), neither is a link, the address is loopback, the name's pid is the file's),
 /// the newest-started one whose process is alive. None if there is none (nothing is repaired).

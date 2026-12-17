@@ -276,6 +276,7 @@ cozzle은 시스템의 `ssh`와 `sftp`로 로그인해요. 비밀번호는 OpenS
 |---|---|
 | `~/.config/cozzle/settings.json` | 터미널·브라우저 설정, 에이전트 스위치 값 |
 | `~/.config/cozzle/session.json` | 워크스페이스 경로, 탭 이름·작업 폴더, 브라우저 주소, 편집 파일 경로, 에이전트 세션 번호, 화면 나누기·사이드바 상태 |
+| `~/.config/cozzle/restore.json` | 묻지 않고 꺼졌을 때 저장하지 않은 편집 글과 파일 경로. 업데이트로 다시 켤 때는 터미널마다 마지막 줄들과 다시 돌릴 명령도 들어가요. 권한은 0600이에요. 되살리면 지우고, 글은 저장하거나 버리면 지워요. 늘 폴더를 지정해 켜면 되살리지 않으므로, 폴더 없이 켜거나 직접 지울 때까지 파일이 남아요 |
 | 운영체제 웹뷰 저장소 | 사이트 쿠키, localStorage, IndexedDB. macOS는 `~/Library/WebKit/<앱 이름>`, `~/Library/HTTPStorages/<앱 이름>`. Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더 |
 | `~/Library/Application Support/cozzle/chromium` | 선택 설치하는 [Chromium 탭](Browser-ko.md#chromium-탭-선택)의 사이트 데이터. 내 계정만 읽을 수 있어요. 엔진은 그 옆 `chromium-engine`에 있어요 |
 | `~/.config/cozzle/logins.json` | 브라우저에 저장한 로그인 목록. 사이트 origin, 아이디, 메모, 2단계 인증 비밀값이 있는지. 비밀번호는 없어요 |

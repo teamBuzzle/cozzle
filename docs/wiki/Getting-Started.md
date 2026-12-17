@@ -221,7 +221,7 @@ cozzle saves its state to `~/.config/cozzle/session.json` every 10 seconds and w
 - The panes of each workspace: their tabs, directions and sizes
 - The width and visibility of both sidebars
 - Claude Code and Codex sessions that were running in terminals. cozzle runs `claude --resume <id>` or `codex resume <id>` in the same tab.
-- Unsaved editor text, when cozzle quit without asking about it (from the Dock, at log out or shutdown). It comes back in the editor, still unsaved: cozzle does not write it to the file, and warns you if the file changed in the meantime. Until the next start, the text is in `~/.config/cozzle/restore.json`, which only you can read.
+- Unsaved editor text, when cozzle quit without asking about it (from the Dock, at log out or shutdown). It comes back in the editor, still unsaved: cozzle does not write it to the file, and warns you if the file changed in the meantime. Several cozzles that quit together all keep their texts, and two texts of one file come back in two tabs. Until you save or discard it, the text stays in `~/.config/cozzle/restore.json`, which only you can read, so it also survives a crash after the restart.
 
 cozzle skips workspaces whose folder was deleted and editor tabs whose file was deleted. Terminals reattach to the terminal host when it still runs them; otherwise cozzle starts a new shell. Shell history is not restored. To learn how browser sign-ins are kept, see [Browser](Browser.md#staying-signed-in).
 

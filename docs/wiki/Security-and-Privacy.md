@@ -278,6 +278,7 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 |---|---|
 | `~/.config/cozzle/settings.json` | Terminal and browser settings, agent switches |
 | `~/.config/cozzle/session.json` | Workspace paths, tab names and working folders, browser addresses, editor file paths, agent session IDs, split view and sidebar state |
+| `~/.config/cozzle/restore.json` | Unsaved editor text after a quit that did not ask, with its file path, and after an update's restart also the last lines of each terminal and the commands to run again. Mode 0600. Removed once restored, and a text once it is saved or discarded. If you always start cozzle with a folder, nothing is restored, so the file stays until you start without one or delete it |
 | Operating system web view store | Site cookies, localStorage, IndexedDB. On macOS, `~/Library/WebKit/<app name>` and `~/Library/HTTPStorages/<app name>`. On Windows and Linux, a cozzle folder under the user data folder |
 | `~/Library/Application Support/cozzle/chromium` | The same site data for the optional [Chromium tabs](Browser.md#chromium-tabs-optional), readable by your account only. The engine itself is in `chromium-engine` next to it |
 | `~/.config/cozzle/logins.json` | The list of saved browser logins: site origin, user name, note, and whether a two-factor secret exists. No passwords |

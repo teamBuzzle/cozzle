@@ -197,6 +197,18 @@ fn a_remote_file_opens_saves_and_follows_changes_on_the_server(cx: &mut TestAppC
     until(&app, cx, "reloaded", |a| !a.remote_checking);
     test_ui::settle(cx, app.window);
     assert_eq!(text(&app, cx).as_deref(), Some("changed\n"));
+    // Unsaved text that came back without the time of its file warns before a save replaces that file.
+    let f = file.clone();
+    app.act(cx, move |a, _, cx| {
+        let tab = a.tab_mut(id).expect("the tab");
+        (tab.editor, tab.modified, tab.recovered) = (None, None, Some("mine\n".into()));
+        tab.file = Some(f);
+        cx.notify();
+    });
+    until(&app, cx, "warned", |a| {
+        a.find_tab(id).is_some_and(|(w, t)| a.workspaces[w].tabs[t].file_notice == Some(ws_git::FileNotice::Changed))
+    });
+    assert_eq!(text(&app, cx).as_deref(), Some("mine\n"));
     // A save into a folder that is gone fails with a notice on the tab.
     let gone = root.join("missing/x.txt");
     let before = app.read(cx, |a, _| a.alerts.len());

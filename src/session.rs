@@ -1,11 +1,14 @@
 //! 종료했다가 다시 켤 때 복원할 상태. `~/.config/cozzle/session.json`에 둔다.
 //!
 //! 업데이트로 다시 켤 때만 `restore.json`(0600)을 함께 남긴다: 터미널 스크롤백 글, 저장하지 않은 편집 글,
-//! 다시 돌릴 명령. A quit that leaves unsaved editor text writes it too, with that text only. 다음에 켜서 읽으면 지운다. 터미널 출력을 디스크에 쓰는 곳은 이 파일뿐이다.
+//! 다시 돌릴 명령. A quit that leaves unsaved editor text writes it too, with that text only. 다음에 켜서 읽으면 지운다.
+//! Unsaved text stays there until it is saved or discarded, so a crash does not lose it. All cozzle apps share the
+//! file: each entry names the app that shows its text, and an app changes only its own entries. 터미널 출력을 디스크에 쓰는 곳은 이 파일뿐이다.
 
 use std::fs;
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -409,8 +412,8 @@ fn from_json(value: &Value) -> Option<Saved> {
 }
 
 /// `restore.json` 내용. 탭은 session.json의 (워크스페이스, 탭) 순서로 적는다.
-fn restore_json(saved: &Saved) -> Value {
-    let tabs: Vec<Value> = saved
+fn entries_of(saved: &Saved) -> Vec<Value> {
+    saved
         .workspaces
         .iter()
         .enumerate()
@@ -427,8 +430,7 @@ fn restore_json(saved: &Saved) -> Value {
                 "rerun": tab.restore.rerun,
             })
         })
-        .collect();
-    json!({ "version": 1, "tabs": tabs })
+        .collect()
 }
 
 fn nanos(time: SystemTime) -> Option<u64> {
@@ -437,22 +439,22 @@ fn nanos(time: SystemTime) -> Option<u64> {
 
 /// `restore.json`을 탭에 붙인다. 모양이 다른 항목은 버린다.
 /// Another cozzle may have written its own tabs to session.json since, so text goes only to its own file's tab.
-fn merge_restore(saved: &mut Saved, value: &Value) {
-    if value["version"].as_u64() != Some(1) {
-        return;
-    }
-    for entry in value["tabs"].as_array().into_iter().flatten() {
+fn merge_restore(saved: &mut Saved, entries: &[Value]) {
+    for entry in entries {
         let (Some(w), Some(t)) = (entry["w"].as_u64(), entry["t"].as_u64()) else {
             continue;
         };
         let (w, t) = (w as usize, t as usize);
+        if held_by_another_app(entry) {
+            continue;
+        }
         let place = match entry["file"].as_str().map(PathBuf::from) {
             None => Some((w, t)),
             file => {
                 let tabs = saved.workspaces.iter().enumerate();
                 let mut places = tabs
                     .flat_map(|(w, ws)| ws.tabs.iter().enumerate().map(move |(t, tab)| ((w, t), tab)))
-                    .filter(|(_, tab)| tab.file == file)
+                    .filter(|(_, tab)| tab.file == file && tab.restore.buffer.is_none())
                     .map(|(place, _)| place)
                     .peekable();
                 let first = places.peek().copied();
@@ -462,19 +464,101 @@ fn merge_restore(saved: &mut Saved, value: &Value) {
         let Some(tab) = place.and_then(|(w, t)| saved.workspaces.get_mut(w)?.tabs.get_mut(t)) else {
             continue;
         };
-        let text = |v: &Value| v.as_str().map(str::to_owned);
-        tab.restore = Restore {
-            scrollback: entry["scrollback"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|l| l.as_str().map(str::to_owned))
-                .collect(),
-            buffer: text(&entry["buffer"]),
-            modified: entry["modified"].as_u64().map(|n| UNIX_EPOCH + Duration::from_nanos(n)),
-            rerun: text(&entry["rerun"]).filter(|c| !c.contains(['\n', '\r'])),
+        tab.restore = restore_of(entry);
+    }
+}
+
+fn restore_of(entry: &Value) -> Restore {
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    Restore {
+        scrollback: entry["scrollback"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.as_str().map(str::to_owned))
+            .collect(),
+        buffer: text(&entry["buffer"]),
+        modified: entry["modified"].as_u64().map(|n| UNIX_EPOCH + Duration::from_nanos(n)),
+        rerun: text(&entry["rerun"]).filter(|c| !c.contains(['\n', '\r'])),
+    }
+}
+
+fn is_mine(entry: &Value) -> bool {
+    entry["app"].as_u64() == Some(std::process::id().into())
+}
+
+fn held_by_another_app(entry: &Value) -> bool {
+    let app = entry["app"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+    !is_mine(entry) && app.is_some_and(crate::pty_proto::app_runs)
+}
+
+fn read_entries() -> Vec<Value> {
+    restore_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|value| value["version"].as_u64() == Some(1))
+        .and_then(|mut value| value["tabs"].as_array_mut().map(std::mem::take))
+        .unwrap_or_default()
+}
+
+/// Changes the entries of `restore.json` while no other cozzle does. Without entries there is no file.
+fn change_entries(change: impl FnOnce(&mut Vec<Value>)) -> std::io::Result<()> {
+    let path = restore_path().ok_or(std::io::ErrorKind::NotFound)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let lock = fs::File::create(path.with_extension("lock"))?;
+    // Others hold it for one small write. A stuck one must not stop the quit.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = read_entries();
+    let mut entries = before.clone();
+    change(&mut entries);
+    if entries.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
         };
     }
+    if entries == before {
+        return Ok(());
+    }
+    write_private(&path, &json!({ "version": 1, "tabs": entries }).to_string())
+}
+
+/// Whether this app may still have entries with text.
+static HAS_TEXTS: AtomicBool = AtomicBool::new(false);
+
+/// Before `load` in an app that restores: the texts that no running app shows become this app's.
+pub fn claim_texts() -> std::io::Result<()> {
+    if read_entries().is_empty() {
+        return Ok(());
+    }
+    change_entries(|entries| {
+        for entry in entries.iter_mut().filter(|e| e["buffer"].is_string() && !held_by_another_app(e)) {
+            entry["app"] = std::process::id().into();
+            HAS_TEXTS.store(true, Ordering::Relaxed);
+        }
+    })
+}
+
+/// The texts this app claimed, with their files.
+pub fn claimed_texts() -> Vec<(PathBuf, Restore)> {
+    let mine = read_entries().into_iter().filter(is_mine);
+    mine.filter_map(|e| Some((e["file"].as_str()?.into(), restore_of(&e)))).collect()
+}
+
+/// Forgets this app's texts of files that `is_unsaved` denies: they were saved or discarded.
+pub fn forget_texts(is_unsaved: impl Fn(&Path) -> bool) -> std::io::Result<()> {
+    if !HAS_TEXTS.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    change_entries(|entries| {
+        entries.retain(|e| !is_mine(e) || e["file"].as_str().is_some_and(|f| is_unsaved(Path::new(f))));
+        HAS_TEXTS.store(entries.iter().any(is_mine), Ordering::Relaxed);
+    })
 }
 
 /// 남에게 보이지 않게(0600) 임시 파일에 쓰고 바꿔 끼운다.
@@ -496,16 +580,25 @@ pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Resu
 }
 
 /// 업데이트로 다시 켜기 직전에 부른다. session.json과 restore.json을 같은 탭 순서로 쓴다.
+/// Texts of other apps stay, also a different text of the same file: each comes back in its own tab.
 pub fn save_with_restore(saved: &Saved) -> std::io::Result<()> {
     save(saved);
-    let path = restore_path().ok_or(std::io::ErrorKind::NotFound)?;
-    write_private(&path, &restore_json(saved).to_string())
+    let new = entries_of(saved);
+    change_entries(|entries| {
+        entries.retain(|e| !is_mine(e));
+        if !new.is_empty() {
+            // What is not text belongs to the session.json that was just replaced.
+            let is_new = |e: &Value| new.iter().any(|n| n["file"] == e["file"] && n["buffer"] == e["buffer"]);
+            entries.retain(|e| e["buffer"].is_string() && !is_new(e));
+            entries.extend(new);
+        }
+    })
 }
 
-/// 복원을 마쳤으면 지운다. 저장하지 않은 글은 이미 편집 탭에 들어 있다.
+/// 복원을 마쳤으면 지운다. 저장하지 않은 글은 남긴다(`forget_texts`).
 pub fn clear_restore() {
-    if let Some(path) = restore_path() {
-        let _ = fs::remove_file(path);
+    if !read_entries().is_empty() {
+        let _ = change_entries(|entries| entries.retain(|e| e["buffer"].is_string()));
     }
 }
 
@@ -558,12 +651,7 @@ fn split_from_json(value: &Value) -> Option<SavedSplit> {
 pub fn load() -> Option<Saved> {
     let text = fs::read_to_string(path()?).ok()?;
     let mut saved = from_json(&serde_json::from_str(&text).ok()?)?;
-    if let Some(value) = restore_path()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-    {
-        merge_restore(&mut saved, &value);
-    }
+    merge_restore(&mut saved, &read_entries());
     Some(saved)
 }
 
@@ -914,7 +1002,7 @@ mod tests {
         // session.json에는 터미널 글·편집 글이 들어가지 않는다.
         let session = to_json(&saved).to_string();
         assert!(!session.contains("ready on") && !session.contains("고친 글"));
-        merge_restore(&mut back, &restore_json(&saved));
+        merge_restore(&mut back, &entries_of(&saved));
         let tabs = &back.workspaces[0].tabs;
         assert_eq!(tabs[0].restore, shell);
         assert!(tabs[1].restore.is_empty());
@@ -931,17 +1019,9 @@ mod tests {
         assert_eq!(tabs[0].grants, ["digest"]);
         assert_eq!(tabs[0].agents, vec![(7, "claude")], "the owning agent survives; unknown agents drop");
         assert_eq!((back.panel, back.settings_tab), (Some(5), Some(1)));
-        // 다른 판의 파일과 줄 바꿈이 든 명령은 받지 않는다.
+        // 줄 바꿈이 든 명령은 받지 않는다.
         let mut other = from_json(&to_json(&saved)).unwrap();
-        merge_restore(
-            &mut other,
-            &json!({"version": 2, "tabs": [{"w": 0, "t": 0, "rerun": "x"}]}),
-        );
-        assert!(other.workspaces[0].tabs[0].restore.is_empty());
-        merge_restore(
-            &mut other,
-            &json!({"version": 1, "tabs": [{"w": 0, "t": 0, "rerun": "a\nb"}, {"w": 9, "t": 0}]}),
-        );
+        merge_restore(&mut other, &[json!({"w": 0, "t": 0, "rerun": "a\nb"}), json!({"w": 9, "t": 0})]);
         assert_eq!(other.workspaces[0].tabs[0].restore.rerun, None);
     }
 
@@ -1051,7 +1131,7 @@ mod tests {
         let mut saved = one_terminal(None);
         saved.workspaces[0].tabs = vec![at("/a"), at("/b")];
         saved.workspaces[0].tabs[0].restore.buffer = Some("text of a".into());
-        let written = restore_json(&saved);
+        let written = entries_of(&saved);
         // Another cozzle wrote its own tabs to session.json since.
         saved.workspaces[0].tabs = vec![at("/b"), at("/a")];
         merge_restore(&mut saved, &written);
@@ -1060,6 +1140,40 @@ mod tests {
         saved.workspaces[0].tabs = vec![at("/c")];
         merge_restore(&mut saved, &written);
         assert!(saved.workspaces[0].tabs[0].restore.is_empty());
+    }
+
+    /// Unix: the other running app is the test runner.
+    #[cfg(unix)]
+    #[test]
+    fn each_app_changes_only_its_own_texts() {
+        let Some(_home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::each_app_changes_only_its_own_texts"
+        )) else {
+            return;
+        };
+        // The temporary home is too long a path for the app files.
+        let run = PathBuf::from(format!("/tmp/cozzle-run-{}", std::process::id()));
+        // SAFETY: this child process runs only this test.
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &run) };
+        let runner = std::os::unix::process::parent_id();
+        let endpoint = |pid| crate::pty_proto::Endpoint { addr: "127.0.0.1:1".into(), token: "t".into(), pid, started: 1 };
+        crate::pty_proto::write_endpoint(&endpoint(runner)).unwrap();
+        let entry = |file: &str, app: Option<u32>| json!({"w": 0, "t": 0, "file": file, "buffer": file, "app": app});
+        let files = || read_entries().iter().map(|e| e["file"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        // A process that is no cozzle (any more): the app crashed.
+        change_entries(|e| e.extend([entry("/running", Some(runner)), entry("/crashed", Some(1)), entry("/quit", None)]))
+            .unwrap();
+        claim_texts().unwrap();
+        let mine: Vec<_> = claimed_texts().into_iter().map(|(file, _)| file).collect();
+        assert_eq!(mine, [PathBuf::from("/crashed"), PathBuf::from("/quit")]);
+        clear_restore();
+        assert_eq!(files(), ["/running", "/crashed", "/quit"], "shown, but not saved yet");
+        forget_texts(|file| file == Path::new("/quit")).unwrap();
+        assert_eq!(files(), ["/running", "/quit"]);
+        forget_texts(|_| false).unwrap();
+        assert_eq!(files(), ["/running"]);
+        let _ = fs::remove_dir_all(run);
     }
 
     #[test]

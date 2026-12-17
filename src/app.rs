@@ -954,10 +954,14 @@ impl CozzleApp {
         self.settings = self.settings_for(usize::MAX);
         // 폴더를 받지 않고 켰으면 지난 세션을 복원한다.
         if restored {
+            if let Err(error) = crate::session::claim_texts() {
+                eprintln!("cozzle: restore.json was not updated: {error}");
+            }
             if let Some(saved) = crate::session::load() {
                 self.restore_session(&saved);
             }
             self.ensure_workspace();
+            self.open_texts_without_tab();
         }
         // On macOS the close button hides cozzle, like ⌘H: agents go on, and the Dock icon brings everything
         // back. Elsewhere it quits, like the menu, and asks first in the same cases. The window itself never
@@ -1005,7 +1009,11 @@ impl CozzleApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(10))
                     .await;
-                if this.update(cx, |this, cx| this.save_session(cx)).is_err() {
+                let saved = this.update(cx, |this, cx| {
+                    this.save_session(cx);
+                    this.forget_settled_texts();
+                });
+                if saved.is_err() {
                     break;
                 }
             }
@@ -4292,8 +4300,14 @@ impl CozzleApp {
         };
         match read {
             Ok(text) => {
-                let modified = based_on.or_else(|| ws_git::modified_time(&file));
+                let is_remote = crate::remote::locate(&file).is_some();
+                // Without a time nothing would ever warn that the file on the server changed.
+                let unknown = is_remote.then_some(std::time::UNIX_EPOCH);
+                let modified = based_on.or_else(|| ws_git::modified_time(&file)).or(unknown);
                 self.install_editor(id, &file, text, modified, recovered.is_some(), window, cx);
+                if is_remote {
+                    self.check_remote_files(window, cx);
+                }
             }
             Err(error) => {
                 self.alert_at(
@@ -9164,17 +9178,40 @@ impl CozzleApp {
     /// text that is still unsaved goes to the restore file for the next start.
     fn save_for_quit(&self, cx: &App) {
         let mut saved = self.saved_state(cx);
-        let mut has_unsaved = false;
-        attach_restore(&mut saved, |id, _| {
-            let unsaved = self.unsaved(id, cx);
-            has_unsaved |= unsaved.buffer.is_some();
-            unsaved
-        });
-        if !has_unsaved {
-            // Leaves the restore file that an update's restart just wrote.
-            crate::session::save(&saved);
-        } else if let Err(error) = crate::session::save_with_restore(&saved) {
+        attach_restore(&mut saved, |id, _| self.unsaved(id, cx));
+        // Without unsaved text this leaves what an update's restart just wrote.
+        if let Err(error) = crate::session::save_with_restore(&saved) {
             eprintln!("cozzle: unsaved text was not kept: {error}");
+        }
+    }
+
+    /// Drops the kept copy of each restored text that was saved or discarded since.
+    fn forget_settled_texts(&self) {
+        let is_unsaved = |file: &Path| {
+            let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+            tabs.any(|tab| tab.file.as_deref() == Some(file) && (tab.dirty || tab.recovered.is_some()))
+        };
+        if let Err(error) = crate::session::forget_texts(is_unsaved) {
+            eprintln!("cozzle: restore.json was not updated: {error}");
+        }
+    }
+
+    /// A text whose tab is not in the session: another app saved the session last, its folder is gone, or the
+    /// file had two texts.
+    fn open_texts_without_tab(&mut self) {
+        for (file, text) in crate::session::claimed_texts() {
+            let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+            if tabs.any(|tab| tab.file.as_ref() == Some(&file) && tab.recovered == text.buffer) {
+                continue;
+            }
+            let inside = self.workspaces.iter().enumerate().filter(|(_, ws)| file.starts_with(&ws.root));
+            let w = inside.max_by_key(|(_, ws)| ws.root.as_os_str().len()).map_or(self.active_workspace, |(w, _)| w);
+            let mut tab = crate::workspace::Tab::new(TabKind::Editor, self.workspaces[w].root.clone());
+            tab.markdown_view = has_preview(&file);
+            tab.file = Some(file);
+            tab.recovered = text.buffer;
+            tab.modified = text.modified;
+            self.workspaces[w].tabs.push(tab);
         }
     }
 
