@@ -463,19 +463,22 @@ impl Default for Settings {
     }
 }
 
-#[cfg(not(test))]
-fn path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".config/cozzle/settings.json"))
+/// cozzle's folder of settings, or the stand-in in tests.
+pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return Some(test_dir());
+    #[cfg(not(test))]
+    {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        Some(PathBuf::from(home).join(".config/cozzle"))
+    }
 }
 
-/// Tests never read or write the user's settings file.
-#[cfg(test)]
 fn path() -> Option<PathBuf> {
-    Some(test_dir().join("settings.json"))
+    Some(config_dir()?.join("settings.json"))
 }
 
-/// Stands in for `~/.config/cozzle` in test builds (`settings::path`, `session::dir`), so no test reads
+/// Stands in for `~/.config/cozzle` in test builds (`config_dir`, `session::dir`), so no test reads
 /// or writes the user's files. A test run by `test_home::isolated` gets the folder under its temporary
 /// home, where the app would put it; any other test gets one folder per thread, removed when the
 /// thread ends, which keeps parallel tests apart.
