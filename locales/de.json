@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle trägt gespeicherte Logins auch auf diesen Seiten ein. Nur hinzufügen, was vertrauenswürdig ist",
   "ext.error.changed": "Die Dateien haben sich inzwischen geändert, daher wurde nichts hinzugefügt. Erneut versuchen",
   "ext.error.link": "{name} ist ein Link. Erweiterungen mit Links können nicht installiert werden",
+  "ext.error.metadata": "Die Erweiterung verwendet den reservierten Ordnernamen _metadata und kann nicht installiert werden",
   "ext.needs_consent": "Aus, bis du es erlaubst",
   "ext.review": "Prüfen",
   "ext.empty": "Keine Erweiterungen installiert",

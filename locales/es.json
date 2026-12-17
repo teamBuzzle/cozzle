@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle también rellena los inicios de sesión guardados en estas páginas. Añade solo lo que sea de confianza",
   "ext.error.changed": "Los archivos cambiaron mientras tanto, así que no se añadió nada. Inténtalo de nuevo",
   "ext.error.link": "{name} es un enlace. No se pueden instalar extensiones con enlaces",
+  "ext.error.metadata": "La extensión usa el nombre de carpeta reservado _metadata y no se puede instalar",
   "ext.needs_consent": "Desactivada hasta que la permitas",
   "ext.review": "Revisar",
   "ext.empty": "No hay extensiones instaladas",

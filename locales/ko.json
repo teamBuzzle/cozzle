@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle은 이 페이지에도 저장된 로그인을 채워요. 믿는 것만 추가하세요",
   "ext.error.changed": "그사이 파일이 바뀌어 추가하지 않았어요. 다시 시도하세요",
   "ext.error.link": "{name}은(는) 링크예요. 링크가 든 확장은 설치할 수 없어요",
+  "ext.error.metadata": "확장이 예약된 폴더 이름 _metadata를 써서 설치할 수 없어요",
   "ext.needs_consent": "허용할 때까지 꺼져 있어요",
   "ext.review": "확인",
   "ext.empty": "설치한 확장 없음",

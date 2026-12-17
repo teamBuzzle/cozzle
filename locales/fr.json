@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle remplit aussi les identifiants enregistrés sur ces pages. N’ajoutez que ce qui est fiable",
   "ext.error.changed": "Les fichiers ont changé entre-temps, rien n’a donc été ajouté. Réessayez",
   "ext.error.link": "{name} est un lien. Les extensions contenant des liens ne peuvent pas être installées",
+  "ext.error.metadata": "L'extension utilise le nom de dossier réservé _metadata et ne peut pas être installée",
   "ext.needs_consent": "Désactivée jusqu’à votre autorisation",
   "ext.review": "Vérifier",
   "ext.empty": "Aucune extension installée",

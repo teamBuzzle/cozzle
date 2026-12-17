@@ -389,6 +389,9 @@ fn fingerprint_now(id: &str) -> Option<String> {
 /// Whether the files are still those the user agreed to, right before they are loaded.
 #[cfg(target_os = "windows")]
 fn is_unchanged(id: &str) -> bool {
+    if let Ok(dir) = extensions_dir() {
+        drop_old_index(&dir.join(id));
+    }
     let agreed = STORE.with_borrow(|store| store.extensions.iter().find(|e| e.id == id).map(|e| e.fingerprint.clone()));
     agreed.is_some() && agreed == fingerprint_now(id)
 }
@@ -591,6 +594,9 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
     let text = String::from_utf8_lossy(text);
     let manifest: Value =
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    if names_metadata(&manifest) {
+        return Err(tr("ext.error.metadata").into());
+    }
     let name = localized(
         &files,
         &manifest,
@@ -621,6 +627,25 @@ fn read_manifest(dir: &Path) -> Result<Extension, String> {
         fingerprint: consent::of_files(dir, &files),
         agreed: false,
     })
+}
+
+/// Whether the manifest uses `_metadata`, the folder of the browser engine, whose index files are not in the
+/// fingerprint. So none of them can be run as a script.
+fn names_metadata(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.to_ascii_lowercase().contains("_metadata"),
+        Value::Array(list) => list.iter().any(names_metadata),
+        Value::Object(map) => map.values().any(names_metadata),
+        _ => false,
+    }
+}
+
+/// Removes an index that WebView2 did not write in this run, before the files are compared or shown.
+#[cfg(target_os = "windows")]
+fn drop_old_index(folder: &Path) {
+    if !consent::has_index(folder) {
+        fs::remove_dir_all(folder.join("_metadata")).ok();
+    }
 }
 
 /// Everything the manifest asks for, also what it may ask for later: cozzle shows no second question.
@@ -780,6 +805,8 @@ fn ask_about(key: &str) -> Result<Asking, String> {
     let what = What::Installed(key.to_owned());
     let folder = extensions_dir()?.join(key);
     if folder.is_dir() {
+        #[cfg(target_os = "windows")]
+        drop_old_index(&folder);
         let manifest = read_manifest(&folder)?;
         return Ok(Asking::new(what, manifest.name, manifest.access, manifest.fingerprint));
     }
@@ -2094,6 +2121,12 @@ mod tests {
         assert!(!dir.join("js/.DS_Store").exists() && !dir.join("_metadata").exists());
         write_all(dir, &[("js/.DS_Store", "y")]);
         assert!(super::add(odd).is_err());
+        // Nor may the manifest use the engine's folder.
+        for path in ["_metadata/generated_indexed_rulesets/_ruleset1", "js/../\\u005fMetadata/a.js"] {
+            let text = format!(r#"{{"name": "Bad", "content_scripts": [{{"js": ["{path}"]}}]}}"#);
+            write_all(&home, &[("named/manifest.json", &text)]);
+            assert_eq!(super::stage_extension(&home.join("named")).err(), Some(super::tr("ext.error.metadata").to_owned()));
+        }
         // The same three forms without the bad entry are fine.
         let zip = crate::ext_zip::tests::zip(&[manifest]);
         let crx = [b"Cr24".as_slice(), &3u32.to_le_bytes(), &2u32.to_le_bytes(), b"xx", &zip].concat();

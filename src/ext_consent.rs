@@ -56,6 +56,11 @@ struct State {
 }
 
 impl State {
+    /// Whether WebView2 is adding an extension, so nobody knows yet what it runs.
+    fn is_adding(&self) -> bool {
+        self.indexes.values().any(|index| index.adding > 0)
+    }
+
     const fn new() -> Self {
         Self {
             fresh: BTreeSet::new(),
@@ -158,9 +163,15 @@ pub fn refused(name: &str) -> String {
 fn rule_indexes(files: &Files) -> Vec<PathBuf> {
     let text = files.get(Path::new("manifest.json")).map(|text| String::from_utf8_lossy(text)).unwrap_or_default();
     let manifest: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
-    let count = manifest["declarative_net_request"]["rule_resources"].as_array().map_or(0, Vec::len);
+    let count = manifest["declarative_net_request"]["rule_resources"].as_array().map_or(0, |sets| sets.len().min(100));
     let folder = Path::new("_metadata").join("generated_indexed_rulesets");
     (1..=count).map(|n| folder.join(format!("_ruleset{n}"))).collect()
+}
+
+/// Whether WebView2 is writing the index in `folder`, or wrote it in this run.
+#[cfg(any(windows, test))]
+pub fn has_index(folder: &Path) -> bool {
+    state().indexes.get(folder).is_some_and(|index| index.adding > 0 || index.digest.is_some())
 }
 
 /// WebView2 begins to add the extension in `folder`.
@@ -401,6 +412,9 @@ impl Basis {
         if let Some(name) = &state.distrusted {
             return Err(tr_args("logins.error.restart", &[("name", name)]));
         }
+        if state.is_adding() {
+            return Err(tr("logins.error.try_again").into());
+        }
         let is_agreed = |of: &String| {
             let in_ledger = self.0.as_ref().is_some_and(|l| l.agreed.contains(of)) && !state.ended.contains(of);
             let has_parted = state.parted.get(of).is_some_and(|by| {
@@ -419,7 +433,7 @@ impl Checked {
     /// Whether nothing started and no file changed since. Quick, for the moment of the fill.
     pub fn is_current(&self) -> bool {
         let state = state();
-        state.count == self.count && state.distrusted.is_none()
+        state.count == self.count && state.distrusted.is_none() && !state.is_adding()
     }
 }
 
@@ -487,7 +501,9 @@ mod tests {
     /// WebView2 writes one index for each rule set while it adds an extension.
     #[test]
     fn only_the_index_that_webview2_wrote_may_come_in() {
-        let dir = crate::settings::test_dir().join("rules");
+        let test = concat!(module_path!(), "::only_the_index_that_webview2_wrote_may_come_in");
+        let Some(home) = crate::test_home::isolated(test) else { return };
+        let dir = home.join("rules");
         let index = |name: &str| dir.join("_metadata/generated_indexed_rulesets").join(name);
         std::fs::create_dir_all(index("")).unwrap();
         let manifest = r#"{"declarative_net_request": {"rule_resources": [{"id": "a"}, {"id": "b"}]}}"#;
@@ -497,10 +513,17 @@ mod tests {
         let write_indexes = |text: &str| ["_ruleset1", "_ruleset2"].map(|name| std::fs::write(index(name), text).unwrap());
         write_indexes("made");
         assert_ne!(now(), agreed, "WebView2 was not adding it");
+        assert!(!has_index(&dir));
+        let none = Basis::new(None, "");
+        let checked = none.check().unwrap();
         adding(&dir);
+        assert!(has_index(&dir));
+        assert!(!checked.is_current(), "no login is filled meanwhile");
+        assert_eq!(none.check().err(), Some(tr("logins.error.try_again").to_owned()));
         assert_eq!(now(), agreed);
         added(&dir, false);
         assert_ne!(now(), agreed, "WebView2 did not add it");
+        assert!(!has_index(&dir) && none.check().is_ok());
         // Two profiles at once.
         adding(&dir);
         adding(&dir);

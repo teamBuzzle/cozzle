@@ -597,6 +597,7 @@
   "ext.ask.trust": "O cozzle também preenche logins salvos nestas páginas. Adicione só o que você confia",
   "ext.error.changed": "Os arquivos mudaram nesse meio-tempo, então nada foi adicionado. Tente de novo",
   "ext.error.link": "{name} é um link. Extensões com links não podem ser instaladas",
+  "ext.error.metadata": "A extensão usa o nome de pasta reservado _metadata e não pode ser instalada",
   "ext.needs_consent": "Desativada até você permitir",
   "ext.review": "Revisar",
   "ext.empty": "Nenhuma extensão instalada",

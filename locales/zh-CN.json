@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle 也会在这些页面填写已保存的登录。只添加你信任的项目",
   "ext.error.changed": "文件在此期间发生了变化，因此未添加。请重试",
   "ext.error.link": "{name} 是链接。无法安装包含链接的扩展",
+  "ext.error.metadata": "扩展使用了保留的文件夹名 _metadata，无法安装",
   "ext.needs_consent": "允许之前保持关闭",
   "ext.review": "查看",
   "ext.empty": "未安装扩展",

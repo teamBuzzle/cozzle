@@ -597,6 +597,7 @@
   "ext.ask.trust": "cozzle fills saved logins on these pages too. Add only what you trust",
   "ext.error.changed": "The files changed in the meantime, so nothing was added. Try again",
   "ext.error.link": "{name} is a link. Extensions with links can't be installed",
+  "ext.error.metadata": "The extension uses the reserved folder name _metadata, so it can't be installed",
   "ext.needs_consent": "Off until you allow it",
   "ext.review": "Review",
   "ext.empty": "No extensions installed",
