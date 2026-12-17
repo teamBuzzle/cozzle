@@ -190,7 +190,7 @@ def dump(kind="dump"):
 
 def cli(*args, stdin=None, wait=True):
     process = subprocess.Popen([os.path.join(BIN, "cozzle-cli.exe"), *args], env=cli_env, stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf8", errors="replace")
     process.stdin.write(stdin or "")
     process.stdin.close()
     process.stdin = None
@@ -751,7 +751,9 @@ def page_loads():
 
     site = state["site"]
     tab = opened(allowed("browser", "open", site + "/again", "--new", "--session", "loads"))
-    assert "no page in the history" in fails_with("forward")
+    start = time.time()
+    # cozzle says it at once, in its own words; a wait for a load that never starts would take longer.
+    assert "forward: " in fails_with("forward") and time.time() - start < 10
     shows("Sign in", "reload")
     shows("after a while", "goto", site + "/slow")
     shows("after a while", "goto", site + "/slow#x")
