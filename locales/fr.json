@@ -669,6 +669,7 @@
   "graph.done": "{action} : terminé",
   "graph.empty": "Aucun commit pour l’instant",
   "graph.error.auth": "Connexion requise. Lancez-le dans un onglet terminal.",
+  "graph.error.own_connection": "Ce dépôt définit {key} dans sa propre configuration Git, donc cozzle ne se connecte pas de lui-même. Cliquez sur Récupérer pour utiliser ce réglage.",
   "graph.error.bad_name": "Nom non valide : {name}",
   "graph.error.dash_arg": "Les noms commençant par « - » ne sont pas autorisés : {name}",
   "graph.error.detail_failed": "Impossible de lire le commit",

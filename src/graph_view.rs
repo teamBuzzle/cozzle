@@ -550,8 +550,10 @@ impl GraphView {
         cx.spawn(async move |this, cx| {
             let (result, commits, status, (state, after, refused)) = cx
                 .background_spawn(async move {
-                    // Remote actions fetch first and stop with the fetch error when it fails.
-                    let fetched = if op.fetch_first() {
+                    // Remote actions fetch first and stop with the fetch error when it fails. A repository with
+                    // connection settings of its own is not fetched here: the action itself, which the user
+                    // started, uses them.
+                    let fetched = if op.fetch_first() && !git_ops::connects_its_own_way(&root) {
                         git_ops::quiet_fetch(&root)
                     } else {
                         Ok(())
@@ -3476,6 +3478,18 @@ mod ui_tests {
         assert!(s["notice"]["error"].is_string(), "{}", s["notice"]);
         assert_eq!(s["busy"], Value::Null);
         assert_eq!(s["status"]["upstream"], Value::Null);
+    }
+
+    /// The fetch before an action stops for such a repository; the action the user started does not.
+    #[gpui_kit::test]
+    fn a_repository_with_its_own_connection_settings_can_still_be_pushed(cx: &mut TestAppContext) {
+        let repo = two_commits("graph-own-connection");
+        repo.git(&["config", "http.proxy", "http://127.0.0.1:9"]);
+        let w = open_graph(cx, &repo);
+        assert!(click(cx, &w, "push"));
+        let s = state(cx, &w);
+        assert!(s["notice"]["ok"].is_string(), "{}", s["notice"]);
+        assert_eq!(s["status"]["upstream"], "origin/main");
     }
 
     #[gpui_kit::test]

@@ -263,6 +263,7 @@ pub fn diff(root: &Path, change: &Change, staged: bool) -> Result<String, String
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
+        "--ignore-submodules=dirty",
     ]);
     if staged {
         command.arg("--cached");

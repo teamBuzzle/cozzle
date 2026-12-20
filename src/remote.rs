@@ -246,16 +246,16 @@ pub fn locate(path: &Path) -> Option<Target> {
 /// Variables the app sets on its git commands that mean the same on the server. Path- and
 /// program-valued ones stay local.
 #[allow(dead_code)] // the app runs it through `cozzle-cli remote-git`
-fn forwarded_env(key: &str) -> bool {
+pub fn forwarded_env(key: &str) -> bool {
     matches!(
         key,
         "GIT_TERMINAL_PROMPT"
             | "GIT_OPTIONAL_LOCKS"
             | "GIT_ATTR_SOURCE"
+            | "GIT_NO_LAZY_FETCH"
+            | "GIT_ALLOW_PROTOCOL"
             | "GIT_LITERAL_PATHSPECS"
-            | "GIT_CONFIG_COUNT"
-    ) || key.starts_with("GIT_CONFIG_KEY_")
-        || key.starts_with("GIT_CONFIG_VALUE_")
+    )
 }
 
 /// The `sh` script `cozzle-cli remote-git` runs on the server for `git args`. Arguments under the
@@ -650,13 +650,13 @@ mod tests {
             .collect();
         let env = [
             ("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()),
-            ("GIT_CONFIG_KEY_0".to_owned(), "filter.a b.clean".to_owned()),
+            ("GIT_ATTR_SOURCE".to_owned(), "a b".to_owned()),
             ("GIT_SEQUENCE_EDITOR".to_owned(), "/local/cli".to_owned()),
             ("PATH".to_owned(), "/bin".to_owned()),
         ];
         let script = git_script(base, "me@h", &args, &env).unwrap();
         assert!(script.starts_with(
-            "GIT_EDITOR=true exec env 'GIT_TERMINAL_PROMPT=0' 'GIT_CONFIG_KEY_0=filter.a b.clean' git '-C' \"$HOME\"/'app' "
+            "GIT_EDITOR=true exec env 'GIT_TERMINAL_PROMPT=0' 'GIT_ATTR_SOURCE=a b' git '-C' \"$HOME\"/'app' "
         ));
         assert!(!script.contains("SEQUENCE") && !script.contains("PATH="));
         // Every argument reaches git as it was: print them with a stand-in `git`.

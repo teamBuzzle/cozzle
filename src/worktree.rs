@@ -318,7 +318,7 @@ pub fn diff(worktree: &Path, stat: bool) -> Result<String, String> {
         return Err(tr("worktree.error.not_worktree").into());
     }
     let from = fork_point(worktree).ok_or_else(|| tr("worktree.error.no_base"))?;
-    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=dirty"];
     if stat {
         args.push("--stat");
     }
@@ -361,7 +361,7 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     }
     let dirty = ask(
         to,
-        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--", rel],
+        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", rel],
     )
         .ok_or_else(|| tr("worktree.error.no_repo"))?;
     let unwatched = unwatched(to, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
