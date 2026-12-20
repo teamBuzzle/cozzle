@@ -241,7 +241,7 @@ cozzle reads, in Ghostty's order, `config.ghostty` and `config` in `$XDG_CONFIG_
 A program can show a picture in the terminal with the Kitty graphics protocol. It scrolls with the text and stays when you split the pane.
 
 - Only pixels that the program sends in its output are drawn. A command that names a file or shared memory on your computer is refused, so output from a remote host or a container cannot read or delete your files.
-- Each terminal keeps up to 10 MB of picture data.
+- Each terminal keeps up to 128 MB of picture data, counted as 4 bytes for each pixel. A larger picture does not show: its place stays empty.
 - After an app restart, a picture in the shell comes back when it is in the last 2 MB of output that the terminal host keeps. A full-screen program, such as Claude Code, has to draw its picture again.
 
 ## Terminals survive restarts
