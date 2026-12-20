@@ -1333,7 +1333,12 @@ impl Settings {
 
     /// 새 터미널에만 적용되는 스크롤백 한도.
     pub fn engine(&self) -> EngineOptions {
-        EngineOptions::default().with_scrollback_lines(self.scrollback.parse().ok())
+        /// Bytes of decoded pictures each screen of a terminal holds; a larger picture is refused and
+        /// shows as an empty area. Fits a screenshot of a 6K display (6016 by 3384, 4 bytes a pixel).
+        const IMAGE_BYTES: u64 = 128_000_000;
+        EngineOptions::default()
+            .with_scrollback_lines(self.scrollback.parse().ok())
+            .with_image_storage_bytes(IMAGE_BYTES)
     }
 }
 

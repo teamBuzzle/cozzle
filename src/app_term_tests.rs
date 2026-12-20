@@ -795,3 +795,23 @@ fn an_image_command_draws_sent_pixels_but_never_opens_local_files(cx: &mut TestA
     shell_says(id, &format!("\x1b_Ga=T,f=32,s=2,v=2,i=9;{}\x1b\\", base64(&[255; 16])));
     wait_until(cx, app.window, |cx| images(cx) == 1);
 }
+
+/// A screenshot of a high density display takes more than the engine's own 10 MB once decoded.
+#[gpui_kit::test]
+fn a_large_screenshot_is_drawn(cx: &mut TestAppContext) {
+    use super::commands::base64;
+    let dir = Folder::new("term-large-image");
+    let (app, id) = open(cx, &dir);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(2560, 1600).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let before = typed(id).len();
+    shell_says(id, &format!("\x1b_Ga=T,f=100,i=1;{}\x1b\\", base64(png.get_ref())));
+    wait_until(cx, app.window, |_| typed(id)[before..].ends_with("\x1b\\"));
+    assert_eq!(&typed(id)[before..], "\x1b_Gi=1;OK\x1b\\");
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("a terminal");
+            terminal.read(cx).frame().images.len() == 1
+        })
+    });
+}
