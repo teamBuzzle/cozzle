@@ -1571,8 +1571,11 @@ mod tests {
     /// What keeps a background git quiet reaches the server's git too.
     #[test]
     fn every_variable_of_a_background_git_is_forwarded() {
+        // What any program gets on Windows is for the console of this computer.
+        let plain = crate::background::command("git");
+        let is_plain = |key| plain.get_envs().any(|(name, _)| name == key);
         let command = quiet_git(Path::new("/r"));
-        for (key, _) in command.get_envs() {
+        for (key, _) in command.get_envs().filter(|(key, _)| !is_plain(*key)) {
             assert!(crate::remote::forwarded_env(&key.to_string_lossy()), "{key:?}");
         }
     }
