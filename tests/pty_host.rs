@@ -247,6 +247,94 @@ fn shell_exit_closes_terminal_despite_background_job() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A cache cleaner deletes the folder under a running host: its terminals can be reached again.
+#[cfg(unix)]
+#[test]
+fn a_host_makes_its_deleted_files_again() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-cleaned-{}", std::process::id()));
+    let (_host, dir, token) = start_host(&root);
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    let mut spawn = echo_shell();
+    spawn["t"] = "spawn".into();
+    write_frame(&mut a, &Frame::Json(spawn)).unwrap();
+    let id = json_reply(&mut a, "spawned")["id"].clone();
+    output_until(&mut a, "first-42");
+    drop(a);
+    // Moved first, so the host does not make files in it while they are deleted.
+    let gone = root.join("gone");
+    std::fs::rename(&dir, &gone).unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+    let deadline = Instant::now() + LIMIT;
+    while UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).is_err() {
+        assert!(Instant::now() < deadline, "the socket did not come back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let token = std::fs::read_to_string(dir.join(format!("pty-v{VERSION}.token"))).unwrap();
+    let mut b = connect(&dir, &token);
+    json_reply(&mut b, "welcome");
+    write_frame(&mut b, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80}))).unwrap();
+    json_reply(&mut b, "attached");
+    write_frame(&mut b, &Frame::Data(b"hi\n".to_vec())).unwrap();
+    output_until(&mut b, "got-hi");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A host that ends leaves the socket of the one that took its place.
+#[cfg(unix)]
+#[test]
+fn a_replaced_host_leaves_the_files_of_the_new_one() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-replaced-{}", std::process::id()));
+    let (mut host, dir, token) = start_host(&root);
+    // The lock file of another host. The held one stays open, so its number is not used again.
+    let lock = dir.join(format!("pty-v{VERSION}.lock"));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    write_frame(
+        &mut a,
+        &Frame::Json(json!({
+            "t": "spawn", "program": "/bin/sh", "argv": ["/bin/sh", "-c", "read line"],
+            "env": [["PATH", "/usr/bin:/bin"]], "cwd": "/", "rows": 24, "cols": 80,
+        })),
+    )
+    .unwrap();
+    json_reply(&mut a, "spawned");
+    write_frame(&mut a, &Frame::Data(b"\n".to_vec())).unwrap();
+    json_reply(&mut a, "exit");
+    let deadline = Instant::now() + LIMIT;
+    while host.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "host did not exit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(socket_exists(&dir));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A host that lost its socket keeps the lock. Without a new host no terminal would start again.
+#[cfg(unix)]
+#[test]
+fn a_host_takes_over_from_one_without_a_socket() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let root = std::env::temp_dir().join(format!("cozzle-pty-lost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("cozzle");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    let held = std::fs::File::create(dir.join(format!("pty-v{VERSION}.lock"))).unwrap();
+    held.set_permissions(std::fs::Permissions::from_mode(0o600)).unwrap();
+    held.try_lock().unwrap();
+    let host = Command::new(cli_path()).arg("pty-host").env("XDG_RUNTIME_DIR", &root).spawn().unwrap();
+    let mut host = Host(host);
+    let deadline = Instant::now() + LIMIT;
+    while UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).is_err() {
+        assert!(host.0.try_wait().unwrap().is_none(), "the host gave up");
+        assert!(Instant::now() < deadline, "no socket");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The number after `name-` that a program printed, waiting for it.
 #[cfg(target_os = "macos")]
 fn printed_pid(s: &mut UnixStream, text: &mut String, name: &str) -> i32 {
