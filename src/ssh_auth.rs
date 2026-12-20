@@ -363,6 +363,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The login changed or went: try its secret again.
 pub fn forget(dest: &str) {
     forget_refusal(dest);
+    broker::forget_stored(dest);
     broker::stop_rides(dest);
 }
 
@@ -672,6 +673,9 @@ mod broker {
         trusted: bool,
         /// Where ssh writes the key it accepted, if it does not report keys.
         known: Option<KnownHosts>,
+        /// What `launch` read from the store, until ssh asks for it or `KEPT_FOR` is over
+        /// (`ASKS_AT_EVERY_READ`).
+        stored: Option<Stored>,
         /// The fingerprint the app answered ssh with, if it does not report keys.
         accepted: Option<String>,
         /// When the secret was handed over.
@@ -683,6 +687,20 @@ mod broker {
     }
 
     static CONNS: Mutex<Option<HashMap<String, Conn>>> = Mutex::new(None);
+
+    /// macOS may ask the user for the Keychain password at every read, so a connection reads once. Elsewhere
+    /// the vault asks once and may lock in between, so it is read when ssh asks.
+    const ASKS_AT_EVERY_READ: bool = cfg!(target_os = "macos");
+    /// ssh that asks later than this, or never, leaves no secret behind. It is read again then.
+    const KEPT_FOR: Duration = Duration::from_secs(60);
+
+    /// The login changed or went, so what was read before is old.
+    pub fn forget_stored(dest: &str) {
+        let mut conns = lock(&CONNS);
+        for conn in conns.iter_mut().flat_map(|c| c.values_mut()).filter(|c| c.login.dest() == dest) {
+            conn.stored = None;
+        }
+    }
 
     fn with_conn<T>(id: &str, f: impl FnOnce(&mut Conn) -> T) -> Option<T> {
         let mut conns = lock(&CONNS);
@@ -746,7 +764,8 @@ mod broker {
 
     /// Registers a connection and gives its id and the ssh options and environment it runs with.
     pub fn launch(permit: Permit, what: Use) -> Result<(String, Launch), String> {
-        let pin = &read_stored(what, &permit.route.login)?.host_key;
+        let stored = read_stored(what, &permit.route.login)?;
+        let pin = &stored.host_key;
         let tab = permit.tab;
         let (login, resolved) = (&permit.route.login, &permit.route.resolved);
         let version = ssh_version().filter(|v| *v >= MIN_VERSION).ok_or(tr("ssh.note.old_ssh"))?;
@@ -781,6 +800,7 @@ mod broker {
             host_key: None,
             trusted: false,
             known,
+            stored: ASKS_AT_EVERY_READ.then_some(stored),
             accepted: None,
             used: None,
             signed_in: false,
@@ -790,6 +810,13 @@ mod broker {
         let conns = conns.get_or_insert_default();
         conns.retain(|_, c| c.created.elapsed() < ASK_WITHIN && (tab.is_none() || c.tab != tab));
         conns.insert(id.clone(), conn);
+        if ASKS_AT_EVERY_READ {
+            let id = id.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(KEPT_FOR);
+                with_conn(&id, |c| c.stored = None);
+            });
+        }
         let env = [
             (GRANT, id.as_str()),
             (SOCKET, &socket),
@@ -1145,7 +1172,8 @@ mod broker {
         if reason != "HOSTNAME" || key.key.contains("-cert-") {
             return json!({});
         }
-        let pin = ssh_logins::stored(&login.dest()).map(|s| s.host_key).unwrap_or_default();
+        let kept = with_conn(id, |c| c.stored.as_ref().map(|s| s.host_key.clone())).flatten();
+        let pin = kept.or_else(|| Some(ssh_logins::stored(&login.dest()).ok()?.host_key)).unwrap_or_default();
         if !pin.is_empty() && pin != key.key {
             super::channel().0.try_send(Event::Warn { login, reason: tr("ssh.note.key_changed").into() }).ok();
             return json!({ "deny": true, "note": tr("ssh.note.key_changed") });
@@ -1342,6 +1370,8 @@ mod broker {
     }
 
     fn give_secret(id: &str, login: &SshLogin) -> Value {
+        // Taken first, so it goes also when the secret is not given.
+        let kept = with_conn(id, |c| c.stored.take()).flatten();
         // ssh wrote the key it accepted into its file before it signs in.
         with_conn(id, |c| {
             if let (Some(known), Some(fingerprint), None) = (&c.known, &c.accepted, &c.host_key) {
@@ -1371,8 +1401,7 @@ mod broker {
         if what == Use::Ride && ride_failed(login) {
             return tty(None);
         }
-        let read = || read_stored(what, login);
-        let mut stored = match read() {
+        let mut stored = match kept.map_or_else(|| read_stored(what, login), Ok) {
             Ok(stored) => stored,
             Err(error) => return tty(Some(&error)),
         };
@@ -1384,14 +1413,13 @@ mod broker {
                     return tty(None);
                 }
                 // The login may have changed, or got a key, while the card was open.
-                stored = match read() {
-                    Ok(stored) if check(&stored, login, &key.key) != Check::Wrong => stored,
-                    Ok(_) => return tty(Some(tr("ssh.note.key_changed"))),
+                let (asked, host_key) = (login.clone(), key.key.clone());
+                let still_fits = move |stored: &Stored| check(stored, &asked, &host_key) != Check::Wrong;
+                stored = match smol::block_on(ssh_logins::pin_if(&login.dest(), &key.key, still_fits)) {
+                    Ok(Some(stored)) => stored,
+                    Ok(None) => return tty(Some(tr("ssh.note.key_changed"))),
                     Err(error) => return tty(Some(&error)),
                 };
-                if let Err(error) = smol::block_on(ssh_logins::pin_host_key(&login.dest(), &key.key)) {
-                    return tty(Some(&error));
-                }
             }
         }
         // The approval is for the login as it was then. Two requests at once: only one gets the permit.
@@ -1793,6 +1821,45 @@ mod broker {
             assert!(has(&args(Method::Password), "PreferredAuthentications=password,keyboard-interactive,publickey"));
         }
 
+        /// The store has no such login here, so a read would be the error.
+        #[test]
+        fn a_secret_read_at_the_start_is_not_read_again() {
+            let login = SshLogin { host: "read-once.test".into(), ..login(Method::Password) };
+            let key = "ssh-ed25519 AAAA";
+            let mut route = crate::ssh_auth::test_route(login.clone(), "");
+            route.resolved = Resolved::parse("hostkeyalgorithms ssh-ed25519\n");
+            let stored = Stored { kind: Method::Password, secret: "s".to_owned().into(), host_key: key.into() };
+            let conn = Conn {
+                tab: None,
+                login: login.clone(),
+                route,
+                what: Use::Test,
+                permit: None,
+                by_agent: false,
+                created: Instant::now(),
+                child: None,
+                ssh: None,
+                host_key: Some(HostKey { key: key.into(), fingerprint: String::new() }),
+                trusted: false,
+                known: None,
+                stored: Some(stored),
+                accepted: None,
+                used: None,
+                signed_in: false,
+                note: None,
+            };
+            lock(&CONNS).get_or_insert_default().insert("read-once".into(), conn);
+            // It gets as far as the permit, which this connection does not have.
+            assert_eq!(give_secret("read-once", &login), tty(Some(tr("ssh.note.unavailable"))));
+            assert!(with_conn("read-once", |c| c.stored.is_none()).expect("is there"), "kept no longer");
+            assert_ne!(give_secret("read-once", &login), tty(Some(tr("ssh.note.unavailable"))), "now it reads");
+            let again = Stored { kind: Method::Password, secret: "s".to_owned().into(), host_key: key.into() };
+            with_conn("read-once", |c| c.stored = Some(again));
+            crate::ssh_auth::forget(&login.dest());
+            assert!(with_conn("read-once", |c| c.stored.is_none()).expect("is there"), "the login changed");
+            lock(&CONNS).as_mut().expect("is there").remove("read-once");
+        }
+
         #[test]
         fn a_host_key_question_never_reaches_the_text_field() {
             let text = "The authenticity of host 'box.test (192.0.2.1)' can't be established.\nED25519 key fingerprint is SHA256:x.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
@@ -1827,6 +1894,7 @@ mod broker {
                     host_key: None,
                     trusted: false,
                     known: None,
+                    stored: None,
                     accepted: None,
                     used: None,
                     signed_in: false,
@@ -1878,6 +1946,7 @@ mod broker {
                 host_key: Some(HostKey { key: "ssh-ed25519 A".into(), fingerprint: "SHA256:x".into() }),
                 trusted: true,
                 known: None,
+                stored: None,
                 accepted: None,
                 used: None,
                 signed_in: false,
