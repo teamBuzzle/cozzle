@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -263,49 +264,136 @@ fn private_file() -> std::fs::OpenOptions {
     options
 }
 
+/// How long a host may hold the lock without a socket. One that runs this version makes its socket again at
+/// its next tick.
+#[cfg(unix)]
+const LOST_AFTER: Duration = Duration::from_millis(1500);
+
+/// The files by which apps find this host.
+struct Place {
+    socket: PathBuf,
+    token_file: PathBuf,
+    token: String,
+    /// Locked for as long as it is open.
+    lock_file: std::fs::File,
+}
+
+impl Place {
+    fn open_lock(socket: &std::path::Path) -> std::io::Result<std::fs::File> {
+        private_file().create(true).truncate(false).open(socket.with_extension("lock"))
+    }
+
+    /// Writes the token and opens the socket. Only for the holder of the lock.
+    fn listen(&self) -> std::io::Result<UnixListener> {
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_file(&self.token_file);
+        private_file().create_new(true).open(&self.token_file)?.write_all(self.token.as_bytes())?;
+        let listener = UnixListener::bind(&self.socket)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&self.socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        Ok(listener)
+    }
+
+    fn is_ours(&self) -> bool {
+        is_lock_there(&self.socket, &self.lock_file)
+    }
+
+    /// Makes the files again when something, such as a cache cleaner, deleted them: without them an app that
+    /// starts again cannot find its terminals. None when nothing is missing or another host took over.
+    fn restore(&mut self) -> std::io::Result<Option<UnixListener>> {
+        // Windows cannot follow a socket file, so do not follow it.
+        let is_there = |file| std::fs::symlink_metadata(file).is_ok();
+        if is_there(&self.socket) && is_there(&self.token_file) {
+            return Ok(None);
+        }
+        pty_proto::private_dir()?;
+        if !self.is_ours() {
+            let lock_file = Self::open_lock(&self.socket)?;
+            if lock_file.try_lock().is_err() {
+                return Ok(None);
+            }
+            self.lock_file = lock_file;
+        }
+        self.listen().map(Some)
+    }
+
+    /// Leaves the files of a host that took over.
+    fn remove(&self) {
+        if self.is_ours() {
+            let _ = std::fs::remove_file(&self.socket);
+            let _ = std::fs::remove_file(&self.token_file);
+        }
+    }
+}
+
+/// Whether the lock file in the folder is this open one. After it was deleted, another host may have made its
+/// own.
+#[cfg(unix)]
+fn is_lock_there(socket: &std::path::Path, lock_file: &std::fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+    let there = std::fs::symlink_metadata(socket.with_extension("lock")).map(id);
+    there.is_ok_and(|there| lock_file.metadata().map(id).is_ok_and(|open| open == there))
+}
+
+#[cfg(windows)]
+fn is_lock_there(_: &std::path::Path, _: &std::fs::File) -> bool {
+    true
+}
+
 fn serve() -> std::io::Result<()> {
     pty_proto::private_dir()?;
     let socket = pty_proto::socket_path().ok_or(std::io::ErrorKind::NotFound)?;
     let token_file = pty_proto::token_path().ok_or(std::io::ErrorKind::NotFound)?;
     // One host per socket: a second one starting at the same time would replace the first one's socket and token.
-    let lock_file = private_file()
-        .create(true)
-        .truncate(false)
-        .open(socket.with_extension("lock"))?;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Held from taking over until the socket is there: one host at a time.
+    #[cfg(unix)]
+    let mut takeover = None;
+    let mut lock_file = Place::open_lock(&socket)?;
+    let begun = Instant::now();
     loop {
         // 이미 도는 호스트가 있으면 그쪽을 쓴다.
         if UnixStream::connect(&socket).is_ok() {
             return Ok(());
         }
-        // The lock lasts while this function keeps the file open, which is until the process ends.
+        // The lock lasts while `Place` keeps the file open.
         if lock_file.try_lock().is_ok() {
-            break;
+            if is_lock_there(&socket, &lock_file) {
+                break;
+            }
+            lock_file = Place::open_lock(&socket)?;
+            continue;
         }
         // The holder is starting (socket soon) or exiting (lock soon free).
-        if Instant::now() > deadline {
+        if begun.elapsed() > Duration::from_secs(3) {
             return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        // Or it is a host of 0.31.1 or earlier that lost its socket. No app can reach it, and waiting for it
+        // would keep every new terminal from starting. Apps wait 3 seconds, so this comes before.
+        #[cfg(unix)]
+        if takeover.is_none() && begun.elapsed() > LOST_AFTER && std::fs::symlink_metadata(&socket).is_err() {
+            let guard = private_file().create(true).truncate(false).open(socket.with_extension("takeover"))?;
+            guard.lock()?;
+            takeover = Some(guard);
+            // Another host may have taken over meanwhile.
+            if std::fs::symlink_metadata(&socket).is_err() && is_lock_there(&socket, &lock_file) {
+                let _ = std::fs::remove_file(socket.with_extension("lock"));
+            }
+            lock_file = Place::open_lock(&socket)?;
+            continue;
         }
         std::thread::sleep(Duration::from_millis(30));
     }
-    let _ = std::fs::remove_file(&socket);
     let token = random_token()?;
-    let _ = std::fs::remove_file(&token_file);
-    private_file()
-        .create_new(true)
-        .open(&token_file)?
-        .write_all(token.as_bytes())?;
-    let listener = UnixListener::bind(&socket)?;
+    let mut place = Place { socket, token_file, token: token.clone(), lock_file };
+    let listener = place.listen()?;
     #[cfg(unix)]
-    std::fs::set_permissions(
-        &socket,
-        std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    )?;
+    drop(takeover);
     let host = Arc::new(Host::default());
     let started = Instant::now();
     {
         let host = host.clone();
-        let (socket, token_file) = (socket.clone(), token_file.clone());
+        let token = token.clone();
         std::thread::spawn(move || {
             let mut awake = Awake::default();
             let mut tick = 0u32;
@@ -329,27 +417,36 @@ fn serve() -> std::io::Result<()> {
                 if tick.is_multiple_of(WORK_EVERY) {
                     awake.update(&sessions);
                 }
+                // An error (such as a full disk) is tried again on the next tick.
+                if let Ok(Some(listener)) = place.restore() {
+                    let (host, token) = (host.clone(), token.clone());
+                    std::thread::spawn(move || accept(&host, &listener, &token));
+                }
                 let ever = host.ever.load(Ordering::Relaxed);
                 let live = lock(&host.sessions);
                 if live.is_empty()
                     && host.busy.load(Ordering::Relaxed) == 0
                     && (ever || started.elapsed() > IDLE)
                 {
-                    let _ = std::fs::remove_file(&socket);
-                    let _ = std::fs::remove_file(&token_file);
+                    place.remove();
                     std::process::exit(0);
                 }
             }
         });
     }
+    accept(&host, &listener, &token);
+    Ok(())
+}
+
+/// Serves the apps that connect, for as long as the host runs.
+fn accept(host: &Arc<Host>, listener: &UnixListener, token: &str) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let (host, token) = (host.clone(), token.clone());
+        let (host, token) = (host.clone(), token.to_owned());
         std::thread::spawn(move || {
             let _ = handle(&host, stream, &token);
         });
     }
-    Ok(())
 }
 
 fn size(value: &Value) -> PtySize {
