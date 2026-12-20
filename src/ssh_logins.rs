@@ -307,7 +307,29 @@ pub fn pin_host_key(dest: &str, host_key: &str) -> impl Future<Output = Result<(
     in_store(false, move || {
         let mut stored = stored_now(&dest)?;
         stored.host_key = host_key;
-        store(&dest, &stored, crate::logins::ssh_secret_set)
+        store(&dest, &stored, crate::logins::ssh_secret_set)?;
+        // A connection that starts now must not go by the old key.
+        crate::ssh_auth::forget(&dest);
+        Ok(())
+    })
+}
+
+/// `pin_host_key` when what is stored now passes `fits`, and then what is stored. One read for both, because
+/// macOS may ask at every read.
+pub fn pin_if(
+    dest: &str,
+    host_key: &str,
+    fits: impl FnOnce(&Stored) -> bool + Send + 'static,
+) -> impl Future<Output = Result<Option<Stored>, String>> + Send + 'static {
+    let (dest, host_key) = (dest.to_owned(), host_key.to_owned());
+    in_store(false, move || {
+        let mut stored = stored_now(&dest)?;
+        if !fits(&stored) {
+            return Ok(None);
+        }
+        stored.host_key = host_key;
+        store(&dest, &stored, crate::logins::ssh_secret_set)?;
+        Ok(Some(stored))
     })
 }
 
@@ -713,6 +735,19 @@ mod tests {
             user: user.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_key_is_pinned_only_while_the_login_fits() {
+        let dest = "me@pin-if.test:22";
+        let stored = Stored { kind: Method::Password, secret: "s".to_owned().into(), host_key: String::new() };
+        store(dest, &stored, crate::logins::ssh_secret_set).expect("writes");
+        let pin = |fits: bool| smol::block_on(pin_if(dest, "ssh-ed25519 AAAA", move |_| fits)).expect("reads");
+        let key = || stored_now(dest).expect("reads").host_key;
+        assert!(pin(false).is_none());
+        assert_eq!(key(), "");
+        assert_eq!(pin(true).expect("fits").secret.as_str(), "s");
+        assert_eq!(key(), "ssh-ed25519 AAAA");
     }
 
     #[test]
