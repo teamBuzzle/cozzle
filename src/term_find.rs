@@ -202,32 +202,34 @@ async fn scan(
     rows
 }
 
-/// 스크롤백 끝 `lines`줄의 글. 줄 끝 공백과 끝의 빈 줄은 뺀다. 업데이트로 다시 켜기 전에 모은다.
+/// The last `lines` lines of the scrollback, without trailing spaces and the empty rows below the output.
+/// Taken before an update restart, too.
 pub(super) async fn tail(
     terminal: &Entity<TerminalState>,
     lines: usize,
     cx: &mut AsyncApp,
 ) -> Vec<String> {
-    // 그리지 않던 탭의 화면은 오래됐을 수 있어 새 화면을 한 장 받고 시작한다.
+    // A tab nobody draws may hold an old frame, so start from a fresh one.
     let revision = terminal.update(cx, |s, cx| {
         s.set_visible(false, cx);
         s.set_visible(true, cx);
         s.frame().revision
     });
     wait_frame(terminal, cx, |f| f.revision != revision).await;
-    let (origin, total) =
-        terminal.read_with(cx, |s, _| (Origin::of(s), s.frame().scroll.total_rows));
-    let from = total.saturating_sub(lines);
+    let (origin, scroll) = terminal.read_with(cx, |s, _| (Origin::of(s), s.frame().scroll));
+    // The empty rows under the output lie on the last screen: read one screen more, then drop them.
+    let from = scroll.total_rows.saturating_sub(lines + scroll.viewport_rows);
     let rows = scan(terminal, origin, from, true, cx).await;
-    let mut text: Vec<String> = rows
-        .iter()
-        .skip(from)
-        .map(|row| row.text.trim_end().to_owned())
-        .collect();
+    last_lines(&rows[from.min(rows.len())..], lines)
+}
+
+/// The last `lines` of `rows` once trailing spaces and the empty rows at the end are gone.
+fn last_lines(rows: &[Arc<TerminalRow>], lines: usize) -> Vec<String> {
+    let mut text: Vec<String> = rows.iter().map(|row| row.text.trim_end().to_owned()).collect();
     while text.last().is_some_and(String::is_empty) {
         text.pop();
     }
-    text
+    text.split_off(text.len().saturating_sub(lines))
 }
 
 /// 모으기 전에 보던 자리.
