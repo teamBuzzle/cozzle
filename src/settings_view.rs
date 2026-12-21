@@ -356,33 +356,61 @@ pub(super) fn focusable(element: Stateful<Div>, focus: &FocusHandle) -> Stateful
         .focus_visible(|s| s.border_color(theme::accent()))
 }
 
-/// 설정 한 줄의 틀: 왼쪽 이름 칸(넓이를 다 쓰고 길면 줄을 바꾼다), 오른쪽 컨트롤.
-/// `focus`가 있으면 줄 전체가 하나의 컨트롤이라 누를 수 있고 마우스를 올리면 바탕이 찬다.
+/// Narrowest a row label gets. Korean text breaks between any two letters, so this keeps a word or two per line.
+const LABEL_MIN_W: f32 = 80.;
+/// Narrowest a text field gets beside its label; with less room it moves below the label.
+const INPUT_MIN_W: f32 = 120.;
+
+/// One settings row: the label on the left (takes the free width, wraps when long), the control on the right.
+/// With `focus` the whole row is one control: it can be pressed and fills on hover.
 fn row_frame(
     id: impl Into<ElementId>,
     focus: Option<&FocusHandle>,
     label: Div,
     control: impl IntoElement,
 ) -> Stateful<Div> {
+    row_shell(id, focus)
+        .child(label.flex_1().min_w(px(LABEL_MIN_W)))
+        .child(div().flex_shrink_0().child(control))
+}
+
+/// A row with a text field up to `width` wide. The label keeps its one-line width; when that and
+/// `INPUT_MIN_W` do not fit side by side, the field moves below the label and takes the full row.
+fn input_row(key: &'static str, label: Div, width: f32, input: Input) -> Stateful<Div> {
+    // The field grows first and the auto margin keeps it at the right edge, also alone on its line.
+    let field = div()
+        .ml_auto()
+        .flex_grow(1.)
+        .flex_basis(px(INPUT_MIN_W))
+        .max_w(px(width))
+        .child(input)
+        .drawn_as(|| format!("settings-field-{key}"));
+    // The default (content) basis makes the row wrap before the label would break inside a word.
+    let label = label.min_w(px(LABEL_MIN_W)).drawn_as(|| format!("settings-label-{key}"));
+    row_shell(key, None).child(label).child(field).drawn_as(|| format!("settings-row-{key}"))
+}
+
+/// The row without its label and control. A control that does not fit beside the label wraps below it.
+fn row_shell(id: impl Into<ElementId>, focus: Option<&FocusHandle>) -> Stateful<Div> {
     let row = div()
         .id(id)
         .min_h(px(theme::ROW_H))
         .px(px(10.))
         .py(px(5.))
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(12.))
+        .gap_x(px(12.))
+        .gap_y(px(2.))
         .rounded(px(theme::RADIUS_CONTROL))
         .relative();
-    let row = match focus {
+    match focus {
         Some(focus) => focusable(row, focus).child(crate::motion::hover_fill(
             theme::row_hover(),
             theme::RADIUS_CONTROL,
         )),
         None => row.border_1().border_color(rgba(0x00000000)),
-    };
-    row.child(label.flex_1().min_w(px(0.)))
-        .child(div().flex_shrink_0().child(control))
+    }
 }
 
 /// 설정 한 줄: 제목, 설명(비면 생략), 오른쪽 스위치. 다른 화면(언어 서버)도 쓰는 단순한 모양.
@@ -876,7 +904,7 @@ impl CozzleApp {
         let below: Vec<AnyElement> = hint.into_iter().chain(self.scope_tag(key, cx)).collect();
         row_frame(key, focus, div().child(title), value).when(!below.is_empty(), |row| {
             let lines = div().w_full().flex().flex_col().gap(px(2.)).children(below);
-            row.flex_wrap().gap_y(px(2.)).child(lines.drawn_as(|| format!("settings-below-{key}")))
+            row.child(lines.drawn_as(|| format!("settings-below-{key}")))
         })
     }
 
@@ -1349,19 +1377,19 @@ impl CozzleApp {
             }
             "terminalShellArgs" => {
                 s.shell.as_ref()?;
-                row_frame(
+                input_row(
                     key,
-                    None,
                     self.row_label(key, title, None, None, cx),
-                    div().w(px(120.)).child(Input::new(&self.shell_args_input)),
+                    120.,
+                    Input::new(&self.shell_args_input),
                 )
                 .into_any_element()
             }
-            "containerImage" => row_frame(
+            "containerImage" => input_row(
                 key,
-                None,
                 self.row_label(key, title, None, None, cx),
-                div().w(px(220.)).child(Input::new(&self.container_image_input)),
+                220.,
+                Input::new(&self.container_image_input),
             )
             .into_any_element(),
             "containerNetwork" => self.choices(
@@ -2578,6 +2606,40 @@ mod ui_tests {
         });
         let value = drawn(cx, "settings-value-browser.loginVaultLock");
         assert!(is_full_width(drawn(cx, "settings-below-browser.loginVaultLock"), value));
+    }
+
+    /// A text field narrows, then moves below its label, before the label gets narrower than a word.
+    #[gpui_kit::test]
+    fn a_text_field_row_keeps_its_label_readable(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-field-width");
+        let app = settings_on(cx, &repo, SettingsTab::General);
+        app.act(cx, |a, window, cx| {
+            a.settings_search.update(cx, |s, cx| s.set_value("containerImage", window, cx));
+        });
+        let drawn = |cx: &mut TestAppContext, width: f32, name: &str| {
+            app.act(cx, |a, _, cx| {
+                a.inspector_width = width;
+                cx.notify();
+            });
+            test_ui::DRAWN.with_borrow_mut(|drawn| drawn.clear());
+            test_ui::settle(cx, app.window);
+            let name = format!("settings-{name}-containerImage");
+            test_ui::DRAWN.with_borrow(|drawn| drawn.get(&name).copied()).unwrap_or_else(|| panic!("{name} is not drawn"))
+        };
+        let one_line = drawn(cx, super::super::SIDE_MAX, "label").size.height;
+        assert_eq!(drawn(cx, super::super::SIDE_MAX, "field").size.width, px(220.));
+        for width in [super::super::INSPECTOR_MIN, 360., 440.] {
+            let (row, label, field) =
+                (drawn(cx, width, "row"), drawn(cx, width, "label"), drawn(cx, width, "field"));
+            assert!(label.size.width >= px(super::LABEL_MIN_W), "{width}: label {label:?}");
+            assert!(field.size.width <= px(220.), "{width}: field {field:?}");
+            assert!(field.right() <= row.right(), "{width}: field {field:?} leaves {row:?}");
+            let is_beside = field.left() >= label.right();
+            let is_below = field.top() >= label.bottom();
+            assert!(is_beside || is_below, "{width}: field {field:?} covers label {label:?}");
+            // Beside the field the label stays on one line, so it never breaks inside a word.
+            assert!(!is_beside || label.size.height == one_line, "{width}: label wraps {label:?}");
+        }
     }
 
     /// The settings file changes only after the vault took the choice.
