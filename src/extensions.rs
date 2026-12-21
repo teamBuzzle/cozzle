@@ -1070,12 +1070,18 @@ fn ask(store: &mut Store, staged: Result<Asking, String>) {
     }
 }
 
+/// Why extensions cannot run, as locale keys: a macOS that is too old can be updated; other systems
+/// without support (Linux) cannot.
+fn unsupported_keys(os: &str) -> (&'static str, Option<&'static str>) {
+    if os == "macos" { ("ext.unsupported", Some("ext.needs_macos")) } else { ("ext.unsupported_os", None) }
+}
+
 /// Reads what an agent wants added: a folder, .zip or .crx, or a .user.js. Not for the main thread.
 pub fn stage(source: &Path) -> Result<Asking, String> {
     let is_script = source.to_string_lossy().to_lowercase().ends_with(".user.js");
     allowed(is_script)?;
     if !is_script && !supported() {
-        return Err(tr("ext.unsupported").into());
+        return Err(tr(unsupported_keys(std::env::consts::OS).0).into());
     }
     if is_script { stage_user_script(source) } else { stage_extension(source) }
 }
@@ -1480,6 +1486,7 @@ pub fn settings_panel() -> Div {
         if !policy.extensions() {
             panel = panel.child(muted(tr("policy.managed")).px(px(10.)));
         } else if !supported {
+            let (reason, hint) = unsupported_keys(std::env::consts::OS);
             panel = panel.child(
                 div()
                     .px(px(10.))
@@ -1487,8 +1494,8 @@ pub fn settings_panel() -> Div {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(tr("ext.unsupported"))
-                    .child(muted(tr("ext.needs_macos"))),
+                    .child(tr(reason))
+                    .children(hint.map(|hint| muted(tr(hint)))),
             );
         } else if store.extensions.is_empty() {
             panel = panel.child(muted(tr("ext.empty")).px(px(10.)));
@@ -1994,6 +2001,12 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn only_macos_is_told_to_update() {
+        assert_eq!(super::unsupported_keys("macos"), ("ext.unsupported", Some("ext.needs_macos")));
+        assert_eq!(super::unsupported_keys("linux"), ("ext.unsupported_os", None));
     }
 
     #[test]

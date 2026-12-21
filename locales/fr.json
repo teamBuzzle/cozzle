@@ -628,6 +628,7 @@
   "ext.about": "Extensions de navigateur au format courant (manifest.json). Ajoutez un dossier, un .zip ou un .crx ; elles tournent dans les onglets de navigateur de cozzle.",
   "ext.about_chromium": "Les onglets Chromium ne les exécutent pas.",
   "ext.unsupported": "Les extensions ne sont pas disponibles sur cette version du système",
+  "ext.unsupported_os": "Les extensions ne sont pas prises en charge sur ce système",
   "graph.action.branch": "Branche",
   "graph.action.commit": "Commit",
   "graph.action.fetch": "Récupérer",

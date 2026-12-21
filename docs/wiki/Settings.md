@@ -210,7 +210,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 ## Extensions
 
-Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). A view shows what an item can read and change before it is added; each row shows it too. An item that needs your consent has **Review** in place of the switch. To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them. See [Browser](Browser.md#extension-compatibility) for what runs where.[^extensions]
+Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). A view shows what an item can read and change before it is added; each row shows it too. An item that needs your consent has **Review** in place of the switch. To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them, and the page says **Extensions aren't supported on this OS**. See [Browser](Browser.md#extension-compatibility) for what runs where.[^extensions]
 
 ## Settings file
 

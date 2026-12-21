@@ -628,6 +628,7 @@
   "ext.about": "Browser-Erweiterungen im üblichen Format (manifest.json). Füge einen Ordner, eine .zip- oder .crx-Datei hinzu; sie laufen in den Browser-Tabs von cozzle.",
   "ext.about_chromium": "Chromium-Tabs führen sie nicht aus.",
   "ext.unsupported": "Erweiterungen sind in dieser Betriebssystemversion nicht verfügbar",
+  "ext.unsupported_os": "Erweiterungen werden auf diesem Betriebssystem nicht unterstützt",
   "graph.action.branch": "Branch",
   "graph.action.commit": "Commit",
   "graph.action.fetch": "Abrufen",

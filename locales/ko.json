@@ -628,6 +628,7 @@
   "ext.about": "manifest.json 형식의 브라우저 확장이에요. 폴더, .zip, .crx를 골라 설치하면 cozzle 브라우저 탭에서 돌아요.",
   "ext.about_chromium": "Chromium 탭에서는 돌지 않아요.",
   "ext.unsupported": "이 운영체제 버전에서는 확장을 쓸 수 없어요",
+  "ext.unsupported_os": "이 운영체제는 확장을 지원하지 않아요",
   "graph.action.branch": "브랜치",
   "graph.action.commit": "커밋",
   "graph.action.fetch": "가져오기",

@@ -628,6 +628,7 @@
   "ext.about": "manifest.json形式のブラウザ機能拡張です。フォルダ、.zip、.crxから追加すると、cozzleのブラウザタブで動きます。",
   "ext.about_chromium": "Chromiumタブでは動きません。",
   "ext.unsupported": "この OS のバージョンでは機能拡張を使用できません",
+  "ext.unsupported_os": "このOSでは機能拡張に対応していません",
   "graph.action.branch": "ブランチ",
   "graph.action.commit": "コミット",
   "graph.action.fetch": "フェッチ",

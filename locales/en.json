@@ -628,6 +628,7 @@
   "ext.about": "Browser extensions in the common format (manifest.json). Pick a folder, .zip or .crx; they run in cozzle's browser tabs.",
   "ext.about_chromium": "Chromium tabs don't run them.",
   "ext.unsupported": "Extensions aren't available on this OS version",
+  "ext.unsupported_os": "Extensions aren't supported on this OS",
   "graph.action.branch": "Branch",
   "graph.action.commit": "Commit",
   "graph.action.fetch": "Fetch",

@@ -628,6 +628,7 @@
   "ext.about": "Extensões de navegador no formato comum (manifest.json). Adicione uma pasta, um .zip ou um .crx; elas rodam nas abas do navegador do cozzle.",
   "ext.about_chromium": "Abas do Chromium não as executam.",
   "ext.unsupported": "Extensões não estão disponíveis nesta versão do sistema",
+  "ext.unsupported_os": "Extensões não são compatíveis com este sistema operacional",
   "graph.action.branch": "Branch",
   "graph.action.commit": "Commit",
   "graph.action.fetch": "Buscar",

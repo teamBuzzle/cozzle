@@ -628,6 +628,7 @@
   "ext.about": "Extensiones de navegador en el formato habitual (manifest.json). Añade una carpeta, un .zip o un .crx; funcionan en las pestañas del navegador de cozzle.",
   "ext.about_chromium": "Las pestañas de Chromium no las ejecutan.",
   "ext.unsupported": "Las extensiones no están disponibles en esta versión del sistema",
+  "ext.unsupported_os": "Las extensiones no son compatibles con este sistema operativo",
   "graph.action.branch": "Rama",
   "graph.action.commit": "Commit",
   "graph.action.fetch": "Traer",

@@ -628,6 +628,7 @@
   "ext.about": "manifest.json 格式的浏览器扩展。从文件夹、.zip 或 .crx 添加后，在 cozzle 的浏览器标签页中运行。",
   "ext.about_chromium": "Chromium 标签页不运行扩展。",
   "ext.unsupported": "此系统版本不支持扩展",
+  "ext.unsupported_os": "此操作系统不支持扩展",
   "graph.action.branch": "分支",
   "graph.action.commit": "提交",
   "graph.action.fetch": "获取",
