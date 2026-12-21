@@ -150,6 +150,8 @@ pub struct SavedSsh {
     pub declined: bool,
     /// `SshLogin::dest` of an `sftp` prompt.
     pub sftp: Option<String>,
+    /// `SshLogin::dest` of a terminal opened with Connect outside that server's remote workspace.
+    pub login: Option<String>,
 }
 
 /// What one tab hands to the next run: unsaved text after a quit, all of it after an update's restart.
@@ -267,7 +269,7 @@ fn to_json(saved: &Saved) -> Value {
                 "spawnedBy": tab.spawned_by,
                 "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
                 "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
-                "ssh": (tab.ssh != SavedSsh::default()).then(|| json!({ "declined": tab.ssh.declined, "sftp": tab.ssh.sftp })),
+                "ssh": (tab.ssh != SavedSsh::default()).then(|| json!({ "declined": tab.ssh.declined, "sftp": tab.ssh.sftp, "login": tab.ssh.login })),
                 "used": tab.used.made.then(|| json!({
                     "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
                 })),
@@ -372,6 +374,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             ssh: SavedSsh {
                                 declined: tab["ssh"]["declined"].as_bool().unwrap_or(false),
                                 sftp: text(&tab["ssh"]["sftp"]),
+                                login: text(&tab["ssh"]["login"]),
                             },
                             grants: tab["grants"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_owned)).collect(),
                             agents: tab["agents"]
@@ -969,7 +972,7 @@ mod tests {
             spawned_by: Some(7),
             grants: vec!["digest".into()],
             agents: vec![(7, "claude"), (9, "no-such-agent")],
-            ssh: SavedSsh { declined: true, sftp: Some("me@box.test:22".into()) },
+            ssh: SavedSsh { declined: true, sftp: Some("me@box.test:22".into()), login: Some("me@box.test:22".into()) },
             used: crate::workspace::Use {
                 made: true,
                 user: false,

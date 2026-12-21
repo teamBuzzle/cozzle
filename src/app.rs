@@ -3531,9 +3531,12 @@ impl CozzleApp {
         copy.title = source.title.clone();
         copy.repo = source.repo.clone();
         copy.browser_session = source.browser_session.clone();
-        let sftp = source.ssh.as_ref().and_then(|s| s.sftp.clone());
-        copy.ssh = sftp.map(|login| crate::workspace::SshTab { sftp: Some(login), ..Default::default() });
-        crate::ssh_auth::clicked(copy.id, copy.ssh.as_ref().and_then(|s| s.sftp.as_ref()));
+        copy.ssh = source.ssh.as_ref().filter(|s| s.own_login().is_some()).map(|s| crate::workspace::SshTab {
+            sftp: s.sftp.clone(),
+            login: s.login.clone(),
+            ..Default::default()
+        });
+        crate::ssh_auth::clicked(copy.id, copy.ssh.as_ref().and_then(|s| s.own_login()));
         self.workspaces[w].tabs.insert(t + 1, copy);
         self.select_tab(w, t + 1);
         self.focus_active(window, cx);
@@ -9466,6 +9469,7 @@ impl CozzleApp {
                             ssh: tab.ssh.as_ref().map(|s| crate::session::SavedSsh {
                                 declined: s.declined,
                                 sftp: s.sftp.as_ref().map(crate::ssh_logins::SshLogin::dest),
+                                login: s.login.as_ref().map(crate::ssh_logins::SshLogin::dest),
                             }).unwrap_or_default(),
                             used: crate::workspace::Use {
                                 user: tab.used.user || tab.browser.as_ref().is_some_and(|b| b.read(cx).touched),
@@ -9703,9 +9707,7 @@ impl CozzleApp {
                 .and_then(|spec| crate::remote::Target::parse(spec).ok())
         };
         let ssh_logins = crate::ssh_logins::load();
-        let sftp_login = |tab: &crate::session::SavedTab| {
-            ssh_logins.iter().find(|l| tab.ssh.sftp.as_ref() == Some(&l.dest())).cloned()
-        };
+        let saved_login = |dest: &Option<String>| ssh_logins.iter().find(|l| dest.as_ref() == Some(&l.dest())).cloned();
         let restorable = |ws: &crate::session::SavedWorkspace| match &ws.remote {
             Some(_) => remote_of(ws).and_then(|t| t.root()).is_some(),
             None => ws.root.is_dir(),
@@ -9731,8 +9733,9 @@ impl CozzleApp {
                     // 그새 지워진 파일의 편집 탭도 되살리지 않되, 저장하지 않은 글이 있으면 되살린다.
                     .filter(|(_, saved)| {
                         saved.kind != TabKind::Subagent
-                            // Without its login an sftp tab would come back as a local shell.
-                            && (saved.ssh.sftp.is_none() || sftp_login(saved).is_some())
+                            // Without its login a tab on a saved login would come back as a local shell.
+                            && (saved.ssh.sftp.is_none() || saved_login(&saved.ssh.sftp).is_some())
+                            && (saved.ssh.login.is_none() || saved_login(&saved.ssh.login).is_some())
                             && (saved.kind != TabKind::Editor
                                 || saved.file.as_ref().is_some_and(|f| f.is_file())
                                 // A remote file is checked when its tab loads.
@@ -9766,7 +9769,8 @@ impl CozzleApp {
                         if saved.ssh != Default::default() {
                             tab.ssh = Some(crate::workspace::SshTab {
                                 declined: saved.ssh.declined,
-                                sftp: sftp_login(saved),
+                                sftp: saved_login(&saved.ssh.sftp),
+                                login: saved_login(&saved.ssh.login),
                                 ..Default::default()
                             });
                         }

@@ -337,7 +337,7 @@ cozzle ssh edit <이름> [--name …] [--host …] [--port …] [--user …] [--
 cozzle ssh remove <이름>
 ```
 
-- `open`은 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
+- `open`은 부른 탭의 워크스페이스에 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
 - `ls`, `get`, `put`은 [파일 탭](Workspaces-and-Tabs-ko.md#서버-파일-주고받기)에서 SFTP로 돌아요. 진행을 지켜보고 멈출 수 있어요. 카드에는 서버와 두 경로, 이미 있는 파일을 어떻게 하는지가 나와요. `--replace`나 `--keep-both`가 없으면 `get`과 `put`은 같은 이름이 있을 때 멈춰요.
 - `get`과 `put`은 워크스페이스 폴더 안에서만 읽고 써요. `.git` 안은 쓰지 않아요. 빈칸이 있는 경로는 따옴표로 감싸요. `~/`는 서버의 홈 폴더예요.
 - `get`과 `put`은 `path`, `files` 개수, `bytes`, 건너뛴 항목(`skipped`)을 출력해요.

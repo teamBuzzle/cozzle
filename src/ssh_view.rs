@@ -181,43 +181,43 @@ impl CozzleApp {
         self.ask_user(Approval { kind: KIND, title, lines }, tab, wanted, cx)
     }
 
-    /// Adds a tab on the login without showing it: a terminal in its home folder's remote workspace, or
-    /// an `sftp` prompt in workspace `w`. Gives the tab's place.
+    /// Adds a tab on the login to workspace `w` without showing it: a terminal, or an `sftp` prompt.
+    /// The terminal stays in the workspace the user works in; only in that server's own remote workspace
+    /// is it a plain tab of the workspace. Gives the tab's place.
     fn add_ssh_tab(
         &mut self,
         login: &SshLogin,
         sftp: bool,
         w: usize,
     ) -> Result<(usize, usize), String> {
-        let w = if sftp { w } else { self.ssh_workspace(login)? };
+        let ws = self.workspaces.get(w).ok_or_else(|| tr("remote.error.invalid").to_owned())?;
+        let is_its_workspace = !sftp && ws.remote.is_some() && login.target().root().is_some_and(|root| root == ws.root);
         let cwd = self.new_tab_dir(w, TabKind::Shell);
         let ws = &mut self.workspaces[w];
-        // A new remote workspace comes with a terminal that has not started.
-        let unused = ws.tabs.iter().position(|t| !sftp && t.ssh.is_none() && t.terminal.is_none() && t.pty.is_none() && t.startup.is_none() && t.kind == TabKind::Shell);
+        // A remote workspace that was just opened comes with a terminal that has not started.
+        let is_unused = |t: &crate::workspace::Tab| {
+            t.ssh.is_none() && t.terminal.is_none() && t.pty.is_none() && t.startup.is_none() && t.kind == TabKind::Shell
+        };
+        let unused = ws.tabs.iter().position(is_unused).filter(|_| is_its_workspace);
         let t = unused.unwrap_or_else(|| {
             ws.tabs.push(crate::workspace::Tab::new(TabKind::Shell, cwd));
             ws.tabs.len() - 1
         });
         ws.open = true;
+        if is_its_workspace {
+            ws.remote_error = None;
+        }
         let tab = &mut ws.tabs[t];
         if sftp {
             tab.title = Some(format!("sftp {}", login.name));
-        } else {
-            ws.remote_error = None;
         }
-        tab.ssh = Some(SshTab { sftp: sftp.then(|| login.clone()), ..Default::default() });
+        let (sftp, login) = match (sftp, is_its_workspace) {
+            (true, _) => (Some(login.clone()), None),
+            (false, false) => (None, Some(login.clone())),
+            (false, true) => (None, None),
+        };
+        tab.ssh = Some(SshTab { sftp, login, ..Default::default() });
         Ok((w, t))
-    }
-
-    fn ssh_workspace(&mut self, login: &SshLogin) -> Result<usize, String> {
-        let invalid = || tr("remote.error.invalid").to_owned();
-        let target = login.target();
-        let root = target.root().ok_or_else(invalid)?;
-        if let Some(w) = self.ws_index(&root) {
-            return Ok(w);
-        }
-        self.workspaces.push(Workspace::open_remote(target).ok_or_else(invalid)?);
-        Ok(self.workspaces.len() - 1)
     }
 
     /// `cozzle ssh list | open | add | edit | remove`. Nothing here answers with a secret. An agent's
@@ -377,7 +377,9 @@ impl CozzleApp {
         let remote = self.workspaces[w].remote.clone();
         let tab = &mut self.workspaces[w].tabs[t];
         let sftp = tab.ssh.as_ref().and_then(|s| s.sftp.clone());
-        let Some(target) = sftp.as_ref().map(SshLogin::target).or(remote) else {
+        let own = tab.ssh.as_ref().and_then(|s| s.own_login()).map(SshLogin::target);
+        let is_plain_remote = own.is_none();
+        let Some(target) = own.or(remote) else {
             return Some(None);
         };
         if let Some(launch) = tab.ssh.as_mut().and_then(|s| s.ready.take()) {
@@ -387,8 +389,8 @@ impl CozzleApp {
             return None;
         }
         if !crate::policy::current().remote_workspaces() {
-            // An sftp tab may be in a local workspace; it shows the reason itself.
-            if sftp.is_none() {
+            // A tab on its own login may be in a local workspace; it shows the reason itself.
+            if is_plain_remote {
                 self.workspaces[w].remote_error = Some(tr("policy.off").to_owned());
             }
             return None;
@@ -456,7 +458,7 @@ impl CozzleApp {
         }
         // A plain remote terminal keeps no state of its own.
         let tab = &mut self.workspaces[w].tabs[t];
-        if tab.terminal.is_some() && tab.ssh.as_ref().is_some_and(|s| s.sftp.is_none()) {
+        if tab.terminal.is_some() && tab.ssh.as_ref().is_some_and(|s| s.own_login().is_none()) {
             tab.ssh = None;
         }
     }
@@ -502,7 +504,7 @@ impl CozzleApp {
         state.declined = false;
         // An agent may type into a tab it made, and a waiting command may be an agent's: ask again.
         if tab.startup.is_none() && tab.spawned_by.is_none() {
-            crate::ssh_auth::clicked(id, state.sftp.as_ref());
+            crate::ssh_auth::clicked(id, state.own_login());
         }
         self.make_terminal(w, t, window, cx);
         self.focus_active(window, cx);
@@ -627,6 +629,32 @@ mod ui_tests {
             assert!(!granted(id, &route), "the card showed another command");
             assert!(!a.ssh_answered(id, None, cx));
             assert!(!granted(id, &route));
+        });
+    }
+}
+
+#[cfg(test)]
+mod connect_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui;
+    use super::SshLogin;
+
+    #[gpui_kit::test]
+    fn connect_opens_the_terminal_in_the_current_workspace(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("ssh-connect-here");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let login = SshLogin { name: "box".into(), host: "box.test".into(), user: "me".into(), port: 22, ..Default::default() };
+        let (before, w, tabs) = app.read(cx, |a, _| (a.workspaces.len(), a.active_workspace, a.workspaces[a.active_workspace].tabs.len()));
+        let opened = app.act(cx, {
+            let login = login.clone();
+            move |a, _, _| a.add_ssh_tab(&login, false, w)
+        });
+        assert_eq!(opened, Ok((w, tabs)), "a new tab at the end of the current workspace");
+        app.read(cx, |a, _| {
+            assert_eq!(a.workspaces.len(), before, "no workspace was added");
+            let ssh = a.workspaces[w].tabs[tabs].ssh.as_ref().expect("an SSH tab");
+            assert_eq!((ssh.login.as_ref(), ssh.sftp.as_ref()), (Some(&login), None));
         });
     }
 }

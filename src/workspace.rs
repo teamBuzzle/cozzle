@@ -170,6 +170,16 @@ pub struct SshTab {
     pub declined: bool,
     /// The login of an `sftp` prompt or a Files tab, or None for a tab of a remote workspace. Saved.
     pub sftp: Option<crate::ssh_logins::SshLogin>,
+    /// The login of a terminal opened with Connect in a workspace that is not that server's remote
+    /// workspace, so it stays where the user works. Saved.
+    pub login: Option<crate::ssh_logins::SshLogin>,
+}
+
+impl SshTab {
+    /// The saved login this tab signs in with, if it names one itself.
+    pub fn own_login(&self) -> Option<&crate::ssh_logins::SshLogin> {
+        self.sftp.as_ref().or(self.login.as_ref())
+    }
 }
 
 impl Tab {
