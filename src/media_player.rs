@@ -45,9 +45,10 @@ impl Player {
         let view = crate::browser::build_view(|builder| page(builder, &file, report), None, window, cx)?;
         #[cfg(windows)]
         let view = {
-            let mut context = wry::WebContext::new(folder());
+            let folder = folder();
+            let mut context = wry::WebContext::new(folder.clone());
             let builder = page(wry::WebViewBuilder::new_with_web_context(&mut context), &file, report);
-            crate::browser::bounded(|| WebView::build(builder, window, cx))?
+            crate::browser::bounded(folder.as_deref(), || WebView::build(builder, window, cx))?
         };
         #[cfg(target_os = "macos")]
         allow_full_screen(&view);

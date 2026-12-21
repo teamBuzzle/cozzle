@@ -4855,13 +4855,18 @@ thread_local! {
 
 #[cfg(target_os = "windows")]
 impl BoundedWait {
-    const MILLISECONDS: u32 = 20_000;
+    /// Another process's browser holds the data folder: with other options WebView2 never answers.
+    const HELD_FOLDER_MS: u32 = 20_000;
+    /// The folder is free, so nothing should hang; the first start on a cold machine can still take
+    /// well over 20 s. Only a WebView2 that is broken in some other way reaches this.
+    const FREE_FOLDER_MS: u32 = 120_000;
 
-    fn start() -> Self {
+    fn start(folder: Option<&std::path::Path>) -> Self {
         use windows::Win32::UI::WindowsAndMessaging::SetTimer;
         WAIT_IS_OVER.set(false);
         // SAFETY: a timer of this thread without a window; the callback is a plain function.
-        let timer = unsafe { SetTimer(None, 0, Self::MILLISECONDS, Some(Self::end)) };
+        let limit = if browser_holds(folder) { Self::HELD_FOLDER_MS } else { Self::FREE_FOLDER_MS };
+        let timer = unsafe { SetTimer(None, 0, limit, Some(Self::end)) };
         TIMER.set(timer);
         Self { timer }
     }
@@ -4899,11 +4904,29 @@ impl Drop for BoundedWait {
     }
 }
 
-/// Runs `build`, which makes a web view, and gives up when WebView2 does not answer.
+/// Whether a running WebView2 browser holds the data `folder`. Chromium keeps `EBWebView\lockfile`
+/// open and lets nobody else write it; the file is gone once that browser ends.
+#[cfg(target_os = "windows")]
+fn browser_holds(folder: Option<&std::path::Path>) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    folder.is_some_and(|folder| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(folder.join("EBWebView").join("lockfile"))
+            .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    })
+}
+
+/// Runs `build`, which makes a web view on the data `folder`, and gives up when WebView2 does not answer.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn bounded(build: impl FnOnce() -> wry::Result<WebView>) -> wry::Result<WebView> {
+pub(crate) fn bounded(
+    folder: Option<&std::path::Path>,
+    build: impl FnOnce() -> wry::Result<WebView>,
+) -> wry::Result<WebView> {
     #[cfg(target_os = "windows")]
-    let wait = BoundedWait::start();
+    let wait = BoundedWait::start(folder);
+    #[cfg(not(target_os = "windows"))]
+    let _ = folder;
     let view = build();
     #[cfg(target_os = "windows")]
     if wait.is_over() && view.is_err() {
@@ -4948,12 +4971,12 @@ pub(crate) fn build_view(
         let at = match contexts.iter().position(|(s, _)| s.as_deref() == session) {
             Some(at) => at,
             None => {
-                contexts.push((session.map(str::to_owned), wry::WebContext::new(folder)));
+                contexts.push((session.map(str::to_owned), wry::WebContext::new(folder.clone())));
                 contexts.len() - 1
             }
         };
         let builder = configure(wry::WebViewBuilder::new_with_web_context(&mut contexts[at].1));
-        bounded(|| WebView::build(builder, window, cx))
+        bounded(folder.as_deref(), || WebView::build(builder, window, cx))
     });
     #[cfg(target_os = "linux")]
     if view.is_ok() {
@@ -5250,6 +5273,25 @@ mod tests {
         SearchEngine, address_to_url, base64_decode, fit, origin_of, page_favicon, page_message,
         same_origin,
     };
+
+    /// The short wait is only for a folder another browser holds; a free one may take long to start.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_folder_counts_as_held_only_while_its_lockfile_is_open() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 1;
+        let folder = std::env::temp_dir().join(format!("cozzle-held-{}", std::process::id()));
+        let lockfile = folder.join("EBWebView").join("lockfile");
+        std::fs::create_dir_all(lockfile.parent().expect("has a parent")).unwrap();
+        assert!(!super::browser_holds(Some(&folder)), "no lockfile");
+        // As the browser opens it.
+        let held = std::fs::OpenOptions::new().write(true).create(true).share_mode(FILE_SHARE_READ).open(&lockfile);
+        assert!(super::browser_holds(Some(&folder)));
+        drop(held);
+        assert!(!super::browser_holds(Some(&folder)), "left behind, not held");
+        assert!(!super::browser_holds(None));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn page_cursor_messages_set_the_app_cursor() {
