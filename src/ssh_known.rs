@@ -3,8 +3,11 @@
 //!
 //! Such a connection gets an empty known-hosts file of its own, so ssh asks about every host key, with
 //! the fingerprint in its question (`asked_key`). The app answers with the fingerprint it trusts, which
-//! ssh compares with the key it got. ssh then writes that key into the file (`accepted`).
+//! ssh compares with the key it got. ssh then writes that key into the file (`accepted`), and the app copies
+//! it into the user's own file (`copy_accepted`), as ssh does elsewhere: otherwise the user's ssh would ask
+//! about the host as a new one whenever the saved secret can't be used, such as while the vault is locked.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
@@ -32,6 +35,22 @@ impl KnownHosts {
             .filter(|e| !e.marked)
             .map(|e| e.key)
             .find(|key| fingerprint_of(key).as_deref() == Some(fingerprint))
+    }
+
+    /// Adds the lines ssh wrote for the key it accepted with `fingerprint` to `to`, the user's own file.
+    pub fn copy_accepted(&self, fingerprint: &str, to: &Path) -> std::io::Result<()> {
+        let text = std::fs::read_to_string(&self.0)?;
+        let lines: String = entries(&text)
+            .filter(|e| !e.marked && fingerprint_of(&e.key).as_deref() == Some(fingerprint))
+            .map(|e| format!("{}\n", e.line))
+            .collect();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        // A last line without its end would run into the new one.
+        let ends = std::fs::read(to).ok().is_none_or(|had| had.is_empty() || had.ends_with(b"\n"));
+        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(to)?;
+        file.write_all(format!("{}{lines}", if ends { "" } else { "\n" }).as_bytes())
     }
 }
 
@@ -74,21 +93,22 @@ pub fn asked_key(question: &str) -> Option<(&str, &str)> {
 }
 
 /// One line of a known-hosts file.
-struct Entry {
+struct Entry<'a> {
     /// `@revoked` or `@cert-authority`.
     marked: bool,
     revoked: bool,
     /// `type base64`.
     key: String,
+    line: &'a str,
 }
 
-fn entries(text: &str) -> impl Iterator<Item = Entry> + '_ {
+fn entries(text: &str) -> impl Iterator<Item = Entry<'_>> + '_ {
     text.lines().filter(|l| !l.starts_with('#')).filter_map(|line| {
         let mut words = line.split_whitespace().peekable();
         let marker = words.next_if(|w| w.starts_with('@'));
         // After the host names.
         let (kind, blob) = (words.nth(1)?, words.next()?);
-        Some(Entry { marked: marker.is_some(), revoked: marker == Some("@revoked"), key: format!("{kind} {blob}") })
+        Some(Entry { marked: marker.is_some(), revoked: marker == Some("@revoked"), key: format!("{kind} {blob}"), line })
     })
 }
 
@@ -199,6 +219,13 @@ pub fn in_users_files(login: &SshLogin, resolved: &Resolved, kind: &str, fingerp
     Some(compare(&lines, kind, fingerprint))
 }
 
+/// The file the user's ssh adds a host it trusts to: the first of its known-hosts files. None for `none` and
+/// for a file only ssh could find out.
+pub fn users_file(resolved: &Resolved) -> Option<PathBuf> {
+    let first = resolved.all("userknownhostsfile").flat_map(split_files).next()?;
+    resolve(&first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +310,32 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(owner("known-x-1"), None);
         assert_eq!(owner("ask-12.sock"), None);
+    }
+
+    /// What ssh wrote for the key the app trusted reaches the user's own file, so that their ssh knows the
+    /// host when the saved secret can't be used, and tells a changed key from a new one.
+    #[test]
+    fn the_accepted_key_goes_into_the_users_file() {
+        let dir = std::env::temp_dir().join(format!("cozzle known copy {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = dir.join("known hosts");
+        let config = format!("userknownhostsfile {} {}\n", mine.display(), dir.join("second").display());
+        assert_eq!(users_file(&Resolved::parse(&config)).as_deref(), Some(mine.as_path()));
+        for none in ["userknownhostsfile none\n", "userknownhostsfile ~/kh\n", ""] {
+            assert_eq!(users_file(&Resolved::parse(none)), None, "{none}");
+        }
+
+        let known = KnownHosts::new(&dir, "fedcba9876543210").unwrap();
+        std::fs::write(known.path(), format!("@revoked [h]:2222 {A}\n[h]:2222 {B}\n|1|x=|y= {A}\n")).unwrap();
+        known.copy_accepted(&print(A), &mine).unwrap();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), format!("|1|x=|y= {A}\n"), "made, with that key only");
+        std::fs::write(&mine, format!("other {B}")).unwrap();
+        known.copy_accepted(&print(A), &mine).unwrap();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), format!("other {B}\n|1|x=|y= {A}\n"));
+        known.copy_accepted("SHA256:none", &mine).unwrap();
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), format!("other {B}\n|1|x=|y= {A}\n"), "nothing accepted");
+        drop(known);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

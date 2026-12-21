@@ -259,13 +259,20 @@ impl CozzleApp {
             let login = ssh_logins::load().into_iter().find(|l| l.name == name);
             login.ok_or_else(|| tr("ssh.error.gone").to_owned())
         };
+        // Only the user can unlock the vault, so a sign-in that needs it says so now, not after a card.
+        let find_usable = || {
+            find().and_then(|login| match login.has_secret() && !crate::logins::unlocked() {
+                true => Err(tr("logins.vault.locked").to_owned()),
+                false => Ok(login),
+            })
+        };
         let change = match args.word(1) {
             Some("list") | None => return Answer::Now(Ok(ssh_logins::list_json())),
-            Some("open") => match find() {
+            Some("open") => match find_usable() {
                 Ok(login) => return self.open_ssh_for_agent(login, args, caller, me, reply, window, cx),
                 Err(error) => return Answer::Now(Err(error)),
             },
-            Some("ls" | "get" | "put") => match find() {
+            Some("ls" | "get" | "put") => match find_usable() {
                 Ok(login) => return self.files_for_agent(login, args, me, reply, window, cx),
                 Err(error) => return Answer::Now(Err(error)),
             },
@@ -618,6 +625,26 @@ mod ui_tests {
     use super::super::test_ui;
     use super::{Ask, SshLogin, card_text, tr};
     use crate::ssh_auth::{granted, test_route};
+
+    /// Nobody can unlock the vault for an agent: a command whose sign-in needs it fails before any card,
+    /// instead of waiting for one and then signing in without the saved secret.
+    #[gpui_kit::test]
+    fn a_locked_vault_fails_at_once(cx: &mut TestAppContext) {
+        let name = concat!(module_path!(), "::a_locked_vault_fails_at_once");
+        let Some(home) = crate::test_home::isolated(name) else { return };
+        std::fs::create_dir_all(home.join(".config/cozzle")).unwrap();
+        let login = serde_json::json!([{ "name": "prod", "host": "127.0.0.1", "port": 2222, "user": "me", "method": "password" }]);
+        std::fs::write(home.join(".config/cozzle/ssh-logins.json"), login.to_string()).unwrap();
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let app = test_ui::open_app(cx, &[&work]);
+        let me = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        crate::logins::fake_store::LOCKED.set(true);
+        for args in [&["ssh", "open", "prod"][..], &["ssh", "open", "prod", "--sftp"], &["ssh", "ls", "prod"], &["ssh", "get", "prod", "a"]] {
+            assert_eq!(app.command(cx, Some(me), args), Err(tr("logins.vault.locked").to_owned()), "{args:?}");
+        }
+        assert!(app.read(cx, |a, _| a.asks.is_empty()), "no card");
+    }
 
     #[gpui_kit::test]
     fn allow_counts_only_for_the_route_and_command_on_the_card(cx: &mut TestAppContext) {

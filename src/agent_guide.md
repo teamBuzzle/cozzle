@@ -138,6 +138,7 @@ To work on a server the user saved (Settings > Terminal > SSH logins), run `cozz
 - `open`, `ls`, `get`, `put`, `add`, `edit` and `remove` each wait for the user's approval. To copy many files, name their folder once. Keep one tab per server instead of opening it again. If declined, stop and ask the user.
 - Use `ssh open`, not a typed `ssh host`, because typed ssh gets no saved login.
 - When the terminal asks for a password, passphrase or code, or a card shows a host key, leave it to the user with `cozzle notify`. Never type a secret or turn off host key checks.
+- Linux and Windows: while saved logins are locked, `open`, `ls`, `get` and `put` of a login with a saved secret fail at once ("Saved logins are locked"). Ask the user with `cozzle notify` to unlock them (Settings > Terminal > SSH logins), then run the same command again. Never ask for the master password.
 - If the user gave you credentials to save, pass them only on stdin: `printf '%s' "$PASSWORD" | cozzle ssh add --name <name> --host <host> --user <user> --password-stdin` (with `--key <file>` it is the passphrase).
 </ssh_logins>
 

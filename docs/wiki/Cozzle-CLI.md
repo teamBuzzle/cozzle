@@ -345,6 +345,7 @@ cozzle ssh remove <name>
 - `get` and `put` print the `path`, the number of `files` and `bytes`, and what was `skipped`.
 - `open`, `ls`, `get`, `put`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
 - Other commands that start a saved login, such as `tab new` or `tab select` in a remote workspace, ask in the same way.
+- On Linux and Windows, while saved logins are locked, `open`, `ls`, `get` and `put` of a login with a saved secret stop at once with "Saved logins are locked", without a card. Unlock them in Settings → Terminal → **SSH logins**, then run the command again.
 - With `--key`, `--password-stdin` gives the key's passphrase. Secrets in arguments are refused.
 - Changing the host, port, user or method needs the secret again.
 - `cozzle ssh` does not run in containers.[^ssh-auth]

@@ -678,6 +678,9 @@ mod broker {
         stored: Option<Stored>,
         /// The fingerprint the app answered ssh with, if it does not report keys.
         accepted: Option<String>,
+        /// The user's own known-hosts file, which lacks the `accepted` key. It gets the key once ssh wrote
+        /// it (`note_accepted_key`).
+        users_file: Option<PathBuf>,
         /// When the secret was handed over.
         used: Option<Instant>,
         /// ssh said it is signed in.
@@ -802,6 +805,7 @@ mod broker {
             known,
             stored: ASKS_AT_EVERY_READ.then_some(stored),
             accepted: None,
+            users_file: None,
             used: None,
             signed_in: false,
             note: None,
@@ -1357,11 +1361,29 @@ mod broker {
                 return no;
             }
         }
+        let users_file = (known == Known::New).then(|| ssh_known::users_file(&resolved)).flatten();
         with_conn(id, |c| {
             c.trusted = true;
             c.accepted = Some(fingerprint.to_owned());
+            c.users_file = users_file;
         });
         json!({ "answer": fingerprint })
+    }
+
+    /// ssh wrote the key it accepted into the connection's own file before it asks for a secret or signs in.
+    /// The user's own file gets it too, as ssh adds a key it was told to trust there elsewhere.
+    fn note_accepted_key(id: &str) {
+        with_conn(id, |c| {
+            let (Some(known), Some(fingerprint)) = (&c.known, &c.accepted) else { return };
+            if c.host_key.is_none() {
+                let key = known.accepted(fingerprint);
+                c.host_key = key.map(|key| HostKey { key, fingerprint: fingerprint.clone() });
+            }
+            if let Some(to) = c.users_file.take() {
+                // As ssh: a file it cannot write only means that the user's ssh asks again.
+                known.copy_accepted(fingerprint, &to).ok();
+            }
+        });
     }
 
     fn refused(login: &SshLogin) -> Value {
@@ -1372,13 +1394,7 @@ mod broker {
     fn give_secret(id: &str, login: &SshLogin) -> Value {
         // Taken first, so it goes also when the secret is not given.
         let kept = with_conn(id, |c| c.stored.take()).flatten();
-        // ssh wrote the key it accepted into its file before it signs in.
-        with_conn(id, |c| {
-            if let (Some(known), Some(fingerprint), None) = (&c.known, &c.accepted, &c.host_key) {
-                let key = known.accepted(fingerprint);
-                c.host_key = key.map(|key| HostKey { key, fingerprint: fingerprint.clone() });
-            }
-        });
+        note_accepted_key(id);
         let Some((key, trusted, used, tab)) =
             with_conn(id, |c| (c.host_key.clone(), c.trusted, c.used.is_some(), c.tab))
         else {
@@ -1474,6 +1490,8 @@ mod broker {
 
     /// ssh says that the connection `id` is signed in.
     fn signed_in(id: &str) {
+        // A login without a secret asked for none.
+        note_accepted_key(id);
         if with_conn(id, |c| c.what) == Some(Use::Files) {
             // Nothing rides on it: only a terminal leads background commands.
             with_conn(id, |c| c.signed_in = true);
@@ -1844,6 +1862,7 @@ mod broker {
                 known: None,
                 stored: Some(stored),
                 accepted: None,
+                users_file: None,
                 used: None,
                 signed_in: false,
                 note: None,
@@ -1896,6 +1915,7 @@ mod broker {
                     known: None,
                     stored: None,
                     accepted: None,
+                    users_file: None,
                     used: None,
                     signed_in: false,
                     note: None,
@@ -1948,6 +1968,7 @@ mod broker {
                 known: None,
                 stored: None,
                 accepted: None,
+                users_file: None,
                 used: None,
                 signed_in: false,
                 note: None,
