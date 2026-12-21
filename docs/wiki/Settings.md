@@ -179,7 +179,7 @@ To install a server:
 | New tab screen size | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |
 | Open new-window links in default browser | Off | When off, a link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. When on, it opens in the operating system's default browser |
-| Browser engine | System web view | System web view or Chromium, for tabs opened after the next start. Macs with Apple silicon only. With Chromium chosen, **Chromium engine** shows the download size and has **Download**, **Remove** and **Licenses**. Key `browser.engine`. See [Browser](Browser.md#chromium-tabs-optional) |
+| Browser engine | System web view | System web view or Chromium, for tabs opened after the next start. Chromium is the real engine, downloaded when you ask, not a changed user agent; extensions and passkeys don't run in it. Macs with Apple silicon only. With Chromium chosen, **Chromium engine** shows the download size and has **Download**, **Remove** and **Licenses**. Key `browser.engine`. See [Browser](Browser.md#chromium-tabs-optional) |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
 | Lock saved logins after | 15 minutes | Linux and Windows. How long the vault stays open without a sign-in, fill or save: 15 minutes, 1 hour, 4 hours, or **Only on quit, sleep or screen lock**. Unlock the vault to change it. Key `browser.loginVaultLock` (`"15m"`, `"1h"`, `"4h"`, `"quit"`). All projects only; a longer time written into the file has no effect until you choose it here or allow `cozzle settings set` on the request card. With the vault locked, `cozzle settings set` shortens the time only in the file. `cozzle settings get browser.loginVaultLock` prints the time in use. See [Browser](Browser.md#saved-logins) |
@@ -210,7 +210,7 @@ cozzle has no plug-in system for its own code. You can add these three kinds of 
 
 ## Extensions
 
-Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). A view shows what an item can read and change before it is added; each row shows it too. An item that needs your consent has **Review** in place of the switch. To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them. See [Browser](Browser.md#extensions-and-user-scripts).[^extensions]
+Install, turn on, turn off and delete browser extensions (folder, `.zip`, `.crx`) and user scripts (`.user.js`). A view shows what an item can read and change before it is added; each row shows it too. An item that needs your consent has **Review** in place of the switch. To delete one, click **Delete** and confirm with **Confirm Remove**. Extensions run on macOS 15.4 or later and on Windows; the Linux web view cannot load them, and the page says **Extensions aren't supported on this OS**. See [Browser](Browser.md#extension-compatibility) for what runs where.[^extensions]
 
 ## Settings file
 

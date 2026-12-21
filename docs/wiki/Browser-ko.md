@@ -166,7 +166,7 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 
 ## 확장과 사용자 스크립트
 
-[설정](Settings-ko.md#확장) → **확장**에서 설치하고, 켜고 끄고, 지워요. 설치하기 전에 이름과 읽고 바꿀 수 있는 사이트를 보여 줘요. 비밀번호도 포함돼요. **추가**나 **취소**를 누르세요. 에이전트는 부탁만 할 수 있어요.[^extensions]
+여기서 말하는 확장은 흔히 쓰는 WebExtension 형식의 브라우저 확장이에요. `manifest.json`이 든 폴더로, Chromium 기반 브라우저용 확장과 같은 형식이에요. 앱 전체가 아니라 cozzle 브라우저 탭 안에서 돌아요. [설정](Settings-ko.md#확장) → **확장**에서 설치하고, 켜고 끄고, 지워요. 설치하기 전에 이름과 읽고 바꿀 수 있는 사이트를 보여 줘요. 비밀번호도 포함돼요. **추가**나 **취소**를 누르세요. 에이전트는 부탁만 할 수 있어요.[^extensions]
 
 | 종류 | 설치 | 적용 |
 |---|---|---|
@@ -182,6 +182,22 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 - 설치본은 `~/.config/cozzle/extensions/`, `~/.config/cozzle/userscripts/`에 두고, 꺼 둔 목록은 `~/.config/cozzle/extensions.json`에 적어요.
 
 에이전트는 `cozzle browser extensions`로 목록을 보고, 추가·허용·끄기·삭제를 부탁할 수 있어요. 결정은 내가 해요. 페이지가 예상과 다르게 보이면 켜 둔 확장부터 확인하세요.
+
+### 확장 호환성
+
+cozzle에는 확장 스토어가 없어요. 확장 파일은 직접 구해요. 압축을 푼 폴더, `.zip`, 묶은 `.crx` 파일 중 하나예요. cozzle은 확장을 업데이트하지 않아요. 새 버전을 설치하면 옛 것을 바꿔요. **추가**를 누르면 확장은 `manifest.json`이 요청한 권한과 사이트를 모두 받아요.
+
+cozzle은 확장을 탭의 엔진에 넘기고, 자체 확장 API를 더하지 않아요. 그래서 확장이 부르는 API를 엔진이 지원하면 동작해요. 엔진에 없는 API를 부르면 확장 안에서 실패해요.
+
+| 어디서 | 엔진 | 확장 |
+|---|---|---|
+| macOS 15.4 이상 | 시스템 웹뷰(WebKit) | WebKit의 WebExtension 기능으로 돌아요. **열기**로 툴바 팝업을 띄워요 |
+| macOS 15.4 미만 | 시스템 웹뷰(WebKit) | 돌지 않아요 |
+| Windows | 시스템 웹뷰(WebView2, Chromium 기반) | WebView2 프로필에서 돌아요. 툴바 팝업은 없어요 |
+| Linux | 시스템 웹뷰(WebKitGTK) | 돌지 않아요 |
+| [Chromium 탭](#chromium-탭-선택)(Apple 실리콘 Mac) | Chromium | 돌지 않아요 |
+
+사용자 스크립트는 이 표의 모든 경우에 돌아요.
 
 ## 개발자 도구
 
@@ -260,6 +276,8 @@ cozzle browser draw clear
 ## Chromium 탭 (선택)
 
 Apple 실리콘 Mac에서는 새 브라우저 탭을 시스템 웹뷰 대신 Chromium으로 열 수 있어요. 기본값은 시스템 웹뷰예요. 직접 고르기 전에는 아무것도 내려받지 않아요.
+
+사용자 에이전트 글자만 바꾼 것이 아니라, cozzle이 내려받은 실제 Chromium 엔진이 페이지를 열어요. Chromium 탭의 페이지에서는 `navigator.userAgent`에 `Chrome/<버전>`, `navigator.userAgentData.brands`에 `Chromium`이 보이고 `window.chrome`이 있어요. Intel Mac, Windows, Linux에는 이 설정이 보이지 않아요.
 
 1. **설정 → 브라우저**에서 **브라우저 엔진**을 **Chromium**으로 바꿔요. 아래에 용량이 보여요. 141 MB를 내려받고 디스크 361 MB를 써요.
 2. **내려받기**를 눌러요. cozzle이 공식 빌드 서버에서 엔진을 받고, 압축을 풀기 전에 검사해요.
