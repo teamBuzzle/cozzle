@@ -185,7 +185,7 @@ cozzle은 명령을 보낸 터미널 앞에 있는 에이전트의 모드를 직
 
 | 에이전트 | 권한 확인 없이 도는 것으로 보는 때 |
 |---|---|
-| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 아직 `bypassPermissions`일 때. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요 |
+| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 아직 `bypassPermissions`이고 그 뒤에 기록된 도구 호출이 없을 때(Claude Code는 권한 방식을 바꾼 순간에 기록하지 않아서, 그보다 오래된 기록은 지난 값일 수 있어요). `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요 |
 | Codex | 세션 기록의 마지막 차례가 승인 없음, 샌드박스 없음(`danger-full-access`)일 때 |
 
 그 모드를 벗어나면(예: Claude Code에서 Shift+Tab) 다음 명령부터 다시 물어요. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있어요.
