@@ -220,6 +220,18 @@ impl CozzleApp {
         Ok((w, t))
     }
 
+    /// The server's remote workspace for the login (file list, search, Git), opened if needed.
+    fn ssh_workspace(&mut self, login: &SshLogin) -> Result<usize, String> {
+        let invalid = || tr("remote.error.invalid").to_owned();
+        let target = login.target();
+        let root = target.root().ok_or_else(invalid)?;
+        if let Some(w) = self.ws_index(&root) {
+            return Ok(w);
+        }
+        self.workspaces.push(Workspace::open_remote(target).ok_or_else(invalid)?);
+        Ok(self.workspaces.len() - 1)
+    }
+
     /// `cozzle ssh list | open | add | edit | remove`. Nothing here answers with a secret. An agent's
     /// changes and starts always ask.
     pub(super) fn ssh_command(
@@ -233,7 +245,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let secret = secret.map(|mut s| zeroize::Zeroizing::new(std::mem::take(&mut s.password)));
-        let usage = "ssh list | open <name> [--sftp] [--focus] | add --name N --host H --user U \
+        let usage = "ssh list | open <name> [--sftp | --remote] [--focus] | add --name N --host H --user U \
                      [--port P] [--jump J] (--password-stdin | --key FILE [--password-stdin] | --agent-key) \
                      | edit <name> [same options] | remove <name> | ls | get | put <name> ...";
         if !crate::policy::current().saved_logins() {
@@ -320,7 +332,7 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let (sftp, focus) = (args.has("--sftp"), args.has("--focus"));
+        let (sftp, focus, remote) = (args.has("--sftp"), args.has("--focus"), args.has("--remote"));
         let (caller, me) = (self.caller_id(caller), self.caller_id(me));
         let (reply, waits) = (reply.clone(), reply.clone());
         let target = login.target();
@@ -342,7 +354,10 @@ impl CozzleApp {
             }
             let opened = this.update_in(cx, |this, window, cx| {
                 let at = caller.and_then(|id| this.find_tab(id));
-                let home = at.map_or(this.active_workspace, |(w, _)| w);
+                let home = match remote && !sftp {
+                    true => this.ssh_workspace(&login)?,
+                    false => at.map_or(this.active_workspace, |(w, _)| w),
+                };
                 let (w, t) = this.add_ssh_tab(&login, sftp, home)?;
                 let tab = &mut this.workspaces[w].tabs[t];
                 tab.spawned_by = me;
