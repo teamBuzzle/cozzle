@@ -653,8 +653,12 @@ mod connect_tests {
         assert_eq!(opened, Ok((w, tabs)), "a new tab at the end of the current workspace");
         app.read(cx, |a, _| {
             assert_eq!(a.workspaces.len(), before, "no workspace was added");
-            let ssh = a.workspaces[w].tabs[tabs].ssh.as_ref().expect("an SSH tab");
+            let tab = &a.workspaces[w].tabs[tabs];
+            let ssh = tab.ssh.as_ref().expect("an SSH tab");
             assert_eq!((ssh.login.as_ref(), ssh.sftp.as_ref()), (Some(&login), None));
+            // The server's folder reports (OSC 7) must not become the tab's local folder.
+            assert!(tab.shows_server(false), "a login tab in a local workspace shows the server");
+            assert!(!a.workspaces[w].tabs[0].shows_server(false), "a local shell does not");
         });
     }
 }

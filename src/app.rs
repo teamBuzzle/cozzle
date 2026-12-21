@@ -4754,8 +4754,9 @@ impl CozzleApp {
             for (key, value) in launch.env {
                 options = options.with_env(key, value);
             }
-            // sftp keeps the project folder, for its local files.
-            if remote.is_some() {
+            // sftp keeps the project folder, for its local files. A terminal on a login starts nowhere local.
+            let is_login_terminal = tab.ssh.as_ref().is_some_and(|s| s.login.is_some());
+            if remote.is_some() || is_login_terminal {
                 options = options.with_cwd(WorkingDirectory::Home);
             }
         } else if let Some(shell) = shell {
@@ -5245,7 +5246,7 @@ impl CozzleApp {
         };
         match event {
             // A remote shell reports remote paths; they must not point local features at local files.
-            TerminalEvent::CwdChanged if self.workspaces[workspace].remote.is_some() => return,
+            TerminalEvent::CwdChanged if self.workspaces[workspace].tabs[index].shows_server(self.workspaces[workspace].remote.is_some()) => return,
             TerminalEvent::CwdChanged => {
                 if let Some(cwd) = terminal.read(cx).cwd() {
                     self.workspaces[workspace].tabs[index].cwd = cwd.to_path_buf();
