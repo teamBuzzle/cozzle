@@ -20,7 +20,8 @@ for name in good bad; do
   cp "$root/build.rs" "$dir/"
   cp "$root/.cargo/config.toml" "$dir/.cargo/"
   cp "$root/assets/macos/Info.plist" "$dir/assets/macos/"
-  printf '[package]\nname = "cozzle"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\ndep = { path = "../dep" }\n' > "$dir/Cargo.toml"
+  # build.rs embeds the Windows icon with embed-resource, so the tiny package needs it too.
+  printf '[package]\nname = "cozzle"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\ndep = { path = "../dep" }\n[build-dependencies]\nembed-resource = "3"\n' > "$dir/Cargo.toml"
 done
 printf '[package]\nname = "dep"\nversion = "0.0.0"\nedition = "2024"\n' > "$tmp/dep/Cargo.toml"
 : > "$tmp/dep/src/lib.rs"

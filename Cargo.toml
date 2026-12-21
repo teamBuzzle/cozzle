@@ -129,6 +129,10 @@ shot = ["gpui-cn/test-support"]
 # `--features chromium-engine,cef/dox` type-checks without them.
 chromium-engine = ["dep:cef"]
 
+# The Windows icon and version info in both programs (`build.rs`). Already in Cargo.lock through gpui.
+[build-dependencies]
+embed-resource = "3"
+
 # `rustix` opens files below an open folder without following links (`safe_dir`). Already in Cargo.lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
