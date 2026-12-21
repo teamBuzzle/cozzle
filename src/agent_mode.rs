@@ -19,8 +19,8 @@ pub fn skips_prompts(agent: &str, pid: u32) -> bool {
     match agent {
         crate::agent_cli::CLAUDE => {
             let args = crate::sessions::process_args(pid).unwrap_or_default();
-            let lines = claude_transcript(pid).map(|t| crate::subagents::tail_lines(&t, TAIL)).unwrap_or_default();
-            claude_skips(&args, &lines)
+            let lines = claude_transcript(pid).map(|t| crate::subagents::tail_lines(&t, TAIL));
+            claude_skips(&args, lines.as_deref())
         }
         crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
             .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, TAIL))),
@@ -45,29 +45,24 @@ fn bound_to(info: &Value, pid: u32, written_ms: u64) -> bool {
     info["pid"].as_u64() == Some(u64::from(pid)) && started.is_some_and(|at| at <= written_ms)
 }
 
-/// Claude Code bypasses only when it was started in the bypass mode (a mode set in a settings file, or a launch
-/// that only allows switching to it, does not count) and its transcript's newest mode is still that mode.
-fn claude_skips(args: &[String], transcript: &[Value]) -> bool {
+/// Claude Code bypasses when it was started in the bypass mode (a mode set in a settings file, or a launch that
+/// only allows switching to it, does not count), its live transcript is known, and that transcript shows no
+/// newer mode the user switched to.
+// Accepted tradeoff: Claude Code logs a mode with each prompt and in a metadata block it appends now and then, not
+// at the moment the user switches (Shift+Tab). So right after leaving the mode, requests can pass at once until
+// the new mode is logged.
+fn claude_skips(args: &[String], transcript: Option<&[Value]>) -> bool {
     const BYPASS: &str = "bypassPermissions";
     let started = args.iter().enumerate().any(|(i, arg)| match arg.as_str() {
         "--dangerously-skip-permissions" => true,
         "--permission-mode" => args.get(i + 1).is_some_and(|m| m == BYPASS),
         other => other.strip_prefix("--permission-mode=") == Some(BYPASS),
     });
-    // Claude Code writes its mode with each prompt and in a metadata block it appends now and then, not when
-    // the user switches mode (seen in Claude Code 2.x transcripts: the block lands between tool calls at no fixed
-    // point). So a mode older than the newest tool call may be stale; then the card shows.
-    let newest = |found: &dyn Fn(&Value) -> bool| transcript.iter().rposition(found);
-    let Some(at) = newest(&|line| line["permissionMode"].is_string()) else {
+    let Some(transcript) = transcript else {
         return false;
     };
-    let tool_after = newest(&|line| is_tool_use(line)).is_some_and(|tool| tool > at);
-    started && transcript[at]["permissionMode"] == BYPASS && !tool_after
-}
-
-fn is_tool_use(line: &Value) -> bool {
-    line["type"] == "assistant"
-        && line["message"]["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "tool_use"))
+    let left = transcript.iter().rev().find_map(|line| line["permissionMode"].as_str()).is_some_and(|m| m != BYPASS);
+    started && !left
 }
 
 /// The newest turn runs with no approvals and no sandbox.
@@ -89,27 +84,24 @@ mod tests {
     }
 
     #[test]
-    fn claude_needs_the_launch_and_its_transcript() {
+    fn claude_follows_the_launch_until_the_user_leaves_the_mode() {
         let mode = |m: &str| json!({"type": "permission-mode", "permissionMode": m});
         let turn = |m: &str| json!({"type": "user", "permissionMode": m});
-        let other = json!({"type": "assistant"});
-        let bypass = [turn("default"), mode("bypassPermissions"), other.clone()];
+        let tool = json!({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}});
+        let bypass = [turn("default"), mode("bypassPermissions"), tool.clone()];
         for line in [
             "claude --permission-mode bypassPermissions",
             "claude --permission-mode=bypassPermissions",
             "claude --dangerously-skip-permissions",
         ] {
-            assert!(claude_skips(&args(line), &bypass), "{line}");
+            assert!(claude_skips(&args(line), Some(&bypass)), "{line}");
+            // No mode logged yet: the launch decides.
+            assert!(claude_skips(&args(line), Some(std::slice::from_ref(&tool))), "{line}");
             // The user switched to another mode.
-            assert!(!claude_skips(&args(line), &[mode("bypassPermissions"), turn("acceptEdits")]), "{line}");
-            assert!(!claude_skips(&args(line), std::slice::from_ref(&other)), "{line}");
+            assert!(!claude_skips(&args(line), Some(&[mode("bypassPermissions"), turn("acceptEdits")])), "{line}");
+            // No transcript bound to the live process.
+            assert!(!claude_skips(&args(line), None), "{line}");
         }
-        // A tool call after the newest mode: the user may have switched since.
-        let tool = json!({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}});
-        let stale = [mode("bypassPermissions"), tool.clone()];
-        assert!(!claude_skips(&args("claude --dangerously-skip-permissions"), &stale));
-        let fresh = [tool, mode("bypassPermissions")];
-        assert!(claude_skips(&args("claude --dangerously-skip-permissions"), &fresh));
         // A session that started asking never counts, whatever a record says.
         for line in [
             "claude --allow-dangerously-skip-permissions",
@@ -117,7 +109,7 @@ mod tests {
             "claude --permission-mode",
             "claude",
         ] {
-            assert!(!claude_skips(&args(line), &bypass), "{line}");
+            assert!(!claude_skips(&args(line), Some(&bypass)), "{line}");
         }
     }
 
