@@ -363,21 +363,25 @@ fn parse_lsof(text: &str) -> Vec<PathBuf> {
 /// 세션 정보가 가리키는 기록 파일. 폴더 이름을 바꾸는 설정이 있어도 찾게,
 /// 계산한 자리에 없으면 `projects/*/<세션>.jsonl`을 찾아본다.
 pub fn claude_pid_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
-    let id = info["sessionId"].as_str().filter(|id| safe_id(id))?;
-    let claude = claude_dir(&home_dir()?);
-    let dir = info["cwd"].as_str().map_or(cwd, Path::new);
-    let file = format!("{id}.jsonl");
-    let path = claude_project_dir(&claude, dir).join(&file);
+    let path = claude_own_session(info, cwd)?;
     if path.is_file() {
         return Some(path);
     }
-    fs::read_dir(claude.join("projects"))
+    let file = path.file_name()?.to_owned();
+    fs::read_dir(claude_dir(&home_dir()?).join("projects"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path().join(&file))
         .find(|p| p.is_file())
         .or(Some(path))
+}
+
+/// Where the session info's transcript belongs (the project folder of its `cwd`), without searching other folders.
+pub fn claude_own_session(info: &Value, cwd: &Path) -> Option<PathBuf> {
+    let id = info["sessionId"].as_str().filter(|id| safe_id(id))?;
+    let dir = info["cwd"].as_str().map_or(cwd, Path::new);
+    Some(claude_project_dir(&claude_dir(&home_dir()?), dir).join(format!("{id}.jsonl")))
 }
 
 /// 프로세스의 실행 인자(공백으로 나눈 것). 세션 번호처럼 공백이 없는 값을 찾는 데만 쓴다.

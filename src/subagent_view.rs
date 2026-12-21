@@ -228,7 +228,7 @@ impl CozzleApp {
     }
 
     /// The agent in front of the terminal (`agent_cli` id), its pid and working folder.
-    fn tab_agent_process(
+    pub(super) fn tab_agent_process(
         tab: &crate::workspace::Tab,
         terminal: &Entity<TerminalState>,
         cx: &App,

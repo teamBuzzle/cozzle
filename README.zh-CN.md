@@ -314,7 +314,7 @@ cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中
 
 **cozzle 从不把已保存的密码交给代理。** 在 macOS 上，密码保存在钥匙串中，条目归保存它的应用所有。在 Linux 和 Windows 上，以同一用户身份运行的任何程序都能读取系统的密码存储，所以 cozzle 把登录信息放在自己的保险库里，加密保存，用主密码解锁。代理可以在完全匹配的网站上填入登录信息，但不会拿到密码；通行密钥请求只有你能发起。你允许的扩展或用户脚本可以读取其运行页面上填入的内容，代理请求你添加的也不例外。（[详情](docs/wiki/Browser.md#saved-logins)）
 
-**代理权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）
+**代理权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）代理这样运行时，它自己的 shell 本来就能做的文件、Git 和拉取请求操作，cozzle 不再重复询问，并逐条记在通知里。设置、已保存的登录信息和浏览器数据仍会询问。（[详情](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode)）
 
 **代理读到的内容一律当作数据。** 网页、文件、终端输出和其他代理的输出里，可能藏着为操纵代理而写的文字。cozzle 的指南要求代理只听你的指示，遇到来自内容的请求，先问你再行动。（[详情](docs/wiki/Security-and-Privacy.md#content-that-agents-read)）
 

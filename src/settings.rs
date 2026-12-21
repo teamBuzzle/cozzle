@@ -151,6 +151,9 @@ pub struct Settings {
     pub scrollback: &'static str,
     /// cozzle 터미널에서 연 Claude Code·Codex를 권한 확인 없이 돌린다. 기본은 끔이고, 파일에 켜 둔 값은 따른다.
     pub bypass_permissions: bool,
+    /// Allows at once cozzle's requests an agent could carry out from its own shell anyway, while that agent
+    /// runs without permission prompts (`approval::Approval::shell`).
+    pub bypass_auto_allow: bool,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
     /// 터미널을 앱과 따로 도는 호스트에 띄워 앱을 다시 켜도(업데이트·충돌) 셸과 프로그램이 살아 있게 한다. 화면에 없는 설정.
@@ -629,6 +632,7 @@ const WORKSPACE_KEYS: &[&str] = &[
 /// 권한 확인 생략은 끄기만, 붙여넣기·닫기 확인은 켜기만 받는다.
 const SAFER_ONLY: &[(&str, bool)] = &[
     ("bypassPermissions", false),
+    ("bypassAutoAllow", false),
     ("terminalPasteWarning", true),
     ("terminalConfirmClose", true),
     ("browser.agentLoginConfirm", true),
@@ -1074,6 +1078,7 @@ impl Settings {
             start_dir: pick(&value["terminalStartDir"], START_DIRS),
             scrollback: pick(&value["terminalScrollback"], SCROLLBACK),
             bypass_permissions: flag("bypassPermissions", false),
+            bypass_auto_allow: flag("bypassAutoAllow", true),
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
             container_image: text(&value["containerImage"]),
@@ -1233,6 +1238,7 @@ impl Settings {
         // Two maps: one `json!` with every key exceeds the macro recursion limit.
         let mut more = json!({
             "browserSafeRendering": self.browser_safe_rendering,
+            "bypassAutoAllow": self.bypass_auto_allow,
             "editorVimMode": self.editor_vim_mode,
             "gitHosts": self.git_hosts,
         });

@@ -278,6 +278,32 @@ pub(super) fn access(words: &[&str]) -> Result<Access, String> {
 /// Key prefix of `ask_first`.
 const APPROVE_KEY: &str = "cozzle-approve:";
 
+/// `ask_first` requests (by the audit name, `what`) for what an agent's own shell could do as well: files, Git,
+/// `gh`, the media tools and language server installs. An agent that runs without permission prompts gets them
+/// at once (`Approval::shell`). Everything else keeps asking: settings and approvals, the browser and its
+/// data, saved logins, notifications, updates, typing into other tabs, the debugged program, trusting a folder.
+const SHELL_CAN: &[&str] = &[
+    "git ",
+    "pr ",
+    "files ",
+    "media ",
+    "worktree ",
+    "language install",
+    "language retry",
+];
+
+fn shell_can(what: &str) -> bool {
+    SHELL_CAN.iter().any(|prefix| what.starts_with(prefix))
+}
+
+/// Requests whose action posts its own "used a command" notice when it runs (`run_git_job`, `pr_action`), so
+/// an allowance without a card adds no second one.
+const NOTIFIES_ITSELF: &[&str] = &["git ", "pr "];
+
+fn notifies_itself(what: &str) -> bool {
+    NOTIFIES_ITSELF.iter().any(|prefix| what.starts_with(prefix))
+}
+
 impl CozzleApp {
     /// Runs `run` only after the user allows it on the request card. Nothing runs when the user declines,
     /// does not answer in time, or the command that asked is gone. `run` must check its subject again,
@@ -297,17 +323,26 @@ impl CozzleApp {
     ) -> Answer {
         let root = caller.tab().and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
         let by = caller.clone();
+        let shell = shell_can(&what);
+        let notice = (shell && !notifies_itself(&what)).then(|| lines.clone());
         let audit = move |decision: &str| {
             by.record(root.as_deref(), "cli.approval", json!({ "what": what, "decision": decision }));
         };
         let asking = reply.clone();
-        let approval = Approval { kind: APPROVE_KEY, title, lines };
+        let approval = Approval { kind: APPROVE_KEY, title, lines, shell };
         let decision = self.ask_user(approval, caller.tab(), move || !asking.is_closed(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = match decision.await {
-                Decision::Allowed | Decision::AllowedForTab => {
-                    audit("allowed_once");
-                    match this.update_in(cx, |this, window, cx| caller.acts(|| run(this, &reply, window, cx))) {
+                decision @ (Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode) => {
+                    let by_mode = decision == Decision::AllowedByMode;
+                    audit(if by_mode { "allowed_by_mode" } else { "allowed_once" });
+                    let ran = this.update_in(cx, |this, window, cx| {
+                        if let Some(lines) = notice.as_deref().filter(|_| by_mode) {
+                            this.note_allowed_by_mode(caller.tab(), lines, cx);
+                        }
+                        caller.acts(|| run(this, &reply, window, cx))
+                    });
+                    match ran {
                         Ok(Answer::Now(result)) => result,
                         _ => return,
                     }
@@ -613,7 +648,36 @@ mod ui_tests {
 #[cfg(test)]
 mod tests {
     // Not a glob: it would bring in the UI library's own `test`.
-    use super::{Access, COMMANDS, access};
+    use super::{Access, COMMANDS, access, notifies_itself, shell_can};
+
+    #[test]
+    fn only_what_a_shell_could_do_skips_the_card() {
+        for what in ["git push", "git reset", "pr merge", "files trash", "files replace", "media remove", "worktree merge"] {
+            assert!(shell_can(what), "{what}");
+        }
+        for what in [
+            "settings set bypassPermissions",
+            "settings unset auditLog",
+            "browser clear-data",
+            "browser session delete",
+            "browser login delete",
+            "browser extensions disable",
+            "browser engine use chromium",
+            "notifications clear",
+            "tab input-log",
+            "tab new --container",
+            "update install",
+            "language trust",
+            "language local",
+            "debug watch",
+            "action run quit",
+        ] {
+            assert!(!shell_can(what), "{what}");
+        }
+        // One notice per action: Git and pull requests post their own.
+        assert!(notifies_itself("git push") && notifies_itself("pr create"));
+        assert!(!notifies_itself("files trash") && !notifies_itself("worktree merge"));
+    }
 
     #[test]
     fn every_command_has_one_class_and_unknown_ones_are_refused() {

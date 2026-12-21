@@ -441,11 +441,11 @@ cozzle settings set terminalTheme light --scope workspace
 cozzle settings unset terminalFontSize
 ```
 
-Some changes wait for you on the request card, which shows the old and new value and the file. The command ends without a change when you choose **Deny** or do not answer for 10 minutes. Agents cannot answer the card.
+Some changes wait for you on the request card, which shows the old and new value and the file. The command ends without a change when you choose **Deny** or do not answer for 10 minutes. Agents cannot answer the card. Settings always ask this way, also for an agent that runs without permission prompts ([why](AI-Agents.md#skip-cozzles-cards-in-that-mode)).
 
 | Asks you | Settings |
 |---|---|
-| When it weakens a safeguard | `bypassPermissions` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
+| When it weakens a safeguard | `bypassPermissions` or `bypassAutoAllow` on; `terminalPasteWarning`, `terminalConfirmClose`, `browser.agentLoginConfirm`, `updateCheck`, `auditLog`, `systemNotifications` or `notifyNeedsInput` off; `editorFormatOnSave` on; `containerNetwork` other than `off`; a lower `checkpointLimit` |
 | Every change | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.engine`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | Never | All other settings, and making a safeguard stricter |
 

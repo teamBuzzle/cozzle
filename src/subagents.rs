@@ -1335,7 +1335,7 @@ fn first_json(path: &Path) -> Option<Value> {
 }
 
 /// 기록 끝 `max` 바이트의 JSON 줄들. 중간에서 잘린 첫 줄은 버린다.
-fn tail_lines(path: &Path, max: u64) -> Vec<Value> {
+pub fn tail_lines(path: &Path, max: u64) -> Vec<Value> {
     let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };

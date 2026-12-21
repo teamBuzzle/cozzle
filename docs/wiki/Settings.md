@@ -62,7 +62,7 @@ A project file comes with the repository, so someone else can write it. cozzle l
 |---|---|
 | Any value | Terminal font, size, weight, line height, color theme, cursor shape, cursor blink, copy on select, bell, scroll speed, new tab folder, scrollback; browser search engine, new tab viewport size, zoom; usage gauge; commit info for the cursor line; problems at the end of the line |
 | Managed by your organization | A row your organization's policy fixes shows the enforced value, cannot be changed, and says **Managed by your organization**. The policy wins over both files. See [For organizations](For-Organizations.md) |
-| Safer value only | Run without permission prompts can only be turned off. Confirm multi-line paste, confirm close while running and ask before agents use saved logins can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
+| Safer value only | Run without permission prompts and Allow agents without permission prompts at once can only be turned off. Confirm multi-line paste, confirm close while running and ask before agents use saved logins can only be turned on. Changing them the other way with **Save to project** on saves for all projects, removes the project value, and shows **Saved for all projects** |
 | All projects only | Language, shell and shell arguments, new tab start page, new-window links, safe rendering, prevent sleep while working, container image and container network, system notifications and their kinds, sound and grouping, check for updates automatically and its time, shortcuts, extensions |
 
 - Keys that are not accepted are ignored, and a notification tells you. A file that cannot be read is ignored as a whole, and Settings does not overwrite it.
@@ -97,6 +97,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 | Setting | Default | Description |
 |---|---|---|
 | Run without permission prompts | Off | Runs Claude Code and Codex typed in cozzle terminals without permission prompts. Applies from the next start, also in open terminals. See [AI agents](AI-Agents.md#skip-permission-prompts) |
+| Allow agents without permission prompts at once | On | While an agent runs without permission prompts, cozzle allows its file, Git and pull request requests without a card and lists them in Notifications. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
 | Codex skill | — | **Install** or **Update** puts the cozzle guide skill in `~/.codex/skills/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#what-cozzle-adds) |
 | Gemini CLI extension | — | **Install**, **Update** or **Remove** the cozzle note in `~/.gemini/extensions/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#other-terminal-agents) |
 | Agents | — | Each agent cozzle recognizes, what it supports for it (Status, Notifications, Resume, cozzle guide, Skip prompts) and whether it is installed. See [AI agents](AI-Agents.md#other-terminal-agents) |
@@ -222,6 +223,7 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
   "terminalTheme": "dark",
   "terminalShell": null,
   "bypassPermissions": false,
+  "bypassAutoAllow": true,
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",

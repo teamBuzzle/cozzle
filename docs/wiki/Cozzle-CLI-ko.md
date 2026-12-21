@@ -439,11 +439,11 @@ cozzle settings set terminalTheme light --scope workspace
 cozzle settings unset terminalFontSize
 ```
 
-몇몇 변경은 요청 카드에서 먼저 물어요. 카드에는 이전 값, 새 값, 파일이 나와요. **거부**를 누르거나 10분 동안 답하지 않으면 바꾸지 않고 끝나요. 에이전트는 이 카드에 답할 수 없어요.
+몇몇 변경은 요청 카드에서 먼저 물어요. 카드에는 이전 값, 새 값, 파일이 나와요. **거부**를 누르거나 10분 동안 답하지 않으면 바꾸지 않고 끝나요. 에이전트는 이 카드에 답할 수 없어요. 권한 확인 없이 도는 에이전트가 바꿔도 설정은 늘 이렇게 물어요([이유](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기)).
 
 | 묻는 때 | 설정 |
 |---|---|
-| 보호를 약하게 할 때 | `bypassPermissions` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
+| 보호를 약하게 할 때 | `bypassPermissions`·`bypassAutoAllow` 켜기, `terminalPasteWarning`·`terminalConfirmClose`·`browser.agentLoginConfirm`·`updateCheck`·`auditLog`·`systemNotifications`·`notifyNeedsInput` 끄기, `editorFormatOnSave` 켜기, `containerNetwork`를 `off`가 아닌 값으로, `checkpointLimit` 줄이기 |
 | 바꿀 때마다 | `language`, `terminalShell`, `terminalShellArgs`, `containerImage`, `gitHosts`, `editorAgent`, `browser.engine`, `browser.externalLinks`, `browser.startPage`, `auditLogPath`, `updateHour`, `updateLater` |
 | 묻지 않음 | 나머지 설정, 보호를 더 엄격하게 하는 변경 |
 

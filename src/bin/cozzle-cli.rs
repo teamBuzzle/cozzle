@@ -1207,10 +1207,7 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     let Ok(value) = serde_json::from_slice::<Value>(&input) else {
         return;
     };
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
-    #[cfg(unix)]
-    pids.push(std::os::unix::process::parent_id());
+    let pids = hook_callers(ppid);
     if let Some(event) = agent_hooks::normalize(agent, &value, agent_hooks::tail)
         && let Some(dir) = sessions::statusline_dir()
     {
@@ -1353,17 +1350,34 @@ fn remote_git(args: &[String]) -> ExitCode {
 }
 
 /// `agent-hook [<Claude Code pid>]`: 훅 입력을 읽어 탭 상태 파일을 고친다. 오류는 모두 숨긴다.
+/// The agent processes a hook record belongs to: the pid the hook command names (`$PPID`, the agent) only when
+/// it is really our parent or our parent's parent, then our parent (the agent, when its shell ran us in its
+/// place). Any process can run this command and name another agent; it must not write records for it.
+fn hook_callers(named: Option<&str>) -> Vec<u32> {
+    let named = named.and_then(|p| p.parse::<u32>().ok());
+    #[cfg(unix)]
+    {
+        let parent = std::os::unix::process::parent_id();
+        let grandparent = i32::try_from(parent).ok().and_then(process_info::parent);
+        let mut pids: Vec<u32> = named.filter(|p| *p == parent || Some(*p) == grandparent).into_iter().collect();
+        pids.push(parent);
+        pids
+    }
+    // ponytail: no ancestry check off Unix yet, so no pid at all; read the Toolhelp snapshot if Windows needs it.
+    #[cfg(not(unix))]
+    {
+        let _ = named;
+        Vec::new()
+    }
+}
+
 fn agent_hook(ppid: Option<&str>) {
     let mut input = Vec::new();
     let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
     let Ok(value) = serde_json::from_slice::<Value>(&input) else {
         return;
     };
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut pids: Vec<u32> = ppid.and_then(|p| p.parse().ok()).into_iter().collect();
-    // 셸이 이 명령으로 바로 바뀌었으면 우리 부모가 Claude Code다.
-    #[cfg(unix)]
-    pids.push(std::os::unix::process::parent_id());
+    let pids = hook_callers(ppid);
     // An older process resumed on a session a newer one owns writes nothing to the shared record.
     let superseded = value["session_id"]
         .as_str()
@@ -1694,6 +1708,16 @@ fn guide_file(name: &str, text: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_records_go_only_to_our_own_callers() {
+        let parent = std::os::unix::process::parent_id();
+        // Not an ancestor: a forged pid writes nothing for that process.
+        assert_eq!(hook_callers(Some("999999999")), [parent]);
+        assert_eq!(hook_callers(None), [parent]);
+        assert_eq!(hook_callers(Some(&parent.to_string())), [parent, parent]);
+    }
 
     #[test]
     fn other_agent_requests_never_allow_unanswered() {

@@ -473,20 +473,21 @@ impl CozzleApp {
             &[("agent", &self.asker(caller_id, cx)), ("id", &target), ("title", &super::approval::card_text(&label))],
         );
         let front = (self.agent_in(target, cx), self.front(target, cx));
-        let approval = Approval { kind: TAB_INPUT_KEY, title, lines: vec![shown] };
+        // Another tab may hold a remote session or another agent, which the asking agent's shell cannot reach.
+        let approval = Approval { kind: TAB_INPUT_KEY, title, lines: vec![shown], shell: false };
         let asking = reply.clone();
         let decision = self.ask_user(approval, caller_id, move || !asking.is_closed(), cx);
         cx.spawn(async move |this, cx| {
             let decision = decision.await;
             let result = this.update(cx, |this, cx| match decision {
                 // What the user saw on the card no longer holds.
-                Decision::Allowed | Decision::AllowedForTab
+                Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode
                     if !crate::policy::current().agent_tab_input() || (this.agent_in(target, cx), this.front(target, cx)) != front =>
                 {
                     audit("changed");
                     Err(format!("tab {target} changed while the request waited; nothing was typed"))
                 }
-                Decision::Allowed | Decision::AllowedForTab => {
+                Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode => {
                     let for_tab = decision == Decision::AllowedForTab;
                     if let Some(caller) = caller_id.filter(|_| for_tab) {
                         this.allow_tab(caller, target);

@@ -342,11 +342,17 @@ impl CozzleApp {
                     lines.extend(files.iter().map(|f| format!("{} {}", f.status, f.path)));
                     let title = tr_args("app.ask.card_restore", &[("agent", &this.asker(Some(tab), cx))]);
                     let asking = reply.clone();
-                    let approval = Approval { kind: "cozzle-checkpoint:", title, lines };
+                    // The agent could write the files back from its own shell.
+                    let approval = Approval { kind: "cozzle-checkpoint:", title, lines, shell: true };
                     this.ask_user(approval, Some(tab), move || !asking.is_closed(), cx)
                 });
                 let Ok(decision) = decision else { return };
                 match decision.await {
+                    Decision::AllowedByMode => {
+                        let lines = [format!("checkpoint restore {}", checkpoint.id)];
+                        this.update(cx, |this, cx| this.note_allowed_by_mode(Some(tab), &lines, cx)).ok();
+                        asked = Some(files);
+                    }
                     Decision::Allowed | Decision::AllowedForTab => asked = Some(files),
                     Decision::Denied => break "the user declined the restore".to_owned(),
                     Decision::Unanswered => break "not answered".to_owned(),

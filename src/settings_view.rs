@@ -139,6 +139,7 @@ const SECTIONS: &[Section] = &[
         advanced: false,
         rows: &[
             ("bypassPermissions", "app.settings.bypass"),
+            ("bypassAutoAllow", "app.settings.bypass_auto_allow"),
             ("keepAwake", "app.settings.keep_awake"),
             ("auditLog", "app.settings.audit_log"),
             (CODEX_SKILL, "app.settings.codex_skill"),
@@ -1196,6 +1197,14 @@ impl CozzleApp {
                 Some(tr("app.settings.bypass_detail")),
                 s.bypass_permissions,
                 |s| s.bypass_permissions = !s.bypass_permissions,
+                cx,
+            ),
+            "bypassAutoAllow" => self.flip(
+                key,
+                title,
+                Some(tr("app.settings.bypass_auto_allow_detail")),
+                s.bypass_auto_allow,
+                |s| s.bypass_auto_allow = !s.bypass_auto_allow,
                 cx,
             ),
             "auditLog" => self.flip(
