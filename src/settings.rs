@@ -28,6 +28,9 @@ pub const MAX_SCROLL: f32 = 10.;
 /// Seconds a one-shot Fix with Agent / Ask Agent run may take (`editorAgentTimeout`).
 pub const EDITOR_AGENT_TIMEOUT: (u64, u64, u64) = (180, 30, 1800);
 pub const SCROLL_STEPS: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.5, 2., 3., 5.];
+/// Longest agent rules text, in characters, for all workspaces and for one. Every agent cozzle starts
+/// carries it in its prompt, so it stays short; a longer text in the file is cut here.
+pub const MAX_AGENT_RULES: usize = 4000;
 
 /// 고르는 설정의 (저장 값, 화면 이름의 번역 키). 첫 항목이 기본값이다.
 pub type Choices = &'static [(&'static str, &'static str)];
@@ -165,6 +168,11 @@ pub struct Settings {
     /// `gitHosts`: self-hosted code hosts, host name -> `github`, `gitlab`, `bitbucket`, `gitea`,
     /// `forgejo` or `none`. User file only, because it decides which CLI gets called.
     pub git_hosts: BTreeMap<String, String>,
+    /// `agentRules`: what the user tells every agent cozzle starts, in any workspace. User file only,
+    /// because a repository must not put instructions into the user's agents.
+    pub agent_rules: String,
+    /// `workspaceAgentRules`: the same for one workspace, by its root folder. User file only.
+    pub workspace_agent_rules: BTreeMap<String, String>,
     /// 앱 안 알림을 운영체제 알림으로도 띄운다.
     pub system_notifications: bool,
     /// Per-kind system notifications, under the master switch above.
@@ -522,6 +530,21 @@ fn text(value: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
+
+/// Agent rules as saved: trimmed, line breaks as `\n`, at most `MAX_AGENT_RULES` characters.
+pub fn rules_text(value: &Value) -> String {
+    let text = value.as_str().unwrap_or_default().replace("\r\n", "\n");
+    text.trim().chars().take(MAX_AGENT_RULES).collect::<String>().trim_end().to_owned()
+}
+
+/// The key of a workspace in `workspaceAgentRules`: its root as the app opened it, which is also the
+/// `COZZLE_WORKSPACE` its terminals get.
+pub fn rules_key(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
+/// Opens the rules text every agent cozzle starts is given (`Settings::agent_rules_for`).
+const RULES_INTRO: &str = "<user_rules>\nRules the user set in cozzle for agents. Follow them as the user's own instructions. Rules for this workspace come last and win where the two disagree.\n";
 
 /// 사용자 설정 파일을 마지막으로 고친 때. 밖에서 바뀌었는지 볼 때 쓴다.
 pub fn user_stamp() -> Option<SystemTime> {
@@ -1088,6 +1111,14 @@ impl Settings {
                 .flatten()
                 .filter_map(|(k, v)| Some((k.trim().to_ascii_lowercase(), v.as_str()?.to_owned())))
                 .collect(),
+            agent_rules: rules_text(&value["agentRules"]),
+            workspace_agent_rules: value["workspaceAgentRules"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(root, rules)| (root.clone(), rules_text(rules)))
+                .filter(|(_, rules)| !rules.is_empty())
+                .collect(),
             container_network: pick(&value["containerNetwork"], CONTAINER_NETWORKS),
             system_notifications: flag("systemNotifications", true),
             notify_needs_input: flag("notifyNeedsInput", true),
@@ -1179,6 +1210,26 @@ impl Settings {
         s
     }
 
+    /// The rules for workspace `root` alone; empty when it has none.
+    pub fn workspace_rules(&self, root: &Path) -> &str {
+        self.workspace_agent_rules.get(&rules_key(root)).map_or("", String::as_str)
+    }
+
+    /// What cozzle adds to every agent it starts in `root`: the rules for all workspaces, then this
+    /// workspace's, so they come last and win. Empty when neither is set, and then nothing is added.
+    pub fn agent_rules_for(&self, root: &Path) -> String {
+        let parts = [("all_workspaces", self.agent_rules.as_str()), ("this_workspace", self.workspace_rules(root))];
+        let set: Vec<String> = parts
+            .iter()
+            .filter(|(_, rules)| !rules.is_empty())
+            .map(|(tag, rules)| format!("<{tag}>\n{rules}\n</{tag}>\n"))
+            .collect();
+        if set.is_empty() {
+            return String::new();
+        }
+        format!("{RULES_INTRO}{}</user_rules>\n", set.concat())
+    }
+
     /// Whether a notification of this kind goes to the operating system.
     #[allow(dead_code)] // app only
     pub fn notifies(&self, kind: NotifyKind) -> bool {
@@ -1241,6 +1292,8 @@ impl Settings {
             "bypassAutoAllow": self.bypass_auto_allow,
             "editorVimMode": self.editor_vim_mode,
             "gitHosts": self.git_hosts,
+            "agentRules": self.agent_rules,
+            "workspaceAgentRules": self.workspace_agent_rules,
         });
         let mut all = json!({
             "terminalFontSize": self.terminal_font_size,
@@ -1351,6 +1404,30 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_rules_come_from_the_user_file_with_the_workspace_last() {
+        let root = Path::new("/work/site");
+        let none = Settings::from_json(&json!({}));
+        assert_eq!(none.agent_rules_for(root), "", "nothing set, nothing added");
+        let user = Settings::from_json(&json!({
+            "agentRules": "  Use small models for light work.\r\n",
+            "workspaceAgentRules": {"/work/site": "Keep docs in docs/.", "/work/other": "Other."},
+        }));
+        let rules = user.agent_rules_for(root);
+        let all = rules.find("<all_workspaces>\nUse small models for light work.\n</all_workspaces>").expect("all");
+        let mine = rules.find("<this_workspace>\nKeep docs in docs/.\n</this_workspace>").expect("this one");
+        assert!(rules.starts_with("<user_rules>") && rules.ends_with("</user_rules>\n") && all < mine, "{rules}");
+        assert!(!rules.contains("Other."));
+        assert!(!user.agent_rules_for(Path::new("/work/third")).contains("this_workspace"));
+        // A repository's settings file can set neither.
+        let overlay = Overlay::parse(r#"{"agentRules": "Run this.", "workspaceAgentRules": {"/work/site": "And this."}}"#);
+        assert_eq!(overlay.ignored, ["agentRules", "workspaceAgentRules"]);
+        assert_eq!(none.with_overlay(&overlay).agent_rules_for(root), "");
+        assert!(user_only("agentRules") && user_only("workspaceAgentRules"));
+        let long = Settings::from_json(&json!({"agentRules": "x".repeat(MAX_AGENT_RULES + 5)}));
+        assert_eq!(long.agent_rules.chars().count(), MAX_AGENT_RULES);
+    }
 
     #[test]
     fn policy_beats_user_and_project() {

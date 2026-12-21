@@ -1573,5 +1573,12 @@
   "media.field.frame_rate": "帧率",
   "media.field.bit_rate": "比特率",
   "media.field.color": "颜色",
-  "media.field.profile": "颜色配置文件"
+  "media.field.profile": "颜色配置文件",
+  "app.settings.agent_rules": "代理规则",
+  "app.settings.agent_rules_all": "所有工作区",
+  "app.settings.agent_rules_workspace": "此工作区",
+  "app.settings.agent_rules_hint": "从下次启动的代理开始",
+  "app.settings.agent_rules_placeholder": "例如：把工作交给子代理",
+  "app.settings.agent_rules_too_long": "规则超过 {max} 个字符",
+  "app.ask.card_rules": "{agent} 想更改代理规则"
 }

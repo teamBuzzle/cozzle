@@ -396,6 +396,9 @@ cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
+cozzle agent rules          # 에이전트 규칙: all, this_workspace, in_use(시작할 때 에이전트가 받는 글)
+cozzle agent rules set [--all] < rules.md # 이 워크스페이스 규칙(--all: 모든 워크스페이스)을 표준 입력으로 바꿔요. 먼저 물어요
+cozzle agent rules clear [--all] # 규칙을 지워요. 먼저 물어요
 ```
 
 `agent config`의 열: `tool`(에이전트 ID: claude·codex·gemini·opencode·cursor-agent·amp·aider·copilot·qwen·goose·crush·kiro-cli), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.

@@ -1573,5 +1573,12 @@
   "media.field.frame_rate": "프레임 속도",
   "media.field.bit_rate": "비트레이트",
   "media.field.color": "색상",
-  "media.field.profile": "색상 프로파일"
+  "media.field.profile": "색상 프로파일",
+  "app.settings.agent_rules": "에이전트 규칙",
+  "app.settings.agent_rules_all": "모든 워크스페이스",
+  "app.settings.agent_rules_workspace": "이 워크스페이스",
+  "app.settings.agent_rules_hint": "다음에 시작하는 에이전트부터",
+  "app.settings.agent_rules_placeholder": "예: 작업은 서브에이전트에 맡기기",
+  "app.settings.agent_rules_too_long": "규칙이 {max}자보다 길어요",
+  "app.ask.card_rules": "{agent}가 에이전트 규칙을 바꾸려 해요"
 }

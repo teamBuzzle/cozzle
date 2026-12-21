@@ -1573,5 +1573,12 @@
   "media.field.frame_rate": "Frame rate",
   "media.field.bit_rate": "Bit rate",
   "media.field.color": "Color",
-  "media.field.profile": "Color profile"
+  "media.field.profile": "Color profile",
+  "app.settings.agent_rules": "Agent rules",
+  "app.settings.agent_rules_all": "All workspaces",
+  "app.settings.agent_rules_workspace": "This workspace",
+  "app.settings.agent_rules_hint": "For agents started next",
+  "app.settings.agent_rules_placeholder": "e.g. Delegate work to subagents",
+  "app.settings.agent_rules_too_long": "Rules are longer than {max} characters",
+  "app.ask.card_rules": "{agent} wants to change agent rules"
 }

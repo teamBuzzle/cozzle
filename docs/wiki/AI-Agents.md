@@ -165,6 +165,21 @@ Agents read the same list with `cozzle agents`.
 
 The [Agent section](Side-Panels.md#agent) of the right panel shows, for each agent found on your computer or in the project, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
 
+## Give every agent your rules
+
+Write rules once in **Settings → Agent → Agent rules**, and every agent you start in cozzle gets them. Use it for how you want work done, for example "delegate work to subagents" or "keep docs in `docs/`", also in folders that are not code repositories.
+
+| Field | Applies to |
+|---|---|
+| All workspaces | Every agent cozzle starts |
+| This workspace | Agents started in the workspace in view; added after the rules for all workspaces, so they win where the two disagree |
+
+- cozzle adds the rules when it starts Claude Code, Codex, Qwen Code or Goose, through the same channel as its own note (`<user_rules>`). Other agents don't get them.
+- A change reaches agents you start next. Running sessions keep what they got.
+- Each field holds up to 4,000 characters. Empty fields add nothing.
+- The rules live only in your `~/.config/cozzle/settings.json` (`agentRules`, `workspaceAgentRules`). A project's `.cozzle/settings.json` can't set them, so a repository can't put instructions into your agents.
+- Agents read the rules with `cozzle agent rules`. When an agent changes them (`cozzle agent rules set`), cozzle shows you the old and new text and waits for your answer. See [Cozzle CLI](Cozzle-CLI.md).
+
 ## Skip permission prompts
 
 [Settings](Settings.md#agent) → Agent → **Run without permission prompts**. It is **off** by default. If your `~/.config/cozzle/settings.json` already says `"bypassPermissions": true`, that stays.

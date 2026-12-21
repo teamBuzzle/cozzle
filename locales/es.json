@@ -1573,5 +1573,12 @@
   "media.field.frame_rate": "Fotogramas por segundo",
   "media.field.bit_rate": "Tasa de bits",
   "media.field.color": "Color",
-  "media.field.profile": "Perfil de color"
+  "media.field.profile": "Perfil de color",
+  "app.settings.agent_rules": "Reglas para agentes",
+  "app.settings.agent_rules_all": "Todos los espacios de trabajo",
+  "app.settings.agent_rules_workspace": "Este espacio de trabajo",
+  "app.settings.agent_rules_hint": "Para los próximos agentes",
+  "app.settings.agent_rules_placeholder": "p. ej., delegar el trabajo en subagentes",
+  "app.settings.agent_rules_too_long": "Las reglas superan los {max} caracteres",
+  "app.ask.card_rules": "{agent} quiere cambiar las reglas para agentes"
 }

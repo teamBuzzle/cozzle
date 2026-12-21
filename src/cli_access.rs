@@ -49,6 +49,10 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("agent config", Read),
         ("agent list", Read),
         ("agent sessions", Read),
+        // Changing them changes what every agent started later is told.
+        ("agent rules", Read),
+        ("agent rules set", Asks),
+        ("agent rules clear", Asks),
         ("git", Read),
         ("git status", Read),
         ("git log", Read),

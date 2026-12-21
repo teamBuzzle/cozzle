@@ -70,6 +70,9 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("open", &["--line", "--focus"]),
     ("diagnostics", &["--file", "--severity"]),
     ("settings", &["--scope"]),
+    // The CLI puts the rules it read on standard input in `--text`.
+    ("agent rules set", &["--all", "--text"]),
+    ("agent rules clear", &["--all"]),
     ("media set", &["--replace-for-good"]),
     ("media remove", &["--replace-for-good", "--drop-hdr"]),
     ("git", &["--repo"]),
@@ -155,6 +158,7 @@ const THIRD_WORD: &[(&str, &[&str])] = &[
     ("browser extensions", &["install", "enable", "disable", "remove"]),
     ("browser session", &["delete"]),
     ("browser engine", &["status", "use", "install", "remove"]),
+    ("agent rules", &["set", "clear"]),
 ];
 
 /// Commands that take text which may start with one dash (`browser fill #n -x`).

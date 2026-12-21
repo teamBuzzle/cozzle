@@ -216,6 +216,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
 - Agents can use what you use: Git actions, files, pull requests, breakpoints, language servers and saved logins. What deletes, publishes or installs something waits for your **Allow** ([details](docs/wiki/Cozzle-CLI.md#other-commands)).
 - The status bar shows each running agent's model, context left and plan limits: 5-hour, weekly, weekly per model and extra usage.
 - The computer stays awake while an agent works. Skipping permission prompts is an optional switch, off by default.
+- Write rules once in Settings, for every workspace or just one, and each agent you start in cozzle gets them.
 
 **Pull requests and issues** ([details](docs/wiki/GitHub.md))
 - The Changes panel shows the branch's pull request through your signed-in `gh`, with **Create PR** and **Merge** (confirmed inline).

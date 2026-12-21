@@ -398,6 +398,9 @@ cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
 cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each
+cozzle agent rules          # your agent rules: all, this_workspace, in_use (the text agents get at launch)
+cozzle agent rules set [--all] < rules.md # replace this workspace's rules (--all: every workspace) with standard input; asks you
+cozzle agent rules clear [--all] # remove them; asks you
 ```
 
 Columns of `agent config`: `tool` (the agent's ID: claude, codex, gemini, opencode, cursor-agent, amp, aider, copilot, qwen, goose, crush, kiro-cli), `kind` (instructions, settings, skill, command, prompt, agent, output-style, workflow, agent-memory, rule, mcp, plugin), `scope` (project, parent, user, managed for an administrator's policy, plugin), `name`, `detail`, `path`. Settings and MCP entries show only names and counts, never secret values.[^agent-config] For the screen side, see [AI agents](AI-Agents.md#subagents).

@@ -1573,5 +1573,12 @@
   "media.field.frame_rate": "フレームレート",
   "media.field.bit_rate": "ビットレート",
   "media.field.color": "カラー",
-  "media.field.profile": "カラープロファイル"
+  "media.field.profile": "カラープロファイル",
+  "app.settings.agent_rules": "エージェントのルール",
+  "app.settings.agent_rules_all": "すべてのワークスペース",
+  "app.settings.agent_rules_workspace": "このワークスペース",
+  "app.settings.agent_rules_hint": "次に起動するエージェントから",
+  "app.settings.agent_rules_placeholder": "例: 作業はサブエージェントに任せる",
+  "app.settings.agent_rules_too_long": "ルールが{max}文字を超えています",
+  "app.ask.card_rules": "{agent}がエージェントのルールを変更しようとしています"
 }

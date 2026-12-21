@@ -165,6 +165,21 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 오른쪽 패널 [에이전트 구역](Side-Panels-ko.md#에이전트)에서 컴퓨터나 프로젝트에서 찾은 에이전트마다 이 워크스페이스에서 읽는 지침, 규칙, 스킬, 명령, 서브에이전트, MCP 서버, 훅·설정을 항목별로 봐요. 에이전트는 `cozzle agent config`로 전체 목록을 읽고, `cozzle panel agent`로 사용자에게 이 구역을 열어요.[^agent-config]
 
+## 모든 에이전트에 규칙 주기
+
+**설정 → 에이전트 → 에이전트 규칙**에 규칙을 한 번 적으면 cozzle에서 시작하는 모든 에이전트가 그 규칙을 받아요. "작업은 서브에이전트에 맡기기", "문서는 `docs/`에 모으기"처럼 일하는 방식을 적어 두세요. 코드 저장소가 아닌 폴더에서도 돼요.
+
+| 칸 | 적용 범위 |
+|---|---|
+| 모든 워크스페이스 | cozzle이 시작하는 모든 에이전트 |
+| 이 워크스페이스 | 지금 보는 워크스페이스에서 시작하는 에이전트. 모든 워크스페이스 규칙 뒤에 붙어서, 둘이 다르면 이쪽이 이겨요 |
+
+- cozzle은 Claude Code, Codex, Qwen Code, Goose를 시작할 때 자기 안내와 같은 길로 규칙을 넣어요(`<user_rules>`). 다른 에이전트는 받지 않아요.
+- 바꾼 규칙은 다음에 시작하는 에이전트부터 받아요. 이미 돌고 있는 세션은 그대로예요.
+- 칸마다 4,000자까지 적을 수 있어요. 빈 칸은 아무것도 넣지 않아요.
+- 규칙은 내 `~/.config/cozzle/settings.json`(`agentRules`, `workspaceAgentRules`)에만 저장돼요. 프로젝트의 `.cozzle/settings.json`은 규칙을 정할 수 없어서, 저장소가 내 에이전트에 지시를 넣지 못해요.
+- 에이전트는 `cozzle agent rules`로 규칙을 읽어요. 에이전트가 규칙을 바꾸려 하면(`cozzle agent rules set`) cozzle이 바뀌기 전과 후의 글을 보여 주고 내 답을 기다려요. [Cozzle CLI](Cozzle-CLI-ko.md)를 보세요.
+
 ## 권한 확인 없이 실행
 
 [설정](Settings-ko.md#에이전트) → 에이전트 → **권한 확인 없이 실행**. 기본값은 **꺼짐**이에요. `~/.config/cozzle/settings.json`에 이미 `"bypassPermissions": true`가 있으면 그대로 따라요.
