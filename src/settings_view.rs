@@ -2677,7 +2677,8 @@ mod ui_tests {
         // With no /etc/shells (Windows) the shell menu offers only the login shell, so it stays put.
         let mut expected = TYPED_ROWS.to_vec();
         if crate::app::system_shells().is_empty() {
-            expected.insert(2, "terminalShell");
+            let next = expected.iter().position(|key| *key == "terminalShellArgs").expect("a typed row");
+            expected.insert(next, "terminalShell");
         }
         // Tests have no open vault, and only an open one takes the choice.
         expected.push("browser.loginVaultLock");
