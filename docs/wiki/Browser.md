@@ -166,7 +166,7 @@ A page's `alert`, `confirm` and `prompt` appear as a card under the address bar 
 
 ## Extensions and user scripts
 
-Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions**. Before anything is installed, cozzle shows its name and the sites it can read and change, passwords included; click **Add** or **Cancel**. An agent can only ask.[^extensions]
+Extensions here are browser extensions in the common WebExtension format: a folder with a `manifest.json`, the same format extensions for Chromium-based browsers use. They run in cozzle's browser tabs, not in the rest of the app. Install, turn on, turn off and delete them in [Settings](Settings.md#extensions) → **Extensions**. Before anything is installed, cozzle shows its name and the sites it can read and change, passwords included; click **Add** or **Cancel**. An agent can only ask.[^extensions]
 
 | Kind | Install | Where it applies |
 |---|---|---|
@@ -182,6 +182,22 @@ Install, turn on, turn off and delete them in [Settings](Settings.md#extensions)
 - cozzle keeps installed files in `~/.config/cozzle/extensions/` and `~/.config/cozzle/userscripts/`, and the list of turned-off items in `~/.config/cozzle/extensions.json`.
 
 An agent can list them with `cozzle browser extensions` and ask you to add, allow, turn off or delete one; only you decide. If a page looks different than expected, check the extensions you turned on first.
+
+### Extension compatibility
+
+cozzle has no extension store of its own. You get the extension's files yourself: an unpacked folder, a `.zip`, or a packed `.crx` file. cozzle doesn't update them; install the new version to replace the old one. When you click **Add**, the extension gets every permission and site its `manifest.json` asks for.
+
+cozzle hands the extension to the tab's engine and adds no extension APIs of its own. So an extension works when the engine supports the APIs it calls; a call the engine lacks fails inside the extension.
+
+| Where | Engine | Extensions |
+|---|---|---|
+| macOS 15.4 or later | System web view (WebKit) | Run, through WebKit's WebExtension support. **Open** shows the toolbar popup |
+| macOS before 15.4 | System web view (WebKit) | Don't run |
+| Windows | System web view (WebView2, Chromium-based) | Run in the WebView2 profile. No toolbar popup |
+| Linux | System web view (WebKitGTK) | Don't run |
+| [Chromium tabs](#chromium-tabs-optional) (Macs with Apple silicon) | Chromium | Don't run |
+
+User scripts run on every row of this table.
 
 ## Developer tools
 
@@ -260,6 +276,8 @@ Everything from the page is cut to a fixed length and put between marker lines t
 ## Chromium tabs (optional)
 
 On a Mac with Apple silicon, new browser tabs can use Chromium instead of the system web view. The system web view stays the default, and nothing is downloaded until you ask for it.
+
+It's the real Chromium engine that cozzle downloads and runs, not a changed user agent. A page in a Chromium tab sees `Chrome/<version>` in `navigator.userAgent`, `Chromium` in `navigator.userAgentData.brands`, and `window.chrome`. The setting isn't shown on Intel Macs, Windows or Linux.
 
 1. Open **Settings → Browser** and set **Browser engine** to **Chromium**. A new row shows the size: a 141 MB download that takes 361 MB on the disk.
 2. Click **Download**. cozzle gets the engine from its official build server and checks it before it unpacks anything.

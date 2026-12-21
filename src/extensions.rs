@@ -1470,6 +1470,13 @@ pub fn settings_panel() -> Div {
                 .when(!supported || !policy.extensions(), |b| b.opacity(0.4))
                 .when(supported && policy.extensions(), |b| b.on_click(|_, _, cx| pick(true, cx))),
         ));
+        // Only builds that can have Chromium tabs need to say that those tabs run no extensions.
+        let about = if crate::chromium_engine::IS_AVAILABLE {
+            format!("{} {}", tr("ext.about"), tr("ext.about_chromium"))
+        } else {
+            tr("ext.about").to_owned()
+        };
+        panel = panel.child(muted(about).px(px(10.)).pb(px(6.)));
         if !policy.extensions() {
             panel = panel.child(muted(tr("policy.managed")).px(px(10.)));
         } else if !supported {
