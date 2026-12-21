@@ -21,6 +21,7 @@ mod agent_hooks;
 #[allow(dead_code)]
 mod agent_skill;
 mod cli_usage;
+mod agent_mode;
 mod agent_state;
 mod ai_edits;
 mod audit;

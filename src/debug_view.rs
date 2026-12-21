@@ -851,12 +851,14 @@ impl CozzleApp {
             kind: DEBUG_EVAL_KEY,
             title: tr_args("app.ask.card_debug_eval", &[("agent", &self.asker(caller_id, cx))]),
             lines: vec![expression.clone()],
+            // Runs inside a program the user debugs, which a shell may not be allowed to attach to.
+            shell: false,
         };
         let asking = reply.clone();
         let decision = self.ask_user(approval, caller_id, move || !asking.is_closed(), cx);
         cx.spawn(async move |this, cx| {
             let error = match decision.await {
-                allowed @ (Decision::Allowed | Decision::AllowedForTab) => {
+                allowed @ (Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode) => {
                     let for_tab = allowed == Decision::AllowedForTab;
                     if let Some(caller) = caller_id.filter(|_| for_tab) {
                         // The answer is about the program on the card, not one that started meanwhile.

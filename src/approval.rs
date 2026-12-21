@@ -26,6 +26,10 @@ pub(super) struct Approval {
     pub title: String,
     /// The exact effect, one card line each. `ask_user` escapes them.
     pub lines: Vec<String>,
+    /// The asking agent could do the same from its own shell. When it runs without permission prompts
+    /// (`agent_mode`), the card would only add a click, so it is allowed at once and noted in Notifications.
+    /// Never for saved logins, browser data, other tabs or cozzle's own safeguards.
+    pub shell: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +37,8 @@ pub(super) enum Decision {
     Allowed,
     /// From now on for this tab too.
     AllowedForTab,
+    /// Without a card: the asking agent runs without permission prompts (`Approval::shell`).
+    AllowedByMode,
     Denied,
     /// No answer in time, or whoever asked is gone.
     Unanswered,
@@ -144,6 +150,50 @@ impl CozzleApp {
         wanted: impl Fn() -> bool + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Decision> {
+        let may_skip = approval.shell && self.settings.bypass_auto_allow;
+        let Some((tab_id, front)) = tab.filter(|_| may_skip).and_then(|id| Some((id, self.agent_in_front(id, cx)?))) else {
+            return self.show_approval(approval, tab, wanted, cx);
+        };
+        cx.spawn(async move |this, cx| {
+            let skips = cx.background_spawn(async move { crate::agent_mode::skips_prompts(front.0, front.1) }).await;
+            let asked = this.update(cx, |this, cx| {
+                // The same agent still asks, and it still waits.
+                if skips && wanted() && this.agent_in_front(tab_id, cx) == Some(front) {
+                    return Task::ready(Decision::AllowedByMode);
+                }
+                this.show_approval(approval, tab, wanted, cx)
+            });
+            match asked {
+                Ok(decision) => decision.await,
+                Err(_) => Decision::Unanswered,
+            }
+        })
+    }
+
+    /// Notes in Notifications what was allowed without a card (`Decision::AllowedByMode`). Only for an action
+    /// that posts no notice of its own when it runs, so each action leaves one entry.
+    pub(super) fn note_allowed_by_mode(&mut self, tab: Option<usize>, lines: &[String], cx: &mut Context<Self>) {
+        let title = tr_args("app.alert.agent_allowed", &[("agent", &self.asker(tab, cx))]);
+        let body = lines.iter().map(|l| card_text(l)).collect::<Vec<_>>().join(" · ");
+        self.push_alert(tab.map(crate::notify::Target::Tab), title, body, false);
+        cx.notify();
+    }
+
+    /// The agent (`agent_cli` id) and its process in front of the terminal tab `tab`.
+    fn agent_in_front(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
+        let tab = self.tab_ref(tab)?;
+        let (agent, pid, _) = Self::tab_agent_process(tab, tab.terminal.as_ref()?, cx)?;
+        Some((agent, pid))
+    }
+
+    /// The card part of `ask_user`.
+    fn show_approval(
+        &mut self,
+        approval: Approval,
+        tab: Option<usize>,
+        wanted: impl Fn() -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Decision> {
         let detail: Vec<String> = approval.lines.iter().map(|l| card_text(l)).collect();
         let ask = json!({
             "key": self.own_ask_key(approval.kind),
@@ -244,7 +294,7 @@ mod ui_tests {
         let out = got.clone();
         app.act(cx, move |a, _, cx| {
             let lines = vec!["one".to_owned(), "two\nthree".to_owned()];
-            let approval = Approval { kind: "cozzle-test:", title: "Do it?".to_owned(), lines };
+            let approval = Approval { kind: "cozzle-test:", title: "Do it?".to_owned(), lines, shell: true };
             let decision = a.ask_user(approval, None, move || wanted, cx);
             cx.spawn(async move |_, _| out.set(Some(decision.await))).detach();
         });

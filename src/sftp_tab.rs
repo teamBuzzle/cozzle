@@ -292,7 +292,8 @@ impl CozzleApp {
             };
             let lines = card_lines(&route, &task);
             let asked = this.update(cx, |this, cx| {
-                let approval = super::approval::Approval { kind: super::ssh_view::KIND, title, lines };
+                // It uses the user's saved SSH login.
+                let approval = super::approval::Approval { kind: super::ssh_view::KIND, title, lines, shell: false };
                 this.ask_user(approval, caller.tab(), move || !waits.is_closed(), cx)
             });
             let Ok(decision) = asked else { return };
@@ -384,7 +385,7 @@ fn audit(root: &Path, caller: &Caller, login: &SshLogin, task: &Task, decision: 
         "local": local.map(|p| p.display().to_string()),
         "existing": clash,
         "decision": match decision {
-            Decision::Allowed | Decision::AllowedForTab => "allowed_once",
+            Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode => "allowed_once",
             Decision::Denied => "denied",
             Decision::Unanswered => "unanswered",
         },

@@ -171,6 +171,25 @@ Codex는 Codex 프로세스가 열어 둔 파일로 탭의 세션 기록을 찾�
 
 켜져 있으면 에이전트가 파일 수정·명령 실행마다 묻지 않아요. Codex는 샌드박스도 꺼요. 터미널에서 `claude`나 `codex`를 직접 입력할 때만 붙어요. 에이전트가 자기 셸 도구로 돌린 `claude -p`·`codex exec`나 입력·출력이 파이프인 명령은 권한 확인과 샌드박스를 그대로 둬요. cozzle은 에이전트를 띄울 때마다 설정을 읽으므로, 바꾼 값은 이미 열린 터미널에서도 다음 실행부터 적용돼요. 직접 준 권한 옵션이 늘 이겨요. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있어요.
 
+## 그 모드에서는 cozzle 카드 건너뛰기
+
+[설정](Settings-ko.md#에이전트) → 에이전트 → **권한 확인 없이 도는 에이전트는 바로 허용**. 기본값은 **켜짐**이에요.
+
+권한 확인 없이 도는 에이전트는 자기 셸로 `git push`나 파일 삭제를 이미 할 수 있어요. 그래서 같은 일을 cozzle에 요청하면 요청 카드를 띄우지 않고 바로 허용해요. 허용한 일은 알림에 남아요.
+
+| 바로 허용 | 계속 물음 |
+|---|---|
+| `cozzle git`, `pr`, `files`, `media`, `worktree take/merge/remove`, `checkpoint restore`, `language install/retry` | 설정, 브라우저 데이터·세션, 저장된 로그인·패스키, 확장 프로그램, 브라우저 엔진, 알림, 업데이트, 다른 탭에 입력, `debug eval/watch/break`, 컨테이너 탭, `language trust/local` |
+
+cozzle은 명령을 보낸 터미널 앞에 있는 에이전트의 모드를 직접 확인해요. 명령이 주장하는 값은 믿지 않아요.
+
+| 에이전트 | 권한 확인 없이 도는 것으로 보는 때 |
+|---|---|
+| Claude Code | `--permission-mode bypassPermissions`, `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` 중 하나로 시작했고, 마지막 훅 이벤트가 `bypassPermissions`라고 알릴 때 |
+| Codex | 세션 기록의 마지막 차례가 승인 없음, 샌드박스 없음(`danger-full-access`)일 때 |
+
+그 모드를 벗어나면(예: Claude Code에서 Shift+Tab) 다음 명령부터 다시 물어요. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있어요.
+
 ## 작업 중 잠자기 막기
 
 [설정](Settings-ko.md#에이전트) → 에이전트 → **작업 중 잠자기 막기**. 기본값은 켜짐이에요.

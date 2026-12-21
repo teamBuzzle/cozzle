@@ -81,6 +81,7 @@ const RULES: &[(&str, Kind, Guard)] = {
         ("editorAgent", Choice(st::EDITOR_AGENTS), Always),
         ("editorAgentTimeout", Whole(st::EDITOR_AGENT_TIMEOUT.1, st::EDITOR_AGENT_TIMEOUT.2), Free),
         ("bypassPermissions", Switch, Safer(false)),
+        ("bypassAutoAllow", Switch, Safer(false)),
         ("keepAwake", Switch, Free),
         ("persistentTerminals", Switch, Free),
         // Lowering it deletes older checkpoints.

@@ -178,7 +178,8 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Task<Decision> {
         let (title, lines) = ask_text(ask);
-        self.ask_user(Approval { kind: KIND, title, lines }, tab, wanted, cx)
+        // Saved SSH logins stay the user's.
+        self.ask_user(Approval { kind: KIND, title, lines, shell: false }, tab, wanted, cx)
     }
 
     /// Adds a tab on the login without showing it: a terminal in its home folder's remote workspace, or
@@ -290,7 +291,7 @@ impl CozzleApp {
         let title = tr_args(key, &[("name", &card_text(&name))]);
         let waits = reply.clone();
         let tab = self.caller_id(me);
-        let decision = self.ask_user(Approval { kind: KIND, title, lines }, tab, move || !waits.is_closed(), cx);
+        let decision = self.ask_user(Approval { kind: KIND, title, lines, shell: false }, tab, move || !waits.is_closed(), cx);
         cx.spawn(async move |this, cx| {
             let decision = decision.await;
             let done = match change {
