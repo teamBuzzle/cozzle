@@ -89,7 +89,7 @@ wry = { version = "0.53.3", package = "lb-wry", features = ["devtools"] }
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 # Draws SVG files with no access to other files (`media_svg.rs`) and reads XMP. The version and features gpui builds.
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [dev-dependencies]
 # Property tests for parsers of outside input: they must never panic. Already in the tree.
