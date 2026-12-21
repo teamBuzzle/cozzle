@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "이미 있는 파일을 바꿔요",
   "files.ask.keeps_both": "이미 있는 파일은 그대로 두고 새 이름을 써요",
   "files.ask.fails": "같은 이름이 있으면 멈춰요",
+  "files.ask.outside": "워크스페이스 밖에 저장해요",
   "agent.state.done": "마침",
   "agent.state.busy_tip": "에이전트가 일하는 중이에요",
   "agent.state.waiting_tip": "에이전트가 답을 기다려요. 탭을 열어 답하세요",

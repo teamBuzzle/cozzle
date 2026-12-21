@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "Replaces files that are already there",
   "files.ask.keeps_both": "Keeps files that are already there",
   "files.ask.fails": "Stops if the name is already there",
+  "files.ask.outside": "Saves outside the workspace",
   "agent.state.done": "Done",
   "agent.state.busy_tip": "The agent is working",
   "agent.state.waiting_tip": "The agent needs your input. Open the tab to answer",

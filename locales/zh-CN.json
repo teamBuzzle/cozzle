@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "会替换已有文件",
   "files.ask.keeps_both": "保留已有文件",
   "files.ask.fails": "如果名称已存在则停止",
+  "files.ask.outside": "保存到工作区外",
   "agent.state.done": "已完成",
   "agent.state.busy_tip": "智能体正在工作",
   "agent.state.waiting_tip": "智能体在等待你的输入。打开标签页回答",

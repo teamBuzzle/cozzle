@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "既にあるファイルを置き換えます",
   "files.ask.keeps_both": "既にあるファイルは残します",
   "files.ask.fails": "同じ名前があれば中止します",
+  "files.ask.outside": "ワークスペースの外に保存します",
   "agent.state.done": "完了",
   "agent.state.busy_tip": "エージェントが作業中です",
   "agent.state.waiting_tip": "エージェントが入力を待っています。タブを開いて答えてください",

@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "Substitui os arquivos que já existem",
   "files.ask.keeps_both": "Mantém os arquivos que já existem",
   "files.ask.fails": "Para se o nome já existir",
+  "files.ask.outside": "Salva fora do espaço de trabalho",
   "agent.state.done": "Concluído",
   "agent.state.busy_tip": "O agente está trabalhando",
   "agent.state.waiting_tip": "O agente precisa da sua resposta. Abra a aba para responder",
