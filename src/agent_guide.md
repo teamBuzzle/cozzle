@@ -114,7 +114,7 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 </browser>
 
 <saved_logins>
-Browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once stays usable. Tabs opened with `--session <name>` share them only with tabs of the same session; saved logins and the steps below work there too, per site.
+Browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once usually stays usable. Exceptions: on Windows and Linux, session cookies (no expiry) end when cozzle quits, on Windows also when the last browser tab closes; a site can end a sign-in itself. On Windows, keep one browser tab open while the user's sign-in is needed. Page shows signed out: sign in by the steps below. Tabs opened with `--session <name>` share them only with tabs of the same session; saved logins and the steps below work there too, per site.
 When you need to sign in to a site, follow these steps. Pass the same `--tab <id>` (from `cozzle browser tabs`) to every command in the flow, because a `--name` may be reused for another page.
 1. Open or navigate to the login page and `wait` for it.
 2. Sign in before any `eval`, `html` or `storage` on that page, because `eval` blocks filling until the page reloads. If filling says the page was touched by `eval`, `reload`, then call `login`.
