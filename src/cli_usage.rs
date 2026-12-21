@@ -105,7 +105,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("tab send", &["--enter", "--keys"]),
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
     ("tab move", &["--pane", "--index"]),
-    ("ssh open", &["--sftp", "--remote", "--focus"]),
+    ("ssh open", &["--sftp", "--remote-workspace", "--focus"]),
     ("ssh get", &["--replace", "--keep-both"]),
     ("ssh put", &["--replace", "--keep-both"]),
     ("ssh add", SSH_LOGIN),
@@ -366,6 +366,13 @@ mod tests {
 
     fn review(line: &str) -> Result<Option<String>, String> {
         Args::parse(&line.split(' ').map(str::to_owned).collect::<Vec<_>>()).review(GUIDE)
+    }
+
+    /// `--remote` takes a value for git commands; `ssh open` needs a switch that takes none.
+    #[test]
+    fn ssh_open_takes_its_switches() {
+        assert_eq!(review("ssh open pass --remote-workspace --focus"), Ok(None));
+        assert_eq!(review("ssh open pass --sftp"), Ok(None));
     }
 
     #[test]

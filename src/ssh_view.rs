@@ -245,7 +245,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let secret = secret.map(|mut s| zeroize::Zeroizing::new(std::mem::take(&mut s.password)));
-        let usage = "ssh list | open <name> [--sftp | --remote] [--focus] | add --name N --host H --user U \
+        let usage = "ssh list | open <name> [--sftp | --remote-workspace] [--focus] | add --name N --host H --user U \
                      [--port P] [--jump J] (--password-stdin | --key FILE [--password-stdin] | --agent-key) \
                      | edit <name> [same options] | remove <name> | ls | get | put <name> ...";
         if !crate::policy::current().saved_logins() {
@@ -332,7 +332,7 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let (sftp, focus, remote) = (args.has("--sftp"), args.has("--focus"), args.has("--remote"));
+        let (sftp, focus, remote) = (args.has("--sftp"), args.has("--focus"), args.has("--remote-workspace"));
         let (caller, me) = (self.caller_id(caller), self.caller_id(me));
         let (reply, waits) = (reply.clone(), reply.clone());
         let target = login.target();
