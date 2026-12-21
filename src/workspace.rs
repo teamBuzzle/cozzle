@@ -170,9 +170,25 @@ pub struct SshTab {
     pub declined: bool,
     /// The login of an `sftp` prompt or a Files tab, or None for a tab of a remote workspace. Saved.
     pub sftp: Option<crate::ssh_logins::SshLogin>,
+    /// The login of a terminal opened with Connect in a workspace that is not that server's remote
+    /// workspace, so it stays where the user works. Saved.
+    pub login: Option<crate::ssh_logins::SshLogin>,
+}
+
+impl SshTab {
+    /// The saved login this tab signs in with, if it names one itself.
+    pub fn own_login(&self) -> Option<&crate::ssh_logins::SshLogin> {
+        self.sftp.as_ref().or(self.login.as_ref())
+    }
 }
 
 impl Tab {
+    /// The terminal shows another computer: any tab of a remote workspace (`in_remote`), or a tab on a
+    /// saved login in any workspace. What it reports, such as its folder, names paths there, not here.
+    pub fn shows_server(&self, in_remote: bool) -> bool {
+        in_remote || self.ssh.is_some()
+    }
+
     /// 다음에 만들 탭의 id. 이보다 작은 id는 모두 이미 만든 탭이다.
     pub fn next_id() -> usize {
         NEXT_TAB_ID.load(std::sync::atomic::Ordering::Relaxed)

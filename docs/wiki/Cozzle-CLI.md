@@ -329,7 +329,7 @@ cozzle browser login never [--site <origin> [--off]]  # sites where cozzle never
 
 ```
 cozzle ssh list                         # name, host, port, user, method; no secrets
-cozzle ssh open <name> [--sftp] [--focus]
+cozzle ssh open <name> [--sftp | --remote-workspace] [--focus]
 cozzle ssh ls <name> [path]
 cozzle ssh get <name> <remote path> [folder] [--replace | --keep-both]
 cozzle ssh put <name> <file or folder> [remote folder] [--replace | --keep-both]
@@ -339,7 +339,7 @@ cozzle ssh edit <name> [--name …] [--host …] [--port …] [--user …] [--ju
 cozzle ssh remove <name>
 ```
 
-- `open` opens a terminal (or `sftp`) tab and prints its `id`. cozzle signs in; the command never returns the secret.
+- `open` opens a terminal (or `sftp`) tab in the calling tab's workspace and prints its `id`. `--remote-workspace` opens the terminal in the server's remote workspace instead, with its file list, search and Git. cozzle signs in; the command never returns the secret.
 - `ls`, `get` and `put` work over SFTP in a [Files tab](Workspaces-and-Tabs.md#files-on-a-server), which you can watch and stop. The card shows the server and both paths, and what happens to files that are already there. Without `--replace` or `--keep-both`, `get` and `put` stop at a name that exists.
 - `get` and `put` read and write only inside the workspace folder, and never in `.git`. Put a path with spaces in quotes. `~/` is the home folder on the server.
 - `get` and `put` print the `path`, the number of `files` and `bytes`, and what was `skipped`.

@@ -62,7 +62,7 @@ To work in a folder on another machine, open it as a remote workspace. Its termi
 
 #### Sign in with a saved login
 
-Save the server in **Settings → Terminal → SSH logins**, then click **Connect**. cozzle opens the remote home folder and signs in without typing. **SFTP** opens the server's [files](#files-on-a-server) with the same login. See [Settings](Settings.md#ssh-logins) and [how the secret is kept](Security-and-Privacy.md#saved-ssh-logins).
+Save the server in **Settings → Terminal → SSH logins**, then click **Connect**. cozzle opens a terminal tab in the workspace you're in and signs in without typing. Your other tabs stay where they are. In that server's remote workspace, the tab joins it. To get the server's file list, search and Git, open the server as a remote workspace. **SFTP** opens the server's [files](#files-on-a-server) with the same login. See [Settings](Settings.md#ssh-logins) and [how the secret is kept](Security-and-Privacy.md#saved-ssh-logins).
 
 - For a port other than the one in your ssh config, write `user@host:2222` or `user@host:2222:/path` in the address field.
 - A terminal that signs in with a saved password or passphrase runs inside the app. It ends when cozzle quits. After a restart, cozzle asks before it signs in again. To skip the question, open a new terminal or click **Connect**.

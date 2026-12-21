@@ -295,7 +295,8 @@ def password():
     add("pass", "127.0.0.1", secret=PASSWORD)
     assert PASSWORD not in cli("ssh", "list")
     before = count("Accepted password")
-    tab = open_login("pass", trust=True)
+    # The file list below belongs to the server's remote workspace.
+    tab = open_login("pass", "--remote-workspace", trust=True)
     until(lambda: count("Accepted password") > before, "sign-in: " + read(tab)[-600:])
     state["tab"] = tab
     signed_in(tab)

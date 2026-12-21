@@ -262,8 +262,8 @@ impl CozzleApp {
         let id = terminal.entity_id();
         let (row, column, ..) = self.term_links.spot(id, at)?;
         let is_here = self.workspaces.iter().any(|ws| {
-            ws.remote.is_none()
-                && ws.tabs.iter().any(|t| t.terminal.as_ref() == Some(terminal) && t.container.is_none())
+            let is_local = |t: &crate::workspace::Tab| !t.shows_server(ws.remote.is_some()) && t.container.is_none();
+            ws.tabs.iter().any(|t| t.terminal.as_ref() == Some(terminal) && is_local(t))
         });
         let state = terminal.read(cx);
         let (frame, program) = (state.frame(), state.foreground()?);
