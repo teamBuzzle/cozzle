@@ -1,43 +1,47 @@
 //! Whether the agent in front of a terminal runs every command without asking its user.
 //!
 //! Then cozzle's own request cards for what its shell could do anyway only add clicks (`approval`).
-//! The answer comes only from what the agent's own process left, never from the `cozzle` command that asks:
-//! - Claude Code: its launch arguments allow bypassing permissions, and its newest hook event says
-//!   `bypassPermissions`. `PreToolUse` writes that record just before each shell command runs, and the record
-//!   is in cozzle's state folder, so an agent that still asks cannot forge it without its user's approval. A
-//!   child process cannot change the launch arguments.
+//! The answer comes only from what the agent's own process left, never from the `cozzle` command that asks, and
+//! never from cozzle's hook records, which any local process can write:
+//! - Claude Code: it was started in the bypass mode (a child cannot change its launch arguments), and the newest
+//!   mode its session transcript records is still that mode (the user can leave it at any time).
 //! - Codex: the newest `turn_context` of the session record it keeps open says no approvals and no sandbox.
 //!   A sandboxed Codex cannot write its own record.
 
 use serde_json::Value;
 
-/// How much of the end of a Codex record to read for its newest `turn_context`.
-// ponytail: a turn that wrote more than this after its context reads as "asks"; read further back if that bites.
-const CODEX_TAIL: u64 = 4 << 20;
+/// How much of the end of a session record to read for its newest mode.
+// ponytail: a turn that wrote more than this after its mode reads as "asks"; read further back if that bites.
+const TAIL: u64 = 4 << 20;
 
 /// Whether `agent` (an `agent_cli` id) running as `pid` currently runs any command without asking.
 pub fn skips_prompts(agent: &str, pid: u32) -> bool {
     match agent {
         crate::agent_cli::CLAUDE => {
             let args = crate::sessions::process_args(pid).unwrap_or_default();
-            claude_skips(&args, crate::agent_state::hook_mode(pid).as_deref())
+            // The session the process owns now; its `cwd` finds the folder, "/" only starts the search.
+            let transcript = crate::sessions::claude_pid_info(pid)
+                .and_then(|info| crate::sessions::claude_pid_session(&info, std::path::Path::new("/")));
+            let lines = transcript.map(|t| crate::subagents::tail_lines(&t, TAIL)).unwrap_or_default();
+            claude_skips(&args, &lines)
         }
         crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
-            .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, CODEX_TAIL))),
+            .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, TAIL))),
         _ => false,
     }
 }
 
-/// Claude Code bypasses only when it was started able to (a mode set in a settings file alone does not count)
-/// and its newest hook event says so: the user can leave the mode at any time.
-fn claude_skips(args: &[String], mode: Option<&str>) -> bool {
+/// Claude Code bypasses only when it was started in the bypass mode (a mode set in a settings file, or a launch
+/// that only allows switching to it, does not count) and its transcript's newest mode is still that mode.
+fn claude_skips(args: &[String], transcript: &[Value]) -> bool {
     const BYPASS: &str = "bypassPermissions";
-    let may = args.iter().enumerate().any(|(i, arg)| match arg.as_str() {
-        "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" => true,
+    let started = args.iter().enumerate().any(|(i, arg)| match arg.as_str() {
+        "--dangerously-skip-permissions" => true,
         "--permission-mode" => args.get(i + 1).is_some_and(|m| m == BYPASS),
         other => other.strip_prefix("--permission-mode=") == Some(BYPASS),
     });
-    may && mode == Some(BYPASS)
+    let mode = transcript.iter().rev().find_map(|line| line["permissionMode"].as_str());
+    started && mode == Some(BYPASS)
 }
 
 /// The newest turn runs with no approvals and no sandbox.
@@ -59,23 +63,30 @@ mod tests {
     }
 
     #[test]
-    fn claude_needs_both_the_launch_and_the_current_mode() {
-        let bypass = Some("bypassPermissions");
+    fn claude_needs_the_launch_and_its_transcript() {
+        let mode = |m: &str| json!({"type": "permission-mode", "permissionMode": m});
+        let turn = |m: &str| json!({"type": "user", "permissionMode": m});
+        let other = json!({"type": "assistant"});
+        let bypass = [turn("default"), mode("bypassPermissions"), other.clone()];
         for line in [
             "claude --permission-mode bypassPermissions",
             "claude --permission-mode=bypassPermissions",
             "claude --dangerously-skip-permissions",
-            "claude --allow-dangerously-skip-permissions",
         ] {
-            assert!(claude_skips(&args(line), bypass), "{line}");
-            // The user switched to another mode; only the hook knows.
-            assert!(!claude_skips(&args(line), Some("default")), "{line}");
-            assert!(!claude_skips(&args(line), None), "{line}");
+            assert!(claude_skips(&args(line), &bypass), "{line}");
+            // The user switched to another mode.
+            assert!(!claude_skips(&args(line), &[mode("bypassPermissions"), turn("acceptEdits")]), "{line}");
+            assert!(!claude_skips(&args(line), &[other.clone()]), "{line}");
         }
-        // A forged record does not help a session that was not started able to bypass.
-        assert!(!claude_skips(&args("claude --permission-mode acceptEdits"), bypass));
-        assert!(!claude_skips(&args("claude --permission-mode"), bypass));
-        assert!(!claude_skips(&args("claude"), bypass));
+        // A session that started asking never counts, whatever a record says.
+        for line in [
+            "claude --allow-dangerously-skip-permissions",
+            "claude --permission-mode acceptEdits",
+            "claude --permission-mode",
+            "claude",
+        ] {
+            assert!(!claude_skips(&args(line), &bypass), "{line}");
+        }
     }
 
     #[test]

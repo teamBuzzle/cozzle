@@ -470,8 +470,6 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         "prompt": prompt,
         "done": turn_end(input, at),
         "usage": usage,
-        // `PreToolUse` writes it just before each shell command, so a `cozzle` command sees the mode it runs in.
-        "mode": input["permission_mode"].as_str(),
     });
     write_private(dir, &name, record.to_string().as_bytes());
     record_edit(dir, &format!("{id}.{EDITS_EXT}"), input, at);
@@ -692,12 +690,6 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
 pub fn hook_usage(pid: u32) -> Option<Value> {
     let record = hook_record(&sessions::statusline_dir()?, pid)?;
     Some(record["usage"].clone()).filter(Value::is_object)
-}
-
-/// The permission mode (`permission_mode`) the newest hook event of the process `pid` reported.
-pub fn hook_mode(pid: u32) -> Option<String> {
-    let record = hook_record(&sessions::statusline_dir()?, pid)?;
-    record["mode"].as_str().map(str::to_owned)
 }
 
 /// The session ID another agent's hooks reported for the process `pid`: its newest record's name.

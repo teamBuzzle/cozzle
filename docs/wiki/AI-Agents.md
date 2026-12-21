@@ -185,7 +185,7 @@ cozzle checks the mode of the agent in front of the terminal that sent the comma
 
 | Agent | Counts as running without prompts when |
 |---|---|
-| Claude Code | It was started with `--permission-mode bypassPermissions`, `--dangerously-skip-permissions` or `--allow-dangerously-skip-permissions`, and its latest hook event says `bypassPermissions` |
+| Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is still `bypassPermissions`. A session started with `--allow-dangerously-skip-permissions` always gets the card |
 | Codex | Its latest turn in the session record has no approvals and no sandbox (`danger-full-access`) |
 
 When you leave that mode (for example with Shift+Tab in Claude Code), the next command asks again. A workspace settings file can only turn this setting off.
