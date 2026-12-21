@@ -329,8 +329,8 @@ pub static ALL: &[Cli] = &[
         resume_id: "--session ",
         // `crush run` answers once and exits.
         prompt: None,
-        // `--normal` (0.105) chooses a mode too, and the CLI refuses it together with `--yolo`.
-        skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal"])),
+        // `--normal` (0.105) and `--sysadmin` (1.1) choose a mode too, and the CLI refuses either with `--yolo`.
+        skip: Some((&["--yolo"], &["--yolo", "-y", "-yy", "--normal", "--sysadmin"])),
         env: &[],
         guide: Guide::None,
         hooks: Hooks::None,
@@ -622,6 +622,7 @@ mod tests {
         let crush = by_id("crush").unwrap();
         assert_eq!(crush.launch_args(&[], true), argv(&["--yolo"]));
         assert!(crush.launch_args(&argv(&["--normal"]), true).is_empty());
+        assert!(crush.launch_args(&argv(&["--sysadmin"]), true).is_empty());
         let opencode = by_id("opencode").unwrap();
         assert_eq!(opencode.launch_args(&[], true), argv(&["--auto"]));
         assert!(opencode.launch_args(&argv(&["--yolo"]), true).is_empty());
