@@ -79,7 +79,8 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 - **OSV와 Scorecard.** gpui, 웹 뷰, Linux GTK·D-Bus 스택만 끌어오고 아직 고친 버전이 없는 관리 중단·건전하지 않은 크레이트는 `osv-scanner.toml`에 이유와 함께 적어, 새로 생긴 문제가 묻히지 않게 해요. 실제 취약점은 여전히 cargo-deny가 실패로 막아요.
 - **VEX.** 같은 목록을 OpenVEX 문서 [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json)으로도 공개해, 권고마다 cozzle이 왜 영향을 받지 않는지 밝혀요.
 - **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용해요: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 OFL-1.1을 쓰는 JetBrains Mono 글꼴 크레이트 하나이며, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용해요.
-- **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요. 예외는 선택형 Chromium 엔진 하나예요. 빌드와 앱은 정해 둔 버전 하나를 HTTPS로 받고, SHA-256이 [`src/cef_store.rs`](../../src/cef_store.rs)의 값과 다르면 쓰지 않아요.
+- **엔진 보안 권고.** 터미널 엔진(libghostty-vt)은 크레이트가 아니라서, 같은 필수 검사가 고정한 커밋을 엔진과 그 안의 라이브러리에 공개된 보안 권고와도 비교해요. 고친 내용이 빠졌거나 판단할 수 없으면 실패하고, 매일, 그리고 릴리스를 게시하기 전에 한 번 더 돌아요. cozzle과 관계없는 권고는 이유와 함께 `engine-advisories.toml`에 적어요. 선택형 Chromium 엔진이 나온 지 60일이 되어도 이 검사가 실패하고, 2주 전부터 경고해요.
+- **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요. 크레이트가 아닌 라이브러리는 두 개예요. 터미널 엔진은 `ghostty-vt-sys` 크레이트가 `release.files.ghostty.org`에서 받고, SHA-256이 크레이트에 적힌 값과 다르면 빌드를 멈춰요. 그 크레이트는 `Cargo.lock`이 고정해요. 다른 하나는 선택형 Chromium 엔진이에요. 빌드와 앱은 정해 둔 버전 하나를 HTTPS로 받고, SHA-256이 [`src/cef_store.rs`](../../src/cef_store.rs)의 값과 다르면 쓰지 않아요.
 
 ## 릴리스
 

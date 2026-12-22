@@ -77,6 +77,25 @@ apt_get='apt_get() { # <options and packages>
     sleep 45
   done
 }'
+# The same for Fedora. dnf waits on a mirror that sends 1000 bytes a second (minrate), which once took half an
+# hour. Below 100 kB/s for 20 s it now goes on to the next mirror, and one try ends after 4 minutes. Only the
+# download is repeated and cut off; what it got stays in the cache, and the caller installs it once. Status 75
+# says that the download failed, so that it is not reported as a fault of the package.
+dnf_opts='--setopt=timeout=20 --setopt=minrate=100k --setopt=max_parallel_downloads=10'
+dnf_get="dnf_get() { # <dnf command and packages>
+  try=1
+  until timeout 240 dnf -y $dnf_opts \"\$@\" --downloadonly; do
+    echo \"dnf: try \$try failed\"
+    [ \"\$try\" -lt 3 ] || return 75
+    try=\$((try + 1))
+    sleep 15
+  done
+}"
+# Says why a Fedora step failed. Either way it is a failure.
+dnf_failed() { # <status> <what failed> <file with dnf's output>
+  [ "$1" != 75 ] || fail "could not download Fedora packages in 3 tries, which says nothing about the cozzle package ($2): $(grep -v '^dnf: try' "$3" | grep . | tail -n 1)"
+  fail "$2"
+}
 
 docker network create "$id" >> "$log"
 # The builder: packages, signs and serves. Its tools are the ones the publish workflow installs.
@@ -98,10 +117,15 @@ docker run --rm --name "$id-lintian" -v "$work/pkg:/pkg:ro" -e DEBIAN_FRONTEND=n
   apt_get lintian >/dev/null 2>&1
   lintian --allow-root --fail-on error,warning /pkg/*.deb' >> "$log" 2>&1 || fail "lintian reported errors or warnings"
 pass "lintian: no errors or warnings (debian:stable)"
-docker run --rm --name "$id-rpmlint" -v "$work/pkg:/pkg:ro" -v "$root/packaging/linux:/cfg:ro" fedora:latest sh -euc '
-  dnf -y -q install rpmlint >/dev/null 2>&1
-  rpmlint --strict -c /cfg/rpmlint.toml /pkg/*.rpm' > "$work/rpmlint.out" 2>&1 \
-  || { cat "$work/rpmlint.out" >> "$log"; fail "rpmlint reported errors or warnings"; }
+docker run --rm --name "$id-rpmlint" -v "$work/pkg:/pkg:ro" -v "$root/packaging/linux:/cfg:ro" fedora:latest sh -euc "$dnf_get"'
+  dnf_get install rpmlint
+  dnf -y -q install rpmlint || exit 76
+  rpmlint --strict -c /cfg/rpmlint.toml /pkg/*.rpm || exit 1' > "$work/rpmlint.out" 2>&1 || {
+  status=$?
+  cat "$work/rpmlint.out" >> "$log"
+  [ "$status" != 76 ] || fail "rpmlint could not be installed"
+  dnf_failed "$status" "rpmlint reported errors or warnings" "$work/rpmlint.out"
+}
 pass "rpmlint: $(tail -n 1 "$work/rpmlint.out" | sed 's/;.*//; s/^ *//')"
 
 # Two throwaway keys: the repository key (with a passphrase, as in production) and a stranger's.
@@ -131,7 +155,7 @@ serve() { docker exec "$id-repo" ln -sfn "$1" /work/www; }
 pass "built signed repositories (apt + rpm) with a throwaway RSA 4096 key; site with 2 versions: $(du -sk "$work/two" | cut -f1) KiB"
 
 # Runs a script in the image's container; its output goes to the log.
-in_box() { { echo "$apt_get"; cat; } | docker exec -i -e DEBIAN_FRONTEND=noninteractive "$box" sh -eu >> "$log" 2>&1; }
+in_box() { { echo "$apt_get"; echo "$dnf_get"; cat; } | docker exec -i -e DEBIAN_FRONTEND=noninteractive "$box" sh -eu >> "$log" 2>&1; }
 # Prints one value from the container.
 ask() { docker exec "$box" sh -c "$1" 2>> "$log" | tr -d '\r'; }
 
@@ -222,8 +246,9 @@ check_dnf() {
 /usr/share/licenses/cozzle/LICENSE"
   serve one
   docker run -d --name "$box" --network "$id" "$image" sleep infinity >> "$log"
-  in_box <<'EOF' || fail "$image: adding the repository or installing failed"
+  in_box <<'EOF' || dnf_failed $? "$image: adding the repository or installing failed" "$log"
 curl -fsSL http://repo/rpm/cozzle.repo -o /etc/yum.repos.d/cozzle.repo
+dnf_get install --setopt=install_weak_deps=False cozzle
 dnf -y install --setopt=install_weak_deps=False cozzle
 EOF
   got=$(ask "rpm -q --qf '%{VERSION}-%{RELEASE}' cozzle")
@@ -231,8 +256,9 @@ EOF
   pass "$image: dnf install cozzle (no weak dependencies, gpgcheck and repo_gpgcheck on) -> $got"
   check_installed "rpm -ql cozzle | grep -v '/\\.build-id'"
   serve two
-  in_box <<'EOF' || fail "$image: upgrade failed"
-dnf -y upgrade --refresh cozzle
+  in_box <<'EOF' || dnf_failed $? "$image: upgrade failed" "$log"
+dnf_get upgrade --refresh cozzle
+dnf -y upgrade cozzle
 EOF
   got=$(ask "rpm -q --qf '%{VERSION}-%{RELEASE}' cozzle")
   [ "$got" = 99.0.0-1 ] || fail "$image: version after the upgrade is '$got'"
@@ -242,8 +268,14 @@ dnf -y remove cozzle
 EOF
   check_gone "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true"
   serve bad
-  refused=$(ask "dnf clean all >/dev/null 2>&1; dnf -y install --setopt=install_weak_deps=False cozzle 2>&1 | grep -m1 -i -E 'signature|gpg|pgp' || true")
-  [ -n "$refused" ] || fail "$image: dnf accepted an index signed by another key"
+  # A slow Fedora mirror can end a try before dnf gets to our index, so no refusal means another try.
+  refused=
+  for _ in 1 2 3; do
+    refused=$(ask "dnf clean all >/dev/null 2>&1; timeout 240 dnf -y $dnf_opts install --setopt=install_weak_deps=False cozzle 2>&1 | grep -m1 -i -E 'signature|gpg|pgp' || true")
+    [ -z "$refused" ] || break
+    [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || break
+  done
+  [ -n "$refused" ] || fail "$image: dnf did not refuse an index signed by another key"
   [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || fail "$image: dnf installed from the badly signed repository"
   pass "$image: index signed by another key is refused -> $refused"
   docker rm -f "$box" >> "$log"

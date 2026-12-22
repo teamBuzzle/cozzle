@@ -212,7 +212,8 @@ jobs:
           done
           exit "$status"
 
-  # RustSec advisories, licenses, banned crates and sources, as set in deny.toml.
+  # RustSec advisories, licenses, banned crates and sources, as set in deny.toml, and the known holes of the two
+  # engines that are not crates.
   deny:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -225,6 +226,16 @@ jobs:
           tool: cargo-deny
       - name: cargo deny
         run: cargo deny --locked check
+      - name: The terminal engine has the fix of every published security advisory
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/engine-advisories.py --test
+          python3 scripts/engine-advisories.py
+      - name: The Chromium engine is not past its age limit
+        run: |
+          python3 scripts/engine-age.py --test
+          python3 scripts/engine-age.py --check
       # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
       - name: Worktrees that share a build directory do not take each other's results
         run: scripts/check-build-dir.sh

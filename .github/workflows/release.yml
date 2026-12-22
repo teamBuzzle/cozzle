@@ -427,6 +427,13 @@ jobs:
           tool: cargo-deny
       - name: cargo deny
         run: cargo deny --locked check
+      # The engines are not crates. An advisory can come out after the released commit passed CI.
+      - name: The engines have no known hole left open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/engine-advisories.py
+          python3 scripts/engine-age.py --check
 
   # macOS가 되면 낸다. Linux·Windows가 실패하면 그 파일만 빠지고 노트에 적는다.
   publish:

@@ -35,6 +35,16 @@ The optional Chromium tabs (Apple silicon) use one pinned engine version, and pe
 
 When the engine is 30 days old, the watch also opens the issue "Raise the Chromium engine before it expires" with the last day (`scripts/engine-age.py`).
 
+The required `deny` check and the release use the same limit (`scripts/engine-age.py --check`):
+
+| Day | What happens |
+|---|---|
+| 30 | The daily watch opens the issue |
+| 46 | The check warns on every run |
+| 60 | The check fails, and no release is published. A pull request that raises the engine passes |
+
+When something urgent that has nothing to do with the engine must go in after day 60, add `[chromium-engine]` with `postponed_until` (14 days ahead at most) and a `reason` to `engine-advisories.toml` in that pull request. The app still opens no tabs with the old engine.
+
 When "Upstream updates to verify" lists `chromium-engine`:
 
 1. Wait for a `cef` crate of the same version, then raise it in `Cargo.toml` and `Cargo.lock`. `VERSION` in `src/cef_runtime.rs` must match; a test checks it.
@@ -48,6 +58,14 @@ When "Upstream updates to verify" lists `chromium-engine`:
 2. `patches` and `actions`: merge when green.
 3. `ui-engine`: treat it as an upgrade. Check it out locally and follow the next section before merging.
 4. After merging, `git pull --rebase` locally and run `cargo build --release && cargo test --release`.
+
+## When the terminal engine has a security advisory
+
+The terminal engine (libghostty-vt) is not a crate, so cargo-deny does not see its holes. `scripts/engine-advisories.py` compares the commit in the crate's `GHOSTTY.lock` with the advisories published for the engine and the libraries inside it. It runs in the required `deny` check on every pull request, again before a release is published, and daily in the upstream watch, which keeps the issue "Security advisories for the terminal engine".
+
+1. Read the advisory. If the engine in cozzle is affected, raise `ghostty-vt` (next section) and release: within 60 days, and within a week when the hole is being exploited.
+2. If it is not affected, add the id to `engine-advisories.toml` with the engine commit and a reason that names the code or the platform. A pull request approval covers that judgment. After the engine is raised the check fails until each entry has been read again, because its reason describes the older engine.
+3. If the check says that it could not read GitHub's advisories, it found nothing out. Run the job again. It never passes without having read them.
 
 ## Upgrading gpui-cn and ghostty-vt
 

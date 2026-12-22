@@ -127,13 +127,13 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 | GitHub 빌드 증명 | 각 릴리스 파일이 이 저장소의 릴리스 워크플로로 만들어졌다는 서명된 증명 | `gh attestation verify` |
 | SLSA Build Level 3 증명 | 재사용 워크플로인 SLSA generic generator가 만든 `cozzle-<tag>.intoto.jsonl` | `slsa-verifier` |
 | SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5. 모든 Rust 의존성의 버전·라이선스·패키지 URL을 담고, 서명된 체크섬이 덮어요 | 릴리스 파일 |
-| 의존성 정책 | push마다, 매주 cargo-deny: RustSec 권고, 라이선스 허용 목록, crates.io만. `osv-scanner.toml`은 상위에서 고쳐지지 않은 일부 간접 권고를 이유와 함께 적어요 | [의존성 규칙](Reliability-and-Supply-Chain-ko.md#의존성-규칙)[^deny] |
+| 의존성 정책 | push마다, 매주 cargo-deny: RustSec 권고, 라이선스 허용 목록, crates.io만. 크레이트가 아닌 터미널 엔진은 같은 검사에서 공개된 보안 권고와 비교해요. `osv-scanner.toml`은 상위에서 고쳐지지 않은 일부 간접 권고를 이유와 함께 적어요 | [의존성 규칙](Reliability-and-Supply-Chain-ko.md#의존성-규칙)[^deny] |
 | 정적 분석 | Rust 코드에 CodeQL | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
 | OpenSSF Scorecard | 저장소 관행을 매주 점수로 매기고 README 배지로 보여 줘요 | [Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) |
 | OpenSSF Best Practices | 프로젝트 17648의 passing 배지와 Baseline Level 1 100% | [bestpractices.dev](https://www.bestpractices.dev/projects/17648), [Baseline Level 1](https://www.bestpractices.dev/en/projects/17648/baseline-1) |
 | REUSE | 모든 파일이 저작권과 라이선스를 밝히는지 CI가 확인해요(`REUSE.toml`, `LICENSES/`의 라이선스 원문). cozzle은 MIT, 포함된 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0이에요 | [REUSE.toml](../../REUSE.toml) |
 | VEX | 의존성 권고마다 cozzle이 영향받지 않는 이유를 밝힌 [OpenVEX 문서](../../docs/vex.openvex.json). 저장소에 있고 릴리스 파일은 아니에요 | [docs/vex.openvex.json](../../docs/vex.openvex.json) |
-| 릴리스 관문 | 게시 전에 태그된 소스에서 cargo-deny를 다시 돌려요. 알려진 취약점이나 `deny.toml` 밖의 의존성이 있으면 릴리스를 게시하지 않아요 | [release.yml](../../.github/workflows/release.yml) |
+| 릴리스 관문 | 게시 전에 태그된 소스에서 cargo-deny와 엔진 검사를 다시 돌려요. 알려진 취약점이나 `deny.toml` 밖의 의존성이 있으면 릴리스를 게시하지 않아요 | [release.yml](../../.github/workflows/release.yml) |
 | 보증 논거 | 위협 모델, 안전한 설계 원칙, 대응책 | [docs/ASSURANCE_CASE.md](../ASSURANCE_CASE.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md) |
 | 속성 테스트와 퍼징 | 바깥 데이터 파서의 무작위 입력 테스트는 `cargo test`에서 돌고, `fuzz/`의 퍼징 대상은 CI가 아니라 관리자가 파서에 닿는 릴리스 전에 돌려요 | [MAINTAINING.md](../MAINTAINING.md) |
 | 보호된 main 브랜치 | 모든 변경은 CI 통과 뒤 작성자가 아닌 팀원이 승인한 풀 리퀘스트로만 들어가요 | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
