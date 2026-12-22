@@ -1239,14 +1239,23 @@ mod broker {
         if reason != "HOSTNAME" || key.key.contains("-cert-") {
             return json!({});
         }
+        take_host_key(id, login, key)
+    }
+
+    fn take_host_key(id: &str, login: SshLogin, key: HostKey) -> Value {
+        // ssh itself only says that the helper failed, which is all a test without a terminal would show.
+        let deny = |reason: &'static str| {
+            with_conn(id, |c| c.note = Some(tr(reason).into()));
+            json!({ "deny": true, "note": tr(reason) })
+        };
         let kept = with_conn(id, |c| c.stored.as_ref().map(|s| s.host_key.clone())).flatten();
         let pin = kept.or_else(|| Some(ssh_logins::stored(&login.dest()).ok()?.host_key)).unwrap_or_default();
         if !pin.is_empty() && pin != key.key {
             super::channel().0.try_send(Event::Warn { login, reason: tr("ssh.note.key_changed").into() }).ok();
-            return json!({ "deny": true, "note": tr("ssh.note.key_changed") });
+            return deny("ssh.note.key_changed");
         }
         if with_conn(id, |c| takes_key_kind(&c.route.resolved, &key.key)) != Some(true) {
-            return json!({ "deny": true, "note": tr("ssh.note.key_kind") });
+            return deny("ssh.note.key_kind");
         }
         with_conn(id, |c| c.host_key = Some(key));
         json!({})
@@ -1945,6 +1954,48 @@ mod broker {
             crate::ssh_auth::forget(&login.dest());
             assert!(with_conn("read-once", |c| c.stored.is_none()).expect("is there"), "the login changed");
             lock(&CONNS).as_mut().expect("is there").remove("read-once");
+        }
+
+        /// A test has no terminal to print the helper's words in, so the row takes them from the connection.
+        #[test]
+        fn a_refused_server_key_leaves_its_reason() {
+            let login = login(Method::Password);
+            let pinned = "ssh-ed25519 AAAA";
+            for (offered, config, want) in [
+                (pinned, "hostkeyalgorithms ssh-ed25519\n", None),
+                ("ssh-ed25519 BBBB", "hostkeyalgorithms ssh-ed25519\n", Some("ssh.note.key_changed")),
+                (pinned, "hostkeyalgorithms rsa-sha2-512\n", Some("ssh.note.key_kind")),
+            ] {
+                let stored = Stored { kind: Method::Password, secret: "*".to_owned().into(), host_key: pinned.into() };
+                let conn = Conn {
+                    tab: None,
+                    login: login.clone(),
+                    route: crate::ssh_auth::test_route(login.clone(), config),
+                    what: Use::Test,
+                    permit: None,
+                    by_agent: false,
+                    created: Instant::now(),
+                    child: None,
+                    ssh: None,
+                    host_key: None,
+                    trusted: false,
+                    known: None,
+                    stored: Some(stored),
+                    accepted: None,
+                    users_file: None,
+                    used: None,
+                    signed_in: false,
+                    note: None,
+                    key_unsaved: false,
+                };
+                lock(&CONNS).get_or_insert_default().insert("refused-key".into(), conn);
+                let key = HostKey { key: offered.into(), fingerprint: "SHA256:x".into() };
+                let answer = take_host_key("refused-key", login.clone(), key);
+                let conn = lock(&CONNS).as_mut().and_then(|conns| conns.remove("refused-key")).expect("is there");
+                assert_eq!(answer["deny"] == true, want.is_some(), "{offered}: {answer}");
+                assert_eq!(conn.note.as_deref(), want.map(tr), "{offered}");
+                assert_eq!(conn.host_key.is_some(), want.is_none(), "{offered}");
+            }
         }
 
         #[test]
