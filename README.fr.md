@@ -217,6 +217,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 - Les agents peuvent utiliser les mêmes fonctions que vous : actions Git, fichiers, pull requests, points d'arrêt, serveurs de langage et identifiants enregistrés. Ce qui supprime, publie ou installe quelque chose attend votre autorisation ([détails](docs/wiki/Cozzle-CLI.md#other-commands)).
 - La barre d'état affiche, pour chaque agent en cours, le modèle, le contexte restant et les quotas : 5 heures, hebdomadaire, hebdomadaire par modèle et usage supplémentaire.
 - L'ordinateur ne se met pas en veille pendant qu'un agent travaille. Ignorer les demandes d'autorisation est un interrupteur facultatif, désactivé par défaut.
+- Écris des règles une fois dans les Réglages, pour tous les espaces de travail ou un seul, et chaque agent que tu lances dans cozzle les reçoit.
 
 **Pull requests et tickets** ([détails](docs/wiki/GitHub.md))
 - Le panneau Modifications affiche la pull request de la branche via votre `gh` connecté, avec **Créer une PR** et **Fusionner** (confirmé sur place).

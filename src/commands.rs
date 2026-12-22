@@ -535,6 +535,7 @@ impl CozzleApp {
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
             Some("settings") => self.settings_command(&args, me, &reply, window, cx),
+            Some("agent") if args.word(1) == Some("rules") => self.rules_command(&args, caller, me, &reply, window, cx),
             Some("action") => self.action_command(&args, me, &reply, window, cx),
             Some("files") => self.files_command(&args, me, &reply, window, cx),
             Some("language") => self.language_command(&args, me, reply.clone(), window, cx),

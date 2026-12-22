@@ -245,6 +245,38 @@ fn cli_read_returns_what_the_program_printed(cx: &mut TestAppContext) {
     assert!(text.as_str().is_some_and(|t| t.contains("compiled 12 files")), "{text}");
 }
 
+/// `tab read <id> [extra]`, answered on the test clock.
+fn read(app: &AppWindow, cx: &mut TestAppContext, id: usize, extra: &[&str]) -> Result<String, String> {
+    let id = id.to_string();
+    let args: Vec<&str> = ["tab", "read", id.as_str()].into_iter().chain(extra.iter().copied()).collect();
+    let answer = app.command_later(cx, None, &args);
+    let mut got = None;
+    wait_until(cx, app.window, |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        got = answer.try_recv().ok();
+        got.is_some()
+    });
+    got.expect("answered").map(|text| text.as_str().expect("text").to_owned())
+}
+
+/// A tab an agent opened and nobody has drawn still reads what its program printed since.
+#[gpui_kit::test]
+fn cli_read_sees_new_output_of_a_hidden_tab(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-read-hidden");
+    let (app, agent) = open(cx, &dir);
+    let made = app.command(cx, Some(agent), &["tab", "new", "terminal"]).expect("tab new");
+    let made = made["id"].as_u64().expect("an id") as usize;
+    app.started(cx, made);
+    let list = app.command(cx, Some(agent), &["tab", "list"]).expect("tab list");
+    let entry = list.as_array().expect("a list").iter().find(|t| t["id"] == made).cloned().expect("listed");
+    assert_eq!(entry["visible"], "hidden", "{entry}");
+    for (n, extra) in [&[][..], &["--scrollback"], &["--until", "done 2"]].into_iter().enumerate() {
+        shell_says(made, &format!("build step {n}\r\ndone {n}\r\n"));
+        let text = read(&app, cx, made, extra).unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+        assert!(text.contains(&format!("done {n}")), "{extra:?}: {text}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_running_program_makes_closing_ask(cx: &mut TestAppContext) {
     let dir = Folder::new("term-busy");

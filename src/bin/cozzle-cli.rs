@@ -309,6 +309,15 @@ fn main() -> ExitCode {
         Some("ssh") if args.iter().any(|a| a.starts_with("--pass")) => {
             request_with_secret(&addr, &token, &args)
         }
+        Some("agent") if args.get(1).map(String::as_str) == Some("rules") && args.get(2).map(String::as_str) == Some("set") => {
+            match rules_from_stdin(args.clone(), std::io::stdin().lock()) {
+                Ok(args) => request(&addr, &token, &args, None),
+                Err(error) => {
+                    eprintln!("cozzle: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("worktree") => match prompt_from_stdin(args.clone(), std::io::stdin().lock()) {
             Ok(args) => request(&addr, &token, &args, None),
             Err(error) => {
@@ -346,6 +355,20 @@ fn prompt_from_stdin(mut args: Vec<String>, input: impl std::io::Read) -> Result
             .map_err(|e| e.to_string())?;
         args[at + 1] = text.strip_suffix('\n').unwrap_or(&text).to_owned();
     }
+    Ok(args)
+}
+
+/// `agent rules set` takes the rules on standard input, so they may span lines and need no quoting.
+/// The app checks the length; reading a little past it lets it refuse a longer text instead of cutting it.
+fn rules_from_stdin(mut args: Vec<String>, input: impl std::io::Read) -> Result<Vec<String>, String> {
+    use std::io::Read as _;
+    if args.iter().any(|a| a == "--text") {
+        return Ok(args);
+    }
+    let mut text = String::new();
+    let limit = settings::MAX_AGENT_RULES as u64 * 4 + 1;
+    input.take(limit).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    args.extend(["--text".to_owned(), text]);
     Ok(args)
 }
 
@@ -868,6 +891,9 @@ fn agent_args(args: &[String]) -> String {
                 .map_or_else(|| agent.clone(), |p| p.to_string_lossy().into_owned()),
         ),
     };
+    // The user's agent rules come from the user's own file only: a repository must not put
+    // instructions into the user's agents. Read at each launch, so a change reaches the next one.
+    let rules = settings::Settings::load().agent_rules_for(&workspace_root());
     // 셸이 다른 Claude Code 세션에서 물려받은 세션 표시를 지우고 띄운다. 남아 있으면 새 세션이
     // 자기를 하위 세션으로 여겨 기록을 남기지 않는다. `env`는 PATH에서 찾으니 셸 함수에 다시 걸리지 않는다.
     let program = if cfg!(unix) {
@@ -875,7 +901,7 @@ fn agent_args(args: &[String]) -> String {
             .iter()
             .map(|v| format!(" -u {v}"))
             .collect();
-        let set: String = launch_env(agent)
+        let set: String = launch_env(agent, &rules)
             .iter()
             .map(|(k, v)| format!(" {}", quote(&format!("{k}={v}"))))
             .collect();
@@ -916,7 +942,7 @@ fn agent_args(args: &[String]) -> String {
         });
     let mut out = vec![program];
     out.extend(
-        inject(agent, user, bypass, plugin.as_deref())
+        inject(agent, user, bypass, plugin.as_deref(), &rules)
             .iter()
             .map(|a| quote(a)),
     );
@@ -936,7 +962,8 @@ fn container_refusal(required: bool, inside: Option<&str>) -> Option<String> {
 
 /// 사용자 인자 앞에 cozzle 안내와 권한 옵션을 붙인 인자 목록.
 /// `plugin`은 앱이 써 둔 Claude Code 플러그인 폴더(스킬·훅). 있으면 짧은 안내만 붙인다.
-fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path::Path>) -> Vec<String> {
+/// `rules` (the user's agent rules, may be empty) go right after cozzle's note, through the same channel.
+fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path::Path>, rules: &str) -> Vec<String> {
     let first = user.first().map(String::as_str).unwrap_or_default();
     // `--flag value`와 `--flag=value` 모두. 짧은 옵션은 `-s value`·`-svalue` 모두.
     // Words after `--` are positional (a task prompt), not options.
@@ -959,12 +986,13 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
                 Some(_) => ("agent-brief.md", BRIEF),
                 None => ("agent-guide.md", GUIDE),
             };
-            match guide_file(name, text) {
+            let (name, text) = with_rules(name, text, rules);
+            match guide_file(&name, &text) {
                 Some(path) => out.extend([
                     "--append-system-prompt-file".into(),
                     path.to_string_lossy().into_owned(),
                 ]),
-                None => out.extend(["--append-system-prompt".into(), text.into()]),
+                None => out.extend(["--append-system-prompt".into(), text]),
             }
             if let Some(dir) = plugin {
                 out.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]);
@@ -995,7 +1023,7 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
             // 긴 안내는 설정에서 깐 스킬이나 `cozzle guide`로 읽는다.
             out.extend([
                 "-c".into(),
-                format!("developer_instructions={}", Value::from(BRIEF)),
+                format!("developer_instructions={}", Value::from(with_rules("", BRIEF, rules).1)),
             ]);
             // `--approve-for-me` (alias `--not-so-yolo`, Codex 0.147) conflicts with the bypass flag, and
             // Codex refuses to start with both. `--full-auto` is gone from newer Codex but still a choice.
@@ -1030,7 +1058,7 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
                     && user.first().is_none_or(|a| a.starts_with('-'))
                     && !has(&[flag])
                 {
-                    out.extend([flag.to_owned(), BRIEF.to_owned()]);
+                    out.extend([flag.to_owned(), with_rules("", BRIEF, rules).1]);
                 }
             }
         }
@@ -1039,9 +1067,24 @@ fn inject(agent: &str, user: &[String], bypass: bool, plugin: Option<&std::path:
     out
 }
 
-/// Environment cozzle sets for a table agent: the row's documented variables and the guide file.
-/// A variable the user already set wins.
-fn launch_env(agent: &str) -> Vec<(String, String)> {
+/// cozzle's note `text` with the user's agent rules after it, and the cache file name `name` for it.
+/// With rules the name follows their content, so agents started at the same time in workspaces with
+/// other rules never read each other's file.
+// ponytail: one small file per distinct rules text stays in the cache folder; prune when it matters.
+fn with_rules(name: &str, text: &str, rules: &str) -> (String, String) {
+    if rules.is_empty() {
+        return (name.to_owned(), text.to_owned());
+    }
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(rules.as_bytes());
+    let id: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let stem = name.strip_suffix(".md").unwrap_or(name);
+    (format!("{stem}-{id}.md"), format!("{text}\n{rules}"))
+}
+
+/// Environment cozzle sets for a table agent: the row's documented variables and the guide file
+/// (with the user's `rules`). A variable the user already set wins.
+fn launch_env(agent: &str, rules: &str) -> Vec<(String, String)> {
     let Some(cli) = agent_cli::by_id(agent).filter(|c| c.deep.is_none()) else {
         return Vec::new();
     };
@@ -1050,8 +1093,9 @@ fn launch_env(agent: &str) -> Vec<(String, String)> {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
+    let (name, text) = with_rules("agent-brief.md", BRIEF, rules);
     if let agent_cli::Guide::EnvFile(var) = cli.guide
-        && let Some(path) = guide_file("agent-brief.md", BRIEF)
+        && let Some(path) = guide_file(&name, &text)
     {
         env.push((var.to_owned(), path.to_string_lossy().into_owned()));
     }
@@ -1786,15 +1830,15 @@ mod tests {
     fn leaves_subcommands_alone() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            inject("claude", &args(&["mcp", "list"]), true, None),
+            inject("claude", &args(&["mcp", "list"]), true, None, ""),
             args(&["mcp", "list"])
         );
         // 옵션이 앞에 붙으면 실패하던 하위 명령.
         for sub in ["remote-control", "rc", "daemon", "self-hosted-runner"] {
-            assert_eq!(inject("claude", &args(&[sub]), true, None), args(&[sub]));
+            assert_eq!(inject("claude", &args(&[sub]), true, None, ""), args(&[sub]));
         }
         // 플러그인이 없으면 긴 안내와 `--settings` 훅을 붙인다.
-        let chat = inject("claude", &args(&["fix it"]), true, None);
+        let chat = inject("claude", &args(&["fix it"]), true, None, "");
         assert!(chat.iter().any(|a| a.starts_with("--append-system-prompt")));
         assert!(!chat.contains(&"--plugin-dir".to_owned()));
         assert_eq!(chat.last().unwrap(), "fix it");
@@ -1806,10 +1850,10 @@ mod tests {
             &["--allow-dangerously-skip-permissions"],
             &["--cloud"],
         ] {
-            assert!(!inject("claude", &args(own), true, None).contains(&"bypassPermissions".to_owned()));
+            assert!(!inject("claude", &args(own), true, None, "").contains(&"bypassPermissions".to_owned()));
         }
         let yolo = "--dangerously-bypass-approvals-and-sandbox".to_owned();
-        assert!(inject("codex", &[], true, None).contains(&yolo));
+        assert!(inject("codex", &[], true, None, "").contains(&yolo));
         for own in [
             &["-s", "read-only"][..],
             &["-sread-only"],
@@ -1817,10 +1861,10 @@ mod tests {
             &["-a", "never"],
             &["--full-auto"],
         ] {
-            assert!(!inject("codex", &args(own), true, None).contains(&yolo));
+            assert!(!inject("codex", &args(own), true, None, "").contains(&yolo));
         }
         // 짧은 옵션 이름은 같은 글자로 시작하는 다른 옵션과 섞이지 않는다.
-        assert!(inject("codex", &args(&["--search"]), true, None).contains(&yolo));
+        assert!(inject("codex", &args(&["--search"]), true, None, "").contains(&yolo));
         let settings = chat.iter().position(|a| a == "--settings").unwrap();
         let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
         assert!(
@@ -1842,23 +1886,23 @@ mod tests {
         );
         // 플러그인이 있으면 짧은 안내와 플러그인 폴더를 붙이고, 훅은 플러그인에 둔다.
         let dir = std::path::Path::new("/plugin");
-        let chat = inject("claude", &args(&["fix it"]), false, Some(dir));
+        let chat = inject("claude", &args(&["fix it"]), false, Some(dir), "");
         let at = chat.iter().position(|a| a == "--plugin-dir").unwrap();
         assert_eq!(chat[at + 1], "/plugin");
         let settings = chat.iter().position(|a| a == "--settings").unwrap();
         let line: Value = serde_json::from_str(&chat[settings + 1]).unwrap();
         assert!(line.get("hooks").is_none() && line["statusLine"].is_object());
         // 사용자가 준 `--settings`는 건드리지 않는다.
-        let own = inject("claude", &args(&["--settings", "{}"]), false, None);
+        let own = inject("claude", &args(&["--settings", "{}"]), false, None, "");
         assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1);
-        let codex = inject("codex", &[], false, None);
+        let codex = inject("codex", &[], false, None, "");
         let instructions = codex
             .iter()
             .find_map(|a| a.strip_prefix("developer_instructions="))
             .unwrap();
         assert_eq!(serde_json::from_str::<String>(instructions).unwrap(), BRIEF);
         assert_eq!(
-            inject("codex", &args(&["doctor"]), true, None),
+            inject("codex", &args(&["doctor"]), true, None, ""),
             args(&["doctor"])
         );
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
@@ -1867,30 +1911,59 @@ mod tests {
     }
 
     #[test]
+    fn the_users_agent_rules_follow_cozzles_note() {
+        let rules = "<user_rules>\nKeep notes in notes/ (cozzle test).\n</user_rules>\n";
+        let with = format!("{BRIEF}\n{rules}");
+        let codex = inject("codex", &[], false, None, rules);
+        let text = codex.iter().find_map(|a| a.strip_prefix("developer_instructions=")).expect("codex note");
+        assert_eq!(serde_json::from_str::<String>(text).unwrap(), with);
+        let qwen = inject("qwen", &[], false, None, rules);
+        assert_eq!(qwen[..2], ["--append-system-prompt".to_owned(), with.clone()]);
+        // Claude Code reads a file named after the rules, so a workspace with other rules never reads it.
+        let claude = inject("claude", &[], false, Some(std::path::Path::new("/plugin")), rules);
+        let at = claude.iter().position(|a| a.starts_with("--append-system-prompt")).expect("claude note");
+        let (name, _) = with_rules("agent-brief.md", BRIEF, rules);
+        assert!(name.starts_with("agent-brief-") && name != with_rules("agent-brief.md", BRIEF, "other").0);
+        if claude[at] == "--append-system-prompt-file" {
+            let file = std::path::Path::new(&claude[at + 1]);
+            assert!(file.ends_with(&name));
+            assert_eq!(std::fs::read_to_string(file).unwrap(), with);
+            let _ = std::fs::remove_file(file);
+        } else {
+            assert_eq!(claude[at + 1], with);
+        }
+        // Without rules nothing changes.
+        assert_eq!(with_rules("agent-brief.md", BRIEF, ""), ("agent-brief.md".to_owned(), BRIEF.to_owned()));
+        assert!(!inject("qwen", &[], false, None, "")[1].contains("user_rules"));
+        // An agent without a guide channel gets nothing.
+        assert!(!inject("aider", &[], false, None, rules).concat().contains("user_rules"));
+    }
+
+    #[test]
     fn injects_table_agents() {
         let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         // Qwen Code: the short note through its documented append flag, the skip flag only when asked.
-        let qwen = inject("qwen", &[], true, None);
+        let qwen = inject("qwen", &[], true, None, "");
         assert_eq!(&qwen[..2], args(&["--approval-mode=yolo", "--append-system-prompt"]));
         assert_eq!(qwen[2], BRIEF);
-        let own = inject("qwen", &args(&["--append-system-prompt", "mine"]), false, None);
+        let own = inject("qwen", &args(&["--append-system-prompt", "mine"]), false, None, "");
         assert_eq!(own, args(&["--append-system-prompt", "mine"]));
-        assert_eq!(inject("qwen", &args(&["mcp", "list"]), true, None), args(&["mcp", "list"]));
-        assert_eq!(inject("opencode", &[], true, None), args(&["--auto"]));
+        assert_eq!(inject("qwen", &args(&["mcp", "list"]), true, None, ""), args(&["mcp", "list"]));
+        assert_eq!(inject("opencode", &[], true, None, ""), args(&["--auto"]));
         // Codex refuses the bypass flag next to `--approve-for-me`.
-        assert!(!inject("codex", &args(&["--approve-for-me"]), true, None)
+        assert!(!inject("codex", &args(&["--approve-for-me"]), true, None, "")
             .contains(&"--dangerously-bypass-approvals-and-sandbox".to_owned()));
-        assert!(inject("codex", &[], true, None)
+        assert!(inject("codex", &[], true, None, "")
             .contains(&"--dangerously-bypass-approvals-and-sandbox".to_owned()));
-        assert_eq!(inject("aider", &[], true, None), args(&["--yes-always"]));
+        assert_eq!(inject("aider", &[], true, None, ""), args(&["--yes-always"]));
         // Environment comes only from the table (and the guide file for Goose).
-        let goose = launch_env("goose");
+        let goose = launch_env("goose", "");
         assert!(goose.iter().any(|(k, v)| k == "GOOSE_CLI_BELL" && v == "true")
             || std::env::var_os("GOOSE_CLI_BELL").is_some());
-        assert!(launch_env("claude").is_empty());
+        assert!(launch_env("claude", "").is_empty());
         // Gemini CLI gets cozzle's hooks through its system defaults variable, unless the machine has
         // its own system defaults file or the variable is already set.
-        let gemini = launch_env("gemini");
+        let gemini = launch_env("gemini", "");
         let own = std::path::Path::new(if cfg!(target_os = "macos") {
             "/Library/Application Support/GeminiCli/system-defaults.json"
         } else {
@@ -1918,7 +1991,7 @@ mod tests {
             "/etc/qwen-code/system-defaults.json"
         });
         if !qwen_own.exists() && std::env::var_os("QWEN_CODE_SYSTEM_DEFAULTS_PATH").is_none() {
-            let qwen = launch_env("qwen");
+            let qwen = launch_env("qwen", "");
             let path = &qwen.iter().find(|(k, _)| k == "QWEN_CODE_SYSTEM_DEFAULTS_PATH").unwrap().1;
             let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             let skills = file["skills"]["directories"][0].as_str().unwrap();
@@ -1926,24 +1999,24 @@ mod tests {
         }
         // OpenCode 1.x gets a plugin folder (only when one is installed here); Copilot gets one as an
         // argument, only for an interactive start.
-        let opencode = launch_env("opencode");
+        let opencode = launch_env("opencode", "");
         if let Some((k, dir)) = opencode.first() {
             assert_eq!(k, "OPENCODE_CONFIG_DIR");
             let plugin = std::path::Path::new(dir).join("plugins/cozzle.js");
             assert!(std::fs::read_to_string(plugin).unwrap().contains("agent-hook"));
         }
         // Crush gets no skills folder: its variable would hide the user's own skills.
-        assert!(launch_env("crush").iter().all(|(k, _)| k != "CRUSH_SKILLS_DIR"));
+        assert!(launch_env("crush", "").iter().all(|(k, _)| k != "CRUSH_SKILLS_DIR"));
         #[cfg(unix)]
         {
-            let copilot = inject("copilot", &[], false, None);
+            let copilot = inject("copilot", &[], false, None, "");
             assert_eq!(copilot[0], "--plugin-dir");
             let hooks = std::fs::read_to_string(std::path::Path::new(&copilot[1]).join("hooks.json")).unwrap();
             assert!(hooks.contains("--agent copilot"));
             // The plugin carries the cozzle skill.
             let skill = std::fs::read_to_string(std::path::Path::new(&copilot[1]).join("skills/cozzle/SKILL.md")).unwrap();
             assert!(skill.starts_with("---\nname: cozzle\n"));
-            assert_eq!(inject("copilot", &args(&["mcp", "list"]), false, None), args(&["mcp", "list"]));
+            assert_eq!(inject("copilot", &args(&["mcp", "list"]), false, None, ""), args(&["mcp", "list"]));
         }
         let _ = std::fs::remove_dir_all(hook_dir("x").unwrap().parent().unwrap());
         #[cfg(unix)]
@@ -1966,7 +2039,7 @@ mod tests {
         );
         for agent in ["claude", "codex"] {
             let args = vec!["--".to_owned(), prompt.clone()];
-            let out = inject(agent, &args, true, None);
+            let out = inject(agent, &args, true, None, "");
             // The prompt's option-like text does not turn off the user's bypass choice either way.
             assert!(out.iter().any(|a| a == "bypassPermissions" || a == "--dangerously-bypass-approvals-and-sandbox"));
             let line: Vec<String> = out.iter().map(|a| quote(a)).collect();

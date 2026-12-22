@@ -30,6 +30,9 @@ fn main() {
     }
     // The optional Chromium engine (`cef_runtime`).
     println!("cargo::rustc-check-cfg=cfg(chromium)");
+    if os == "windows" {
+        embed_windows_resources();
+    }
     if os != "macos" {
         return;
     }
@@ -54,4 +57,45 @@ fn main() {
         "cargo:rustc-link-arg-bin=cozzle=-Wl,-sectcreate,__TEXT,__info_plist,{}",
         out.display()
     );
+}
+
+/// The app icon (Explorer, taskbar and gpui's window icon, which loads icon 1) and the version
+/// shown in the file's properties, for both programs.
+fn embed_windows_resources() {
+    let icon = "assets/icon/cozzle.ico";
+    println!("cargo:rerun-if-changed={icon}");
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let icon = std::path::Path::new(&root).join(icon).display().to_string().replace('\\', "/");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let numbers = ["CARGO_PKG_VERSION_MAJOR", "CARGO_PKG_VERSION_MINOR", "CARGO_PKG_VERSION_PATCH"]
+        .map(|name| std::env::var(name).unwrap())
+        .join(",");
+    let rc = format!(
+        r#"1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "cozzle"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductName", "cozzle"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    );
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("cozzle.rc");
+    std::fs::write(&out, rc).unwrap();
+    embed_resource::compile(&out, embed_resource::NONE).manifest_required().unwrap();
 }

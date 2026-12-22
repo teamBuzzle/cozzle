@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "既にあるファイルを置き換えます",
   "files.ask.keeps_both": "既にあるファイルは残します",
   "files.ask.fails": "同じ名前があれば中止します",
+  "files.ask.outside": "ワークスペースの外に保存します",
   "agent.state.done": "完了",
   "agent.state.busy_tip": "エージェントが作業中です",
   "agent.state.waiting_tip": "エージェントが入力を待っています。タブを開いて答えてください",
@@ -1573,5 +1574,12 @@
   "media.field.frame_rate": "フレームレート",
   "media.field.bit_rate": "ビットレート",
   "media.field.color": "カラー",
-  "media.field.profile": "カラープロファイル"
+  "media.field.profile": "カラープロファイル",
+  "app.settings.agent_rules": "エージェントのルール",
+  "app.settings.agent_rules_all": "すべてのワークスペース",
+  "app.settings.agent_rules_workspace": "このワークスペース",
+  "app.settings.agent_rules_hint": "次に起動するエージェントから",
+  "app.settings.agent_rules_placeholder": "例: 作業はサブエージェントに任せる",
+  "app.settings.agent_rules_too_long": "ルールが{max}文字を超えています",
+  "app.ask.card_rules": "{agent}がエージェントのルールを変更しようとしています"
 }

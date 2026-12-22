@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use image::{Frame, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Tree, fontdb};
+use resvg::usvg::{Font, FontData, FontKey, FontResolver, FontdbResolver, ImageHrefResolver, Options, Resolvers, Tree, fontdb};
 
 use crate::media::{PrivateDir, Problem, failed, run_for};
 
@@ -158,7 +158,7 @@ fn memory_in_use() -> usize {
 
 fn draw_here(bytes: &[u8]) -> Result<Drawing, Problem> {
     use resvg::usvg::{Error, roxmltree::Error::NodesLimitReached};
-    let tree = Tree::from_data(bytes, &sealed_options()).map_err(|e| match e {
+    let tree = Tree::from_data(bytes, &Options::default(), &sealed_resolvers()).map_err(|e| match e {
         Error::ElementsLimitReached | Error::ParsingFailed(NodesLimitReached) => Problem::TooComplex,
         _ => Problem::Corrupt,
     })?;
@@ -177,33 +177,51 @@ fn draw_here(bytes: &[u8]) -> Result<Drawing, Problem> {
 }
 
 /// Only what is embedded in the file gets loaded. Drawings embedded in it get the same rule.
-fn sealed_options() -> Options<'static> {
-    Options {
-        image_href_resolver: ImageHrefResolver {
-            resolve_string: Box::new(|_, _| None),
+fn sealed_resolvers() -> Resolvers<'static> {
+    static FONTS: LazyLock<SystemFonts> = LazyLock::new(|| SystemFonts(FontdbResolver::new(|| system_fonts().clone())));
+    Resolvers {
+        image_href: ImageHrefResolver {
+            resolve_string: Box::new(|_, _, _| None),
             resolve_data: ImageHrefResolver::default_data_resolver(),
         },
-        font_resolver: FontResolver {
-            select_font: Box::new(select_font),
-            select_fallback: FontResolver::default_fallback_selector(),
-        },
-        ..Options::default()
+        font: &*FONTS,
     }
 }
 
-/// The asked font, else a plain one. The computer's fonts are listed only when a drawing has text.
-fn select_font(font: &resvg::usvg::Font, fonts: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
+/// The computer's fonts, listed only when a drawing has text.
+fn system_fonts() -> &'static Arc<fontdb::Database> {
     static SYSTEM: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
         let mut fonts = fontdb::Database::new();
         fonts.load_system_fonts();
         Arc::new(fonts)
     });
-    if fonts.is_empty() {
-        *fonts = SYSTEM.clone();
+    &SYSTEM
+}
+
+/// The asked font, else a plain one, so text shows even where the asked and serif fonts are missing.
+struct SystemFonts(FontdbResolver);
+
+impl FontResolver for SystemFonts {
+    fn select_font(&self, font: &Font) -> Option<FontKey> {
+        self.0.select_font(font).or_else(plain_font)
     }
+
+    fn select_fallback(&self, c: char, font: &Font, used: &[FontKey]) -> Option<FontKey> {
+        self.0.select_fallback(c, font, used)
+    }
+
+    fn load(&self, key: FontKey) -> Option<FontData> {
+        self.0.load(key)
+    }
+}
+
+/// A sans-serif face, else any. `FontdbResolver` keys a face by its place in `faces()`.
+fn plain_font() -> Option<FontKey> {
+    let fonts = system_fonts();
     let plain = fontdb::Query { families: &[fontdb::Family::SansSerif], ..Default::default() };
-    let asked = FontResolver::default_font_selector()(font, fonts);
-    asked.or_else(|| fonts.query(&plain)).or_else(|| fonts.faces().next().map(|face| face.id))
+    let place = |id| fonts.faces().position(|face| face.id == id);
+    let found = fonts.query(&plain).and_then(place).or_else(|| (!fonts.is_empty()).then_some(0));
+    found.map(|place| FontKey(place as u64))
 }
 
 #[cfg(test)]
@@ -309,6 +327,17 @@ mod tests {
         }
         assert!(listener.accept().is_err(), "connected");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The plain font's key must load that face, or text without its fonts shows in a wrong one.
+    #[test]
+    fn the_plain_font_loads_the_face_it_names() {
+        let Some(key) = super::plain_font() else { return };
+        let fonts = super::system_fonts();
+        let face = fonts.faces().nth(key.0 as usize).expect("a key names a listed face").id;
+        let loaded = super::sealed_resolvers().font.load(key).expect("the face loads");
+        let expected = fonts.with_face_data(face, |data, index| (data.to_vec(), index)).expect("the face reads");
+        assert_eq!((loaded.as_bytes().to_vec(), loaded.index), expected);
     }
 
     proptest::proptest! {

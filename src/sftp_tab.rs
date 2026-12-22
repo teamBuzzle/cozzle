@@ -33,15 +33,59 @@ fn server_path(path: &str) -> String {
     }
 }
 
-/// `path` from the workspace `root` with every link followed. Never outside the workspace, nor in Git's own
-/// folder, whose hooks run.
-fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
+/// `path` from the workspace `root` with every link followed, and whether that is outside the workspace.
+/// Never in Git's own folder, whose hooks run, in the workspace or in any other repository.
+fn resolve(root: &Path, path: &str) -> Result<(PathBuf, bool), String> {
     let real = dunce::canonicalize(root.join(path)).map_err(|e| format!("{path}: {}", crate::workspace::io_reason(&e)))?;
-    let root = dunce::canonicalize(root).map_err(|e| crate::workspace::io_reason(&e).to_owned())?;
-    let rest = real.strip_prefix(&root).map_err(|_| format!("{path} is outside this workspace"))?;
-    match rest.components().any(|c| is_git(&c.as_os_str().to_string_lossy())) {
-        true => Err(format!("{path} is in Git's own folder")),
-        false => Ok(real),
+    let root = dunce::canonicalize(root).map_err(|e| crate::workspace::io_reason(&e))?;
+    let is_outside = !real.starts_with(&root);
+    let rest = real.strip_prefix(&root).unwrap_or(&real);
+    if rest.components().any(|c| is_git(&c.as_os_str().to_string_lossy())) {
+        return Err(format!("{path} is in Git's own folder"));
+    }
+    Ok((real, is_outside))
+}
+
+/// `path` from the workspace `root` with every link followed. Never outside the workspace.
+fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
+    match resolve(root, path)? {
+        (real, false) => Ok(real),
+        (_, true) => Err(format!("{path} is outside this workspace")),
+    }
+}
+
+/// The local folder `ssh get` copies into. It must exist; nothing creates it. A folder outside the workspace
+/// must be named by its absolute path, so a `..` or a link in the workspace cannot lead there; the card then
+/// says it is outside.
+fn download_folder(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let wanted = root.join(path);
+    match std::fs::metadata(&wanted) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(format!("local path {} is not a folder", wanted.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("local folder {} does not exist; create it first", wanted.display()));
+        }
+        Err(e) => return Err(format!("local folder {}: {}", wanted.display(), crate::workspace::io_reason(&e))),
+    }
+    match resolve(root, path)? {
+        (_, true) if !Path::new(path).is_absolute() => {
+            Err(format!("{path} is outside this workspace; give the folder's absolute path"))
+        }
+        (real, _) => Ok(real),
+    }
+}
+
+/// Whether `task` writes outside the workspace `root`. Only `get` can, into a folder the card names.
+fn is_outside(root: &Path, task: &Task) -> bool {
+    let Task::Copy(Way::Down { to, .. }, _) = task else { return false };
+    dunce::canonicalize(root).map_or(true, |root| !to.starts_with(root))
+}
+
+/// The user allowed the paths on the card, not where a changed link leads now.
+fn check_again(args: &Args, root: &Path, task: &Task) -> Result<(), String> {
+    match parse(args, root) {
+        Ok(now) if now == *task => Ok(()),
+        _ => Err("a folder on the way changed; try again".to_owned()),
     }
 }
 
@@ -68,11 +112,13 @@ fn parse(args: &Args, root: &Path) -> Result<Task, String> {
             if matches!(name, "" | "." | "..") || in_git(&from) {
                 return Err(format!("cannot download {name:?}; name one file or folder"));
             }
-            let to = inside(root, folder.unwrap_or("."))?;
-            if !to.is_dir() {
-                return Err(format!("no folder {}", to.display()));
+            let to = download_folder(root, folder.unwrap_or("."))?;
+            let task = Task::Copy(Way::Down { dir: dir.into(), name: name.into(), to }, clash);
+            // The user's own files are out there, so a copy from a server only adds to them.
+            if clash == Clash::Replace && is_outside(root, &task) {
+                return Err("--replace works only inside the workspace; use --keep-both".to_owned());
             }
-            Ok(Task::Copy(Way::Down { dir: dir.into(), name: name.into(), to }, clash))
+            Ok(task)
         }
         (Some("put"), Some(from), folder) => {
             let (from, to) = (inside(root, from)?, server_path(folder.unwrap_or_default()));
@@ -85,9 +131,9 @@ fn parse(args: &Args, root: &Path) -> Result<Task, String> {
     }
 }
 
-/// The lines of the card: the server, the way to it, what is copied where and what happens to files
-/// that are there.
-fn card_lines(route: &Route, task: &Task) -> Vec<String> {
+/// The lines of the card: the server, the way to it, what is copied where, whether that is outside the
+/// workspace and what happens to files that are there.
+fn card_lines(route: &Route, task: &Task, is_outside: bool) -> Vec<String> {
     let mut lines = vec![route.login.dest()];
     lines.extend(route.through());
     let (way, clash) = match task {
@@ -101,6 +147,9 @@ fn card_lines(route: &Route, task: &Task) -> Vec<String> {
         Way::Down { dir, name, to } => format!("{} → {}", crate::sftp_transfer::join(dir, name), to.display()),
         Way::Up { from, to } => format!("{} → {to}", from.display()),
     });
+    if is_outside {
+        lines.push(tr("files.ask.outside").to_owned());
+    }
     lines.push(
         tr(match clash {
             Clash::Replace => "files.ask.replaces",
@@ -290,7 +339,7 @@ impl CozzleApp {
                 reply.try_send(Err(tr("ssh.note.unavailable").into())).ok();
                 return;
             };
-            let lines = card_lines(&route, &task);
+            let lines = card_lines(&route, &task, is_outside(&root, &task));
             let asked = this.update(cx, |this, cx| {
                 // It uses the user's saved SSH login.
                 let approval = super::approval::Approval { kind: super::ssh_view::KIND, title, lines, shell: false };
@@ -304,10 +353,7 @@ impl CozzleApp {
                 return;
             }
             let failed = this.update_in(cx, |this, window, cx| {
-                // The user allowed the paths on the card, not where a changed link leads now.
-                if parse(&args, &root).as_ref() != Ok(&task) {
-                    return Err("a folder on the way changed; try again".to_owned());
-                }
+                check_again(&args, &root, &task)?;
                 this.start_files_task(route, task, caller.tab(), reply.clone(), window, cx)
             });
             if let Ok(Err(error)) = failed {
@@ -434,7 +480,6 @@ mod tests {
             "ssh get prod /srv/.GIT/hooks/x",
             "ssh put prod a.txt /srv/git~1",
             "ssh get prod x ..",
-            "ssh get prod x /tmp",
             "ssh get prod x .git/hooks",
             "ssh get prod x none",
             "ssh get prod x a.txt",
@@ -462,6 +507,61 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_outside_the_workspace_is_named_by_its_absolute_path_and_on_the_card() {
+        let dir = folder("outside");
+        let root = dir.join("work");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(dir.join("other/.git/hooks")).unwrap();
+        let down = Way::Down { dir: "/etc".into(), name: "motd".into(), to: elsewhere.clone() };
+        let found = task(&root, &format!("ssh get prod /etc/motd {}", elsewhere.display()));
+        assert_eq!(found, Ok(Task::Copy(down, Clash::Fail)));
+        let found = found.unwrap();
+        assert!(is_outside(&root, &found));
+        assert!(!is_outside(&root, &task(&root, "ssh get prod x out").unwrap()));
+        let login = SshLogin { name: "prod".into(), host: "h".into(), port: 22, user: "me".into(), ..Default::default() };
+        let route = crate::ssh_auth::test_route(login, "");
+        let to = format!("/etc/motd → {}", elsewhere.display());
+        assert_eq!(card_lines(&route, &found, true), ["me@h:22", to.as_str(), tr("files.ask.outside"), tr("files.ask.fails")]);
+        for wrong in [
+            "ssh get prod x ../elsewhere".to_owned(),
+            format!("ssh get prod x {}", dir.join("other/.git/hooks").display()),
+            format!("ssh get prod x {} --replace", elsewhere.display()),
+            format!("ssh put prod {}", dir.join("secret").display()),
+        ] {
+            assert!(task(&root, &wrong).is_err(), "{wrong}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_changed_after_the_card_is_refused() {
+        let dir = folder("changed");
+        let root = dir.join("work");
+        let (drop, other) = (dir.join("drop"), dir.join("other"));
+        std::fs::create_dir_all(&drop).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let words: Vec<String> = ["ssh", "get", "prod", "x", &drop.display().to_string()].map(str::to_owned).into();
+        let args = Args::parse(&words);
+        let allowed = parse(&args, &root).unwrap();
+        assert_eq!(check_again(&args, &root, &allowed), Ok(()));
+        std::fs::remove_dir(&drop).unwrap();
+        std::os::unix::fs::symlink(&other, &drop).unwrap();
+        assert!(check_again(&args, &root, &allowed).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_local_folder_is_named_as_local() {
+        let dir = folder("missing");
+        let root = dir.join("work");
+        let error = task(&root, "ssh get prod x none").unwrap_err();
+        assert!(error.starts_with("local folder ") && error.contains(&root.join("none").display().to_string()), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_card_says_what_happens_to_existing_files() {
         let login = SshLogin { name: "prod".into(), host: "h".into(), port: 22, user: "me".into(), ..Default::default() };
         let route = crate::ssh_auth::test_route(login, "proxyjump hop\n");
@@ -471,10 +571,10 @@ mod tests {
             (Clash::KeepBoth, "files.ask.keeps_both"),
             (Clash::Fail, "files.ask.fails"),
         ] {
-            let lines = card_lines(&route, &Task::Copy(way.clone(), clash));
+            let lines = card_lines(&route, &Task::Copy(way.clone(), clash), false);
             assert_eq!(lines, ["me@h:22", "ProxyJump hop", "/w/a → /srv", tr(key)]);
         }
-        assert_eq!(card_lines(&route, &Task::List(".".into())), ["me@h:22", "ProxyJump hop", "."]);
+        assert_eq!(card_lines(&route, &Task::List(".".into()), false), ["me@h:22", "ProxyJump hop", "."]);
     }
 }
 

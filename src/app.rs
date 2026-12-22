@@ -493,6 +493,9 @@ pub struct CozzleApp {
     /// 설정의 셸 인자 칸.
     shell_args_input: Entity<InputState>,
     container_image_input: Entity<InputState>,
+    /// Settings fields of the agent rules: `None` for all workspaces, else one per workspace root
+    /// (`prepare_rules_inputs`).
+    rules_inputs: std::collections::HashMap<Option<PathBuf>, Entity<gpui_kit::component::input::TextareaState>>,
     /// Answers about a repository's devcontainer image or build this run: (workspace root, exact image
     /// reference or build command, agreed).
     container_consent: Vec<(PathBuf, String, bool)>,
@@ -938,6 +941,7 @@ impl CozzleApp {
             toast_behind_pages: None,
             shell_args_input,
             container_image_input,
+            rules_inputs: Default::default(),
             container_consent: Vec::new(),
             sub: Default::default(),
             ai: Default::default(),
@@ -5774,6 +5778,7 @@ impl Render for CozzleApp {
         self.ensure_files(window, cx);
         self.watch_graphs(cx);
         self.prepare_source_control(window, cx);
+        self.prepare_rules_inputs(window, cx);
         self.ensure_browser(window, cx);
         self.ensure_editor(window, cx);
         if let Some(then) = self.close_prompt.take() {

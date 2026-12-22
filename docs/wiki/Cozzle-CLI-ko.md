@@ -339,10 +339,13 @@ cozzle ssh remove <이름>
 
 - `open`은 부른 탭의 워크스페이스에 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. `--remote-workspace`를 주면 서버의 원격 워크스페이스에 터미널을 열어요. 그 워크스페이스에서는 파일 목록·검색·Git을 쓸 수 있어요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
 - `ls`, `get`, `put`은 [파일 탭](Workspaces-and-Tabs-ko.md#서버-파일-주고받기)에서 SFTP로 돌아요. 진행을 지켜보고 멈출 수 있어요. 카드에는 서버와 두 경로, 이미 있는 파일을 어떻게 하는지가 나와요. `--replace`나 `--keep-both`가 없으면 `get`과 `put`은 같은 이름이 있을 때 멈춰요.
-- `get`과 `put`은 워크스페이스 폴더 안에서만 읽고 써요. `.git` 안은 쓰지 않아요. 빈칸이 있는 경로는 따옴표로 감싸요. `~/`는 서버의 홈 폴더예요.
+- `put`은 워크스페이스 폴더 안에서만 읽어요. `get`도 그 안에 쓰고, 명령에 워크스페이스 밖 절대 경로를 줄 때만 밖에 써요. 어느 쪽도 `.git` 폴더는 건드리지 않아요. 빈칸이 있는 경로는 따옴표로 감싸요. `~/`는 서버의 홈 폴더예요.
+- 절대 경로를 주면 `get`은 임시 폴더처럼 워크스페이스 밖 폴더에 저장해요. 이때 카드에 **워크스페이스 밖에 저장해요**가 나오고, 링크를 모두 따라간 실제 폴더가 보여요. 밖에서는 `--replace`를 쓸 수 없어서 있던 파일을 바꾸지 않아요. 복사를 시작하기 전에 폴더가 바뀌면 명령을 멈춰요.
+- 로컬 폴더는 미리 있어야 해요. `get`은 폴더를 만들지 않아요. 오류에는 없는 경로와 그 경로가 로컬인지 서버인지가 나와요.
 - `get`과 `put`은 `path`, `files` 개수, `bytes`, 건너뛴 항목(`skipped`)을 출력해요.
 - **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `ls`, `get`, `put`, `add`, `edit`, `remove`는 항상 나에게 물어요.
 - 원격 워크스페이스의 `tab new`나 `tab select`처럼 저장한 로그인을 시작하는 다른 명령도 똑같이 물어요.
+- Linux와 Windows에서 로그인 정보가 잠겨 있으면, 비밀값을 저장한 로그인의 `open`, `ls`, `get`, `put`은 카드 없이 바로 "로그인 정보가 잠겨 있어요"로 멈춰요. 설정 → 터미널 → **SSH 로그인**에서 잠금을 풀고 명령을 다시 실행해요.
 - `--key`와 함께 쓰면 `--password-stdin`은 키의 암호 문구예요. 인자로 준 비밀값은 거절해요.
 - 호스트, 포트, 사용자, 로그인 방법을 바꾸면 비밀값을 다시 줘야 해요.
 - 컨테이너에서는 `cozzle ssh`를 쓸 수 없어요.[^ssh-auth]
@@ -395,6 +398,9 @@ cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
+cozzle agent rules          # 에이전트 규칙: all, this_workspace, in_use(시작할 때 에이전트가 받는 글)
+cozzle agent rules set [--all] < rules.md # 이 워크스페이스 규칙(--all: 모든 워크스페이스)을 표준 입력으로 바꿔요. 먼저 물어요
+cozzle agent rules clear [--all] # 규칙을 지워요. 먼저 물어요
 ```
 
 `agent config`의 열: `tool`(에이전트 ID: claude·codex·gemini·opencode·cursor-agent·amp·aider·copilot·qwen·goose·crush·kiro-cli), `kind`(instructions·settings·skill·command·prompt·agent·output-style·workflow·agent-memory·rule·mcp·plugin), `scope`(project·parent·user·managed(관리자 정책)·plugin), `name`, `detail`, `path`. 설정·MCP는 이름과 개수만 나오고 비밀값은 나오지 않아요.[^agent-config] 화면에서는 [AI 에이전트](AI-Agents-ko.md#서브에이전트)를 보세요.

@@ -148,6 +148,15 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         tab: SettingsTab::Agent,
+        title: Some("app.settings.agent_rules"),
+        advanced: false,
+        rows: &[
+            ("agentRules", "app.settings.agent_rules_all"),
+            ("workspaceAgentRules", "app.settings.agent_rules_workspace"),
+        ],
+    },
+    Section {
+        tab: SettingsTab::Agent,
         title: Some("app.settings.agents"),
         advanced: false,
         rows: &[(AGENTS, "app.settings.agents")],
@@ -1394,6 +1403,22 @@ impl CozzleApp {
                 )
                 .into_any_element()
             }
+            "agentRules" | "workspaceAgentRules" => {
+                let root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
+                let scope = if key == "agentRules" { None } else { Some(root?) };
+                let input = self.rules_inputs.get(&scope)?;
+                let hint = caption(tr("app.settings.agent_rules_hint")).into_any_element();
+                div()
+                    .id(key)
+                    .px(px(10.))
+                    .py(px(5.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(self.row_label(key, title, Some(hint), None, cx))
+                    .child(gpui_kit::component::input::Textarea::new(input))
+                    .into_any_element()
+            }
             "containerImage" => input_row(
                 key,
                 self.row_label(key, title, None, None, cx),
@@ -2104,6 +2129,91 @@ impl CozzleApp {
     }
 }
 
+impl CozzleApp {
+    /// Before Settings is drawn: the agent rules fields for all workspaces and for the one in view.
+    /// Each field saves when the user leaves it, into the scope it was made for.
+    pub(super) fn prepare_rules_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel != Panel::Settings {
+            return;
+        }
+        let root = self.workspaces.get(self.active_workspace).map(|ws| ws.root.clone());
+        for scope in [None, root] {
+            if self.rules_inputs.contains_key(&scope) {
+                continue;
+            }
+            let saved = self.saved_rules(scope.as_deref());
+            let input = cx.new(|cx| {
+                gpui_kit::component::input::TextareaState::new(window, cx)
+                    .auto_grow(3, 12)
+                    .placeholder(tr("app.settings.agent_rules_placeholder"))
+                    .default_value(saved)
+            });
+            let at = scope.clone();
+            cx.subscribe(&input, move |this, input, event, cx| {
+                if !matches!(event, InputEvent::Blur) {
+                    return;
+                }
+                let typed = input.read(cx).value().to_string();
+                if typed.trim().chars().count() > settings::MAX_AGENT_RULES {
+                    let max = settings::MAX_AGENT_RULES.to_string();
+                    this.settings_error = Some(tr_args("app.settings.agent_rules_too_long", &[("max", &max)]));
+                    cx.notify();
+                    return;
+                }
+                let text = settings::rules_text(&serde_json::Value::from(typed));
+                // Leaving the field without a change writes nothing.
+                if text != this.saved_rules(at.as_deref()) {
+                    this.settings_error = this.save_agent_rules(at.as_deref(), text, cx).err();
+                }
+            })
+            .detach();
+            self.rules_inputs.insert(scope, input);
+        }
+    }
+
+    /// The saved agent rules for all workspaces (`root` None) or for one.
+    pub(super) fn saved_rules(&self, root: Option<&Path>) -> String {
+        match root {
+            None => self.user_settings.agent_rules.clone(),
+            Some(root) => self.user_settings.workspace_rules(root).to_owned(),
+        }
+    }
+
+    /// Saves agent rules to the user file only, whatever the save target: a project file must never
+    /// hold them. Agents started from now on get them; running ones keep what they were given.
+    pub(super) fn save_agent_rules(&mut self, root: Option<&Path>, text: String, cx: &mut Context<Self>) -> Result<(), String> {
+        let (key, value) = match root {
+            None => ("agentRules", serde_json::Value::from(text)),
+            Some(root) => {
+                let mut all = self.user_settings.workspace_agent_rules.clone();
+                if text.is_empty() {
+                    all.remove(&settings::rules_key(root));
+                } else {
+                    all.insert(settings::rules_key(root), text);
+                }
+                ("workspaceAgentRules", serde_json::json!(all))
+            }
+        };
+        let before = self.user_settings.clone();
+        let changes = std::collections::BTreeMap::from([(key.to_owned(), value)]);
+        self.save_changes(self.active_workspace, settings::SaveTarget::All, changes, cx);
+        if let Some(error) = self.settings_error.clone() {
+            // Nothing was written, so the values in use go back too.
+            self.user_settings = before;
+            self.apply_settings(cx);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Puts rules saved elsewhere (the `cozzle` command) into their Settings field.
+    pub(super) fn show_rules(&mut self, root: Option<&Path>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.rules_inputs.get(&root.map(Path::to_path_buf)) {
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        }
+    }
+}
+
 /// 단축키 목록. `query`가 있으면 이름이나 키에 그 말이 든 것만.
 fn shortcut_rows(query: Option<&str>) -> Vec<(String, String)> {
     shortcuts::list()
@@ -2526,7 +2636,7 @@ mod ui_tests {
     }
 
     /// Rows whose control is a text field or a font list, which Space and Enter do not change.
-    const TYPED_ROWS: &[&str] = &["containerImage", "terminalFont", "terminalShellArgs", "browser.startPage"];
+    const TYPED_ROWS: &[&str] = &["agentRules", "workspaceAgentRules", "containerImage", "terminalFont", "terminalShellArgs", "browser.startPage"];
 
     #[gpui_kit::test]
     fn every_switch_choice_and_stepper_saves_from_the_keyboard(cx: &mut TestAppContext) {
@@ -2567,7 +2677,8 @@ mod ui_tests {
         // With no /etc/shells (Windows) the shell menu offers only the login shell, so it stays put.
         let mut expected = TYPED_ROWS.to_vec();
         if crate::app::system_shells().is_empty() {
-            expected.insert(2, "terminalShell");
+            let next = expected.iter().position(|key| *key == "terminalShellArgs").expect("a typed row");
+            expected.insert(next, "terminalShell");
         }
         // Tests have no open vault, and only an open one takes the choice.
         expected.push("browser.loginVaultLock");

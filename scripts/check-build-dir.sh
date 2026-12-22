@@ -20,10 +20,21 @@ for name in good bad; do
   cp "$root/build.rs" "$dir/"
   cp "$root/.cargo/config.toml" "$dir/.cargo/"
   cp "$root/assets/macos/Info.plist" "$dir/assets/macos/"
-  printf '[package]\nname = "cozzle"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\ndep = { path = "../dep" }\n' > "$dir/Cargo.toml"
+  printf '[package]\nname = "cozzle"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\ndep = { path = "../dep" }\n[build-dependencies]\nembed-resource = { path = "../embed-resource" }\n' > "$dir/Cargo.toml"
 done
 printf '[package]\nname = "dep"\nversion = "0.0.0"\nedition = "2024"\n' > "$tmp/dep/Cargo.toml"
 : > "$tmp/dep/src/lib.rs"
+# build.rs names this crate for the Windows icon. A stand-in, so that nothing comes from the network.
+mkdir -p "$tmp/embed-resource/src"
+printf '[package]\nname = "embed-resource"\nversion = "0.0.0"\nedition = "2024"\n' > "$tmp/embed-resource/Cargo.toml"
+cat > "$tmp/embed-resource/src/lib.rs" <<'RUST'
+pub const NONE: () = ();
+pub struct Done;
+impl Done {
+    pub fn manifest_required(self) -> Result<(), String> { Ok(()) }
+}
+pub fn compile(_: &std::path::Path, _: ()) -> Done { Done }
+RUST
 printf 'fn main() { println!("good"); }\n#[test]\nfn check() {}\n' > "$tmp/good/src/main.rs"
 printf 'async fn f() {}\nfn main() { println!("bad"); let _ = f(); }\n#[test]\nfn check() { panic!() }\n' > "$tmp/bad/src/main.rs"
 # Older than anything the other checkout builds, as in a worktree nobody edited for a while.

@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "Ersetzt vorhandene Dateien",
   "files.ask.keeps_both": "Behält vorhandene Dateien",
   "files.ask.fails": "Stoppt, wenn der Name schon vorhanden ist",
+  "files.ask.outside": "Speichert außerhalb des Workspace",
   "agent.state.done": "Fertig",
   "agent.state.busy_tip": "Der Agent arbeitet",
   "agent.state.waiting_tip": "Der Agent braucht deine Eingabe. Öffne den Tab, um zu antworten",
@@ -1573,5 +1574,12 @@
   "media.field.frame_rate": "Bildrate",
   "media.field.bit_rate": "Bitrate",
   "media.field.color": "Farbe",
-  "media.field.profile": "Farbprofil"
+  "media.field.profile": "Farbprofil",
+  "app.settings.agent_rules": "Agent-Regeln",
+  "app.settings.agent_rules_all": "Alle Arbeitsbereiche",
+  "app.settings.agent_rules_workspace": "Dieser Arbeitsbereich",
+  "app.settings.agent_rules_hint": "Für als Nächstes gestartete Agents",
+  "app.settings.agent_rules_placeholder": "z. B. Arbeit an Subagents abgeben",
+  "app.settings.agent_rules_too_long": "Regeln sind länger als {max} Zeichen",
+  "app.ask.card_rules": "{agent} möchte die Agent-Regeln ändern"
 }

@@ -385,7 +385,7 @@ def files_tab():
     allowed("ssh", "get", "pass", "~/cz-site/big.bin", got, "--replace")
     assert content("big.bin") == big and len(os.listdir(got)) == 4, os.listdir(got)
     code, out = answered("ssh", "get", "pass", "~/no-such-file", got)
-    assert code and "Not found" in out, (code, out)
+    assert code and "remote ./no-such-file does not exist" in out, (code, out)
 
 
 def wrong_password():

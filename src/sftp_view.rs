@@ -989,6 +989,13 @@ fn answer_json(way: &Way, done: &Result<Report, Error>) -> Result<Value, String>
     let report = match done {
         Ok(report) => report,
         Err(Error::Exists(name)) => return Err(format!("{name} is already there; nothing was copied. Use --replace or --keep-both")),
+        // Only the server answers "not found"; a local error comes as `Error::Local`.
+        Err(Error::NotFound) => {
+            return Err(match way {
+                Way::Down { dir, name, .. } => format!("remote {} does not exist", crate::sftp_transfer::join(dir, name)),
+                Way::Up { to, .. } => format!("remote folder {to} does not exist"),
+            });
+        }
         Err(e) => return Err(error_text(e)),
     };
     // Only what the user chose was left out, so nothing was copied.
@@ -1241,6 +1248,9 @@ mod tests {
         assert!(ask(cx, up("B.txt"), Clash::Fail).unwrap_err().contains("--replace"));
         assert_eq!(tab.text("there/B.txt"), "old");
         assert!(ask(cx, up("none"), Clash::Fail).is_err());
+        let gone = Way::Down { dir: there.clone(), name: "none".into(), to: tab.dir.join("here") };
+        let error = ask(cx, gone, Clash::Fail).unwrap_err();
+        assert!(error.starts_with("remote ") && error.contains(&format!("{there}/none")), "{error}");
         let done = ask(cx, up("B.txt"), Clash::Replace).unwrap();
         assert_eq!((done["files"].as_u64(), done["bytes"].as_u64()), (Some(1), Some(3)));
         assert_eq!(done["path"].as_str(), Some(format!("{there}/B.txt").as_str()));
@@ -1269,6 +1279,16 @@ mod tests {
             v.declined(cx);
         });
         assert_eq!(answer.try_recv().unwrap().unwrap_err(), tr("ssh.note.declined"));
+    }
+
+    #[test]
+    fn a_missing_remote_path_is_named_as_remote() {
+        let down = Way::Down { dir: "/srv".into(), name: "a.log".into(), to: "/w".into() };
+        let error = answer_json(&down, &Err(Error::NotFound)).unwrap_err();
+        assert_eq!(error, "remote /srv/a.log does not exist");
+        let up = Way::Up { from: "/w/a".into(), to: "/srv/none".into() };
+        let error = answer_json(&up, &Err(Error::NotFound)).unwrap_err();
+        assert_eq!(error, "remote folder /srv/none does not exist");
     }
 
     #[gpui_kit::test]

@@ -746,6 +746,8 @@ pub(crate) mod fake_store {
 
     thread_local! {
         static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// As a vault the user has not unlocked: `unlocked` says no on this thread.
+        pub static LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     pub struct Quiet;
@@ -1195,6 +1197,10 @@ pub fn locked() -> bool {
 
 /// Whether secrets can be read or written now: always on macOS, while the vault is open elsewhere.
 pub fn unlocked() -> bool {
+    #[cfg(test)]
+    if fake_store::LOCKED.get() {
+        return false;
+    }
     cfg!(test) || cfg!(target_os = "macos") || crate::login_vault::shared().is_unlocked()
 }
 

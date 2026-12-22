@@ -22,6 +22,8 @@ enum Kind {
     Text,
     /// `{"host": "kind"}`.
     Hosts,
+    /// Agent rules: text of many lines, changed with `cozzle agent rules set` (`rules_command`).
+    Rules,
 }
 
 /// Which changes need the user.
@@ -91,6 +93,9 @@ const RULES: &[(&str, Kind, Guard)] = {
         ("containerImage", Text, Always),
         ("containerNetwork", Choice(st::CONTAINER_NETWORKS), SaferChoice("off")),
         ("gitHosts", Hosts, Always),
+        // What every agent cozzle starts is told.
+        ("agentRules", Rules, Always),
+        ("workspaceAgentRules", Rules, Always),
         ("terminalFollowGhostty", Switch, Free),
         ("terminalFont", Text, Free),
         ("terminalFontSize", Number(st::MIN_FONT_SIZE as f64, st::MAX_FONT_SIZE as f64), Free),
@@ -132,6 +137,7 @@ impl Kind {
             Kind::Whole(min, max) => format!("{min}..{max} (whole)"),
             Kind::Text => "text".into(),
             Kind::Hosts => format!("JSON object, host to {}", HOST_KINDS.join("|")),
+            Kind::Rules => "text; set it with `cozzle agent rules set`".into(),
         }
     }
 
@@ -149,6 +155,7 @@ impl Kind {
                     hosts.values().all(|kind| kind.as_str().is_some_and(|k| HOST_KINDS.contains(&k)))
                 })
             }),
+            Kind::Rules => None,
         }
     }
 }
@@ -502,6 +509,104 @@ impl CozzleApp {
     }
 }
 
+impl CozzleApp {
+    /// `agent rules [set|clear] [--all]`: the rules cozzle adds to every agent it starts. Reading answers
+    /// at once. Setting or clearing changes what every agent started later is told, so it waits for the
+    /// user on a card with the old and the new text; text an agent read could ask for it.
+    pub(super) fn rules_command(
+        &mut self,
+        args: &Args,
+        caller: Option<(usize, usize)>,
+        me: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        const USAGE: &str = "agent rules | agent rules set [--all] < rules.md | agent rules clear [--all]";
+        // A file edited outside the app counts first, or this save would put the old rules back.
+        self.reload_settings(cx);
+        let text = match (args.word(2), args.word(3)) {
+            (None, None) => {
+                let root = self.workspaces[self.caller_workspace(caller)].root.clone();
+                let s = &self.user_settings;
+                return Answer::Now(Ok(json!({
+                    "workspace": root.display().to_string(),
+                    "all": s.agent_rules,
+                    "this_workspace": s.workspace_rules(&root),
+                    "in_use": s.agent_rules_for(&root),
+                })));
+            }
+            (Some("set"), None) => match args.flags.get("--text") {
+                Some(text) => text.clone(),
+                None => return Answer::Now(Err("agent rules set reads the rules on standard input".into())),
+            },
+            (Some("clear"), None) => String::new(),
+            _ => return Answer::Now(Err(USAGE.into())),
+        };
+        let new = match checked_rules(&text) {
+            Ok(new) => new,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        let root = self.workspaces[self.caller_workspace(me)].root.clone();
+        let scope = (!args.has("--all")).then(|| root.clone());
+        let old = self.saved_rules(scope.as_deref());
+        if old == new {
+            return Answer::Now(Ok(rules_answer(scope.is_some(), &old, &new)));
+        }
+        let caller = self.caller_id(me);
+        let agent = self.asker(caller, cx);
+        let what = format!("agent rules {}", if new.is_empty() { "clear" } else { "set" });
+        let title = tr_args("app.ask.card_rules", &[("agent", &agent)]);
+        let lines = rules_lines(scope.as_deref(), &old, &new);
+        let caller = super::approval::Caller::now(caller);
+        self.ask_first(what, title, lines.clone(), caller, reply.clone(), window, cx, move |this, _, window, cx| {
+            this.reload_settings(cx);
+            if this.saved_rules(scope.as_deref()) != old {
+                return Answer::Now(Err("the rules changed while the user was asked; try again".into()));
+            }
+            Answer::Now(this.save_agent_rules(scope.as_deref(), new.clone(), cx).map(|()| {
+                this.show_rules(scope.as_deref(), &new, window, cx);
+                let title = tr_args("app.alert.agent_setting", &[("agent", &agent)]);
+                let target = crate::notify::Target::Settings(root.clone());
+                this.alert_at(Some(target), title, super::approval::card_text(&lines.join(" · ")), false);
+                rules_answer(scope.is_some(), &old, &new)
+            }))
+        })
+    }
+}
+
+/// New agent rules as they will be saved, or why they are refused. Line breaks and tabs are fine; other
+/// characters that draw nothing are refused, because the user decides on the card by what it shows.
+fn checked_rules(text: &str) -> Result<String, String> {
+    let text = text.replace("\r\n", "\n");
+    if text.trim().chars().count() > st::MAX_AGENT_RULES {
+        return Err(format!("the rules are longer than {} characters", st::MAX_AGENT_RULES));
+    }
+    if text.split(['\n', '\t']).any(|part| crate::dap::config::shown(part) != part) {
+        return Err("the rules have a hidden character; write them as plain text".into());
+    }
+    Ok(st::rules_text(&Value::from(text)))
+}
+
+/// The card's lines: which rules, then the new and the current text line by line.
+fn rules_lines(root: Option<&Path>, old: &str, new: &str) -> Vec<String> {
+    let scope = match root {
+        None => tr("app.settings.agent_rules_all").to_owned(),
+        Some(root) => format!("{} · {}", tr("app.settings.agent_rules_workspace"), root.display()),
+    };
+    let mut lines = vec![scope];
+    for (key, text) in [("app.ask.new_value", new), ("app.ask.old_value", old)] {
+        let empty = if text.is_empty() { "\"\"" } else { "" };
+        lines.push(tr_args(key, &[("value", &empty)]));
+        lines.extend(text.lines().map(|line| format!("│ {line}")));
+    }
+    lines
+}
+
+fn rules_answer(workspace: bool, old: &str, new: &str) -> Value {
+    json!({ "scope": if workspace { "workspace" } else { "all" }, "old": old, "value": new })
+}
+
 #[cfg(test)]
 mod tests {
     // Not a glob: it would bring in the UI library's own `test`.
@@ -767,6 +872,39 @@ mod ui_tests {
         }
         assert!(!repo.work.join(".cozzle/settings.json").exists());
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn agent_rules_are_read_at_once_and_changed_only_with_the_users_approval(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("agent-rules");
+        let (app, tab) = open(cx, &repo);
+        let read = app.command(cx, Some(tab), &["agent", "rules"]).unwrap();
+        assert_eq!((&read["in_use"], &read["all"]), (&json!(""), &json!("")));
+        assert!(app.read(cx, |a, _| a.asks.is_empty()), "reading asks nothing");
+        let rules = "Delegate work to subagents.\nKeep docs in docs/.";
+        let set = ["agent", "rules", "set", "--text", rules];
+        for (choice, saved) in [(Choice::Deny, false), (Choice::Allow, true)] {
+            let rx = app.command_later(cx, Some(tab), &set);
+            assert!(rx.try_recv().is_err(), "the command waits");
+            let (seq, detail) = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone()))).expect("a card");
+            assert!(detail.contains("│ Delegate work to subagents.") && detail.contains("│ Keep docs in docs/."), "{detail}");
+            app.act(cx, |a, _, cx| a.answer_ask(seq, choice, cx));
+            test_ui::settle(cx, app.window);
+            assert_eq!(rx.try_recv().expect("answered").is_ok(), saved);
+        }
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        assert_eq!(user_file()["workspaceAgentRules"][crate::settings::rules_key(&root)], rules);
+        let read = app.command(cx, Some(tab), &["agent", "rules"]).unwrap();
+        assert!(read["in_use"].as_str().unwrap().contains(&format!("<this_workspace>\n{rules}\n")), "{read}");
+        // The same text again changes nothing and asks nothing; hidden characters are refused.
+        assert!(app.command(cx, Some(tab), &set).is_ok());
+        assert!(app.command(cx, Some(tab), &["agent", "rules", "set", "--all", "--text", "a\u{202e}b"]).unwrap_err().contains("hidden"));
+        // Neither the project file nor `settings set` takes them.
+        for scope in [&["--scope", "workspace"][..], &[]] {
+            let line: Vec<&str> = ["settings", "set", "agentRules", "x"].iter().chain(scope).copied().collect();
+            assert!(app.command(cx, Some(tab), &line).is_err(), "{line:?}");
+        }
+        assert!(!repo.work.join(".cozzle/settings.json").exists());
     }
 
     #[gpui_kit::test]

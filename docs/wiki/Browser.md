@@ -88,10 +88,14 @@ A size larger than the tab is scaled down to fit, keeping its ratio, and centere
 
 ## Staying signed in
 
-Browser tabs share cookies, localStorage and IndexedDB, and the data survives a restart of cozzle. Sign in once and you stay signed in.[^browser-data] Tabs in a [separate session](#separate-sessions) keep their own.
+Browser tabs share cookies, localStorage and IndexedDB, and the data survives a restart of cozzle. Sign in once and you stay signed in, except in the cases below.[^browser-data] Tabs in a [separate session](#separate-sessions) keep their own.
 
 - On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
-- On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder.
+- [Chromium tabs](#chromium-tabs-optional) keep session cookies in their own profile.
+- On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder: `%LOCALAPPDATA%\Cozzle\WebView2` on Windows, `~/.local/share/cozzle/webview` on Linux (under `$XDG_DATA_HOME` when you set it). Cookies with an expiry time, localStorage and IndexedDB stay there.
+- On Windows and Linux, cozzle doesn't keep session cookies. A sign-in that a site keeps only in a session cookie ends when you quit cozzle. On Windows it also ends when you close the last browser tab, because the web view stops once no tab uses it.
+- Many sites keep you signed in with a session cookie unless you check an option such as "Keep me signed in" when you sign in. On Windows and Linux, check it for sites you want to stay signed in to.
+- A site can also end a sign-in itself, for example after a time limit or a security check. cozzle can't keep such a sign-in.
 - To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site, in [separate sessions](#separate-sessions) too.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
@@ -313,7 +317,7 @@ Safe rendering sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; after a failed launch al
 
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^webkit-env]: [src/webkit_env.rs](../../src/webkit_env.rs)
-[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs), [src/cef_runtime.rs](../../src/cef_runtime.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

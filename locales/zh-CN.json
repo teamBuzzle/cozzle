@@ -1181,6 +1181,7 @@
   "files.ask.replaces": "会替换已有文件",
   "files.ask.keeps_both": "保留已有文件",
   "files.ask.fails": "如果名称已存在则停止",
+  "files.ask.outside": "保存到工作区外",
   "agent.state.done": "已完成",
   "agent.state.busy_tip": "智能体正在工作",
   "agent.state.waiting_tip": "智能体在等待你的输入。打开标签页回答",
@@ -1573,5 +1574,12 @@
   "media.field.frame_rate": "帧率",
   "media.field.bit_rate": "比特率",
   "media.field.color": "颜色",
-  "media.field.profile": "颜色配置文件"
+  "media.field.profile": "颜色配置文件",
+  "app.settings.agent_rules": "代理规则",
+  "app.settings.agent_rules_all": "所有工作区",
+  "app.settings.agent_rules_workspace": "此工作区",
+  "app.settings.agent_rules_hint": "从下次启动的代理开始",
+  "app.settings.agent_rules_placeholder": "例如：把工作交给子代理",
+  "app.settings.agent_rules_too_long": "规则超过 {max} 个字符",
+  "app.ask.card_rules": "{agent} 想更改代理规则"
 }
