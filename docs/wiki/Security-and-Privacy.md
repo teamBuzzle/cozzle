@@ -252,8 +252,13 @@ This is the one place where cozzle keeps sign-in data with the help of the syste
 
 - **What the encryption stops**: someone who copies the file, for example from a backup or another account, can't read the cookies. On Linux this holds as long as your keyring has a password.
 - **What it can't stop**: a program running as you, including the agents in cozzle terminals, can use the same store and read the cookies. On macOS it can read the file.
-- **Without a key**: cozzle never writes these cookies as plain text on Windows and Linux. On Linux it uses the keyring only while it is open, never unlocks it, and saves nothing when it is locked or missing.
-- **When the copy goes away**: a cookie that a site removes, for example when you sign out, is gone from the file with the next save, at the latest when you quit. **Clear…** under **Site data** deletes every file, and `cozzle browser session delete` deletes the file of that session.
+- **Without a key**: cozzle never writes these cookies as plain text on Windows and Linux. On Linux it reads the key only while the keyring is open and never unlocks it. If the keyring is locked or missing then, cozzle saves nothing.
+- **When the copy goes away**: cozzle saves every 10 seconds, so a cookie that a site removes, for example when you sign out, is usually gone from the file within 10 seconds. On Windows and Linux cozzle also saves once more when you quit it. If cozzle ends by force (a crash, a power cut or a stopped process), the file can miss the last seconds. **Clear…** under **Site data** deletes every file, and `cozzle browser session delete` deletes the file of that session.
+- **Two cozzle apps at once**: when both use the same session, the one that saves last decides what is in the file.
+- **What stays on Linux**: the key is the keyring item `cozzle browser session cookies`. It stays when you clear site data or uninstall cozzle, and holds no cookies. Delete it in your keyring's own app if you want it gone.
+- **While cozzle runs on Linux**: it keeps the key in memory until it quits. If you lock the keyring meanwhile, cozzle goes on saving.
+- **Older copies**: putting an older file back, for example from a backup, brings back the sign-ins in it, as long as the site still accepts them.
+- **On a shared computer**: sign out on the site or clear site data before you quit cozzle, so that no sign-in stays behind.
 
 ### Saved SSH logins
 

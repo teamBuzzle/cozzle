@@ -22,6 +22,7 @@ How the code and its dependencies are checked: [Reliability and Supply Chain](ht
 
 - Saved passwords are in the macOS Keychain, or on Windows and Linux in cozzle's own vault behind a master password.
 - Session cookies are the one exception. cozzle saves them so that you stay signed in after a restart: encrypted with DPAPI on Windows and with a key in your keyring on Linux, and in a file with mode 600 and no encryption on macOS. If Windows or your keyring gives no key, cozzle saves nothing.
+- A sign-out usually reaches the saved copy within 10 seconds. A forced end of cozzle can leave the last seconds out. To leave no sign-in on a shared computer, sign out on the site or clear site data before you quit.
 - A program running as you can read these cookies on every system. That is a known limit, not a vulnerability; a way to read them from another account or from a copied encrypted file is one, so please report it.
 
 Details: [Security and privacy](https://github.com/teamBuzzle/cozzle/wiki/Security-and-Privacy#session-cookies).
