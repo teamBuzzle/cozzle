@@ -101,6 +101,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Só você pode iniciar um pedido de chave-senha, nunca um agente. No macOS, isso exige uma versão com a permissão de chaves-senha da Apple, que as versões atuais não têm.</li>
         <li>Quando um agente precisa que você entre na conta, digite um código ou resolva um captcha, a aba do navegador avisa numa barra acima da página, com os botões Agora não e Já fiz, o ícone da aba virando uma mão e uma notificação com som.</li>
         <li>Um agente que testa com outra conta abre o site em uma sessão separada (<code>browser open --session qa</code>), com cookies e armazenamento próprios, então seus logins continuam como estão. A aba mostra um ícone de cookie, e a barra lateral acrescenta <b>Login separado</b> e o nome da sessão.</li>
+        <li>No macOS com o motor do sistema, um pop-up de login abre sobre a página que o pediu e devolve o resultado a ela, como em um navegador comum. O endereço real sempre aparece no topo, e os agentes o controlam como qualquer outra aba.</li>
         <li>A barra de endereço abre endereços e arquivos locais e busca no buscador que você escolher. Os downloads vão para a pasta Downloads.</li>
         <li>Extensões (macOS 15.4 ou posterior, Windows) e scripts de usuário que só você instala, inspetor web, zoom, página inicial, impressão no macOS e diálogos da página como um cartão na própria aba, para que as outras abas continuem utilizáveis.</li>
       </ul>
@@ -365,7 +366,7 @@ No macOS, `scripts/bundle-dev.sh release` compila e abre um `cozzle.app` de dese
 
 - **macOS** é a plataforma principal; a equipe desenvolve nela e a usa todo dia.
 - **Linux** (x86_64, aarch64) **e Windows** (x86_64) têm suporte completo: o CI compila e testa os dois a cada push para `main`, em pull requests e toda semana. Terminais, agentes, Git, arquivos, o navegador, **Atualizar Agora** (no lugar, com assinatura verificada), manter acordado, notificações e logins salvos funcionam como no macOS.
-- **Só no macOS e no Windows:** extensões do navegador. **Só no macOS:** a barra de menus e abrir o pop-up da barra de ferramentas de uma extensão. No Windows, os terminais que sobrevivem a uma reinicialização exigem o Windows 10 versão 1803 ou posterior.
+- **Só no macOS e no Windows:** extensões do navegador. **Só no macOS:** a barra de menus, pop-ups que devolvem o resultado à página que os abriu e abrir o pop-up da barra de ferramentas de uma extensão. No Windows, os terminais que sobrevivem a uma reinicialização exigem o Windows 10 versão 1803 ou posterior.
 - A integração com agentes exige zsh, bash ou sh. A interface está em inglês, coreano, japonês, chinês simplificado, espanhol, português do Brasil, alemão e francês; escolha em Configurações → Geral → Idioma.
 
 Tabela completa: [Platform support](docs/wiki/Platform-Support.md).

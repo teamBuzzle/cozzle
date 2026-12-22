@@ -241,7 +241,7 @@ cozzle browser info                     # tab, url(아직 여는 중이 아닌 �
 cozzle browser tabs                     # 모든 브라우저 탭: id, url, title, visible, opener, session(null이면 내 탭), tools
 cozzle browser snapshot [--max 300]     # 클릭·입력 가능한 요소와 ref(e1, e2…). --limit도 같음
 cozzle browser screenshot [--full] [--selector <ref|css>]  # PNG 경로를 찍음. --full은 페이지 전체(높이 16000px까지)
-cozzle browser click <ref|css|text:글자>   # 페이지가 새 창을 열면 popup { tab, url }도 답함
+cozzle browser click <ref|css|text:글자>   # 페이지가 새 창을 열면 popup { tab, url }, cozzle이 새 창을 막으면 popupBlocked도 답함
 cozzle browser hover <ref|css|text:글자>
 cozzle browser fill <ref|css> <text>    # input·textarea·select·contenteditable
 cozzle browser type <text>              # 포커스된 칸에 한 글자씩 침(먼저 click)
@@ -276,11 +276,13 @@ cozzle browser extensions disable|remove <id>      # 먼저 사용자에게 물�
 
 - `open`은 `--tab`으로 준 탭이나 비어 있는 탭에 열고, 답의 `reused`로 알려요. `--new`면 언제나 새 탭에 열어요. `--split`은 사용자 화면 옆 칸에 보여요([탭](#탭) 참고). `--split` 없이 만든 새 탭은 탭 줄에만 들어가요.
 - `wait --url <패턴>`은 패턴에 `*`가 있으면 주소 전체를 글롭으로 맞추고(`*/done`), 없으면 주소 일부만 맞아도 돼요. `wait --network-idle`은 페이지를 다 열고 fetch·XHR이 0.5초 동안 없으면 끝나요.
-- 페이지가 여는 새 창은 같은 워크스페이스의 브라우저 탭으로 뒤에서 열려요. `click`은 그 탭을 `popup`으로 답하고, `tabs`의 `opener`가 그 탭을 연 탭이에요. **새 창 링크를 기본 브라우저로 열기**를 켜면 운영체제 브라우저에서 열려 명령이 닿지 않아요.
+- 페이지가 여는 새 창은 같은 워크스페이스의 브라우저 탭으로 뒤에서 열려요. `click`은 그 탭을 `popup`으로 답하고, `tabs`의 `opener`가 그 탭을 연 탭이에요. `--tab <id>`로 다루세요. macOS의 시스템 엔진 탭에서는 팝업이 연 페이지 위에도 보여요(`visible: split`). `tab select <id>`를 하면 따로 된 탭이 되고, `tab close <id>`를 하면 닫혀요. **새 창 링크를 기본 브라우저로 열기**를 켜면 일반 링크는 운영체제 브라우저에서 열려 명령이 닿지 않아요.
+- 로그인 창처럼 페이지가 스스로 닫히면, 거기서 돌던 명령은 `closed: true`를 답해요. 그 창을 연 탭에서 이어 가세요.
+- 팝업과 연 페이지가 같은 사이트면 서로 내용을 읽을 수 있어요. 그래서 한쪽에서 `eval`이나 `call`을 돌리면 다른 쪽의 `login`을 거절하고, 반대도 마찬가지예요. 그 탭이 새 페이지를 열면 풀려요. 오류에 그 탭 번호가 나와요.
 - `screenshot` 파일은 cozzle 캐시 폴더에 하루 동안 남아요.
 - `dialog accept`·`dialog dismiss`는 페이지가 띄운 `alert`·`confirm`·`prompt`에 답해요(`--text`는 `prompt`의 답). 열린 대화상자가 없으면 그 탭의 다음 대화상자에 한 번 적용돼요. [브라우저](Browser-ko.md#javascript-대화상자)를 보세요.
 - 페이지를 기다리는 명령은 `--timeout <ms>`(기본 15000)를 받아요.
-- `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁해요. 페이지 위에 **나중에**·**다 했어요** 단추가 있는 줄을 띄우고, 탭 아이콘을 손 모양으로 바꾸고, **<에이전트 이름>의 요청** 알림을 보내요([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍어요: `met`·`done`(종료 코드 0), `reason`이 붙은 `skipped`(1), `timeout`(2).
+- `ask`는 사용자에게 탭에서 할 일(로그인, 인증 코드, 캡차)을 부탁해요. 페이지 위에 **나중에**·**다 했어요** 단추가 있는 줄을 띄우고, 탭 아이콘을 손 모양으로 바꾸고, **<에이전트 이름>의 요청** 알림을 보내요([브라우저](Browser-ko.md#에이전트가-도움을-청할-때)). `--until`·`--url`·`--gone` 조건이 맞거나 사용자가 답할 때까지(기본 10분) 기다리고 `result`를 찍어요: `met`·`done`(종료 코드 0), 로그인 팝업처럼 페이지가 스스로 닫히면 `closed`(0), `reason`이 붙은 `skipped`(1), `timeout`(2).
 - `open`·`back`·`forward`·`reload`는 페이지를 다 열면 `tab`·`ok`·`url`·`title`을 답하고, 시간이 지나면 `ok: false`로 답해요. 열기가 취소되거나(같은 탭에 뒤이은 `open` 등) 실패하거나, 페이지가 그대로면(204 응답, 내려받기, 떠나기를 막는 페이지) 까닭을 적고 실패해요(종료 코드 1). `back`·`forward`는 방문 기록에 갈 페이지가 없으면 실패해요.
 - 작업 순서: `open` → `snapshot` → ref로 `click`·`fill` → 다시 `snapshot`이나 `text`로 확인.
 - ref는 페이지가 바뀌면 다시 `snapshot`으로 받아요.

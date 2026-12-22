@@ -29,6 +29,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: popups
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_popup_view.rs
+    title: "src/browser_popup_view.rs"
   - id: webmcp
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
     title: "src/browser_webmcp.js"
@@ -63,7 +66,7 @@ Press Enter to move focus to the page.
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
 - `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
-- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead.
+- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS tabs with the system engine, see [Pop-ups](#pop-ups).
 
 ## Buttons and keys
 
@@ -104,6 +107,26 @@ Browser tabs share cookies, localStorage and IndexedDB, and the data survives a 
 - To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site, in [separate sessions](#separate-sessions) too.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
+
+### Pop-ups
+
+> This works in macOS tabs that use the **System web view** engine. It doesn't work yet in [Chromium tabs](#chromium-tabs-optional), on Windows or on Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
+
+A pop-up such as a sign-in window opens over the page that opened it. It works like in a common browser: it can send its result back to that page and close itself.[^popups]
+
+| You want to | Do this |
+|---|---|
+| See which site the pop-up shows | Read the address at its top. It is the pop-up's real address, not one the page made up |
+| Give the pop-up a tab of its own | Click **Open as Tab**, or its tab in the tab bar |
+| Close the pop-up | Click **Close Pop-up**, or press `⌘W` while you're in it |
+
+- `⌘R`, `⌘[` and `⌘]` act on the pop-up while you're in it.
+- The pop-up hides, moves and closes with the page under it. Once you open it as a tab, it stays when that page closes.
+- A pop-up that a page opens by itself, without a click, only gets a tab in the tab bar.
+- A page can have 5 pop-ups open and open 10 new windows in 10 seconds. cozzle refuses more and tells you in Notifications.
+- Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.
+- A pop-up over its page isn't restored when you start cozzle again. One you opened as a tab is.
+- Some sites refuse sign-in in any embedded browser. Sign in with another method there.
 
 ### Separate sessions
 
@@ -327,6 +350,7 @@ Safe rendering sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; after a failed launch al
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
+[^popups]: [src/browser_popup_view.rs](../../src/browser_popup_view.rs)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
 [^vault]: [src/login_vault.rs](../../src/login_vault.rs)

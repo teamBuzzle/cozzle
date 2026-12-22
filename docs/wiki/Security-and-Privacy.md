@@ -145,6 +145,9 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode get the same kind of hook
 - cozzle uses a favicon from the page only after it checks the size (64 KB, 256×256) and the PNG format.
 - cozzle opens `file:` addresses only when you or an agent open them (address bar or `cozzle browser open`). A local file is opened with read access to its own folder only (a file directly in `/`, in a top-level folder such as `/tmp`, or in your home folder can read only itself, not a file whose name merely starts the same), links stay inside that folder, and a web page cannot move to or open a `file:` address. Every other navigation is refused unless it is `http`, `https`, `about:blank` or `about:srcdoc`, `data:` inside a frame, or `blob:` inside a frame or from a page of the blob's own origin. App links and other schemes are refused.
 - JavaScript dialogs from a tab you are not viewing are not shown and get the default answer. A dialog title shows the origin of the site that opened it.[^js-dialogs]
+- A [pop-up](Browser.md#pop-ups) in a macOS tab with the system engine lies inside the area of the page that opened it, so it can't cover the address bar of that page, cozzle's request cards, menus or notices. Its header shows the address the web view reports. When another page blanks a pop-up to write its own content into it, the header stops showing the earlier address.
+- A page gets the keyboard only when you click that page itself. The page under a pop-up can't take the keys you type after a click in the pop-up, and a new pop-up never takes them from a terminal.
+- A pop-up and the page that opened it can read each other when they're on the same site. cozzle therefore treats them as one for saved logins and passkeys: it doesn't fill a login in one when an agent ran a script in the other, and it refuses agent scripts in one while the other holds a filled login. Both locks end when that tab loads a new page.
 
 ## Browser extensions and user scripts
 

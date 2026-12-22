@@ -40,6 +40,8 @@ mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;
 #[cfg(target_os = "macos")]
+mod browser_popup;
+#[cfg(target_os = "macos")]
 mod browser_world;
 // Its protocol parsing is tested on every system.
 #[cfg(any(target_os = "windows", chromium, test))]

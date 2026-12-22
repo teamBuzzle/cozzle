@@ -90,17 +90,6 @@ impl Shared {
     }
 }
 
-fn new_window(url: String, external: bool) -> Option<Notice> {
-    let web = url.starts_with("https://") || url.starts_with("http://");
-    if web && external {
-        Some(Notice::External(url))
-    } else if web || url == "about:blank" || url.is_empty() {
-        Some(Notice::Popup(url))
-    } else {
-        None
-    }
-}
-
 /// Whether the engine may load `url` as part of a page (an image, a script, a `fetch`). Only local
 /// files are limited here; navigations are checked in `on_before_browse`.
 fn may_load_resource(url: &str, root: Option<&str>) -> bool {

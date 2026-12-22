@@ -70,7 +70,9 @@ Workflow:
 - Search: `open`, `fill` the box, `press Enter`, `wait --network-idle`, then `snapshot` (link hrefs) or `text`.
 - Infinite scroll: repeat `scroll bottom` and `wait --network-idle` until `atBottom: true` and the height stops changing.
 - SPA navigation: after `click`, `wait --url <pattern>` or `wait <new element>`; with a spinner, `wait --gone <spinner>`.
-- Popups: a page's new window becomes a background browser tab in the same workspace (`popup` in the `click` result, `opener` in `tabs`); drive it with `--tab <id>`. With "Open new-window links in the default browser" on, it opens in the OS browser and you cannot drive it. Popup logins that report back to the opener may fail; then ask the user.
+- Popups: a page's new window becomes a browser tab (`popup` in the `click` result, `opener` in `tabs`); on macOS with system engine a popup also shows over its opener. Drive it with `--tab <id>`; without `--tab` commands stay on the opener. Opens late: look for `opener` in `browser tabs`. `popupBlocked`: page opened too many; close some.
+- Sign-in popup: usually closes itself (`closed: true`); go on in the opener. Popup and opener on one site can read each other: run `browser login` before any `eval` or `call` in either tab, else it is refused until that tab loads a new page.
+- Windows, Linux, Chromium engine: popup has no link to its opener, so sign-in popups may fail; then ask the user. With "Open new-window links in default browser" on, plain links open in the OS browser and you cannot drive them. A site may refuse sign-in in embedded browsers; ask the user.
 - iframes: same-origin iframe elements appear in `snapshot` with a frame number and work directly. Cross-origin iframes are opaque; open their URL with `open --new`.
 - Files: `upload <file input ref> <file>...`; for downloads, `click` the link and read the saved path from `downloads`.
 - Screenshots stay in cozzle's cache folder for a day. Take one before showing the user a result you have not checked.
@@ -104,7 +106,7 @@ Asking the user to act: when only the user can do the next step in a browser tab
 - Write the request in the user's language: one short sentence saying exactly what to do, then, only if needed, one sentence of why. The first sentence is the bar's bold title and the rest is folded, for example "Sign in as the admin account. The session expired."
 - The condition must be false now and become true only after the user acts: `--until <target>` (ref, `text:` or CSS) appears, `--url <pattern>` matches the address, or `--gone <target>` disappears, as in `wait`. Check it with `cozzle browser wait <condition> --timeout 1000` before asking. A condition that is already true fails the ask at once with an error instead of ending it as met.
 - Without a condition, only the user's "I've done it" or "Not now" button, `ask --done`/`--cancel`, closing the tab or the timeout end it. Default `--timeout` is 600000 (10 minutes).
-- It blocks and prints `result`: `met` or `done` (exit 0), `skipped` with `reason` (exit 1: continue without it or ask the user how to go on), or `timeout` (exit 2). Check the page with `snapshot` afterwards.
+- It blocks and prints `result`: `met` or `done` (exit 0), `closed` (exit 0: the popup closed itself; check its opener), `skipped` with `reason` (exit 1: continue without it or ask the user how to go on), or `timeout` (exit 2). Check the page with `snapshot` afterwards.
 - If the user tells you in the chat that they finished (or no longer want it), end the request yourself so the bar goes away: `cozzle browser ask --tab <id> --done` (or `--cancel`). Stopping the waiting command also removes the bar.
 - If cozzle restarts while you wait, the command asks again in the restarted app for up to 2 minutes. If it still fails, check the tab with `cozzle browser tabs` and run the same `browser ask` again.
 <example>cozzle browser ask --tab 12 "Sign in as the admin account" --gone "text:Sign in"</example>
@@ -205,7 +207,7 @@ cozzle browser snapshot [--max 300]       # visible elements first, offscreen ma
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
-cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url} if a window opened
+cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url} if a window opened, popupBlocked if refused
 cozzle browser hover <target>
 cozzle browser fill <target> <text>       # set a field's value at once
 cozzle browser type <text>                # key-by-key into the focused field (click it first)

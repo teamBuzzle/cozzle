@@ -132,6 +132,8 @@ pub struct Tab {
     pub size: Option<(u16, u16)>,
     /// 에이전트 팀 팀원 탭이면 리더 탭 id(tmux_shim). 저장하지 않고, 리더를 닫으면 함께 닫는다.
     pub leader: Option<usize>,
+    /// Browser tab whose page opened this one's. While this one shows over it, `leader` names a tab too. Not saved.
+    pub opener: Option<usize>,
     /// Terminal tab whose agent created this tab with `cozzle tab new`. That agent may type into it
     /// without asking.
     pub spawned_by: Option<usize>,
@@ -239,6 +241,7 @@ impl Tab {
             pty: None,
             size: None,
             leader: None,
+            opener: None,
             spawned_by: None,
             grants: Vec::new(),
             input_key: crate::ipc::token(),

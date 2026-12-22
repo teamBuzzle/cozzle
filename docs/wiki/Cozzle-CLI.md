@@ -243,7 +243,7 @@ cozzle browser info                     # tab, url (the page shown, not one stil
 cozzle browser tabs                     # every browser tab: id, url, title, visible, opener, session (null: your own tabs), tools
 cozzle browser snapshot [--max 300]     # clickable and editable elements with refs (e1, e2...); --limit works too
 cozzle browser screenshot [--full] [--selector <ref|css>]  # prints the path of a PNG; --full: the whole page, up to 16000 px high
-cozzle browser click <ref|css|text:words>   # answers popup { tab, url } when the page opened a new window
+cozzle browser click <ref|css|text:words>   # answers popup { tab, url } when the page opened a new window, popupBlocked when cozzle refused one
 cozzle browser hover <ref|css|text:words>
 cozzle browser fill <ref|css> <text>    # input, textarea, select, contenteditable
 cozzle browser type <text>              # key by key into the focused field (click it first)
@@ -279,10 +279,12 @@ cozzle browser extensions disable|remove <id>      # asks you first
 - `open` goes to the tab given with `--tab`, or to a free tab, and says so in `reused`. With `--new`, it always opens a new tab. `--split` shows it beside the user's view (see [Tabs](#tabs)); a new tab without `--split` only goes into a tab bar.
 - Commands that wait for the page take `--timeout <ms>` (15000 by default).
 - `wait --url <pattern>` matches the whole address as a glob when the pattern has a `*` (`*/done`), and any part of the address otherwise. `wait --network-idle` ends when the page has loaded and no fetch or XHR ran for 0.5 seconds.
-- A new window that a page opens becomes a browser tab in the same workspace, in the background: `click` answers it as `popup`, and `tabs` shows the tab that opened it as `opener`. With **Open new-window links in default browser** on, it opens in the operating system's browser instead and no command reaches it.
+- A new window that a page opens becomes a browser tab in the same workspace, in the background: `click` answers it as `popup`, and `tabs` shows the tab that opened it as `opener`. Drive it with `--tab <id>`. On macOS with the system engine a pop-up also shows over its page (`visible: split`); `tab select <id>` makes it a tab of its own and `tab close <id>` closes it. With **Open new-window links in default browser** on, plain links open in the operating system's browser instead and no command reaches them.
+- When a page closes itself, as a sign-in window does, the command that runs there answers `closed: true`. Go on in the tab that opened it.
+- A pop-up and its page can read each other when they are on the same site. So `login` is refused in one after `eval` or `call` ran in the other, and the other way around, until that tab loads a new page. The error names the tab.
 - `screenshot` files stay in cozzle's cache folder for a day.
 - `dialog accept` and `dialog dismiss` answer the page's open `alert`, `confirm` or `prompt` (`--text` is the answer to a `prompt`). With no dialog open, the answer waits for the next dialog in that tab and applies once. See [Browser](Browser.md#javascript-dialogs).
-- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Not now** and **I've done it**, a hand icon on the tab and a notification titled **Request from <agent>** (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `skipped` with a `reason` (1) or `timeout` (2).
+- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Not now** and **I've done it**, a hand icon on the tab and a notification titled **Request from <agent>** (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `closed` when the page closed itself, as a sign-in pop-up does (0), `skipped` with a `reason` (1) or `timeout` (2).
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.

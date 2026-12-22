@@ -440,9 +440,6 @@ fn pick_browser(
         .map(|t| (w, t))
 }
 
-/// 에이전트의 `browser click` 뒤 이 안에 열린 새 창은 에이전트가 연 것으로 본다.
-const AGENT_POPUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
-
 /// Refuses to close an editor tab whose edits would be lost.
 fn check_saved(tab: &crate::workspace::Tab) -> Result<(), String> {
     if !tab.dirty {
@@ -1661,7 +1658,7 @@ impl CozzleApp {
                     // An open dialog stops every script, this check included: report it.
                     // No answer otherwise counts as filled (the locking side).
                     let filled = match answer_or_dialog(check, timeout, webview, cx).await {
-                        Ok(value) if value.get("dialog").is_some() => {
+                        Ok(value) if is_interruption(&value) => {
                             reply.try_send(Ok(value)).ok();
                             return;
                         }
@@ -1689,6 +1686,14 @@ impl CozzleApp {
             && let Err(error) = crate::browser::allowed_after_fill(op, &page_targets(op, args))
         {
             return Answer::Now(Err(error));
+        }
+        // `filled_check` marked this document, so no login can come into a linked one from here on.
+        if matches!(op, "eval" | "call")
+            && let Some(other) = browser.read(cx).linked_login(cx)
+        {
+            return Answer::Now(Err(format!(
+                "{op}: this page can read tab {other}, where a saved login was filled. Move that tab to a new page first, or use snapshot and text here"
+            )));
         }
         // Looking at a page does not make it the caller's, or a tab could choose where the agent of another
         // one acts next. One that is its own stays its latest.
@@ -1943,9 +1948,9 @@ impl CozzleApp {
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
             "click" => match args.word(2) {
                 Some(target) => {
-                    // 누른 뒤 잠깐 기다려 새 창(팝업)이 열렸으면 그 탭을 함께 알린다.
-                    let before = self.popups.len();
-                    self.agent_click = Some((tab_id, std::time::Instant::now()));
+                    // Waits a moment, to name the tab of a window the click opened.
+                    let (first_new, clicked) = (crate::workspace::Tab::next_id(), std::time::Instant::now());
+                    let opener = browser.clone();
                     self.eval_then(
                         &browser,
                         call("click", &[json!(target)]),
@@ -1953,13 +1958,19 @@ impl CozzleApp {
                         600,
                         reply,
                         cx,
-                        move |result, this, _| {
+                        move |result, this, cx| {
                             let mut value = result?;
-                            if let Some((_, id, url)) = this.popups[before.min(this.popups.len())..]
-                                .iter()
-                                .find(|(opener, _, _)| *opener == tab_id)
-                            {
-                                value["popup"] = json!({ "tab": id, "url": url });
+                            let tabs = this.workspaces.iter().flat_map(|ws| &ws.tabs);
+                            let opened = tabs.filter(|tab| tab.opener == Some(tab_id) && first_new <= tab.id);
+                            if let Some(tab) = opened.min_by_key(|tab| tab.id) {
+                                let shown = tab.browser.as_ref().map(|b| b.read(cx).url(cx)).unwrap_or_default();
+                                // Its page may not have moved on from a blank one yet.
+                                let is_blank = shown.is_empty() || shown == "about:blank";
+                                let asked = tab.url.clone().filter(|_| is_blank);
+                                value["popup"] = json!({ "tab": tab.id, "url": asked.unwrap_or(shown) });
+                            }
+                            if opener.read(cx).popup_refused_since(clicked) {
+                                value["popupBlocked"] = json!(true);
                             }
                             Ok(value)
                         },
@@ -2091,6 +2102,8 @@ impl CozzleApp {
             let result = this
                 .update(cx, |this, cx| then(result, this, cx))
                 .unwrap_or_else(|_| Err("앱이 닫혔습니다".into()));
+            // A sign-in window often closes on the very click that this command made.
+            let result = if crate::browser::page_has_closed(webview) { Ok(closed_answer()) } else { result };
             reply.try_send(result).ok();
         })
         .detach();
@@ -2130,18 +2143,13 @@ impl CozzleApp {
                         (b.url(cx), b.title().unwrap_or_default().to_owned())
                     },
                 );
-                let opener = self
-                    .popups
-                    .iter()
-                    .find(|(_, id, _)| *id == tab.id)
-                    .map(|(opener, _, _)| *opener);
                 out.push(json!({
                     "id": tab.id,
                     "workspace": w + 1,
                     "url": url,
                     "title": title,
                     "visible": self.visibility(w, t),
-                    "opener": opener,
+                    "opener": tab.opener,
                     "session": tab.browser_session,
                     "tools": tab.browser.as_ref().map_or(0, |b| b.read(cx).page_tool_count()),
                 }));
@@ -2191,54 +2199,6 @@ impl CozzleApp {
         let failed = saved.error.is_some();
         self.push_alert(Some(crate::notify::Target::Tab(tab)), title, error, failed);
         cx.notify();
-    }
-
-    /// 페이지가 새 창으로 연 주소를 연 탭과 같은 워크스페이스의 새 브라우저 탭으로 연다.
-    /// 사용자가 연 탭을 보고 있었으면 새 탭으로 옮긴다(링크를 누른 사람이 결과를 보게).
-    pub(super) fn open_popup(
-        &mut self,
-        opener: usize,
-        url: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((w, t)) = self.find_tab(opener) else {
-            return;
-        };
-        let mut tab =
-            crate::workspace::Tab::new(TabKind::Browser, self.workspaces[w].tabs[t].cwd.clone());
-        tab.url = (!url.is_empty() && url != "about:blank").then(|| url.clone());
-        // A sign-in popup must see the opener's cookies, so it stays in the opener's session.
-        tab.browser_session = self.workspaces[w].tabs[t].browser_session.clone();
-        let id = tab.id;
-        self.workspaces[w].tabs.push(tab);
-        let new = self.workspaces[w].tabs.len() - 1;
-        self.make_browser(w, new, window, cx);
-        self.popups.push((opener, id, url));
-        if self.popups.len() > 100 {
-            self.popups.remove(0);
-        }
-        // 에이전트가 누른 것이면 그 탭에서 돌게만 두고 사용자가 보는 탭은 그대로 둔다.
-        let by_agent = self
-            .agent_click
-            .is_some_and(|(tab, at)| tab == opener && at.elapsed() < AGENT_POPUP_WINDOW);
-        if by_agent {
-            // Just older than the opener, so commands without `--tab` stay on the page the agent drove.
-            let from = self.workspaces[w].tabs[t].used.clone();
-            let tab = &mut self.workspaces[w].tabs[new];
-            tab.used = crate::workspace::Use { made: true, by: from.by, at: from.at.saturating_sub(1), ..Default::default() };
-        }
-        if self.popup_takes_view(w, t, by_agent) {
-            self.select_tab(w, new);
-        }
-        cx.notify();
-    }
-
-    /// Whether a popup from tab `(w, t)` replaces the user's view: only from the tab the user is on,
-    /// never from a page shown beside it (an agent's split) nor from an agent's click.
-    pub(super) fn popup_takes_view(&self, w: usize, t: usize, by_agent: bool) -> bool {
-        let users_tab = w == self.active_workspace && t == self.active_tab;
-        users_tab && !by_agent
     }
 
     /// `browser screenshot [--full] [--selector css]`. 찍은 PNG 경로를 답한다.
@@ -2710,7 +2670,7 @@ impl CozzleApp {
                 });
                 let done = fresh && {
                     match poll(&browser, NEW_DOC, timeout, cx).await {
-                        Poll::Dialog(value) => {
+                        Poll::Interrupted(value) => {
                             reply.try_send(Ok(value)).ok();
                             return;
                         }
@@ -2784,7 +2744,7 @@ let mut value =                             json!({
             let started = std::time::Instant::now();
             loop {
                 let done = match poll(&browser, &condition, timeout, cx).await {
-                    Poll::Dialog(value) => {
+                    Poll::Interrupted(value) => {
                         reply.try_send(Ok(value)).ok();
                         return;
                     }
@@ -2821,8 +2781,8 @@ let mut value =                             json!({
 /// One answer of a polled page script.
 pub(super) enum Poll {
     Value(Value),
-    /// A JavaScript dialog holds the page: the answer to give the agent (`answer_or_dialog`).
-    Dialog(Value),
+    /// A JavaScript dialog holds the page, or it closed itself: the answer to give the agent (`answer_or_dialog`).
+    Interrupted(Value),
     /// No answer in time (`SCRIPT_TIMEOUT`), or the script failed.
     Failed(String),
 }
@@ -2833,7 +2793,7 @@ pub(super) enum Poll {
 pub(super) async fn poll(browser: &Entity<Browser>, js: &str, timeout: u64, cx: &mut AsyncApp) -> Poll {
     let (answer, webview) = cx.update(|cx| (browser.read(cx).eval(js, cx), webview_key(browser, cx)));
     match answer_or_dialog(answer, timeout, webview, cx).await {
-        Ok(value) if value.get("dialog").is_some() => Poll::Dialog(value),
+        Ok(value) if is_interruption(&value) => Poll::Interrupted(value),
         Ok(value) => Poll::Value(value),
         Err(error) => Poll::Failed(error),
     }
@@ -3032,7 +2992,7 @@ async fn webmcp_run(
                 match poll(&browser, &script, 1000, cx).await {
                     Poll::Value(value) => value,
                     // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
-                    Poll::Dialog(value) => {
+                    Poll::Interrupted(value) => {
                         return Ok(json!({
                             "dialog": value["dialog"],
                             "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
@@ -3141,6 +3101,16 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
 /// The error when a page script did not answer in time.
 const SCRIPT_TIMEOUT: &str = "페이지가 응답하지 않았습니다(시간 초과)";
 
+/// The answer of a command whose page called `window.close()`.
+fn closed_answer() -> Value {
+    json!({ "closed": true })
+}
+
+/// Whether `answer_or_dialog` gave a reason the page cannot answer instead of its answer.
+fn is_interruption(value: &Value) -> bool {
+    value.get("dialog").is_some() || *value == closed_answer()
+}
+
 /// 웹뷰 스크립트 답을 기다린다. 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈추므로,
 /// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(macOS 밖에서는 쓰지 않는다).
 async fn answer_or_dialog(
@@ -3159,6 +3129,9 @@ async fn answer_or_dialog(
             None
         })
         .await;
+        if crate::browser::page_has_closed(webview) {
+            return Ok(closed_answer());
+        }
         if let Some(text) = text {
             return text.map_or_else(
                 || Err("페이지가 답하지 않았습니다".into()),
@@ -3171,6 +3144,14 @@ async fn answer_or_dialog(
                 "ok": true,
                 "dialog": dialog,
                 "note": "대화상자가 떠서 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss [--text 글자]`로 답하세요",
+            }));
+        }
+        if let Some((tab, dialog)) = crate::browser::linked_dialog(webview) {
+            return Ok(json!({
+                "ok": true,
+                "dialog": dialog,
+                "tab": tab,
+                "note": "a dialog in a linked tab stops this page too; answer it with `cozzle browser dialog accept|dismiss --tab <tab>`",
             }));
         }
         if started.elapsed() > Duration::from_millis(timeout) {

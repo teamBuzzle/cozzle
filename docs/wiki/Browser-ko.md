@@ -29,6 +29,9 @@ sources:
   - id: agent-guide
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md
     title: "src/agent_guide.md"
+  - id: popups
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_popup_view.rs
+    title: "src/browser_popup_view.rs"
   - id: webmcp
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_webmcp.js
     title: "src/browser_webmcp.js"
@@ -63,7 +66,7 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 - 주소 칸은 지금 보이는 페이지의 주소예요. 새 페이지를 아직 여는 동안에는 옛 주소가 남고, 열기가 취소되거나 실패해도 옛 주소 그대로예요.
 
 - `file:` 주소는 나나 에이전트가 연 것만 열어요. 로컬 페이지는 같은 폴더(와 그 아래)의 파일 링크를 따라갈 수 있고, 따로 연 파일(디스크 맨 위, 맨 위 폴더, 홈 폴더 바로 아래)은 그 파일 하나만 열어요. 웹 페이지는 `file:` 주소로 옮기거나 새 창으로 열지 못해요. `file:` 밖에서는 `http`·`https`·`about:blank`·`about:srcdoc`로만 이동하고, `data:`는 프레임 안에서만, `blob:`은 프레임 안이나 그 blob과 같은 사이트의 페이지에서만 열어요. 앱 링크나 다른 scheme으로는 이동하지 않아요.
-- 새 창을 여는 링크나 스크립트는 같은 워크스페이스의 새 브라우저 탭으로 뒤에서 열려요. 설정에서 운영체제 기본 브라우저로 열게 바꿀 수 있어요.
+- 새 창을 여는 링크나 스크립트는 같은 워크스페이스의 새 브라우저 탭으로 뒤에서 열려요. 설정에서 운영체제 기본 브라우저로 열게 바꿀 수 있어요. macOS의 시스템 엔진 탭은 [팝업](#팝업)을 보세요.
 
 ## 버튼과 키
 
@@ -104,6 +107,26 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 - 모두 지우려면 [설정](Settings-ko.md#브라우저) → 브라우저 → **고급** → **사이트 데이터**에서 **지우기…**를 누르고 **모두 지우기**로 한 번 더 확인하세요. 모든 사이트의 로그인이 풀려요. [별도 세션](#별도-세션)의 로그인도 풀려요.
 
 에이전트는 내가 로그인해 둔 세션으로 페이지를 써요. 에이전트 안내에는 비밀번호를 묻거나 대신 입력하지 말고, 사용자에게 로그인을 부탁하라고 적혀 있어요.[^agent-guide]
+
+### 팝업
+
+> macOS에서 **시스템 웹뷰** 엔진을 쓰는 탭에서만 돼요. [Chromium 탭](#chromium-탭-선택), Windows, Linux에서는 아직 안 돼요. 그곳에서는 팝업이 연 페이지와 이어지지 않은 탭으로 열려서, 결과를 그 페이지에 돌려주는 로그인은 실패할 수 있어요.
+
+로그인 창 같은 팝업이 그 팝업을 연 페이지 위에 떠요. 흔한 브라우저처럼 결과를 그 페이지에 돌려주고 스스로 닫혀요.[^popups]
+
+| 하려는 일 | 방법 |
+|---|---|
+| 팝업이 어느 사이트인지 보기 | 팝업 맨 위의 주소를 읽으세요. 페이지가 꾸민 글이 아니라 팝업의 실제 주소예요 |
+| 팝업을 따로 탭으로 보기 | **탭으로 열기**를 누르거나 탭 줄에서 그 탭을 누르세요 |
+| 팝업 닫기 | **팝업 닫기**를 누르거나, 팝업 안에서 `⌘W`를 누르세요 |
+
+- 팝업 안에 있을 때 `⌘R`·`⌘[`·`⌘]`는 팝업에 걸려요.
+- 팝업은 아래 페이지를 따라 숨고 옮겨지고 닫혀요. 탭으로 연 뒤에는 그 페이지를 닫아도 남아요.
+- 누르지 않았는데 페이지가 스스로 연 팝업은 탭 줄에만 들어가요.
+- 한 페이지는 팝업을 5개까지 열어 둘 수 있고, 10초 안에 새 창을 10개까지 열 수 있어요. 더 열면 cozzle이 막고 알림에 남겨요.
+- **새 창 링크를 기본 브라우저로 열기**를 켜도 팝업은 cozzle에서 열려요. 로그인 결과를 물어본 페이지에 돌려줘야 하기 때문이에요.
+- 페이지 위에 떠 있던 팝업은 cozzle을 다시 켜면 사라져요. 탭으로 연 팝업은 남아요.
+- 앱에 들어 있는 브라우저에서는 로그인을 막는 사이트가 있어요. 그런 곳에서는 다른 방법으로 로그인하세요.
 
 ### 별도 세션
 
@@ -327,6 +350,7 @@ Apple 실리콘 Mac에서는 새 브라우저 탭을 시스템 웹뷰 대신 Chr
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
+[^popups]: [src/browser_popup_view.rs](../../src/browser_popup_view.rs)
 [^webmcp]: [src/browser_webmcp.js](../../src/browser_webmcp.js), [src/webmcp.rs](../../src/webmcp.rs)
 [^logins]: [src/logins.rs](../../src/logins.rs)
 [^vault]: [src/login_vault.rs](../../src/login_vault.rs)

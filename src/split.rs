@@ -120,8 +120,13 @@ impl CozzleApp {
         self.select_tab(w, t);
     }
 
-    /// 화면에 보이는 탭인지(어느 칸이든).
+    /// Whether the user sees the tab: in a pane, or as a pop-up over a page in one.
     pub(super) fn is_shown(&self, w: usize, t: usize) -> bool {
+        self.is_in_pane(w, t) || (w == self.active_workspace && self.is_panel_shown(w, t))
+    }
+
+    /// Whether some pane shows the tab.
+    pub(super) fn is_in_pane(&self, w: usize, t: usize) -> bool {
         w == self.active_workspace
             && (t == self.active_tab
                 || self.workspaces[w]
@@ -152,7 +157,8 @@ impl CozzleApp {
         0..0
     }
 
-    /// CLI에 알리는 탭 자리: 키보드가 있는 칸에 보이면 main, 다른 칸에 보이면 split, 그 밖은 hidden.
+    /// Where the tab is, for the CLI: main in the pane with the keyboard, split in another pane or as a pop-up over
+    /// a page, else hidden.
     pub(super) fn visibility(&self, w: usize, t: usize) -> &'static str {
         if !self.is_shown(w, t) {
             "hidden"

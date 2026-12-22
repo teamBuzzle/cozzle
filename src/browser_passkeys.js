@@ -48,12 +48,14 @@
       if (ipcPost) ipcPost(stringify({ kind: "passkey", reason }));
     } catch (_) {}
   };
-  // 같은 출처의 바깥 문서를 에이전트가 다뤘으면 그 안의 프레임도 막는다.
+  // Also when an agent acted in a document of the same origin that this one is framed in or was opened by.
   const agentBlocked = () => {
     if (scripted || acted > input) return true;
-    try {
-      if (window.top !== window && window.top.__cozzleAgentBlocked) return window.top.__cozzleAgentBlocked();
-    } catch (_) {}
+    for (const other of [window.top, window.opener]) {
+      try {
+        if (other && other !== window && other.__cozzleAgentBlocked && other.__cozzleAgentBlocked()) return true;
+      } catch (_) {}
+    }
     return false;
   };
   const refuse = () => reject(new Ex("The operation either timed out or was not allowed.", "NotAllowedError"));

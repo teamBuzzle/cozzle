@@ -101,6 +101,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
         <li>Nur du kannst eine Passkey-Anfrage starten, nie ein Agent. Unter macOS braucht das einen Build mit Apples Passkey-Berechtigung, den die aktuellen Releases nicht haben.</li>
         <li>Wenn ein Agent dich zum Anmelden, für einen Code oder ein Captcha braucht, zeigt der Browser-Tab das in einer Leiste über der Seite, mit den Knöpfen Später und Erledigt, einem Tab-Symbol, das zur Hand wird, und einer Benachrichtigung mit Ton.</li>
         <li>Ein Agent, der mit einem anderen Konto testet, öffnet die Seite in einer getrennten Sitzung (<code>browser open --session qa</code>) mit eigenen Cookies und eigenem Speicher, sodass deine Anmeldungen bleiben. Der Tab zeigt ein Cookie-Symbol, und die Seitenleiste ergänzt <b>Eigener Login</b> und den Sitzungsnamen.</li>
+        <li>Unter macOS mit der System-Engine öffnet sich ein Anmelde-Pop-up über der Seite, die es angefordert hat, und gibt das Ergebnis an sie zurück, wie in einem gängigen Browser. Oben steht immer die echte Adresse, und Agenten bedienen es wie jeden anderen Tab.</li>
         <li>Die Adressleiste öffnet Adressen und lokale Dateien und sucht mit der Suchmaschine deiner Wahl. Downloads landen in deinem Downloads-Ordner.</li>
         <li>Erweiterungen (macOS 15.4 oder neuer, Windows) und Benutzerskripte, die nur du installierst, Web-Inspektor, Zoom, eine Startseite, Drucken unter macOS und Seitendialoge als Karte in ihrem eigenen Tab, sodass andere Tabs nutzbar bleiben.</li>
       </ul>
@@ -365,7 +366,7 @@ Unter macOS baut und öffnet `scripts/bundle-dev.sh release` eine Entwicklungs-`
 
 - **macOS** ist die Hauptplattform; das Team entwickelt darauf und nutzt sie jeden Tag.
 - **Linux** (x86_64, aarch64) **und Windows** (x86_64) sind voll unterstützt: Die CI baut und testet sie bei jedem Push auf `main`, bei Pull Requests und jede Woche. Terminals, Agenten, Git, Dateien, der Browser, **Jetzt aktualisieren** (an Ort und Stelle, Signatur geprüft), Wachhalten, Benachrichtigungen und gespeicherte Logins funktionieren wie unter macOS.
-- **Nur unter macOS und Windows:** Browser-Erweiterungen. **Nur unter macOS:** die Menüleiste und das Öffnen des Symbolleisten-Pop-ups einer Erweiterung. Unter Windows brauchen Terminals, die einen Neustart überstehen, Windows 10 Version 1803 oder neuer.
+- **Nur unter macOS und Windows:** Browser-Erweiterungen. **Nur unter macOS:** die Menüleiste, Pop-ups, die ihr Ergebnis an die öffnende Seite zurückgeben, und das Öffnen des Symbolleisten-Pop-ups einer Erweiterung. Unter Windows brauchen Terminals, die einen Neustart überstehen, Windows 10 Version 1803 oder neuer.
 - Die Agent-Integration setzt zsh, bash oder sh voraus. Die Oberfläche gibt es auf Englisch, Koreanisch, Japanisch, vereinfachtem Chinesisch, Spanisch, brasilianischem Portugiesisch, Deutsch und Französisch; du wählst sie unter Einstellungen → Allgemein → Sprache.
 
 Vollständige Tabelle: [Platform support](docs/wiki/Platform-Support.md).
