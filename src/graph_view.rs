@@ -202,6 +202,8 @@ pub(crate) struct GraphView {
     pull_mode: Option<PullMode>,
     /// 툴바 아래의 확인·이름 칸.
     prompt: Option<Prompt>,
+    /// Git looks whether the name in the prompt can be used.
+    is_checking_name: bool,
     /// 고른 커밋과 작업 트리의 차이. 읽는 중이면 Some(None).
     compare: Option<Option<Result<Vec<graph::FileChange>, String>>>,
     /// 비교하는 다른 쪽(짧은 해시나 브랜치 이름). None이면 작업 트리.
@@ -293,6 +295,7 @@ impl GraphView {
             busy: None,
             pull_mode: None,
             prompt: None,
+            is_checking_name: false,
             compare: None,
             compare_to: None,
             compare_base: None,
@@ -651,8 +654,11 @@ impl GraphView {
         let Some(Prompt::Name { purpose, input, .. }) = &self.prompt else {
             return;
         };
+        if self.is_checking_name {
+            return;
+        }
+        let (purpose, input) = (purpose.clone(), input.clone());
         let name = input.read(cx).value().trim().to_owned();
-        let purpose = purpose.clone();
         let kind = if matches!(
             purpose,
             NamePurpose::TagAt(_) | NamePurpose::AnnotatedTagAt(_)
@@ -661,13 +667,35 @@ impl GraphView {
         } else {
             NameKind::Branch
         };
-        if let Err(error) = git_ops::check_name(&self.root, &name, kind) {
-            if let Some(Prompt::Name { error: slot, .. }) = &mut self.prompt {
-                *slot = Some(error);
-            }
-            cx.notify();
-            return;
-        }
+        self.is_checking_name = true;
+        cx.notify();
+        let (root, shown) = (self.root.clone(), self.shown());
+        let (at, asked) = (root.clone(), name.clone());
+        let check = cx.background_spawn(async move { git_ops::check_name(&at, &asked, kind) });
+        cx.spawn(async move |this, cx| {
+            let checked = check.await;
+            this.update(cx, |this, cx| {
+                this.is_checking_name = false;
+                cx.notify();
+                let is_same_repo = this.root == root;
+                // The prompt may be closed by now, or another one open.
+                let Some(Prompt::Name { error, .. }) =
+                    this.prompt.as_mut().filter(|p| is_same_repo && matches!(p, Prompt::Name { input: open, .. } if *open == input))
+                else {
+                    return;
+                };
+                match checked {
+                    Err(reason) => *error = Some(reason),
+                    Ok(()) => this.run_named(purpose, name, shown, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Runs what the name prompt was for. `shown` is the checkout the user saw when they sent the name.
+    fn run_named(&mut self, purpose: NamePurpose, name: String, shown: Shown, cx: &mut Context<Self>) {
         let (op, label) = match purpose {
             NamePurpose::NewBranch => (Op::NewBranch(name.clone()), tr("graph.action.branch")),
             NamePurpose::BranchAt(hash) => (
@@ -706,7 +734,7 @@ impl GraphView {
                 tr("graph.action.branch"),
             ),
         };
-        self.run_op(op, format!("{} {name}", label.trim_end_matches('…')), cx);
+        self.run_shown(op, format!("{} {name}", label.trim_end_matches('…')), shown, cx);
     }
 
     fn dirty(&self) -> bool {
@@ -1709,6 +1737,7 @@ impl GraphView {
                         .child(
                             button("graph-name-go")
                                 .child(go)
+                                .when(self.is_checking_name, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_name(cx))),
                         )
                         .into_any_element()

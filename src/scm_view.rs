@@ -85,6 +85,10 @@ pub(super) struct ScmView {
     folded: HashSet<(PathBuf, Group)>,
     /// 새 브랜치 이름을 적는 저장소와 칸, 이름 오류.
     new_branch: Option<(PathBuf, Entity<InputState>, Option<String>)>,
+    /// Git looks whether that name can be used.
+    is_checking_name: bool,
+    /// The repository whose branches are read for its menu. On a server that takes a while.
+    reading_branches: Option<PathBuf>,
     /// 커밋 칸에 지금 적힌 안내 글의 브랜치. 브랜치가 바뀌면 안내 글을 다시 쓴다.
     placeholders: HashMap<PathBuf, String>,
 }
@@ -342,16 +346,46 @@ impl CozzleApp {
         .detach();
     }
 
-    /// Opens the branch menu below `place`: switch to an existing branch or start a new one.
+    /// Opens the branch menu below `place`, once the branches are read in the background: switch to an existing
+    /// branch or start a new one.
     fn open_branch_menu(&mut self, repo: PathBuf, place: Bounds<Pixels>, cx: &mut Context<Self>) {
+        // The press may have ended when the menu opens, so look now whether it closed the menu.
+        let is_shut = self.is_shut_by_press(&repo_control("scm-branch", &repo).into());
+        if is_shut || self.scm.reading_branches.is_some() {
+            return;
+        }
+        self.scm.reading_branches = Some(repo.clone());
+        cx.notify();
+        let root = repo.clone();
+        let read = cx.background_spawn(async move { scm::branches(&root) });
+        cx.spawn(async move |this, cx| {
+            let names = read.await;
+            this.update(cx, |this, cx| {
+                this.scm.reading_branches = None;
+                cx.notify();
+                let shown = this.workspaces[this.active_workspace].repos.iter().find(|r| r.path == repo);
+                let current = shown.map(|r| r.branch.clone());
+                // The user may look elsewhere by now.
+                let is_in_view = this.panel == Panel::SourceControl && this.menu.is_none();
+                if let Some(current) = current.filter(|_| is_in_view) {
+                    this.show_branch_menu(repo, names, &current, place, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_branch_menu(
+        &mut self,
+        repo: PathBuf,
+        names: Vec<String>,
+        current: &str,
+        place: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let control = repo_control("scm-branch", &repo);
-        let current = self.workspaces[self.active_workspace]
-            .repos
-            .iter()
-            .find(|r| r.path == repo)
-            .map(|r| r.branch.clone())
-            .unwrap_or_default();
-        let mut entries: Vec<menu::Entry<Self>> = scm::branches(&repo)
+        let mut entries: Vec<menu::Entry<Self>> = names
             .into_iter()
             .map(|name| {
                 let (root, op) = (repo.clone(), git_ops::Op::Checkout(name.clone()));
@@ -387,19 +421,33 @@ impl CozzleApp {
     }
 
     fn submit_new_branch(&mut self, cx: &mut Context<Self>) {
-        let Some((repo, input, _)) = &self.scm.new_branch else {
+        let Some((repo, input, _)) = self.scm.new_branch.clone().filter(|_| !self.scm.is_checking_name) else {
             return;
         };
-        let (repo, name) = (repo.clone(), input.read(cx).value().trim().to_owned());
-        if let Err(error) = git_ops::check_name(&repo, &name, git_ops::NameKind::Branch) {
-            if let Some((_, _, slot)) = &mut self.scm.new_branch {
-                *slot = Some(error);
-            }
-            cx.notify();
-            return;
-        }
-        self.scm.new_branch = None;
-        self.run_git_quiet(repo, move |root| scm::new_branch(root, &name), cx);
+        let name = input.read(cx).value().trim().to_owned();
+        self.scm.is_checking_name = true;
+        cx.notify();
+        let (root, asked) = (repo.clone(), name.clone());
+        let check = cx.background_spawn(async move { git_ops::check_name(&root, &asked, git_ops::NameKind::Branch) });
+        cx.spawn(async move |this, cx| {
+            let checked = check.await;
+            this.update(cx, |this, cx| {
+                this.scm.is_checking_name = false;
+                cx.notify();
+                // The field may be closed by now, or another one open.
+                let Some((_, _, error)) = this.scm.new_branch.as_mut().filter(|(_, field, _)| *field == input) else {
+                    return;
+                };
+                if let Err(reason) = checked {
+                    *error = Some(reason);
+                    return;
+                }
+                this.scm.new_branch = None;
+                this.run_git_quiet(repo, move |root| scm::new_branch(root, &name), cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 워크스페이스 안의 저장소마다 묶음 하나. 바뀐 게 있는 저장소가 위, 없는 것은 접혀 아래.
@@ -612,7 +660,11 @@ impl CozzleApp {
                             .text_color(theme::text_secondary())
                             .child(repo.branch.clone()),
                     )
-                    .child(icon("chevron-down", 10., theme::text_muted()))
+                    .child(if self.scm.reading_branches.as_ref() == Some(&path) {
+                        spinner(("scm-branch-busy", ix), 10., theme::text_muted()).into_any_element()
+                    } else {
+                        icon("chevron-down", 10., theme::text_muted()).into_any_element()
+                    })
                     .child(branch_probe)
                     .drawn_as(|| "scm-branch".into())
                     .on_mouse_down(
@@ -715,6 +767,7 @@ impl CozzleApp {
                                 .cursor_pointer()
                                 .text_size(px(12.))
                                 .child(tr("graph.name.create"))
+                                .when(self.scm.is_checking_name, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_new_branch(cx))),
                         ),
                 )
@@ -1636,6 +1689,8 @@ mod ui_tests {
                 let (_, input, _) = a.scm.new_branch.as_ref().expect("field open");
                 input.clone().update(cx, |s, cx| s.set_value(text, window, cx));
                 a.submit_new_branch(cx);
+                assert!(a.scm.is_checking_name && a.scm.new_branch.is_some(), "checked in the background");
+                a.submit_new_branch(cx);
             });
         };
         name(&app, cx, "bad..name");
@@ -1823,8 +1878,14 @@ mod ui_tests {
         repo.git(&["branch", "other"]);
         let pick = |app: &AppWindow, cx: &mut TestAppContext, label: String| {
             let path = path.clone();
-            let picked = app.act(cx, move |a, window, cx| {
+            app.act(cx, move |a, _, cx| {
+                a.menu = None;
+                a.open_branch_menu(path.clone(), Default::default(), cx);
+                assert!(a.menu.is_none() && a.scm.reading_branches.as_ref() == Some(&path), "read in the background");
+                // A second press starts nothing.
                 a.open_branch_menu(path, Default::default(), cx);
+            });
+            let picked = app.act(cx, move |a, window, cx| {
                 a.pick_menu(&label, window, cx)
             });
             test_ui::settle(cx, app.window);
