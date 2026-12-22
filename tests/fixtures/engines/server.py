@@ -16,7 +16,7 @@ INDEX = """<!doctype html><html><head><meta charset="utf-8"><title>Engine check<
 <button id="count" onclick="window.n=(window.n||0)+1;this.textContent='clicked '+n">Count</button>
 <a id="popup" href="/second" target="_blank">Popup</a> <a id="next" href="/second">Next</a>
 <a id="file" href="/report.bin" download>Download</a>
-<iframe id="other" src="http://localhost:OTHER/frame" width="300" height="60"></iframe>
+<iframe id="other" src="http://localhost:OTHER/frame" allow="publickey-credentials-get" width="300" height="60"></iframe>
 <div id="tall"></div><p id="end">End of page</p>
 <script>
 console.log("hello from the page"); console.error("an error");
@@ -24,8 +24,9 @@ document.cookie="plain=1; path=/"; localStorage.kept="yes"; fetch("/api").then(r
 document.getElementById("text").addEventListener("keydown", e => window.lastKey = e.key + ":" + e.isTrusted);
 </script></body></html>"""
 FRAME = """<!doctype html><title>Frame</title><button id="inner">Inner</button>
-<script>navigator.credentials && navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}})
-.then(()=>parent.postMessage("passkey:allowed","*"), e=>parent.postMessage("passkey:"+e.name,"*"));</script>"""
+<script>const start = performance.now(), late = () => performance.now() - start > 1000 ? " late" : "";
+navigator.credentials && navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:5000}})
+.then(()=>parent.postMessage("passkey:allowed","*"), e=>parent.postMessage("passkey:"+e.name+late(),"*"));</script>"""
 
 # Opens windows in every way a site does. `http://localhost:OTHER` is another site than `http://127.0.0.1:PORT`.
 POPUP = """<!doctype html><html><head><meta charset="utf-8"><title>Shop</title>
@@ -63,6 +64,46 @@ CHILD = """<!doctype html><title>Child</title><p id="has"></p><p id="cookie"></p
 <script>if (location.search === "?disown") opener = null; // As a page that hides its link does.
 has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
 
+# Passkey requests from every kind of document a site can make. Served as `localhost`, because a passkey needs a name;
+# `127.0.0.1` is then another site. Each answer has to be `refused`: NotAllowedError, and at once.
+ASK = """<!doctype html><title>Ask</title><script>
+const ask = async (scope, name) => {
+  const start = performance.now(), wait = new Promise(done => setTimeout(done, 4000, "no answer"));
+  const request = scope.navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:3500}});
+  const answer = await Promise.race([request.then(() => "allowed", e => e.name), wait]);
+  const quick = performance.now() - start < 1000;
+  top.postMessage({ name, answer: answer === "NotAllowedError" && quick ? "refused" : answer + (quick ? "" : " late") }, "*");
+};
+const param = new URLSearchParams(location.search), at = (host, path) => `http://${host}:${location.port}${path}`;
+const frame = (src, name) => document.body.append(Object.assign(document.createElement("iframe"),
+  { src, name: name || "", allow: "publickey-credentials-get *" }));
+</script><body><script>
+if (param.get("inner")) frame(at(param.get("inner"), "/ask?name=" + param.get("name"))); else ask(window, param.get("name"));
+</script></body>"""
+PASSKEYS = ASK.split("</script><body>")[0] + """
+const answers = {}, wanted = param.has("named") || param.has("window") ? 1 : 4;
+addEventListener("message", e => {
+  answers[e.data.name] = e.data.answer;
+  if (Object.keys(answers).length < wanted) return;
+  window.answers = Object.keys(answers).sort().map(name => name + "=" + answers[name]).join(" ");
+  document.body.append(Object.assign(document.createElement("p"), { id: "done", textContent: "done" }));
+});
+const gated = (scope, name) => postMessage(
+  { name, answer: String(scope.CredentialsContainer.prototype.get).includes("[native code]") ? "not gated" : "refused" });
+onload = () => {
+  if (param.has("named")) { // A frame with this name hides the page's document from frames of other sites.
+    frame("about:blank", "document");
+    return frame(at("127.0.0.1", "/ask?name=named"));
+  }
+  if (param.has("window")) return gated(open("", "made", "width=300,height=200"), "window");
+  ask(window, "page");
+  frame(at("127.0.0.1", "/ask?name=other"));
+  frame(at("127.0.0.1", "/ask?name=nested&inner=localhost")); // This site, inside another one.
+  const blank = document.body.appendChild(document.createElement("iframe"));
+  gated(blank.contentWindow, "blank");
+};
+</script><body><h1>Passkeys</h1></body>"""
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -75,6 +116,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = "<!doctype html><title>Second</title><h1>Second page</h1>"
         elif path == "/frame":
             body = FRAME
+        elif path == "/passkeys":
+            body = PASSKEYS
+        elif path == "/ask":
+            body = ASK
         elif path == "/popup":
             body = POPUP.replace("SITE", f"http://localhost:{OTHER}")
         elif path == "/idp":

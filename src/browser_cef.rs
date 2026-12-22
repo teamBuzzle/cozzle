@@ -507,25 +507,13 @@ impl CefPage {
         }
     }
 
-    /// A frame the engine runs in another process (a cross-origin iframe) is a target of its own
-    /// and starts paused: it gets the same page scripts before it runs.
-    fn set_up_frame(&self, session: &str) {
-        for (method, params) in frame_calls() {
-            self.send(method, &params, Some(session), Box::new(|_| {}));
-        }
-        self.send("Runtime.runIfWaitingForDebugger", &json!({}), Some(session), Box::new(|_| {}));
-    }
-
     /// Sends one DevTools call. Returns false when the engine did not take it; `done` is then
     /// dropped.
-    fn send(&self, method: &str, params: &Value, session: Option<&str>, done: Answered) -> bool {
+    fn send(&self, method: &str, params: &Value, done: Answered) -> bool {
         let Some(host) = self.host() else { return false };
         let id = self.0.last_id.get() + 1;
         self.0.last_id.set(id);
-        let mut message = json!({ "id": id, "method": method, "params": params });
-        if let Some(session) = session {
-            message["sessionId"] = session.into();
-        }
+        let message = json!({ "id": id, "method": method, "params": params });
         // Kept before sending: the engine may answer inside the call.
         self.0.answers.borrow_mut().insert(id, done);
         let sent = host.send_dev_tools_message(Some(message.to_string().as_bytes())) != 0;
@@ -551,15 +539,7 @@ impl CefPage {
         let Some(method) = message["method"].as_str() else { return };
         let params = &message["params"];
         let notice = match method {
-            "Target.attachedToTarget" => {
-                if let Some(session) = params["sessionId"].as_str() {
-                    self.set_up_frame(session);
-                }
-                None
-            }
             "Runtime.bindingCalled" if params["name"] == PAGE_BINDING => page_world_notice(params),
-            // Events of other frames' targets must not mix with the top document's contexts.
-            _ if message.get("sessionId").is_some() => None,
             _ => handle_event(self, &self.0.contexts, method, params)
                 .and_then(|m| world_notice(m.private, m.login, m.body, &m.frame_url, m.main)),
         };
@@ -847,9 +827,9 @@ impl DevTools for CefPage {
             // engine keeps back the calls that would put them in.
             let mut params = params.clone();
             params["runImmediately"] = true.into();
-            return self.send(method, &params, None, Box::new(done));
+            return self.send(method, &params, Box::new(done));
         }
-        self.send(method, params, None, Box::new(done))
+        self.send(method, params, Box::new(done))
     }
 }
 
@@ -859,8 +839,9 @@ fn keeps_opener(message: &[u8]) -> Option<bool> {
     serde_json::from_slice::<Value>(message).ok()?["result"]["targetInfo"]["canAccessOpener"].as_bool()
 }
 
-/// The calls every frame's target gets: the page scripts for all frames, the passkey notice's
-/// binding, and the same for frames below it.
+/// The page scripts for the page and the frames that run with it, and the binding for the passkey notice. Frames of
+/// other sites run in processes of their own and DevTools is not attached to them: parts of such frames do not work
+/// then (#200), and their tools are never listed. The helper process puts the passkey gate into them.
 fn frame_calls() -> Vec<(&'static str, Value)> {
     vec![
         ("Runtime.enable", json!({})),
@@ -868,16 +849,6 @@ fn frame_calls() -> Vec<(&'static str, Value)> {
         ("Page.enable", json!({})),
         ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": passkey_script() })),
         ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": include_str!("browser_webmcp.js") })),
-        (
-            "Target.setAutoAttach",
-            json!({
-                "autoAttach": true,
-                "waitForDebuggerOnStart": true,
-                "flatten": true,
-                // Workers have no passkeys; pausing them would only slow pages down.
-                "filter": [{ "type": "iframe" }, { "exclude": true }],
-            }),
-        ),
     ]
 }
 
@@ -1819,14 +1790,15 @@ mod tests {
     }
 
     #[test]
-    fn every_frame_gets_the_passkey_gate_and_hides_the_binding() {
+    fn the_page_and_its_own_frames_get_the_passkey_gate_and_hide_the_binding() {
         let script = passkey_script();
         assert!(script.contains("\"0\" === \"1\""), "passkeys stay off in this engine");
         assert!(script.contains("delete window.cozzlePage"));
+        let helper = include_str!("bin/cozzle-chromium-helper.rs");
+        assert!(helper.contains(&format!("getOwnPropertyDescriptor(window, \\\"{PAGE_BINDING}\\\")")), "the helper leaves these documents to it");
         let calls = frame_calls();
         assert!(calls.iter().any(|(_, p)| p["source"] == script));
-        let attach = calls.iter().find(|(m, _)| *m == "Target.setAutoAttach").map(|(_, p)| p);
-        assert_eq!(attach.map(|p| p["waitForDebuggerOnStart"].clone()), Some(json!(true)));
+        assert!(!calls.iter().any(|(method, _)| method.starts_with("Target.")), "frames of other sites are left alone");
     }
 
     #[test]

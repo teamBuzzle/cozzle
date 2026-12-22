@@ -2,6 +2,8 @@
 //! renderers, the GPU process and the network and other services. It enters the engine's sandbox
 //! first, and stops when it cannot.
 //!
+//! In page renderers it also refuses passkey requests in documents that the app does not reach (`FrameGate`).
+//!
 //! It runs as `<app>/Contents/Frameworks/cozzle Helper*.app/Contents/MacOS/cozzle Helper*`.
 
 #[cfg(not(target_os = "macos"))]
@@ -24,6 +26,46 @@ mod mac {
     use std::os::unix::ffi::OsStrExt as _;
     use std::path::Path;
 
+    use cef::*;
+
+    /// The passkey gate for documents that DevTools of the app does not reach: frames in another process than the page,
+    /// and the first document of a new window. DevTools is not attached to such frames, because parts of them do not
+    /// work then (#200). Where it is attached, its binding is there before this runs, and the app puts the gate in
+    /// itself (`browser_cef.rs`), with its notice. A page cannot fake that: it is an own property of the
+    /// window, which only a script can add (an element with that name is not one), and this runs before any script.
+    fn frame_gate() -> String {
+        let gate = include_str!("../browser_passkeys.js").replace("__COZZLE_PASSKEYS__", "0");
+        format!("(() => {{ const binding = Object.getOwnPropertyDescriptor(window, \"cozzlePage\");\nif (binding && typeof binding.value === \"function\") return;\n{gate}\n}})()")
+    }
+
+    wrap_render_process_handler! {
+        struct FrameGate;
+
+        impl RenderProcessHandler {
+            fn on_context_created(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut Frame>,
+                context: Option<&mut V8Context>,
+            ) {
+                if let Some(context) = context {
+                    let code = CefString::from(frame_gate().as_str());
+                    context.eval(Some(&code), None, 0, Some(&mut None), Some(&mut None));
+                }
+            }
+        }
+    }
+
+    wrap_app! {
+        struct HelperApp;
+
+        impl App {
+            fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+                Some(FrameGate::new())
+            }
+        }
+    }
+
     pub fn run() -> Result<i32, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         // `Contents/Frameworks`, above `<helper>.app/Contents/MacOS/<helper>`.
@@ -37,7 +79,7 @@ mod mac {
             return Err("the engine could not be loaded".into());
         }
         let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-        Ok(cef::execute_process(Some(args.as_main_args()), None::<&mut cef::App>, std::ptr::null_mut()))
+        Ok(cef::execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), std::ptr::null_mut()))
     }
 
     /// Enters the sandbox the engine chose for this process. Nothing else of the engine is loaded

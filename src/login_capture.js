@@ -3,7 +3,7 @@
 // eval` can neither read what it holds nor reach its message handler.
 // Only what the user typed counts: each field remembers the value its last trusted input event left, so
 // a value set by script (an agent's `type`/`fill`, a saved-login fill) does not match. A document an
-// agent acted on (`__cozzleAgent`) or scripted (`__cozzleScripted`) reports no secrets. A page can still
+// agent acted on (`__cozzleActed`) or scripted (`__cozzleScripted`) reports no secrets. A page can still
 // make the browser type into its own fields; that shows it nothing new, and the user has to press Save.
 (() => {
   if (window.top !== window || window.__cozzleCapture || location.protocol !== "https:") return;
@@ -11,7 +11,7 @@
   const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cozzleLogin;
   if (!handler) return;
   const send = (message) => handler.postMessage(JSON.stringify(message));
-  const byAgent = () => !!(window.__cozzleAgent || window.__cozzleScripted);
+  const byAgent = () => !!(window.__cozzleActed || window.__cozzleScripted);
 
   const typed = new WeakMap();
   // Fields that were password fields once, never taken off: "show password" turns them into text fields,

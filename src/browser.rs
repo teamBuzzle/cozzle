@@ -830,7 +830,7 @@ unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
 
 /// Tells the sign-in capture (login world) that an agent acted in the document.
 #[cfg(script_world)]
-const AGENT_ACTED_SCRIPT: &str = "window.__cozzleAgent = true; 'ok'";
+const AGENT_ACTED_SCRIPT: &str = "window.__cozzleActed = true; 'ok'";
 
 
 /// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
