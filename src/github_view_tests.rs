@@ -147,7 +147,18 @@ fn a_branch_without_a_pull_request_offers_create(cx: &mut TestAppContext) {
     let status = entry(&app, cx, &root, |e| e.status.clone()).expect("asked").expect("answered");
     assert_eq!((status.pr, status.default_branch.as_deref()), (None, Some("main")));
     // "Create PR" fills the form from the branch's commit.
-    app.act(cx, |a, window, cx| a.open_pr_form(root.clone(), None, window, cx));
+    app.act(cx, |a, window, cx| {
+        a.open_pr_form(root.clone(), None, window, cx);
+        assert!(a.github.form.is_none() && a.github.opening.as_ref() == Some(&root), "read in the background");
+        a.open_pr_form(root.clone(), Some((9, "A second click".into())), window, cx);
+        // The user goes on typing elsewhere.
+        a.focus.focus(window, cx);
+    });
+    let has_keys = cx.update_window(app.window, |_, window, cx| {
+        let form = app.app.read(cx).github.form.as_ref().expect("the form is open");
+        form.title.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(!has_keys.expect("window is open"), "the form does not take the keyboard then");
     let (title, body, base, bases) = app.read(cx, |a, cx| {
         let f = a.github.form.as_ref().expect("the form is open");
         (f.title.read(cx).value().to_string(), f.body.read(cx).value().to_string(), f.base.clone(), f.bases.clone())

@@ -17,6 +17,8 @@ use crate::worktree;
 pub(super) struct GithubView {
     prs: HashMap<PathBuf, Entry>,
     form: Option<Form>,
+    /// The repository whose form is being filled in.
+    opening: Option<PathBuf>,
     issues: Issues,
     queue: gh::Queue,
     /// The command that asked for a waiting issue, by number. Issues the user started have none.
@@ -65,6 +67,27 @@ impl Entry {
     fn pr(&self) -> Option<&gh::Pr> {
         self.status.as_ref()?.as_ref().ok()?.pr.as_ref()
     }
+}
+
+/// What the "Create PR" form starts with.
+struct Draft {
+    base: String,
+    bases: Vec<String>,
+    commits: Vec<(String, String)>,
+}
+
+/// None without a remote cozzle has a CLI for. `default` is the host's default branch. Runs git.
+fn read_draft(repo: &Path, branch: &str, default: Option<String>) -> Option<Draft> {
+    let (remote, _) = gh::resolve(repo, branch)?;
+    let bases = gh::remote_branches(repo, &remote);
+    let recorded = worktree::origin_of(repo).and_then(|o| worktree::base_of(&o, branch));
+    let base = recorded
+        .filter(|b| bases.contains(b))
+        .or(default)
+        .or_else(|| bases.iter().find(|b| *b == "main" || *b == "master").cloned())
+        .unwrap_or_else(|| "main".to_owned());
+    let commits = gh::branch_commits(repo, &remote, &base);
+    Some(Draft { base, bases, commits })
 }
 
 /// The "Create PR" form.
@@ -322,7 +345,9 @@ impl CozzleApp {
                                     .child(tr(if merge_requests(e.target.as_ref()) { "github.no_mr" } else { "github.no_pr" })),
                             )
                             .when(!default && self.github.form.is_none(), |d| {
-                                d.child(chip(("pr-create", ix), create_label(merge_requests(e.target.as_ref())), true).on_click(cx.listener(
+                                let is_opening = self.github.opening.as_ref() == Some(&path);
+                                let label = create_label(merge_requests(e.target.as_ref()));
+                                d.child(chip(("pr-create", ix), label, true).when(is_opening, |b| b.opacity(0.5)).on_click(cx.listener(
                                     move |this, _, window, cx| this.open_pr_form(open.clone(), None, window, cx),
                                 )))
                             }),
@@ -748,7 +773,8 @@ impl CozzleApp {
 
     // ---------- create ----------
 
-    /// Opens the form with a title and body from the branch's commits (and the issue, if any).
+    /// Opens the form with a title and body from the branch's commits (and the issue, if any), once they are read
+    /// in the background.
     pub(super) fn open_pr_form(
         &mut self,
         repo: PathBuf,
@@ -759,23 +785,50 @@ impl CozzleApp {
         let Some((branch, false)) = ws_git::head_branch(&repo) else {
             return;
         };
-        let Some((remote, _)) = gh::resolve(&repo, &branch) else {
-            self.alert(tr("github.failed"), tr("github.no_repo"), true);
+        if self.github.opening.is_some() {
             return;
-        };
+        }
+        self.github.opening = Some(repo.clone());
+        cx.notify();
         let default = self
             .github
             .prs
             .get(&repo)
             .and_then(|e| e.status.as_ref()?.as_ref().ok()?.default_branch.clone());
-        let bases = gh::remote_branches(&repo, &remote);
-        let recorded = worktree::origin_of(&repo).and_then(|o| worktree::base_of(&o, &branch));
-        let base = recorded
-            .filter(|b| bases.contains(b))
-            .or(default)
-            .or_else(|| bases.iter().find(|b| *b == "main" || *b == "master").cloned())
-            .unwrap_or_else(|| "main".to_owned());
-        let commits = gh::branch_commits(&repo, &remote, &base);
+        let (at, on) = (repo.clone(), branch.clone());
+        let keys = window.focused(cx);
+        let read = cx.background_spawn(async move { read_draft(&at, &on, default) });
+        cx.spawn_in(window, async move |this, cx| {
+            let draft = read.await;
+            this.update_in(cx, |this, window, cx| {
+                this.github.opening = None;
+                cx.notify();
+                if this.workspace_of(&repo).is_none() {
+                    return;
+                }
+                // The user may type elsewhere by now.
+                let takes_keys = window.focused(cx) == keys;
+                match draft {
+                    Some(draft) => this.show_pr_form(repo, branch, draft, issue, takes_keys, window, cx),
+                    None => this.alert(tr("github.failed"), tr("github.no_repo"), true),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_pr_form(
+        &mut self,
+        repo: PathBuf,
+        branch: String,
+        draft: Draft,
+        issue: Option<(u64, String)>,
+        takes_keys: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Draft { base, bases, commits } = draft;
         let (title, body) = gh::pr_draft(&commits, issue.as_ref().map(|(n, t)| (*n, t.as_str())));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("github.create.title")));
         title_input.update(cx, |s, cx| s.set_value(title, window, cx));
@@ -785,7 +838,9 @@ impl CozzleApp {
                 .placeholder(tr("github.create.body"))
         });
         body_input.update(cx, |s, cx| s.set_value(body, window, cx));
-        title_input.read(cx).focus_handle(cx).focus(window, cx);
+        if takes_keys {
+            title_input.read(cx).focus_handle(cx).focus(window, cx);
+        }
         self.github.form = Some(Form {
             repo,
             branch,
@@ -896,25 +951,34 @@ impl CozzleApp {
         let body = form.body.read(cx).value().to_string();
         let (repo, base, draft, issue) = (form.repo.clone(), form.base.clone(), form.draft, form.issue);
         let branch = form.branch.clone();
-        if let Err(error) = crate::as_shown::still_on(&repo, Some(&branch)) {
-            form.error = Some(error);
-            return cx.notify();
-        }
-        let Some((_, slug)) = gh::resolve(&repo, &branch) else {
-            return;
-        };
         (form.busy, form.error) = (true, None);
         cx.notify();
-        crate::audit::event(Some(&repo), "github.create", json!({ "draft": draft, "issue": issue }));
         cx.spawn(async move |this, cx| {
-            let root = repo.clone();
-            let result = cx
-                .background_spawn(async move { gh::create_pr(&root, &slug, &branch, &base, &title, &body, draft) })
+            let (root, on) = (repo.clone(), branch.clone());
+            let checked = cx
+                .background_spawn(async move {
+                    crate::as_shown::still_on(&root, Some(&on))?;
+                    gh::resolve(&root, &on).map(|(_, slug)| slug).ok_or_else(|| tr("github.no_repo").to_owned())
+                })
                 .await;
+            let root = repo.clone();
+            let result = match checked {
+                Ok(slug) => {
+                    crate::audit::event(Some(&repo), "github.create", json!({ "draft": draft, "issue": issue }));
+                    // Checks the branch again right before the push.
+                    let create = async move { gh::create_pr(&root, &slug, &branch, &base, &title, &body, draft) };
+                    cx.background_spawn(create).await
+                }
+                Err(error) => Err(error),
+            };
             this.update(cx, |this, cx| {
+                // The user may have closed the form, or opened another one.
+                let form = this.github.form.as_mut().filter(|f| f.busy && f.repo == repo);
                 match result {
                     Ok(url) => {
-                        this.github.form = None;
+                        if form.is_some() {
+                            this.github.form = None;
+                        }
                         if let Some(n) = issue {
                             this.github.queue.done.retain(|(i, _)| i.number != n);
                         }
@@ -923,7 +987,7 @@ impl CozzleApp {
                         }
                     }
                     Err(error) => {
-                        if let Some(f) = &mut this.github.form {
+                        if let Some(f) = form {
                             (f.busy, f.error) = (false, Some(error));
                         }
                     }
@@ -1175,7 +1239,9 @@ impl CozzleApp {
                 .children(done.into_iter().map(|(i, dir)| {
                     let (n, title, dir) = (i.number, i.title.clone(), dir.clone());
                     row(n, &i.title).child(
-                        chip(SharedString::from(format!("queue-pr-{n}")), create_label(mr), true).on_click(
+                        chip(SharedString::from(format!("queue-pr-{n}")), create_label(mr), true)
+                            .when(self.github.opening.as_ref() == Some(&dir), |b| b.opacity(0.5))
+                            .on_click(
                             cx.listener(move |this, _, window, cx| {
                                 this.create_pr_for_issue(dir.clone(), n, title.clone(), window, cx)
                             }),
