@@ -21,6 +21,8 @@ pub(super) struct GithubView {
     queue: gh::Queue,
     /// The command that asked for a waiting issue, by number. Issues the user started have none.
     asked_by: HashMap<u64, Caller>,
+    /// Closes when the issue that starts is running, or could not start.
+    launches: HashMap<u64, smol::channel::Receiver<()>>,
 }
 
 /// One repository's pull request, for the branch it is on.
@@ -1024,10 +1026,10 @@ impl CozzleApp {
             }))
             .child(icon(if issues.open { "chevron-down" } else { "chevron-right" }, 12., theme::text_muted()))
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr("github.issues")))
-            .when(!q.waiting.is_empty() || !q.running.is_empty(), |d| {
+            .when(!q.waiting.is_empty() || q.taken() > 0, |d| {
                 d.child(caption(tr_args(
                     "github.queue.count",
-                    &[("running", &q.running.len()), ("waiting", &q.waiting.len())],
+                    &[("running", &q.taken()), ("waiting", &q.waiting.len())],
                 )))
             });
         let body = issues.open.then(|| {
@@ -1058,7 +1060,7 @@ impl CozzleApp {
                     .map(|issue| {
                         let (open, start) = (issue.url.clone(), issue.clone());
                         let n = issue.number;
-                        let state = if q.running.iter().any(|r| r.issue.number == n) {
+                        let state = if q.has_started(n) {
                             Some(tr("github.queue.running"))
                         } else if q.waiting.iter().any(|i| i.number == n) {
                             Some(tr("github.queue.waiting"))
@@ -1200,7 +1202,7 @@ impl CozzleApp {
         by: Option<Caller>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         if worktree::max_agents() == 0 {
             self.alert(tr("policy.off"), String::new(), false);
             return Err(tr("policy.off").into());
@@ -1216,23 +1218,25 @@ impl CozzleApp {
         };
         self.run_issue_queue(window, cx);
         cx.notify();
-        Ok(self.github.queue.running.iter().any(|r| r.issue.number == n))
+        Ok(())
     }
 
     /// Starts waiting issues while fewer agents than the concurrency limit run. Called on every
     /// frame, because starting a terminal needs the window, and on a timer, because a hidden window draws none.
     pub(super) fn run_issue_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(issue) = self.github.queue.next(worktree::max_agents()) {
+            let n = issue.number;
             // It may start long after the command that asked for it.
-            let launched = match self.github.asked_by.remove(&issue.number) {
-                Some(by) => by.acts(|| self.launch_issue(&issue, window, cx)),
-                None => self.launch_issue(&issue, window, cx),
-            };
-            match launched {
-                Ok(tab) => self.github.queue.started(issue, tab, Instant::now()),
-                Err(error) => self.alert(tr_args("github.issue.failed", &[("n", &issue.number)]), error, true),
+            let by = self.github.asked_by.remove(&n);
+            if let Err(error) = self.launch_issue(issue, by, window, cx) {
+                self.issue_failed(n, error);
             }
         }
+    }
+
+    fn issue_failed(&mut self, n: u64, error: String) {
+        self.github.queue.failed(n);
+        self.alert(tr_args("github.issue.failed", &[("n", &n)]), error, true);
     }
 
     /// The default agent setting, if the policy allows it and it is installed.
@@ -1254,8 +1258,14 @@ impl CozzleApp {
     }
 
     /// A worktree and branch for the issue, a terminal tab there named `#n`, and the agent in it
-    /// with the issue as its prompt. Returns the tab.
-    fn launch_issue(&mut self, issue: &gh::Issue, window: &mut Window, cx: &mut Context<Self>) -> Result<usize, String> {
+    /// with the issue as its prompt. The issue runs, or failed, once the worktree is made in the background.
+    fn launch_issue(
+        &mut self,
+        issue: gh::Issue,
+        by: Option<Caller>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let agent = self.issue_agent()?;
         let origin = issue.origin.clone();
         let w = self
@@ -1269,23 +1279,45 @@ impl CozzleApp {
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_default();
         let line = worktree::prompt_line(agent, &shell).ok_or_else(|| tr("worktree.error.shell"))?;
-        let prompt = gh::issue_prompt(issue);
+        let prompt = gh::issue_prompt(&issue);
         worktree::check_prompt(&prompt)?;
-        let branch = gh::free_branch(issue.number, &issue.title, |b| {
-            worktree::dir_for(&origin, b).exists()
-                || ws_git::quiet_git(&origin)
-                    .args(["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-        });
-        let value = self.start_worktree(&origin, Some(&branch), Some(line), Some(&prompt), None, false, window, cx)?;
-        let tab = value["tab"].as_u64().unwrap_or_default() as usize;
-        if let Some(t) = self.tab_mut(tab) {
-            t.title = Some(format!("#{}", issue.number));
-        }
-        // The issue text is someone else's and stays out of the audit log.
-        crate::audit::event(Some(&origin), "issue.start", json!({ "issue": issue.number, "agent": agent }));
-        Ok(tab)
+        let (n, title, at) = (issue.number, issue.title.clone(), origin.clone());
+        let add = move || {
+            let branch = gh::free_branch(n, &title, |b| {
+                worktree::dir_for(&at, b).exists()
+                    || ws_git::quiet_git(&at)
+                        .args(["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+            });
+            worktree::add_in(&at, Some(&branch), None)
+        };
+        let (starting, settled) = smol::channel::bounded(1);
+        self.github.launches.insert(n, settled);
+        let repo = origin.clone();
+        let opened = move |this: &mut Self, made: Result<(PathBuf, String), String>, window: &mut Window, cx: &mut Context<Self>| {
+            this.github.launches.remove(&n);
+            match made {
+                Ok((dir, branch)) => {
+                    let value = this.open_worktree(&repo, dir, &branch, Some(line), Some(&prompt), false, window, cx);
+                    let tab = value["tab"].as_u64().unwrap_or_default() as usize;
+                    if let Some(t) = this.tab_mut(tab) {
+                        t.title = Some(format!("#{n}"));
+                    }
+                    // The issue text is someone else's and stays out of the audit log.
+                    let detail = json!({ "issue": n, "agent": agent });
+                    match by {
+                        Some(by) => by.record(Some(&repo), "issue.start", detail),
+                        None => crate::audit::event(Some(&repo), "issue.start", detail),
+                    }
+                    this.github.queue.started(issue, tab, Instant::now());
+                }
+                Err(error) => this.issue_failed(n, error),
+            }
+            drop(starting);
+        };
+        self.worktree_job(&origin, vec![origin.clone()], add, opened, window, cx).detach();
+        Ok(())
     }
 
     /// Frees the slots of issue agents that ended: tab closed, agent exited, or never started.
@@ -1431,6 +1463,7 @@ impl CozzleApp {
                 Ok(None)
             }
             Some("queue") => Ok(Some(json!({
+                "starting": self.github.queue.starting.iter().map(|i| i.number).collect::<Vec<_>>(),
                 "running": self.github.queue.running.iter().map(|r| json!({ "issue": r.issue.number, "tab": r.tab })).collect::<Vec<_>>(),
                 "waiting": self.github.queue.waiting.iter().map(|i| i.number).collect::<Vec<_>>(),
                 "done": self.github.queue.done.iter().map(|(i, _)| i.number).collect::<Vec<_>>(),
@@ -1443,17 +1476,28 @@ impl CozzleApp {
                 let by = Caller::now(self.caller_id(caller));
                 cx.spawn_in(window, async move |this, cx| {
                     let found = cx.background_spawn(async move { gh::view_issue(&slug, n) }).await;
-                    let answer = match found {
+                    let asked = match found {
                         Err(error) => Err(error),
                         Ok(issue) => this
                             .update_in(cx, |this, window, cx| {
-                                let issue = gh::Issue { origin, ..issue };
-                                this.start_issue(issue, Some(by), window, cx).map(|started| {
-                                    let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
-                                    json!({ "issue": n, "started": started, "tab": tab })
-                                })
+                                this.start_issue(gh::Issue { origin, ..issue }, Some(by), window, cx)?;
+                                Ok(this.github.launches.get(&n).cloned())
                             })
                             .unwrap_or_else(|_| Err(tr("github.failed").into())),
+                    };
+                    let answer = match asked {
+                        Err(error) => Err(error),
+                        Ok(launch) => {
+                            // Without one, it waits for a free slot.
+                            if let Some(launch) = launch {
+                                launch.recv().await.ok();
+                            }
+                            this.update(cx, |this, _| {
+                                let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
+                                json!({ "issue": n, "started": tab.is_some(), "tab": tab })
+                            })
+                            .map_err(|_| tr("github.failed").to_owned())
+                        }
                     };
                     reply.try_send(answer).ok();
                 })

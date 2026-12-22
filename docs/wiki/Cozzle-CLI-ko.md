@@ -216,7 +216,7 @@ cozzle pr create --title <제목> [--body <본문>] [--base <브랜치>] [--draf
 cozzle pr merge                     # 먼저 사용자에게 물음
 cozzle issue list [--mine] [--search <text>]  # 열린 이슈: number, title, url(최대 50개)
 cozzle issue start <number>         # worktree와 브랜치 issue-<n>-<제목>, 탭 "#<n>", 이슈를 받은 기본 에이전트. 한도를 넘으면 대기열
-cozzle issue queue                  # 실행 중(issue, tab), 대기, 마친 이슈 번호
+cozzle issue queue                  # 시작하는 중, 실행 중(issue, tab), 대기, 마친 이슈 번호
 ```
 
 `pr status`는 변경 사항 패널이 1분 안에 읽은 것이 있으면 그것으로 답해, 늘 호스트에 묻지는 않아요. `pr checks`의 로그는 GitHub와 GitLab에서만 나와요.

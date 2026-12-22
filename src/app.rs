@@ -427,6 +427,7 @@ pub struct CozzleApp {
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
     worktree_ask: Option<(PathBuf, PathBuf, Option<&'static str>)>,
     worktree_input: Entity<InputState>,
+    worktree_jobs: worktree_view::Jobs,
     /// Open Remote Folder's address field is open; inside, the locale key of the last error.
     remote_ask: Option<Option<&'static str>>,
     remote_input: Entity<InputState>,
@@ -917,6 +918,7 @@ impl CozzleApp {
             file_edit: None,
             file_input,
             worktree_ask: None,
+            worktree_jobs: Default::default(),
             worktree_input,
             remote_ask: None,
             remote_input,
@@ -7392,6 +7394,7 @@ impl CozzleApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ws.name.clone()),
             )
+            .children(self.worktree_progress(index, ws))
             .children(self.worktree_badge(index, ws))
             // 탭 줄처럼 보고 있는 워크스페이스는 늘, 다른 것은 마우스를 올리면 닫기 단추를 보인다.
             // 하나 남은 워크스페이스는 닫지 않으므로(`remove_workspace`) 흐리게 두고 까닭을 알린다.

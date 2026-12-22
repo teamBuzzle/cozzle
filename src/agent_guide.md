@@ -301,7 +301,7 @@ cozzle pr comments                        # unresolved review threads: path, lin
 cozzle pr create --title <text> [--body <text>] [--base <branch>] [--draft] | merge  # asks user; create pushes branch
 cozzle issue list [--mine] [--search <text>]  # open issues of this repository: number, title, url
 cozzle issue start <number>               # new worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
-cozzle issue queue                        # running (issue, tab), waiting and done issue numbers
+cozzle issue queue                        # starting, running (issue, tab), waiting and done issue numbers
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
 # git below: [--repo <rel-path>]; plain `git` in your shell does same; use these when user wants it in app. every change asks user. stop on conflict: done false, conflicts
 cozzle git stage|unstage <path>...|--all

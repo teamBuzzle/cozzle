@@ -567,6 +567,40 @@ fn the_audit_log_names_who_asked_for_an_issue(cx: &mut TestAppContext) {
     assert_eq!(test_ui::audited("issue.start"), [agent.clone(), agent, user]);
 }
 
+/// The queue is looked at on every frame, also while a worktree is made.
+#[gpui_kit::test]
+fn a_starting_issue_starts_once(cx: &mut TestAppContext) {
+    let repo = repo("gh-issue-once");
+    let fake = FakeCli::new("gh-issue-once", json!({"rules": [rule(&["graphql"], status_text_none())]}));
+    fake.agent("claude");
+    let app = test_ui::open_app_with(
+        cx,
+        &[&repo.work],
+        r#"{ "systemNotifications": false, "keepAwake": false, "terminalShell": "/bin/zsh", "editorAgent": "claude" }"#,
+    );
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let issue = |n: u64, origin: &Path| gh::Issue {
+        number: n,
+        title: format!("Issue {n}"),
+        body: String::new(),
+        url: String::new(),
+        origin: origin.to_path_buf(),
+    };
+    let state = |a: &CozzleApp| (a.github.queue.starting.len(), a.github.queue.running.len(), a.workspaces.len());
+    app.act(cx, |a, window, cx| {
+        a.start_issue(issue(5, &root), None, window, cx).expect("a slot is free");
+        a.run_issue_queue(window, cx);
+        assert!(a.start_issue(issue(5, &root), None, window, cx).is_err(), "a second click");
+        assert_eq!(state(a), (1, 0, 1), "the worktree is made in the background");
+    });
+    assert_eq!(app.read(cx, |a, _| state(a)), (0, 1, 2));
+    // One that cannot start frees its slot and says why.
+    let nowhere = repo.work.join("missing");
+    app.act(cx, |a, window, cx| a.start_issue(issue(6, &nowhere), None, window, cx)).expect("taken");
+    assert_eq!(app.read(cx, |a, _| state(a)), (0, 1, 2));
+    assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), tr_args("github.issue.failed", &[("n", &6)]));
+}
+
 #[gpui_kit::test]
 fn a_plain_git_remote_gets_no_card(cx: &mut TestAppContext) {
     let repo = Repo::new("gh-plain");

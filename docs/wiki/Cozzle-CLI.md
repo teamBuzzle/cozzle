@@ -218,7 +218,7 @@ cozzle pr create --title <text> [--body <text>] [--base <branch>] [--draft]  # p
 cozzle pr merge                     # asks you first
 cozzle issue list [--mine] [--search <text>]  # open issues: number, title, url (50 at most)
 cozzle issue start <number>         # worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
-cozzle issue queue                  # running (issue, tab), waiting and done issue numbers
+cozzle issue queue                  # starting, running (issue, tab), waiting and done issue numbers
 ```
 
 `pr status` answers from what the Changes panel read in the last minute when it can, so it does not always ask the host. `pr checks` has logs on GitHub and GitLab only.
