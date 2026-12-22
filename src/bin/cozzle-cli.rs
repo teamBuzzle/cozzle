@@ -101,16 +101,20 @@ mod ssh_askpass;
 
 use agent_skill::{BRIEF, GUIDE};
 
-/// 사용자가 하위 명령을 부르면 손대지 않는다. 대화 세션을 열 때만 안내와 권한 옵션을 붙인다.
-/// Claude Code 2.1.332 `claude --help`와 도움말에 안 나오는 하위 명령(remote-control과 그 별칭, daemon 등)까지 넣었다.
-/// `remote-control` 앞에 다른 옵션이 붙으면 Claude Code가 오류로 끝낸다.
+/// cozzle leaves subcommands alone: only a conversation gets the note and the permission option.
+/// Every command in `claude --help` of 2.1.355, and hidden ones (remote-control and its aliases,
+/// daemon, apply-project-settings, and `approvals eval` and `code-review eval`).
+/// Claude Code exits with an error when an option comes before `remote-control`.
 const CLAUDE_SUBCOMMANDS: &[&str] = &[
     "accept-program",
     "agents",
+    "apply-project-settings",
+    "approvals",
     "attach",
     "auth",
     "auto-mode",
     "bridge",
+    "code-review",
     "config",
     "daemon",
     "design-login",
@@ -1838,8 +1842,8 @@ mod tests {
             inject("claude", &args(&["mcp", "list"]), true, None, ""),
             args(&["mcp", "list"])
         );
-        // 옵션이 앞에 붙으면 실패하던 하위 명령.
-        for sub in ["accept-program", "remote-control", "rc", "daemon", "self-hosted-runner"] {
+        // Subcommands that get no options in front; some of them fail with one.
+        for sub in ["accept-program", "apply-project-settings", "approvals", "code-review", "remote-control", "rc", "daemon", "self-hosted-runner"] {
             assert_eq!(inject("claude", &args(&[sub]), true, None, ""), args(&[sub]));
         }
         // 플러그인이 없으면 긴 안내와 `--settings` 훅을 붙인다.
