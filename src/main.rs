@@ -52,6 +52,8 @@ mod browser_world_win;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod browser_world_gtk;
 #[cfg(chromium)]
+mod cef_clones;
+#[cfg(chromium)]
 mod cef_runtime;
 #[cfg(chromium)]
 mod cef_store;
