@@ -10,7 +10,7 @@
 [claude-code]
 registry = "npm"
 package = "@anthropic-ai/claude-code"
-version = "2.1.353"
+version = "2.1.355"
 changelog = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
 
 [codex]
@@ -34,7 +34,7 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1797854438-gacdabd"
+version = "0.0.1797912038-g99059a"
 changelog = "https://ampcode.com/news"
 
 [aider]
@@ -52,7 +52,7 @@ changelog = "https://github.com/github/copilot-cli/releases"
 [qwen]
 registry = "npm"
 package = "@qwen-code/qwen-code"
-version = "0.30.9"
+version = "0.31.0"
 changelog = "https://github.com/QwenLM/qwen-code/releases"
 
 [goose]
