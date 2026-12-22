@@ -3,6 +3,7 @@
 # stub `glab` and `tea` (no screen capture, no network, no real repository).
 #
 #   scripts/check-hosts.sh gitlab|forgejo
+#     Starts the app in the background with a temp HOME.
 #     gitlab:  `origin` is https://gitlab.example.com/group/sub/app.git (nested groups, listed in `gitHosts`).
 #     forgejo: `origin` is ssh://git@forge.example.com:2222/acme/demo.git, known through the user
 #              setting `gitHosts`; the stub `tea` has a login for that host.

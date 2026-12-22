@@ -8,6 +8,7 @@
 #     (scripts/bundle-dev.sh with CEF_PATH).
 #     CHECK_ENGINE_STORE=<folder> starts with a copy of that engine folder (its <version> folder) instead
 #     of downloading.
+#     A debug build starts in the background. A release build comes to the front and takes the keyboard.
 #     Stops only what it started.
 set -eu
 

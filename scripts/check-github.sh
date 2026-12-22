@@ -3,6 +3,7 @@
 # no network, no real repository).
 #
 #   scripts/check-github.sh
+#     Starts the app in the background with a temp HOME.
 #     Makes a temporary repository on branch `fix-login` whose `origin` URL names github.com/acme/demo
 #     but pushes to a local bare remote. A stub `gh` replays tests/fixtures/github and logs its arguments
 #     and working folder; a stub `claude` records how it was launched. The first cozzle terminal runs

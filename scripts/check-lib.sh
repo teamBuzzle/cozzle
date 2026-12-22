@@ -86,6 +86,8 @@ done
 # variables it finds set. Without this the test's `cozzle` commands would drive the user's real app.
 for v in $(env | sed -n 's/^\(COZZLE_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 [ -z "${CHECK_CHROMIUM:-}" ] || export COZZLE_CHROMIUM=1
+# Without it cozzle brings its window to the front and takes the user's keyboard (src/main.rs). Only debug builds read it.
+export COZZLE_TEST_INPUT="$tmp/input"
 export PATH="$tmp/stub:/usr/bin:/bin:/usr/sbin:/sbin:$tmp/tools"
 # Stub `cozzle-cli agent-hook` calls run with the real HOME: keep their state files in the test's.
 export XDG_STATE_HOME="$tmp/home/.local/state"
