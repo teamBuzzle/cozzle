@@ -2812,7 +2812,7 @@ impl CozzleApp {
     /// chose not to save, which counts only once cozzle really quits.
     fn end_work_and_exit(&mut self, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         let work = self.exit_work(cx);
-        if work.is_empty() {
+        if work.is_empty() && self.exit_worktrees().is_empty() {
             self.finish_exit(false, drops_text, cx);
         } else {
             self.show_quit_prompt(&work, drops_text, window, cx);
@@ -2832,7 +2832,7 @@ impl CozzleApp {
     /// 묻는 창이 2초 안에 뜨지 않으면(화면이 멈춤) 저장할 글이 없을 때만 그냥 끝낸다. 갇히지 않게.
     pub(super) fn confirm_exit(&mut self, cx: &mut Context<Self>) -> bool {
         let dirty = !self.tabs_to_confirm(&CloseThen::Quit).0.is_empty();
-        if !dirty && self.exit_work(cx).is_empty() {
+        if !dirty && self.exit_work(cx).is_empty() && self.exit_worktrees().is_empty() {
             self.quitting = true;
             return true;
         }
@@ -2859,6 +2859,12 @@ impl CozzleApp {
     /// 프로그램 확인을 끈 설정이면 묻지 않는다.
     fn exit_work(&self, cx: &App) -> Vec<usize> {
         if self.settings.confirm_close { self.working_tabs(cx) } else { Vec::new() }
+    }
+
+    /// The names of the worktrees that Git merges or closes now. Quitting asks about them like about `exit_work`:
+    /// it loses nothing, but the rest of the steps would not run.
+    fn exit_worktrees(&self) -> Vec<String> {
+        if self.settings.confirm_close { self.closing_worktrees() } else { Vec::new() }
     }
 
     fn working_tabs(&self, cx: &App) -> Vec<usize> {
@@ -2894,6 +2900,7 @@ impl CozzleApp {
                 let tab = &self.workspaces[w].tabs[t];
                 tab_name(tab).unwrap_or_else(|| tab.kind.label().into())
             })
+            .chain(self.exit_worktrees())
             .collect();
         let background = work
             .iter()

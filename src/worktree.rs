@@ -490,6 +490,10 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
             Err(error)
         };
     }
+    // With `--squash` or `--no-commit` in the user's config, git ends well without a merge.
+    if !git_ops::merged(&origin, &format!("refs/heads/{branch}")) {
+        return Err(tr("worktree.error.unfinished").into());
+    }
     remove(worktree, false).map_err(|error| tr_args("worktree.error.kept", &[("error", &error)]))?;
     let deleted = git_ops::run(
         &origin,
@@ -514,13 +518,20 @@ pub struct Others {
 /// Merges `worktree` like `merge`; only when that is done, closes the other worktrees of its fan-out
 /// like Close Worktree: clean ones are removed, ones with uncommitted changes go to the Trash only with
 /// `discard`. Siblings are read before the merge, because deleting the branch drops its fan-out record.
-pub fn merge_and_close_others(worktree: &Path, discard: bool) -> Result<(Merged, Others), String> {
+/// `only`: closes no others than these; the rest count as `dirty`.
+pub fn merge_and_close_others(
+    worktree: &Path,
+    discard: bool,
+    only: Option<&[PathBuf]>,
+) -> Result<(Merged, Others), String> {
     let others = siblings(worktree);
     let merged = merge(worktree)?;
     let mut done = Others::default();
     if matches!(merged, Merged::Done { .. }) {
         for other in others {
-            if (changes(&other.path) != Some(0) || unsaved(&other.path) != Some(0)) && !discard {
+            let may_close = only.is_none_or(|only| only.contains(&other.path));
+            let holds_work = changes(&other.path) != Some(0) || unsaved(&other.path) != Some(0);
+            if !may_close || holds_work && !discard {
                 done.dirty.push(other.path);
             } else if remove(&other.path, discard).is_ok() {
                 done.closed.push(other.path);
@@ -859,7 +870,7 @@ mod tests {
         // Merge one; the clean sibling closes, the dirty one stays, the other fan-out is untouched.
         git(&one, &["add", "."]);
         git(&one, &["commit", "-qm", "b"]);
-        let (merged, others) = merge_and_close_others(&one, false).unwrap();
+        let (merged, others) = merge_and_close_others(&one, false, None).unwrap();
         assert!(matches!(merged, Merged::Done { .. }));
         assert_eq!(others.closed, vec![three.clone()]);
         assert_eq!(others.dirty, vec![two.clone()]);

@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use serde_json::{Value, json};
 
-use super::approval::Caller;
+use super::approval::{Caller, record_for};
 use super::scm_view::{DiffView, Group};
 use super::*;
 use crate::github::{self as gh, CheckState, PrState, Refresh};
@@ -1306,10 +1306,7 @@ impl CozzleApp {
                     }
                     // The issue text is someone else's and stays out of the audit log.
                     let detail = json!({ "issue": n, "agent": agent });
-                    match by {
-                        Some(by) => by.record(Some(&repo), "issue.start", detail),
-                        None => crate::audit::event(Some(&repo), "issue.start", detail),
-                    }
+                    record_for(by.as_ref(), Some(&repo), "issue.start", detail);
                     this.github.queue.started(issue, tab, Instant::now());
                 }
                 Err(error) => this.issue_failed(n, error),

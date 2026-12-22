@@ -1310,6 +1310,7 @@
   "worktree.error.submodules": "Contiene datos de submódulos que se perderían. Quítalo con Git.",
   "worktree.error.stopped": "Hay un rebase o bisect detenido aquí. Termínalo o cancélalo primero.",
   "worktree.error.kept": "Fusionado, pero el worktree se conserva: {error}",
+  "worktree.error.unfinished": "Git no terminó la fusión. El worktree se conserva.",
   "worktree.error.detached": "El worktree no tiene una rama activa",
   "worktree.error.no_repo": "No es un repositorio Git",
   "worktree.menu.fanout": "Probar con varios agentes…",

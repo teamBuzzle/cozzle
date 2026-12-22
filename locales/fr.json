@@ -1310,6 +1310,7 @@
   "worktree.error.submodules": "Il contient des données de sous-modules qui seraient perdues. Supprimez-le avec Git.",
   "worktree.error.stopped": "Un rebase ou un bisect est en cours ici. Terminez-le ou annulez-le d’abord.",
   "worktree.error.kept": "Fusionné, mais le worktree reste : {error}",
+  "worktree.error.unfinished": "Git n'a pas terminé la fusion. Le worktree reste.",
   "worktree.error.detached": "Aucune branche n’est extraite dans le worktree",
   "worktree.error.no_repo": "Ce n’est pas un dépôt Git",
   "worktree.menu.fanout": "Essayer avec plusieurs agents…",

@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::approval::Caller;
+use super::approval::{Caller, record_for};
 use super::commands::Answer;
 use super::*;
 use crate::notify::Target;
@@ -51,6 +51,12 @@ impl CozzleApp {
         })
     }
 
+    /// The names of the open worktrees that a job merges or closes.
+    pub(super) fn closing_worktrees(&self) -> Vec<String> {
+        let is_closing = |ws: &&Workspace| ws.worktree_of.is_some() && self.worktree_jobs.busy.contains(&ws.root);
+        self.workspaces.iter().filter(is_closing).map(|ws| ws.name.clone()).collect()
+    }
+
     /// The mark in a workspace's row while a job is about its folder.
     pub(super) fn worktree_progress(&self, index: usize, ws: &Workspace) -> Option<AnyElement> {
         let is_busy = self.worktree_jobs.busy.contains(&ws.root);
@@ -90,16 +96,12 @@ impl CozzleApp {
                 }));
             }
             entries.push(item(tr("worktree.menu.merge"), move |this: &mut Self, window, cx| {
-                if let Err(error) = this.merge_worktree(&merge_root, window, cx) {
-                    this.alert(tr("worktree.failed"), error, true);
-                }
+                this.merge_from_menu(&merge_root, None, window, cx)
             }));
             if !others.is_empty() {
                 let root = root.clone();
                 entries.push(item(tr("worktree.menu.merge_others"), move |this: &mut Self, window, cx| {
-                    if let Err(error) = this.merge_closing_others(&root, false, window, cx) {
-                        this.alert(tr("worktree.failed"), error, true);
-                    }
+                    this.merge_from_menu(&root, Some(false), window, cx)
                 }));
             }
             entries.push(danger(tr("worktree.menu.close"), move |this: &mut Self, window, cx| {
@@ -249,48 +251,110 @@ impl CozzleApp {
         })
     }
 
-    /// worktree 워크스페이스를 닫는다. 하나 남은 워크스페이스면 원래 저장소를 먼저 연다.
-    fn close_worktree_workspace(&mut self, root: &Path, origin: &Path, cx: &mut Context<Self>) {
+    /// Closes the workspace of a worktree that is gone. The last workspace gives way to the repository. Text that
+    /// was typed while Git worked is asked about. `by`: the command that asked for it.
+    fn close_worktree_workspace(&mut self, root: &Path, origin: &Path, by: Option<&Caller>, cx: &mut Context<Self>) {
+        // A program that a command may not end can have started while Git worked: it goes on.
+        if let Some(by) = by {
+            let me = by.tab().and_then(|id| self.find_tab(id));
+            if let Err(error) = self.check_end_all(me, &[root.to_path_buf()], cx) {
+                return self.alert(tr("worktree.failed"), error, true);
+            }
+        }
         let Some(w) = self.workspaces.iter().position(|ws| ws.root == root) else {
             return;
         };
         if self.workspaces.len() == 1 {
             self.workspaces.push(Workspace::open(origin.to_path_buf()));
         }
-        self.remove_workspace_now(w, cx);
+        if self.workspaces[w].tabs.iter().any(|t| t.dirty) {
+            self.remove_workspace(w, cx);
+        } else {
+            self.remove_workspace_now(w, cx);
+        }
     }
 
-    /// 병합하고 닫기. 충돌하면 원래 저장소의 Git 그래프 탭(충돌 처리 화면)으로 간다.
+    /// Merge and Close Worktree, or with `others` Merge This and Close the Others.
+    fn merge_from_menu(&mut self, root: &Path, others: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.worktree_jobs.busy.iter().any(|b| b == root) {
+            return;
+        }
+        let done = |this: &mut Self, merged: Result<Value, String>, _: &mut Window, _: &mut Context<Self>| {
+            if let Err(error) = merged {
+                this.alert(tr("worktree.failed"), error, true);
+            }
+        };
+        self.merge_worktree(root, others, None, || Ok(()), None, done, window, cx);
+    }
+
+    /// Merges the worktree `root` into its repository and closes it, in the background, right after `check`
+    /// passed there. `others`: also closes the other worktrees of its fan-out, with changes only when it holds
+    /// true, and none but `only` when that is given. `by`: the command that asked.
+    #[allow(clippy::too_many_arguments)]
     fn merge_worktree(
         &mut self,
         root: &Path,
+        others: Option<bool>,
+        only: Option<Vec<PathBuf>>,
+        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        by: Option<Caller>,
+        done: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Value, String> {
-        let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-        match worktree::merge(root)? {
-            Merged::Done { branch, deleted } => {
-                crate::audit::event(Some(&origin), "worktree.merge", json!({ "branch": branch }));
-                self.close_worktree_workspace(root, &origin, cx);
-                self.alert_at(
-                    Some(Target::Git(origin.clone())),
-                    tr_args("worktree.merged", &[("branch", &branch)]),
-                    origin.display().to_string(),
-                    false,
-                );
-                Ok(json!({ "merged": branch, "branch_deleted": deleted }))
+    ) {
+        let Some(origin) = worktree::origin_of(root) else {
+            return done(self, Err(tr("worktree.error.not_worktree").into()), window, cx);
+        };
+        let at = root.to_path_buf();
+        let merge = move || {
+            check()?;
+            match others {
+                Some(discard) => worktree::merge_and_close_others(&at, discard, only.as_deref()),
+                None => worktree::merge(&at).map(|merged| (merged, worktree::Others::default())),
             }
-            Merged::Conflict { origin } => {
-                self.show_merge_conflicts(&origin, window, cx);
-                self.alert_at(
-                    Some(Target::Git(origin.clone())),
-                    tr("worktree.conflict"),
-                    origin.display().to_string(),
-                    true,
-                );
-                Err(tr("worktree.conflict").into())
-            }
-        }
+        };
+        let (at, repo) = (root.to_path_buf(), origin.clone());
+        let merged = move |this: &mut Self, out: Result<_, String>, window: &mut Window, cx: &mut Context<Self>| {
+            let answer = out.and_then(|(merged, closed): (Merged, worktree::Others)| match merged {
+                Merged::Done { branch, deleted } => {
+                    let count = closed.closed.len();
+                    let paths = |list: &[PathBuf]| list.iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
+                    let (detail, note, answer) = match others {
+                        Some(_) => (
+                            json!({ "branch": branch, "closedOthers": count }),
+                            tr_args("worktree.closed_others", &[("n", &count)]),
+                            json!({ "merged": branch, "closed": paths(&closed.closed), "left_open": paths(&closed.dirty) }),
+                        ),
+                        None => (
+                            json!({ "branch": branch }),
+                            repo.display().to_string(),
+                            json!({ "merged": branch, "branch_deleted": deleted }),
+                        ),
+                    };
+                    record_for(by.as_ref(), Some(&repo), "worktree.merge", detail);
+                    for gone in std::iter::once(&at).chain(&closed.closed) {
+                        this.close_worktree_workspace(gone, &repo, by.as_ref(), cx);
+                    }
+                    let title = tr_args("worktree.merged", &[("branch", &branch)]);
+                    this.alert_at(Some(Target::Git(repo.clone())), title, note, false);
+                    // Those with changes are asked about one by one, like Close Worktree.
+                    if others == Some(false) {
+                        for dirty in closed.dirty {
+                            this.ask_close_worktree(dirty, window, cx);
+                        }
+                    }
+                    Ok(answer)
+                }
+                Merged::Conflict { origin } => {
+                    this.show_merge_conflicts(&origin, window, cx);
+                    let body = origin.display().to_string();
+                    this.alert_at(Some(Target::Git(origin)), tr("worktree.conflict"), body, true);
+                    Err(tr("worktree.conflict").into())
+                }
+            });
+            done(this, answer, window, cx);
+        };
+        self.worktree_job(&origin, vec![root.to_path_buf(), origin.clone()], merge, merged, window, cx).detach();
     }
 
     /// 원래 저장소 워크스페이스에 Git 그래프 탭을 열어 고른다. 그래프가 멈춘 병합을 읽어 충돌 화면을 보인다.
@@ -320,25 +384,39 @@ impl CozzleApp {
         self.focus_active(window, cx);
     }
 
-    /// 닫기만: 커밋 안 한 변경이 있으면 묻고 폴더째 휴지통으로 보낸다. 브랜치는 남긴다.
-    /// Commits of a detached HEAD that nothing else holds are asked about too.
+    /// Close Worktree: a clean one goes at once, else the user is asked and the folder goes to the Trash. The
+    /// branch stays. Commits of a detached HEAD that nothing else holds are asked about too.
     fn ask_close_worktree(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(n) = worktree::changes(&root) else {
-            self.alert(tr("worktree.failed"), tr("worktree.error.no_repo"), true);
+        if self.worktree_jobs.busy.contains(&root) {
             return;
+        }
+        let Some(origin) = worktree::origin_of(&root) else {
+            return self.alert(tr("worktree.failed"), tr("worktree.error.not_worktree"), true);
         };
-        if let Err(error) = worktree::check_closable(&root) {
-            self.alert(tr("worktree.failed"), error, true);
-            return;
-        }
-        let head = worktree::head(&root);
-        let unsaved = worktree::unsaved(&root);
-        if n == 0 && unsaved == Some(0) {
-            if let Err(error) = self.drop_worktree(&root, false, cx) {
-                self.alert(tr("worktree.failed"), error, true);
+        let (at, repo, shown) = (root.clone(), origin.clone(), vec![root.clone()]);
+        let look = move || look_to_close(&at);
+        let looked = move |this: &mut Self, found: Result<_, String>, window: &mut Window, cx: &mut Context<Self>| {
+            match found {
+                Ok(Closing::Removed { in_trash }) => this.worktree_removed(&root, &repo, in_trash, None, cx),
+                Ok(Closing::Asks { changes, head, unsaved }) => {
+                    this.confirm_close_worktree(root, repo, changes, (head, unsaved), window, cx)
+                }
+                Err(error) => this.alert(tr("worktree.failed"), error, true),
             }
-            return;
-        }
+        };
+        self.worktree_job(&origin, shown, look, looked, window, cx).detach();
+    }
+
+    fn confirm_close_worktree(
+        &mut self,
+        root: PathBuf,
+        origin: PathBuf,
+        changes: usize,
+        commits: (Option<String>, Option<usize>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let unsaved = commits.1;
         let name = root
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -350,9 +428,9 @@ impl CozzleApp {
             None => detail.push(tr("worktree.close_unknown").to_owned()),
         }
         let has_unsaved = unsaved != Some(0);
-        if n > 0 {
+        if changes > 0 {
             let key = if has_unsaved { "worktree.close_dirty_detached" } else { "worktree.close_dirty" };
-            detail.push(tr_args(key, &[("n", &n)]));
+            detail.push(tr_args(key, &[("n", &changes)]));
         }
         let mut answers = if has_unsaved {
             vec![
@@ -370,37 +448,50 @@ impl CozzleApp {
                 Ok(1) if has_unsaved => false,
                 _ => return,
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let at = root.clone();
+            let remove = move || {
                 // An agent may have gone on while the question was open.
-                if !keeps_commits && (worktree::head(&root), worktree::unsaved(&root)) != (head, unsaved) {
-                    return this.ask_close_worktree(root, window, cx);
+                if !keeps_commits && (worktree::head(&at), worktree::unsaved(&at)) != commits {
+                    return Ok(None);
                 }
-                let closed = if keeps_commits { worktree::keep_commits(&root).map(Some) } else { Ok(None) }
-                    .and_then(|branch| this.drop_worktree(&root, n > 0, cx).map(|_| branch));
-                match closed {
-                    Ok(Some(branch)) => this.alert(tr("worktree.commits_kept"), branch, false),
-                    Ok(None) => {}
+                let branch = if keeps_commits { Some(worktree::keep_commits(&at)?) } else { None };
+                worktree::remove(&at, changes > 0).map(|in_trash| Some((branch, in_trash)))
+            };
+            let (repo, shown) = (origin.clone(), vec![root.clone()]);
+            let removed = move |this: &mut Self, out: Result<_, String>, window: &mut Window, cx: &mut Context<Self>| {
+                match out {
+                    Ok(None) => this.ask_close_worktree(root, window, cx),
+                    Ok(Some((branch, in_trash))) => {
+                        this.worktree_removed(&root, &repo, in_trash, None, cx);
+                        if let Some(branch) = branch {
+                            this.alert(tr("worktree.commits_kept"), branch, false);
+                        }
+                    }
                     Err(error) => this.alert(tr("worktree.failed"), error, true),
                 }
-                cx.notify();
-            });
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.worktree_job(&origin, shown, remove, removed, window, cx).detach();
+            })
+            .ok();
         })
         .detach();
     }
 
-    fn drop_worktree(
+    /// Closes the workspace of a worktree that was removed.
+    fn worktree_removed(
         &mut self,
         root: &Path,
-        discard: bool,
+        origin: &Path,
+        in_trash: bool,
+        by: Option<&Caller>,
         cx: &mut Context<Self>,
-    ) -> Result<Value, String> {
-        let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-        if worktree::remove(root, discard)? {
+    ) {
+        if in_trash {
             let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
             self.alert(tr("worktree.in_trash"), name, false);
         }
-        self.close_worktree_workspace(root, &origin, cx);
-        Ok(Value::Null)
+        self.close_worktree_workspace(root, origin, by, cx);
     }
 
     /// worktree 워크스페이스의 브랜치와 커밋 안 한 변경 수를 3초마다 뒤에서 읽는다.
@@ -509,104 +600,132 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let (lines, dirty) = match self.worktree_card(args, caller, me, cx) {
-            Err(error) => return Answer::Now(Err(error)),
-            Ok(None) => {
-                // Nobody was asked, so a worktree that has changes by now stays.
-                let mut args = args.clone();
-                if args.word(1) == Some("remove") {
-                    args.flags.remove("--yes");
-                }
-                return self.worktree_command(&args, caller, me, &reply, window, cx);
-            }
-            Ok(Some(card)) => card,
-        };
-        // Tabs move while the card waits, so they are kept by id.
+        if !matches!(args.word(1), Some("take" | "merge" | "remove")) {
+            return self.worktree_command(args, caller, me, &reply, window, cx);
+        }
+        // Tabs move meanwhile, so they are kept by id.
         let ids = [caller, me].map(|at| self.caller_id(at));
+        let by = Caller::now(ids[1]);
+        let (args, here) = (args.clone(), self.workspaces[self.caller_workspace(caller)].root.clone());
+        let (asked, at) = (args.clone(), here.clone());
+        let card = cx.background_spawn(async move { worktree_card(&asked, &at) });
+        cx.spawn_in(window, async move |this, cx| {
+            let card = card.await;
+            let answer = reply.clone();
+            let ran = this.update_in(cx, |this, window, cx| {
+                let acting = by.clone();
+                acting.acts(|| this.worktree_carded(args, here, ids, card, by, reply, window, cx))
+            });
+            if let Ok(Answer::Now(result)) = ran {
+                answer.try_send(result).ok();
+            }
+        })
+        .detach();
+        Answer::Later
+    }
+
+    /// Asks with the card of `take`, `merge` or `remove`, or runs it when it needs no approval.
+    #[allow(clippy::too_many_arguments)]
+    fn worktree_carded(
+        &mut self,
+        mut args: commands::Args,
+        here: PathBuf,
+        ids: [Option<usize>; 2],
+        card: Result<Option<Card>, String>,
+        by: Caller,
+        reply: crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let (card, [caller, me]) = match card.and_then(|card| Ok((card, self.tabs_at(ids)?))) {
+            Ok(found) => found,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        let Some(card) = card else {
+            return self.worktree_command(&args, caller, me, &reply, window, cx);
+        };
+        if let Err(error) = self.check_end_all(me, &card.closing, cx) {
+            return Answer::Now(Err(error));
+        }
+        if !card.asks {
+            // Nobody was asked, so a worktree that holds something by now stays.
+            let (asked, path, closing) = (args.clone(), card.path.clone(), card.closing.clone());
+            let check = move || {
+                let is_same = worktree_card(&asked, &here)?.as_ref() == Some(&card);
+                is_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
+            };
+            args.flags.remove("--yes");
+            return self.close_worktree_by(&args, &path, closing, by, check, &reply, window, cx);
+        }
         let title = tr_args("app.ask.card_action", &[("agent", &self.asker(ids[1], cx))]);
         let what = format!("worktree {}", args.word(1).unwrap_or_default());
-        let (args, shown) = (args.clone(), (lines.clone(), dirty.clone()));
-        // The changes that would be thrown away.
-        let look = move || {
-            let held: Result<Vec<_>, _> = dirty.iter().map(|path| super::cli_git::uncommitted(path)).collect();
-            Ok((lines.clone(), held?.concat()))
+        let look = {
+            let (lines, dirty) = (card.lines.clone(), card.dirty.clone());
+            move || Ok((lines.clone(), uncommitted_in(&dirty)?))
         };
-        let by = Caller::now(ids[1]);
-        self.ask_about(what, title, by, reply, window, cx, look, move |this, _, reply, window, cx| {
-            let [caller, me] = ids.map(|id| id.and_then(|id| this.find_tab(id)));
-            match this.worktree_card(&args, caller, me, cx) {
-                Ok(Some(now)) if now == shown => this.worktree_command(&args, caller, me, reply, window, cx),
-                Ok(_) => Answer::Now(Err("the worktree changed while the user was asked; try again".into())),
-                Err(error) => Answer::Now(Err(error)),
+        let again = by.clone();
+        self.ask_about(what, title, by, reply, window, cx, look, move |this, seen, reply, window, cx| {
+            let ready = this.tabs_at(ids).and_then(|at| this.check_end_all(at[1], &card.closing, cx).map(|()| at));
+            let caller = match ready {
+                Ok([caller, _]) => caller,
+                Err(error) => return Answer::Now(Err(error)),
+            };
+            let (asked, path, closing, seen) = (args.clone(), card.path.clone(), card.closing.clone(), seen.to_vec());
+            let check = move || {
+                let is_same = worktree_card(&asked, &here)?.as_ref() == Some(&card) && uncommitted_in(&card.dirty)? == seen;
+                is_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
+            };
+            if args.word(1) == Some("take") {
+                return Answer::Now(check().and_then(|()| this.worktree_now(&args, caller, window, cx)));
             }
+            this.close_worktree_by(&args, &path, closing, again, check, reply, window, cx)
         })
     }
 
-    /// The card's lines and the worktrees with changes, or None when the command needs no approval. Fails like
-    /// the command would, and when it cannot tell.
-    fn worktree_card(
-        &self,
+    /// Where the tabs `ids` are now. A command whose tab is gone must not act on the workspace in view instead.
+    fn tabs_at(&self, ids: [Option<usize>; 2]) -> Result<[Option<(usize, usize)>; 2], String> {
+        let at = ids.map(|id| id.and_then(|id| self.find_tab(id)));
+        let is_gone = ids.iter().zip(&at).any(|(id, at)| id.is_some() && at.is_none());
+        if is_gone { Err("the tab that asked is closed".into()) } else { Ok(at) }
+    }
+
+    /// `worktree merge` or `remove` of `path`, which closes no worktrees but `closing`. `check` runs right before,
+    /// in the same background job.
+    #[allow(clippy::too_many_arguments)]
+    fn close_worktree_by(
+        &mut self,
         args: &commands::Args,
-        caller: Option<(usize, usize)>,
-        me: Option<(usize, usize)>,
-        cx: &App,
-    ) -> Result<Option<(Vec<String>, Vec<PathBuf>)>, String> {
-        let (op, branch) = match (args.word(1), args.word(2)) {
-            (Some("take"), Some(branch)) if args.word(3).is_some() => ("take", branch),
-            (Some(op @ ("merge" | "remove")), Some(branch)) if !branch.is_empty() => (op, branch),
-            _ => return Ok(None),
+        path: &Path,
+        closing: Vec<PathBuf>,
+        by: Caller,
+        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        reply: &crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let (discard, reply) = (args.has("--yes"), reply.clone());
+        if args.word(1) == Some("merge") {
+            let done = move |_: &mut Self, merged, _: &mut Window, _: &mut Context<Self>| {
+                reply.try_send(merged).ok();
+            };
+            let others = args.has("--close-others").then_some(discard);
+            self.merge_worktree(path, others, Some(closing), check, Some(by), done, window, cx);
+            return Answer::Later;
+        }
+        let Some(origin) = worktree::origin_of(path) else {
+            return Answer::Now(Err(tr("worktree.error.not_worktree").into()));
         };
-        let here = &self.workspaces[caller.map_or(self.active_workspace, |(w, _)| w)].root;
-        let origin = worktree::origin_for(here).ok_or_else(|| tr("worktree.error.no_repo"))?;
-        if let ("take", Some(rel)) = (op, args.word(3)) {
-            let from = worktree_on(&origin, branch)?;
-            let to = ws_git::repo_top(here).ok_or_else(|| tr("worktree.error.no_repo"))?;
-            if to == from {
-                return Err("worktree take: that is this worktree".into());
-            }
-            let file = super::cli_files::inside(&from, rel)?;
-            let content = format!("sha256 {}", super::cli_files::content_id(&file)?);
-            let to = format!("→ {}", to.join(rel).display());
-            return Ok(Some((vec![format!("worktree take {branch}"), file.display().to_string(), to, content], Vec::new())));
-        }
-        let path = pick_worktree(here, &origin, Some(branch))?;
-        let closing = if op == "merge" { closed_by_merge(&path, args) } else { vec![path.clone()] };
-        self.check_end_all(me, &closing, cx)?;
-        let changes = |path: &Path| worktree::changes(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned());
-        let ignored = |path: &Path| worktree::ignored(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned());
-        // Commits of a detached HEAD may have no other name, and the worktree's own history goes with it.
-        let on_branch = ws_git::quiet_git(&path).args(["symbolic-ref", "-q", "HEAD"]).output();
-        let is_detached = !on_branch.is_ok_and(|o| o.status.success());
-        // With ignored files it goes to the Trash even when nothing else changed.
-        if op == "remove"
-            && if changes(&path)? == 0 { ignored(&path)?.is_empty() && !is_detached } else { !args.has("--yes") }
-        {
-            return Ok(None);
-        }
-        let mut flags: Vec<&str> = args.flags.keys().map(String::as_str).collect();
-        flags.sort_unstable();
-        let mut lines = vec![[args.words.join(" "), flags.join(" ")].join(" ").trim().to_owned()];
-        // The branch too: a merge goes into it, and it can be switched while the card waits.
-        let head = |path: &Path| {
-            let (branch, _) = ws_git::head_branch(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned())?;
-            Ok::<_, String>(format!("{branch} {}", super::cli_git::rev(path, "HEAD")?))
+        let (at, root, repo) = (path.to_path_buf(), path.to_path_buf(), origin.clone());
+        let remove = move || check().and_then(|()| worktree::remove(&at, discard));
+        let removed = move |this: &mut Self, out: Result<bool, String>, _: &mut Window, cx: &mut Context<Self>| {
+            let answer = out.map(|in_trash| {
+                this.worktree_removed(&root, &repo, in_trash, Some(&by), cx);
+                Value::Null
+            });
+            reply.try_send(answer).ok();
         };
-        if op == "merge" {
-            lines.push(format!("→ {} ({})", origin.display(), head(&origin)?));
-        }
-        if op == "remove" && is_detached {
-            lines.push("detached HEAD: commits without a branch may be lost".to_owned());
-        }
-        let mut dirty = Vec::new();
-        for path in closing {
-            let changes = changes(&path)?;
-            lines.push(format!("{} ({}) · {changes}", path.display(), head(&path)?));
-            lines.extend(ignored(&path)?.into_iter().map(|file| format!("ignored by Git, to the Trash: {file}")));
-            if changes > 0 {
-                dirty.push(path);
-            }
-        }
-        Ok(Some((lines, dirty)))
+        self.worktree_job(&origin, vec![path.to_path_buf()], remove, removed, window, cx).detach();
+        Answer::Later
     }
 
     /// `cozzle worktree new|list|diff|compare|take|merge|remove`. `me` is the calling tab once proven.
@@ -620,7 +739,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         if args.word(1) != Some("new") {
-            return Answer::Now(self.worktree_now(args, caller, me, window, cx));
+            return Answer::Now(self.worktree_now(args, caller, window, cx));
         }
         match self.worktree_new(args, caller, me, reply, window, cx) {
             Ok(()) => Answer::Later,
@@ -706,7 +825,6 @@ impl CozzleApp {
         &mut self,
         args: &commands::Args,
         caller: Option<(usize, usize)>,
-        me: Option<(usize, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
@@ -771,23 +889,109 @@ impl CozzleApp {
                 }
                 Ok(json!({ "taken": rel, "into": to.display().to_string() }))
             }
-            Some("merge") => {
-                let path = pick(args.word(2))?;
-                self.check_end_all(me, &closed_by_merge(&path, args), cx)?;
-                if args.has("--close-others") {
-                    self.merge_closing_others(&path, args.has("--yes"), window, cx)
-                } else {
-                    self.merge_worktree(&path, window, cx)
-                }
-            }
-            Some("remove") => {
-                let path = pick(args.word(2))?;
-                self.check_end_all(me, std::slice::from_ref(&path), cx)?;
-                self.drop_worktree(&path, args.has("--yes"), cx)
-            }
             Some(other) => Err(format!("unknown worktree command: {other}")),
         }
     }
+}
+
+const CHANGED: &str = "the worktree changed meanwhile; try again";
+
+/// What a request card of `worktree take|merge|remove` is about.
+#[derive(Clone, PartialEq)]
+struct Card {
+    /// The worktree that is merged or removed; the file for `take`.
+    path: PathBuf,
+    /// The worktrees that close.
+    closing: Vec<PathBuf>,
+    lines: Vec<String>,
+    /// The worktrees with changes that would be thrown away.
+    dirty: Vec<PathBuf>,
+    /// The user has to decide.
+    asks: bool,
+}
+
+/// The card of a command in the workspace `here`. None when the command is not complete. Fails like the command
+/// would, and when it cannot tell. Runs git.
+fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, String> {
+    let (op, branch) = match (args.word(1), args.word(2)) {
+        (Some("take"), Some(branch)) if args.word(3).is_some() => ("take", branch),
+        (Some(op @ ("merge" | "remove")), Some(branch)) if !branch.is_empty() => (op, branch),
+        _ => return Ok(None),
+    };
+    let origin = worktree::origin_for(here).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    if let ("take", Some(rel)) = (op, args.word(3)) {
+        let from = worktree_on(&origin, branch)?;
+        let to = ws_git::repo_top(here).ok_or_else(|| tr("worktree.error.no_repo"))?;
+        if to == from {
+            return Err("worktree take: that is this worktree".into());
+        }
+        let file = super::cli_files::inside(&from, rel)?;
+        let content = format!("sha256 {}", super::cli_files::content_id(&file)?);
+        let to = format!("→ {}", to.join(rel).display());
+        let lines = vec![format!("worktree take {branch}"), file.display().to_string(), to, content];
+        return Ok(Some(Card { path: file, closing: Vec::new(), lines, dirty: Vec::new(), asks: true }));
+    }
+    let path = pick_worktree(here, &origin, Some(branch))?;
+    let closing = if op == "merge" { closed_by_merge(&path, args) } else { vec![path.clone()] };
+    let changes = |path: &Path| worktree::changes(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned());
+    let ignored = |path: &Path| worktree::ignored(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned());
+    // Commits of a detached HEAD may have no other name, and the worktree's own history goes with it.
+    let on_branch = ws_git::quiet_git(&path).args(["symbolic-ref", "-q", "HEAD"]).output();
+    let is_detached = !on_branch.is_ok_and(|o| o.status.success());
+    // With ignored files it goes to the Trash even when nothing else changed.
+    if op == "remove"
+        && if changes(&path)? == 0 { ignored(&path)?.is_empty() && !is_detached } else { !args.has("--yes") }
+    {
+        return Ok(Some(Card { path, closing, lines: Vec::new(), dirty: Vec::new(), asks: false }));
+    }
+    let mut flags: Vec<&str> = args.flags.keys().map(String::as_str).collect();
+    flags.sort_unstable();
+    let mut lines = vec![[args.words.join(" "), flags.join(" ")].join(" ").trim().to_owned()];
+    // The branch too: a merge goes into it, and it can be switched while the card waits.
+    let head = |path: &Path| {
+        let (branch, _) = ws_git::head_branch(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned())?;
+        Ok::<_, String>(format!("{branch} {}", super::cli_git::rev(path, "HEAD")?))
+    };
+    if op == "merge" {
+        lines.push(format!("→ {} ({})", origin.display(), head(&origin)?));
+    }
+    if op == "remove" && is_detached {
+        lines.push("detached HEAD: commits without a branch may be lost".to_owned());
+    }
+    let mut dirty = Vec::new();
+    for path in &closing {
+        let changes = changes(path)?;
+        lines.push(format!("{} ({}) · {changes}", path.display(), head(path)?));
+        lines.extend(ignored(path)?.into_iter().map(|file| format!("ignored by Git, to the Trash: {file}")));
+        if changes > 0 {
+            dirty.push(path.clone());
+        }
+    }
+    Ok(Some(Card { path, closing, lines, dirty, asks: true }))
+}
+
+/// A hash over the changes in `worktrees`.
+fn uncommitted_in(worktrees: &[PathBuf]) -> Result<Vec<u8>, String> {
+    let held: Result<Vec<_>, _> = worktrees.iter().map(|path| super::cli_git::uncommitted(path)).collect();
+    Ok(held?.concat())
+}
+
+/// What became of Close Worktree before anyone was asked.
+enum Closing {
+    Removed { in_trash: bool },
+    /// Uncommitted changes, the commit HEAD is on, and commits that nothing else holds (None: Git cannot tell).
+    Asks { changes: usize, head: Option<String>, unsaved: Option<usize> },
+}
+
+/// Removes a worktree that holds nothing to lose, or tells what it holds.
+fn look_to_close(root: &Path) -> Result<Closing, String> {
+    let changes = worktree::changes(root).ok_or_else(|| tr("worktree.error.no_repo"))?;
+    worktree::check_closable(root)?;
+    let (head, unsaved) = (worktree::head(root), worktree::unsaved(root));
+    if changes == 0 && unsaved == Some(0) {
+        return worktree::remove(root, false).map(|in_trash| Closing::Removed { in_trash });
+    }
+    Ok(Closing::Asks { changes, head, unsaved })
 }
 
 /// The worktree of `origin` on `branch`.
@@ -981,10 +1185,7 @@ impl CozzleApp {
                 }
                 // The prompt is free text and stays out of the audit log.
                 let detail = json!({ "agents": agents, "started": started.len() });
-                match &by {
-                    Some(by) => by.record(Some(&repo), "fanout.start", detail),
-                    None => crate::audit::event(Some(&repo), "fanout.start", detail),
-                }
+                record_for(by.as_ref(), Some(&repo), "fanout.start", detail);
                 Value::Array(started)
             });
             done(this, made, window, cx);
@@ -1169,58 +1370,6 @@ impl CozzleApp {
         Ok(json!({
             "workspace": w + 1,
             "panes": self.workspaces[w].layout.count(),
-        }))
-    }
-
-    /// Merge This and Close the Others. Others with uncommitted changes are asked about one by one,
-    /// like Close Worktree.
-    fn merge_closing_others(
-        &mut self,
-        root: &Path,
-        discard: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Value, String> {
-        let origin = worktree::origin_of(root).ok_or_else(|| tr("worktree.error.not_worktree"))?;
-        let (merged, others) = worktree::merge_and_close_others(root, discard)?;
-        let branch = match merged {
-            Merged::Done { branch, .. } => branch,
-            Merged::Conflict { origin } => {
-                self.show_merge_conflicts(&origin, window, cx);
-                self.alert_at(
-                    Some(Target::Git(origin.clone())),
-                    tr("worktree.conflict"),
-                    origin.display().to_string(),
-                    true,
-                );
-                return Err(tr("worktree.conflict").into());
-            }
-        };
-        crate::audit::event(
-            Some(&origin),
-            "worktree.merge",
-            json!({ "branch": branch, "closedOthers": others.closed.len() }),
-        );
-        self.close_worktree_workspace(root, &origin, cx);
-        for closed in &others.closed {
-            self.close_worktree_workspace(closed, &origin, cx);
-        }
-        self.alert_at(
-            Some(Target::Git(origin.clone())),
-            tr_args("worktree.merged", &[("branch", &branch)]),
-            tr_args("worktree.closed_others", &[("n", &others.closed.len())]),
-            false,
-        );
-        if !discard {
-            for dirty in &others.dirty {
-                self.ask_close_worktree(dirty.clone(), window, cx);
-            }
-        }
-        let paths = |list: &[PathBuf]| list.iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
-        Ok(json!({
-            "merged": branch,
-            "closed": paths(&others.closed),
-            "left_open": paths(&others.dirty),
         }))
     }
 
@@ -1800,6 +1949,224 @@ mod ui_tests {
         pick(&app, cx, 1, crate::i18n::tr("worktree.menu.close"));
         assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
         assert!(!dir.exists());
+    }
+
+    /// Merge hooks, a signing program that asks and large folders can hold Git for long or for ever.
+    #[gpui_kit::test]
+    fn the_window_does_not_wait_for_a_merge_or_a_close(cx: &mut TestAppContext) {
+        let repo = repo("wt-menu-wait-close");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        for (label, file) in [("worktree.menu.merge", "b.txt"), ("worktree.menu.close", "c.txt")] {
+            let made = app.command(cx, None, &["worktree", "new", "work"]).expect("created");
+            let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+            commit_in(&dir, file, "x\n");
+            app.act(cx, |a, window, cx| {
+                for _ in 0..2 {
+                    let entries = a.worktree_entries(1);
+                    let run = entries.into_iter().find_map(|e| match e {
+                        crate::menu::Entry::Item { label: l, run, .. } if l == crate::i18n::tr(label) => Some(run),
+                        _ => None,
+                    });
+                    run.expect("in the menu")(a, window, cx);
+                }
+                assert!(dir.exists() && a.workspaces.len() == 2, "{label} runs in the background");
+                assert!(a.worktree_progress(1, &a.workspaces[1]).is_some(), "its row shows it");
+            });
+            assert!(!dir.exists(), "{label}");
+            assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+            assert_eq!(repo.work.join(file).exists(), label == "worktree.menu.merge");
+            assert!(app.read(cx, |a, _| a.alerts.iter().all(|al| !al.failed)), "a second click does nothing");
+            repo.git_may_fail(&["branch", "-D", "work"]);
+        }
+    }
+
+    /// A worktree `work` with a commit of `b.txt`, and a repository that moved on, so that Git has to make a merge
+    /// commit. The repository has a change of its own that is not committed.
+    fn ready_to_merge(name: &str, cx: &mut TestAppContext) -> (test_ui::Repo, AppWindow, std::path::PathBuf) {
+        let repo = repo(name);
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "work"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        commit_in(&dir, "b.txt", "work\n");
+        repo.commit("c.txt", "ours\n", "ours");
+        std::fs::write(repo.work.join("a.txt"), "not committed\n").unwrap();
+        (repo, app, dir)
+    }
+
+    /// Everything that was not merged is still there: the folder, its branch and what nobody committed.
+    fn nothing_was_lost(repo: &test_ui::Repo, dir: &std::path::Path, case: &str) {
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).ok().as_deref(), Some("work\n"), "{case}");
+        assert!(repo.git_ok(&["cat-file", "-e", "refs/heads/work:b.txt"]).is_some(), "{case}");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "not committed\n", "{case}");
+    }
+
+    /// Makes git run `script` as its hook `name`, in the repository and its worktrees.
+    #[cfg(unix)]
+    fn hook(repo: &test_ui::Repo, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hooks = repo.work.join(".git/test-hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(hooks.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        repo.git(&["config", "core.hooksPath", hooks.to_str().expect("utf-8")]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_merge_that_fails_or_is_killed_loses_nothing(cx: &mut TestAppContext) {
+        // The parent of a hook is git itself.
+        for (case, script) in [("refused", "exit 1"), ("killed", "kill -9 $PPID")] {
+            let (repo, app, dir) = ready_to_merge(&format!("wt-merge-{case}"), cx);
+            hook(&repo, "pre-merge-commit", script);
+            pick(&app, cx, 1, crate::i18n::tr("worktree.menu.merge"));
+            nothing_was_lost(&repo, &dir, case);
+            assert_eq!(roots(&app, cx).len(), 2, "{case}: it stays open");
+            assert!(app.read(cx, |a, _| a.alerts.iter().any(|al| al.failed)), "{case}: the user is told");
+            assert!(app.read(cx, |a, _| a.worktree_jobs.busy.is_empty()), "{case}");
+        }
+    }
+
+    /// `--squash` in the config: git ends well, but the commits are only on the branch.
+    #[gpui_kit::test]
+    fn a_worktree_stays_until_its_branch_is_merged(cx: &mut TestAppContext) {
+        let (repo, app, dir) = ready_to_merge("wt-merge-squash", cx);
+        repo.git(&["config", "branch.main.mergeOptions", "--squash"]);
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.merge"));
+        nothing_was_lost(&repo, &dir, "squash");
+        assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), crate::i18n::tr("worktree.error.unfinished"));
+    }
+
+    /// Between the merge and the removal the worktree is whole, so the app may end there. What an agent writes in
+    /// that moment keeps the folder.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_file_written_between_merge_and_removal_keeps_the_worktree(cx: &mut TestAppContext) {
+        let (repo, app, dir) = ready_to_merge("wt-merge-late", cx);
+        let (late, whole) = (dir.join("late.txt"), repo.work.join(".git/whole"));
+        let is_whole = format!("[ -f '{}' ] && git rev-parse -q --verify refs/heads/work && touch '{}'", dir.join("b.txt").display(), whole.display());
+        hook(&repo, "post-merge", &format!("{is_whole}\necho late > '{}'", late.display()));
+        pick(&app, cx, 1, crate::i18n::tr("worktree.menu.merge"));
+        assert!(whole.is_file(), "the folder and the branch are there after the merge");
+        assert_eq!(std::fs::read_to_string(&late).unwrap(), "late\n");
+        nothing_was_lost(&repo, &dir, "late");
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "work\n", "it was merged");
+        assert_eq!(roots(&app, cx).len(), 2);
+    }
+
+    /// The job looks at the folder itself, not at what was there when the user clicked.
+    #[gpui_kit::test]
+    fn changes_made_right_after_the_click_are_kept(cx: &mut TestAppContext) {
+        for label in ["worktree.menu.merge", "worktree.menu.close"] {
+            let (repo, app, dir) = ready_to_merge("wt-late-change", cx);
+            app.act(cx, |a, window, cx| {
+                match label {
+                    "worktree.menu.merge" => a.merge_from_menu(&dir, None, window, cx),
+                    _ => a.ask_close_worktree(dir.clone(), window, cx),
+                }
+                std::fs::write(dir.join("new.txt"), "mine\n").unwrap();
+            });
+            assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "mine\n", "{label}");
+            nothing_was_lost(&repo, &dir, label);
+            if cx.has_pending_prompt() {
+                cx.simulate_prompt_answer(crate::i18n::tr("common.cancel"));
+                test_ui::settle(cx, app.window);
+                nothing_was_lost(&repo, &dir, label);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_action_on_a_worktree_does_not_run_into_the_first(cx: &mut TestAppContext) {
+        let (repo, app, dir) = ready_to_merge("wt-two-actions", cx);
+        let me = first_tab(&app, cx);
+        // Asked before the merge, answered after it.
+        let rx = app.command_later(cx, Some(me), &["worktree", "merge", "work"]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+        app.act(cx, |a, window, cx| {
+            a.merge_from_menu(&dir, None, window, cx);
+            a.ask_close_worktree(dir.clone(), window, cx);
+            a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx);
+        });
+        test_ui::wait_until(cx, app.window, |_| !rx.is_empty());
+        assert!(rx.try_recv().expect("answered").is_err(), "the worktree is gone by then");
+        assert!(!cx.has_pending_prompt() && !dir.exists());
+        assert_eq!(std::fs::read_to_string(repo.work.join("b.txt")).unwrap(), "work\n");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "not committed\n");
+        assert_eq!(roots(&app, cx), std::slice::from_ref(&repo.work));
+    }
+
+    #[gpui_kit::test]
+    fn quitting_asks_while_a_worktree_is_merged_and_loses_nothing(cx: &mut TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let (repo, app, dir) = ready_to_merge("wt-quit", cx);
+        cx.update_window(app.window, |_, window, cx| {
+            app.app.update(cx, |a, cx| {
+                a.settings.confirm_close = true;
+                assert!(a.exit_worktrees().is_empty());
+                a.merge_from_menu(&dir, None, window, cx);
+                assert_eq!(a.exit_worktrees(), ["work"]);
+                assert!(!a.confirm_exit(cx), "the user is asked first");
+            });
+        })
+        .expect("window is open");
+        // They quit anyway.
+        cx.quit();
+        nothing_was_lost(&repo, &dir, "quit");
+    }
+
+    /// A command waits for its turn while Git works on the repository. What changes until then counts.
+    #[gpui_kit::test]
+    fn a_waiting_remove_takes_no_new_commits_and_ends_no_new_program(cx: &mut TestAppContext) {
+        let repo = repo("wt-turn");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = first_tab(&app, cx);
+        for case in ["commits", "program"] {
+            let made = app.command(cx, Some(me), &["worktree", "new", case]).expect("created");
+            let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+            let turn = app.act(cx, |a, _, _| a.worktree_jobs.turns.entry(repo.work.clone()).or_default().clone());
+            let held = turn.try_lock().expect("no job runs");
+            let rx = app.command_later(cx, Some(me), &["worktree", "remove", case]);
+            assert!(rx.try_recv().is_err() && dir.exists(), "{case}: it waits");
+            if case == "commits" {
+                repo.git(&["-C", dir.to_str().expect("utf-8"), "switch", "-q", "--detach"]);
+                commit_in(&dir, "b.txt", "only here\n");
+                drop(held);
+                test_ui::settle(cx, app.window);
+                assert!(rx.try_recv().expect("answered").is_err());
+                assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "only here\n");
+                continue;
+            }
+            let user = app.act(cx, |a, window, cx| {
+                let w = a.workspaces.iter().position(|ws| ws.root == dir).expect("open");
+                a.workspaces[w].tabs.push(crate::workspace::Tab::new(TabKind::Shell, dir.clone()));
+                let t = a.workspaces[w].tabs.len() - 1;
+                a.make_terminal(w, t, window, cx);
+                a.workspaces[w].tabs[t].id
+            });
+            app.front(cx, user, "vim");
+            drop(held);
+            test_ui::settle(cx, app.window);
+            rx.try_recv().expect("answered").expect("removed");
+            assert!(roots(&app, cx).contains(&dir) && !test_ui::shell_closed(user), "the user's program goes on");
+        }
+    }
+
+    /// The folder is gone, but what the user typed meanwhile is only in the editor.
+    #[gpui_kit::test]
+    fn text_typed_while_a_worktree_closes_is_asked_about(cx: &mut TestAppContext) {
+        let repo = repo("wt-close-typed");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let made = app.command(cx, None, &["worktree", "new", "typed"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        app.act(cx, |a, window, cx| {
+            a.ask_close_worktree(dir.clone(), window, cx);
+            let mut tab = crate::workspace::Tab::new(TabKind::Editor, dir.clone());
+            (tab.file, tab.dirty) = (Some(dir.join("a.txt")), true);
+            a.workspaces[1].tabs.push(tab);
+        });
+        assert!(!dir.exists());
+        assert_eq!(roots(&app, cx).len(), 2, "the text stays");
+        assert!(cx.has_pending_prompt());
     }
 
     /// A worktree on a detached HEAD, open as the second workspace.
