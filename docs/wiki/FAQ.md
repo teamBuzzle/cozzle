@@ -100,6 +100,16 @@ cozzle asks first. Choose **Save**, or **Don't Save** to discard the changes. If
 
 Git refuses a checkout that conflicts with uncommitted changes. Its message appears to the right of the search box. Commit the changes, or set them aside with `git stash` in a terminal, and try again.
 
+### cozzle freezes on Windows after a click on Update
+
+This can happen in version 0.33.0 and earlier: to find out how it was installed, cozzle waits for winget, which sometimes doesn't end. Later versions find that out without winget.
+
+1. Quit cozzle. If the window doesn't close, end it in Task Manager.
+2. Download `cozzle-v<version>-windows-x86_64.zip` from the [latest release](https://github.com/teamBuzzle/cozzle/releases/latest).
+3. Unpack the zip file into a new folder and start the `cozzle.exe` in it. Your settings and tabs stay.
+
+Use a new folder, because Windows doesn't let you replace the old files: cozzle keeps your terminals running in the background with the old `cozzle-cli.exe`, also after you quit. You can delete the old folder after restarting the computer.
+
 ### macOS asks for permissions or the Keychain again after an update
 
 macOS ties privacy permissions (files and folders, camera, microphone and so on) and Keychain access to the app's code signature. A build without a Developer ID signature (one you compile, or an ad-hoc signed release) looks like a different app after each update, so:

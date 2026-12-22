@@ -95,17 +95,32 @@ impl Package {
         }
     }
 
-    /// Whether this database says a package owns `exe`. A missing tool counts as not owned.
+    /// Whether this database says a package owns `exe`. A missing tool, or one that gives no answer in
+    /// time, counts as not owned.
     fn owns(self, exe: &Path) -> bool {
         let (program, flag) = self.owner_query();
-        crate::background::command(program)
-            .arg(flag)
-            .arg(exe)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+        succeeds_within(crate::background::command(program).arg(flag).arg(exe), OWNER_WAIT)
+    }
+}
+
+const OWNER_WAIT: Duration = Duration::from_secs(10);
+
+/// Runs `command` without input or output and tells whether it succeeded. One that takes longer than `limit`
+/// is ended and did not.
+fn succeeds_within(command: &mut Command, limit: Duration) -> bool {
+    let quiet = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = quiet.spawn() else { return false };
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
     }
 }
 
@@ -121,26 +136,14 @@ pub fn install_json() -> PathBuf {
     home().join(".config/cozzle/install.json")
 }
 
-/// 지금 실행 중인 cozzle의 설치 방식.
+/// How the running cozzle was installed. It can start other programs, so never call it on the UI thread.
 pub fn detect() -> Method {
     let Ok(exe) = std::env::current_exe() else {
         return Method::Unknown;
     };
     let exe = dunce::canonicalize(&exe).unwrap_or_else(|_| before_replacement(exe));
     if cfg!(windows) {
-        let listed = crate::background::command("winget")
-            .args(["list", "--id", WINGET_ID, "--exact"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        return if is_source(&exe) {
-            Method::Source
-        } else if listed {
-            Method::Winget { exe }
-        } else {
-            binaries(&exe)
-        };
+        return detect_windows(&exe);
     }
     if !cfg!(target_os = "macos") {
         return detect_unix(&exe, |package| {
@@ -213,6 +216,21 @@ fn before_replacement(exe: PathBuf) -> PathBuf {
     }
 }
 
+/// The decision on Windows, from the path alone. winget itself is not asked: it can wait for the network or for
+/// an answer, and did so without an end. It unpacks a zip package into a folder named `<id>_<source>`; a copy
+/// it was told to put elsewhere (`--location`) is replaced like a downloaded one.
+fn detect_windows(exe: &Path) -> Method {
+    let folder = exe.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+    let is_winget = folder.to_ascii_lowercase().starts_with(&format!("{}_", WINGET_ID.to_ascii_lowercase()));
+    if is_source(exe) {
+        Method::Source
+    } else if is_winget {
+        Method::Winget { exe: exe.to_path_buf() }
+    } else {
+        binaries(exe)
+    }
+}
+
 /// The decision outside macOS and Windows. `owns` tells whether a package database owns `exe`.
 /// A package wins over a writable folder: renaming files over ones dpkg or rpm tracks breaks them.
 fn detect_unix(exe: &Path, owns: impl Fn(Package) -> bool) -> Method {
@@ -269,7 +287,8 @@ pub fn brew_command(brew: &Path) -> (PathBuf, Vec<&'static str>) {
     (brew.to_path_buf(), vec!["upgrade", "--cask", CASK])
 }
 
-/// `winget upgrade` 명령(프로그램, 인자).
+/// The `winget upgrade` command (program, arguments). It must never wait for an answer, because nobody can
+/// give one. `--disable-interactivity` needs winget 1.4.
 pub fn winget_command() -> (PathBuf, Vec<&'static str>) {
     (
         PathBuf::from("winget"),
@@ -278,7 +297,10 @@ pub fn winget_command() -> (PathBuf, Vec<&'static str>) {
             "--id",
             WINGET_ID,
             "--exact",
+            "--source",
+            "winget",
             "--silent",
+            "--disable-interactivity",
             "--accept-package-agreements",
             "--accept-source-agreements",
         ],
@@ -322,13 +344,12 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
         Method::Winget { exe } => {
             let (program, args) = winget_command();
             // winget deletes the installed files before it places the new ones, and Windows cannot
-            // delete a running .exe. Renamed aside they are out of its way; a failed upgrade puts
-            // them back.
+            // delete a running .exe. Renamed aside they are out of its way.
             let aside = exe.parent().map(set_aside).unwrap_or_default();
-            if let Err(e) = run_logged(&program, &args, tx) {
-                put_back(&aside);
-                return Err(e);
-            }
+            let upgraded = run_logged(&program, &args, tx);
+            // Also after a success: winget may have upgraded another copy and placed nothing here.
+            put_back(&aside);
+            upgraded?;
             // The CLI between commands goes now; the running app goes at the next update.
             for (old, _) in &aside {
                 let _ = std::fs::remove_file(old);
@@ -352,7 +373,8 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
     }
 }
 
-/// 명령을 돌리며 출력의 마지막 줄을 단계로 보낸다. 실패하면 마지막 몇 줄을 까닭으로 돌려준다.
+/// Runs a command and shows each line it writes as the step. The error is the last lines of its error output,
+/// or its last line: winget writes its errors to the normal output.
 fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
     use std::io::BufRead;
     step(tx, &format!("{} {}", program.display(), args.join(" ")));
@@ -376,11 +398,13 @@ fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
         }
         text
     });
+    let mut last = String::new();
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
             let line = line.trim();
             if !line.is_empty() {
                 step(tx, line);
+                last = line.to_owned();
             }
         }
     }
@@ -388,6 +412,9 @@ fn run_logged(program: &Path, args: &[&str], tx: &Tx) -> Result<(), String> {
     let errors = errors.join().unwrap_or_default();
     if status.success() {
         return Ok(());
+    }
+    if errors.trim().is_empty() {
+        return Err(last);
     }
     let tail: Vec<&str> = errors.lines().rev().take(3).collect();
     Err(tail.into_iter().rev().collect::<Vec<_>>().join(" · "))
@@ -1238,6 +1265,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The path alone tells, so no program can hold the answer back.
+    #[test]
+    fn a_windows_copy_is_told_by_its_folder() {
+        let root = std::env::temp_dir().join(format!("cozzle-winget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // winget's own folders for a user and for a machine, and one the user chose in its settings.
+        for packages in ["Microsoft/WinGet/Packages", "WinGet/Packages", "tools"] {
+            for folder in ["teamBuzzle.Cozzle_Microsoft.Winget.Source_8wekyb3d8bbwe", "teambuzzle.cozzle__DefaultSource"] {
+                let exe = root.join(packages).join(folder).join("cozzle.exe");
+                assert_eq!(super::detect_windows(&exe), Method::Winget { exe: exe.clone() });
+            }
+        }
+        for folder in ["Desktop", "teamBuzzle.CozzleOther_x", "other.App_teamBuzzle.Cozzle_x"] {
+            let dir = root.join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("cozzle.exe");
+            assert_eq!(super::detect_windows(&exe), Method::Unknown, "without the CLI beside it");
+            std::fs::write(dir.join(super::EXES[1]), "").unwrap();
+            assert_eq!(super::detect_windows(&exe), Method::Binaries { dir });
+        }
+        let source = root.join("target/release/cozzle.exe");
+        assert_eq!(super::detect_windows(&source), Method::Source);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_never_ends_is_ended() {
+        use std::time::{Duration, Instant};
+        let run = |script: &str, limit| {
+            super::succeeds_within(crate::background::command("/bin/sh").args(["-c", script]), Duration::from_millis(limit))
+        };
+        assert!(run("exit 0", 60_000) && !run("exit 3", 60_000));
+        let pid = std::env::temp_dir().join(format!("cozzle-never-ends-{}", std::process::id()));
+        let started = Instant::now();
+        assert!(!run(&format!("echo $$ > '{}'; exec sleep 600", pid.display()), 1_000));
+        assert!(started.elapsed() < Duration::from_secs(60), "it was waited for");
+        // Without a line in the file it was ended even before it began.
+        let id: Option<i32> = std::fs::read_to_string(&pid).ok().and_then(|text| text.trim().parse().ok());
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert!(id.is_none_or(|id| unsafe { libc::kill(id, 0) } != 0), "it still runs");
+        let _ = std::fs::remove_file(&pid);
+        assert!(!super::succeeds_within(&mut crate::background::command("/nonexistent/tool"), Duration::from_secs(60)));
+    }
+
+    /// winget writes why it failed to its normal output.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_command_says_why() {
+        let (tx, _rx) = smol::channel::unbounded();
+        let run = |script: &str| super::run_logged(Path::new("/bin/sh"), &["-c", script], &tx);
+        assert_eq!(run("echo found; echo 'no network'; exit 1"), Err("no network".into()));
+        assert_eq!(run("echo found; echo 'no network' >&2; exit 1"), Err("no network".into()));
+        assert_eq!(run("echo found"), Ok(()));
+    }
+
     #[test]
     fn package_manager_commands() {
         let (program, args) = brew_command(Path::new("/opt/homebrew/bin/brew"));
@@ -1252,7 +1335,10 @@ mod tests {
                 "--id",
                 "teamBuzzle.Cozzle",
                 "--exact",
+                "--source",
+                "winget",
                 "--silent",
+                "--disable-interactivity",
                 "--accept-package-agreements",
                 "--accept-source-agreements"
             ]

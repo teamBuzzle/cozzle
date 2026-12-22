@@ -5,12 +5,13 @@
 //! log folder. `cozzle tab status` answers with the same state. macOS only.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{EntityId, Window};
+use gpui_kit::{App, EntityId, Window};
 use serde_json::{Value, json};
 
 const FILE: &str = "input-method.txt";
@@ -23,7 +24,10 @@ const LOST_LETTERS: u32 = 3;
 const LOST_AFTER: Duration = Duration::from_secs(1);
 
 thread_local! {
-    static WRITTEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When each kind of line was last written. One kind must not keep another out.
+    static WRITTEN: RefCell<HashMap<&'static str, Instant>> = RefCell::default();
+    /// The input source before the next change.
+    static SOURCE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The terminal with the app's focus.
     static TERMINAL: Cell<Option<EntityId>> = const { Cell::new(None) };
     static UNANSWERED: Cell<Option<Unanswered>> = const { Cell::new(None) };
@@ -65,6 +69,37 @@ fn loss(run: &Unanswered, now: Instant, arrivals: Arrivals, page_has_keyboard: b
         Some("letters lost: the input method sent nothing")
     } else {
         Some("letters lost: what the input method sent was dropped")
+    }
+}
+
+/// Whether the user's own key can be behind a change of the input source: the key that switches it is a
+/// modifier, or is pressed with one.
+fn change_cause(since_modifier: Duration) -> &'static str {
+    const BY_KEY: Duration = Duration::from_millis(100);
+    if since_modifier <= BY_KEY {
+        "input source changed right after a modifier key"
+    } else {
+        "input source changed without a modifier key"
+    }
+}
+
+/// What gets the keys of a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Holder {
+    AppView,
+    /// The window itself, nothing, or a view that is in no window any more.
+    Nobody,
+    Other,
+}
+
+/// Whether the app's view has to get the keyboard. AppKit hands it to the window when the view that had it, such
+/// as a page, is hidden or removed. Latin keys still get to the app then, but its input session is off, so what
+/// the input method composes goes nowhere. A page that the user types in keeps it: no terminal has the focus.
+fn must_take_keyboard(holder: Holder, has_focused_terminal: bool) -> bool {
+    match holder {
+        Holder::AppView => false,
+        Holder::Nobody => true,
+        Holder::Other => has_focused_terminal,
     }
 }
 
@@ -112,15 +147,15 @@ pub fn state(window: &Window, is_composing: bool) -> Option<Value> {
 }
 
 /// Call on every paint of a terminal: whether it has the app's focus.
-pub fn terminal_painted(id: EntityId, is_focused: bool, window: &Window) {
+pub fn terminal_painted(id: EntityId, is_focused: bool, window: &Window, cx: &mut App) {
     if !is_focused {
         return terminal_gone(id);
     }
     TERMINAL.set(Some(id));
     #[cfg(target_os = "macos")]
-    watch::keep_view(window);
+    watch::keep_view(window, cx);
     #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    let _ = (window, cx);
 }
 
 /// Another terminal may have the focus by now; it stays.
@@ -136,16 +171,14 @@ pub fn forget_terminal() {
 }
 
 #[cfg(target_os = "macos")]
-pub use watch::{install, take_keyboard_for_terminal, watch_key};
+pub use watch::{install, source_changed, take_keyboard_for_terminal, watch_key};
 
 #[cfg(target_os = "macos")]
 mod watch {
-    use std::cell::RefCell;
-
     use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{msg_send, sel};
-    use objc2_app_kit::NSView;
+    use objc2_app_kit::{NSView, NSWindow};
     use objc2_foundation::NSRange;
 
     use super::*;
@@ -157,10 +190,60 @@ mod watch {
         static VIEW: RefCell<Weak<NSView>> = RefCell::default();
     }
 
-    pub fn keep_view(window: &Window) {
-        if let Some(view) = crate::browser::app_view(window) {
-            VIEW.set(Weak::from_retained(&view));
+    pub fn keep_view(window: &Window, cx: &mut App) {
+        let Some(view) = crate::browser::app_view(window) else {
+            return;
+        };
+        if view.window().is_some_and(|window| must_take_keyboard(holder(&window, &view), true)) {
+            // In a task of its own, while nothing borrows the app: AppKit asks the view about its text at once, and
+            // may tell gpui of a changed input source, which borrows it.
+            let view = Weak::from_retained(&view);
+            cx.spawn(async move |_| {
+                if let Some(view) = view.load().filter(|_| TERMINAL.get().is_some()) {
+                    take_keyboard(&view, true);
+                }
+            })
+            .detach();
         }
+        VIEW.set(Weak::from_retained(&view));
+    }
+
+    fn holder(window: &NSWindow, view: &NSView) -> Holder {
+        let Some(responder) = window.firstResponder() else {
+            return Holder::Nobody;
+        };
+        match responder.downcast_ref::<NSView>() {
+            Some(held) if std::ptr::eq(held, view) => Holder::AppView,
+            Some(held) if held.window().is_some() => Holder::Other,
+            Some(_) => Holder::Nobody,
+            None if responder.downcast_ref::<NSWindow>().is_some() => Holder::Nobody,
+            None => Holder::Other,
+        }
+    }
+
+    fn take_keyboard(view: &NSView, has_focused_terminal: bool) {
+        let Some(window) = view.window() else {
+            return;
+        };
+        let holder = holder(&window, view);
+        if must_take_keyboard(holder, has_focused_terminal) {
+            let what = if holder == Holder::Nobody {
+                "took a keyboard that nobody had"
+            } else {
+                "took the keyboard back from a page"
+            };
+            write(view, what);
+            window.makeFirstResponder(Some(view));
+        }
+    }
+
+    /// gpui's view in the window of `event`: a view in the content view.
+    fn event_view(event: &AnyObject) -> Option<Retained<NSView>> {
+        let class = AnyClass::get(c"GPUIView")?;
+        // SAFETY: AppKit's own event; its window can be nil.
+        let window: Option<Retained<NSWindow>> = unsafe { msg_send![event, window] };
+        let content = window?.contentView()?;
+        content.subviews().iter().find(|view| view.class() == class)
     }
 
     fn terminal_view() -> Option<Retained<NSView>> {
@@ -168,21 +251,14 @@ mod watch {
         VIEW.with_borrow(Weak::load)
     }
 
-    /// Call before the window handles `event`. A page clicked before keeps the system keyboard when a shortcut or
-    /// a command moves the app's focus to a terminal, also while it is hidden. It then gets the keys first,
-    /// uses some (Space scrolls), and gives the app only the rest.
+    /// Call before the window handles `event`, so that the first key already goes the right way.
     pub fn take_keyboard_for_terminal(event: &AnyObject) {
         // SAFETY: AppKit's own event.
         let kind: usize = unsafe { msg_send![event, type] };
-        if kind != KEY_DOWN {
-            return;
-        }
-        if let Some(view) = terminal_view()
-            && crate::browser::page_has_keyboard(&view)
-            && let Some(window) = view.window()
+        if kind == KEY_DOWN
+            && let Some(view) = event_view(event)
         {
-            write(&view, "took the keyboard back from a page");
-            window.makeFirstResponder(Some(&view));
+            take_keyboard(&view, TERMINAL.get().is_some());
         }
     }
 
@@ -204,21 +280,33 @@ mod watch {
         }
     }
 
-    /// Writes `what` and the state when a composing input source is selected, at most once in `WRITE_EVERY`.
-    fn write(view: &NSView, what: &str) {
-        if WRITTEN.get().is_some_and(|at| at.elapsed() < WRITE_EVERY) {
+    /// Call when the selected input source changed. Notes it while the user is in a terminal.
+    pub fn source_changed() {
+        let now = system::source().0;
+        let before = SOURCE.replace(now.clone());
+        let Some(view) = terminal_view().filter(|_| before != now) else {
+            return;
+        };
+        // Changed in another app.
+        if !view.window().is_some_and(|window| window.isKeyWindow()) {
             return;
         }
+        let cause = change_cause(system::since_modifier());
+        if let Some(state) = read_view(&view) {
+            let mut state = state.to_json(false);
+            state["source_before"] = json!(before);
+            write_line(cause, &state);
+        }
+    }
+
+    /// Writes `what` and the state when a composing input source is selected.
+    fn write(view: &NSView, what: &'static str) {
         let Some(state) = read_view(view).filter(State::expects_input_method) else {
             return;
         };
-        WRITTEN.set(Some(Instant::now()));
-        if let Some(dir) = crate::crash::dir() {
-            // SAFETY: gpui's view implements NSTextInputClient.
-            let is_composing: bool = unsafe { msg_send![view, hasMarkedText] };
-            // Nothing to tell the user when the log folder cannot be written.
-            let _ = append(&dir.join(FILE), what, &state.to_json(is_composing));
-        }
+        // SAFETY: gpui's view implements NSTextInputClient.
+        let is_composing: bool = unsafe { msg_send![view, hasMarkedText] };
+        write_line(what, &state.to_json(is_composing));
     }
 
     type Insert = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange);
@@ -293,6 +381,27 @@ fn is_plain_letter(flags: usize, key_code: u16) -> bool {
     flags & CONTROL_OPTION_COMMAND == 0 && LETTERS.contains(&key_code)
 }
 
+/// At most one line of a kind in `WRITE_EVERY`.
+fn write_line(what: &'static str, state: &Value) {
+    if !is_due(what, Instant::now()) {
+        return;
+    }
+    if let Some(dir) = crate::crash::dir() {
+        // Nothing to tell the user when the log folder cannot be written.
+        let _ = append(&dir.join(FILE), what, state);
+    }
+}
+
+fn is_due(what: &'static str, now: Instant) -> bool {
+    WRITTEN.with_borrow_mut(|written| {
+        let is_due = written.get(what).is_none_or(|at| now.saturating_duration_since(*at) >= WRITE_EVERY);
+        if is_due {
+            written.insert(what, now);
+        }
+        is_due
+    })
+}
+
 fn append(path: &Path, what: &str, state: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -364,6 +473,11 @@ pub(crate) mod system {
         fn TSMGetDocumentProperty(doc: *mut c_void, tag: u32, size: u32, actual: *mut u32, buffer: *mut c_void) -> i32;
     }
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFRelease(object: *const c_void);
@@ -386,6 +500,16 @@ pub(crate) mod system {
             CFRelease(source);
             (id, is_ascii_capable)
         }
+    }
+
+    /// How long ago a modifier key last went down or up, in any app. Asked of the system, because the change of
+    /// the source can be told before the key event gets to the window.
+    pub fn since_modifier() -> std::time::Duration {
+        const HID_STATE: i32 = 1;
+        const FLAGS_CHANGED: u32 = 12;
+        // SAFETY: takes two plain numbers and only reads a clock.
+        let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(HID_STATE, FLAGS_CHANGED) };
+        std::time::Duration::try_from_secs_f64(seconds).unwrap_or(std::time::Duration::MAX)
     }
 
     pub fn is_secure_input_on() -> bool {
@@ -455,6 +579,28 @@ mod tests {
         // One answer starts the count again.
         let answered = count_letter(Some(run), late, Arrivals { at_view: 1, at_terminal: 1 });
         assert_eq!(answered.letters, 1);
+    }
+
+    #[test]
+    fn the_app_takes_a_keyboard_that_nobody_has() {
+        // A page was hidden or closed while it had the keyboard.
+        assert!(must_take_keyboard(Holder::Nobody, true) && must_take_keyboard(Holder::Nobody, false));
+        assert!(must_take_keyboard(Holder::Other, true), "a page behind the focused terminal");
+        assert!(!must_take_keyboard(Holder::Other, false), "the user types in the page");
+        assert!(!must_take_keyboard(Holder::AppView, true));
+    }
+
+    #[test]
+    fn a_change_of_the_source_tells_whether_a_key_came_before_it() {
+        assert!(change_cause(Duration::from_millis(6)).contains("right after"));
+        assert!(change_cause(Duration::from_millis(500)).contains("without"));
+    }
+
+    #[test]
+    fn one_kind_of_line_does_not_keep_another_out() {
+        let start = Instant::now();
+        assert!(is_due("a", start) && is_due("b", start));
+        assert!(!is_due("a", start) && is_due("a", start + WRITE_EVERY));
     }
 
     #[test]

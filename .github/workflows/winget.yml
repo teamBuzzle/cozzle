@@ -67,8 +67,8 @@ jobs:
           function Installed { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\teamBuzzle.Cozzle_*').DisplayVersion }
           $old = Installed
           Write-Host "Installed: $old"
-          # The app finds out it was installed this way with this command (src/update/install.rs). An install
-          # from local files has no source to match, so the result is only shown here.
+          # The app tells by the folder name above that winget installed it (src/update/install.rs), without
+          # asking winget. An install from local files has no source to match, so the result is only shown here.
           winget list --id teamBuzzle.Cozzle --exact --disable-interactivity
           Write-Host "winget list --id: exit $LASTEXITCODE"
           if ($old -notmatch [regex]::Escape($prev.TrimStart('v'))) { throw "expected $prev installed" }
