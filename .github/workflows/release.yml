@@ -16,9 +16,15 @@ on:
         description: "Release even if there are only non-releasable commits"
         type: boolean
         default: false
+      # Runs only the jobs that build and pack, on the branch the run was started on. It gets no signing secret, and
+      # nothing it makes leaves the runner: no tag, no artifact, no provenance, no release.
+      trial:
+        description: "Only build and check the release files; publish nothing"
+        type: boolean
+        default: false
 
 concurrency:
-  group: release
+  group: ${{ inputs.trial && 'release-trial' || 'release' }}
   cancel-in-progress: false
 
 permissions:
@@ -41,8 +47,16 @@ jobs:
       - id: next
         env:
           FORCE: ${{ inputs.force }}
+          TRIAL: ${{ inputs.trial }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$TRIAL" = true ]; then
+            # No release has this version, and `fresh` keeps the tag job from running.
+            echo "tag=v0.0.0" >> "$GITHUB_OUTPUT"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "Trial of $GITHUB_SHA: nothing will be published"
+            exit 0
+          fi
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
           # 지난번에 태그만 붙고 빌드·게시가 실패했다면 그 버전을 다시 낸다.
           if [ -n "$last" ] && ! gh release view "$last" >/dev/null 2>&1; then
@@ -72,7 +86,7 @@ jobs:
 
   tag:
     needs: version
-    if: needs.version.outputs.fresh == 'true' && github.ref == 'refs/heads/main'
+    if: needs.version.outputs.fresh == 'true' && github.ref == 'refs/heads/main' && !inputs.trial
     runs-on: ubuntu-latest
     # Only a tag is pushed, which the main ruleset does not cover, so GITHUB_TOKEN is enough. A tag pushed
     # with GITHUB_TOKEN starts no other workflow; none listens for tags or releases (the winget jobs at the
@@ -104,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: ${{ inputs.trial && github.sha || needs.version.outputs.tag }}
       - name: Set the version from the tag
         run: scripts/set-version.sh "$TAG"
       - name: Install Rust targets
@@ -152,14 +166,14 @@ jobs:
       - name: Sign, notarize and package
         id: sign
         env:
-          CERT_P12: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
-          PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
-          SELF_P12: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 }}
-          SELF_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_PASSWORD }}
+          CERT_P12: ${{ !inputs.trial && secrets.MACOS_CERTIFICATE_P12_BASE64 || '' }}
+          CERT_PASSWORD: ${{ !inputs.trial && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          API_KEY_P8: ${{ !inputs.trial && secrets.APPLE_API_KEY_P8_BASE64 || '' }}
+          API_KEY_ID: ${{ !inputs.trial && secrets.APPLE_API_KEY_ID || '' }}
+          API_ISSUER: ${{ !inputs.trial && secrets.APPLE_API_ISSUER_ID || '' }}
+          PROFILE: ${{ !inputs.trial && secrets.MACOS_PROVISIONING_PROFILE_BASE64 || '' }}
+          SELF_P12: ${{ !inputs.trial && secrets.MACOS_SELF_SIGNED_P12_BASE64 || '' }}
+          SELF_PASSWORD: ${{ !inputs.trial && secrets.MACOS_SELF_SIGNED_PASSWORD || '' }}
         run: |
           app=dist/cozzle.app
           dmg="dist/cozzle-$TAG-macos-universal.dmg"
@@ -308,6 +322,7 @@ jobs:
           ls -l dist
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.trial }}
         with:
           name: macos
           path: |
@@ -335,7 +350,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: ${{ inputs.trial && github.sha || needs.version.outputs.tag }}
       - name: Install system packages
         run: |
           # The runner image lists a Microsoft package source that nothing here needs; when it fails,
@@ -376,6 +391,7 @@ jobs:
           rm -rf "dist/$name"
           scripts/check-release-notices.sh dist/*.tar.gz dist/*.deb dist/*.rpm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.trial }}
         with:
           name: linux-${{ matrix.arch }}
           path: |
@@ -401,7 +417,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: ${{ inputs.trial && github.sha || needs.version.outputs.tag }}
       - name: Set the version from the tag
         run: scripts/set-version.sh "$TAG"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -418,6 +434,7 @@ jobs:
           (cd target/release && 7z a -tzip "../../dist/cozzle-$TAG-windows-x86_64.zip" cozzle.exe cozzle-cli.exe licenses)
           scripts/check-release-notices.sh dist/*.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.trial }}
         with:
           name: windows
           path: dist/*.zip
@@ -432,7 +449,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: ${{ inputs.trial && github.sha || needs.version.outputs.tag }}
           persist-credentials: false
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
@@ -450,7 +467,8 @@ jobs:
   # macOS가 되면 낸다. Linux·Windows가 실패하면 그 파일만 빠지고 노트에 적는다.
   publish:
     needs: [version, deny, build-macos, build-linux, build-windows]
-    if: ${{ !cancelled() && needs.deny.result == 'success' && needs.build-macos.result == 'success' }}
+    # The jobs below all need this one, so a trial ends here.
+    if: ${{ !cancelled() && !inputs.trial && needs.deny.result == 'success' && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

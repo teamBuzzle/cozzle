@@ -174,6 +174,16 @@ The package id is `teamBuzzle.Cozzle` in `microsoft/winget-pkgs`. `packaging/win
 - Known limit: a cozzle that starts while winget works runs from the copy of the app, for example a second cozzle, or one started again right after a crash. winget goes on when cozzle ends, and it can't delete a file in use, so the update fails. By then winget has deleted the two commands and, unless a terminal uses it, the CLI. cozzle puts the CLI back when the update ends or at its next start; the commands come back with the next update.
 - Follow-up: the install pages do not mention winget until the package is published. Once `winget show teamBuzzle.Cozzle` finds it, put the wording back in the wiki (EN and KO), the landing pages (`docs/landing-map.md`) and the Windows install section of the 8 READMEs. The issue "Restore winget wording once the package is published" lists the places.
 
+### Trying a change to the release build
+
+Before you merge a change to `release.yml` or to the packaging scripts, push the branch and run its build jobs:
+
+```sh
+gh workflow run release.yml -R teamBuzzle/cozzle --ref <branch> -f trial=true
+```
+
+It builds, signs ad hoc, packs and checks the files on all three systems with version 0.0.0. It gets no signing secret, makes no tag, artifact or provenance, and publishes nothing. It does not cover what comes after the builds: the SBOM, checksums, signatures and the upload.
+
 ### Rotating the update signing key
 
 Rotate only when the key is lost or exposed. Never commit, paste or log the private key.
