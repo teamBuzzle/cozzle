@@ -1545,6 +1545,7 @@
   "ssh.note.proxy_command": "Sua configuração SSH usa ProxyCommand para este host, então o segredo salvo não é usado",
   "ssh.note.refused": "O segredo salvo foi recusado. Edite o login nos Ajustes",
   "ssh.note.unknown_key": "A chave do servidor ainda não foi aceita. Clique em Conectar para conferir a impressão digital",
+  "ssh.note.key_unsaved": "Não foi possível salvar a chave do servidor",
   "ssh.note.unavailable": "O login salvo não pode ser usado agora",
   "ssh.note.signed_out": "Este login salvo mudou ou foi excluído. Abra um terminal para entrar novamente",
   "media.loading": "Carregando…",

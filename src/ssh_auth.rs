@@ -559,8 +559,9 @@ pub const HIDDEN: &str = "COZZLE_SSH_HIDDEN";
 pub use broker::TEST_LOCKED;
 pub use broker::{child_started, ended, expects_child, locked_out, ride, stop, why_not};
 
-/// Signs in once without a terminal and runs nothing. The error is ssh's own last line.
-pub fn test(login: &SshLogin) -> Result<(), String> {
+/// Signs in once without a terminal and runs nothing. A sign-in that worked may come with a warning. The
+/// error is the reason, or ssh's own last line.
+pub fn test(login: &SshLogin) -> Result<Option<&'static str>, String> {
     if !crate::policy::current().remote_workspaces() {
         return Err(crate::i18n::tr("policy.off").into());
     }
@@ -694,6 +695,8 @@ mod broker {
         signed_in: bool,
         /// Why the helper got no secret.
         note: Option<String>,
+        /// The accepted server key could not be written to the user's known-hosts file.
+        key_unsaved: bool,
     }
 
     static CONNS: Mutex<Option<HashMap<String, Conn>>> = Mutex::new(None);
@@ -816,6 +819,7 @@ mod broker {
             used: None,
             signed_in: false,
             note: None,
+            key_unsaved: false,
         };
         let mut conns = lock(&CONNS);
         let conns = conns.get_or_insert_default();
@@ -850,7 +854,7 @@ mod broker {
         dunce::canonicalize(crate::ipc::cli_path()?).ok()
     }
 
-    pub fn test(login: &SshLogin) -> Result<(), String> {
+    pub fn test(login: &SshLogin) -> Result<Option<&'static str>, String> {
         super::forget_refusal(&login.dest());
         let route = super::find(&login.target()).filter(|r| r.login == *login);
         // Only the Test button in Settings gets here.
@@ -864,7 +868,8 @@ mod broker {
             let mut args = [super::plain_args(login), ssh_logins::config_args()].concat();
             args.extend(["-o".into(), "BatchMode=yes".into()]);
             args.extend(super::test_args(login));
-            return super::finish_test(own_session(crate::background::command(ssh_logins::ssh()).args(args)), |_| ());
+            let mut ssh = crate::background::command(ssh_logins::ssh());
+            return super::finish_test(own_session(ssh.args(args)), |_| ()).map(|()| None);
         };
         let mut command = crate::background::command(launch.program);
         command.args(launch.args).args(super::test_args(login)).envs(launch.env);
@@ -874,11 +879,12 @@ mod broker {
         });
         // Without a secret nothing else tells that ssh took the key.
         note_accepted_key(&id);
-        let (used, note) = with_conn(&id, |c| (c.used.is_some(), c.note.take())).unwrap_or_default();
+        let (used, note, unsaved) =
+            with_conn(&id, |c| (c.used.is_some(), c.note.take(), c.key_unsaved)).unwrap_or_default();
         if result.is_err() && used {
             lock(&REFUSED).push(login.dest());
         }
-        result.map_err(|error| note.unwrap_or(error))
+        result.map(|()| unsaved.then(|| tr("ssh.note.key_unsaved"))).map_err(|error| note.unwrap_or(error))
     }
 
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from. On
@@ -1386,17 +1392,20 @@ mod broker {
     /// ssh wrote the key it accepted into the connection's own file before it asks for a secret or signs in.
     /// The user's own file gets it too, as ssh adds a key it was told to trust there elsewhere.
     fn note_accepted_key(id: &str) {
-        with_conn(id, |c| {
-            let (Some(known), Some(fingerprint)) = (&c.known, &c.accepted) else { return };
+        let unsaved = with_conn(id, |c| {
+            let (Some(known), Some(fingerprint)) = (&c.known, &c.accepted) else { return None };
             if c.host_key.is_none() {
                 let key = known.accepted(fingerprint);
                 c.host_key = key.map(|key| HostKey { key, fingerprint: fingerprint.clone() });
             }
-            if let Some(to) = c.users_file.take() {
-                // As ssh: a file it cannot write only means that the user's ssh asks again.
-                known.copy_accepted(fingerprint, &to).ok();
-            }
+            // As ssh: a file it cannot write does not end the connection, but the user hears of it.
+            c.key_unsaved = known.copy_accepted(fingerprint, &c.users_file.take()?).is_err();
+            // The row of a test says it itself.
+            (c.key_unsaved && c.what != Use::Test).then(|| c.login.clone())
         });
+        if let Some(login) = unsaved.flatten() {
+            super::channel().0.try_send(Event::Warn { login, reason: tr("ssh.note.key_unsaved").into() }).ok();
+        }
     }
 
     fn refused(login: &SshLogin) -> Value {
@@ -1879,6 +1888,7 @@ mod broker {
                 used: None,
                 signed_in: false,
                 note: None,
+                key_unsaved: false,
             };
             lock(&CONNS).get_or_insert_default().insert("read-once".into(), conn);
             // It gets as far as the permit, which this connection does not have.
@@ -1932,6 +1942,7 @@ mod broker {
                     used: None,
                     signed_in: false,
                     note: None,
+                    key_unsaved: false,
                 };
                 let id = format!("asks-{tab}");
                 lock(&CONNS).get_or_insert_default().insert(id.clone(), conn);
@@ -2002,6 +2013,7 @@ mod broker {
                 used: None,
                 signed_in: false,
                 note: None,
+                key_unsaved: false,
             };
             lock(&CONNS).get_or_insert_default().insert("grant".into(), conn);
             let child = Proc { pid: 1, ppid: me.pid, start: 0 };

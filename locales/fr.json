@@ -1545,6 +1545,7 @@
   "ssh.note.proxy_command": "Votre configuration SSH utilise ProxyCommand pour cet hôte ; le secret enregistré n'est pas utilisé",
   "ssh.note.refused": "Le secret enregistré a été refusé. Modifiez l'identifiant dans les réglages",
   "ssh.note.unknown_key": "La clé du serveur n'est pas encore acceptée. Cliquez sur « Se connecter » pour vérifier son empreinte",
+  "ssh.note.key_unsaved": "La clé du serveur n'a pas pu être enregistrée",
   "ssh.note.unavailable": "L'identifiant enregistré n'est pas utilisable pour le moment",
   "ssh.note.signed_out": "Cet identifiant enregistré a changé ou a été supprimé. Ouvrez un terminal pour vous reconnecter",
   "media.loading": "Chargement…",

@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -317,6 +318,18 @@ def knows(host):
     return run(os.path.join(SSH, "ssh-keygen.exe"), "-F", f"[{host}]:{PORT}", "-f", file).returncode == 0
 
 
+def ssh_folder_users():
+    "Who the access list of the user's .ssh folder names, without the user, the system and the administrators."
+    script = ("$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+              "(Get-Acl -LiteralPath $env:SSH_FOLDER).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])"
+              " | ForEach-Object { $_.IdentityReference.Value }"
+              " | Where-Object { $_ -notin $me, 'S-1-5-18', 'S-1-5-32-544' }")
+    done = run("powershell", "-NoProfile", "-Command", script,
+               env=dict(os.environ, SSH_FOLDER=os.path.join(os.path.expanduser("~"), ".ssh")))
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    return done.stdout.split()
+
+
 def first_contact():
     "Test and Connect in Settings show the key of a server nobody trusted yet, and keep the answer"
     with open(P("sshconfig")) as f:
@@ -325,6 +338,9 @@ def first_contact():
     with open(P("sshconfig"), "w") as f:
         f.write(f'Host *\n  IdentityFile "{P("none")}"\n')
     wrong = []
+    folder = os.path.join(os.path.expanduser("~"), ".ssh")
+    if os.path.isdir(folder):  # as on a new computer
+        shutil.rmtree(folder)
     try:
         add("first-pass", "127.0.0.3", secret=PASSWORD)
         allowed("ssh", "add", "--name", "first-key", "--host", "127.0.0.4", "--port", PORT, "--user", USER, "--key", P("open-key"))
@@ -345,6 +361,21 @@ def first_contact():
             assert knows("127.0.0.5"), "Connect did not keep the key"
         except Exception as error:
             wrong.append(repr(error)[:600])
+        # A key that can't be kept: the sign-in goes on, and the row says so.
+        known = os.path.join(folder, "known_hosts")
+        try:
+            allowed("ssh", "add", "--name", "first-unsaved", "--host", "127.0.0.6", "--port", PORT, "--user", USER, "--key", P("open-key"))
+            os.chmod(known, stat.S_IREAD)
+            said = row_test("first-unsaved", "allow")
+            assert said.startswith("ok, ") and "saved" in said and not knows("127.0.0.6"), said
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        finally:
+            if os.path.exists(known):
+                os.chmod(known, stat.S_IREAD | stat.S_IWRITE)
+        others = ssh_folder_users()
+        if others:
+            wrong.append(f"others may open the .ssh folder: {others}")
         host_key("cozzle_host_b")
         try:
             for name in ("first-pass", "first-key"):

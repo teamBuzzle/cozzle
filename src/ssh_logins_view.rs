@@ -43,7 +43,8 @@ struct Form {
 
 enum TestState {
     Running,
-    Done(Result<(), String>),
+    /// What to add to "Sign-in works", if anything, or why it failed.
+    Done(Result<Option<&'static str>, String>),
 }
 
 #[derive(Default)]
@@ -277,7 +278,8 @@ impl SshPanel {
     pub fn debug_tests(&self) -> serde_json::Value {
         let text = |state: &TestState| match state {
             TestState::Running => "running".to_owned(),
-            TestState::Done(Ok(())) => "ok".to_owned(),
+            TestState::Done(Ok(None)) => "ok".to_owned(),
+            TestState::Done(Ok(Some(warning))) => format!("ok, {warning}"),
             TestState::Done(Err(error)) => format!("error: {error}"),
         };
         self.tests.iter().map(|(name, state)| (name.clone(), text(state).into())).collect::<serde_json::Map<_, _>>().into()
@@ -331,7 +333,10 @@ impl SshPanel {
         }
         let test = self.tests.get(&login.name).map(|state| match state {
             TestState::Running => muted(tr("ssh.testing")),
-            TestState::Done(Ok(())) => muted(tr("ssh.test_ok")).text_color(theme::added()),
+            TestState::Done(Ok(None)) => muted(tr("ssh.test_ok")).text_color(theme::added()),
+            TestState::Done(Ok(Some(warning))) => {
+                muted(format!("{} · {warning}", tr("ssh.test_ok"))).text_color(theme::modified())
+            }
             TestState::Done(Err(error)) => {
                 let text = if error.is_empty() { tr("remote.error.connect").into() } else { error.clone() };
                 muted(text).text_color(theme::deleted())
