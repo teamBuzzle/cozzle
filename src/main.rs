@@ -40,6 +40,8 @@ mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;
 #[cfg(target_os = "macos")]
+mod browser_popup;
+#[cfg(target_os = "macos")]
 mod browser_world;
 // Its protocol parsing is tested on every system.
 #[cfg(any(target_os = "windows", chromium, test))]
@@ -98,6 +100,7 @@ mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod login_vault;
 mod logins_view;
+mod linked_pages;
 mod lsp;
 mod media;
 mod media_edit;
@@ -353,6 +356,11 @@ fn main() {
             // ⌥+숫자는 입력기보다 먼저 받는다(key_route).
             #[cfg(target_os = "macos")]
             browser::install_drag_guard();
+            #[cfg(target_os = "macos")]
+            {
+                input_method::source_changed();
+                cx.on_keyboard_layout_change(|_| input_method::source_changed()).detach();
+            }
             // 켜 둔 확장을 올린다. 지난 세션의 브라우저 탭보다 먼저.
             extensions::start();
             gpui_kit::open_window(options, cx, move |window, cx| {

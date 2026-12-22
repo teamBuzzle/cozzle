@@ -10,6 +10,9 @@
 //! Camera and microphone requests (getUserMedia) are asked here too. wry allows them without
 //! asking, so that method is replaced with `class_replaceMethod`. The answer is kept per origin and
 //! kind for this run; hidden tabs and pages without a window are refused.
+//!
+//! `window.open` and `window.close()` of a page go on to `browser_popup`. wry's own answer to the first cannot
+//! link the new page to its opener and unwraps a window that may be gone, so it is replaced as well.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,6 +24,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, Message as _, ffi, msg_send, sel};
 use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn, NSModalResponse, NSWindow};
 use objc2_foundation::{NSRect, NSString};
+use objc2_web_kit::WKWebViewConfiguration;
 
 use super::{origin_title, present};
 use crate::i18n::{tr, tr_args};
@@ -39,6 +43,7 @@ pub fn install() {
         return;
     };
     ORIGINAL_SET_UI_DELEGATE.get_or_init(|| {
+        crate::browser_popup::install_menu_watch();
         let ours: SetUIDelegate = set_ui_delegate;
         // SAFETY: 원래 setter와 같은 (self, _cmd, id) -> void 모양이다.
         unsafe { method.set_implementation(std::mem::transmute::<SetUIDelegate, Imp>(ours)) }
@@ -54,6 +59,7 @@ unsafe extern "C-unwind" fn set_ui_delegate(
     if let Some(delegate) = unsafe { delegate.as_ref() } {
         add_dialog_methods(delegate.class());
         replace_media_permission(delegate.class());
+        replace_new_window(delegate.class());
     }
     if let Some(original) = ORIGINAL_SET_UI_DELEGATE.get() {
         // SAFETY: install에서 같은 모양의 원래 구현을 저장했다.
@@ -207,6 +213,53 @@ fn replace_media_permission(class: &AnyClass) {
             c"v@:@@@q@?".as_ptr(),
         );
     }
+}
+
+type CreateWebView = unsafe extern "C-unwind" fn(
+    &AnyObject,
+    Sel,
+    &AnyObject,
+    &WKWebViewConfiguration,
+    &AnyObject,
+    &AnyObject,
+) -> *mut AnyObject;
+type DidClose = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject);
+
+fn replace_new_window(class: &AnyClass) {
+    let create: CreateWebView = create_web_view;
+    let closed: DidClose = web_view_closed;
+    let class = class as *const AnyClass as *mut AnyClass;
+    // SAFETY: each function takes the arguments its type encoding names.
+    unsafe {
+        ffi::class_replaceMethod(
+            class,
+            sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:),
+            std::mem::transmute::<CreateWebView, Imp>(create),
+            c"@@:@@@@".as_ptr(),
+        );
+        ffi::class_addMethod(
+            class,
+            sel!(webViewDidClose:),
+            std::mem::transmute::<DidClose, Imp>(closed),
+            c"v@:@".as_ptr(),
+        );
+    }
+}
+
+unsafe extern "C-unwind" fn create_web_view(
+    _this: &AnyObject,
+    _cmd: Sel,
+    webview: &AnyObject,
+    config: &WKWebViewConfiguration,
+    action: &AnyObject,
+    features: &AnyObject,
+) -> *mut AnyObject {
+    crate::browser_popup::create(webview, config, action, features)
+        .map_or(std::ptr::null_mut(), Retained::autorelease_return)
+}
+
+unsafe extern "C-unwind" fn web_view_closed(_this: &AnyObject, _cmd: Sel, webview: &AnyObject) {
+    crate::browser_popup::closed(webview);
 }
 
 fn page_origin(frame: &AnyObject) -> String {

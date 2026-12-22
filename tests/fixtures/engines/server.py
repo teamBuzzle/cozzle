@@ -1,4 +1,5 @@
-"""Local site for scripts/check-chromium.sh. Started twice, on two ports, so one page can frame another origin."""
+"""Local site for scripts/check-chromium.sh and scripts/check-popup.sh. Started twice, on two ports, so one page can
+frame or open another origin."""
 
 import http.server
 import sys
@@ -26,6 +27,41 @@ FRAME = """<!doctype html><title>Frame</title><button id="inner">Inner</button>
 <script>navigator.credentials && navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}})
 .then(()=>parent.postMessage("passkey:allowed","*"), e=>parent.postMessage("passkey:"+e.name,"*"));</script>"""
 
+# Opens windows in every way a site does. `http://localhost:OTHER` is another site than `http://127.0.0.1:PORT`.
+POPUP = """<!doctype html><html><head><meta charset="utf-8"><title>Shop</title>
+<style>body{margin:0;font:16px sans-serif} button,a{display:block;width:220px;height:30px;margin:4px}</style></head><body>
+<h1 style="margin:0;height:40px">Shop</h1>
+<button id="signin" onclick="signin('SITE/idp')">Sign in</button>
+<button id="near" onclick="signin('/idp')">Sign in on this site</button>
+<button id="two" onclick="open('/child?1','one','width=300,height=300');open('/child?2','two','width=300,height=300')">Two</button>
+<button id="late" onclick="fetch('/api').then(()=>{w=open('/child?late','late','width=400,height=300')})">After a request</button>
+<button id="blank" onclick="w=open('','blank','width=400,height=300');w.document.body.innerHTML='<p id=made>made here</p>'">Preview</button>
+<button id="many" onclick="got=[];for(let i=0;i<8;i++)got.push(open('/child?m'+i,'m'+i,'width=300,height=300')!==null)">Many</button>
+<form action="/child" method="post" target="posted" onsubmit="w=open('','posted','width=400,height=300')"><button id="post">Post</button></form>
+<a id="opener" href="/child?opener" target="_blank" rel="opener">With opener</a>
+<a id="noopener" href="/child?noopener" target="_blank">Without opener</a>
+<input id="secret"><p id="out"></p>
+<script>
+let w, got = [];
+document.cookie = "shop=1; path=/";
+function signin(url) { w = open(url, "signin", "popup,width=420,height=360"); }
+if (location.search === "?auto") { // Nobody clicked.
+  open("/child?load", "load"); open("/child?popup", "popup", "width=300,height=300");
+  setTimeout(() => open("/child?timer", "timer"), 1500);
+}
+if (location.search === "?framed") // Shows a frame of the site that its pop-up is on.
+  document.body.append(Object.assign(document.createElement("iframe"), { src: "SITE/child?frame" }));
+addEventListener("message", e => { document.getElementById("out").textContent = e.origin + " " + e.data; });
+</script></body></html>"""
+IDP = """<!doctype html><html><head><meta charset="utf-8"><title>Account</title>
+<style>body{margin:24px;font:16px sans-serif} input,button{display:block;margin:8px 0;height:30px;width:240px}</style></head><body>
+<h2>Sign in to Shop</h2><input id="user" autocomplete="username" aria-label="User"><button id="go">Continue</button>
+<script>document.getElementById("go").onclick = () => {
+  window.opener.postMessage("signed in as " + document.getElementById("user").value, "*"); window.close();
+};</script></body></html>"""
+CHILD = """<!doctype html><title>Child</title><p id="has"></p><p id="cookie"></p>
+<script>has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -38,6 +74,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = "<!doctype html><title>Second</title><h1>Second page</h1>"
         elif path == "/frame":
             body = FRAME
+        elif path == "/popup":
+            body = POPUP.replace("SITE", f"http://localhost:{OTHER}")
+        elif path == "/idp":
+            body = IDP
+        elif path == "/child":
+            body = CHILD
         elif path == "/api":
             body, kind = '{"ok":true}', "application/json"
         elif path == "/report.bin":
@@ -59,6 +101,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
 
     def log_message(self, *args):
         pass

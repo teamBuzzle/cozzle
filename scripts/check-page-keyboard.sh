@@ -20,6 +20,7 @@ cat > "$tmp/run.sh" <<RUN
 cd "$tmp/out"
 "$app_cli" browser open about:blank --split > open.txt 2>&1
 touch opened
+( until [ -e close ]; do sleep 0.2; done; "$app_cli" tab close 1 > close.txt 2>&1; touch closed ) &
 stty -icanon -echo
 exec cat > typed.txt
 RUN
@@ -90,4 +91,18 @@ put "latin-only on"
 until_state '.limited == true' "the limit was not seen"
 put "latin-only off"
 until_state '.limited == false' "the limit was still seen"
+# A page that is closed while it has the keyboard leaves it to the window, where composed text is lost.
+put "page-keyboard $at"
+until_state '.responder | test("WebView")' "the page did not get the keyboard again"
+touch "$tmp/out/close"
+until_state '.page == null' "the page was not closed: $(cat "$tmp/out/close.txt" 2> /dev/null)"
+until_state '.responder == "GPUIView"' "nobody took the keyboard of the closed page"
+put "drop-keyboard" "os-key d 2"
+until_state '.responder == "GPUIView"' "the app did not take a keyboard that nobody had"
+n=0
+until typed | grep -q 'sd$'; do
+  n=$((n + 1))
+  [ $n -le 60 ] || fail "the key after that was not typed once"
+  sleep 1
+done
 echo "check-page-keyboard: ok"

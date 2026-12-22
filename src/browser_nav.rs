@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSString, NSURL};
 
@@ -118,7 +118,10 @@ unsafe extern "C-unwind" fn decide(
             let url: Option<Retained<NSURL>> = msg_send![&*request?, URL];
             url?.absoluteString().map(|u| u.to_string())
         });
-        Frame { main, source }
+        // WKNavigationTypeBackForward
+        const BACK_FORWARD: isize = 2;
+        let kind: isize = msg_send![action, navigationType];
+        Frame { main, source, is_new_window: target.is_none(), is_history: kind == BACK_FORWARD }
     };
     FRAME.with_borrow_mut(|f| *f = frame);
     if let Some(original) = DECIDE.get() {
@@ -290,6 +293,16 @@ pub fn go(webview: &AnyObject, back: bool) -> Navigation {
             handle: track(handle),
         }
     }
+}
+
+/// Whether the web view is on its way to another address. A page whose pictures still load is not, unless this system
+/// cannot tell the two apart.
+pub fn is_moving(webview: &AnyObject) -> bool {
+    // SAFETY: WKWebView public API on the main thread.
+    let (next, is_loading): (Option<Retained<NSURL>>, Bool) =
+        unsafe { (msg_send![webview, URL], msg_send![webview, isLoading]) };
+    let next = next.and_then(|url| url.absoluteString()).map(|url| url.to_string()).unwrap_or_default();
+    committed_url(webview).map_or(is_loading.as_bool(), |now| now != next)
 }
 
 /// 실제로 연(commit한) 맨 위 문서의 주소. 같은 문서 안 이동(#, pushState)은 따른다.

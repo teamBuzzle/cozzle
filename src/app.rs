@@ -49,6 +49,8 @@ mod approval;
 mod asks;
 #[path = "browser_ask_view.rs"]
 mod browser_ask_view;
+#[path = "browser_popup_view.rs"]
+mod browser_popup_view;
 #[path = "checkpoints_view.rs"]
 mod checkpoints_view;
 #[path = "cli_access.rs"]
@@ -409,10 +411,6 @@ pub struct CozzleApp {
     /// 설정 > 브라우저의 로그인 정보 묶음.
     logins_panel: Entity<crate::logins_view::LoginsPanel>,
     pub(crate) ssh_panel: Entity<crate::ssh_logins_view::SshPanel>,
-    /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
-    popups: Vec<(usize, usize, String)>,
-    /// 에이전트가 마지막으로 `browser click`한 탭과 그때. 그 누름이 연 새 창은 사용자 화면을 바꾸지 않는다.
-    agent_click: Option<(usize, std::time::Instant)>,
     /// 지난번 그릴 때 보이던 Git 그래프. 새로 보이게 된 그래프만 가져오게 한다.
     shown_graphs: Vec<EntityId>,
     /// 편집기의 충돌 띠에서 새로 연 그래프 탭이 다 읽히면 덩어리별로 볼 파일.
@@ -648,10 +646,13 @@ fn closed_pages<T: 'static>(pages: &mut Vec<WeakEntity<T>>, open: &[EntityId]) -
     pages.iter().filter(|page| !open.contains(&page.entity_id())).filter_map(WeakEntity::upgrade).collect()
 }
 
-/// Ends the shell of a closing tab. Dropping the terminal does not: its engine and shell run on.
-fn end_terminal(tab: &crate::workspace::Tab, cx: &mut App) {
+/// Ends the shell or the linked page of a closing tab. Dropping them does not, or not at once.
+fn end_tab(tab: &crate::workspace::Tab, cx: &mut App) {
     if let Some(terminal) = &tab.terminal {
         terminal.update(cx, |state, cx| state.close(cx));
+    }
+    if let Some(browser) = &tab.browser {
+        browser.update(cx, |browser, cx| browser.end_linked_page(cx));
     }
 }
 
@@ -905,8 +906,6 @@ impl CozzleApp {
             confirm_clear_site_data: false,
             logins_panel: cx.new(|_| crate::logins_view::LoginsPanel::default()),
             ssh_panel: cx.new(|_| crate::ssh_logins_view::SshPanel::default()),
-            popups: Vec::new(),
-            agent_click: None,
             shown_graphs: Vec::new(),
             pending_conflict: None,
             focus: cx.focus_handle(),
@@ -2937,13 +2936,9 @@ impl CozzleApp {
 
     /// Closes the matching tabs without asking.
     fn close_tabs_now(&mut self, workspace: usize, close: impl Fn(usize, usize) -> bool, cx: &mut Context<Self>) {
-        let Some(ws) = self.workspaces.get_mut(workspace) else {
+        let Some(ws) = self.workspaces.get(workspace) else {
             return;
         };
-        let active_id = (workspace == self.active_workspace)
-            .then(|| ws.tabs.get(self.active_tab).map(|t| t.id))
-            .flatten();
-        // 리더를 닫으면 그 에이전트 팀 팀원 탭도 닫는다(tmux_shim).
         let closed: Vec<usize> = ws
             .tabs
             .iter()
@@ -2951,6 +2946,14 @@ impl CozzleApp {
             .filter(|(i, tab)| close(*i, tab.id))
             .map(|(_, tab)| tab.id)
             .collect();
+        self.leave_closing_popup(workspace, &closed);
+        let Some(ws) = self.workspaces.get_mut(workspace) else {
+            return;
+        };
+        let active_id = (workspace == self.active_workspace)
+            .then(|| ws.tabs.get(self.active_tab).map(|t| t.id))
+            .flatten();
+        // The teammates of an agent (tmux_shim) and the pop-ups over a page close with their leader.
         let mut index: usize = 0;
         let mut first_closed = None;
         ws.tabs.retain(|tab| {
@@ -2958,7 +2961,7 @@ impl CozzleApp {
                 && !tab.leader.is_some_and(|leader| closed.contains(&leader));
             if !keep {
                 first_closed.get_or_insert(index);
-                end_terminal(tab, cx);
+                end_tab(tab, cx);
             }
             index += 1;
             keep
@@ -3455,7 +3458,7 @@ impl CozzleApp {
             if let Some(browser) = &tab.browser {
                 browser.update(cx, |b, cx| b.set_shown(false, cx));
             }
-            end_terminal(tab, cx);
+            end_tab(tab, cx);
         }
         self.workspaces.remove(workspace);
         // These hold a position in the list, which has just shifted.
@@ -4973,6 +4976,18 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Browser>> {
+        self.make_browser_from(w, t, None, window, cx)
+    }
+
+    /// `make_browser` for a tab whose page exists already: another page opened it.
+    pub(super) fn make_browser_from(
+        &mut self,
+        w: usize,
+        t: usize,
+        page: Option<crate::browser::LinkedPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Browser>> {
         let settings = self.settings_for(w).browser;
         let tab = self
             .workspaces
@@ -4987,8 +5002,16 @@ impl CozzleApp {
         if self.browser_failed.contains_key(&tab.id) {
             return None;
         }
-        match Browser::open(&settings, tab.browser_session.as_deref(), window, cx) {
+        let is_linked = page.is_some();
+        // Only macOS makes linked pages. Newer compilers see that elsewhere the first arm never runs.
+        #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
+        let made = match page {
+            Some(page) => Browser::adopt(page, &settings, window, cx),
+            None => Browser::open(&settings, tab.browser_session.as_deref(), window, cx),
+        };
+        match made {
             Ok(browser) => {
+                browser.read(cx).set_tab(tab.id);
                 cx.observe(&browser, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(
                     &browser,
@@ -5002,8 +5025,8 @@ impl CozzleApp {
                 cx.subscribe_in(
                     &browser,
                     window,
-                    move |this, _, popup: &crate::browser::Popup, window, cx| {
-                        this.open_popup(opener, popup.0.clone(), window, cx)
+                    move |this, _, event: &crate::browser::PopupEvent, window, cx| {
+                        this.popup_event(opener, event, window, cx)
                     },
                 )
                 .detach();
@@ -5032,6 +5055,10 @@ impl CozzleApp {
                 .detach();
                 tab.browser = Some(browser.clone());
                 self.pages.push(browser.downgrade());
+                // It opens what its opener asked for, which can be nothing at all.
+                if is_linked {
+                    return Some(browser);
+                }
                 let start = settings.start_page.clone();
                 let drawings = std::mem::take(&mut tab.drawings);
                 if let Some(url) = tab.url.take().or(start) {
@@ -5078,11 +5105,15 @@ impl CozzleApp {
                 || self.toast_hides_pages()
                 || (self.updater.read(cx).shown() && !self.update_in_sidebar())
                 || self.asks.iter().any(|a| self.ask_card_shown(a)));
+        self.release_chosen_popups();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
                     let in_view = self.is_shown(w, t);
+                    let panel = self.panel_over(w, t).and_then(|p| ws.tabs[p].browser.as_ref()).map(Entity::downgrade);
                     browser.update(cx, |b, cx| {
+                        b.set_is_panel(tab.leader.is_some(), cx);
+                        b.set_panel(panel, cx);
                         if !in_view {
                             b.close_page_tools();
                         }
@@ -6323,6 +6354,9 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         this.open_tab_here(TabKind::Graph, window, cx)
     }))
     .on_action(cx.listener(|this: &mut A, _: &CloseTab, window, cx| {
+        if let Some(popup) = this.focused_popup(window, cx) {
+            return this.close_popup(popup, window, cx);
+        }
         this.close_tab(this.active_tab, cx);
         this.focus_active(window, cx);
         cx.notify();
@@ -6516,18 +6550,18 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
             browser.update(cx, |b, cx| b.focus_address(window, cx));
         }
     }))
-    .on_action(cx.listener(|this: &mut A, _: &Reload, _, cx| {
-        if let Some(browser) = this.active_browser() {
+    .on_action(cx.listener(|this: &mut A, _: &Reload, window, cx| {
+        if let Some(browser) = this.focused_browser(window, cx) {
             browser.read(cx).reload(cx);
         }
     }))
-    .on_action(cx.listener(|this: &mut A, _: &GoBack, _, cx| {
-        if let Some(browser) = this.active_browser() {
+    .on_action(cx.listener(|this: &mut A, _: &GoBack, window, cx| {
+        if let Some(browser) = this.focused_browser(window, cx) {
             browser.update(cx, |b, cx| b.back(cx));
         }
     }))
-    .on_action(cx.listener(|this: &mut A, _: &GoForward, _, cx| {
-        if let Some(browser) = this.active_browser() {
+    .on_action(cx.listener(|this: &mut A, _: &GoForward, window, cx| {
+        if let Some(browser) = this.focused_browser(window, cx) {
             browser.update(cx, |b, cx| b.forward(cx));
         }
     }))
@@ -8189,12 +8223,14 @@ impl CozzleApp {
         };
 
         if let Some(browser) = &tab.browser {
+            let popup = self.panel_over(self.active_workspace, index).map(|p| ws.tabs[p].id);
             return div()
                 .flex_1()
                 .min_h(px(0.))
                 .flex()
                 .flex_col()
                 .children(self.render_browser_ask(tab.id, cx))
+                .children(popup.and_then(|popup| self.render_browser_ask(popup, cx)))
                 .child(div().flex_1().min_h(px(0.)).child(browser.clone()))
                 .into_any_element();
         }

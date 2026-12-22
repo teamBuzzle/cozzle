@@ -14,6 +14,7 @@
 //! - `os-key letter code` (macOS) a key press put into the app's event queue, with its virtual key code
 //! - `page-keyboard x y` (macOS) make the page there first responder, the step of a click that AppKit leaves out
 //!   while the app is in the background
+//! - `drop-keyboard` (macOS) leave the keyboard to the window itself, as hiding the view that has it does
 //! - `latin-only on|off` (macOS) limit the app to Latin input sources, as a web engine does for a password field
 //! - `load-html url file` (macOS) show the file in the active browser tab as if `url` had served it
 //! - `wait ms` 쉬기
@@ -384,6 +385,8 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("page-keyboard") => native::give_keyboard(at(1)),
                     #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("drop-keyboard") => native::drop_keyboard(),
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("latin-only") => crate::input_method::system::limit_to_ascii(words.get(1) == Some(&"on")),
                     #[cfg(target_os = "macos")]
                     Some("page-click") => {
@@ -557,6 +560,15 @@ mod native {
                 let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![&app, postEvent: &*event, atStart: false];
             }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn drop_keyboard() {
+        let nobody: Option<&AnyObject> = None;
+        if let Some(window) = main_window() {
+            // SAFETY: main thread; nil is a documented argument.
+            let _: bool = unsafe { msg_send![&window, makeFirstResponder: nobody] };
         }
     }
 

@@ -18,6 +18,7 @@ use smol::channel::unbounded;
 use crate::app::key_badge;
 use crate::key_hints::ShownHints;
 use crate::i18n::tr;
+use crate::linked_pages::{self, Page, Refused};
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::theme;
 
@@ -133,13 +134,29 @@ fn page_on_top(page: &objc2::runtime::AnyObject) -> bool {
     unsafe {
         let window: Option<Retained<AnyObject>> = msg_send![page, window];
         let Some(window) = window else { return false };
-        let content: Option<Retained<AnyObject>> = msg_send![&*window, contentView];
+        let at: objc2_foundation::NSPoint = msg_send![&*window, mouseLocationOutsideOfEventStream];
+        is_on_top(&window, page, at)
+    }
+}
+
+/// Whether the topmost view at `at`, in the space of `window`, belongs to `page`.
+#[cfg(target_os = "macos")]
+fn is_on_top(
+    window: &objc2::runtime::AnyObject,
+    page: &objc2::runtime::AnyObject,
+    at: objc2_foundation::NSPoint,
+) -> bool {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    // SAFETY: AppKit calls on the main thread that only read the view tree.
+    unsafe {
+        let content: Option<Retained<AnyObject>> = msg_send![window, contentView];
         let Some(content) = content else { return false };
         // The window's frame view holds the app's views and the native page side by side.
         let frame: Option<Retained<AnyObject>> = msg_send![&*content, superview];
         let root = frame.unwrap_or(content);
         // `hitTest:` takes a point in the superview's space; the root has none, so window space.
-        let at: objc2_foundation::NSPoint = msg_send![&*window, mouseLocationOutsideOfEventStream];
         let hit: Option<Retained<AnyObject>> = msg_send![&*root, hitTest: at];
         hit.is_some_and(|view| msg_send![&*view, isDescendantOf: page])
     }
@@ -213,8 +230,14 @@ enum Notice {
     UserScripts(String),
     /// 운영체제 기본 브라우저로 열 주소.
     External(String),
-    /// 페이지가 새 창(팝업·target=_blank)으로 연 주소. 앱이 새 탭으로 연다.
-    Popup(String),
+    /// The page opened a new window (pop-up, `target=_blank`).
+    Popup(NewWindow),
+    /// More new windows than one page may open; this one was refused.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    PopupRefused { is_reported: bool },
+    /// A window that a page opened called `window.close()`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Closed,
     /// (페이지 origin, 로그인 폼이 보이는지)
     LoginForm(String, bool),
     /// 패스키 요청을 막았다.
@@ -490,10 +513,39 @@ pub struct Navigation {
     request: u64,
 }
 
-/// 페이지가 새 창으로 열려고 한 주소. 앱이 같은 워크스페이스에 새 브라우저 탭으로 연다.
-pub struct Popup(pub String);
+/// A new window a page opened. The app gives it a browser tab in the same workspace.
+pub struct NewWindow {
+    /// The address the page asked for; empty for a blank window.
+    pub url: String,
+    /// The size of a pop-up; None for a plain new tab.
+    pub size: Option<(f32, f32)>,
+    /// The user or an agent acted in the page just before.
+    pub by_user: bool,
+    /// The page itself, already linked to its opener. The app takes it out. None where the engine cannot
+    /// link pages: the tab then opens `url` by itself.
+    pub page: std::cell::Cell<Option<LinkedPage>>,
+}
 
-impl EventEmitter<Popup> for Browser {}
+impl NewWindow {
+    /// A window the app opens as an unlinked tab.
+    #[cfg_attr(all(target_os = "macos", not(chromium)), allow(dead_code))]
+    fn unlinked(url: String) -> Self {
+        Self { url, size: None, by_user: true, page: Default::default() }
+    }
+}
+
+/// What a page did with windows, for the app to act on.
+pub enum PopupEvent {
+    Opened(Box<NewWindow>),
+    Refused,
+    /// This page closed itself.
+    Closed,
+    /// The buttons on the header of a pop-up over its opener.
+    OpenAsTab,
+    CloseClicked,
+}
+
+impl EventEmitter<PopupEvent> for Browser {}
 
 /// 사용자가 열쇠 단추로 저장한 로그인 정보를 채웠다(그 사이트 origin). 앱이 알림 목록에 남긴다.
 pub struct LoginFilled {
@@ -685,9 +737,7 @@ impl DocMarks {
     }
     /// The fill script's answer. Only a clear `ok: false` takes back this fill's mark.
     fn fill_answered(&self, token: u64, answer: &str) {
-        let failed = serde_json::from_str::<serde_json::Value>(answer)
-            .is_ok_and(|v| v["ok"] == serde_json::Value::Bool(false));
-        if failed {
+        if wrote_nothing(answer) {
             let _ = self
                 .filled
                 .compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
@@ -777,6 +827,13 @@ unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
     }
     serde_json::Value::String(description()).to_string()
 }
+
+/// Tells the sign-in capture (login world) that an agent acted in the document.
+#[cfg(script_world)]
+const AGENT_ACTED_SCRIPT: &str = "window.__cozzleAgent = true; 'ok'";
+
+/// A new window this soon after an agent's action in the page counts as opened by the agent.
+const AGENT_WINDOW: Duration = Duration::from_secs(3);
 
 /// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
 /// `script`(에이전트가 보낸 스크립트)면 그 문서가 끝날 때까지 막는다(browser_passkeys.js).
@@ -1088,6 +1145,17 @@ pub struct Browser {
     /// Without a separate script world the filled and eval marks live here, per document.
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
+    page: Rc<Page>,
+    #[cfg(target_os = "macos")]
+    registered: Option<crate::browser_popup::Registered>,
+    /// The page size the opener asked for, when this is a pop-up.
+    popup_size: Option<(f32, f32)>,
+    /// The pop-up drawn over this page.
+    panel: Option<WeakEntity<Browser>>,
+    /// This page is drawn over the page that opened it.
+    is_panel: bool,
+    /// When this page last asked for more new windows than it may open.
+    popup_refused: Option<Instant>,
     /// The web view's load events, for commands that wait for their own load.
     #[cfg(not(target_os = "macos"))]
     loads: Rc<std::cell::RefCell<loads::Loads>>,
@@ -1097,10 +1165,354 @@ pub struct Browser {
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
+    /// When an agent last did something here that can open a window (`expect_agent_window`).
+    agent_opens: Cell<Option<Instant>>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
     _address: Subscription,
+}
+
+/// What the callbacks of a page share with its tab.
+struct Links {
+    notices: smol::channel::Sender<Notice>,
+    inbox: smol::channel::Receiver<Notice>,
+    external_links: Arc<AtomicBool>,
+    file_root: Arc<Mutex<Option<String>>>,
+    page: Rc<Page>,
+    #[cfg(not(script_world))]
+    marks: Arc<DocMarks>,
+    #[cfg(not(script_world))]
+    secret: String,
+}
+
+impl Links {
+    fn new(external_links: bool, page: Rc<Page>) -> Self {
+        let (notices, inbox) = unbounded();
+        Self {
+            notices,
+            inbox,
+            external_links: Arc::new(AtomicBool::new(external_links)),
+            file_root: Arc::default(),
+            page,
+            #[cfg(not(script_world))]
+            marks: Arc::default(),
+            #[cfg(not(script_world))]
+            secret: crate::ipc::token(),
+        }
+    }
+
+    /// Adds cozzle's page scripts and callbacks to a new web view.
+    fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
+        let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
+        let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
+        let (page, moving) = (self.page.clone(), self.page.clone());
+        #[cfg(not(script_world))]
+        let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
+        // The web view's own message channel: everything without script worlds, the page world's
+        // passkey notices on Windows (Linux and macOS have a page world handler for those).
+        #[cfg(any(not(script_world), target_os = "windows"))]
+        let clicks = self.notices.clone();
+        #[cfg(not(script_world))]
+        let secret = self.secret.clone();
+        let builder = builder
+            // wry focuses a new web view by default (WebView2 MoveFocus, GTK grab_focus), which
+            // took the keyboard from the user's pane whenever an agent opened a tab.
+            .with_focused(false)
+            .with_initialization_script(
+                include_str!("browser_runtime.js")
+                    .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
+            )
+            // 패스키 문지기는 iframe에도 넣는다. 에이전트가 프레임을 빌려 건너뛰지 못하게.
+            .with_initialization_script_for_main_only(
+                include_str!("browser_passkeys.js").replace(
+                    "__COZZLE_PASSKEYS__",
+                    if passkeys_available() { "1" } else { "0" },
+                ),
+                false,
+            )
+            // WebMCP `document.modelContext`. 사이트가 도구를 등록하려면 페이지 세계에 있어야 하고,
+            // 같은 origin iframe 도구도 보이게 모든 프레임에 넣는다. 비밀값은 넣지 않는다.
+            .with_initialization_script_for_main_only(
+                include_str!("browser_webmcp.js"),
+                false,
+            );
+        // Without script worlds the private script shares the page world, signs its messages
+        // with a secret, and its keys count as untrusted (`PageKey::trusted`).
+        #[cfg(not(script_world))]
+        let builder = builder
+            .with_initialization_script(private_script(&secret_post(&secret)))
+            .with_ipc_handler(move |request| {
+                let body = request.body();
+                let uri = request.uri().to_string();
+                let notice = match page_message(body, &secret) {
+                    Some(value) => route(&value, &uri, true, Source::Private { trusted: false }),
+                    None => serde_json::from_str(body)
+                        .ok()
+                        .and_then(|value| route(&value, &uri, true, Source::Page)),
+                };
+                if let Some(notice) = notice {
+                    clicks.try_send(notice).ok();
+                }
+            });
+        // On Windows cozzle's script runs in the DevTools world (`browser_world_win`); the
+        // web view's own channel carries only the page world's passkey notices.
+        #[cfg(target_os = "windows")]
+        let builder = builder.with_ipc_handler(move |request| {
+            let notice = serde_json::from_str(request.body()).ok().and_then(|value| {
+                route(&value, &request.uri().to_string(), true, Source::Page)
+            });
+            if let Some(notice) = notice {
+                clicks.try_send(notice).ok();
+            }
+        });
+        // macOS asks `browser_popup::create` instead, which can link the page to its opener.
+        #[cfg(not(target_os = "macos"))]
+        let builder = {
+            let (notices, external) = (self.notices.clone(), self.external_links.clone());
+            builder.with_new_window_req_handler(move |url, _| {
+                if let Some(notice) = new_window(url, external.load(Ordering::Relaxed)) {
+                    notices.try_send(notice).ok();
+                }
+                wry::NewWindowResponse::Deny
+            })
+        };
+        builder
+            .with_navigation_handler(move |url| {
+                let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                #[cfg(target_os = "macos")]
+                let frame = crate::browser_nav::deciding();
+                #[cfg(not(target_os = "macos"))]
+                let frame = Frame::default();
+                if !may_navigate(&url, root.as_deref(), &frame) {
+                    return false;
+                }
+                #[cfg(not(script_world))]
+                nav_marks.navigating();
+                // A frame that moves and a new window leave the document in place.
+                if frame.main && !frame.is_new_window {
+                    moving.allow_move(frame.is_history);
+                }
+                notices.try_send(Notice::Moved).ok();
+                true
+            })
+            .with_on_page_load_handler(move |event, url| {
+                // `Started` is the main frame's commit.
+                if matches!(event, wry::PageLoadEvent::Started) {
+                    // A new document: counted here, synchronously, so no fill can slip between.
+                    #[cfg(not(script_world))]
+                    load_marks.committed();
+                    page.new_document();
+                    loads.try_send(Notice::Committed).ok();
+                }
+                // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
+                // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
+                if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
+                    *load_root.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                loads.try_send(Notice::Moved).ok();
+            })
+            .with_document_title_changed_handler(move |title| {
+                titles.try_send(Notice::Title(title)).ok();
+            })
+            // 내려받기는 운영체제 내려받기 폴더에 둔다(같은 이름이면 번호를 붙인다).
+            .with_download_started_handler(|url, path| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir).ok();
+                }
+                let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+                add_download(&mut list, Download {
+                    url,
+                    path: path.clone(),
+                    ok: None,
+                });
+                true
+            })
+            .with_download_completed_handler(|url, _, ok| {
+                let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(d) = list
+                    .iter_mut()
+                    .rev()
+                    .find(|d| d.url == url && d.ok.is_none())
+                {
+                    d.ok = Some(ok);
+                }
+            })
+    }
+}
+
+/// A page WebKit made inside `window.open`, on its way to the app, which makes its tab.
+#[cfg(target_os = "macos")]
+pub type LinkedPage = dispatch2::MainThreadBound<MadePage>;
+/// The other engines cannot link pages yet.
+#[cfg(not(target_os = "macos"))]
+pub type LinkedPage = std::convert::Infallible;
+
+/// A new window opens in the default browser or a cozzle tab, as the setting says. A window of the system would be
+/// out of reach of the tab strip and of agent commands. macOS links the page to its opener (`open_window`).
+#[cfg(any(chromium, not(target_os = "macos")))]
+fn new_window(url: String, external_links: bool) -> Option<Notice> {
+    let is_web = url.starts_with("https://") || url.starts_with("http://");
+    if is_web && external_links {
+        Some(Notice::External(url))
+    } else if is_web || url == "about:blank" || url.is_empty() {
+        Some(Notice::Popup(NewWindow::unlinked(url)))
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct MadePage {
+    view: wry::WebView,
+    links: Links,
+    registered: crate::browser_popup::Registered,
+    size: Option<(f32, f32)>,
+}
+
+/// Hooks up what wry does not offer: failed loads, cozzle's script worlds and new windows.
+#[cfg(target_os = "macos")]
+fn watch_page(webview: &objc2::runtime::AnyObject, links: &Links) -> crate::browser_popup::Registered {
+    use objc2::Message as _;
+    let (ended, closed) = (links.notices.clone(), links.notices.clone());
+    let (world_notices, popups) = (links.notices.clone(), links.notices.clone());
+    let external = links.external_links.clone();
+    crate::browser_nav::attach(webview, move || {
+        ended.try_send(Notice::PageEnded).ok();
+    });
+    let js = private_script(WORLD_POST);
+    crate::browser_world::install(webview, &js, include_str!("login_capture.js"), move |m| {
+        if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+            world_notices.try_send(notice).ok();
+        }
+    });
+    let weak = objc2::rc::Weak::from_retained(&webview.retain());
+    let (marked, moving) = (weak.clone(), weak.clone());
+    links.page.attach(crate::linked_pages::Engine {
+        address: Box::new(move || {
+            weak.load().and_then(|webview| crate::browser_nav::committed_url(&webview)).unwrap_or_default()
+        }),
+        is_moving: Box::new(move || moving.load().is_some_and(|webview| crate::browser_nav::is_moving(&webview))),
+        mark_agent: Box::new(move |script| {
+            if let Some(webview) = marked.load() {
+                drop(run_script_in(&webview, &agent_mark_script(script)));
+                drop(run_in_world(&webview, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
+            }
+        }),
+    });
+    let page = links.page.clone();
+    let callbacks = crate::browser_popup::Callbacks {
+        open: Box::new(move |asked| open_window(&page, asked, external.load(Ordering::Relaxed), &popups)),
+        closed: Box::new(move || {
+            closed.try_send(Notice::Closed).ok();
+        }),
+    };
+    crate::browser_popup::register(webview, links.page.clone(), callbacks)
+}
+
+/// Makes the page of a new window, or refuses it with None. Runs inside the page's `window.open`, where gpui may
+/// be in use further up the stack, so it leaves the tab to the app (`Browser::adopt`).
+#[cfg(target_os = "macos")]
+fn open_window(
+    opener: &Page,
+    asked: crate::browser_popup::NewPage,
+    external_links: bool,
+    notices: &smol::channel::Sender<Notice>,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::Message as _;
+    use wry::{WebViewBuilderExtMacos as _, WebViewExtMacOS as _};
+    let mtm = objc2::MainThreadMarker::new()?;
+    let url = asked.url;
+    let is_web = url.starts_with("https://") || url.starts_with("http://");
+    // A pop-up stays here also when links go to the default browser: a sign-in answers its opener.
+    if is_web && external_links && !asked.is_popup {
+        notices.try_send(Notice::External(url)).ok();
+        return None;
+    }
+    let is_allowed = url.is_empty() || may_navigate(&url, None, &asked.frame);
+    if !is_allowed {
+        return None;
+    }
+    // WebKit lets pages open windows without a click. Those count like pop-ups.
+    let is_counted = asked.is_popup || !asked.by_user;
+    if !opener.may_open(is_counted) {
+        notices.try_send(Notice::PopupRefused { is_reported: opener.may_report() }).ok();
+        return None;
+    }
+    let parent = asked.opener.downcast_ref::<objc2_app_kit::NSView>()?.window()?;
+    let parent = AppView(gpui_view(&parent)?.downcast::<objc2_app_kit::NSView>().ok()?);
+    // The opener's own controller holds handlers of the same names, and WebKit throws on a second one.
+    // SAFETY: WebKit's public API on the main thread.
+    unsafe { asked.config.setUserContentController(&objc2_web_kit::WKUserContentController::new(mtm)) };
+    let size = asked.is_popup.then(|| popup_size(asked.size));
+    let links = Links::new(external_links, opener.open(is_counted, asked.has_opener));
+    // Out of sight until its tab draws it.
+    let (w, h) = park_size(size.map(|(w, h)| (f64::from(w), f64::from(h))), (0., 0.), (0., 0.), None);
+    let built = keep_focus(None, || {
+        let builder = wry::WebViewBuilder::new().with_webview_configuration(asked.config);
+        links.attach_to(builder).with_bounds(parked_bounds(w, h)).build_as_child(&parent)
+    });
+    let view = match built {
+        Ok(view) => view,
+        Err(error) => {
+            eprintln!("cozzle: browser: could not make the page of a new window: {error}");
+            return None;
+        }
+    };
+    let webview = view.webview();
+    keep_visible_when_covered(&webview);
+    let registered = watch_page(&webview, &links);
+    let object: &objc2::runtime::AnyObject = &webview;
+    let object = object.retain();
+    let page = MadePage { view, links, registered, size };
+    let popup = NewWindow {
+        url,
+        size,
+        by_user: asked.by_user,
+        page: Cell::new(Some(dispatch2::MainThreadBound::new(page, mtm))),
+    };
+    // The opener's tab is gone when this fails, and the page goes with it.
+    notices.try_send(Notice::Popup(popup)).ok()?;
+    Some(object)
+}
+
+/// gpui's view, as the parent wry puts a web view in.
+#[cfg(target_os = "macos")]
+struct AppView(objc2::rc::Retained<objc2_app_kit::NSView>);
+
+#[cfg(target_os = "macos")]
+impl wry::raw_window_handle::HasWindowHandle for AppView {
+    fn window_handle(
+        &self,
+    ) -> Result<wry::raw_window_handle::WindowHandle<'_>, wry::raw_window_handle::HandleError> {
+        use wry::raw_window_handle::{AppKitWindowHandle, WindowHandle};
+        let view = std::ptr::NonNull::from(&*self.0).cast();
+        // SAFETY: the view is retained by self, which the handle borrows.
+        Ok(unsafe { WindowHandle::borrow_raw(AppKitWindowHandle::new(view).into()) })
+    }
+}
+
+/// Smallest and default size of a pop-up's page, and the room its opener keeps around it.
+const POPUP_MIN: (f32, f32) = (320., 240.);
+const POPUP_DEFAULT: (f32, f32) = (500., 600.);
+const POPUP_MARGIN: f32 = 24.;
+
+/// The page size of a pop-up that asked for `asked`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn popup_size(asked: (Option<f32>, Option<f32>)) -> (f32, f32) {
+    let side = |asked: Option<f32>, least: f32, usual: f32| {
+        asked.filter(|side| side.is_finite() && *side > 0.).map_or(usual, |side| side.max(least))
+    };
+    (
+        side(asked.0, POPUP_MIN.0, POPUP_DEFAULT.0),
+        side(asked.1, POPUP_MIN.1, POPUP_DEFAULT.1),
+    )
+}
+
+/// The size of the whole panel of a pop-up over a page area of `area`.
+fn panel_size(page: (f32, f32), area: (f32, f32)) -> (f32, f32) {
+    let room = |side: f32| (side - POPUP_MARGIN).max(0.);
+    (page.0.min(room(area.0)), (page.1 + BAR_HEIGHT).min(room(area.1)))
 }
 
 impl Browser {
@@ -1120,150 +1532,12 @@ impl Browser {
         if crate::cef_runtime::is_usable() {
             return Self::open_chromium(settings, session, window, cx);
         }
-        let (notices, inbox) = unbounded();
-        let titles = notices.clone();
-        // The web view's own message channel: everything without script worlds, the page world's
-        // passkey notices on Windows (Linux and macOS have a page world handler for those).
-        #[cfg(any(not(script_world), target_os = "windows"))]
-        let clicks = notices.clone();
-        let opener = notices.clone();
-        let loads = notices.clone();
-        let ended = notices.clone();
-        #[cfg(page_dialogs)]
-        let dialogs = notices.clone();
-        #[cfg(script_world)]
-        let world_notices = notices.clone();
-        #[cfg(not(script_world))]
-        let secret = crate::ipc::token();
-        let external_links = Arc::new(AtomicBool::new(settings.external_links));
-        let external = external_links.clone();
-        let files = Arc::new(Mutex::new(None::<String>));
-        let (nav_root, load_root) = (files.clone(), files.clone());
-        #[cfg(not(script_world))]
-        let marks = Arc::new(DocMarks::default());
-        #[cfg(not(script_world))]
-        let (load_marks, nav_marks) = (marks.clone(), marks.clone());
+        let links = Links::new(settings.external_links, Page::new());
+        #[cfg(not(target_os = "macos"))]
+        let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
         let view = build_view(
-            move |builder| {
-                let builder = crate::extensions::with_extensions(builder, session)
-                    .with_url("about:blank")
-                    // wry focuses a new web view by default (WebView2 MoveFocus, GTK grab_focus), which
-                    // took the keyboard from the user's pane whenever an agent opened a tab.
-                    .with_focused(false)
-                    .with_initialization_script(
-                        include_str!("browser_runtime.js")
-                            .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
-                    )
-                    // 패스키 문지기는 iframe에도 넣는다. 에이전트가 프레임을 빌려 건너뛰지 못하게.
-                    .with_initialization_script_for_main_only(
-                        include_str!("browser_passkeys.js").replace(
-                            "__COZZLE_PASSKEYS__",
-                            if passkeys_available() { "1" } else { "0" },
-                        ),
-                        false,
-                    )
-                    // WebMCP `document.modelContext`. 사이트가 도구를 등록하려면 페이지 세계에 있어야 하고,
-                    // 같은 origin iframe 도구도 보이게 모든 프레임에 넣는다. 비밀값은 넣지 않는다.
-                    .with_initialization_script_for_main_only(
-                        include_str!("browser_webmcp.js"),
-                        false,
-                    );
-                // Without script worlds the private script shares the page world, signs its messages
-                // with a secret, and its keys count as untrusted (`PageKey::trusted`).
-                #[cfg(not(script_world))]
-                let builder = builder
-                    .with_initialization_script(private_script(&secret_post(&secret)))
-                    .with_ipc_handler(move |request| {
-                        let body = request.body();
-                        let uri = request.uri().to_string();
-                        let notice = match page_message(body, &secret) {
-                            Some(value) => route(&value, &uri, true, Source::Private { trusted: false }),
-                            None => serde_json::from_str(body)
-                                .ok()
-                                .and_then(|value| route(&value, &uri, true, Source::Page)),
-                        };
-                        if let Some(notice) = notice {
-                            clicks.try_send(notice).ok();
-                        }
-                    });
-                // On Windows cozzle's script runs in the DevTools world (`browser_world_win`); the
-                // web view's own channel carries only the page world's passkey notices.
-                #[cfg(target_os = "windows")]
-                let builder = builder.with_ipc_handler(move |request| {
-                    let notice = serde_json::from_str(request.body()).ok().and_then(|value| {
-                        route(&value, &request.uri().to_string(), true, Source::Page)
-                    });
-                    if let Some(notice) = notice {
-                        clicks.try_send(notice).ok();
-                    }
-                });
-                builder
-                    .with_navigation_handler(move |url| {
-                        let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                        #[cfg(target_os = "macos")]
-                        let frame = crate::browser_nav::deciding();
-                        #[cfg(not(target_os = "macos"))]
-                        let frame = Frame::default();
-                        if !may_navigate(&url, root.as_deref(), &frame) {
-                            return false;
-                        }
-                        #[cfg(not(script_world))]
-                        nav_marks.navigating();
-                        notices.try_send(Notice::Moved).ok();
-                        true
-                    })
-                    .with_on_page_load_handler(move |event, url| {
-                        // `Started` is the main frame's commit.
-                        if matches!(event, wry::PageLoadEvent::Started) {
-                            // A new document: counted here, synchronously, so no fill can slip between.
-                            #[cfg(not(script_world))]
-                            load_marks.committed();
-                            loads.try_send(Notice::Committed).ok();
-                        }
-                        // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
-                        // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
-                        if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
-                            *load_root.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        }
-                        loads.try_send(Notice::Moved).ok();
-                    })
-                    .with_document_title_changed_handler(move |title| {
-                        titles.try_send(Notice::Title(title)).ok();
-                    })
-                    // 새 창을 여는 링크·팝업은 설정에 따라 운영체제 브라우저나 cozzle 새 탭에서 연다.
-                    // 따로 뜬 운영체제 창은 탭 줄·에이전트 명령이 닿지 않아 만들지 않는다.
-                    .with_new_window_req_handler(move |url, _| {
-                        let web = url.starts_with("https://") || url.starts_with("http://");
-                        if web && external.load(Ordering::Relaxed) {
-                            opener.try_send(Notice::External(url)).ok();
-                        } else if web || url == "about:blank" || url.is_empty() {
-                            opener.try_send(Notice::Popup(url)).ok();
-                        }
-                        wry::NewWindowResponse::Deny
-                    })
-                    // 내려받기는 운영체제 내려받기 폴더에 둔다(같은 이름이면 번호를 붙인다).
-                    .with_download_started_handler(|url, path| {
-                        if let Some(dir) = path.parent() {
-                            std::fs::create_dir_all(dir).ok();
-                        }
-                        let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
-                        add_download(&mut list, Download {
-                            url,
-                            path: path.clone(),
-                            ok: None,
-                        });
-                        true
-                    })
-                    .with_download_completed_handler(|url, _, ok| {
-                        let mut list = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(d) = list
-                            .iter_mut()
-                            .rev()
-                            .find(|d| d.url == url && d.ok.is_none())
-                        {
-                            d.ok = Some(ok);
-                        }
-                    })
+            |builder| {
+                links.attach_to(crate::extensions::with_extensions(builder, session).with_url("about:blank"))
             },
             session,
             window,
@@ -1272,30 +1546,10 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS as _;
-            let webview = view.raw().webview();
-            crate::browser_nav::attach(&webview, move || {
-                ended.try_send(Notice::PageEnded).ok();
-            });
-            let js = private_script(WORLD_POST);
-            crate::browser_world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
-                if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
-                    world_notices.try_send(notice).ok();
-                }
-            });
-            // The web view starts at 0×0 and gets its real place when first drawn. A tab opened in
-            // the background may never be drawn, so give it a page size outside the window now.
-            let size = window.viewport_size();
-            let (w, h) = park_size(
-                None,
-                (0., 0.),
-                (0., 0.),
-                Some((f64::from(size.width), f64::from(size.height))),
-            );
-            view.set_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(-(w + PARK_GAP), 0.).into(),
-                size: wry::dpi::LogicalSize::new(w, h).into(),
-            })
-            .ok();
+            let registered = watch_page(&view.raw().webview(), &links);
+            let browser = Self::show_new(view, links, None, settings, window, cx);
+            browser.update(cx, |b, _| b.registered = Some(registered));
+            Ok(browser)
         }
         #[cfg(target_os = "windows")]
         {
@@ -1329,33 +1583,104 @@ impl Browser {
             crate::js_dialogs::attach(&webview);
         }
         #[cfg(not(target_os = "macos"))]
-        let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
-        #[cfg(target_os = "windows")]
-        if let Err(error) = watch_loads(&view, &page_loads) {
-            eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
+        {
+            let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+            #[cfg(target_os = "windows")]
+            if let Err(error) = watch_loads(&view, &page_loads) {
+                eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
+            }
+            #[cfg(target_os = "linux")]
+            watch_loads(&view, &page_loads);
+            let browser = Self::with_view(view, links, settings, window, cx);
+            browser.update(cx, |b, _| {
+                b.loads = page_loads;
+                b.session = session.map(str::to_owned);
+            });
+            Ok(browser)
         }
-        #[cfg(target_os = "linux")]
-        watch_loads(&view, &page_loads);
+    }
+
+    /// Gives a page that another one opened its tab.
+    #[cfg(target_os = "macos")]
+    pub fn adopt(
+        page: LinkedPage,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wry::Result<Entity<Self>> {
+        let mtm = objc2::MainThreadMarker::new().ok_or(wry::Error::NotMainThread)?;
+        let MadePage { view, links, registered, size } = page.into_inner(mtm);
+        let view = keep_focus(None, || WebView::new(view, window, cx));
+        let browser = Self::show_new(view, links, size, settings, window, cx);
+        browser.update(cx, |b, _| {
+            b.registered = Some(registered);
+            if size.is_some() {
+                b.device = Device::Fit;
+            }
+        });
+        Ok(browser)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn adopt(
+        page: LinkedPage,
+        _: &BrowserSettings,
+        _: &mut Window,
+        _: &mut App,
+    ) -> wry::Result<Entity<Self>> {
+        match page {}
+    }
+
+    /// `with_view` for a page that nothing has drawn yet. It starts at 0×0 and gets its real place when first
+    /// drawn. A tab opened in the background may never be drawn, so it gets a page size outside the window now.
+    #[cfg(target_os = "macos")]
+    fn show_new(
+        view: WebView,
+        links: Links,
+        size: Option<(f32, f32)>,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let window_size = window.viewport_size();
+        let (w, h) = park_size(
+            size.map(|(w, h)| (f64::from(w), f64::from(h))),
+            (0., 0.),
+            (0., 0.),
+            Some((f64::from(window_size.width), f64::from(window_size.height))),
+        );
+        view.set_bounds(parked_bounds(w, h)).ok();
+        let browser = Self::with_view(view, links, settings, window, cx);
+        browser.update(cx, |b, _| b.popup_size = size);
+        browser
+    }
+
+    fn with_view(
+        view: WebView,
+        links: Links,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        #[cfg(not(script_world))]
+        let marks = links.marks.clone();
+        let Links { notices, inbox, external_links, file_root, page, .. } = links;
         let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
         crate::js_dialogs::watch(browser.read(cx).webview_ptr(cx), move || {
-            dialogs.try_send(Notice::Dialog).ok();
+            notices.try_send(Notice::Dialog).ok();
         });
         browser.update(cx, |b, cx| {
-            b.configure(settings, external_links, files);
+            b.configure(settings, external_links, file_root);
+            b.page = page;
             #[cfg(not(script_world))]
             {
                 b.marks = marks;
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                b.loads = page_loads;
-                b.session = session.map(str::to_owned);
-            }
             cx.notify();
         });
-        Ok(browser)
+        browser
     }
 
     /// `open` with the Chromium engine.
@@ -1498,9 +1823,6 @@ impl Browser {
         #[cfg(page_dialogs)]
         cx.on_release(|this: &mut Self, cx| crate::js_dialogs::forget(this.webview_ptr(cx)))
             .detach();
-        #[cfg(target_os = "macos")]
-        cx.on_release(|this: &mut Self, cx| crate::browser_nav::forget(this.webview_ptr(cx)))
-            .detach();
         #[cfg(target_os = "windows")]
         cx.on_release(|this: &mut Self, cx| {
             let PageView::System(view) = &this.view;
@@ -1583,7 +1905,14 @@ impl Browser {
                             }
                         }
                         Notice::External(url) => cx.open_url(&url),
-                        Notice::Popup(url) => cx.emit(Popup(url)),
+                        Notice::Popup(popup) => cx.emit(PopupEvent::Opened(Box::new(popup))),
+                        Notice::PopupRefused { is_reported } => {
+                            this.popup_refused = Some(Instant::now());
+                            if is_reported {
+                                cx.emit(PopupEvent::Refused);
+                            }
+                        }
+                        Notice::Closed => cx.emit(PopupEvent::Closed),
                         Notice::LoginForm(origin, present) => {
                             this.login_form = present.then(|| this.url(cx));
                             this.logins = if present {
@@ -1665,12 +1994,20 @@ impl Browser {
             design_card: None,
             #[cfg(not(script_world))]
             marks: Default::default(),
+            page: Page::new(),
+            #[cfg(target_os = "macos")]
+            registered: None,
+            popup_size: None,
+            panel: None,
+            is_panel: false,
+            popup_refused: None,
             #[cfg(not(target_os = "macos"))]
             loads: Default::default(),
             #[cfg(not(target_os = "macos"))]
             session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
+            agent_opens: Cell::new(None),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -1709,8 +2046,7 @@ impl Browser {
     /// unless that happened too often lately: a page that keeps ending its process would loop.
     fn restore_lost_page(&mut self, cx: &mut Context<Self>) {
         let ended = std::mem::take(&mut self.page_ended);
-        let page = self.page_url(cx);
-        if !should_restore(ended, &page, self.loading(cx), &self.last_url) {
+        if !self.lost_page(ended, self.loading(cx), cx) {
             return;
         }
         if !may_reload_lost_page(&mut self.lost_reloads, std::time::Instant::now()) {
@@ -1719,6 +2055,12 @@ impl Browser {
         }
         let url = self.last_url.clone();
         self.navigate(&url, cx);
+    }
+
+    /// Whether the tab should open `last_url` again. A linked page can be blanked by another one, which is no loss.
+    fn lost_page(&self, ended: bool, loading: bool, cx: &App) -> bool {
+        let is_blank_on_purpose = self.page.is_linked() && !ended;
+        !is_blank_on_purpose && should_restore(ended, &self.page_url(cx), loading, &self.last_url)
     }
 
     /// The web view sends no notice when a load ends, so redraw until it has.
@@ -1739,8 +2081,7 @@ impl Browser {
 
     pub fn reload(&self, cx: &App) -> Navigation {
         // After its page process ended the tab holds about:blank, and reloading that shows nothing.
-        let page = self.page_url(cx);
-        if should_restore(false, &page, false, &self.last_url) {
+        if self.lost_page(false, false, cx) {
             return self.load(&self.last_url, cx);
         }
         #[cfg(target_os = "macos")]
@@ -1777,9 +2118,6 @@ impl Browser {
 
     /// Runs JavaScript in the page and answers with its result as JSON text.
     pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
-        let (sender, receiver) = smol::channel::bounded(1);
-        // 웹뷰 라이브러리의 콜백은 결과를 JSON으로 못 바꾸면(NaN·날짜·순환 객체 등) 패닉해 앱을 끈다.
-        // macOS에서는 결과를 직접 받아 어떤 값이든 안전하게 JSON 글로 바꾼다.
         #[cfg(target_os = "macos")]
         {
             let webview = match &self.view {
@@ -1787,28 +2125,11 @@ impl Browser {
                 #[cfg(chromium)]
                 PageView::Chromium(page) => return page.eval(js),
             };
-            let block = block2::RcBlock::new(
-                move |result: *mut objc2::runtime::AnyObject,
-                      _error: *mut objc2::runtime::AnyObject| {
-                    // SAFETY: WebKit이 넘긴 결과 객체를 메인 스레드에서 읽기만 한다.
-                    let text = unsafe { result.as_ref() }
-                        .map(|v| unsafe { js_value_json(v) })
-                        .unwrap_or_default();
-                    sender.try_send(text).ok();
-                },
-            );
-            // SAFETY: WKWebView 공개 API를 메인 스레드에서 부른다.
-            unsafe {
-                let _: () = objc2::msg_send![
-                    &*webview,
-                    evaluateJavaScript: &*objc2_foundation::NSString::from_str(js),
-                    completionHandler: &*block
-                ];
-            }
-            receiver
+            run_script_in(&webview, js)
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let (sender, receiver) = smol::channel::bounded(1);
             let sent = match &self.view {
                 PageView::System(view) => {
                     view.read(cx)
@@ -2026,6 +2347,42 @@ impl Browser {
         self.marks.mark_scripted();
     }
 
+    /// Asks to run an agent's script or page tool here. Refused when a login was filled where it could read it
+    /// through a linked page; `filled_check` tells about this page's own document.
+    pub fn start_script(&self) -> Result<linked_pages::Script, linked_pages::Refused> {
+        self.page.start_script()
+    }
+
+    /// Runs an agent's script that `start_script` allowed.
+    pub fn eval_agent(&self, js: &str, script: linked_pages::Script, cx: &App) -> smol::channel::Receiver<String> {
+        let answer = self.eval(js, cx);
+        let (sender, receiver) = smol::channel::bounded(1);
+        let too_long = cx.background_executor().timer(ANSWER_LIMIT);
+        cx.spawn(async move |_| {
+            if let Some(text) = script_answer(answer, script, too_long).await {
+                sender.try_send(text).ok();
+            }
+        })
+        .detach();
+        receiver
+    }
+
+    /// Ends a linked page together with its tab (`browser_popup::Registered`).
+    pub fn end_linked_page(&mut self, cx: &App) {
+        #[cfg(target_os = "macos")]
+        if self.page.is_linked() {
+            crate::js_dialogs::forget(self.webview_ptr(cx));
+            drop(self.registered.take());
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
+    }
+
+    /// Tells the page its tab id, which errors about linked pages name.
+    pub fn set_tab(&self, tab: usize) {
+        self.page.set_tab(tab);
+    }
+
     /// 지금 문서에 로그인 정보를 채웠는지(답: JSON `true`/`false`). 채운 문서에서는 칸 값을 읽을 수 있는
     /// 명령을 막는다. 표시는 문서마다라 새 문서를 열면 풀린다(시간이 지나도 풀리지 않는다).
     /// `scripted`(곧 `browser eval`을 돌림)면 같은 스크립트 안에서 eval 표시를 먼저 적고 채움 여부를 읽는다.
@@ -2098,7 +2455,22 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            Ok(self.eval_isolated(&fill_script(origin, fill, submit), cx))
+            // The script itself refuses a document an agent ran a script in. This is about the linked pages.
+            let started = self.page.start_fill().map_err(|refused| match refused {
+                Refused::Busy => tr("logins.error.busy").to_owned(),
+                Refused::Linked(tabs) => crate::i18n::tr_args("logins.error.linked_scripted", &[("tabs", &tabs)]),
+                Refused::Alone => tr("logins.error.scripted").to_owned(),
+            })?;
+            let answer = self.eval_isolated(&fill_script(origin, fill, submit), cx);
+            let (sender, receiver) = smol::channel::bounded(1);
+            let too_long = cx.background_executor().timer(ANSWER_LIMIT);
+            cx.spawn(async move |_| {
+                if let Some(text) = fill_answer(answer, started, too_long).await {
+                    sender.try_send(text).ok();
+                }
+            })
+            .detach();
+            Ok(receiver)
         }
     }
 
@@ -2177,70 +2549,12 @@ impl Browser {
         name: &'static str,
         cx: &App,
     ) -> smol::channel::Receiver<String> {
-        use objc2::rc::Retained;
-        use objc2::runtime::{AnyClass, AnyObject};
-        use objc2_foundation::NSString;
         let webview = match &self.view {
             PageView::System(view) => webview(view, cx),
             #[cfg(chromium)]
             PageView::Chromium(page) => return page.eval_in_world(js, name),
         };
-        let (sender, receiver) = smol::channel::bounded(1);
-        let fail = |e: &str| serde_json::json!({ "ok": false, "error": e }).to_string();
-        let Some(class) = AnyClass::get(c"WKContentWorld") else {
-            sender
-                .try_send(fail(
-                    "이 macOS는 따로 떨어진 스크립트 세계를 지원하지 않습니다",
-                ))
-                .ok();
-            return receiver;
-        };
-        // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
-        unsafe {
-            // 세계를 놓으면 WebKit이 그 세계의 전역(채움·eval 표시)을 버리므로 앱이 끝날 때까지 붙잡아 둔다.
-            thread_local! {
-                static WORLDS: std::cell::RefCell<Vec<(&'static str, Retained<AnyObject>)>> =
-                    const { std::cell::RefCell::new(Vec::new()) };
-            }
-            let world: Retained<AnyObject> = WORLDS.with(|w| {
-                let mut worlds = w.borrow_mut();
-                if let Some((_, world)) = worlds.iter().find(|(n, _)| *n == name) {
-                    return world.clone();
-                }
-                let world: Retained<AnyObject> =
-                    objc2::msg_send![class, worldWithName: &*NSString::from_str(name)];
-                worlds.push((name, world.clone()));
-                world
-            });
-            let block =
-                block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
-                    let text = match (result.as_ref(), error.as_ref()) {
-                        (Some(result), _) => {
-                            // 설명이 없는 객체도 있어 Option으로 받는다(없으면 패닉해 앱이 끝난다).
-                            let text: Option<Retained<NSString>> =
-                                objc2::msg_send![result, description];
-                            text.map(|t| t.to_string()).unwrap_or_default()
-                        }
-                        (None, Some(error)) => {
-                            let text: Option<Retained<NSString>> =
-                                objc2::msg_send![error, localizedDescription];
-                            let text = text.map(|t| t.to_string()).unwrap_or_default();
-                            fail(&format!("채우기 스크립트가 실패했습니다: {text}"))
-                        }
-                        (None, None) => fail("채우기 스크립트가 답하지 않았습니다"),
-                    };
-                    sender.try_send(text).ok();
-                });
-            let frame: Option<&AnyObject> = None;
-            let _: () = objc2::msg_send![
-                &*webview,
-                evaluateJavaScript: &*NSString::from_str(js),
-                inFrame: frame,
-                inContentWorld: &*world,
-                completionHandler: &*block
-            ];
-        }
-        receiver
+        run_in_world(&webview, js, name)
     }
 
     /// 사용자가 열쇠 단추로 고른 로그인을 이 페이지 폼에 채운다(제출은 사용자가 한다).
@@ -2319,7 +2633,23 @@ impl Browser {
         self.run_script(&agent_mark_script(script), cx);
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
         #[cfg(script_world)]
-        drop(self.eval_isolated("window.__cozzleAgent = true; 'ok'", cx));
+        drop(self.eval_isolated(AGENT_ACTED_SCRIPT, cx));
+        self.page.mark_agent_in_linked(script);
+    }
+
+    /// An agent is about to act in the page, which can open a window.
+    pub fn expect_agent_window(&self) {
+        self.agent_opens.set(Some(Instant::now()));
+    }
+
+    /// Whether a window that opens now is an agent's doing.
+    pub fn agent_opens_windows(&self) -> bool {
+        self.agent_opens.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
+    }
+
+    /// Whether the page was refused a new window since `at`.
+    pub fn popup_refused_since(&self, at: Instant) -> bool {
+        self.popup_refused.is_some_and(|refused| refused >= at)
     }
 
     /// An agent is about to move the tab or answer its dialog. The next page is then no sign that the
@@ -2841,8 +3171,14 @@ impl Browser {
     /// 지금 문서의 주소. 아직 열고 있는(commit 전) 주소가 아니라 실제로 보이는 문서의 주소이고,
     /// 같은 문서 안 이동(#, pushState)은 따른다. 열던 이동이 취소·실패해도 주소가 앞서가지 않는다.
     /// When the web view reports no address (its page process ended), the last address it reported.
+    /// A linked page is the exception: another page can blank it and write its own content, which must never
+    /// show under the address that was there before.
     pub fn url(&self, cx: &App) -> String {
-        shown_url(self.page_url(cx), &self.last_url)
+        let page = self.page_url(cx);
+        if self.page.is_linked() && !self.page_ended {
+            return page;
+        }
+        shown_url(page, &self.last_url)
     }
 
     /// The address the web view reports, empty when it has none.
@@ -3154,7 +3490,54 @@ impl Browser {
             "page_tools": self.page_tools.dump(),
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
+            "panel": self.is_panel,
+            "header": crate::linked_pages::shown_origin(&self.url(cx)),
+            "near_script": self.page.is_near_script(),
+            "moving": self.page.is_moving(),
+            "on_top": self.is_on_top_at_center(cx),
+            "under_overlay": self.is_under_overlay(cx),
         })
+    }
+
+    /// Whether a press on the middle of the page would count as one on it (`user_pressed`).
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    fn is_on_top_at_center(&self, cx: &App) -> Option<bool> {
+        let page = self.native_view(cx)?;
+        let frame = page.convertRect_toView(page.bounds(), None);
+        let center = objc2_foundation::NSPoint::new(
+            frame.origin.x + frame.size.width / 2.,
+            frame.origin.y + frame.size.height / 2.,
+        );
+        Some(is_on_top(&*page.window()?, &page, center))
+    }
+
+    /// Whether the view with cozzle's menus and request cards lies above the page. A press cannot tell in a window
+    /// that is covered: gpui passes that view its hitboxes only with a presented frame.
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    fn is_under_overlay(&self, cx: &App) -> Option<bool> {
+        let overlay = objc2::runtime::AnyClass::get(c"GPUIOverlayView")?;
+        let mut view = self.native_view(cx)?;
+        loop {
+            // SAFETY: main thread; only reads the view tree.
+            let parent = unsafe { view.superview() }?;
+            // Bottom to top.
+            let siblings = parent.subviews();
+            let is_overlay = |view: &objc2_app_kit::NSView| objc2_foundation::NSObjectProtocol::isKindOfClass(view, overlay);
+            if let Some(above) = siblings.iter().position(|sibling| is_overlay(&sibling)) {
+                return Some(siblings.iter().position(|sibling| sibling == view)? < above);
+            }
+            view = parent;
+        }
+    }
+
+    #[cfg(all(debug_assertions, not(target_os = "macos")))]
+    fn is_on_top_at_center(&self, _: &App) -> Option<bool> {
+        None
+    }
+
+    #[cfg(all(debug_assertions, not(target_os = "macos")))]
+    fn is_under_overlay(&self, _: &App) -> Option<bool> {
+        None
     }
 
     /// 운영체제 웹뷰의 실제 자리(창 왼쪽 위 원점, [x, y, 너비, 높이])와 숨김. gpui가 아는 자리와 어긋나는지 본다.
@@ -3702,100 +4085,18 @@ impl Browser {
 
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_panel {
+            return self.render_panel(cx);
+        }
         let hints = self.hints;
         // Shown so Reload visibly does something even when the same page comes back at once.
         let loading = self.loading(cx);
         if loading {
             self.redraw_while_loading(cx);
         }
-        let button = |id: &'static str, name: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .relative()
-                .size(px(28.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .hover(|s| s.bg(theme::selection()))
-                .tooltip(crate::app::tip(label))
-                .child(
-                    svg()
-                        .path(format!("icons/{name}.svg"))
-                        .size(px(15.))
-                        .text_color(theme::text_secondary()),
-                )
-                .children(hints.and_then(|held| key_badge(label, held)))
-        };
-
-        // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
-        let (area_w, area_h) = self.area.get();
-        let frame = match self.device.size() {
-            Some(device) if area_w > 0. => {
-                let (scale, w, h) = fit(device, (area_w, area_h));
-                self.apply_zoom(scale as f64 * self.base_zoom, cx);
-                self.page_frame().w(px(w)).h(px(h))
-            }
-            _ => {
-                self.apply_zoom(self.base_zoom, cx);
-                self.page_frame().size_full()
-            }
-        };
-        // A hitbox cursor never shows here: GPUI's window composition hides every hitbox under
-        // the native page from hover, so the app would fall back to an arrow. Ask for the page's
-        // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
-        let cursor = self.cursor;
-        #[cfg(target_os = "macos")]
-        let page = self.native_view(cx);
-        // The system web view is told by its `WebFrame`.
-        #[cfg(chromium)]
-        if let PageView::Chromium(page) = &self.view {
-            page.set_dark(gpui_cn::ActiveTheme::theme(&**cx).is_dark());
-        }
-        let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
-            #[cfg(target_os = "macos")]
-            let page_on_top = page.as_deref().is_some_and(|page| page_on_top(page));
-            #[cfg(not(target_os = "macos"))]
-            let page_on_top = true;
-            mouse_on_page(bounds, at, page_on_top)
-        };
-        let frame = frame.child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let painted_on_page = on_page(bounds, window.mouse_position());
-                    if painted_on_page {
-                        window.set_window_cursor_style(cursor);
-                    }
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-                        if phase == DispatchPhase::Bubble
-                            && on_page(bounds, event.position) != painted_on_page
-                        {
-                            window.refresh();
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size_full(),
-        );
-        let area = self.area.clone();
-        let entity = cx.entity().downgrade();
-        let measure = canvas(
-            move |bounds, window, _| {
-                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                if area.get() != size {
-                    area.set(size);
-                    // 크기가 바뀌면 다음 프레임에 다시 맞춘다.
-                    window.refresh();
-                }
-                let _ = &entity;
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
+        let button = |id, name, label| toolbar_button(id, name, label, hints);
+        let page = self.page_area(cx);
+        let area_w = self.area.get().0;
 
         // 기기 고르기는 주소 줄 안에 펼친다. 페이지 위에 띄우면 운영체제 웹뷰가 덮어 버린다.
         let device_choices = self.device_menu.then(|| {
@@ -3828,11 +4129,6 @@ impl Render for Browser {
                 }))
         });
 
-        #[cfg(page_dialogs)]
-        let dialog = self.dialog_view(cx);
-        #[cfg(not(page_dialogs))]
-        let dialog: Option<Stateful<Div>> = None;
-        let design_card = self.design_view(cx);
         let tools_badge = self.page_tools_badge(area_w, cx);
 
         div()
@@ -3994,80 +4290,383 @@ impl Render for Browser {
                         })),
                     ),
             )
-            .children(self.passkey_notice.map(|block| {
-                div()
-                    .h(px(32.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .bg(theme::selection())
-                    .text_size(px(12.))
-                    .child(
-                        svg()
-                            .path("icons/key.svg")
-                            .size(px(14.))
-                            .flex_shrink_0()
-                            .text_color(theme::text_secondary()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child(block.message()),
-                    )
-                    .child(
-                        div()
-                            .id("passkey-external")
-                            .flex_shrink_0()
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(6.))
-                            .bg(theme::accent())
-                            .text_color(theme::text())
-                            .font_weight(FontWeight::MEDIUM)
-                            .hover(|s| s.opacity(0.9))
-                            .child(tr("browser.passkey.open_external"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let url = this.url(cx);
-                                if url.starts_with("https://") || url.starts_with("http://") {
-                                    cx.open_url(&url);
-                                }
-                                this.passkey_notice = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        button("passkey-dismiss", "x", tr("browser.tip.dismiss")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.passkey_notice = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-            }))
-            .children(self.render_save_offer(cx))
-            .children(self.login_ask_view(cx))
-            .children(dialog)
-            .children(design_card)
-            .children(self.page_tools_list(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(self.device != Device::Fit, |d| d.bg(theme::tab_strip()))
-                    .child(measure)
-                    .child(frame),
-            )
+            .children(self.bars(cx))
+            .child(page)
     }
+}
+
+impl Browser {
+    /// What shows between the address bar, or the header of a pop-up, and the page. Never over the page, which
+    /// could then pass for cozzle.
+    fn bars(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        #[cfg(page_dialogs)]
+        let dialog = self.dialog_view(cx);
+        #[cfg(not(page_dialogs))]
+        let dialog: Option<Stateful<Div>> = None;
+        let bars = [
+            self.passkey_view(cx).map(IntoElement::into_any_element),
+            self.render_save_offer(cx).map(IntoElement::into_any_element),
+            self.login_ask_view(cx).map(IntoElement::into_any_element),
+            dialog.map(IntoElement::into_any_element),
+            self.design_view(cx).map(IntoElement::into_any_element),
+            self.page_tools_list(cx).map(IntoElement::into_any_element),
+        ];
+        bars.into_iter().flatten().collect()
+    }
+
+    fn passkey_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let block = self.passkey_notice?;
+        Some(
+            div()
+                .h(px(32.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .border_b_1()
+                .border_color(theme::border())
+                .bg(theme::selection())
+                .text_size(px(12.))
+                .child(
+                    svg()
+                        .path("icons/key.svg")
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .text_color(theme::text_secondary()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(block.message()),
+                )
+                .child(
+                    div()
+                        .id("passkey-external")
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(theme::accent())
+                        .text_color(theme::text())
+                        .font_weight(FontWeight::MEDIUM)
+                        .hover(|s| s.opacity(0.9))
+                        .child(tr("browser.passkey.open_external"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let url = this.url(cx);
+                            if url.starts_with("https://") || url.starts_with("http://") {
+                                cx.open_url(&url);
+                            }
+                            this.passkey_notice = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    toolbar_button("passkey-dismiss", "x", tr("browser.tip.dismiss"), self.hints).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.passkey_notice = None;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        )
+    }
+
+    /// The page in the space it has, with its pop-up over it.
+    fn page_area(&mut self, cx: &mut Context<Self>) -> Div {
+        // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
+        let (area_w, area_h) = self.area.get();
+        let frame = match self.device.size() {
+            Some(device) if area_w > 0. => {
+                let (scale, w, h) = fit(device, (area_w, area_h));
+                self.apply_zoom(scale as f64 * self.base_zoom, cx);
+                self.page_frame().w(px(w)).h(px(h))
+            }
+            _ => {
+                self.apply_zoom(self.base_zoom, cx);
+                self.page_frame().size_full()
+            }
+        };
+        // A hitbox cursor never shows here: GPUI's window composition hides every hitbox under
+        // the native page from hover, so the app would fall back to an arrow. Ask for the page's
+        // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
+        let cursor = self.cursor;
+        #[cfg(target_os = "macos")]
+        let page = self.native_view(cx);
+        // The system web view is told by its `WebFrame`.
+        #[cfg(chromium)]
+        if let PageView::Chromium(page) = &self.view {
+            page.set_dark(gpui_cn::ActiveTheme::theme(&**cx).is_dark());
+        }
+        let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
+            #[cfg(target_os = "macos")]
+            let page_on_top = page.as_deref().is_some_and(|page| page_on_top(page));
+            #[cfg(not(target_os = "macos"))]
+            let page_on_top = true;
+            mouse_on_page(bounds, at, page_on_top)
+        };
+        let frame = frame.child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let painted_on_page = on_page(bounds, window.mouse_position());
+                    if painted_on_page {
+                        window.set_window_cursor_style(cursor);
+                    }
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                        if phase == DispatchPhase::Bubble
+                            && on_page(bounds, event.position) != painted_on_page
+                        {
+                            window.refresh();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+        let area = self.area.clone();
+        let entity = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if area.get() != size {
+                    area.set(size);
+                    // 크기가 바뀌면 다음 프레임에 다시 맞춘다.
+                    window.refresh();
+                }
+                let _ = &entity;
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        let panel = self.panel.as_ref().and_then(WeakEntity::upgrade).and_then(|panel| {
+            let (w, h) = panel_size(panel.read(cx).popup_size?, (area_w, area_h));
+            Some(div().absolute().w(px(w)).h(px(h)).child(panel))
+        });
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(self.device != Device::Fit, |d| d.bg(theme::tab_strip()))
+            .child(measure)
+            .child(frame)
+            .children(panel)
+    }
+
+    /// This page as a pop-up over its opener: a header with its real address instead of the address bar.
+    ///
+    /// The page itself must never go into a `deferred` element. gpui puts a page that is drawn there above all of
+    /// cozzle's own drawing, so it would cover request cards and menus. Drawn like any page, it lies above its
+    /// opener, because its view is newer. The header and the border are `deferred` to be above the opener's page.
+    fn render_panel(&mut self, cx: &mut Context<Self>) -> Div {
+        let origin = crate::linked_pages::shown_origin(&self.url(cx));
+        let page = self.page_area(cx);
+        let header = div()
+            .h(px(BAR_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .pl(px(12.))
+            .pr(px(4.))
+            .border_b_1()
+            .border_color(theme::border())
+            // Cut at the start, so the part that names the site always shows.
+            .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_ellipsis_start().child(origin))
+            .child(
+                toolbar_button("popup-as-tab", "external-link", tr("browser.popup.as_tab"), None)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PopupEvent::OpenAsTab))),
+            )
+            .child(
+                toolbar_button("popup-close", "x", tr("browser.popup.close"), None)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PopupEvent::CloseClicked))),
+            );
+        let top = div().occlude().flex_shrink_0().bg(theme::background()).child(header).children(self.bars(cx));
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(deferred(top))
+            .child(page)
+            .child(deferred(div().absolute().inset_0().border_1().border_color(theme::border())))
+    }
+
+    /// The pop-up to draw over this page.
+    pub fn set_panel(&mut self, panel: Option<WeakEntity<Browser>>, cx: &mut Context<Self>) {
+        if self.panel != panel {
+            self.panel = panel;
+            cx.notify();
+        }
+    }
+
+    /// Draws this page as a pop-up over its opener, or as a tab of its own.
+    pub fn set_is_panel(&mut self, is_panel: bool, cx: &mut Context<Self>) {
+        if self.is_panel != is_panel {
+            self.is_panel = is_panel;
+            cx.notify();
+        }
+    }
+
+    /// Whether the app's focus is on this page or its bars.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    /// Whether the user types into the page itself.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.has_focus(window, cx)
+            && let Some(page) = self.native_view(cx)
+            && let Some(responder) = page.window().and_then(|window| window.firstResponder())
+        {
+            return page_of(&responder).is_some_and(|holder| *holder == *page);
+        }
+        let _ = (window, cx);
+        false
+    }
+
+    /// Gives the page the keyboard. Only for a page that takes over from one that had it (`has_keyboard`), so
+    /// nobody loses the terminal they type in.
+    pub fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        #[cfg(target_os = "macos")]
+        if let Some(page) = self.native_view(cx)
+            && let Some(window) = page.window()
+        {
+            let _allow = AllowFocus::new();
+            window.makeFirstResponder(Some(&page));
+        }
+    }
+}
+
+fn toolbar_button(
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    hints: Option<ShownHints>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .size(px(28.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .hover(|s| s.bg(theme::selection()))
+        .tooltip(crate::app::tip(label))
+        .child(
+            svg()
+                .path(format!("icons/{name}.svg"))
+                .size(px(15.))
+                .text_color(theme::text_secondary()),
+        )
+        .children(hints.and_then(|held| key_badge(label, held)))
+}
+
+/// Runs JavaScript in the page of `webview` and answers with its result as JSON text. The web view library panics,
+/// which ends the app, on a result that is no JSON (NaN, dates, circular objects), so the result is read here.
+#[cfg(target_os = "macos")]
+fn run_script_in(webview: &objc2::runtime::AnyObject, js: &str) -> smol::channel::Receiver<String> {
+    let (sender, receiver) = smol::channel::bounded(1);
+    let block = block2::RcBlock::new(
+        move |result: *mut objc2::runtime::AnyObject,
+              _error: *mut objc2::runtime::AnyObject| {
+            // SAFETY: WebKit이 넘긴 결과 객체를 메인 스레드에서 읽기만 한다.
+            let text = unsafe { result.as_ref() }
+                .map(|v| unsafe { js_value_json(v) })
+                .unwrap_or_default();
+            sender.try_send(text).ok();
+        },
+    );
+    // SAFETY: WKWebView 공개 API를 메인 스레드에서 부른다.
+    unsafe {
+        let _: () = objc2::msg_send![
+            webview,
+            evaluateJavaScript: &*objc2_foundation::NSString::from_str(js),
+            completionHandler: &*block
+        ];
+    }
+    receiver
+}
+
+/// Runs `js` in the top-level document of the script world `name`.
+#[cfg(target_os = "macos")]
+fn run_in_world(
+    webview: &objc2::runtime::AnyObject,
+    js: &str,
+    name: &'static str,
+) -> smol::channel::Receiver<String> {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+    let (sender, receiver) = smol::channel::bounded(1);
+    let fail = |e: &str| serde_json::json!({ "ok": false, "error": e }).to_string();
+    let Some(class) = AnyClass::get(c"WKContentWorld") else {
+        sender
+            .try_send(fail(
+                "이 macOS는 따로 떨어진 스크립트 세계를 지원하지 않습니다",
+            ))
+            .ok();
+        return receiver;
+    };
+    // SAFETY: WKContentWorld·WKWebView 공개 API(macOS 11+)이고 메인 스레드에서 부른다.
+    unsafe {
+        // 세계를 놓으면 WebKit이 그 세계의 전역(채움·eval 표시)을 버리므로 앱이 끝날 때까지 붙잡아 둔다.
+        thread_local! {
+            static WORLDS: std::cell::RefCell<Vec<(&'static str, Retained<AnyObject>)>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let world: Retained<AnyObject> = WORLDS.with(|w| {
+            let mut worlds = w.borrow_mut();
+            if let Some((_, world)) = worlds.iter().find(|(n, _)| *n == name) {
+                return world.clone();
+            }
+            let world: Retained<AnyObject> =
+                objc2::msg_send![class, worldWithName: &*NSString::from_str(name)];
+            worlds.push((name, world.clone()));
+            world
+        });
+        let block =
+            block2::RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
+                let text = match (result.as_ref(), error.as_ref()) {
+                    (Some(result), _) => {
+                        // 설명이 없는 객체도 있어 Option으로 받는다(없으면 패닉해 앱이 끝난다).
+                        let text: Option<Retained<NSString>> =
+                            objc2::msg_send![result, description];
+                        text.map(|t| t.to_string()).unwrap_or_default()
+                    }
+                    (None, Some(error)) => {
+                        let text: Option<Retained<NSString>> =
+                            objc2::msg_send![error, localizedDescription];
+                        let text = text.map(|t| t.to_string()).unwrap_or_default();
+                        fail(&format!("채우기 스크립트가 실패했습니다: {text}"))
+                    }
+                    (None, None) => fail("채우기 스크립트가 답하지 않았습니다"),
+                };
+                sender.try_send(text).ok();
+            });
+        let frame: Option<&AnyObject> = None;
+        let _: () = objc2::msg_send![
+            webview,
+            evaluateJavaScript: &*NSString::from_str(js),
+            inFrame: frame,
+            inContentWorld: &*world,
+            completionHandler: &*block
+        ];
+    }
+    receiver
 }
 
 #[cfg(target_os = "macos")]
@@ -4085,7 +4684,7 @@ pub(crate) fn build_view(
     window: &mut Window,
     cx: &mut App,
 ) -> wry::Result<WebView> {
-    use wry::WebViewBuilderExtDarwin as _;
+    use wry::{WebViewBuilderExtDarwin as _, WebViewExtMacOS as _};
     let builder = match session {
         Some(name) => {
             // wry quietly uses the default store where named stores are missing, which would
@@ -4100,7 +4699,7 @@ pub(crate) fn build_view(
     };
     crate::browser_data::restore_session_cookies(session);
     let view = keep_focus(None, || WebView::build(configure(builder), window, cx))?;
-    keep_visible_when_covered(&view);
+    keep_visible_when_covered(&view.raw().webview());
     Ok(view)
 }
 
@@ -4317,27 +4916,12 @@ fn release_page_buttons(
 ) {
     use objc2::msg_send;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Bool};
-    let Some(gpui) = AnyClass::get(c"GPUIView") else {
+    use objc2::runtime::AnyObject;
+    let Some(view) = gpui_view(window) else {
         return;
     };
-    // SAFETY: main thread; reads the window's views and builds mouse events for that window.
+    // SAFETY: main thread; builds mouse events for that window.
     unsafe {
-        let content: Option<Retained<AnyObject>> = msg_send![window, contentView];
-        let Some(content) = content else {
-            return;
-        };
-        let views: Retained<AnyObject> = msg_send![&content, subviews];
-        let count: usize = msg_send![&views, count];
-        let Some(view) = (0..count)
-            .map(|i| -> Retained<AnyObject> { msg_send![&views, objectAtIndex: i] })
-            .find(|v| {
-                let is: Bool = msg_send![v, isKindOfClass: gpui];
-                is.as_bool()
-            })
-        else {
-            return;
-        };
         let window_number: isize = msg_send![press, windowNumber];
         let time: f64 = msg_send![press, timestamp];
         let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
@@ -4370,6 +4954,25 @@ fn release_page_buttons(
                 _ => msg_send![&view, otherMouseUp: &*up],
             }
         }
+    }
+}
+
+/// gpui's own view in the window.
+#[cfg(target_os = "macos")]
+fn gpui_view(window: &objc2::runtime::AnyObject) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    let gpui = AnyClass::get(c"GPUIView")?;
+    // SAFETY: main thread; only reads the window's views.
+    unsafe {
+        let content: Option<Retained<AnyObject>> = msg_send![window, contentView];
+        let views: Retained<AnyObject> = msg_send![&content?, subviews];
+        let count: usize = msg_send![&views, count];
+        (0..count).map(|i| -> Retained<AnyObject> { msg_send![&views, objectAtIndex: i] }).find(|view| {
+            let is: Bool = msg_send![view, isKindOfClass: gpui];
+            is.as_bool()
+        })
     }
 }
 
@@ -4503,10 +5106,16 @@ fn park(
         (f64::from(area.0), f64::from(area.1)),
         content.map(|c| (c.width, c.height)),
     );
-    view.set_bounds(wry::Rect {
+    view.set_bounds(parked_bounds(width, height))
+}
+
+/// Left of the window, where nobody sees or clicks the page.
+#[cfg(target_os = "macos")]
+fn parked_bounds(width: f64, height: f64) -> wry::Rect {
+    wry::Rect {
         position: wry::dpi::LogicalPosition::new(-(width + PARK_GAP), 0.).into(),
         size: wry::dpi::LogicalSize::new(width, height).into(),
-    })
+    }
 }
 
 /// The size a parked page keeps: its device size first, since nothing draws a hidden tab to give
@@ -4558,7 +5167,9 @@ fn rects_meet(a: objc2_foundation::NSRect, b: objc2_foundation::NSRect) -> bool 
     a.origin.x < bx && b.origin.x < ax && a.origin.y < by && b.origin.y < ay
 }
 
-/// 지금 처리 중인 입력이 사용자가 그 페이지 안을 누른 것인지.
+/// Whether the input being handled is a press of the user on that page. A pop-up lies inside its opener's
+/// rectangle, so the page must be on top there: else the opener could take the keys typed after a click in the
+/// pop-up.
 #[cfg(target_os = "macos")]
 fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView) -> bool {
     use objc2::msg_send;
@@ -4579,13 +5190,7 @@ fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView
         return false;
     }
     let at: NSPoint = unsafe { msg_send![&event, locationInWindow] };
-    let local = page.convertPoint_fromView(at, None);
-    let b = page.bounds();
-    !out_of_view(page)
-        && local.x >= b.origin.x
-        && local.y >= b.origin.y
-        && local.x <= b.origin.x + b.size.width
-        && local.y <= b.origin.y + b.size.height
+    !out_of_view(page) && is_on_top(window, page, at)
 }
 
 /// Whether a page, not the app, gets the keys of the window `app_view` is in.
@@ -4660,17 +5265,15 @@ fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T)
 /// 에이전트는 사용자가 다른 창을 보는 동안에도 브라우저를 다루므로, 보이는 탭은 창이 가려져도 보이는 페이지로 둔다.
 /// 탭을 숨길 때는 gpui-cn이 웹뷰를 감추므로(`set_visible`) 숨은 탭은 그대로 hidden이다.
 #[cfg(target_os = "macos")]
-fn keep_visible_when_covered(view: &WebView) {
+fn keep_visible_when_covered(webview: &objc2::runtime::AnyObject) {
     use objc2::runtime::Bool;
-    use wry::WebViewExtMacOS as _;
-    let webview = view.raw().webview();
     // 공개되지 않은 WebKit 설정이라 있는지 먼저 본다. 없으면 예전처럼 둔다.
     // SAFETY: WKWebView를 메인 스레드에서 다루고, 고르기 전에 응답하는지 확인한다.
     unsafe {
         let set = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
-        let known: Bool = objc2::msg_send![&*webview, respondsToSelector: set];
+        let known: Bool = objc2::msg_send![webview, respondsToSelector: set];
         if known.as_bool() {
-            let _: () = objc2::msg_send![&*webview, _setWindowOcclusionDetectionEnabled: Bool::NO];
+            let _: () = objc2::msg_send![webview, _setWindowOcclusionDetectionEnabled: Bool::NO];
         }
     }
 }
@@ -5114,6 +5717,53 @@ pub fn allowed_after_fill(op: &str, targets: &[String]) -> Result<(), String> {
     }
 }
 
+/// How long a script or a fill holds up the linked pages.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
+/// The answer of an agent's script, None when its page is gone. `script` ends with it, or after `too_long`.
+async fn script_answer(
+    answer: smol::channel::Receiver<String>,
+    script: linked_pages::Script,
+    too_long: impl Future<Output = ()>,
+) -> Option<String> {
+    let first = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+        too_long.await;
+        None
+    });
+    let Some(text) = first.await else {
+        script.give_up();
+        return answer.recv().await.ok();
+    };
+    drop(script);
+    text
+}
+
+/// The answer of a fill, None when its page is gone. After `too_long` it stays on record as one that wrote.
+async fn fill_answer(
+    answer: smol::channel::Receiver<String>,
+    fill: linked_pages::Fill,
+    too_long: impl Future<Output = ()>,
+) -> Option<String> {
+    let first = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+        too_long.await;
+        None
+    });
+    let Some(text) = first.await else {
+        drop(fill);
+        return answer.recv().await.ok();
+    };
+    if text.as_deref().is_some_and(wrote_nothing) {
+        fill.undo();
+    }
+    text
+}
+
+/// Whether the answer of the fill script clearly says that it filled nothing. No answer, or one that does not
+/// parse, says nothing.
+fn wrote_nothing(answer: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(answer).is_ok_and(|v| v["ok"] == serde_json::Value::Bool(false))
+}
+
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
@@ -5136,6 +5786,29 @@ fn is_browsable(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://") || lower == "about:blank"
 }
 
+/// A dialog that is open in a page linked to the one of `webview` (`Browser::webview_ptr`), and its tab. Linked
+/// pages share one process, so it stops this one's scripts too.
+pub fn linked_dialog(webview: usize) -> Option<(usize, serde_json::Value)> {
+    #[cfg(target_os = "macos")]
+    return crate::browser_popup::dialog_elsewhere(webview);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        None
+    }
+}
+
+/// Whether the page of `webview` closed itself, and its tab with it.
+pub fn page_has_closed(webview: usize) -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::browser_popup::has_closed(webview);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        false
+    }
+}
+
 /// The address a tab shows: the web view's, or the last one it reported when it reports none.
 /// A blank page (a page process that ended, or a load not committed yet) never hides the last one.
 fn shown_url(page: String, last: &str) -> String {
@@ -5148,7 +5821,7 @@ fn shows_page_address(focused: bool, edited: bool) -> bool {
 }
 
 /// No address, or `about:blank`: what a web view reports before a load commits or after its page ended.
-fn is_blank(url: &str) -> bool {
+pub fn is_blank(url: &str) -> bool {
     url.is_empty() || url.eq_ignore_ascii_case("about:blank")
 }
 
@@ -5240,6 +5913,9 @@ pub struct Frame {
     pub main: bool,
     /// Address of the document that started the navigation, if known.
     pub source: Option<String>,
+    pub is_new_window: bool,
+    /// Back or forward, also by a script of the page.
+    pub is_history: bool,
 }
 
 /// Unknown counts as a top-level navigation with no known starter, the strictest case.
@@ -5248,6 +5924,8 @@ impl Default for Frame {
         Self {
             main: true,
             source: None,
+            is_new_window: false,
+            is_history: false,
         }
     }
 }
@@ -5386,6 +6064,17 @@ mod tests {
         // The address bar above and the space right of the page are not the page.
         assert!(!mouse_on_page(page, point(px(20.), px(39.)), true));
         assert!(!mouse_on_page(page, point(px(310.), px(50.)), true));
+    }
+
+    #[test]
+    fn popups_fit_their_page() {
+        use super::{BAR_HEIGHT, panel_size, popup_size};
+        assert_eq!(popup_size((None, None)), (500., 600.));
+        assert_eq!(popup_size((Some(10.), Some(400.))), (320., 400.), "too small to read");
+        assert_eq!(popup_size((Some(f32::NAN), Some(-5.))), (500., 600.));
+        assert_eq!(panel_size((500., 600.), (1000., 900.)), (500., 600. + BAR_HEIGHT));
+        assert_eq!(panel_size((3000., 3000.), (1000., 900.)), (976., 876.), "the page stays around it");
+        assert_eq!(panel_size((500., 600.), (0., 0.)), (0., 0.));
     }
 
     #[test]
@@ -5830,6 +6519,48 @@ mod tests {
         }
     }
 
+    /// The linked pages go on after an answer, after the page is gone and after too long a wait.
+    #[test]
+    fn a_script_or_fill_that_ended_holds_up_nothing() {
+        use super::{Page, Refused, fill_answer, script_answer};
+        let never = || std::future::pending::<()>();
+        let channel = || smol::channel::bounded::<String>(1);
+        // Pages without an engine have no address, so each of them reaches the other.
+        let is_busy = |page: &std::rc::Rc<Page>| matches!(page.start_fill(), Err(Refused::Busy));
+
+        let shop = Page::new();
+        let popup = shop.open(true, true);
+        let script = shop.start_script().expect("nothing was filled");
+        let (sender, answer) = channel();
+        drop(sender);
+        assert_eq!(smol::block_on(script_answer(answer, script, never())), None, "the page is gone");
+        assert!(!is_busy(&popup));
+        let script = shop.start_script().expect("nothing was filled");
+        let (sender, answer) = channel();
+        smol::block_on(async {
+            let mut waits = std::pin::pin!(script_answer(answer, script, async {}));
+            assert!(smol::future::poll_once(&mut waits).await.is_none(), "still waits for the late answer");
+            assert!(!is_busy(&popup), "but holds up nothing");
+            sender.try_send("1".into()).expect("room for one");
+            assert_eq!(waits.await.as_deref(), Some("1"));
+        });
+
+        let (failed, filled) = (r#"{"ok":false}"#, r#"{"ok":true}"#);
+        for (text, is_on_record) in [(Some(failed), false), (Some(filled), true), (None, true)] {
+            let shop = Page::new();
+            let popup = shop.open(true, true);
+            let fill = popup.start_fill().expect("no script ran");
+            let (sender, answer) = channel();
+            if let Some(text) = text {
+                sender.try_send(text.into()).expect("room for one");
+            }
+            drop(sender);
+            assert_eq!(smol::block_on(fill_answer(answer, fill, never())).as_deref(), text);
+            let refused = shop.start_script().err();
+            assert_eq!(refused, is_on_record.then_some(Refused::Alone), "{text:?}");
+        }
+    }
+
     #[test]
     fn document_marks_fail_closed() {
         use super::DocMarks;
@@ -6138,6 +6869,7 @@ mod tests {
         let child = Frame {
             main: false,
             source: Some("https://a.test/page".into()),
+            ..Default::default()
         };
         for url in ["https://a.test/", "HTTP://a.test/", "about:blank", "about:srcdoc"] {
             assert!(may_navigate(url, None, &top), "{url}");
@@ -6150,6 +6882,7 @@ mod tests {
         let same = Frame {
             main: true,
             source: Some("https://a.test/x".into()),
+            ..Default::default()
         };
         assert!(may_navigate("blob:https://a.test/1", None, &same));
         assert!(!may_navigate("blob:https://b.test/1", None, &same));

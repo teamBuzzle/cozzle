@@ -26,7 +26,7 @@ use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::{Value, json};
 
-use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, route, world_notice};
+use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, new_window, route, world_notice};
 use crate::browser_devtools::{Contexts, DevTools, Shot, handle_event};
 use crate::{browser_nav, cef_runtime, js_dialogs};
 
@@ -90,23 +90,12 @@ impl Shared {
     }
 }
 
-fn new_window(url: String, external: bool) -> Option<Notice> {
-    let web = url.starts_with("https://") || url.starts_with("http://");
-    if web && external {
-        Some(Notice::External(url))
-    } else if web || url == "about:blank" || url.is_empty() {
-        Some(Notice::Popup(url))
-    } else {
-        None
-    }
-}
-
 /// Whether the engine may load `url` as part of a page (an image, a script, a `fetch`). Only local
 /// files are limited here; navigations are checked in `on_before_browse`.
 fn may_load_resource(url: &str, root: Option<&str>) -> bool {
     let is_file = url.trim().get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
     !is_file
-        || (may_navigate(url, root, &super::Frame { main: false, source: None })
+        || (may_navigate(url, root, &super::Frame { main: false, ..Default::default() })
             && !leaves_folder(url, root))
 }
 
@@ -1419,7 +1408,7 @@ wrap_request_handler! {
             let url = request.map(|request| owned(&request.url())).unwrap_or_default();
             // The engine does not say which document started the navigation, so a `blob:` address
             // never opens in the top frame.
-            let target = super::Frame { main: is_main(&frame), source: None };
+            let target = super::Frame { main: is_main(&frame), ..Default::default() };
             let root = self.shared.root();
             // A frame's file is checked as a resource too, on the I/O thread.
             let leaves = url.starts_with("file:") && leaves_folder(&url, root.as_deref());
