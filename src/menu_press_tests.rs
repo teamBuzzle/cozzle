@@ -146,6 +146,10 @@ fn only_the_shown_and_the_hovered_tab_have_a_close_button(cx: &mut TestAppContex
         a.open_tab(0, TabKind::Shell);
         cx.notify();
     });
+    // New tabs widen on the real clock and push the other buttons aside until they are done.
+    test_ui::wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, _| a.workspaces[0].tabs.iter().all(|tab| a.motion.grow(tab.id) == 1.))
+    });
     // Show each tab once to learn where its button goes. Tab 2 stays shown.
     let at: Vec<_> = (0..3)
         .map(|tab| {
