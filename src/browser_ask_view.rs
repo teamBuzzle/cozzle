@@ -41,6 +41,8 @@ pub(super) enum AskEnd {
     /// The user pressed Not now.
     Skipped,
     TabClosed,
+    /// The page called `window.close()`.
+    PageClosed,
     Timeout,
     /// The CLI went away (the agent stopped it) or the agent ran `ask --cancel`.
     Cancelled,
@@ -54,6 +56,7 @@ impl AskEnd {
             AskEnd::Met => "met",
             AskEnd::Done => "done",
             AskEnd::Skipped | AskEnd::TabClosed => "skipped",
+            AskEnd::PageClosed => "closed",
             AskEnd::Timeout => "timeout",
             AskEnd::Cancelled => "cancelled",
             AskEnd::AlreadyMet => "already-met",
@@ -64,6 +67,9 @@ impl AskEnd {
         match self {
             AskEnd::Skipped => Some("the user pressed Not now: they cannot or will not do it now"),
             AskEnd::TabClosed => Some("the user closed the tab"),
+            AskEnd::PageClosed => Some(
+                "the page closed itself, as a sign-in window does when the user finishes or cancels; check the tab that opened it",
+            ),
             AskEnd::Timeout => Some("no answer in time"),
             AskEnd::AlreadyMet => Some(
                 "the --until/--url/--gone condition was already true when the ask started, so it would end before the user acts. Check it first with `cozzle browser wait <condition> --timeout 1000`, pick one that is false now and becomes true only after the user acts, or ask without a condition so only the user's button ends it",
@@ -424,12 +430,14 @@ mod tests {
         let repo = Repo::new("browser-ask-buttons");
         let app = test_ui::open_app(cx, &[&repo.work]);
         let (me, tab) = browser_tab(&app, cx);
-        for (end, result) in [(AskEnd::Done, "done"), (AskEnd::Skipped, "skipped")] {
+        for (end, result) in
+            [(AskEnd::Done, "done"), (AskEnd::Skipped, "skipped"), (AskEnd::PageClosed, "closed")]
+        {
             let rx = ask(&app, cx, me, tab, ASK_TIMEOUT_MS);
             app.act(cx, |a, _, cx| a.end_browser_ask(tab, end, cx));
             let answer = rx.try_recv().expect("answered").expect("not an error");
             assert_eq!(answer["result"], result);
-            assert_eq!(answer["reason"].is_string(), end == AskEnd::Skipped);
+            assert_eq!(answer["reason"].is_string(), end != AskEnd::Done);
             assert!(!marked(&app, cx, tab));
             assert!(!notified(&app, cx, tab), "the notification goes with the request");
         }

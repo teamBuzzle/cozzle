@@ -40,6 +40,8 @@ mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;
 #[cfg(target_os = "macos")]
+mod browser_popup;
+#[cfg(target_os = "macos")]
 mod browser_world;
 // Its protocol parsing is tested on every system.
 #[cfg(any(target_os = "windows", chromium, test))]
@@ -98,6 +100,7 @@ mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod login_vault;
 mod logins_view;
+mod linked_pages;
 mod lsp;
 mod media;
 mod media_edit;

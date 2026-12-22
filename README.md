@@ -100,6 +100,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
         <li>Only you can start a passkey request, never an agent. On macOS this needs a build with Apple's passkey entitlement, which current releases do not have.</li>
         <li>When an agent needs you to sign in, enter a code or solve a captcha, the browser tab says so in a bar above the page, with Not now and I've done it buttons, the tab's icon turning into a hand, and a notification with sound.</li>
         <li>An agent that tests with another account opens the site in a separate session (<code>browser open --session qa</code>), with its own cookies and storage, so your own sign-ins stay put. The tab shows a cookie icon, and the sidebar adds <b>Separate login</b> and the session name.</li>
+        <li>On macOS with the system engine, a sign-in pop-up opens over the page that asked for it and sends the result back, like in a common browser. Its header always shows the real address, and agents drive it like any other tab.</li>
         <li>The address bar opens addresses and local files and searches with the engine you choose. Downloads go to your Downloads folder.</li>
         <li>Extensions (macOS 15.4 or later, Windows) and user scripts that only you install, web inspector, zoom, a start page, printing on macOS, and page dialogs as a card in their own tab, so other tabs stay usable.</li>
       </ul>
@@ -364,7 +365,7 @@ On macOS, `scripts/bundle-dev.sh release` builds and opens a development `cozzle
 
 - **macOS** is the primary platform; the team develops on it and uses it every day.
 - **Linux** (x86_64, aarch64) **and Windows** (x86_64) are first-class: CI builds and tests them on every push to `main`, on pull requests and every week. Terminals, agents, Git, files, the browser, **Update Now** (in place, signature checked), keep-awake, notifications and saved logins work as on macOS.
-- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar and opening an extension's toolbar popup. On Windows, terminals that survive a restart need Windows 10 version 1803 or later.
+- **Only on macOS and Windows:** browser extensions. **Only on macOS:** the menu bar, pop-ups that report back to the page that opened them, and opening an extension's toolbar popup. On Windows, terminals that survive a restart need Windows 10 version 1803 or later.
 - Agent integration needs zsh, bash or sh. The interface is in English, Korean, Japanese, Simplified Chinese, Spanish, Brazilian Portuguese, German and French; pick one in Settings → General → Language.
 
 Full table: [Platform support](docs/wiki/Platform-Support.md).

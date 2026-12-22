@@ -83,7 +83,7 @@ Checklist:
 
 - [ ] `cargo build --release` and `cargo test --release` pass (includes `tests/pty_host.rs`).
 - [ ] The terminal checks pass: `scripts/check-terminal-scroll.sh`, `scripts/check-terminal-links.sh`, `scripts/check-split-resize.sh`, `scripts/check-background-tabs.sh`.
-- [ ] The browser checks pass: `scripts/check-browser-nav.sh`, `scripts/check-browser-visible.sh`, `scripts/check-browser-draw.sh`.
+- [ ] The browser checks pass: `scripts/check-browser-nav.sh`, `scripts/check-browser-visible.sh`, `scripts/check-browser-draw.sh`, `scripts/check-popup.sh`.
 - [ ] Terminals survive an app restart (the `cozzle-cli pty-host` path): open a tab, quit, reopen.
 - [ ] The CI workflow is green on all three platforms.
 - [ ] Raise `gpui-cn` and `ghostty-vt` in `tests/fixtures/agents/tested-versions.toml` to the versions in `Cargo.lock`.
