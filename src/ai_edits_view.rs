@@ -562,6 +562,7 @@ impl CozzleApp {
             })).collect::<Vec<_>>(),
             "menu_open": self.menu.is_some(),
             "first_responder": first_responder(),
+            "input_method": crate::input_method::state(window, false),
             // 나눠 보기 몫과 방향(경계를 끈 결과를 화면을 찍지 않고 본다).
             "split": self.split_dump(),
             "workspace": self.workspaces.get(self.active_workspace).map(|w| w.root.display().to_string()),

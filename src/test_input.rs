@@ -11,6 +11,10 @@
 //! - `type 글` 글자를 차례로 입력하기
 //! - `ime-mark text` / `ime-commit text` (macOS) what an input method sends the focused view: composed text (empty ends it) / committed text
 //! - `page-click x y [text]` (macOS) a left click given straight to the native view there, then committed text. AppKit keeps `os-down` and the keyboard from a page while the window is in the background
+//! - `os-key letter code` (macOS) a key press put into the app's event queue, with its virtual key code
+//! - `page-keyboard x y` (macOS) make the page there first responder, the step of a click that AppKit leaves out
+//!   while the app is in the background
+//! - `latin-only on|off` (macOS) limit the app to Latin input sources, as a web engine does for a password field
 //! - `load-html url file` (macOS) show the file in the active browser tab as if `url` had served it
 //! - `wait ms` 쉬기
 //! - `open path [line]` open a file in an editor tab
@@ -376,6 +380,12 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         native::compose(line[word.len()..].trim(), word == "ime-commit");
                     }
                     #[cfg(target_os = "macos")]
+                    Some("os-key") if words.len() == 3 => native::key(words[1], num(2) as u16),
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("page-keyboard") => native::give_keyboard(at(1)),
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("latin-only") => crate::input_method::system::limit_to_ascii(words.get(1) == Some(&"on")),
+                    #[cfg(target_os = "macos")]
                     Some("page-click") => {
                         for kind in [native::Kind::Down, native::Kind::Up] {
                             native::deliver(kind, at(1), Some(""));
@@ -516,6 +526,56 @@ mod native {
             } else {
                 let _: () =
                     msg_send![&view, setMarkedText: &*text, selectedRange: end, replacementRange: none];
+            }
+        }
+    }
+
+    /// A key press for the app's window, through the app's event queue like a real one.
+    pub fn key(letter: &str, code: u16) {
+        let Some(window) = main_window() else {
+            return;
+        };
+        let letter = objc2_foundation::NSString::from_str(letter);
+        let none: Option<&AnyObject> = None;
+        // SAFETY: main thread; the class method gets its documented arguments.
+        unsafe {
+            let number: isize = msg_send![&window, windowNumber];
+            let event: Option<Retained<AnyObject>> = msg_send![
+                class!(NSEvent),
+                keyEventWithType: 10usize,
+                location: NSPoint::new(0., 0.),
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: number,
+                context: none,
+                characters: &*letter,
+                charactersIgnoringModifiers: &*letter,
+                isARepeat: false,
+                keyCode: code
+            ];
+            if let Some(event) = event {
+                let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![&app, postEvent: &*event, atStart: false];
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn give_keyboard(position: Point<Pixels>) {
+        let Some(window) = main_window() else {
+            return;
+        };
+        // SAFETY: main thread; reads the view at a point of the window's content and passes it on.
+        unsafe {
+            let content: Option<Retained<AnyObject>> = msg_send![&window, contentView];
+            let Some(content) = content else {
+                return;
+            };
+            let frame: NSRect = msg_send![&content, frame];
+            let at = NSPoint::new(f32::from(position.x) as f64, frame.size.height - f32::from(position.y) as f64);
+            let page: Option<Retained<AnyObject>> = msg_send![&content, hitTest: at];
+            if let Some(page) = page {
+                crate::browser::give_keyboard_in_test(&window, &page);
             }
         }
     }

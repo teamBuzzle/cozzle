@@ -54,6 +54,7 @@ impl RenderOnce for ComposingTerminal {
             .relative()
             .size_full()
             .capture_key_down(move |event, _, cx| {
+                crate::input_method::note_arrival();
                 let key = &event.keystroke;
                 let m = key.modifiers;
                 let is_plain_backspace = key.key == "backspace" && !m.modified();
@@ -80,6 +81,7 @@ fn layer(composition: Entity<Composition>) -> impl IntoElement {
         move |bounds, window, cx| composition.update(cx, |c, cx| c.prepare(bounds, window, cx)),
         move |bounds, painting, window, cx| {
             let focus = painted.read(cx).terminal.read(cx).focus_handle().clone();
+            crate::input_method::terminal_painted(painted.entity_id(), focus.is_focused(window), window);
             window.handle_input(&focus, ElementInputHandler::new(bounds, painted), cx);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 for (bounds, color) in painting.quads {
@@ -171,6 +173,9 @@ impl Composition {
                 this.set_marked("", window, cx);
             }
         });
+        let id = cx.entity_id();
+        // A hidden tab is not painted, so it cannot tell that it lost the focus.
+        let gone = cx.on_release(move |_, _| crate::input_method::terminal_gone(id));
         let this = Self {
             terminal,
             marked: String::new(),
@@ -179,7 +184,7 @@ impl Composition {
             spot: None,
             ended_by: None,
             geometry: None,
-            _subscriptions: vec![blur],
+            _subscriptions: vec![blur, gone],
         };
         // A tab hidden in the middle of a composition leaves the terminal's mark behind.
         this.mark_terminal(window, cx);
@@ -403,6 +408,7 @@ impl EntityInputHandler for Composition {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::input_method::note_arrival();
         self.set_marked("", window, cx);
     }
 
@@ -413,6 +419,7 @@ impl EntityInputHandler for Composition {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::input_method::note_arrival();
         self.commit(text, window, cx);
     }
 
@@ -424,6 +431,7 @@ impl EntityInputHandler for Composition {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::input_method::note_arrival();
         self.set_marked(text, window, cx);
     }
 

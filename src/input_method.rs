@@ -1,0 +1,481 @@
+//! Finds letters that the input method took and the terminal never got.
+//!
+//! Korean typed into a terminal sometimes vanishes while Latin letters still arrive, and nothing tells why. When
+//! letters are lost, or a page had the keyboard, this writes that and the state, never the key or any text, to `input-method.txt` in the
+//! log folder. `cozzle tab status` answers with the same state. macOS only.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+use std::cell::Cell;
+use std::io::Write as _;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{EntityId, Window};
+use serde_json::{Value, json};
+
+const FILE: &str = "input-method.txt";
+/// The file starts over at this size.
+const MAX_BYTES: u64 = 64 * 1024;
+const WRITE_EVERY: Duration = Duration::from_secs(60);
+/// The input method can answer after the key is handled, so letters count as lost only when this many brought
+/// nothing for this long.
+const LOST_LETTERS: u32 = 3;
+const LOST_AFTER: Duration = Duration::from_secs(1);
+
+thread_local! {
+    static WRITTEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The terminal with the app's focus.
+    static TERMINAL: Cell<Option<EntityId>> = const { Cell::new(None) };
+    static UNANSWERED: Cell<Option<Unanswered>> = const { Cell::new(None) };
+    static ARRIVALS: Cell<Arrivals> = const { Cell::new(Arrivals { at_view: 0, at_terminal: 0 }) };
+}
+
+/// Counts what came of the keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Arrivals {
+    /// Calls of the input method to the app's view.
+    at_view: u64,
+    /// Text, marks and keys that got to a terminal.
+    at_terminal: u64,
+}
+
+/// Letters typed one after another since something last got to a terminal.
+#[derive(Clone, Copy)]
+struct Unanswered {
+    letters: u32,
+    first: Instant,
+    before: Arrivals,
+}
+
+/// The letters without an answer, counting one typed now.
+fn count_letter(earlier: Option<Unanswered>, now: Instant, arrivals: Arrivals) -> Unanswered {
+    match earlier {
+        Some(run) if run.before.at_terminal == arrivals.at_terminal => Unanswered { letters: run.letters + 1, ..run },
+        _ => Unanswered { letters: 1, first: now, before: arrivals },
+    }
+}
+
+/// Why the letters did not get to the terminal. None while an answer may still come.
+fn loss(run: &Unanswered, now: Instant, arrivals: Arrivals, page_has_keyboard: bool) -> Option<&'static str> {
+    if run.letters <= LOST_LETTERS || now.duration_since(run.first) < LOST_AFTER {
+        None
+    } else if page_has_keyboard {
+        Some("letters lost: a page has the keyboard")
+    } else if arrivals.at_view == run.before.at_view {
+        Some("letters lost: the input method sent nothing")
+    } else {
+        Some("letters lost: what the input method sent was dropped")
+    }
+}
+
+/// Call when a terminal gets text, a mark or a key.
+pub fn note_arrival() {
+    ARRIVALS.set(Arrivals { at_terminal: ARRIVALS.get().at_terminal + 1, ..ARRIVALS.get() });
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// Class name of the view that gets the keys.
+    first_responder: Option<String>,
+    is_view_context_current: bool,
+    is_window_key: bool,
+    source: Option<String>,
+    is_source_ascii_capable: bool,
+    is_secure_input_on: bool,
+    /// The app is limited to some input sources, as a web engine does for a password field.
+    is_limited_to_sources: bool,
+}
+
+impl State {
+    /// Whether a letter has to go through the input method.
+    fn expects_input_method(&self) -> bool {
+        self.source.is_some() && !self.is_source_ascii_capable
+    }
+
+    fn to_json(&self, is_composing: bool) -> Value {
+        json!({
+            "first_responder": self.first_responder,
+            "context_current": self.is_view_context_current,
+            "window_key": self.is_window_key,
+            "source": self.source,
+            "source_ascii": self.is_source_ascii_capable,
+            "secure_input": self.is_secure_input_on,
+            "sources_limited": self.is_limited_to_sources,
+            "composing": is_composing,
+        })
+    }
+}
+
+/// The state now. None outside macOS.
+pub fn state(window: &Window, is_composing: bool) -> Option<Value> {
+    read(window).map(|state| state.to_json(is_composing))
+}
+
+/// Call on every paint of a terminal: whether it has the app's focus.
+pub fn terminal_painted(id: EntityId, is_focused: bool, window: &Window) {
+    if !is_focused {
+        return terminal_gone(id);
+    }
+    TERMINAL.set(Some(id));
+    #[cfg(target_os = "macos")]
+    watch::keep_view(window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
+/// Another terminal may have the focus by now; it stays.
+pub fn terminal_gone(id: EntityId) {
+    if TERMINAL.get() == Some(id) {
+        forget_terminal();
+    }
+}
+
+pub fn forget_terminal() {
+    TERMINAL.set(None);
+    UNANSWERED.set(None);
+}
+
+#[cfg(target_os = "macos")]
+pub use watch::{install, take_keyboard_for_terminal, watch_key};
+
+#[cfg(target_os = "macos")]
+mod watch {
+    use std::cell::RefCell;
+
+    use objc2::rc::{Retained, Weak};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    use objc2_app_kit::NSView;
+    use objc2_foundation::NSRange;
+
+    use super::*;
+
+    const KEY_DOWN: usize = 10;
+
+    thread_local! {
+        /// The view the keys of the focused terminal come through.
+        static VIEW: RefCell<Weak<NSView>> = RefCell::default();
+    }
+
+    pub fn keep_view(window: &Window) {
+        if let Some(view) = crate::browser::app_view(window) {
+            VIEW.set(Weak::from_retained(&view));
+        }
+    }
+
+    fn terminal_view() -> Option<Retained<NSView>> {
+        TERMINAL.get()?;
+        VIEW.with_borrow(Weak::load)
+    }
+
+    /// Call before the window handles `event`. A page clicked before keeps the system keyboard when a shortcut or
+    /// a command moves the app's focus to a terminal, also while it is hidden. It then gets the keys first,
+    /// uses some (Space scrolls), and gives the app only the rest.
+    pub fn take_keyboard_for_terminal(event: &AnyObject) {
+        // SAFETY: AppKit's own event.
+        let kind: usize = unsafe { msg_send![event, type] };
+        if kind != KEY_DOWN {
+            return;
+        }
+        if let Some(view) = terminal_view()
+            && crate::browser::page_has_keyboard(&view)
+            && let Some(window) = view.window()
+        {
+            write(&view, "took the keyboard back from a page");
+            window.makeFirstResponder(Some(&view));
+        }
+    }
+
+    /// Call before the window handles `event`: notes when the letters before it were lost.
+    pub fn watch_key(event: &AnyObject) {
+        // SAFETY: AppKit's own event; the key code is read only for a key event.
+        let is_letter = unsafe {
+            let kind: usize = msg_send![event, type];
+            kind == KEY_DOWN && is_plain_letter(msg_send![event, modifierFlags], msg_send![event, keyCode])
+        };
+        let Some(view) = terminal_view().filter(|_| is_letter) else {
+            return;
+        };
+        let (now, arrivals) = (Instant::now(), ARRIVALS.get());
+        let run = count_letter(UNANSWERED.get(), now, arrivals);
+        UNANSWERED.set(Some(run));
+        if let Some(reason) = loss(&run, now, arrivals, crate::browser::page_has_keyboard(&view)) {
+            write(&view, reason);
+        }
+    }
+
+    /// Writes `what` and the state when a composing input source is selected, at most once in `WRITE_EVERY`.
+    fn write(view: &NSView, what: &str) {
+        if WRITTEN.get().is_some_and(|at| at.elapsed() < WRITE_EVERY) {
+            return;
+        }
+        let Some(state) = read_view(view).filter(State::expects_input_method) else {
+            return;
+        };
+        WRITTEN.set(Some(Instant::now()));
+        if let Some(dir) = crate::crash::dir() {
+            // SAFETY: gpui's view implements NSTextInputClient.
+            let is_composing: bool = unsafe { msg_send![view, hasMarkedText] };
+            // Nothing to tell the user when the log folder cannot be written.
+            let _ = append(&dir.join(FILE), what, &state.to_json(is_composing));
+        }
+    }
+
+    type Insert = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange);
+    type Mark = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange, NSRange);
+    type Command = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Sel);
+
+    static INSERT: std::sync::OnceLock<Insert> = std::sync::OnceLock::new();
+    static MARK: std::sync::OnceLock<Mark> = std::sync::OnceLock::new();
+    static COMMAND: std::sync::OnceLock<Command> = std::sync::OnceLock::new();
+
+    fn note_call() {
+        ARRIVALS.set(Arrivals { at_view: ARRIVALS.get().at_view + 1, ..ARRIVALS.get() });
+    }
+
+    // SAFETY of the three: AppKit's own arguments go on to the method that was there before.
+    unsafe extern "C-unwind" fn insert(this: *mut AnyObject, cmd: Sel, text: *mut AnyObject, range: NSRange) {
+        note_call();
+        if let Some(original) = INSERT.get() {
+            unsafe { original(this, cmd, text, range) }
+        }
+    }
+
+    unsafe extern "C-unwind" fn mark(
+        this: *mut AnyObject,
+        cmd: Sel,
+        text: *mut AnyObject,
+        selected: NSRange,
+        range: NSRange,
+    ) {
+        note_call();
+        if let Some(original) = MARK.get() {
+            unsafe { original(this, cmd, text, selected, range) }
+        }
+    }
+
+    unsafe extern "C-unwind" fn command(this: *mut AnyObject, cmd: Sel, selector: Sel) {
+        note_call();
+        if let Some(original) = COMMAND.get() {
+            unsafe { original(this, cmd, selector) }
+        }
+    }
+
+    /// Counts the calls of the input method to gpui's view. Call once at startup.
+    pub fn install() {
+        let Some(view) = AnyClass::get(c"GPUIView") else {
+            return;
+        };
+        // SAFETY: each replacement has the shape of the NSTextInputClient method it stands in for, and the
+        // method before it is kept first.
+        unsafe {
+            if let Some(method) = view.instance_method(sel!(insertText:replacementRange:)) {
+                INSERT.get_or_init(|| std::mem::transmute::<Imp, Insert>(method.implementation()));
+                method.set_implementation(std::mem::transmute::<Insert, Imp>(insert));
+            }
+            if let Some(method) = view.instance_method(sel!(setMarkedText:selectedRange:replacementRange:)) {
+                MARK.get_or_init(|| std::mem::transmute::<Imp, Mark>(method.implementation()));
+                method.set_implementation(std::mem::transmute::<Mark, Imp>(mark));
+            }
+            if let Some(method) = view.instance_method(sel!(doCommandBySelector:)) {
+                COMMAND.get_or_init(|| std::mem::transmute::<Imp, Command>(method.implementation()));
+                method.set_implementation(std::mem::transmute::<Command, Imp>(command));
+            }
+        }
+    }
+}
+
+/// Whether the key types a letter: its place on the keyboard, because its text depends on the input source.
+fn is_plain_letter(flags: usize, key_code: u16) -> bool {
+    const CONTROL_OPTION_COMMAND: usize = 0b111 << 18;
+    const LETTERS: [u16; 26] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 31, 32, 34, 35, 37, 38, 40, 45, 46];
+    flags & CONTROL_OPTION_COMMAND == 0 && LETTERS.contains(&key_code)
+}
+
+fn append(path: &Path, what: &str, state: &Value) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let is_full = std::fs::metadata(path).is_ok_and(|m| m.len() >= MAX_BYTES);
+    if is_full {
+        std::fs::remove_file(path)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    writeln!(options.open(path)?, "{secs} {what} {state}")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read(_: &Window) -> Option<State> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn read(window: &Window) -> Option<State> {
+    read_view(&*crate::browser::app_view(window)?)
+}
+
+#[cfg(target_os = "macos")]
+fn read_view(view: &objc2_app_kit::NSView) -> Option<State> {
+    use objc2::runtime::AnyObject;
+    // The calls below are for the main thread only.
+    objc2::MainThreadMarker::new()?;
+    let ns_window = view.window()?;
+    // SAFETY: main thread; the view and the class answer these, and the results are only compared.
+    let (context, current): (*mut AnyObject, *mut AnyObject) = unsafe {
+        (
+            objc2::msg_send![view, inputContext],
+            objc2::msg_send![objc2::class!(NSTextInputContext), currentInputContext],
+        )
+    };
+    let (source, is_source_ascii_capable) = system::source();
+    Some(State {
+        first_responder: ns_window.firstResponder().map(|r| r.class().name().to_string_lossy().into_owned()),
+        is_view_context_current: !context.is_null() && context == current,
+        is_window_key: ns_window.isKeyWindow(),
+        source,
+        is_source_ascii_capable,
+        is_secure_input_on: system::is_secure_input_on(),
+        is_limited_to_sources: system::is_limited_to_sources(),
+    })
+}
+
+/// Text input calls of the system. Main thread only.
+#[cfg(target_os = "macos")]
+pub(crate) mod system {
+    use std::ffi::c_void;
+
+    /// kTSMDocumentEnabledInputSourcesPropertyTag
+    const ENABLED_SOURCES: u32 = u32::from_be_bytes(*b"enis");
+    /// The limit for the whole app, kept apart from that of each document.
+    const WHOLE_APP: *mut c_void = std::ptr::null_mut();
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        static kTISPropertyInputSourceID: *const c_void;
+        static kTISPropertyInputSourceIsASCIICapable: *const c_void;
+        fn TISCopyCurrentKeyboardInputSource() -> *const c_void;
+        fn TISGetInputSourceProperty(source: *const c_void, key: *const c_void) -> *const c_void;
+        fn IsSecureEventInputEnabled() -> u8;
+        fn TSMGetDocumentProperty(doc: *mut c_void, tag: u32, size: u32, actual: *mut u32, buffer: *mut c_void) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const c_void);
+        fn CFBooleanGetValue(value: *const c_void) -> u8;
+    }
+
+    /// The id of the selected input source, and whether it types ASCII.
+    pub fn source() -> (Option<String>, bool) {
+        // SAFETY: both properties have the documented types (CFString, which is an NSString, and CFBoolean),
+        // belong to the source and are read before it is released.
+        unsafe {
+            let source = TISCopyCurrentKeyboardInputSource();
+            if source.is_null() {
+                return (None, false);
+            }
+            let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
+            let id = id.cast::<objc2_foundation::NSString>().as_ref().map(ToString::to_string);
+            let ascii = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable);
+            let is_ascii_capable = !ascii.is_null() && CFBooleanGetValue(ascii) != 0;
+            CFRelease(source);
+            (id, is_ascii_capable)
+        }
+    }
+
+    pub fn is_secure_input_on() -> bool {
+        // SAFETY: takes nothing and only reads a flag.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
+    pub fn is_limited_to_sources() -> bool {
+        let mut sources: *const c_void = std::ptr::null();
+        let mut size = 0;
+        // SAFETY: the value is one CFArray pointer. The buffer must be there although only the result counts:
+        // with a null one the call crashes when a limit is set.
+        let result = unsafe {
+            let buffer = (&raw mut sources).cast();
+            TSMGetDocumentProperty(WHOLE_APP, ENABLED_SOURCES, size_of::<*const c_void>() as u32, &mut size, buffer)
+        };
+        result == 0
+    }
+
+    /// For `COZZLE_TEST_INPUT`: sets the limit as a web engine does for a password field, or lifts it.
+    #[cfg(debug_assertions)]
+    pub fn limit_to_ascii(is_on: bool) {
+        #[link(name = "Carbon", kind = "framework")]
+        unsafe extern "C" {
+            fn TISCreateASCIICapableInputSourceList() -> *const c_void;
+            fn TSMSetDocumentProperty(doc: *mut c_void, tag: u32, size: u32, value: *const c_void) -> i32;
+            fn TSMRemoveDocumentProperty(doc: *mut c_void, tag: u32) -> i32;
+        }
+        // SAFETY: the value is one CFArray pointer. The list is not released: a test app sets it once or twice.
+        unsafe {
+            if is_on {
+                let sources = TISCreateASCIICapableInputSourceList();
+                let size = size_of::<*const c_void>() as u32;
+                TSMSetDocumentProperty(WHOLE_APP, ENABLED_SOURCES, size, (&raw const sources).cast());
+            } else {
+                TSMRemoveDocumentProperty(WHOLE_APP, ENABLED_SOURCES);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn focused_terminal() -> Option<EntityId> {
+    TERMINAL.get()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_that_bring_nothing_are_lost_and_the_reason_says_where() {
+        let start = Instant::now();
+        let none = Arrivals::default();
+        let after = |letters: u32, arrivals| {
+            (0..letters).fold(None, |run, _| Some(count_letter(run, start, arrivals))).expect("a letter")
+        };
+        let late = start + LOST_AFTER;
+        let run = after(LOST_LETTERS + 1, none);
+        assert_eq!(loss(&run, late, none, false), Some("letters lost: the input method sent nothing"));
+        assert_eq!(loss(&run, late, none, true), Some("letters lost: a page has the keyboard"));
+        let at_view = Arrivals { at_view: 1, ..none };
+        assert_eq!(loss(&run, late, at_view, false), Some("letters lost: what the input method sent was dropped"));
+        // The answer to the last letters may still come.
+        assert_eq!(loss(&run, start, none, false), None);
+        assert_eq!(loss(&after(LOST_LETTERS, none), late, none, false), None);
+        // One answer starts the count again.
+        let answered = count_letter(Some(run), late, Arrivals { at_view: 1, at_terminal: 1 });
+        assert_eq!(answered.letters, 1);
+    }
+
+    #[test]
+    fn only_letters_are_watched() {
+        let (shift, command, g, space, one): (usize, usize, u16, u16, u16) = (1 << 17, 1 << 20, 5, 49, 18);
+        assert!(is_plain_letter(0, g) && is_plain_letter(shift, g));
+        assert!(!is_plain_letter(command, g) && !is_plain_letter(0, space) && !is_plain_letter(0, one));
+    }
+
+    #[test]
+    fn the_file_grows_by_a_line_and_starts_over_when_full() {
+        let dir = std::env::temp_dir().join(format!("cozzle-input-method-{}", std::process::id()));
+        let path = dir.join(FILE);
+        let state = State::default().to_json(false);
+        append(&path, "why", &state).expect("written");
+        append(&path, "why", &state).expect("written");
+        let lines = || std::fs::read_to_string(&path).expect("the file").lines().count();
+        assert_eq!(lines(), 2);
+        std::fs::write(&path, vec![b'x'; MAX_BYTES as usize]).expect("filled");
+        append(&path, "why", &state).expect("written");
+        assert_eq!(lines(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
