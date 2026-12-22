@@ -832,8 +832,6 @@ unsafe fn js_value_json(value: &objc2::runtime::AnyObject) -> String {
 #[cfg(script_world)]
 const AGENT_ACTED_SCRIPT: &str = "window.__cozzleAgent = true; 'ok'";
 
-/// A new window this soon after an agent's action in the page counts as opened by the agent.
-const AGENT_WINDOW: Duration = Duration::from_secs(3);
 
 /// 에이전트 명령 직전에 페이지에 알린다. 그 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막고,
 /// `script`(에이전트가 보낸 스크립트)면 그 문서가 끝날 때까지 막는다(browser_passkeys.js).
@@ -1165,8 +1163,6 @@ pub struct Browser {
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
-    /// When an agent last did something here that can open a window (`expect_agent_window`).
-    agent_opens: Cell<Option<Instant>>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1341,7 +1337,7 @@ impl Links {
     }
 }
 
-/// A page WebKit made inside `window.open`, on its way to the app, which makes its tab.
+/// A page the engine made inside `window.open`, on its way to the app, which makes its tab.
 #[cfg(target_os = "macos")]
 pub type LinkedPage = dispatch2::MainThreadBound<MadePage>;
 /// The other engines cannot link pages yet.
@@ -1364,10 +1360,51 @@ fn new_window(url: String, external_links: bool) -> Option<Notice> {
 
 #[cfg(target_os = "macos")]
 pub struct MadePage {
-    view: wry::WebView,
+    view: MadeView,
     links: Links,
     registered: crate::browser_popup::Registered,
     size: Option<(f32, f32)>,
+}
+
+#[cfg(target_os = "macos")]
+enum MadeView {
+    System(wry::WebView),
+    #[cfg(chromium)]
+    Chromium(browser_cef::CefPage),
+}
+
+/// Whether the window that a page asks for may open here. The app hears why when it may not.
+#[cfg(target_os = "macos")]
+fn admit_window(
+    opener: &Page,
+    url: &str,
+    frame: &Frame,
+    is_popup: bool,
+    by_user: bool,
+    external_links: bool,
+    notices: &smol::channel::Sender<Notice>,
+) -> bool {
+    let is_web = url.starts_with("https://") || url.starts_with("http://");
+    // A pop-up stays here also when links go to the default browser: a sign-in answers its opener.
+    if is_web && external_links && !is_popup {
+        notices.try_send(Notice::External(url.to_owned())).ok();
+        return false;
+    }
+    let is_allowed = url.is_empty() || may_navigate(url, None, frame);
+    if !is_allowed {
+        return false;
+    }
+    let has_room = opener.may_open(is_counted(is_popup, by_user));
+    if !has_room {
+        notices.try_send(Notice::PopupRefused { is_reported: opener.may_report() }).ok();
+    }
+    has_room
+}
+
+/// Engines let pages open windows without a click. Those count like pop-ups.
+#[cfg(target_os = "macos")]
+fn is_counted(is_popup: bool, by_user: bool) -> bool {
+    is_popup || !by_user
 }
 
 /// Hooks up what wry does not offer: failed loads, cozzle's script worlds and new windows.
@@ -1423,20 +1460,7 @@ fn open_window(
     use wry::{WebViewBuilderExtMacos as _, WebViewExtMacOS as _};
     let mtm = objc2::MainThreadMarker::new()?;
     let url = asked.url;
-    let is_web = url.starts_with("https://") || url.starts_with("http://");
-    // A pop-up stays here also when links go to the default browser: a sign-in answers its opener.
-    if is_web && external_links && !asked.is_popup {
-        notices.try_send(Notice::External(url)).ok();
-        return None;
-    }
-    let is_allowed = url.is_empty() || may_navigate(&url, None, &asked.frame);
-    if !is_allowed {
-        return None;
-    }
-    // WebKit lets pages open windows without a click. Those count like pop-ups.
-    let is_counted = asked.is_popup || !asked.by_user;
-    if !opener.may_open(is_counted) {
-        notices.try_send(Notice::PopupRefused { is_reported: opener.may_report() }).ok();
+    if !admit_window(opener, &url, &asked.frame, asked.is_popup, asked.by_user, external_links, notices) {
         return None;
     }
     let parent = asked.opener.downcast_ref::<objc2_app_kit::NSView>()?.window()?;
@@ -1445,7 +1469,7 @@ fn open_window(
     // SAFETY: WebKit's public API on the main thread.
     unsafe { asked.config.setUserContentController(&objc2_web_kit::WKUserContentController::new(mtm)) };
     let size = asked.is_popup.then(|| popup_size(asked.size));
-    let links = Links::new(external_links, opener.open(is_counted, asked.has_opener));
+    let links = Links::new(external_links, opener.open(is_counted(asked.is_popup, asked.by_user), asked.has_opener));
     // Out of sight until its tab draws it.
     let (w, h) = park_size(size.map(|(w, h)| (f64::from(w), f64::from(h))), (0., 0.), (0., 0.), None);
     let built = keep_focus(None, || {
@@ -1464,7 +1488,7 @@ fn open_window(
     let registered = watch_page(&webview, &links);
     let object: &objc2::runtime::AnyObject = &webview;
     let object = object.retain();
-    let page = MadePage { view, links, registered, size };
+    let page = MadePage { view: MadeView::System(view), links, registered, size };
     let popup = NewWindow {
         url,
         size,
@@ -1610,8 +1634,20 @@ impl Browser {
     ) -> wry::Result<Entity<Self>> {
         let mtm = objc2::MainThreadMarker::new().ok_or(wry::Error::NotMainThread)?;
         let MadePage { view, links, registered, size } = page.into_inner(mtm);
-        let view = keep_focus(None, || WebView::new(view, window, cx));
-        let browser = Self::show_new(view, links, size, settings, window, cx);
+        let browser = match view {
+            MadeView::System(view) => {
+                let view = keep_focus(None, || WebView::new(view, window, cx));
+                Self::show_new(view, links, size, settings, window, cx)
+            }
+            #[cfg(chromium)]
+            MadeView::Chromium(page) => {
+                if let Err(error) = keep_focus(None, || page.move_to(window, cx)) {
+                    page.close();
+                    return Err(wry::Error::Io(std::io::Error::other(error)));
+                }
+                Self::show_chromium(page, links, size, settings, window, cx)
+            }
+        };
         browser.update(cx, |b, _| {
             b.registered = Some(registered);
             if size.is_some() {
@@ -1665,7 +1701,10 @@ impl Browser {
         #[cfg(not(script_world))]
         let marks = links.marks.clone();
         let Links { notices, inbox, external_links, file_root, page, .. } = links;
-        let view = PageView::System(cx.new(|_| view));
+        let view = cx.new(|_| view);
+        #[cfg(target_os = "macos")]
+        cx.observe_release(&view, |_, cx| keep_keyboard_of_others(cx)).detach();
+        let view = PageView::System(view);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
         crate::js_dialogs::watch(browser.read(cx).webview_ptr(cx), move || {
@@ -1691,28 +1730,38 @@ impl Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> wry::Result<Entity<Self>> {
-        let (notices, inbox) = unbounded();
-        let dialogs = notices.clone();
-        let external_links = Arc::new(AtomicBool::new(settings.external_links));
-        let files = Arc::new(Mutex::new(None::<String>));
+        let links = Links::new(settings.external_links, Page::new());
         let size = window.viewport_size();
-        let options = browser_cef::Options {
-            notices,
-            file_root: files.clone(),
-            external_links: external_links.clone(),
-            size: park_size(None, (f64::from(size.width), f64::from(size.height)), (0., 0.), None),
-        };
-        let page = keep_focus(None, || browser_cef::CefPage::open(options, session, window, cx))
+        let size = park_size(None, (f64::from(size.width), f64::from(size.height)), (0., 0.), None);
+        let page = keep_focus(None, || browser_cef::CefPage::open(&links, size, session, window, cx))
             .map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+        let registered = page.register();
+        let browser = Self::show_chromium(page, links, None, settings, window, cx);
+        browser.update(cx, |b, _| b.registered = Some(registered));
+        Ok(browser)
+    }
+
+    #[cfg(chromium)]
+    fn show_chromium(
+        page: browser_cef::CefPage,
+        links: Links,
+        popup_size: Option<(f32, f32)>,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let Links { notices, inbox, external_links, file_root, page: linked, .. } = links;
         crate::js_dialogs::watch(page.key(), move || {
-            dialogs.try_send(Notice::Dialog).ok();
+            notices.try_send(Notice::Dialog).ok();
         });
         // A new tab counts as shown until it is hidden (`set_shown`).
         page.unpark();
         let view = PageView::Chromium(page);
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         browser.update(cx, |b, cx| {
-            b.configure(settings, external_links, files);
+            b.configure(settings, external_links, file_root);
+            b.page = linked;
+            b.popup_size = popup_size;
             // After `create`'s own release steps, so an open dialog is answered first.
             cx.on_release(|this: &mut Self, _| {
                 if let PageView::Chromium(page) = &this.view {
@@ -1722,7 +1771,7 @@ impl Browser {
             .detach();
             cx.notify();
         });
-        Ok(browser)
+        browser
     }
 
     /// What a new tab takes from the settings, and what it shares with its page's callbacks.
@@ -2007,7 +2056,6 @@ impl Browser {
             session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
-            agent_opens: Cell::new(None),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2639,12 +2687,12 @@ impl Browser {
 
     /// An agent is about to act in the page, which can open a window.
     pub fn expect_agent_window(&self) {
-        self.agent_opens.set(Some(Instant::now()));
+        self.page.expect_agent_window();
     }
 
     /// Whether a window that opens now is an agent's doing.
     pub fn agent_opens_windows(&self) -> bool {
-        self.agent_opens.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
+        self.page.agent_opens_windows()
     }
 
     /// Whether the page was refused a new window since `at`.
@@ -4393,8 +4441,10 @@ impl Browser {
         // the native page from hover, so the app would fall back to an arrow. Ask for the page's
         // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
         let cursor = self.cursor;
+        // Weak, because the closures of the last frame stay until the next one, which a covered window may not draw
+        // for long. The Chromium engine ends a page only when its view is freed.
         #[cfg(target_os = "macos")]
-        let page = self.native_view(cx);
+        let page = self.native_view(cx).map(|page| objc2::rc::Weak::from_retained(&page));
         // The system web view is told by its `WebFrame`.
         #[cfg(chromium)]
         if let PageView::Chromium(page) = &self.view {
@@ -4402,7 +4452,7 @@ impl Browser {
         }
         let on_page = move |bounds: Bounds<Pixels>, at: Point<Pixels>| {
             #[cfg(target_os = "macos")]
-            let page_on_top = page.as_deref().is_some_and(|page| page_on_top(page));
+            let page_on_top = page.as_ref().and_then(|page| page.load()).is_some_and(|page| page_on_top(&page));
             #[cfg(not(target_os = "macos"))]
             let page_on_top = true;
             mouse_on_page(bounds, at, page_on_top)
@@ -4539,6 +4589,10 @@ impl Browser {
     /// nobody loses the terminal they type in.
     pub fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        #[cfg(chromium)]
+        if let PageView::Chromium(page) = &self.view {
+            return page.focus();
+        }
         #[cfg(target_os = "macos")]
         if let Some(page) = self.native_view(cx)
             && let Some(window) = page.window()
@@ -4779,10 +4833,20 @@ unsafe extern "C-unwind" fn make_first_responder(
         && let Some(page) = page_of(asked)
         && !user_pressed(window, &page)
     {
-        let current: *mut objc2::runtime::AnyObject =
+        let current: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
             unsafe { objc2::msg_send![window, firstResponder] };
-        if current != responder {
+        let is_same_page = current.is_some_and(|current| page_of(&current).is_some_and(|holder| *holder == *page));
+        if !is_same_page {
             return objc2::runtime::Bool::NO;
+        }
+    }
+    #[cfg(chromium)]
+    if responder.is_null() && !ALLOW_FOCUS.get() {
+        // SAFETY: AppKit's own window.
+        let held: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
+            unsafe { objc2::msg_send![this, firstResponder] };
+        if let Some(held) = held.and_then(|held| held.downcast::<objc2_app_kit::NSView>().ok()) {
+            browser_cef::view_lost_keyboard(&held);
         }
     }
     let Some(original) = ORIGINAL_MAKE_FIRST_RESPONDER.get() else {
@@ -5259,6 +5323,44 @@ fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T)
         app.deactivate();
     }
     made
+}
+
+/// Call when the web view of a tab goes, so that another page with the keyboard keeps it. The web view library hands the
+/// keyboard to the app when it drops the view. A moment later it takes the layer out of the window, which mounts every
+/// other page again, and AppKit then leaves the keyboard to nobody.
+#[cfg(target_os = "macos")]
+fn keep_keyboard_of_others(cx: &mut App) {
+    use objc2_app_kit::{NSApplication, NSView};
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let windows = NSApplication::sharedApplication(mtm).windows();
+    let holders = windows.iter().filter_map(|window| {
+        let holder = window.firstResponder()?.downcast::<NSView>().ok()?;
+        page_of(&holder).map(|_| (window, holder))
+    });
+    let holders: Vec<_> = holders.collect();
+    if holders.is_empty() {
+        return;
+    }
+    let give_back = move |may_take_from_app: bool| {
+        if crate::input_method::focused_terminal().is_some() {
+            return;
+        }
+        let _allow = AllowFocus::new();
+        for (window, holder) in &holders {
+            let now = window.firstResponder().and_then(|now| now.downcast::<NSView>().ok());
+            let is_lost = now.is_none_or(|now| may_take_from_app && page_of(&now).is_none());
+            if is_lost && holder.window().is_some_and(|its| its == *window) && !out_of_view(holder) {
+                window.makeFirstResponder(Some(holder));
+            }
+        }
+    };
+    cx.defer(move |cx| {
+        give_back(true);
+        // The library's own task was asked for before this one. The user can act in between.
+        cx.spawn(async move |_| give_back(false)).detach();
+    });
 }
 
 /// WebKit은 창이 다른 창에 가려지거나 화면 밖에 있으면 페이지를 숨은 것으로 보고 rAF·CSS 전환을 멈춘다.

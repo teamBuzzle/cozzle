@@ -60,7 +60,8 @@ IDP = """<!doctype html><html><head><meta charset="utf-8"><title>Account</title>
   window.opener.postMessage("signed in as " + document.getElementById("user").value, "*"); window.close();
 };</script></body></html>"""
 CHILD = """<!doctype html><title>Child</title><p id="has"></p><p id="cookie"></p>
-<script>has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
+<script>if (location.search === "?disown") opener = null; // As a page that hides its link does.
+has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

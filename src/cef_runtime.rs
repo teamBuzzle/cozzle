@@ -547,8 +547,8 @@ const SWITCHES: &[(&str, &str)] = &[
     ("disable-background-timer-throttling", ""),
     // The second one keeps visited addresses in a file of its own, for advice no one sees here.
     ("disable-features", "MacWebContentsOcclusion,SegmentationPlatform"),
-    // Every new window becomes a tab or is dropped (`browser_cef::new_window`). An agent's click is no
-    // user gesture to the engine, so its blocker would drop those windows without a word.
+    // cozzle decides about every new window (`browser::admit_window`). An agent's click is no user gesture to
+    // the engine, so its blocker would drop those windows without a word.
     ("disable-popup-blocking", ""),
     // A page that comes back from this cache may have lost its script worlds, and with them the mark
     // that a saved login was filled, which is what refuses `browser eval` there.

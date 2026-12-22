@@ -66,7 +66,7 @@ Press Enter to move focus to the page.
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
 - `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
-- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS tabs with the system engine, see [Pop-ups](#pop-ups).
+- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS, see [Pop-ups](#pop-ups).
 
 ## Buttons and keys
 
@@ -110,9 +110,11 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Pop-ups
 
-> This works in macOS tabs that use the **System web view** engine. It doesn't work yet in [Chromium tabs](#chromium-tabs-optional), on Windows or on Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
+> This works on macOS, in tabs of both engines. It doesn't work yet on Windows or Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
 
 A pop-up such as a sign-in window opens over the page that opened it. It works like in a common browser: it can send its result back to that page and close itself.[^popups]
+
+![A sign-in pop-up over a shop page. Its header shows the address http://localhost:4000, Open as Tab and Close Pop-up](https://raw.githubusercontent.com/teamBuzzle/cozzle/main/assets/screenshots/features/popup.png)
 
 | You want to | Do this |
 |---|---|
