@@ -62,6 +62,11 @@ if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
   }
   # The release profile, as in CI: code left out of debug builds has its own warnings.
   cargo_here clippy --release --locked --all-targets -- -D warnings
+  # The Chromium code is left out of the build above. CI lints it like this on macOS, without the engine.
+  engine=$(git grep --cached -liE 'chromium|cef::' -- src build.rs Cargo.toml Cargo.lock)
+  if [ "$(uname)" = Darwin ] && printf '%s\n' "$changed" | grep -Fxq "$engine"; then
+    cargo_here clippy --release --locked --all-targets --features chromium-engine,cef/dox -- -D warnings
+  fi
   if [ -n "$cross" ] || changes '^(src/|tests/|vendor/|build\.rs$|Cargo\.(toml|lock)$)'; then
     cc=$root/scripts/cross-cc.sh
     for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
@@ -87,4 +92,9 @@ fi
 tree_is_clean && [ "$(git write-tree)" = "$tree" ] || fail "files changed while the checks ran; run it again"
 mkdir -p "$passed"
 : > "$passed/$tree"
+# CI uses the Rust of its runners, which is not pinned so that new versions show up. Said last, to be seen.
+if newer=$(rustup check 2>/dev/null | grep -i '^stable.*update available'); then
+  echo "check-push: CI may refuse what passed here, because a newer Rust is out: $newer" >&2
+  echo "check-push: run 'rustup update stable' and check again to be sure" >&2
+fi
 echo "check-push: passed, ready to push"
