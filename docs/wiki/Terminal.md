@@ -196,7 +196,7 @@ If you can't change vim, put `export TERM=xterm-ghostty` in your shell startup f
 | Top or bottom | `Shift+Home`·`Shift+End` | Same |
 | One line up or down | `Shift+↑`·`Shift+↓` | Same |
 
-Input methods: `⌥1`…`⌥0` switch workspaces even while a Korean or other composing input method is on (but not in the middle of composing). When `⌫` removes the last letter being composed, it does not also delete the character before it. A terminal you move to with a shortcut takes the keyboard from a web page you clicked before, so your first key goes to the terminal.[^key-route][^terminal-ime]
+Input methods: `⌥1`…`⌥0` switch workspaces even while a Korean or other composing input method is on (but not in the middle of composing). When `⌫` removes the last letter being composed, it does not also delete the character before it. On macOS, a terminal you move to with a shortcut takes the keyboard from a web page you clicked before, so your first key goes to the terminal.[^key-route][^terminal-ime]
 
 `⌘0` goes to the 10th tab, so it does not reset the text size. A size changed with the keys applies only to that terminal. Set the saved default size in Settings.
 
