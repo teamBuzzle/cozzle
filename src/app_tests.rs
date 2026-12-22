@@ -760,7 +760,7 @@ fn the_page_of_a_closed_tab_is_found_while_a_command_holds_it(cx: &mut TestAppCo
     let mut pages = vec![open.downgrade(), held.downgrade(), gone.downgrade()];
     cx.update(|_| drop(gone));
     let tabs = [open.entity_id()];
-    assert_eq!(super::closed_pages(&mut pages, &tabs), [held.clone()]);
+    assert_eq!(super::closed_pages(&mut pages, &tabs), std::slice::from_ref(&held));
     assert_eq!(pages.len(), 2, "a page that is gone is forgotten");
     cx.update(|_| drop(held));
     assert!(super::closed_pages(&mut pages, &tabs).is_empty());
