@@ -81,7 +81,7 @@ fn layer(composition: Entity<Composition>) -> impl IntoElement {
         move |bounds, window, cx| composition.update(cx, |c, cx| c.prepare(bounds, window, cx)),
         move |bounds, painting, window, cx| {
             let focus = painted.read(cx).terminal.read(cx).focus_handle().clone();
-            crate::input_method::terminal_painted(painted.entity_id(), focus.is_focused(window), window);
+            crate::input_method::terminal_painted(painted.entity_id(), focus.is_focused(window), window, cx);
             window.handle_input(&focus, ElementInputHandler::new(bounds, painted), cx);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 for (bounds, color) in painting.quads {

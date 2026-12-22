@@ -356,6 +356,11 @@ fn main() {
             // ⌥+숫자는 입력기보다 먼저 받는다(key_route).
             #[cfg(target_os = "macos")]
             browser::install_drag_guard();
+            #[cfg(target_os = "macos")]
+            {
+                input_method::source_changed();
+                cx.on_keyboard_layout_change(|_| input_method::source_changed()).detach();
+            }
             // 켜 둔 확장을 올린다. 지난 세션의 브라우저 탭보다 먼저.
             extensions::start();
             gpui_kit::open_window(options, cx, move |window, cx| {
