@@ -324,8 +324,10 @@ def ssh_folder_users():
               "(Get-Acl -LiteralPath $env:SSH_FOLDER).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])"
               " | ForEach-Object { $_.IdentityReference.Value }"
               " | Where-Object { $_ -notin $me, 'S-1-5-18', 'S-1-5-32-544' }")
-    done = run("powershell", "-NoProfile", "-Command", script,
-               env=dict(os.environ, SSH_FOLDER=os.path.join(os.path.expanduser("~"), ".ssh")))
+    env = dict(os.environ, SSH_FOLDER=os.path.join(os.path.expanduser("~"), ".ssh"))
+    # The workflow's newer PowerShell names its own modules there, which this one cannot load.
+    env.pop("PSMODULEPATH", None)
+    done = run("powershell", "-NoProfile", "-Command", script, env=env)
     assert done.returncode == 0 and not done.stderr, done.stderr
     return done.stdout.split()
 
@@ -373,9 +375,11 @@ def first_contact():
         finally:
             if os.path.exists(known):
                 os.chmod(known, stat.S_IREAD | stat.S_IWRITE)
-        others = ssh_folder_users()
-        if others:
-            wrong.append(f"others may open the .ssh folder: {others}")
+        try:
+            others = ssh_folder_users()
+            assert not others, f"others may open the .ssh folder: {others}"
+        except Exception as error:
+            wrong.append(repr(error)[:600])
         host_key("cozzle_host_b")
         try:
             for name in ("first-pass", "first-key"):
@@ -948,6 +952,9 @@ def closed_tab():
     finally:
         waiting.kill()
         allowed("browser", "device", "fit", "--tab", second)
+        # The next cases use the page in view, so there must be one pane again.
+        allowed("tab", "close", second)
+    until(lambda: len(web_views()) == 1 and web_views()[0][3] > 400, "one pane again", 20)
 
 
 def save_bar():
