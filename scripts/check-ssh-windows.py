@@ -786,8 +786,8 @@ def page():
     return (found or [{}])[0], state
 
 
-def press(x, y, keys):
-    "Clicks in the app's window and types, as the system's own input: a page trusts only that."
+def app_window():
+    "The app's window and the width of its content in pixels."
     user32 = ctypes.windll.user32
     user32.SetProcessDPIAware()
     windows = []
@@ -804,6 +804,36 @@ def press(x, y, keys):
 
     user32.EnumWindows(each, 0)
     _, width, window = max(windows, key=lambda w: w[0])
+    return window, width
+
+
+def web_views():
+    "Where the system shows a web view in the app's window: [x, y, width, height] in the app's units."
+    user32 = ctypes.windll.user32
+    window, width = app_window()
+    scale = width / dump()["window"]["width"]
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(child, name, 64)
+        if name.value == "WRY_WEBVIEW" and user32.IsWindowVisible(child):
+            area = wintypes.RECT()
+            user32.GetWindowRect(child, ctypes.byref(area))
+            at = wintypes.POINT(area.left, area.top)
+            user32.ScreenToClient(window, ctypes.byref(at))
+            found.append([round(v / scale) for v in (at.x, at.y, area.right - area.left, area.bottom - area.top)])
+        return True
+
+    user32.EnumChildWindows(window, each, 0)
+    return found
+
+
+def press(x, y, keys):
+    "Clicks in the app's window and types, as the system's own input: a page trusts only that."
+    user32 = ctypes.windll.user32
+    window, width = app_window()
     user32.SetForegroundWindow(window)
     time.sleep(1)
     scale = width / dump()["window"]["width"]
@@ -866,6 +896,40 @@ def page_loads():
     shows("Not here", "goto", site + "/missing")
     fails_with("goto", "http://127.0.0.1:1/")
     fails_with("goto", "http://no-such-host.invalid/")
+
+
+def closed_tab():
+    "the page of a tab closed while a command runs in it leaves the window"
+    def in_view(*tabs):
+        "The app shows the pages of `tabs`, and the system shows the web views of the shown pages and no other."
+        pages = {str(t["id"]): t["page"]["bounds"] for t in dump()["tabs"] if t.get("page") and t["page"]["shown"]}
+        views = web_views()
+        say("  web views:", views, "| pages:", pages)
+        return pages.keys() >= set(tabs) and len(views) == len(pages) and all(
+            abs(a - b) <= 2 for view, page in zip(sorted(views), sorted(pages.values())) for a, b in zip(view, page))
+
+    site = state["site"]
+    first = opened(allowed("browser", "open", site + "/again", "--new", "--focus"))
+    until(lambda: in_view(first), "the first page", 20)
+    second = opened(allowed("browser", "open", site + "/missing", "--new", "--split"))
+    until(lambda: in_view(first, second), "a page in each pane", 20)
+    waiting = cli("browser", "wait", "#never", "--timeout", "90000", "--tab", first, wait=False)
+    try:
+        time.sleep(3)
+        cli("tab", "select", first)
+        send("key ctrl-shift-w")  # as the user closes it
+        until(lambda: first not in [str(t["id"]) for t in dump()["tabs"]], "the tab closes", 20)
+        code, out = answered("tab", "close", first)
+        assert code, ("a closed tab closed again", out)
+        cli("tab", "select", second)
+        allowed("browser", "device", "mobile", "--tab", second)
+        for _ in range(2):
+            allowed("browser", "screenshot", "--full", "--tab", second)
+        until(lambda: in_view(second), "no web view but those of the pages in view", 20)
+        assert waiting.poll() is None, "the command ended, so nothing held the closed page"
+    finally:
+        waiting.kill()
+        allowed("browser", "device", "fit", "--tab", second)
 
 
 def save_bar():
@@ -938,7 +1002,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
+    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules, changed_while_closed):
         try:
             case()

@@ -2414,7 +2414,9 @@ impl CozzleApp {
         };
         let submit = args.has("--submit");
         let (origin, username) = (login.origin.clone(), login.username.clone());
-        let target = browser.clone();
+        // Weak: the page holds the request card, so a strong handle here would keep a closed tab's page
+        // and this command waiting for each other forever.
+        let target = browser.downgrade();
         let refusal = reply.clone();
         let ask = (confirm || self.settings_for(w).browser.agent_login_confirm)
             && !crate::logins::agent_allowed(&login.origin, &login.username);
@@ -2422,6 +2424,10 @@ impl CozzleApp {
         let (audit_actor, audit_tab) = crate::audit::caller();
         let audit_root = self.workspaces[w].root.clone();
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
+            let Some(target) = target.upgrade() else {
+                reply.try_send(Err(TAB_CLOSED.into())).ok();
+                return;
+            };
             // 허락을 기다리는 사이 탭이 옮겨 갔을 수 있어, 비밀값을 꺼내기 전에 탭 주소를 다시 본다.
             // 아직 열리는 중이면 채우기 전에 기다리므로 여기서는 사이트만 본다.
             let checked = {
@@ -3286,6 +3292,9 @@ fn unless_filled(reply: Reply, shot: Shot, fills: impl Fn(&App) -> u64 + 'static
     guarded
 }
 
+/// The answer of a login command whose tab was closed meanwhile.
+const TAB_CLOSED: &str = "the tab was closed before the login was filled";
+
 /// Reads the secret of `login` without blocking the window. After `timeout` ms the caller gets an answer,
 /// and a secret that arrives later is dropped. `page` is the address of the tab once the secret is here, or
 /// None when the tab was closed. The page may have moved during the wait, so its site is checked again; `fill_saved` and the fill script check it and the eval mark right before filling.
@@ -3301,7 +3310,7 @@ async fn read_login(
         Err(crate::i18n::tr("logins.waiting").to_owned())
     };
     let read = smol::future::or(crate::logins::secret_for_page(&login.origin, &login.username), late).await?;
-    let url = cx.update(|cx| page(cx)).ok_or("the tab was closed before the login was filled")?;
+    let url = cx.update(|cx| page(cx)).ok_or(TAB_CLOSED)?;
     crate::browser::fill_target_ok(&url, false, &login.origin)?;
     Ok(read)
 }

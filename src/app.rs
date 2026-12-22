@@ -315,6 +315,8 @@ pub struct CozzleApp {
     /// Browser tabs whose web view could not be made, with the reason. They show it with **Retry**
     /// instead of trying again on every frame.
     browser_failed: std::collections::HashMap<usize, String>,
+    /// Every browser page that may still live, also of tabs closed meanwhile (`closed_pages`).
+    pages: Vec<WeakEntity<Browser>>,
     /// Browser tabs where an agent waits for the user to act (`cozzle browser ask`), by tab id.
     browser_asks: std::collections::HashMap<usize, browser_ask_view::BrowserAsk>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
@@ -632,6 +634,14 @@ struct Alert {
 /// 알림을 이만큼만 남긴다.
 const MAX_ALERTS: usize = 100;
 
+/// The pages that still live although no open tab has them, and forgets those that are gone. A running
+/// command (`browser wait`, a login request) keeps the page of a tab the user closed. Its web view is a
+/// native view, so without hiding it, it would stay on screen under the tabs in view.
+fn closed_pages<T: 'static>(pages: &mut Vec<WeakEntity<T>>, open: &[EntityId]) -> Vec<Entity<T>> {
+    pages.retain(|page| page.is_upgradable());
+    pages.iter().filter(|page| !open.contains(&page.entity_id())).filter_map(WeakEntity::upgrade).collect()
+}
+
 /// Ends the shell of a closing tab. Dropping the terminal does not: its engine and shell run on.
 fn end_terminal(tab: &crate::workspace::Tab, cx: &mut App) {
     if let Some(terminal) = &tab.terminal {
@@ -841,6 +851,7 @@ impl CozzleApp {
             attention: Default::default(),
             tab_alerts: Default::default(),
             browser_failed: Default::default(),
+            pages: Vec::new(),
             browser_asks: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
@@ -4963,6 +4974,7 @@ impl CozzleApp {
                 })
                 .detach();
                 tab.browser = Some(browser.clone());
+                self.pages.push(browser.downgrade());
                 let start = settings.start_page.clone();
                 let drawings = std::mem::take(&mut tab.drawings);
                 if let Some(url) = tab.url.take().or(start) {
@@ -4989,14 +5001,19 @@ impl CozzleApp {
         }
     }
 
-    /// 보는 탭의 웹뷰만 보이게 한다. 운영체제 뷰라 숨기지 않으면 다른 탭 위에 남는다.
-    /// macOS·Linux는 창 합성으로 gpui 메뉴·팔레트(deferred)가 웹뷰 위에 그려지고 누름도 받으므로
-    /// 메뉴를 연다고 페이지를 숨기지 않는다(예전엔 탭을 우클릭하면 페이지가 비었다).
-    /// 합성이 없는 운영체제(Windows)는 웹뷰가 gpui를 덮어 버려, 메뉴·팔레트가 열린 동안만 잠깐 숨긴다.
+    /// Shows only the web views of the tabs in view. They are native views, so one that is not hidden stays
+    /// over or under the other tabs. The page of a closed tab is hidden here too, while something keeps it alive.
+    /// On macOS and Linux menus and the palette are drawn above the page and take its clicks, so an open menu
+    /// hides no page. On Windows the web view covers them, so it is hidden while one is open.
     /// The request cards and the toast in the corner (`render_corner`) hide it there too, until they close (a
     /// toast that stays only at first, `toast_hides_pages`). So does the update card, but only when the sidebar
     /// has no place for it (`update_in_sidebar`).
     fn show_active_browser(&mut self, cx: &mut Context<Self>) {
+        let tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
+        let open: Vec<EntityId> = tabs.filter_map(|tab| tab.browser.as_ref().map(Entity::entity_id)).collect();
+        for browser in closed_pages(&mut self.pages, &open) {
+            browser.update(cx, |b, cx| b.set_shown(false, cx));
+        }
         let covered = !OVERLAYS_ABOVE_PAGE
             && (self.strip_menu
                 || self.menu.is_some()
