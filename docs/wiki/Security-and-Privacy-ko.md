@@ -50,6 +50,9 @@ sources:
   - id: browser-data
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
     title: "src/browser_data.rs"
+  - id: session-cookies
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session_cookies.rs
+    title: "src/session_cookies.rs"
   - id: license
     resource: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
     title: "LICENSE"
@@ -220,7 +223,7 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않아요. 다만 브라�
 
 ### Linux와 Windows의 로그인 정보
 
-키체인은 항목을 만든 앱만 묻지 않고 읽게 해요. Linux의 Secret Service와 Windows의 자격 증명 관리자에는 이런 앱별 제한이 없어, cozzle 터미널의 에이전트를 포함해 내 계정으로 도는 어떤 프로그램이든 모든 항목을 읽을 수 있어요. 그래서 cozzle은 이 저장소를 쓰지 않고, 비밀번호와 2단계 인증 비밀값을 자기 보관함 파일 `~/.config/cozzle/logins.vault`에 둬요.[^vault]
+키체인은 항목을 만든 앱만 묻지 않고 읽게 해요. Linux의 Secret Service와 Windows의 자격 증명 관리자에는 이런 앱별 제한이 없어, cozzle 터미널의 에이전트를 포함해 내 계정으로 도는 어떤 프로그램이든 모든 항목을 읽을 수 있어요. 그래서 cozzle은 저장한 로그인에 이 저장소를 쓰지 않아요. 예외는 [세션 쿠키](#세션-쿠키) 하나예요. 비밀번호와 2단계 인증 비밀값은 자기 보관함 파일 `~/.config/cozzle/logins.vault`에 둬요.[^vault]
 
 - 파일은 마스터 비밀번호에서 Argon2id(64 MiB, 3회)로 만든 키로 ChaCha20-Poly1305 암호화해요. 비용 값과 솔트도 암호문에 묶여 있어, 파일을 고치면 비밀번호가 틀린 것과 똑같이 실패해요.
 - 마스터 비밀번호는 어디에도 저장하지 않아요. 키는 보관함이 열린 동안 cozzle 메모리에만 있고, **잠그기**, 15분 동안 쓰지 않음, 화면 잠금, 잠자기에서 깨어남, cozzle 종료 때 지워요. **로그인 정보 보관함 자동 잠금**에서 시간을 늘릴 수 있지만, 그만큼 내 계정으로 도는 다른 프로그램이 메모리에서 키를 읽을 시간도 길어져요. 고른 시간은 보관함 파일에 봉인해요. 다른 프로그램이 `settings.json`을 고쳐도 시간이 늘어나지 않고, 보관함 파일의 시간을 고치면 보관함이 열리지 않아요. 프로젝트 파일로는 아예 정할 수 없어요. 다른 프로그램이 예전 보관함 파일로 바꿔 놓으면 그때의 로그인과 호스트 키가 돌아와요. 보관함이 잠겨 있었다면 그때의 시간도 돌아와요.
@@ -233,6 +236,23 @@ cozzle은 Claude·Codex 토큰과 키를 저장하지 않아요. 다만 브라�
 - 키보드를 엿볼 수 있는 프로그램(X11 세션의 아무 프로그램, Windows의 훅)은 입력하는 마스터 비밀번호를 볼 수 있고, cozzle 실행 파일을 바꿀 수 있는 프로그램은 다음 실행의 동작을 바꿀 수 있어요.
 
 macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS는 계속 키체인을 써요.
+
+### 세션 쿠키
+
+사이트는 만료 시각이 없는 세션 쿠키에 로그인을 담아 두기도 해요. 웹뷰는 cozzle을 끌 때 이 쿠키를 버려요. 그래서 cozzle이 직접 저장하고, [별도 세션](Browser-ko.md#별도-세션)마다 파일을 따로 둬요.[^session-cookies]
+
+| 운영체제 | `~/.config/cozzle` 안의 파일 | 암호화 |
+|---|---|---|
+| macOS | `browser-session-cookies.plist`, `browser-sessions/<이름>.plist` | 없음. 권한 600이라 다른 계정은 읽지 못해요 |
+| Windows | `browser-session-cookies.sealed`, `browser-sessions/<이름>.sealed` | 내 계정의 Windows 데이터 보호(DPAPI) |
+| Linux | `browser-session-cookies.sealed`, `browser-sessions/<이름>.sealed` | ChaCha20-Poly1305. 무작위 키는 내 키링(Secret Service)에 둬요 |
+
+Windows와 Linux에서 cozzle이 로그인 데이터에 운영체제 저장소를 쓰는 곳은 여기뿐이에요. 마스터 비밀번호 보관함은 쓸 수 없어요. cozzle을 켤 때 보관함이 잠겨 있어서, 첫 페이지가 로그아웃된 채로 열리기 때문이에요.
+
+- **암호화가 막는 것**: 백업이나 다른 계정에서 파일만 복사해 간 사람은 쿠키를 읽지 못해요. Linux에서는 키링에 비밀번호가 있어야 해요.
+- **막지 못하는 것**: cozzle 터미널의 에이전트를 포함해 내 계정으로 도는 프로그램은 같은 저장소를 쓸 수 있어서 쿠키를 읽을 수 있어요. macOS에서는 파일을 바로 읽을 수 있어요.
+- **키가 없을 때**: Windows와 Linux에서는 쿠키를 평문으로 쓰지 않아요. Linux에서는 키링이 열려 있을 때만 쓰고, 키링을 직접 열지 않아요. 잠겨 있거나 없으면 아무것도 저장하지 않아요.
+- **파일에서 지워지는 때**: 로그아웃처럼 사이트가 지운 쿠키는 다음에 저장할 때 파일에서도 사라져요. 늦어도 cozzle을 끌 때예요. **사이트 데이터**의 **지우기…**는 모든 파일을 지우고, `cozzle browser session delete`는 그 세션의 파일을 지워요.
 
 ### 저장한 SSH 로그인
 
@@ -283,7 +303,7 @@ cozzle은 시스템의 `ssh`와 `sftp`로 로그인해요. 비밀번호는 OpenS
 | `~/.config/cozzle/logins.json` | 브라우저에 저장한 로그인 목록. 사이트 origin, 아이디, 메모, 2단계 인증 비밀값이 있는지. 비밀번호는 없어요 |
 | `~/.config/cozzle/ssh-logins.json` | 저장한 SSH 로그인 목록. 이름, 호스트, 포트, 사용자, 로그인 방법, 키 파일 경로, 점프 호스트. 비밀번호는 없어요 |
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | 세션마다 최근 Claude Code 상태 줄 JSON과 에이전트 상태(`.state`)·편집 기록(`.edits`)(권한 600). 7일 동안 바뀌지 않으면 지워요 |
-| `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS). 본인만 읽을 수 있어요(권한 600) |
+| `~/.config/cozzle/browser-session-cookies.plist` 또는 `.sealed`, `browser-sessions/` | [브라우저 세션 쿠키](#세션-쿠키). macOS는 권한 600, Windows·Linux는 암호화 |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.cache/cozzle/avatars-v2/` | 프로필 이미지. 파일 이름은 이메일의 MD5 해시 |
 | `$XDG_RUNTIME_DIR/cozzle/app-<pid>.json`, `~/Library/Caches/cozzle/pty/app-<pid>.json` 또는 `%LOCALAPPDATA%\cozzle\pty\app-<pid>.json` | 켜진 앱마다의 CLI 주소·토큰·프로세스 번호·켠 시각(권한 600, 폴더 권한 700). 그 cozzle을 끝내면 지워요 |
@@ -320,6 +340,7 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^worktree]: [src/worktree.rs](../../src/worktree.rs), [src/worktree_view.rs](../../src/worktree_view.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^session-cookies]: [src/session_cookies.rs](../../src/session_cookies.rs), [src/cookie_key.rs](../../src/cookie_key.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

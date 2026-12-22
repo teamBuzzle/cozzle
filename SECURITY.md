@@ -18,6 +18,14 @@ Advisories in dependencies that do not affect cozzle are listed with the reason 
 
 How the code and its dependencies are checked: [Reliability and Supply Chain](https://github.com/teamBuzzle/cozzle/wiki/Reliability-and-Supply-Chain).
 
+## Sign-in data on your computer
+
+- Saved passwords are in the macOS Keychain, or on Windows and Linux in cozzle's own vault behind a master password.
+- Session cookies are the one exception. cozzle saves them so that you stay signed in after a restart: encrypted with DPAPI on Windows and with a key in your keyring on Linux, and in a file with mode 600 and no encryption on macOS. If Windows or your keyring gives no key, cozzle saves nothing.
+- A program running as you can read these cookies on every system. That is a known limit, not a vulnerability; a way to read them from another account or from a copied encrypted file is one, so please report it.
+
+Details: [Security and privacy](https://github.com/teamBuzzle/cozzle/wiki/Security-and-Privacy#session-cookies).
+
 ## Who maintains cozzle, and for how long
 
 cozzle is not a weekend project. It is built by the team behind Buzzle, a website builder the team has developed continuously since February 2022: more than 40 months of active development and thousands of commits across its editor, site and server. cozzle is the tool the team uses every day to build Buzzle, so it is maintained because the team depends on it.

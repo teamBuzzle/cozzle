@@ -213,7 +213,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요
 | 로그인 정보 | | 저장한 로그인과 **추가**. Linux·Windows에서는 먼저 보관함 마스터 비밀번호와 **보관함 만들기** 또는 **열기**, 그리고 **잠그기**. [브라우저](Browser-ko.md#저장한-로그인) |
 | 에이전트가 로그인 정보를 쓸 때 묻기 | 켜짐 | 켜고 끌 때의 차이는 ⓘ에 있어요 |
 | 로그인 정보 보관함 자동 잠금 | 15분 | Linux·Windows만. 접속·채우기·저장 없이 보관함을 열어 두는 시간이에요: 15분, 1시간, 4시간, **종료·잠자기·화면 잠금 때만**. 보관함을 열어야 바꿀 수 있어요. 키 `browser.loginVaultLock`(`"15m"`, `"1h"`, `"4h"`, `"quit"`). 모든 프로젝트에서만. 파일에 더 긴 시간을 적어도 여기서 고르거나 `cozzle settings set` 요청을 카드에서 허용하기 전에는 적용하지 않아요. 보관함이 잠겨 있을 때 `cozzle settings set`으로 줄이면 파일에서만 줄어요. `cozzle settings get browser.loginVaultLock`은 실제로 적용되는 시간을 보여줘요. [브라우저](Browser-ko.md#저장한-로그인) |
-| 고급 › 사이트 데이터 | | **지우기…** → **모두 지우기**. 모든 사이트의 로그인이 풀려요. [별도 브라우저 세션](Browser-ko.md#별도-세션)의 로그인도 풀려요 |
+| 고급 › 사이트 데이터 | | **지우기…** → **모두 지우기**. 모든 사이트의 로그인이 풀려요. [별도 브라우저 세션](Browser-ko.md#별도-세션)의 로그인도 풀려요. Windows·Linux에서는 [세션 쿠키가 남지 않을 때](Browser-ko.md#로그인-유지) 그 까닭도 보여요 |
 | 고급 › 안전한 렌더링 | 자동 | Linux만. 페이지가 비거나 꺼질 때 쓰는 WebKitGTK 우회책을 다음 실행부터 켜요: 자동, 켜기, 끄기. 키 `browserSafeRendering`. [브라우저](Browser-ko.md#linux-렌더링). 모든 프로젝트에서만 |
 
 검색 엔진·시작 페이지·화면 크기·확대 비율은 고르기 단추예요.
@@ -281,7 +281,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 아래 �
 |---|---|
 | `<워크스페이스 루트>/.cozzle/settings.json` | 이 프로젝트 설정. [위](#내-설정과-프로젝트-값) |
 | `~/.config/cozzle/session.json` | 다시 켤 때 복원할 워크스페이스·탭·화면 나누기·사이드바. [세션 복원](Getting-Started-ko.md#세션-복원) |
-| `~/.config/cozzle/browser-session-cookies.plist` | 브라우저 세션 쿠키(macOS, 권한 600) |
+| `~/.config/cozzle/browser-session-cookies.plist` 또는 `.sealed` | 브라우저 세션 쿠키(macOS는 권한 600, Windows·Linux는 암호화) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
 | `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |

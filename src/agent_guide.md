@@ -114,7 +114,7 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 </browser>
 
 <saved_logins>
-Browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once usually stays usable. Exceptions: on Windows and Linux, session cookies (no expiry) end when cozzle quits, on Windows also when the last browser tab closes; a site can end a sign-in itself. On Windows, keep one browser tab open while the user's sign-in is needed. Page shows signed out: sign in by the steps below. Tabs opened with `--session <name>` share them only with tabs of the same session; saved logins and the steps below work there too, per site.
+Browser tabs share cookies, localStorage and IndexedDB, and these persist across restarts, so a session the user signed in once usually stays usable. Exceptions: a site can end a sign-in itself; `browser info` shows `sessionCookiesNotKept` with the reason (Linux: keyring locked or missing) when session cookies (no expiry) end with cozzle. Leave the keyring to the user: do not unlock it or read cozzle's key in it. Page shows signed out: sign in by the steps below. Tabs opened with `--session <name>` share them only with tabs of the same session; saved logins and the steps below work there too, per site.
 When you need to sign in to a site, follow these steps. Pass the same `--tab <id>` (from `cozzle browser tabs`) to every command in the flow, because a `--name` may be reused for another page.
 1. Open or navigate to the login page and `wait` for it.
 2. Sign in before any `eval`, `html` or `storage` on that page, because `eval` blocks filling until the page reloads. If filling says the page was touched by `eval`, `reload`, then call `login`.
@@ -194,7 +194,7 @@ Use `cozzle settings list` to check values when terminal or browser behavior dif
 Browser (all take `--tab <id>`/`--name <name>`):
 cozzle browser open <url> [--split] [--new] [--name <name>] [--session <name>] [--focus]  # --session: a tab in that named session (name: 1-32 lowercase letters, digits, - or _; own cookies and storage; created if missing, kept across restarts; other browser commands take --session too to pick its tab); url may be a local file (file:///abs/path or /abs/path; the page reads only its own folder); reuse the target tab (or the named one, created if missing), wait for load (ok: false after --timeout); --new: new tab. Fails with the reason when the load is cancelled (e.g. by a later open) or fails, or the page stays (204, download, blocked)
 cozzle browser back | forward | reload    # wait like open; back/forward fail when there is no history entry
-cozzle browser info                       # url of the page shown now (not a load still in progress), title, tools (number of page tools)
+cozzle browser info                       # url of the page shown now (not a load still in progress), title, tools (number of page tools), sessionCookiesNotKept (only when so)
 cozzle browser tabs                       # id, url, title, visible, opener, session (null: the default session), tools
 cozzle browser session delete <name>      # delete a named session's cookies and storage (close its tabs first); asks user
 cozzle browser clear-data                 # all cookies and site data, every session; asks user

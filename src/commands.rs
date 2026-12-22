@@ -1804,13 +1804,19 @@ impl CozzleApp {
                 self.nav_reply(&browser, nav, true, timeout, tab_id, listed, reused, reply, cx);
                 Answer::Later
             }
-            "info" => Answer::Now(Ok(json!({
-                "tab": tab_id,
-                "url": browser.read(cx).url(cx),
-                "title": browser.read(cx).title().unwrap_or_default(),
-                "device": browser.read(cx).device().name(),
-                "tools": browser.read(cx).page_tool_count(),
-            }))),
+            "info" => {
+                let mut info = json!({
+                    "tab": tab_id,
+                    "url": browser.read(cx).url(cx),
+                    "title": browser.read(cx).title().unwrap_or_default(),
+                    "device": browser.read(cx).device().name(),
+                    "tools": browser.read(cx).page_tool_count(),
+                });
+                if let Some(reason) = crate::browser_data::not_kept() {
+                    info["sessionCookiesNotKept"] = reason.reason().into();
+                }
+                Answer::Now(Ok(info))
+            }
             // 방문 기록으로 돌아간 문서는 예전 상태(표시 포함)로 되살아날 수 있어 표시를 남기지 않고,
             // 기록의 주소에 닿았는지로 끝을 안다.
             "back" | "forward" => {

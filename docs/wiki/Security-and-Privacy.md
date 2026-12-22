@@ -50,6 +50,9 @@ sources:
   - id: browser-data
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
     title: "src/browser_data.rs"
+  - id: session-cookies
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session_cookies.rs
+    title: "src/session_cookies.rs"
   - id: license
     resource: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
     title: "LICENSE"
@@ -221,7 +224,7 @@ Saved browser logins keep their passwords and two-factor (TOTP) secrets only in 
 
 ### Saved logins on Linux and Windows
 
-The Keychain lets only the app that created an item read it without asking. The Secret Service on Linux and Credential Manager on Windows have no such per-app control: any program running as you, including the agents in cozzle terminals, can read every item. So cozzle does not use them. It keeps passwords and two-factor secrets in its own vault file, `~/.config/cozzle/logins.vault`:[^vault]
+The Keychain lets only the app that created an item read it without asking. The Secret Service on Linux and Credential Manager on Windows have no such per-app control: any program running as you, including the agents in cozzle terminals, can read every item. So cozzle does not use them for saved logins. ([Session cookies](#session-cookies) are the one exception.) It keeps passwords and two-factor secrets in its own vault file, `~/.config/cozzle/logins.vault`:[^vault]
 
 - The file is encrypted with ChaCha20-Poly1305 under a key derived from your master password with Argon2id (64 MiB, 3 passes). The cost and salt are bound into the ciphertext, so a changed file fails like a wrong password.
 - The master password is never stored. The key exists only in cozzle's memory while the vault is unlocked, and is wiped on **Lock**, after 15 minutes without use, when the screen locks, when the computer wakes from sleep and when cozzle quits. **Lock saved logins after** allows a longer time, which also gives other programs running as you longer to read the key from memory. The longest time you chose is sealed into the vault file, so a program that edits `settings.json` cannot lengthen it, and a vault file with a changed time no longer opens; a project file cannot set it at all. A program that swaps in an older copy of the vault file brings back the logins and host keys of that copy, and also its time if the vault was locked.
@@ -234,6 +237,23 @@ What the vault cannot stop, because a program running as you can do it on these 
 - A program that can watch your keyboard (any program on an X11 session, or a hook on Windows) can see the master password as you type it, and a program that can replace the cozzle binary can change what it does next time.
 
 On macOS the Keychain and the code signature cover these cases, which is why macOS keeps using the Keychain.
+
+### Session cookies
+
+A site can keep your sign-in in a session cookie, a cookie without an expiry time. The web view drops it when cozzle quits, so cozzle saves these cookies itself, one file for each [separate session](Browser.md#separate-sessions).[^session-cookies]
+
+| System | File in `~/.config/cozzle` | Encryption |
+|---|---|---|
+| macOS | `browser-session-cookies.plist`, `browser-sessions/<name>.plist` | None. Mode 600, so other accounts can't read it |
+| Windows | `browser-session-cookies.sealed`, `browser-sessions/<name>.sealed` | Windows data protection (DPAPI) for your account |
+| Linux | `browser-session-cookies.sealed`, `browser-sessions/<name>.sealed` | ChaCha20-Poly1305. The random key is in your keyring (Secret Service) |
+
+This is the one place where cozzle keeps sign-in data with the help of the system's own store on Windows and Linux. The master password vault can't do it, because it is locked when cozzle starts and the first page would show you signed out.
+
+- **What the encryption stops**: someone who copies the file, for example from a backup or another account, can't read the cookies. On Linux this holds as long as your keyring has a password.
+- **What it can't stop**: a program running as you, including the agents in cozzle terminals, can use the same store and read the cookies. On macOS it can read the file.
+- **Without a key**: cozzle never writes these cookies as plain text on Windows and Linux. On Linux it uses the keyring only while it is open, never unlocks it, and saves nothing when it is locked or missing.
+- **When the copy goes away**: a cookie that a site removes, for example when you sign out, is gone from the file with the next save, at the latest when you quit. **Clear…** under **Site data** deletes every file, and `cozzle browser session delete` deletes the file of that session.
 
 ### Saved SSH logins
 
@@ -284,12 +304,12 @@ When an agent saves a login you gave it (`cozzle browser login save`), the passw
 | `~/.config/cozzle/logins.json` | The list of saved browser logins: site origin, user name, note, and whether a two-factor secret exists. No passwords |
 | `~/.config/cozzle/ssh-logins.json` | The list of saved SSH logins: name, host, port, user, sign-in method, key file path and jump host. No passwords |
 | `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/` | The latest Claude Code status line JSON and the agent state (`.state`) and edit log (`.edits`) of each session (mode 600). Deleted after 7 days without change |
-| `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS). Readable only by you (mode 600) |
+| `~/.config/cozzle/browser-session-cookies.plist` or `.sealed`, `browser-sessions/` | [Browser session cookies](#session-cookies). Mode 600 on macOS, encrypted on Windows and Linux |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.cache/cozzle/avatars-v2/` | Avatar images. File names are the MD5 hash of the email |
 | `$XDG_RUNTIME_DIR/cozzle/app-<pid>.json`, `~/Library/Caches/cozzle/pty/app-<pid>.json` or `%LOCALAPPDATA%\cozzle\pty\app-<pid>.json` | Each running app's CLI address, token, process ID and start time (mode 600, folder mode 700). Deleted when that cozzle quits |
 
-To remove all browser cookies and site data at once, use Settings → Browser → **Advanced** → **Site data** → **Clear…**. This also deletes the session cookie file.
+To remove all browser cookies and site data at once, use Settings → Browser → **Advanced** → **Site data** → **Clear…**. This also deletes the session cookie files.
 
 Browser addresses are saved as they are. If you left open a page whose address contains a token (`?token=…`), that address is also in `session.json`.
 
@@ -321,6 +341,7 @@ cozzle is released under the [MIT License](https://github.com/teamBuzzle/cozzle/
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^worktree]: [src/worktree.rs](../../src/worktree.rs), [src/worktree_view.rs](../../src/worktree_view.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^session-cookies]: [src/session_cookies.rs](../../src/session_cookies.rs), [src/cookie_key.rs](../../src/cookie_key.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

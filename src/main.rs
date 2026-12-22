@@ -64,6 +64,9 @@ mod editor_agent;
 mod conflicts;
 mod crash;
 mod container;
+#[cfg(any(not(target_os = "macos"), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod cookie_key;
 mod ext_consent;
 mod ext_zip;
 mod extensions;
@@ -128,6 +131,9 @@ mod remote_fs;
 mod scm;
 mod search;
 mod session;
+#[cfg(any(not(target_os = "macos"), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod session_cookies;
 mod session_db;
 mod sessions;
 mod settings;

@@ -17,6 +17,9 @@ sources:
   - id: browser-data
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
     title: "src/browser_data.rs"
+  - id: session-cookies
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session_cookies.rs
+    title: "src/session_cookies.rs"
   - id: js-dialogs
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/js_dialogs.rs
     title: "src/js_dialogs.rs"
@@ -93,8 +96,9 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 - macOS는 웹뷰 기본 저장소가 디스크에 남아요. 만료 시각이 없는 세션 쿠키는 웹뷰가 앱 종료 때 버리므로, cozzle이 `~/.config/cozzle/browser-session-cookies.plist`(본인만 읽기, 600)에 적어 두었다가 다음 실행의 첫 탭 전에 되돌려요.
 - [Chromium 탭](#chromium-탭-선택)은 세션 쿠키도 자기 프로필에 남겨요.
 - Windows·Linux는 사용자 데이터 폴더 아래 cozzle 폴더를 웹뷰 데이터 폴더로 써요. Windows는 `%LOCALAPPDATA%\Cozzle\WebView2`, Linux는 `~/.local/share/cozzle/webview`예요(`$XDG_DATA_HOME`을 정했으면 그 아래). 만료 시각이 있는 쿠키와 localStorage·IndexedDB는 여기에 남아요.
-- Windows·Linux에서는 cozzle이 세션 쿠키를 남기지 않아요. 사이트가 세션 쿠키로만 로그인을 들고 있으면 cozzle을 끌 때 로그인이 풀려요. Windows에서는 마지막 브라우저 탭을 닫을 때도 풀려요. 탭이 하나도 없으면 웹뷰가 멈추기 때문이에요.
-- 많은 사이트는 로그인할 때 "로그인 상태 유지" 같은 항목을 고르지 않으면 세션 쿠키로 로그인을 들고 있어요. Windows·Linux에서 로그인을 남기고 싶은 사이트는 이 항목을 고르세요.
+- Windows·Linux에서는 cozzle이 세션 쿠키를 암호화한 파일 `~/.config/cozzle/browser-session-cookies.sealed`에 두었다가 첫 페이지를 열기 전에 되돌려요. Windows에서는 마지막 탭을 닫았다가 새 탭을 열 때도 되돌려요. 탭이 하나도 없으면 웹뷰가 멈추기 때문이에요.[^session-cookies]
+- Linux에서는 이 파일의 키를 내 키링(Secret Service)에 둬요. cozzle은 키링이 열려 있을 때만 쓰고, 키링을 직접 열거나 열어 달라고 묻지 않아요. 키링이 잠겨 있거나 없으면 세션 쿠키를 저장하지 않고 예전 파일도 지워요.
+- 세션 쿠키가 남지 않으면 **설정** → **브라우저** → **고급** → **사이트 데이터**에 까닭이 보여요. 예를 들면 **세션 쿠키가 남지 않아요: 키링 잠김**이에요. 이때 세션 쿠키로만 로그인을 들고 있는 사이트는 cozzle을 끄면 로그인이 풀려요. 키링을 열거나, 사이트에 로그인할 때 "로그인 상태 유지" 같은 항목을 고르세요.
 - 사이트가 스스로 로그인을 끝내기도 해요. 정해진 시간이 지났거나 보안 확인에 걸린 경우예요. 이런 로그인은 cozzle이 남길 수 없어요.
 - 모두 지우려면 [설정](Settings-ko.md#브라우저) → 브라우저 → **고급** → **사이트 데이터**에서 **지우기…**를 누르고 **모두 지우기**로 한 번 더 확인하세요. 모든 사이트의 로그인이 풀려요. [별도 세션](#별도-세션)의 로그인도 풀려요.
 
@@ -317,7 +321,8 @@ Apple 실리콘 Mac에서는 새 브라우저 탭을 시스템 웹뷰 대신 Chr
 
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^webkit-env]: [src/webkit_env.rs](../../src/webkit_env.rs)
-[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs), [src/cef_runtime.rs](../../src/cef_runtime.rs)
+[^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
+[^session-cookies]: [src/session_cookies.rs](../../src/session_cookies.rs), [src/cookie_key.rs](../../src/cookie_key.rs), [src/cef_runtime.rs](../../src/cef_runtime.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
