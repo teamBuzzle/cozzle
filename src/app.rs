@@ -5003,6 +5003,8 @@ impl CozzleApp {
             return None;
         }
         let is_linked = page.is_some();
+        // Only macOS makes linked pages. Newer compilers see that elsewhere the first arm never runs.
+        #[cfg_attr(not(target_os = "macos"), allow(unreachable_code))]
         let made = match page {
             Some(page) => Browser::adopt(page, &settings, window, cx),
             None => Browser::open(&settings, tab.browser_session.as_deref(), window, cx),
