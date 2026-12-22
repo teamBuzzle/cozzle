@@ -655,8 +655,17 @@ mod server_tests {
         let mut asked = 0;
         let kind = find_out(account, &mut |request, talk| {
             asked += 1;
-            connect(&server, "id", request, talk)
+            let end = connect(&server, "id", request, talk);
+            // Shown when the test fails.
+            let what = match request {
+                Request::Command(command) => command.as_str(),
+                Request::Sftp => "SFTP",
+                Request::Shell => "a shell",
+            };
+            eprintln!("{name}, {what}: {end:?}");
+            end
         });
+        eprintln!("{name}: {kind:?}\n{}", std::fs::read_to_string(server.dir.join("log")).unwrap_or_default());
         (kind, asked)
     }
 
@@ -682,14 +691,19 @@ mod server_tests {
         if !shell.ends_with("zsh") && !shell.ends_with("bash") {
             return eprintln!("skipped: no startup file for {shell:?}");
         }
-        // The shell's own startup file, read by zsh and by bash before a command, ends it. That is not the
-        // server's doing.
+        // The shell's own startup file, read before a command, ends it. That is not the server's doing. Some
+        // builds of bash read `.bashrc` for a command over ssh, and then not BASH_ENV.
         let ends = std::env::temp_dir().join(format!("cozzle-shell-ends-{}", std::process::id()));
         std::fs::create_dir_all(&ends).unwrap();
-        std::fs::write(ends.join(".zshenv"), "exit 0\n").unwrap();
         let folder = ends.to_str().unwrap();
-        let config = format!("{INTERNAL}\nSetEnv ZDOTDIR={folder} BASH_ENV={folder}/.zshenv");
-        assert_eq!(look("startup", &config, me), (Ok(Some(Kind::SftpNoAnswer)), 2));
+        for file in [".zshenv", ".bashrc", ".bash_env"] {
+            std::fs::write(ends.join(file), format!("echo {file} >> {folder}/read\nexit 0\n")).unwrap();
+        }
+        let config = format!("{INTERNAL}\nSetEnv ZDOTDIR={folder} HOME={folder} BASH_ENV={folder}/.bash_env");
+        let found = look("startup", &config, me);
+        let read = std::fs::read_to_string(ends.join("read")).unwrap_or_default();
+        assert_eq!(found, (Ok(Some(Kind::SftpNoAnswer)), 2), "{shell} read these startup files: {read:?}");
+        assert!(!read.is_empty(), "{shell} read no startup file, so the test shows nothing");
         // The same silence from an account whose line names no shell. No test can make such an account, so
         // the line is that of another one.
         assert_eq!(look("nologin", &config, "nobody"), (Ok(Some(Kind::SftpOnly)), 2));
