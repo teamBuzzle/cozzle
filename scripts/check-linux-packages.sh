@@ -30,8 +30,18 @@ log="$root/target/pkgtest/check-linux-packages.log"
 mkdir -p "$work"
 : > "$log"
 
-fail() { echo "FAIL: $*" >&2; echo "log: $log" >&2; tail -n 30 "$log" >&2; exit 1; }
-pass() { echo "PASS: $*"; }
+# Downloads that had to be tried again since the last result, so that the job's page shows a slow mirror. The
+# rest of the output is in the log, which is kept only when the check fails.
+shown=0
+retries() {
+  count=$(grep -cE '^(apt|dnf): try [0-9]+ failed$' "$log" || true)
+  if [ "$count" -gt "$shown" ]; then
+    grep -E '^(apt|dnf): try [0-9]+ failed$' "$log" | tail -n "$((count - shown))" | sed 's/^/RETRY: /'
+  fi
+  shown=$count
+}
+fail() { retries; echo "FAIL: $*" >&2; echo "log: $log" >&2; tail -n 30 "$log" >&2; exit 1; }
+pass() { retries; echo "PASS: $*"; }
 
 cleanup() {
   trap - EXIT HUP INT TERM
@@ -120,7 +130,7 @@ EOF
 pass "built cozzle_$version-1_$deb_arch.deb ($(wc -c < "$work/pkg/cozzle_$version-1_$deb_arch.deb" | tr -d ' ') bytes) and cozzle-$version-1.$arch.rpm ($(wc -c < "$work/pkg/cozzle-$version-1.$arch.rpm" | tr -d ' ') bytes)"
 
 docker run --rm --name "$id-lintian" -v "$work/pkg:/pkg:ro" -e DEBIAN_FRONTEND=noninteractive debian:stable sh -euc "$apt_get"'
-  apt_get lintian >/dev/null 2>&1
+  apt_get lintian
   lintian --allow-root --fail-on error,warning /pkg/*.deb' >> "$log" 2>&1 || fail "lintian reported errors or warnings"
 pass "lintian: no errors or warnings (debian:stable)"
 docker run --rm --name "$id-rpmlint" -v "$work/pkg:/pkg:ro" -v "$root/packaging/linux:/cfg:ro" fedora:latest sh -euc "$dnf_get"'
@@ -132,6 +142,7 @@ docker run --rm --name "$id-rpmlint" -v "$work/pkg:/pkg:ro" -v "$root/packaging/
   [ "$status" != 76 ] || fail "rpmlint could not be installed"
   dnf_failed "$status" "rpmlint reported errors or warnings" "$work/rpmlint.out"
 }
+cat "$work/rpmlint.out" >> "$log"
 pass "rpmlint: $(tail -n 1 "$work/rpmlint.out" | sed 's/;.*//; s/^ *//')"
 
 # Two throwaway keys: the repository key (with a passphrase, as in production) and a stranger's.
@@ -281,6 +292,7 @@ EOF
     refused=$(ask "dnf clean all >/dev/null 2>&1; timeout 240 dnf -y $dnf_opts install --setopt=install_weak_deps=False cozzle 2>&1 | grep -m1 -i -E 'signature|gpg|pgp' || true")
     [ -z "$refused" ] || break
     [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || break
+    echo "RETRY: $image: dnf ended before it refused the index"
   done
   [ -n "$refused" ] || fail "$image: dnf did not refuse an index signed by another key"
   [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || fail "$image: dnf installed from the badly signed repository"
