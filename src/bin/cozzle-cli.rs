@@ -1393,28 +1393,32 @@ fn remote_git(args: &[String]) -> ExitCode {
     }
 }
 
-/// `agent-hook [<Claude Code pid>]`: 훅 입력을 읽어 탭 상태 파일을 고친다. 오류는 모두 숨긴다.
 /// The agent processes a hook record belongs to: the pid the hook command names (`$PPID`, the agent) only when
 /// it is really our parent or our parent's parent, then our parent (the agent, when its shell ran us in its
 /// place). Any process can run this command and name another agent; it must not write records for it.
 fn hook_callers(named: Option<&str>) -> Vec<u32> {
     let named = named.and_then(|p| p.parse::<u32>().ok());
-    #[cfg(unix)]
-    {
-        let parent = std::os::unix::process::parent_id();
-        let grandparent = i32::try_from(parent).ok().and_then(process_info::parent);
-        let mut pids: Vec<u32> = named.filter(|p| *p == parent || Some(*p) == grandparent).into_iter().collect();
-        pids.push(parent);
-        pids
-    }
-    // ponytail: no ancestry check off Unix yet, so no pid at all; read the Toolhelp snapshot if Windows needs it.
-    #[cfg(not(unix))]
-    {
-        let _ = named;
-        Vec::new()
-    }
+    let (parent, grandparent) = hook_ancestors();
+    named.filter(|p| Some(*p) == parent || Some(*p) == grandparent).into_iter().chain(parent).collect()
 }
 
+/// Our parent process and its parent.
+#[cfg(unix)]
+fn hook_ancestors() -> (Option<u32>, Option<u32>) {
+    let parent = std::os::unix::process::parent_id();
+    (Some(parent), i32::try_from(parent).ok().and_then(process_info::parent))
+}
+
+/// Our parent process and its parent.
+#[cfg(windows)]
+fn hook_ancestors() -> (Option<u32>, Option<u32>) {
+    let table = pty_host::processes();
+    let parent_of = |pid: u32| table.iter().find(|(p, ..)| *p == pid).map(|(_, parent, _)| *parent);
+    let parent = parent_of(std::process::id());
+    (parent, parent.and_then(parent_of))
+}
+
+/// `agent-hook [<Claude Code pid>]`: reads the hook input and updates the tab state record. Hides every error.
 fn agent_hook(ppid: Option<&str>) {
     let mut input = Vec::new();
     let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut input);
