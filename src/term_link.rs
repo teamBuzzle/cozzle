@@ -102,6 +102,9 @@ impl TermLinks {
     }
 }
 
+/// From the pointer down to a link's menu, so that the menu leaves the link free for a second click.
+const LINK_MENU_GAP: f32 = 10.;
+
 fn is_web(url: &str) -> bool {
     ["https://", "http://"]
         .iter()
@@ -421,8 +424,7 @@ impl CozzleApp {
                                     && f32::from(moved.x).abs() < CLICK_SLOP
                                     && f32::from(moved.y).abs() < CLICK_SLOP
                                 {
-                                    let entries = Self::link_menu(url);
-                                    this.open_menu(event.position, entries, cx);
+                                    this.open_link_menu(url, event.position, cx);
                                 }
                             }),
                         )
@@ -449,6 +451,13 @@ impl CozzleApp {
         self.term_links.program_link = Some((url.to_owned(), now));
         self.open_menu(window.mouse_position(), Self::link_menu(url.to_owned()), cx);
         Ok(serde_json::json!({ "url": url }))
+    }
+
+    /// The menu of a link clicked at `pointer`. A second click there closes it.
+    pub(super) fn open_link_menu(&mut self, url: String, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let control = SharedString::from(format!("link:{url}"));
+        let menu = Menu::new(pointer + point(px(0.), px(LINK_MENU_GAP)), Self::link_menu(url));
+        self.open_control_menu(control, menu, cx);
     }
 
     /// 웹 주소를 열 곳을 고르는 메뉴. 터미널과 마크다운 문서 링크가 같이 쓴다.
@@ -692,7 +701,9 @@ pub(super) mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, TestAppContext, point};
+    use gpui_kit::{
+        Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, point,
+    };
 
     use super::super::test_ui::{self, AppWindow, shell_says, wait_until};
     use super::CozzleApp;
@@ -766,10 +777,8 @@ mod ui_tests {
         assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), 2, "no second tab");
     }
 
-    #[gpui_kit::test]
-    fn right_click_on_a_link_offers_it_first(cx: &mut TestAppContext) {
-        let repo = test_ui::Repo::new("tlink-right");
-        let app = test_ui::open_app(cx, &[&repo.work]);
+    /// Prints a link in the first tab and returns a point on it.
+    fn show_link(app: &AppWindow, cx: &mut TestAppContext) -> Point<Pixels> {
         let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
         app.started(cx, id);
         shell_says(id, "docs at https://example.com/docs now\r\n");
@@ -780,12 +789,35 @@ mod ui_tests {
             app.read(cx, |a, _| a.term_links.cells.borrow().contains_key(&key))
                 && cx.update(|cx| terminal.read(cx).frame().rows[0].text.contains("https://"))
         });
-        let at = app.read(cx, |a, _| {
+        app.read(cx, |a, _| {
             let key = terminal.entity_id();
             let (cell, inset) = *a.term_links.cells.borrow().get(&key).expect("measured");
             let origin = *a.term_links.origins.borrow().get(&key).expect("drawn");
             // Column 12 is inside the link, row 0.
             point(origin.x + inset + cell.width * 12.5, origin.y + inset + cell.height * 0.5)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_a_link_closes_its_menu(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-again");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let at = show_link(&app, cx);
+        for is_open in [true, false, true, false] {
+            VisualTestContext::from_window(app.window, cx).simulate_click(at, Modifiers::default());
+            test_ui::settle(cx, app.window);
+            assert_eq!(!labels(&app, cx).is_empty(), is_open);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn right_click_on_a_link_offers_it_first(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("tlink-right");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let at = show_link(&app, cx);
+        let (id, terminal) = app.read(cx, |a, _| {
+            let tab = &a.workspaces[0].tabs[0];
+            (tab.id, tab.terminal.clone().expect("started"))
         });
         let event = MouseDownEvent {
             button: MouseButton::Right,

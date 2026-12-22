@@ -17,7 +17,7 @@ use crate::avatar;
 use crate::git_ops::{self, NameKind, Op, PullMode, ResetMode, Rewrite};
 use crate::graph::{self, Badge, Commit, Detail, Graph, RefKind};
 use crate::i18n::{tr, tr_args};
-use crate::menu::{self, item};
+use crate::menu::{self, DrawnAs as _, Menu, item};
 use crate::motion::Fold;
 use crate::theme;
 use crate::workspace::Repo;
@@ -1521,6 +1521,8 @@ impl GraphView {
             // 당기기는 오른쪽 화살표로 방식을 고른다. 고르면 그 방식으로 바로 당긴다.
             let chooser = (id == "pull" && a.enabled).then(|| {
                 let (view, app) = (view.clone(), app.clone());
+                let control = ("graph-pull-mode", self.tab);
+                let (place, probe) = menu::place_probe();
                 div()
                     .id("graph-pull-mode")
                     .h(px(26.))
@@ -1531,7 +1533,9 @@ impl GraphView {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::control_hover()))
                     .child(icon("chevron-down", 12., theme::text_muted()))
-                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    .child(probe)
+                    .drawn_as(|| "graph-pull-mode".into())
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         let entries = PullMode::ALL
                             .iter()
@@ -1554,7 +1558,8 @@ impl GraphView {
                                 menu::checked(entry, m == mode)
                             })
                             .collect();
-                        app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
+                        let menu = Menu::below_left(place.get(), entries);
+                        app.update(cx, |this, cx| this.open_control_menu(control, menu, cx))
                             .ok();
                     })
             });
@@ -1868,6 +1873,7 @@ impl GraphView {
             .find(|r| r.path == self.root)
             .map_or_else(|| self.root.display().to_string(), |r| r.rel.clone());
         let (app, tab, root) = (self.app.clone(), self.tab, self.root.clone());
+        let (place, probe) = menu::place_probe();
         let repos: Vec<(String, PathBuf)> = self
             .repos
             .iter()
@@ -1891,7 +1897,9 @@ impl GraphView {
                 .child(icon("folder-git", 13., theme::text_secondary()))
                 .child(div().min_w(px(0.)).truncate().child(label))
                 .child(icon("chevron-down", 12., theme::text_muted()))
-                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                .child(probe)
+                .drawn_as(|| "graph-repo".into())
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
                     let entries = repos
                         .iter()
@@ -1907,7 +1915,8 @@ impl GraphView {
                             menu::checked(entry, is_shown)
                         })
                         .collect();
-                    app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
+                    let menu = Menu::below_left(place.get(), entries);
+                    app.update(cx, |this, cx| this.open_control_menu(("graph-repo", tab), menu, cx))
                         .ok();
                 }),
         )

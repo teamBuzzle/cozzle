@@ -17,7 +17,7 @@ use crate::code_editor;
 use crate::graph::{self, Graph, GraphState};
 use crate::icons;
 use crate::media_view::MediaView;
-use crate::menu::{self, Menu, danger, item, separator, with_keys};
+use crate::menu::{self, DrawnAs as _, Menu, danger, item, separator, with_keys};
 use crate::sessions::{self, Agent, Session};
 use crate::settings::{self, Settings};
 use crate::key_hints::{HINT_DELAY, HintEvent, KeyHints, ShownHints};
@@ -80,6 +80,9 @@ mod app_action_tests;
 #[cfg(test)]
 #[path = "app_panel_tests.rs"]
 mod app_panel_tests;
+#[cfg(test)]
+#[path = "menu_press_tests.rs"]
+mod menu_press_tests;
 #[cfg(test)]
 #[path = "app_media_tests.rs"]
 mod app_media_tests;
@@ -371,6 +374,9 @@ pub struct CozzleApp {
     shortcut_target: Option<PathBuf>,
     /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
     strip_menu: bool,
+    /// The control whose menu the current press closed, until that press ends. The click of the same
+    /// press must not open the menu again.
+    shut_by_press: Option<ElementId>,
     /// 새것이 앞.
     alerts: Vec<Alert>,
     /// 다음 알림 번호. 운영체제 알림을 누르면 이 번호로 목록의 알림을 찾아 읽음으로 칠한다.
@@ -871,6 +877,7 @@ impl CozzleApp {
             focus_commit: false,
             shortcut_target: None,
             strip_menu: false,
+            shut_by_press: None,
             alerts: Vec::new(),
             alert_seq: 0,
             settings: settings.clone(),
@@ -3228,6 +3235,56 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// Opens the menu of `control`, a button or row pressed with the left button. A second press on it
+    /// closes the menu and leaves it closed.
+    fn open_control_menu(
+        &mut self,
+        control: impl Into<ElementId>,
+        mut menu: Menu<Self>,
+        cx: &mut Context<Self>,
+    ) {
+        let control = control.into();
+        if self.is_shut_by_press(&control) {
+            return;
+        }
+        menu.control = Some(control);
+        self.menu = Some(menu);
+        cx.notify();
+    }
+
+    fn is_shut_by_press(&self, control: &ElementId) -> bool {
+        self.shut_by_press.as_ref() == Some(control)
+    }
+
+    /// Forgets `shut_by_press` when its press ends, wherever the button is released. Painted before
+    /// the menus, so a new press clears it before a menu notes that press.
+    fn menu_press_watch(cx: &Context<Self>) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let forget = move |cx: &mut App| {
+            weak.update(cx, |this, _| this.shut_by_press = None).ok();
+        };
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let on_down = forget.clone();
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        on_down(cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        // After the click, and after an action the click dispatched (itself deferred).
+                        let forget = forget.clone();
+                        cx.defer(move |cx| cx.defer(move |cx| forget(cx)));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// 우클릭 메뉴를 닫는다. 닫힌 메뉴는 잠깐 흐려지며 사라진다.
     fn close_menu(&mut self, cx: &App) {
         if let Some(menu) = self.menu.take() {
@@ -4665,7 +4722,7 @@ impl CozzleApp {
     /// reach the panels while their icons are hidden.
     fn open_editor_tools(
         &mut self,
-        at: Point<Pixels>,
+        place: Bounds<Pixels>,
         problems: usize,
         debugging: bool,
         cx: &mut Context<Self>,
@@ -4688,7 +4745,7 @@ impl CozzleApp {
             problems_entry,
             debug_entry,
         ];
-        self.open_menu(at, entries, cx);
+        self.open_control_menu("editor-tools", Menu::below_left(place, entries), cx);
     }
 
     /// 보이는 탭에 터미널이 없으면 만든다. 셸은 탭의 작업 폴더에서 시작한다.
@@ -5819,11 +5876,15 @@ impl Render for CozzleApp {
             .anim
             .menu
             .as_ref()
-            .map(|m| menu::render(&m.item, true, |_: &mut Self, _| {}, cx));
-        let context_menu = self
-            .menu
-            .as_ref()
-            .map(|m| menu::render(m, false, |this: &mut Self, cx| this.close_menu(cx), cx));
+            .map(|m| menu::render(&m.item, true, |_: &mut Self, _| {}, |_, _| {}, cx));
+        let context_menu = self.menu.as_ref().map(|m| {
+            let control = m.control.clone();
+            let press_outside = move |this: &mut Self, cx: &mut Context<Self>| {
+                this.shut_by_press = control.clone();
+                this.close_menu(cx);
+            };
+            menu::render(m, false, |this: &mut Self, cx| this.close_menu(cx), press_outside, cx)
+        });
         let leaving_palette = self
             .anim
             .palette
@@ -5933,6 +5994,7 @@ impl Render for CozzleApp {
             .font_family(theme::UI_FONT)
             .text_size(px(theme::TEXT))
             .child(Self::hint_input_watch(cx))
+            .child(Self::menu_press_watch(cx))
             .child(
                 div()
                     .flex_1()
@@ -7577,7 +7639,8 @@ impl CozzleApp {
                 .border_1()
                 .border_color(theme::border())
                 .shadow_lg()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    this.shut_by_press = Some(("strip-new-tab", pane).into());
                     this.strip_menu = false;
                     cx.notify();
                 }))
@@ -7667,12 +7730,14 @@ impl CozzleApp {
                 .border_b_1()
                 .border_color(theme::border())
                 .hover(|s| s.bg(theme::selection()))
+                .drawn_as(|| format!("strip-new-tab-{pane}"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // 이 칸의 + 단추면 이 칸을 보는 칸으로 삼아 새 탭이 이 칸에 생기게 한다.
                     if this.layout().focused != pane {
                         this.focus_pane(pane, window, cx);
                     }
-                    this.strip_menu = !this.strip_menu;
+                    let is_shut = this.is_shut_by_press(&("strip-new-tab", pane).into());
+                    this.strip_menu = !this.strip_menu && !is_shut;
                     cx.notify();
                 }))
                 .child(icon("plus", 14., theme::text_muted())),
@@ -7690,7 +7755,6 @@ impl CozzleApp {
                         .child(self.side_toggle(false)),
                 )
             })
-            .group("tab-strip")
             .when(menu_here, |s| s.children(strip_menu.map(deferred)));
         strip.into_any_element()
     }
@@ -7936,16 +8000,10 @@ impl CozzleApp {
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(5.))
-                                    // Always on the shown tab. On others it shows on hover: over the
-                                    // whole strip when tabs are wide, over that tab when narrow.
+                                    .drawn_as(|| format!("close-tab-{index}"))
+                                    // Always on the shown tab, on others only under the pointer.
                                     .when(!current, |d| {
-                                        let hover_tab = unread > 0 || fit == tab_motion::TabFit::Narrow;
-                                        let hover_group = if hover_tab {
-                                            group.clone()
-                                        } else {
-                                            SharedString::from("tab-strip")
-                                        };
-                                        d.invisible().group_hover(hover_group, |s| s.visible())
+                                        d.invisible().group_hover(group, |s| s.visible())
                                     })
                                     .hover(|s| s.bg(theme::selection()))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -8418,7 +8476,7 @@ impl CozzleApp {
         match code_editor::classify_link(&link.url, &link.base) {
             code_editor::Link::Web(url) if window.modifiers().platform => cx.open_url(&url),
             code_editor::Link::Web(url) => {
-                self.open_menu(window.mouse_position(), Self::link_menu(url), cx)
+                self.open_link_menu(url, window.mouse_position(), cx)
             }
             code_editor::Link::Mail(url) => cx.open_url(&url),
             code_editor::Link::File(path) => {
@@ -8562,10 +8620,13 @@ impl CozzleApp {
                     )
                 })
         });
+        let (place, probe) = menu::place_probe();
         let more = icon_button("editor-tools", "ellipsis")
+            .child(probe)
+            .drawn_as(|| "editor-tools".into())
             .tooltip(tip(tr("app.editor_tools")))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.open_editor_tools(event.position(), problems, debugging, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_editor_tools(place.get(), problems, debugging, cx)
             }));
 
         let toggle = |panel: Panel| {
