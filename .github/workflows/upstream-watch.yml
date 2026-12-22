@@ -34,6 +34,12 @@ jobs:
       - name: Check the age of the Chromium engine
         if: ${{ !cancelled() }}
         run: python3 scripts/engine-age.py > "$RUNNER_TEMP/engine.md"
+      # Status 1 is a finding for the issue; 2 means GitHub could not be read, which fails this run.
+      - name: Check the terminal engine for new security advisories
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/engine-advisories.py > "$RUNNER_TEMP/advisories.md" || [ $? -eq 1 ]
       - name: Open or update the issues
         if: ${{ !cancelled() }}
         env:
@@ -51,3 +57,4 @@ jobs:
           }
           report "Upstream updates to verify" "$RUNNER_TEMP/body.md"
           report "Raise the Chromium engine before it expires" "$RUNNER_TEMP/engine.md"
+          report "Security advisories for the terminal engine" "$RUNNER_TEMP/advisories.md"

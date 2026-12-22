@@ -1,0 +1,36 @@
+# Security advisories of the terminal engine that a person has read and that do not concern cozzle.
+# scripts/engine-advisories.py skips them; every other open advisory fails CI. `commit` is the engine the reason was
+# checked against (`commit` in the crate's GHOSTTY.lock). With another engine the check fails until a person has
+# read the advisory again and has corrected or removed the entry.
+#
+# When the optional Chromium engine is past its age limit and an urgent change that has nothing to do with it must
+# go in, this puts that check off for two weeks at most (scripts/engine-age.py). Remove it afterwards.
+#
+#   [chromium-engine]
+#   postponed_until = 2027-02-10
+#   reason = "What is urgent, and when the engine is raised."
+
+# libghostty-vt 1.0.1 contains simdutf 9.0.0. Raise the engine when a release with simdutf 9.4.0 or newer is out: it
+# has the fixes for both advisories, and one for arm64 without an advisory (simdutf pull request 1074), which the
+# engine's own length checks keep cozzle from reaching.
+
+[[reviewed]]
+id = "GHSA-pw55-7mm7-cvhh"
+commit = "108cacb17ed8990840cd14abfce43d8ed8503ca1"
+reason = """
+The affected code is in the Intel and AMD builds (macOS, Windows, Linux), not in those for Apple silicon. It writes
+past a buffer of the exact decoded size, and the engine has no such buffer. Only the buffer size protects here: the
+engine rejects whitespace after decoding, not before.
+- OSC 52, OSC 1337 and the metadata and payload of OSC 5522 allocate maximal_binary_length_from_base64(), which the
+  advisory names as large enough.
+- Kitty graphics decode in place, over the input (graphics_command.zig), and OSC 5522 `wdata` uses its own formula
+  (Streaming.maxLen in src/simd/base64.zig). The advisory does not cover these two, so they were worked out: for N
+  input bytes the widest write ends at ceil(N/4)*3 - 12 at most, and every buffer has at least ceil(N/4)*3 - 3
+  bytes."""
+
+[[reviewed]]
+id = "GHSA-2hcf-vh97-g9vq"
+commit = "108cacb17ed8990840cd14abfce43d8ed8503ca1"
+reason = """
+Only LoongArch64 processors run this code, and cozzle has no build for them. The engine does not call the affected
+functions either."""
