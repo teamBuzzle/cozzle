@@ -1687,17 +1687,10 @@ impl CozzleApp {
         {
             return Answer::Now(Err(error));
         }
-        if matches!(op, "eval" | "call")
-            && let Err(blocked) = browser.read(cx).start_script()
-        {
-            let way_out = match blocked.tabs() {
-                Some(tabs) => format!("Close the linked tabs until one is left ({tabs} and this one), reload it and try again"),
-                None => "Reload this page and try again".to_owned(),
-            };
-            return Answer::Now(Err(format!(
-                "{op}: a saved login was filled on this site, where a script could read it. {way_out}, or use snapshot and text"
-            )));
-        }
+        let script = match matches!(op, "eval" | "call").then(|| browser.read(cx).start_script()).transpose() {
+            Ok(script) => script,
+            Err(refused) => return Answer::Now(Err(format!("{op}: {}", script_refused(&refused)))),
+        };
         // Looking at a page does not make it the caller's, or a tab could choose where the agent of another
         // one acts next. One that is its own stays its latest.
         let reads = cli_access::access(&["browser", op]).is_ok_and(cli_access::Access::is_read);
@@ -1745,6 +1738,7 @@ impl CozzleApp {
                 .min(crate::webmcp::MAX_FULL);
             cx.spawn(async move |this, cx| {
                 let result = webmcp_run(this, browser, tab_id, call, timeout, max, cx).await;
+                drop(script);
                 reply.try_send(result).ok();
             })
             .detach();
@@ -1778,12 +1772,15 @@ impl CozzleApp {
             let js = js.unwrap_or_else(|| {
                 runtime_call("snapshot", &[json!(max), json!(filled), json!(saved)])
             });
-            let scripted = op == "eval";
+            let scripted = script.is_some();
             if scripted {
                 browser.read(cx).mark_scripted(cx);
             }
             let marked = browser.clone();
-            let answer = if scripted { browser.read(cx).eval_agent(&js, cx) } else { browser.read(cx).eval(&js, cx) };
+            let answer = match script {
+                Some(script) => browser.read(cx).eval_agent(&js, script, cx),
+                None => browser.read(cx).eval(&js, cx),
+            };
             self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, cx| {
                 // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
                 if scripted {
@@ -2876,6 +2873,16 @@ fn page_targets(op: &str, args: &Args) -> Vec<String> {
         out.push(gone.clone());
     }
     out
+}
+
+fn script_refused(refused: &crate::linked_pages::Refused) -> String {
+    use crate::linked_pages::Refused;
+    let way_out = match refused {
+        Refused::Busy => return "a login is being filled in a linked tab, or this page is loading; try again in a moment".into(),
+        Refused::Linked(tabs) => format!("Close the linked tabs until one is left ({tabs} and this one), reload it and try again"),
+        Refused::Alone => "Reload this page and try again".to_owned(),
+    };
+    format!("a saved login was filled on this site, where a script could read it. {way_out}, or use snapshot and text")
 }
 
 /// Commands that change a tab without acting in its page, and `ask`, after which the user acts.

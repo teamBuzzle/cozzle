@@ -789,6 +789,7 @@
   "logins.error.restart": "“{name}” mudou durante a execução ou não pôde ser encerrado. Reinicie o cozzle para voltar a preencher os logins salvos",
   "logins.error.extension": "“{name}” precisa da sua permissão para preencher logins salvos. Revise em Ajustes › Extensões. Se não foi você que adicionou, remova e reinicie o cozzle",
   "logins.error.scripted": "Um agente executou `browser eval` nesta página, então os logins não são preenchidos. Recarregue primeiro",
+  "logins.error.busy": "Um script ainda está em execução em uma aba ligada. Tente de novo em instantes",
   "logins.error.linked_scripted": "Um agente executou um script em uma página ligada a esta, então os logins não são preenchidos. Feche as abas ligadas ({tabs} e esta) até restar uma e recarregue-a",
   "logins.error.totp_base32": "O segredo de dois fatores não é base32 válido",
   "logins.error.totp_settings": "Ajustes de dois fatores inválidos (dígitos ou período)",

@@ -18,7 +18,7 @@ use smol::channel::unbounded;
 use crate::app::key_badge;
 use crate::key_hints::ShownHints;
 use crate::i18n::tr;
-use crate::linked_pages::Page;
+use crate::linked_pages::{self, Page, Refused};
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::theme;
 
@@ -1206,7 +1206,7 @@ impl Links {
     fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
         let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
         let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
-        let page = self.page.clone();
+        let (page, moving) = (self.page.clone(), self.page.clone());
         // A move in the history can bring an old document back, and only the request for it says so.
         let from_history = Rc::new(Cell::new(false));
         let asked_history = from_history.clone();
@@ -1294,6 +1294,7 @@ impl Links {
                 nav_marks.navigating();
                 // A frame that moves and a new window leave the document in place.
                 if frame.main && !frame.is_new_window {
+                    moving.allow_move();
                     match frame.kind {
                         MoveKind::History => asked_history.set(true),
                         // No login is filled while it loads, also when an older request still arrives.
@@ -1395,11 +1396,12 @@ fn watch_page(webview: &objc2::runtime::AnyObject, links: &Links) -> crate::brow
         }
     });
     let weak = objc2::rc::Weak::from_retained(&webview.retain());
-    let marked = weak.clone();
+    let (marked, loading) = (weak.clone(), weak.clone());
     links.page.attach(crate::linked_pages::Engine {
         address: Box::new(move || {
             weak.load().and_then(|webview| crate::browser_nav::committed_url(&webview)).unwrap_or_default()
         }),
+        is_loading: Box::new(move || loading.load().is_some_and(|webview| is_loading(&webview))),
         mark_agent: Box::new(move |script| {
             if let Some(webview) = marked.load() {
                 drop(run_script_in(&webview, &agent_mark_script(script)));
@@ -2323,9 +2325,7 @@ impl Browser {
                 #[cfg(chromium)]
                 PageView::Chromium(page) => return page.loading(),
             };
-            // SAFETY: WKWebView의 isLoading 속성이다.
-            let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
-            loading.as_bool()
+            is_loading(&webview)
         }
         // WebKitGTK says so itself, from the request on.
         #[cfg(target_os = "linux")]
@@ -2352,25 +2352,21 @@ impl Browser {
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
         #[cfg(not(script_world))]
         self.marks.mark_scripted();
-        self.page.note_script();
     }
 
     /// Asks to run an agent's script or page tool here. Refused when a login was filled where it could read it
     /// through a linked page; `filled_check` tells about this page's own document.
-    pub fn start_script(&self) -> Result<(), crate::linked_pages::Blocked> {
+    pub fn start_script(&self) -> Result<linked_pages::Script, linked_pages::Refused> {
         self.page.start_script()
     }
 
-    /// Runs an agent's script. A page that moves meanwhile can still get it, also when nobody waits for the answer
-    /// any more, so the answer notes the site again.
-    pub fn eval_agent(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+    /// Runs an agent's script that `start_script` allowed.
+    pub fn eval_agent(&self, js: &str, script: linked_pages::Script, cx: &App) -> smol::channel::Receiver<String> {
         let answer = self.eval(js, cx);
         let (sender, receiver) = smol::channel::bounded(1);
-        let page = self.page.clone();
+        let too_long = cx.background_executor().timer(ANSWER_LIMIT);
         cx.spawn(async move |_| {
-            let text = answer.recv().await;
-            page.note_script();
-            if let Ok(text) = text {
+            if let Some(text) = script_answer(answer, script, too_long).await {
                 sender.try_send(text).ok();
             }
         })
@@ -2471,18 +2467,16 @@ impl Browser {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
             // The script itself refuses a document an agent ran a script in. This is about the linked pages.
-            let started = self.page.start_fill().map_err(|blocked| match blocked.tabs() {
-                Some(tabs) => crate::i18n::tr_args("logins.error.linked_scripted", &[("tabs", &tabs)]),
-                None => tr("logins.error.scripted").to_owned(),
+            let started = self.page.start_fill().map_err(|refused| match refused {
+                Refused::Busy => tr("logins.error.busy").to_owned(),
+                Refused::Linked(tabs) => crate::i18n::tr_args("logins.error.linked_scripted", &[("tabs", &tabs)]),
+                Refused::Alone => tr("logins.error.scripted").to_owned(),
             })?;
             let answer = self.eval_isolated(&fill_script(origin, fill, submit), cx);
             let (sender, receiver) = smol::channel::bounded(1);
-            let page = self.page.clone();
+            let too_long = cx.background_executor().timer(ANSWER_LIMIT);
             cx.spawn(async move |_| {
-                if let Ok(text) = answer.recv().await {
-                    if wrote_nothing(&text) {
-                        page.undo_fill(started);
-                    }
+                if let Some(text) = fill_answer(answer, started, too_long).await {
                     sender.try_send(text).ok();
                 }
             })
@@ -4591,6 +4585,13 @@ fn toolbar_button(
         .children(hints.and_then(|held| key_badge(label, held)))
 }
 
+#[cfg(target_os = "macos")]
+fn is_loading(webview: &objc2::runtime::AnyObject) -> bool {
+    // SAFETY: a property of WKWebView, read on the main thread.
+    let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![webview, isLoading] };
+    loading.as_bool()
+}
+
 /// Runs JavaScript in the page of `webview` and answers with its result as JSON text. The web view library panics,
 /// which ends the app, on a result that is no JSON (NaN, dates, circular objects), so the result is read here.
 #[cfg(target_os = "macos")]
@@ -5733,6 +5734,47 @@ pub fn allowed_after_fill(op: &str, targets: &[String]) -> Result<(), String> {
     }
 }
 
+/// How long a script or a fill holds up the linked pages.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
+/// The answer of an agent's script, None when its page is gone. `script` ends with it, or after `too_long`.
+async fn script_answer(
+    answer: smol::channel::Receiver<String>,
+    script: linked_pages::Script,
+    too_long: impl Future<Output = ()>,
+) -> Option<String> {
+    let first = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+        too_long.await;
+        None
+    });
+    let Some(text) = first.await else {
+        script.give_up();
+        return answer.recv().await.ok();
+    };
+    drop(script);
+    text
+}
+
+/// The answer of a fill, None when its page is gone. After `too_long` it stays on record as one that wrote.
+async fn fill_answer(
+    answer: smol::channel::Receiver<String>,
+    fill: linked_pages::Fill,
+    too_long: impl Future<Output = ()>,
+) -> Option<String> {
+    let first = smol::future::or(async { Some(answer.recv().await.ok()) }, async {
+        too_long.await;
+        None
+    });
+    let Some(text) = first.await else {
+        drop(fill);
+        return answer.recv().await.ok();
+    };
+    if text.as_deref().is_some_and(wrote_nothing) {
+        fill.undo();
+    }
+    text
+}
+
 /// Whether the answer of the fill script clearly says that it filled nothing. No answer, or one that does not
 /// parse, says nothing.
 fn wrote_nothing(answer: &str) -> bool {
@@ -6499,6 +6541,48 @@ mod tests {
             "some-new-command",
         ] {
             assert!(super::allowed_after_fill(op, &[]).is_err(), "{op}");
+        }
+    }
+
+    /// The linked pages go on after an answer, after the page is gone and after too long a wait.
+    #[test]
+    fn a_script_or_fill_that_ended_holds_up_nothing() {
+        use super::{Page, Refused, fill_answer, script_answer};
+        let never = || std::future::pending::<()>();
+        let channel = || smol::channel::bounded::<String>(1);
+        // Pages without an engine have no address, so each of them reaches the other.
+        let is_busy = |page: &std::rc::Rc<Page>| matches!(page.start_fill(), Err(Refused::Busy));
+
+        let shop = Page::new();
+        let popup = shop.open(true, true);
+        let script = shop.start_script().ok().expect("nothing was filled");
+        let (sender, answer) = channel();
+        drop(sender);
+        assert_eq!(smol::block_on(script_answer(answer, script, never())), None, "the page is gone");
+        assert!(!is_busy(&popup));
+        let script = shop.start_script().ok().expect("nothing was filled");
+        let (sender, answer) = channel();
+        smol::block_on(async {
+            let mut waits = std::pin::pin!(script_answer(answer, script, async {}));
+            assert!(smol::future::poll_once(&mut waits).await.is_none(), "still waits for the late answer");
+            assert!(!is_busy(&popup), "but holds up nothing");
+            sender.try_send("1".into()).expect("room for one");
+            assert_eq!(waits.await.as_deref(), Some("1"));
+        });
+
+        let (failed, filled) = (r#"{"ok":false}"#, r#"{"ok":true}"#);
+        for (text, is_on_record) in [(Some(failed), false), (Some(filled), true), (None, true)] {
+            let shop = Page::new();
+            let popup = shop.open(true, true);
+            let fill = popup.start_fill().ok().expect("no script ran");
+            let (sender, answer) = channel();
+            if let Some(text) = text {
+                sender.try_send(text.into()).expect("room for one");
+            }
+            drop(sender);
+            assert_eq!(smol::block_on(fill_answer(answer, fill, never())).as_deref(), text);
+            let refused = shop.start_script().err();
+            assert_eq!(refused, is_on_record.then_some(Refused::Alone), "{text:?}");
         }
     }
 

@@ -789,6 +789,7 @@
   "logins.error.restart": "“{name}”이(가) 실행 중에 바뀌었거나 멈추지 않았어요. 저장된 로그인을 채우려면 cozzle을 다시 켜세요",
   "logins.error.extension": "저장된 로그인을 채우려면 “{name}”을(를) 허용해야 해요. 설정 › 확장에서 확인하세요. 직접 추가한 것이 아니면 삭제하고 cozzle을 다시 켜세요",
   "logins.error.scripted": "에이전트가 이 페이지에 `browser eval`을 돌려 로그인 정보를 채우지 않아요. 먼저 다시 불러오세요",
+  "logins.error.busy": "이어진 탭에서 스크립트가 아직 돌고 있어요. 잠시 뒤 다시 하세요",
   "logins.error.linked_scripted": "에이전트가 이 페이지와 이어진 페이지에 스크립트를 돌려 로그인 정보를 채우지 않아요. 이어진 탭({tabs}번과 이 탭)을 하나만 남기고 닫은 뒤, 남은 탭을 다시 불러오세요",
   "logins.error.totp_base32": "2단계 인증 비밀값이 base32가 아니에요",
   "logins.error.totp_settings": "2단계 인증 설정(자릿수·주기)이 맞지 않아요",

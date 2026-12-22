@@ -789,6 +789,7 @@
   "logins.error.restart": "«{name}» cambió mientras se ejecutaba o no se pudo detener. Reinicia cozzle para volver a rellenar los inicios de sesión guardados",
   "logins.error.extension": "“{name}” necesita tu permiso para rellenar inicios de sesión. Revísala en Ajustes › Extensiones. Si no la añadiste tú, elimínala y reinicia cozzle",
   "logins.error.scripted": "Un agente ejecutó `browser eval` en esta página, así que no se rellenan los inicios de sesión. Recárgala primero",
+  "logins.error.busy": "Todavía se está ejecutando un script en una pestaña vinculada. Inténtalo de nuevo en un momento",
   "logins.error.linked_scripted": "Un agente ejecutó un script en una página vinculada a esta, así que no se rellenan los inicios de sesión. Cierra las pestañas vinculadas ({tabs} y esta) hasta que quede una y recárgala",
   "logins.error.totp_base32": "El secreto de doble factor no es base32 válido",
   "logins.error.totp_settings": "Ajustes de doble factor no válidos (dígitos o período)",
