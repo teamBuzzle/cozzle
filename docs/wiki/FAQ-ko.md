@@ -100,6 +100,14 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 커밋하지 않은 변경이 체크아웃과 겹치면 git이 거절해요. 검색 칸 오른쪽에 git 메시지가 그대로 나와요. 변경을 커밋하거나 터미널에서 `git stash`로 치운 뒤 다시 하세요.
 
+### Windows에서 업데이트를 누르면 cozzle이 멈춘다
+
+0.33.0과 그 전 버전에서 생길 수 있어요. cozzle이 winget을 기다리는데 winget이 끝나지 않을 때가 있어요. 그다음 버전부터는 winget에 묻지 않아요.
+
+1. cozzle을 꺼요. 창이 닫히지 않으면 작업 관리자에서 끝내요.
+2. [최신 릴리스](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`을 내려받아요.
+3. 쓰던 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 zip 안의 파일로 바꾸고 cozzle을 켜요. 설정과 탭은 그대로 남아요.
+
 ### 업데이트 뒤 macOS가 권한이나 키체인을 다시 묻는다
 
 macOS는 개인정보 권한(파일·폴더, 카메라, 마이크 등)과 키체인 접근을 앱의 코드 서명에 묶어요. Developer ID 서명이 없는 빌드(직접 빌드했거나 애드혹 서명한 릴리스)는 업데이트할 때마다 다른 앱으로 보여요. 그래서:

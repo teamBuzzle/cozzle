@@ -809,10 +809,26 @@ impl Updater {
     /// Installs the new version the way this copy was installed. A copy that cannot be replaced
     /// here gets a card saying how to update it, or the release page.
     fn install(&mut self, cx: &mut Context<Self>) {
+        self.install_as(install::detect, cx);
+    }
+
+    /// `detect` can wait for other programs, so it runs in the background while the card says that it works.
+    fn install_as(&mut self, detect: impl FnOnce() -> install::Method + Send + 'static, cx: &mut Context<Self>) {
         let Some(release) = self.release.clone() else {
             return;
         };
-        let method = install::detect();
+        if matches!(self.flow.stage, Stage::Working(..)) {
+            return;
+        }
+        self.set_stage(Stage::Working(tr("update.step.preparing").into(), None), cx);
+        cx.spawn(async move |this, cx| {
+            let method = cx.background_spawn(async move { detect() }).await;
+            this.update(cx, |this, cx| this.install_by(method, release, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn install_by(&mut self, method: install::Method, release: Release, cx: &mut Context<Self>) {
         eprintln!("cozzle: 업데이트 설치 방식: {method:?}");
         match method {
             install::Method::Source => {
@@ -823,15 +839,14 @@ impl Updater {
                 return self.set_stage(Stage::Package(package), cx);
             }
             // Installed from a downloaded package: the release page has the new one.
-            install::Method::Package(_) => return cx.open_url(&release.page),
+            install::Method::Package(_) => return self.download_by_hand(&release.page, cx),
             // Outside macOS, a folder we cannot write to: open this system's release file to download.
             install::Method::Unknown if !cfg!(target_os = "macos") => {
-                return cx.open_url(release.zip.as_ref().map_or(&release.page, |a| &a.url));
+                return self.download_by_hand(release.zip.as_ref().map_or(&release.page, |a| &a.url), cx);
             }
-            install::Method::Unknown => return cx.open_url(&release.page),
+            install::Method::Unknown => return self.download_by_hand(&release.page, cx),
             _ => {}
         }
-        self.set_stage(Stage::Working(tr("update.step.preparing").into(), None), cx);
         let (tx, rx) = smol::channel::unbounded();
         std::thread::spawn(move || {
             let done = install::run(&method, &release, &tx);
@@ -846,6 +861,12 @@ impl Updater {
             }
         })
         .detach();
+    }
+
+    /// This copy can't be replaced here: opens `url` and leaves the card as it was before.
+    fn download_by_hand(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.set_stage(Stage::Available, cx);
+        cx.open_url(url);
     }
 
     fn progress(&mut self, message: install::Progress, cx: &mut Context<Self>) {
@@ -2394,6 +2415,39 @@ mod card_tests {
         found(cx, (window, &view), Ok(Some(newer())), false, None);
         test_ui::act(cx, window, &view, |u, _, cx| u.open_page(cx));
         assert_eq!(cx.opened_url(), Some(newer().page));
+    }
+
+    /// Finding out how cozzle was installed can take long, so the click only starts it.
+    #[gpui_kit::test]
+    fn the_click_on_update_waits_for_nothing(cx: &mut TestAppContext) {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let (window, view, _) = open(cx);
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let detect = |method: super::install::Method| {
+            let asked = asked.clone();
+            move || {
+                asked.fetch_add(1, Ordering::SeqCst);
+                method
+            }
+        };
+        let (first, second) = (detect(super::install::Method::Unknown), detect(super::install::Method::Unknown));
+        let seen = asked.clone();
+        test_ui::act(cx, window, &view, move |u, _, cx| {
+            u.install_as(first, cx);
+            assert_eq!(seen.load(Ordering::SeqCst), 0, "asked during the click");
+            assert_eq!(u.flow.stage, Stage::Working(tr("update.step.preparing").into(), None));
+            // A second click meanwhile starts nothing.
+            u.install_as(second, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // This copy can't be replaced: the download opens, and the card offers the update again.
+        assert_eq!(stage(cx, &view), Stage::Available);
+        assert!(cx.opened_url().is_some());
+        test_ui::act(cx, window, &view, |u, _, cx| u.install_as(|| super::install::Method::Source, cx));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &view), Stage::Source);
     }
 
     #[gpui_kit::test]
