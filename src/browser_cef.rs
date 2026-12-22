@@ -26,7 +26,7 @@ use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::{Value, json};
 
-use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, route, world_notice};
+use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, new_window, route, world_notice};
 use crate::browser_devtools::{Contexts, DevTools, Shot, handle_event};
 use crate::{browser_nav, cef_runtime, js_dialogs};
 
