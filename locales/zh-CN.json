@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "SSH 配置不允许这种主机密钥",
   "ssh.note.proxy_command": "SSH 配置对此主机使用 ProxyCommand，因此不使用已保存的密码",
   "ssh.note.refused": "已保存的密码被拒绝。请在设置中编辑登录",
+  "ssh.note.unknown_key": "尚未接受服务器密钥。请点击“连接”以核对指纹",
   "ssh.note.unavailable": "现在无法使用已保存的登录",
   "ssh.note.signed_out": "此已保存的登录已更改或删除。请打开终端重新登录",
   "media.loading": "正在读取…",

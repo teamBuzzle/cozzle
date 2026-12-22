@@ -121,7 +121,12 @@ def setup():
     make_home()
     made = run(os.path.join(SSH, "ssh-keygen.exe"), "-q", "-t", "ed25519", "-N", PASSPHRASE, "-C", "test", "-f", P("key"))
     assert made.returncode == 0, made.stderr
-    shutil.copy(P("key.pub"), os.path.join(ETC, "cozzle_keys"))
+    made = run(os.path.join(SSH, "ssh-keygen.exe"), "-q", "-t", "ed25519", "-N", "", "-C", "open", "-f", P("open-key"))
+    assert made.returncode == 0, made.stderr
+    with open(os.path.join(ETC, "cozzle_keys"), "w") as keys:
+        for name in ("key.pub", "open-key.pub"):
+            with open(P(name)) as f:
+                keys.write(f.read())
 
 
 def make_home():
@@ -288,6 +293,71 @@ def watch_processes():
 
 
 # ---- the cases, in this order
+
+
+def row_test(name, choice=None):
+    "Presses Test in the row of a login in Settings, answers the card about the server's key, gives the row's result."
+    send("ssh-row test " + name)
+    if choice:
+        until(lambda: button(choice) or dump()["ssh_tests"][name] != "running", "Test ends or asks: " + name)
+        assert button(choice), f"{name}: no card about the key, the row says {dump()['ssh_tests'][name]!r}"
+        card(choice, "Trust the key of")
+
+    def ended():
+        state_now = dump()
+        assert not any(c["name"] == "ask-allow" for c in state_now["asks"]["corner"]), name + " asks again"
+        return state_now["ssh_tests"][name].replace("running", "")
+
+    return until(ended, "Test ends: " + name)
+
+
+def knows(host):
+    "The user's own known-hosts file, where ssh keeps it without a setting, has the key of the host."
+    file = os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")
+    return run(os.path.join(SSH, "ssh-keygen.exe"), "-F", f"[{host}]:{PORT}", "-f", file).returncode == 0
+
+
+def first_contact():
+    "Test and Connect in Settings show the key of a server nobody trusted yet, and keep the answer"
+    with open(P("sshconfig")) as f:
+        config = f.read()
+    # The known-hosts files are where ssh has them without any setting.
+    with open(P("sshconfig"), "w") as f:
+        f.write(f'Host *\n  IdentityFile "{P("none")}"\n')
+    wrong = []
+    try:
+        add("first-pass", "127.0.0.3", secret=PASSWORD)
+        allowed("ssh", "add", "--name", "first-key", "--host", "127.0.0.4", "--port", PORT, "--user", USER, "--key", P("open-key"))
+        add("first-connect", "127.0.0.5", secret=PASSWORD)
+        for name, host in (("first-pass", "127.0.0.3"), ("first-key", "127.0.0.4")):
+            try:
+                said = row_test(name, "deny")
+                assert said.startswith("error: ") and not knows(host), (name, said)
+                assert row_test(name, "allow") == "ok" and knows(host), (name, dump()["ssh_tests"], knows(host))
+                assert row_test(name) == "ok", (name, dump()["ssh_tests"])
+            except Exception as error:  # the other login must be tried too
+                wrong.append(repr(error)[:600])
+        try:
+            before = count("Accepted password")
+            send("ssh-row connect first-connect")
+            card("allow", "Trust the key of")
+            until(lambda: count("Accepted password") > before, "Connect signs in")
+            assert knows("127.0.0.5"), "Connect did not keep the key"
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        host_key("cozzle_host_b")
+        try:
+            for name in ("first-pass", "first-key"):
+                said = row_test(name)
+                assert said.startswith("error: "), (name, "took a changed key", said)
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        finally:
+            host_key("cozzle_host_a")
+    finally:
+        with open(P("sshconfig"), "w") as f:
+            f.write(config)
+    assert not wrong, wrong
 
 
 def password():
@@ -837,7 +907,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
+    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules, changed_while_closed):
         try:
             case()

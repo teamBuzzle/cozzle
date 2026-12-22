@@ -145,6 +145,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 | Jump host (optional) | `user@host:port`. It signs in with your SSH config, key or agent, or you type its password in the terminal |
 
 - Changing the host, port, user or method of a login asks for the password again, because a saved secret never moves to another server.
+- If the row says that the server's key isn't accepted yet, cozzle couldn't show the card or you declined it. Click **Connect** and check the fingerprint there.
 - If the server's key changed for a good reason, open **Edit** and click **Forget host key**. The next sign-in shows the new fingerprint.
 - Where the secrets are kept: [Security and Privacy](Security-and-Privacy.md#saved-ssh-logins).
 

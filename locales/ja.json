@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "SSH設定がこの種類のホスト鍵を許可していません",
   "ssh.note.proxy_command": "SSH設定がこのホストにProxyCommandを使うため、保存済みの秘密情報は使いません",
   "ssh.note.refused": "保存済みの秘密情報が拒否されました。設定でログインを編集してください",
+  "ssh.note.unknown_key": "サーバーの鍵はまだ承認されていません。「接続」を押してフィンガープリントを確認してください",
   "ssh.note.unavailable": "保存済みのログインは今は使えません",
   "ssh.note.signed_out": "保存済みのログインが変更または削除されました。ターミナルを開いてもう一度ログインしてください",
   "media.loading": "読み込み中…",

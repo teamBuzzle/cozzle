@@ -65,6 +65,7 @@ jobs:
           }
           Set-Content "$etc\sshd_config" @(
             'Port 2222', 'ListenAddress 127.0.0.1', 'ListenAddress 127.0.0.2'
+            'ListenAddress 127.0.0.3', 'ListenAddress 127.0.0.4', 'ListenAddress 127.0.0.5'
             'HostKey __PROGRAMDATA__/ssh/cozzle_host_a'
             'PasswordAuthentication yes', 'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes'
             'AuthorizedKeysFile __PROGRAMDATA__/ssh/cozzle_keys', 'Subsystem sftp sftp-server.exe'

@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "Tu configuración SSH no permite este tipo de clave de host",
   "ssh.note.proxy_command": "Tu configuración SSH usa ProxyCommand para este host, así que no se usa el secreto guardado",
   "ssh.note.refused": "El secreto guardado fue rechazado. Edita el inicio de sesión en Ajustes",
+  "ssh.note.unknown_key": "La clave del servidor aún no se ha aceptado. Pulsa Conectar para comprobar su huella",
   "ssh.note.unavailable": "El inicio de sesión guardado no se puede usar ahora",
   "ssh.note.signed_out": "Este inicio de sesión guardado cambió o se eliminó. Abre una terminal para iniciar sesión de nuevo",
   "media.loading": "Cargando…",

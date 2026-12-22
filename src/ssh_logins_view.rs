@@ -261,6 +261,28 @@ impl SshPanel {
         cx.notify();
     }
 
+    /// Presses `test` or `connect` in the row of the login `name` (`test_input`).
+    #[cfg(debug_assertions)]
+    pub fn debug_press(&mut self, action: &str, name: &str, cx: &mut Context<Self>) {
+        let login = ssh_logins::load().into_iter().find(|l| l.name == name);
+        match (action, login) {
+            ("test", Some(login)) => self.test(login, cx),
+            ("connect", Some(login)) => cx.emit(SshAction::Connect(login)),
+            _ => eprintln!("ssh-row: no {action} {name}"),
+        }
+    }
+
+    /// The result each row shows, by login name: "running", "ok" or the error.
+    #[cfg(debug_assertions)]
+    pub fn debug_tests(&self) -> serde_json::Value {
+        let text = |state: &TestState| match state {
+            TestState::Running => "running".to_owned(),
+            TestState::Done(Ok(())) => "ok".to_owned(),
+            TestState::Done(Err(error)) => format!("error: {error}"),
+        };
+        self.tests.iter().map(|(name, state)| (name.clone(), text(state).into())).collect::<serde_json::Map<_, _>>().into()
+    }
+
     fn row_actions(&self, i: usize, login: &SshLogin, cx: &Context<Self>) -> Div {
         let row = div().flex().items_center().gap(px(2.));
         let name = login.name.clone();

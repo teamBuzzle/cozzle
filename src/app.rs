@@ -400,7 +400,7 @@ pub struct CozzleApp {
     confirm_clear_site_data: bool,
     /// 설정 > 브라우저의 로그인 정보 묶음.
     logins_panel: Entity<crate::logins_view::LoginsPanel>,
-    ssh_panel: Entity<crate::ssh_logins_view::SshPanel>,
+    pub(crate) ssh_panel: Entity<crate::ssh_logins_view::SshPanel>,
     /// 페이지가 새 창으로 열어 새 탭이 된 것들: (연 탭 id, 새 탭 id, 주소). 오래된 것부터.
     popups: Vec<(usize, usize, String)>,
     /// 에이전트가 마지막으로 `browser click`한 탭과 그때. 그 누름이 연 새 창은 사용자 화면을 바꾸지 않는다.

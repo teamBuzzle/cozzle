@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "Deine SSH-Konfiguration erlaubt diese Art von Host-Schlüssel nicht",
   "ssh.note.proxy_command": "Deine SSH-Konfiguration nutzt ProxyCommand für diesen Host, daher wird das gespeicherte Geheimnis nicht verwendet",
   "ssh.note.refused": "Das gespeicherte Geheimnis wurde abgelehnt. Bearbeite die Anmeldung in den Einstellungen",
+  "ssh.note.unknown_key": "Der Serverschlüssel wurde noch nicht akzeptiert. Klicke auf „Verbinden“, um seinen Fingerabdruck zu prüfen",
   "ssh.note.unavailable": "Die gespeicherte Anmeldung kann gerade nicht verwendet werden",
   "ssh.note.signed_out": "Diese gespeicherte Anmeldung wurde geändert oder gelöscht. Öffne ein Terminal, um dich erneut anzumelden",
   "media.loading": "Wird geladen …",

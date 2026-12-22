@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "Your SSH config doesn't allow this kind of host key",
   "ssh.note.proxy_command": "Your SSH config uses ProxyCommand for this host, so the saved secret isn't used",
   "ssh.note.refused": "The saved secret was refused. Edit the login in Settings",
+  "ssh.note.unknown_key": "The server's key isn't accepted yet. Press Connect to check its fingerprint",
   "ssh.note.unavailable": "The saved login can't be used now",
   "ssh.note.signed_out": "This saved login changed or was deleted. Open a terminal to sign in again",
   "media.loading": "Loading…",

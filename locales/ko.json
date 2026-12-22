@@ -1544,6 +1544,7 @@
   "ssh.note.key_kind": "SSH 설정이 이 종류의 호스트 키를 허용하지 않아요",
   "ssh.note.proxy_command": "SSH 설정이 이 호스트에 ProxyCommand를 써서 저장된 비밀값을 쓰지 않아요",
   "ssh.note.refused": "저장된 비밀값이 거부됐어요. 설정에서 로그인을 고치세요",
+  "ssh.note.unknown_key": "서버 키를 아직 수락하지 않았어요. 연결을 눌러 지문을 확인하세요",
   "ssh.note.unavailable": "지금은 저장된 로그인을 쓸 수 없어요",
   "ssh.note.signed_out": "저장된 로그인이 바뀌었거나 지워졌어요. 터미널을 열어 다시 로그인하세요",
   "media.loading": "읽는 중…",

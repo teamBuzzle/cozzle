@@ -598,7 +598,14 @@ fn finish_test(ssh: &mut std::process::Command, started: impl FnOnce(u32)) -> Re
     }
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
-    Err(line.chars().filter(|c| !c.is_control()).take(200).collect())
+    let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    // Without a terminal ssh cannot ask about an unknown server key. Under these it said another reason: the
+    // key changed or was revoked, or the user's config refuses unknown keys.
+    let has_reason = ["@ WARNING: ", "strict checking"].iter().any(|part| text.contains(part));
+    if line == "Host key verification failed." && !has_reason {
+        return Err(crate::i18n::tr("ssh.note.unknown_key").into());
+    }
+    Err(line)
 }
 
 /// Options for a login that needs no secret: the user's ssh runs as they set it up.
@@ -845,12 +852,15 @@ mod broker {
 
     pub fn test(login: &SshLogin) -> Result<(), String> {
         super::forget_refusal(&login.dest());
-        let target = login.target();
-        let route = super::find(&target).filter(|r| r.login == *login && login.has_secret());
+        let route = super::find(&login.target()).filter(|r| r.login == *login);
         // Only the Test button in Settings gets here.
         let permit = route.map(|route| Permit { tab: None, route, agent: false });
-        let secret = permit.map(|p| launch(p, Use::Test)).transpose()?;
-        let Some((id, launch)) = secret else {
+        // Also without a secret: only a connection cozzle answers for can show the card about a new server key.
+        let closed = match permit.map(|p| launch(p, Use::Test)).transpose() {
+            Err(_) if !login.has_secret() => None,
+            closed => closed?,
+        };
+        let Some((id, launch)) = closed else {
             let mut args = [super::plain_args(login), ssh_logins::config_args()].concat();
             args.extend(["-o".into(), "BatchMode=yes".into()]);
             args.extend(super::test_args(login));
@@ -862,11 +872,13 @@ mod broker {
             let child = started_by_app(pid);
             with_conn(&id, |c| c.child = child);
         });
-        let used = with_conn(&id, |c| c.used.is_some()).unwrap_or(false);
+        // Without a secret nothing else tells that ssh took the key.
+        note_accepted_key(&id);
+        let (used, note) = with_conn(&id, |c| (c.used.is_some(), c.note.take())).unwrap_or_default();
         if result.is_err() && used {
             lock(&REFUSED).push(login.dest());
         }
-        result
+        result.map_err(|error| note.unwrap_or(error))
     }
 
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from. On
@@ -1336,6 +1348,7 @@ mod broker {
         let warned = |reason: &'static str| {
             let event = Event::Warn { login: login.clone(), reason: tr(reason).into() };
             super::channel().0.try_send(event).ok();
+            with_conn(id, |c| c.note = Some(tr(reason).into()));
             no.clone()
         };
         if !takes_asked_kind(&resolved, kind) {
@@ -1944,6 +1957,23 @@ mod broker {
             for what in [Use::Terminal, Use::Sftp, Use::Test, Use::Ride] {
                 assert_eq!(asks(what, 95_002), tty(None), "{what:?}");
             }
+        }
+
+        /// Only ssh's bare "failed" is an unknown key; a reason ssh gave itself stays.
+        #[cfg(unix)]
+        #[test]
+        fn a_test_says_what_to_do_about_an_unknown_key() {
+            let says = |text: &str| {
+                let mut ssh = crate::background::command("/bin/sh");
+                super::super::finish_test(ssh.args(["-c", "printf '%s\\n' \"$0\" >&2; exit 255", text]), |_| ()).unwrap_err()
+            };
+            let unknown = tr("ssh.note.unknown_key");
+            assert_eq!(says("Host key verification failed."), unknown);
+            assert_eq!(says("Welcome\r\nHost key verification failed.\r"), unknown);
+            for reason in ["@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "you have requested strict checking."] {
+                assert_eq!(says(&format!("{reason}\nHost key verification failed.")), "Host key verification failed.");
+            }
+            assert_eq!(says("me@box.test: Permission denied (publickey)."), "me@box.test: Permission denied (publickey).");
         }
 
         #[test]
