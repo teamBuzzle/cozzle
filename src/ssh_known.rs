@@ -49,6 +49,7 @@ impl KnownHosts {
         }
         // On a new computer the user's `.ssh` folder is not there yet. ssh makes that one only, too.
         if let Some(dir) = to.parent().filter(|dir| dir.ends_with(".ssh") && !dir.exists()) {
+            #[cfg_attr(windows, allow(unused_mut))]
             let mut make = std::fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
