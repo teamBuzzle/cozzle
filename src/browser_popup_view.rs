@@ -8,6 +8,25 @@ use super::*;
 use crate::browser::{NewWindow, PopupEvent};
 use crate::workspace::Tab;
 
+/// Where a new window goes.
+#[derive(Debug, PartialEq)]
+enum Place {
+    /// Over the page that opened it, as a pop-up.
+    OverPage,
+    Tab { may_take_view: bool },
+}
+
+/// A page nobody touched may neither cover anything nor change what the user looks at: its windows only get a place
+/// in the strip. What an agent opens never moves the user's view.
+fn place(is_linked: bool, is_popup: bool, by_user: bool, by_agent: bool) -> Place {
+    let is_asked = by_user || by_agent;
+    if is_linked && is_popup && is_asked {
+        Place::OverPage
+    } else {
+        Place::Tab { may_take_view: by_user && !by_agent }
+    }
+}
+
 impl CozzleApp {
     pub(super) fn popup_event(
         &mut self,
@@ -45,8 +64,8 @@ impl CozzleApp {
         let had_keyboard = from_browser.as_ref().is_some_and(|b| b.read(cx).has_keyboard(window, cx));
         let page = popup.page.take();
         let is_linked = page.is_some();
-        // A page nobody touched may not cover anything: its window only gets a place in the strip.
-        let is_panel = is_linked && popup.size.is_some() && (popup.by_user || by_agent);
+        let place = place(is_linked, popup.size.is_some(), popup.by_user, by_agent);
+        let is_panel = place == Place::OverPage;
 
         let mut tab = Tab::new(TabKind::Browser, from.cwd.clone());
         tab.opener = Some(opener);
@@ -86,7 +105,7 @@ impl CozzleApp {
             if let Some(browser) = browser.filter(|_| had_keyboard && !by_agent) {
                 browser.update(cx, |b, cx| b.take_keyboard(window, cx));
             }
-        } else if popup.size.is_none() && self.popup_takes_view(w, t, by_agent) {
+        } else if place == (Place::Tab { may_take_view: true }) && self.popup_takes_view(w, t, by_agent) {
             self.select_tab(w, new);
         }
         cx.notify();
@@ -267,6 +286,23 @@ mod tests {
             cx.notify();
         });
         test_ui::settle(cx, app.window);
+    }
+
+    #[test]
+    fn only_a_click_of_the_user_moves_the_view() {
+        use super::Place::{OverPage, Tab};
+        for (is_popup, by_user, by_agent, want) in [
+            (true, true, false, OverPage),
+            (true, false, true, OverPage),
+            (true, false, false, Tab { may_take_view: false }),
+            (false, true, false, Tab { may_take_view: true }),
+            (false, false, false, Tab { may_take_view: false }),
+            (false, true, true, Tab { may_take_view: false }),
+        ] {
+            assert_eq!(super::place(true, is_popup, by_user, by_agent), want, "{is_popup} {by_user} {by_agent}");
+        }
+        // An engine that cannot link pages opens tabs only.
+        assert_eq!(super::place(false, true, true, false), Tab { may_take_view: true });
     }
 
     #[gpui_kit::test]

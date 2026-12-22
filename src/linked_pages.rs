@@ -1,169 +1,144 @@
 //! What pages that opened each other may do, for every engine that can link them.
 //!
-//! Linked pages of one site read and change each other's documents. So a saved login that is filled in one must be
-//! out of reach of an agent's script in another, in either order, and also of code such a script left behind there.
-//! The pages one page led to form a group, and every check looks at the whole group.
+//! A script that an agent runs in a page can leave code in every document of its site that the page reaches: in
+//! linked pages, and in frames of that site inside them. That code outlives the page it came from, and nobody can
+//! say where it is. So linked pages share one record of the sites where such a script ran and where cozzle filled a
+//! saved login, and a site is never in use for both. The record is dropped only when one page is left and has
+//! opened a new document, because then no old document is alive.
 
-// Only an engine on macOS links pages so far; the others use the marks.
+// Only an engine on macOS links pages so far.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-/// Pop-ups a group may have open. Tabs that links open do not count.
+/// Pop-ups and windows nobody asked for that a page may lead to at a time. Tabs that the user opens from links do
+/// not count.
 const MAX_OPEN: usize = 5;
-/// New windows of any kind a group may open within `RECENT`.
+/// New windows of any kind within `RECENT`.
 const MAX_RECENT: usize = 10;
 const RECENT: Duration = Duration::from_secs(10);
 /// A page that keeps asking is reported once in this time.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
 
-/// What happened in the documents of one page. `document` counts main-frame commits; a mark holds the count it was
-/// made in, so a new document clears it.
-///
-/// - A fill marks the document before its script runs, and only an answer that clearly says nothing was filled
-///   takes that mark back.
-/// - Going back or forward can bring an old document back alive, with its fields and scripts, under a new count. So
-///   after such a move, and on an engine that reports no commit for it until the next one, a page that ever had a
-///   mark counts as marked.
-#[derive(Default)]
-pub struct DocMarks {
-    document: AtomicU64,
-    filled: AtomicU64,
-    scripted: AtomicU64,
-    ever_filled: AtomicBool,
-    ever_scripted: AtomicBool,
-    /// The main frame asked to move and has not committed yet.
-    moving: AtomicBool,
-    /// That move goes through the history.
-    through_history: AtomicBool,
-    /// The document came from the history.
-    restored: AtomicBool,
+/// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
+type Site = Option<String>;
+
+/// Where agents' scripts ran and logins were filled, with how many fills wrote or may still write something.
+#[derive(Clone, Default)]
+struct Record {
+    scripted: HashSet<Site>,
+    filled: HashMap<Site, usize>,
 }
 
-impl DocMarks {
-    // Stored as document + 1 so 0 means never.
-    fn now(&self) -> u64 {
-        self.document.load(SeqCst) + 1
-    }
-
-    /// The main frame committed a document.
-    fn committed(&self) {
-        self.moving.store(false, SeqCst);
-        self.restored.store(self.through_history.swap(false, SeqCst), SeqCst);
-        self.document.fetch_add(1, SeqCst);
-    }
-
-    /// The main frame asks to move, `through_history` when it goes back or forward.
-    pub fn navigating(&self, through_history: bool) {
-        self.moving.store(true, SeqCst);
-        self.through_history.store(through_history, SeqCst);
-    }
-
-    /// Right before the fill script runs. The token goes to `fill_failed`. None when the document holds a login
-    /// already, whose mark must stay whatever this fill does.
-    pub fn fill_started(&self) -> Option<u64> {
-        let token = self.now();
-        self.ever_filled.store(true, SeqCst);
-        (self.filled.swap(token, SeqCst) != token).then_some(token)
-    }
-
-    /// The fill script said that it wrote nothing. Takes back only the mark that this fill made.
-    pub fn fill_failed(&self, token: Option<u64>) {
-        if let Some(token) = token {
-            // Another document may be marked by now.
-            let _ = self.filled.compare_exchange(token, 0, SeqCst, SeqCst);
+impl Record {
+    fn add(&mut self, other: &Record) {
+        self.scripted.extend(other.scripted.iter().cloned());
+        for (site, fills) in &other.filled {
+            *self.filled.entry(site.clone()).or_default() += fills;
         }
     }
+}
 
-    pub fn mark_scripted(&self) {
-        self.ever_scripted.store(true, SeqCst);
-        self.scripted.store(self.now(), SeqCst);
-    }
+/// Pages that can reach each other: a page and the windows opened from it that kept their opener.
+#[derive(Default)]
+struct Linked {
+    /// A page stays in here until `end` or until its engine lets go of it, which can be long after its tab closed.
+    pages: RefCell<Vec<Weak<Page>>>,
+    now: RefCell<Record>,
+    /// Of documents that are gone, but that the history can bring back with their scripts and fields.
+    past: RefCell<Record>,
+    /// Counts how often `now` was dropped.
+    round: Cell<usize>,
+}
 
-    fn may_be_old_document(&self) -> bool {
-        self.moving.load(SeqCst) || self.restored.load(SeqCst)
-    }
+/// The windows that one page led to, linked or not.
+#[derive(Default)]
+struct Family {
+    pages: RefCell<Vec<Weak<Page>>>,
+    opened: RefCell<Vec<Instant>>,
+    reported: Cell<Option<Instant>>,
+}
 
-    pub fn filled(&self) -> bool {
-        self.filled.load(SeqCst) == self.now() || self.ever_filled.load(SeqCst) && self.may_be_old_document()
-    }
-
-    pub fn scripted(&self) -> bool {
-        self.scripted.load(SeqCst) == self.now() || self.ever_scripted.load(SeqCst) && self.may_be_old_document()
-    }
-
-    /// `scripted` without the doubt of a move that has only been asked for: a link to `#` asks for one too.
-    pub fn holds_script(&self) -> bool {
-        self.scripted.load(SeqCst) == self.now() || self.ever_scripted.load(SeqCst) && self.restored.load(SeqCst)
-    }
+fn alive(pages: &RefCell<Vec<Weak<Page>>>) -> Vec<Rc<Page>> {
+    pages.borrow().iter().filter_map(Weak::upgrade).collect()
 }
 
 /// What the engine that draws a page does for it.
 pub struct Engine {
     /// The address of the document that shows now.
     pub address: Box<dyn Fn() -> String>,
-    /// Tells the document that an agent acted in it, or with true, ran a script.
+    /// Tells the document that an agent acted in it, or with true, that it may hold an agent's code.
     pub mark_agent: Box<dyn Fn(bool)>,
 }
 
 /// One browser page.
 #[derive(Default)]
 pub struct Page {
-    pub marks: Arc<DocMarks>,
     /// None until the app has made its tab.
     tab: Cell<Option<usize>>,
     engine: OnceCell<Engine>,
-    /// Address of the document at its commit. When the next one commits, `Engine::address` tells the new one.
-    document: RefCell<String>,
-    group: Rc<Group>,
+    family: Rc<Family>,
+    linked: Rc<Linked>,
+    /// It has an opener or opened a page that kept one, so another page can change what it shows.
+    is_linked: Cell<bool>,
     /// Another page opened it.
     is_child: bool,
-    is_popup: bool,
-    /// It has an opener or opened a page that kept one, so other pages can change what it shows.
-    is_linked: Cell<bool>,
+    is_counted: bool,
+    /// Its tab closed.
+    is_closed: Cell<bool>,
 }
 
-/// The pages that one page led to, itself included.
-#[derive(Default)]
-struct Group {
-    pages: RefCell<Vec<Weak<Page>>>,
-    opened: RefCell<Vec<Instant>>,
-    reported: Cell<Option<Instant>>,
+/// A fill that `Page::start_fill` allowed.
+pub struct Fill {
+    site: Site,
+    round: usize,
 }
 
-impl Group {
-    fn pages(&self) -> Vec<Rc<Page>> {
-        self.pages.borrow().iter().filter_map(Weak::upgrade).collect()
+/// An action is not safe here. Holds the other linked tabs, which must close first; with none left, loading the page
+/// again is enough.
+#[derive(Debug, PartialEq)]
+pub struct Blocked(Vec<usize>);
+
+impl Blocked {
+    /// The tabs as text, None when no other one is left.
+    pub fn tabs(&self) -> Option<String> {
+        let ids: Vec<_> = self.0.iter().map(usize::to_string).collect();
+        (!ids.is_empty()).then(|| ids.join(", "))
     }
 }
 
 impl Page {
     pub fn new() -> Rc<Self> {
-        Self::default().enter_group()
+        Self::default().enter()
     }
 
-    /// The page of a window that this one opens. `is_popup` counts for `MAX_OPEN`, `has_opener` links the two.
-    pub fn open(&self, is_popup: bool, has_opener: bool) -> Rc<Self> {
+    /// The page of a window that this one opens. `is_counted` counts for `MAX_OPEN`, `has_opener` links the two.
+    pub fn open(&self, is_counted: bool, has_opener: bool) -> Rc<Self> {
+        let linked = if has_opener { self.linked.clone() } else { Rc::default() };
         if has_opener {
             self.is_linked.set(true);
         }
         let page = Self {
-            group: self.group.clone(),
-            is_child: true,
-            is_popup,
+            family: self.family.clone(),
+            linked,
             is_linked: Cell::new(has_opener),
+            is_child: true,
+            is_counted,
             ..Default::default()
         };
-        page.enter_group()
+        page.enter()
     }
 
-    fn enter_group(self) -> Rc<Self> {
+    fn enter(self) -> Rc<Self> {
         let page = Rc::new(self);
-        page.group.pages.borrow_mut().push(Rc::downgrade(&page));
+        for pages in [&page.family.pages, &page.linked.pages] {
+            let mut pages = pages.borrow_mut();
+            pages.retain(|page| page.strong_count() > 0);
+            pages.push(Rc::downgrade(&page));
+        }
         page
     }
 
@@ -177,8 +152,19 @@ impl Page {
         self.tab.set(Some(tab));
     }
 
+    /// None while it has no tab, or no longer.
     pub fn tab(&self) -> Option<usize> {
-        self.tab.get()
+        self.tab.get().filter(|_| !self.is_closed.get())
+    }
+
+    /// Its tab closed. The engine may keep the page alive for a moment.
+    pub fn close(&self) {
+        self.is_closed.set(true);
+    }
+
+    /// The engine closed its document, so nothing of it runs any more.
+    pub fn end(&self) {
+        self.linked.pages.borrow_mut().retain(|page| !std::ptr::eq(page.as_ptr(), self));
     }
 
     pub fn is_child(&self) -> bool {
@@ -189,95 +175,130 @@ impl Page {
         self.is_linked.get()
     }
 
-    /// Whether the group may have one more window now; counts it when it may.
-    pub fn may_open(&self, is_popup: bool) -> bool {
-        let open = self.group.pages().iter().filter(|page| page.is_popup).count();
-        admit(open, &mut self.group.opened.borrow_mut(), Instant::now(), is_popup)
+    /// Whether the page may lead to one more window now; counts it when it may.
+    pub fn may_open(&self, is_counted: bool) -> bool {
+        let open = alive(&self.family.pages).iter().filter(|page| page.is_counted && !page.is_closed.get()).count();
+        admit(open, &mut self.family.opened.borrow_mut(), Instant::now(), is_counted)
     }
 
     /// Whether to tell the user now that a window was refused.
     pub fn may_report(&self) -> bool {
-        let is_quiet = self.group.reported.get().is_some_and(|at| at.elapsed() < REPORT_EVERY);
+        let is_quiet = self.family.reported.get().is_some_and(|at| at.elapsed() < REPORT_EVERY);
         if !is_quiet {
-            self.group.reported.set(Some(Instant::now()));
+            self.family.reported.set(Some(Instant::now()));
         }
         !is_quiet
     }
 
-    fn address(&self) -> String {
-        self.engine.get().map(|engine| (engine.address)()).unwrap_or_default()
+    /// The other windows of the family. They can share one process, so a dialog in one stops the rest.
+    pub fn family(&self) -> Vec<Rc<Page>> {
+        self.others(&self.family.pages)
     }
 
-    /// The other pages of the group.
-    pub fn others(&self) -> Vec<Rc<Page>> {
-        self.group.pages().into_iter().filter(|page| !std::ptr::eq(Rc::as_ptr(page), self)).collect()
+    fn others(&self, pages: &RefCell<Vec<Weak<Page>>>) -> Vec<Rc<Page>> {
+        alive(pages).into_iter().filter(|page| !std::ptr::eq(Rc::as_ptr(page), self)).collect()
     }
 
-    /// The other pages that can read a document at `address`, or be read by it.
-    fn neighbors(&self, address: &str) -> Vec<Rc<Page>> {
-        if !self.is_linked() {
-            return Vec::new();
+    fn site(&self) -> Site {
+        host(&self.engine.get().map(|engine| (engine.address)()).unwrap_or_default())
+    }
+
+    fn blocked(&self) -> Blocked {
+        Blocked(self.others(&self.linked.pages).iter().filter_map(|page| page.tab()).collect())
+    }
+
+    /// Whether a login was filled into a document that a script here could read.
+    fn is_near_login(&self) -> bool {
+        let site = self.site();
+        self.is_linked() && self.linked.now.borrow().filled.keys().any(|filled| reaches(filled, &site))
+    }
+
+    /// Whether an agent's code may be left where it reads the document that shows now.
+    pub fn is_near_script(&self) -> bool {
+        let site = self.site();
+        self.is_linked() && self.linked.now.borrow().scripted.iter().any(|scripted| reaches(scripted, &site))
+    }
+
+    /// Asks to run an agent's script in the document that shows now. From here on no login is filled in reach of it.
+    pub fn start_script(&self) -> Result<(), Blocked> {
+        if self.is_near_login() {
+            return Err(self.blocked());
         }
-        let is_near = |page: &Rc<Page>| page.is_linked() && same_site(address, &page.address());
-        self.others().into_iter().filter(is_near).collect()
+        self.note_script();
+        Ok(())
     }
 
-    /// The tab of a linked page of the same site for which `test` holds.
-    pub fn linked_tab(&self, test: impl Fn(&DocMarks) -> bool) -> Option<usize> {
-        self.neighbors(&self.address()).iter().find(|page| test(&page.marks)).and_then(|page| page.tab())
+    /// An agent's script ran in the document that shows now. The page can have moved since `start_script`.
+    pub fn note_script(&self) {
+        if !self.is_closed.get() {
+            self.linked.now.borrow_mut().scripted.insert(self.site());
+        }
     }
 
-    /// Tells every linked page of the same site that an agent acted in this one: it can show there.
+    /// Asks to fill a login into the document that shows now. From here on no agent's script runs in reach of it.
+    pub fn start_fill(&self) -> Result<Fill, Blocked> {
+        if self.is_near_script() {
+            return Err(self.blocked());
+        }
+        let site = self.site();
+        *self.linked.now.borrow_mut().filled.entry(site.clone()).or_default() += 1;
+        Ok(Fill { site, round: self.linked.round.get() })
+    }
+
+    /// The fill says that it wrote nothing. Other fills on the site stay on record.
+    pub fn undo_fill(&self, fill: Fill) {
+        if fill.round != self.linked.round.get() {
+            return;
+        }
+        let mut now = self.linked.now.borrow_mut();
+        if let Some(fills) = now.filled.get_mut(&fill.site) {
+            *fills -= 1;
+        }
+        now.filled.retain(|_, fills| *fills > 0);
+    }
+
+    /// Tells the other linked pages of this site that an agent acted here: it can show there.
     pub fn mark_agent_in_linked(&self, script: bool) {
-        for engine in self.neighbors(&self.address()).iter().filter_map(|page| page.engine.get()) {
-            (engine.mark_agent)(script);
+        let site = self.site();
+        for page in self.others(&self.linked.pages) {
+            if let Some(engine) = page.engine.get().filter(|_| reaches(&site, &page.site())) {
+                (engine.mark_agent)(script);
+            }
         }
     }
 
-    /// The main frame committed a new document.
-    pub fn new_document(&self) {
-        self.leave_document();
-        self.marks.committed();
-        self.document.replace(self.address());
-        // Code in a linked page can use what this document offers, such as a passkey request.
-        let is_watched = self.linked_tab(DocMarks::scripted).is_some();
-        if is_watched && let Some(engine) = self.engine.get() {
+    /// The main frame committed a document, `through_history` when it went back or forward.
+    pub fn new_document(&self, through_history: bool) {
+        let Linked { now, past, round, .. } = &*self.linked;
+        if through_history {
+            now.borrow_mut().add(&past.borrow());
+        } else if self.others(&self.linked.pages).is_empty() {
+            past.borrow_mut().add(&now.take());
+            round.set(round.get() + 1);
+        }
+        // Code in reach can use what this document offers, such as a passkey request.
+        if self.is_near_script()
+            && let Some(engine) = self.engine.get()
+        {
             (engine.mark_agent)(true);
-        }
-    }
-
-    /// The page goes away. Its web view may live on for a moment, so it leaves the group here.
-    pub fn close(&self) {
-        self.leave_document();
-        self.group.pages.borrow_mut().retain(|page| !std::ptr::eq(page.as_ptr(), self));
-    }
-
-    /// The document goes, but code that an agent's script left in linked pages stays, and that code can go on to
-    /// others. So the pages it could reach count as scripted from now on, and so does this document when it comes
-    /// back from the history.
-    fn leave_document(&self) {
-        let neighbors = self.neighbors(&self.document.borrow());
-        let is_scripted = self.marks.holds_script() || neighbors.iter().any(|page| page.marks.holds_script());
-        if is_scripted {
-            self.marks.ever_scripted.store(true, SeqCst);
-            neighbors.iter().for_each(|page| page.marks.mark_scripted());
         }
     }
 }
 
-fn admit(open: usize, recent: &mut Vec<Instant>, now: Instant, is_popup: bool) -> bool {
+fn admit(open: usize, recent: &mut Vec<Instant>, now: Instant, is_counted: bool) -> bool {
     recent.retain(|at| now.duration_since(*at) < RECENT);
-    let has_room = recent.len() < MAX_RECENT && !(is_popup && open >= MAX_OPEN);
+    let has_room = recent.len() < MAX_RECENT && !(is_counted && open >= MAX_OPEN);
     if has_room {
         recent.push(now);
     }
     has_room
 }
 
-/// Whether two pages may be on one site. The public suffix list is not at hand, so the last two labels of the
-/// host decide, which can only join too many. A page without a host has the origin of the one that opened it.
-fn same_site(a: &str, b: &str) -> bool {
-    let (Some(a), Some(b)) = (host(a), host(b)) else {
+/// Whether a script of one site can get at a document of the other. Two hosts of one site can agree to share
+/// (`document.domain`). The public suffix list is not at hand, so the last two labels decide, which can only join
+/// too many.
+fn reaches(a: &Site, b: &Site) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
         return true;
     };
     let is_name = |host: &str| !host.starts_with('[') && !host.ends_with(|c: char| c.is_ascii_digit());
@@ -285,7 +306,7 @@ fn same_site(a: &str, b: &str) -> bool {
         let from = host.rmatch_indices('.').nth(1).map_or(0, |(at, _)| at + 1);
         host[from..].to_owned()
     };
-    a == b || is_name(&a) && is_name(&b) && last_two(&a) == last_two(&b)
+    a == b || is_name(a) && is_name(b) && last_two(a) == last_two(b)
 }
 
 /// The host and port part of a web address, without a name before `@`, which is no part of the site and could pass
@@ -299,7 +320,7 @@ fn authority(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-fn host(url: &str) -> Option<String> {
+fn host(url: &str) -> Site {
     let host = authority(url)?;
     let end = if host.starts_with('[') { host.find(']').map(|at| at + 1) } else { host.find(':') };
     let host = host[..end.unwrap_or(host.len())].trim_end_matches('.').to_ascii_lowercase();
@@ -320,7 +341,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_group_opens_only_so_many_windows() {
+    fn a_page_opens_only_so_many_windows() {
         let (now, mut recent) = (Instant::now(), Vec::new());
         assert!(admit(MAX_OPEN - 1, &mut recent, now, true));
         assert!(!admit(MAX_OPEN, &mut recent, now, true), "one pop-up too many");
@@ -330,10 +351,16 @@ mod tests {
         }
         assert!(!admit(0, &mut recent, now, false), "too many at once");
         assert!(admit(0, &mut recent, now + RECENT, false));
+
+        let page = Page::new();
+        let open: Vec<_> = (0..MAX_OPEN).map(|_| page.open(true, false)).collect();
+        assert!(!page.may_open(true) && page.may_open(false));
+        open[0].close();
+        assert!(page.may_open(true));
     }
 
     #[test]
-    fn linked_pages_of_one_site_are_told_from_others() {
+    fn sites_that_can_share_are_told_from_others() {
         for (a, b, want) in [
             ("https://app.test/x", "https://app.test:8443/y", true),
             ("https://login.app.test/", "https://www.app.test/", true),
@@ -347,9 +374,10 @@ mod tests {
             ("https://user@evil.test:1/", "https://app.example/", false),
             ("about:blank", "https://app.test/", true),
             ("about:blank#https://other.example/", "https://app.test/", true),
+            ("blob:null/1", "https://app.test/", true),
             ("", "https://app.test/", true),
         ] {
-            assert_eq!(same_site(a, b), want, "{a} {b}");
+            assert_eq!(reaches(&host(a), &host(b)), want, "{a} {b}");
         }
     }
 
@@ -373,61 +401,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn document_marks_fail_closed() {
-        let m = DocMarks::default();
-        assert!(!m.filled());
-        // Filled from the moment the script is sent, before any answer.
-        let first = m.fill_started();
-        assert!(m.filled());
-        m.fill_failed(first);
-        assert!(!m.filled(), "it wrote nothing");
-        // A second fill of the same document, such as a code after the password, leaves the first one's mark.
-        m.fill_started();
-        let second = m.fill_started();
-        m.fill_failed(second);
-        assert!(m.filled(), "the password is still there");
-        // A late failure of an older fill does not clear a newer one.
-        m.navigating(false);
-        m.committed();
-        let old = m.fill_started();
-        m.committed();
-        m.fill_started();
-        m.fill_failed(old);
-        assert!(m.filled());
-        m.committed();
-        assert!(!m.filled(), "a new document");
-    }
-
-    #[test]
-    fn a_document_from_the_history_keeps_its_marks() {
-        let m = DocMarks::default();
-        m.navigating(false);
-        assert!(!m.filled() && !m.scripted(), "nothing was ever marked");
-        m.committed();
-        m.fill_started();
-        m.mark_scripted();
-        m.navigating(false);
-        assert!(m.filled() && m.scripted(), "it may stay");
-        m.committed();
-        assert!(!m.filled() && !m.scripted() && !m.holds_script());
-        // A link to `#` asks and never commits.
-        m.navigating(false);
-        assert!(m.scripted() && !m.holds_script());
-        // An engine that reports no commit for a document from its cache.
-        m.navigating(true);
-        assert!(m.filled() && m.scripted());
-        m.committed();
-        assert!(m.filled() && m.scripted() && m.holds_script(), "the old document is back");
-        m.navigating(false);
-        m.committed();
-        assert!(!m.filled() && !m.scripted());
-    }
-
     /// A page whose address the test sets.
-    struct Site(Rc<Page>, Rc<RefCell<String>>, Rc<Cell<u32>>);
+    struct Tab(Rc<Page>, Rc<RefCell<String>>, Rc<Cell<u32>>);
 
-    impl Site {
+    impl Tab {
         fn new(page: Rc<Page>, tab: usize, address: &str) -> Self {
             let (now, marked) = (Rc::new(RefCell::new(String::new())), Rc::new(Cell::new(0)));
             let (read, count) = (now.clone(), marked.clone());
@@ -436,24 +413,27 @@ mod tests {
                 mark_agent: Box::new(move |_| count.set(count.get() + 1)),
             });
             page.set_tab(tab);
-            let site = Self(page, now, marked);
-            site.go(address, false);
-            site
+            let tab = Self(page, now, marked);
+            tab.go(address);
+            tab
         }
 
-        fn go(&self, address: &str, through_history: bool) {
-            self.0.marks.navigating(through_history);
+        fn go(&self, address: &str) {
             self.1.replace(address.to_owned());
-            self.0.new_document();
+            self.0.new_document(false);
         }
 
-        /// What `browser login` checks: no agent's script here, nor in a page that can read this one.
-        fn may_fill(&self) -> bool {
-            !self.0.marks.holds_script() && self.0.linked_tab(DocMarks::scripted).is_none()
+        fn go_back(&self, address: &str) {
+            self.1.replace(address.to_owned());
+            self.0.new_document(true);
         }
 
-        fn may_run_script(&self) -> bool {
-            self.0.linked_tab(DocMarks::filled).is_none()
+        fn eval(&self) -> Result<(), Blocked> {
+            self.0.start_script()
+        }
+
+        fn login(&self) -> Result<(), Blocked> {
+            self.0.start_fill().map(drop)
         }
     }
 
@@ -461,85 +441,135 @@ mod tests {
     const LOGIN: &str = "https://login.app.test/";
     const OTHER: &str = "https://id.example/";
 
-    fn shop_and_popup(address: &str) -> (Site, Site) {
-        let shop = Site::new(Page::new(), 1, APP);
-        let popup = Site::new(shop.0.open(true, true), 2, address);
+    fn shop_and_popup(address: &str) -> (Tab, Tab) {
+        let shop = Tab::new(Page::new(), 1, APP);
+        let popup = Tab::new(shop.0.open(true, true), 2, address);
         (shop, popup)
     }
 
+    fn blocked<T>(tabs: &[usize]) -> Result<T, Blocked> {
+        Err(Blocked(tabs.to_vec()))
+    }
+
     #[test]
-    fn a_filled_login_locks_scripts_out_of_every_linked_page() {
+    fn a_filled_login_keeps_scripts_away_in_every_linked_page() {
         let (shop, popup) = shop_and_popup(LOGIN);
-        let nested = Site::new(popup.0.open(true, true), 3, LOGIN);
-        let apart = Site::new(Page::new(), 4, LOGIN);
-        let unlinked = Site::new(Page::new().open(false, false), 5, LOGIN);
-        nested.0.marks.fill_started();
-        assert_eq!(shop.0.linked_tab(DocMarks::filled), Some(3));
-        assert_eq!(nested.0.linked_tab(DocMarks::filled), None, "its own is checked elsewhere");
-        assert!(apart.may_run_script() && unlinked.may_run_script());
+        let nested = Tab::new(popup.0.open(true, true), 3, LOGIN);
+        let apart = Tab::new(Page::new(), 4, LOGIN);
+        let unlinked = Tab::new(shop.0.open(true, false), 5, LOGIN);
+        assert_eq!(nested.login(), Ok(()));
+        assert_eq!(shop.eval(), blocked(&[2, 3]));
+        assert_eq!(nested.eval(), blocked(&[1, 2]));
+        assert_eq!((apart.eval(), unlinked.eval()), (Ok(()), Ok(())), "they reach nothing there");
         popup.0.close();
-        assert!(!shop.may_run_script(), "also when the page between them is gone");
-        nested.go(OTHER, false);
-        assert!(shop.may_run_script());
-        nested.go(LOGIN, true);
-        assert!(!shop.may_run_script(), "back in the filled document");
-        nested.0.close();
-        assert!(shop.may_run_script());
+        assert_eq!(shop.eval(), blocked(&[3]), "names only tabs that are open");
+        nested.go(OTHER);
+        assert_eq!(nested.eval(), Ok(()), "another site");
+        assert_eq!(shop.eval(), blocked(&[3]), "a frame of that site can still show the login");
     }
 
     #[test]
-    fn code_that_a_script_left_in_linked_pages_keeps_logins_out() {
-        // The script plants code in the pop-up, and its own page is loaded again.
+    fn a_failed_fill_takes_back_only_itself() {
         let (shop, popup) = shop_and_popup(LOGIN);
-        shop.0.marks.mark_scripted();
-        assert!(!popup.may_fill());
-        shop.go(APP, false);
-        assert!(!popup.may_fill(), "the code is still in the pop-up");
-        // From there it can go back into the page.
-        popup.go(LOGIN, false);
-        assert!(!shop.may_fill() && !popup.may_fill());
-        // The page moves to another site in the same step.
-        shop.go(OTHER, false);
-        assert!(!popup.may_fill());
+        let first = popup.0.start_fill().unwrap();
+        popup.0.undo_fill(first);
+        assert!(!shop.0.is_near_login(), "nothing was written");
+        // The password, then a code that finds no field.
+        popup.login().unwrap();
+        let code = popup.0.start_fill().unwrap();
+        popup.0.undo_fill(code);
+        assert_eq!(shop.eval(), blocked(&[2]));
+        // An answer that comes after the record was dropped changes nothing in the new one.
+        let late = popup.0.start_fill().unwrap();
+        drop(shop);
+        popup.go(LOGIN);
+        popup.login().unwrap();
+        popup.0.undo_fill(late);
+        assert!(popup.0.is_near_login());
+    }
 
-        // Closing the scripted page changes nothing.
+    #[test]
+    fn code_that_a_script_left_behind_keeps_logins_out() {
+        // It moves from page to page whenever one of them loads again.
         let (shop, popup) = shop_and_popup(LOGIN);
-        shop.0.marks.mark_scripted();
+        assert_eq!(shop.eval(), Ok(()));
+        shop.go(APP);
+        assert_eq!(popup.login(), blocked(&[1]));
+        popup.go(LOGIN);
+        shop.go(OTHER);
+        assert_eq!(popup.login(), blocked(&[1]));
+        // One page left, which still shows the old document.
+        drop(shop);
+        assert_eq!(popup.login(), blocked(&[]));
+        popup.go(LOGIN);
+        assert_eq!(popup.login(), Ok(()));
+        // The history brings the old document back.
+        popup.go(OTHER);
+        popup.go_back(LOGIN);
+        assert_eq!(popup.login(), blocked(&[]));
+    }
+
+    #[test]
+    fn code_in_a_frame_of_a_linked_page_counts() {
+        // The shop shows a frame of the pop-up's site. A script in the pop-up plants code there, then the pop-up
+        // loads again. No address of a page tells about the frame.
+        let (shop, popup) = shop_and_popup(OTHER);
+        assert_eq!(popup.eval(), Ok(()));
+        popup.go(OTHER);
+        assert_eq!(popup.login(), blocked(&[1]));
+        drop(popup);
+        let again = Tab::new(shop.0.open(true, true), 3, OTHER);
+        assert_eq!(again.login(), blocked(&[1]), "the frame is still there");
+    }
+
+    #[test]
+    fn a_sign_in_on_another_site_works_after_a_script() {
+        let (shop, popup) = shop_and_popup(OTHER);
+        assert_eq!(shop.eval(), Ok(()));
+        assert_eq!(popup.login(), Ok(()));
+        assert_eq!(shop.eval(), Ok(()));
+        // A blank page can have any origin.
+        let blank = Tab::new(shop.0.open(true, true), 3, "about:blank");
+        assert_eq!(blank.eval(), blocked(&[1, 2]));
+        assert_eq!(popup.login(), Ok(()), "a refused script leaves nothing");
+        let (shop, blank) = shop_and_popup("about:blank");
+        assert_eq!(blank.eval(), Ok(()));
+        assert_eq!(shop.login(), blocked(&[2]));
+    }
+
+    #[test]
+    fn closing_all_but_one_and_loading_it_again_always_helps() {
+        let (shop, popup) = shop_and_popup(LOGIN);
+        let more: Vec<_> = (3..6).map(|tab| Tab::new(shop.0.open(true, true), tab, LOGIN)).collect();
+        shop.eval().unwrap();
+        assert_eq!(popup.login(), blocked(&[1, 3, 4, 5]));
+        assert_eq!(popup.0.start_fill().err().and_then(|blocked| blocked.tabs()).as_deref(), Some("1, 3, 4, 5"));
+        // A link to `#` commits no document, so it changes nothing.
+        drop(more);
         shop.0.close();
-        assert!(!popup.may_fill());
-        // Without another page to hide in, a new document is clean.
-        popup.go(LOGIN, false);
-        assert!(popup.may_fill());
+        popup.go(LOGIN);
+        assert_eq!(popup.login(), blocked(&[]), "the document of the closed tab still runs");
+        shop.0.end();
+        assert_eq!(popup.login(), blocked(&[]));
+        popup.go(LOGIN);
+        assert_eq!(popup.login(), Ok(()));
+        popup.go(LOGIN);
+        assert_eq!(popup.eval(), Ok(()));
     }
 
     #[test]
-    fn planted_code_comes_back_from_the_history() {
-        let (shop, popup) = shop_and_popup(LOGIN);
-        shop.0.marks.mark_scripted();
-        popup.go(OTHER, false);
-        shop.go(APP, false);
-        assert!(popup.may_fill(), "another site, out of reach");
-        popup.go(LOGIN, true);
-        assert!(!popup.may_fill());
-    }
-
-    #[test]
-    fn another_site_is_not_locked() {
+    fn a_page_in_reach_of_a_script_gets_no_passkey() {
         let (shop, popup) = shop_and_popup(OTHER);
-        shop.0.marks.mark_scripted();
-        assert!(popup.may_fill());
-        shop.go(APP, false);
-        assert!(popup.may_fill() && shop.may_fill());
-    }
-
-    #[test]
-    fn a_page_opened_by_a_scripted_one_gets_no_passkey() {
-        let (shop, popup) = shop_and_popup(OTHER);
-        shop.0.marks.mark_scripted();
+        shop.eval().unwrap();
         assert_eq!(popup.2.get(), 0);
-        popup.go(LOGIN, false);
+        popup.go(LOGIN);
         assert_eq!(popup.2.get(), 1, "marked before the user can click there");
         shop.0.mark_agent_in_linked(false);
         assert_eq!(popup.2.get(), 2);
+        // A page of its own keeps its own marks.
+        let alone = Tab::new(Page::new(), 9, APP);
+        alone.eval().unwrap();
+        alone.go(APP);
+        assert_eq!(alone.2.get(), 0);
     }
 }

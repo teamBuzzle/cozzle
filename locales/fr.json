@@ -789,7 +789,7 @@
   "logins.error.restart": "« {name} » a changé pendant son exécution ou n'a pas pu être arrêté. Redémarrez cozzle pour remplir à nouveau les identifiants enregistrés",
   "logins.error.extension": "« {name} » doit être autorisée avant de remplir les identifiants. Vérifiez-la dans Réglages › Extensions. Si vous ne l’avez pas ajoutée, supprimez-la et redémarrez cozzle",
   "logins.error.scripted": "Un agent a exécuté `browser eval` sur cette page, les identifiants n’y sont donc pas remplis. Rechargez-la d’abord",
-  "logins.error.linked_scripted": "Un agent a exécuté un script dans une page liée à celle-ci, les identifiants n’y sont donc pas remplis. Fermez la fenêtre pop-up, rechargez la page qui l’a ouverte, puis rouvrez-la",
+  "logins.error.linked_scripted": "Un agent a exécuté un script dans une page liée à celle-ci, les identifiants n’y sont donc pas remplis. Fermez les onglets liés ({tabs} et celui-ci) sauf un, puis rechargez-le",
   "logins.error.totp_base32": "Le secret à deux facteurs n’est pas en base32 valide",
   "logins.error.totp_settings": "Réglages à deux facteurs non valides (chiffres ou période)",
   "logins.field.note": "Note",

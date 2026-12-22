@@ -1687,20 +1687,23 @@ impl CozzleApp {
         {
             return Answer::Now(Err(error));
         }
-        // `filled_check` marked this document, so no login can come into a linked one from here on.
         if matches!(op, "eval" | "call")
-            && let Some(other) = browser.read(cx).linked_login()
+            && let Err(blocked) = browser.read(cx).start_script()
         {
+            let way_out = match blocked.tabs() {
+                Some(tabs) => format!("Close the linked tabs until one is left ({tabs} and this one), reload it and try again"),
+                None => "Reload this page and try again".to_owned(),
+            };
             return Answer::Now(Err(format!(
-                "{op}: this page can read tab {other}, where a saved login was filled. Move that tab to a new page first, or use snapshot and text here"
+                "{op}: a saved login was filled on this site, where a script could read it. {way_out}, or use snapshot and text"
             )));
-        }
-        if matches!(op, "click" | "eval" | "call") {
-            browser.read(cx).expect_agent_window();
         }
         // Looking at a page does not make it the caller's, or a tab could choose where the agent of another
         // one acts next. One that is its own stays its latest.
         let reads = cli_access::access(&["browser", op]).is_ok_and(cli_access::Access::is_read);
+        if acts_in_page(op) {
+            browser.read(cx).expect_agent_window();
+        }
         if !reads || proved.is_some() && self.workspaces[place.0].tabs[place.1].used.by == proved {
             self.mark_used(tab_id, proved);
         }
@@ -1780,7 +1783,8 @@ impl CozzleApp {
                 browser.read(cx).mark_scripted(cx);
             }
             let marked = browser.clone();
-            self.eval_then(&browser, js, timeout, 0, reply, cx, move |result, _, cx| {
+            let answer = if scripted { browser.read(cx).eval_agent(&js, cx) } else { browser.read(cx).eval(&js, cx) };
+            self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, cx| {
                 // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
                 if scripted {
                     marked.read(cx).mark_scripted(cx);
@@ -1968,8 +1972,9 @@ impl CozzleApp {
                             if let Some(tab) = opened.min_by_key(|tab| tab.id) {
                                 let url = tab.browser.as_ref().map(|b| b.read(cx).url(cx)).unwrap_or_default();
                                 value["popup"] = json!({ "tab": tab.id, "url": url });
-                                // Its page can still be blank, and the opener can write there what it likes.
-                                if let Some(asked) = tab.url.as_ref().filter(|asked| **asked != url) {
+                                if crate::browser::is_blank(&url)
+                                    && let Some(asked) = tab.url.as_ref().filter(|asked| !crate::browser::is_blank(asked))
+                                {
                                     value["popup"]["asked"] = json!(asked);
                                 }
                             }
@@ -2873,6 +2878,17 @@ fn page_targets(op: &str, args: &Args) -> Vec<String> {
     out
 }
 
+/// Commands that change a tab without acting in its page, and `ask`, after which the user acts.
+const NOT_IN_PAGE: &[&str] =
+    &["open", "goto", "back", "forward", "reload", "device", "design", "devtools", "ask"];
+
+/// Whether a window that the page opens right after `op` is the agent's doing. Yes for every command that does more
+/// than read, so that a new one counts until somebody lists it above.
+fn acts_in_page(op: &str) -> bool {
+    let reads = cli_access::access(&["browser", op]).is_ok_and(cli_access::Access::is_read);
+    !reads && !NOT_IN_PAGE.contains(&op)
+}
+
 /// 페이지를 누르거나 입력하는 browser 명령. 이 명령 뒤로는 사용자가 직접 누르기 전까지 패스키 요청을 막는다.
 const AGENT_ACTIONS: &[&str] = &[
     "click", "fill", "press", "hover", "select", "check", "uncheck", "type", "drag", "upload",
@@ -3403,7 +3419,11 @@ async fn login_steps(job: &LoginJob, code: &str, cx: &mut AsyncApp) -> Result<Va
         let checked = cx.background_spawn(async move { basis.check() }).await?;
         let answer = cx.update(|cx| {
             job.browser
-                .update(cx, |b, cx| b.fill_saved(&job.origin, &fill, job.submit, checked, cx))
+                .update(cx, |b, cx| {
+                    // Submitting the form can open a window.
+                    b.expect_agent_window();
+                    b.fill_saved(&job.origin, &fill, job.submit, checked, cx)
+                })
         })?;
         let value = scrub(
             answer_or_dialog(answer, left().max(1000), webview, cx).await,
@@ -3522,6 +3542,17 @@ fn same_team(caller_team: Option<usize>, leader: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn every_input_of_an_agent_counts_for_the_windows_it_opens() {
+        use super::{AGENT_ACTIONS, NOT_IN_PAGE, acts_in_page};
+        for op in AGENT_ACTIONS.iter().chain(&["eval", "call", "scroll", "dialog", "a command added later"]) {
+            assert!(acts_in_page(op), "{op}");
+        }
+        for op in NOT_IN_PAGE.iter().chain(&["tabs", "text", "snapshot", "wait", "screenshot", "console"]) {
+            assert!(!acts_in_page(op), "{op}");
+        }
+    }
 
     #[test]
     fn team_commands_need_a_proven_caller_of_that_team() {

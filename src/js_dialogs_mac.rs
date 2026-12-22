@@ -43,6 +43,7 @@ pub fn install() {
         return;
     };
     ORIGINAL_SET_UI_DELEGATE.get_or_init(|| {
+        crate::browser_popup::install_menu_watch();
         let ours: SetUIDelegate = set_ui_delegate;
         // SAFETY: 원래 setter와 같은 (self, _cmd, id) -> void 모양이다.
         unsafe { method.set_implementation(std::mem::transmute::<SetUIDelegate, Imp>(ours)) }

@@ -88,7 +88,7 @@ thread_local! {
     static FRAME: RefCell<Frame> = RefCell::new(Frame::default());
 }
 
-use crate::browser::Frame;
+use crate::browser::{Frame, MoveKind};
 
 /// The frame of the navigation being decided. Call only from the navigation handler.
 pub fn deciding() -> Frame {
@@ -118,10 +118,13 @@ unsafe extern "C-unwind" fn decide(
             let url: Option<Retained<NSURL>> = msg_send![&*request?, URL];
             url?.absoluteString().map(|u| u.to_string())
         });
-        // WKNavigationTypeBackForward
-        const BACK_FORWARD: isize = 2;
         let kind: isize = msg_send![action, navigationType];
-        Frame { main, source, is_new_window: target.is_none(), is_history: kind == BACK_FORWARD }
+        let kind = match kind {
+            2 => MoveKind::History, // WKNavigationTypeBackForward
+            3 => MoveKind::Reload,  // WKNavigationTypeReload
+            _ => MoveKind::Other,
+        };
+        Frame { main, source, is_new_window: target.is_none(), kind }
     };
     FRAME.with_borrow_mut(|f| *f = frame);
     if let Some(original) = DECIDE.get() {

@@ -13,6 +13,7 @@
 #     (g) an agent's pop-up leaves the keyboard in the terminal
 #     (h) a pop-up of a named session does not see the cookies of the default one
 #     (i) a dialog in the pop-up, which stops its page too, is reported with its tab
+#     (j) a site where an agent ran a script stays closed to saved logins while a linked page can hold its code
 #     With an image folder, the app draws a frame with a pop-up there (web pages stay blank in it).
 #     A window in the background gets no real click, so who has the keyboard after one is left to a person.
 set -eu
@@ -157,6 +158,10 @@ until_js "$popup" 'has.textContent' "opener true" "b: a link that asks for an op
 popup_of "$page" "#noopener"
 until_js "$popup" 'has.textContent' "opener false" "b: a link that does not"
 
+page=$(cli browser open "$shop?auto" --new --focus | sed -n 's/^tab: //p' | head -1)
+until_state "[.tabs[] | select(.page.url // \"\" | test(\"child.(load|popup|timer)$\"))] | length == 3 and all(.[]; .shown == false and .page.panel == false)" "b: windows that a page opens by itself only get a tab"
+until_state "tab($page).active" "b: the view stays on the page"
+
 # (d)
 page=$(new_page --focus)
 press "$page" "#many" > /dev/null
@@ -212,4 +217,31 @@ done
 ok "i: the page names the tab whose dialog stops it"
 cli browser dialog accept --tab "$popup" > /dev/null
 until_js "$apart" '1 + 1' 2 "i: it goes on after the answer"
+
+# (j) The pop-up loads again, but the code it left in a frame of its site stays.
+page=$(cli browser open "$shop?framed" --new --focus | sed -n 's/^tab: //p' | head -1)
+popup_of "$page" "#signin"
+until_state "page($popup).url == \"$idp/idp\" and page($popup).near_script == false" "j: a login may be filled at first"
+until_js "$popup" '(() => { try { return opener.frames[0].planted = "code" } catch (e) { return String(e) } })()' code "j: a script in the pop-up reaches a frame in its page"
+cli browser reload --tab "$popup" > /dev/null
+until_state "page($popup).near_script and (page($page).near_script | not)" "j: after a reload the site is still closed, the page's own is not"
+until_js "$popup" 'opener.frames[0].planted' code "j: the code is still there"
+cli tab close "$popup" > /dev/null
+until_js "$page" 'w.closed' true "j: the pop-up is closed"
+popup_of "$page" "#signin"
+until_state "page($popup).url == \"$idp/idp\" and page($popup).near_script" "j: closed for the next pop-up too"
+cli tab close "$popup" > /dev/null
+gone "$popup" "j: one page is left"
+cli browser reload --tab "$page" > /dev/null
+popup_of "$page" "#signin"
+until_state "page($popup).url == \"$idp/idp\" and page($popup).near_script == false" "j: open again after the page left was loaded again"
+cli tab close "$popup" > /dev/null
+gone "$popup" "j: one page is left again"
+until_js "$page" '1 + 1' 2 "j: a script in the page left"
+cli browser goto "$shop?next" --tab "$page" > /dev/null
+until_state "page($page).near_script == false" "j: a new document is clean"
+cli browser back --tab "$page" > /dev/null
+until_state "page($page).near_script" "j: the old one from the history is not"
+cli browser reload --tab "$page" > /dev/null
+until_state "page($page).near_script == false" "j: one reload is enough"
 echo "check-popup: ok"

@@ -45,6 +45,12 @@ POPUP = """<!doctype html><html><head><meta charset="utf-8"><title>Shop</title>
 let w, got = [];
 document.cookie = "shop=1; path=/";
 function signin(url) { w = open(url, "signin", "popup,width=420,height=360"); }
+if (location.search === "?auto") { // Nobody clicked.
+  open("/child?load", "load"); open("/child?popup", "popup", "width=300,height=300");
+  setTimeout(() => open("/child?timer", "timer"), 1500);
+}
+if (location.search === "?framed") // Shows a frame of the site that its pop-up is on.
+  document.body.append(Object.assign(document.createElement("iframe"), { src: "SITE/child?frame" }));
 addEventListener("message", e => { document.getElementById("out").textContent = e.origin + " " + e.data; });
 </script></body></html>"""
 IDP = """<!doctype html><html><head><meta charset="utf-8"><title>Account</title>

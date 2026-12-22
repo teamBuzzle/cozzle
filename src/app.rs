@@ -646,10 +646,13 @@ fn closed_pages<T: 'static>(pages: &mut Vec<WeakEntity<T>>, open: &[EntityId]) -
     pages.iter().filter(|page| !open.contains(&page.entity_id())).filter_map(WeakEntity::upgrade).collect()
 }
 
-/// Ends the shell of a closing tab. Dropping the terminal does not: its engine and shell run on.
-fn end_terminal(tab: &crate::workspace::Tab, cx: &mut App) {
+/// Ends the shell or the linked page of a closing tab. Dropping them does not, or not at once.
+fn end_tab(tab: &crate::workspace::Tab, cx: &mut App) {
     if let Some(terminal) = &tab.terminal {
         terminal.update(cx, |state, cx| state.close(cx));
+    }
+    if let Some(browser) = &tab.browser {
+        browser.update(cx, |browser, cx| browser.end_linked_page(cx));
     }
 }
 
@@ -2958,7 +2961,7 @@ impl CozzleApp {
                 && !tab.leader.is_some_and(|leader| closed.contains(&leader));
             if !keep {
                 first_closed.get_or_insert(index);
-                end_terminal(tab, cx);
+                end_tab(tab, cx);
             }
             index += 1;
             keep
@@ -3455,7 +3458,7 @@ impl CozzleApp {
             if let Some(browser) = &tab.browser {
                 browser.update(cx, |b, cx| b.set_shown(false, cx));
             }
-            end_terminal(tab, cx);
+            end_tab(tab, cx);
         }
         self.workspaces.remove(workspace);
         // These hold a position in the list, which has just shifted.

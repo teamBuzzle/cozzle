@@ -18,7 +18,7 @@ use smol::channel::unbounded;
 use crate::app::key_badge;
 use crate::key_hints::ShownHints;
 use crate::i18n::tr;
-use crate::linked_pages::{DocMarks, Page};
+use crate::linked_pages::Page;
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::theme;
 
@@ -683,6 +683,79 @@ pub fn passkeys_available() -> bool {
     true
 }
 
+/// Per-document marks where there is no separate script world (Linux). `document` counts
+/// main-frame commits; a mark holds the count it was made in, so a new document clears it.
+///
+/// Both fail closed:
+/// - A fill marks the document before its script runs, and only an answer that clearly says
+///   nothing was filled (`ok: false`, which the fill script returns before touching any field)
+///   takes the mark back. No answer, or one that does not parse, keeps it.
+/// - A page restored from the back/forward cache fires no commit, so after any navigation in a tab
+///   that ever had a fill, the document counts as filled until the next commit. Marking a flag in
+///   the page instead would be readable and forgeable by page scripts in the shared world, and
+///   switching off the cache is engine-specific; this costs at most a blocked `eval` on a page
+///   reached by a same-document or history move, until it reloads.
+#[derive(Default)]
+pub struct DocMarks {
+    document: std::sync::atomic::AtomicU64,
+    filled: std::sync::atomic::AtomicU64,
+    scripted: std::sync::atomic::AtomicU64,
+    ever_filled: AtomicBool,
+    uncertain: AtomicBool,
+    ever_scripted: AtomicBool,
+    scripted_uncertain: AtomicBool,
+}
+
+#[cfg_attr(script_world, allow(dead_code))]
+impl DocMarks {
+    // Stored as document + 1 so 0 means never.
+    fn now(&self) -> u64 {
+        self.document.load(Ordering::SeqCst) + 1
+    }
+    /// A main-frame commit: a new document.
+    fn committed(&self) {
+        self.uncertain.store(false, Ordering::SeqCst);
+        self.scripted_uncertain.store(false, Ordering::SeqCst);
+        self.document.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Any navigation request, including back and forward. See the type comment.
+    fn navigating(&self) {
+        if self.ever_filled.load(Ordering::SeqCst) {
+            self.uncertain.store(true, Ordering::SeqCst);
+        }
+        // Same for page scripts: a cached page an agent ran `eval` on must not get a fill.
+        if self.ever_scripted.load(Ordering::SeqCst) {
+            self.scripted_uncertain.store(true, Ordering::SeqCst);
+        }
+    }
+    /// Right before the fill script runs. The returned token goes to `fill_answered`.
+    fn fill_started(&self) -> u64 {
+        let token = self.now();
+        self.ever_filled.store(true, Ordering::SeqCst);
+        self.filled.store(token, Ordering::SeqCst);
+        token
+    }
+    /// The fill script's answer. Only a clear `ok: false` takes back this fill's mark.
+    fn fill_answered(&self, token: u64, answer: &str) {
+        if wrote_nothing(answer) {
+            let _ = self
+                .filled
+                .compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
+    }
+    fn mark_scripted(&self) {
+        self.ever_scripted.store(true, Ordering::SeqCst);
+        self.scripted.store(self.now(), Ordering::SeqCst);
+    }
+    fn filled(&self) -> bool {
+        self.uncertain.load(Ordering::SeqCst) || self.filled.load(Ordering::SeqCst) == self.now()
+    }
+    fn scripted(&self) -> bool {
+        self.scripted_uncertain.load(Ordering::SeqCst)
+            || self.scripted.load(Ordering::SeqCst) == self.now()
+    }
+}
+
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
 #[cfg_attr(not(script_world), allow(dead_code))]
 fn filled_check_script(scripted: bool) -> &'static str {
@@ -1069,6 +1142,9 @@ pub struct Browser {
     /// Design Mode is on: hovering outlines, a click picks instead of reaching the page.
     design: bool,
     design_card: Option<DesignCard>,
+    /// Without a separate script world the filled and eval marks live here, per document.
+    #[cfg(not(script_world))]
+    marks: Arc<DocMarks>,
     page: Rc<Page>,
     #[cfg(target_os = "macos")]
     registered: Option<crate::browser_popup::Registered>,
@@ -1105,6 +1181,8 @@ struct Links {
     file_root: Arc<Mutex<Option<String>>>,
     page: Rc<Page>,
     #[cfg(not(script_world))]
+    marks: Arc<DocMarks>,
+    #[cfg(not(script_world))]
     secret: String,
 }
 
@@ -1118,6 +1196,8 @@ impl Links {
             file_root: Arc::default(),
             page,
             #[cfg(not(script_world))]
+            marks: Arc::default(),
+            #[cfg(not(script_world))]
             secret: crate::ipc::token(),
         }
     }
@@ -1126,7 +1206,12 @@ impl Links {
     fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
         let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
         let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
-        let (nav_page, load_page) = (self.page.clone(), self.page.clone());
+        let page = self.page.clone();
+        // A move in the history can bring an old document back, and only the request for it says so.
+        let from_history = Rc::new(Cell::new(false));
+        let asked_history = from_history.clone();
+        #[cfg(not(script_world))]
+        let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
         // The web view's own message channel: everything without script worlds, the page world's
         // passkey notices on Windows (Linux and macOS have a page world handler for those).
         #[cfg(any(not(script_world), target_os = "windows"))]
@@ -1205,9 +1290,16 @@ impl Links {
                 if !may_navigate(&url, root.as_deref(), &frame) {
                     return false;
                 }
+                #[cfg(not(script_world))]
+                nav_marks.navigating();
                 // A frame that moves and a new window leave the document in place.
                 if frame.main && !frame.is_new_window {
-                    nav_page.marks.navigating(frame.is_history);
+                    match frame.kind {
+                        MoveKind::History => asked_history.set(true),
+                        // No login is filled while it loads, also when an older request still arrives.
+                        MoveKind::Reload => asked_history.set(false),
+                        MoveKind::Other => {}
+                    }
                 }
                 notices.try_send(Notice::Moved).ok();
                 true
@@ -1216,7 +1308,9 @@ impl Links {
                 // `Started` is the main frame's commit.
                 if matches!(event, wry::PageLoadEvent::Started) {
                     // A new document: counted here, synchronously, so no fill can slip between.
-                    load_page.new_document();
+                    #[cfg(not(script_world))]
+                    load_marks.committed();
+                    page.new_document(from_history.take());
                     loads.try_send(Notice::Committed).ok();
                 }
                 // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -1346,7 +1440,9 @@ fn open_window(
     if !is_allowed {
         return None;
     }
-    if !opener.may_open(asked.is_popup) {
+    // WebKit lets pages open windows without a click. Those count like pop-ups.
+    let is_counted = asked.is_popup || !asked.by_user;
+    if !opener.may_open(is_counted) {
         notices.try_send(Notice::PopupRefused { is_reported: opener.may_report() }).ok();
         return None;
     }
@@ -1356,7 +1452,7 @@ fn open_window(
     // SAFETY: WebKit's public API on the main thread.
     unsafe { asked.config.setUserContentController(&objc2_web_kit::WKUserContentController::new(mtm)) };
     let size = asked.is_popup.then(|| popup_size(asked.size));
-    let links = Links::new(external_links, opener.open(asked.is_popup, asked.has_opener));
+    let links = Links::new(external_links, opener.open(is_counted, asked.has_opener));
     // Out of sight until its tab draws it.
     let (w, h) = park_size(size.map(|(w, h)| (f64::from(w), f64::from(h))), (0., 0.), (0., 0.), None);
     let built = keep_focus(None, || {
@@ -1573,6 +1669,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        #[cfg(not(script_world))]
+        let marks = links.marks.clone();
         let Links { notices, inbox, external_links, file_root, page, .. } = links;
         let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
@@ -1583,6 +1681,10 @@ impl Browser {
         browser.update(cx, |b, cx| {
             b.configure(settings, external_links, file_root);
             b.page = page;
+            #[cfg(not(script_world))]
+            {
+                b.marks = marks;
+            }
             cx.notify();
         });
         browser
@@ -1897,6 +1999,8 @@ impl Browser {
             dialog: None,
             design: false,
             design_card: None,
+            #[cfg(not(script_world))]
+            marks: Default::default(),
             page: Page::new(),
             #[cfg(target_os = "macos")]
             registered: None,
@@ -2246,12 +2350,47 @@ impl Browser {
         self.mark_agent(true, cx);
         #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
-        self.page.marks.mark_scripted();
+        #[cfg(not(script_world))]
+        self.marks.mark_scripted();
+        self.page.note_script();
     }
 
-    /// The tab of a linked page that holds a filled login. Call after marking this one as scripted.
-    pub fn linked_login(&self) -> Option<usize> {
-        self.page.linked_tab(DocMarks::filled)
+    /// Asks to run an agent's script or page tool here. Refused when a login was filled where it could read it
+    /// through a linked page; `filled_check` tells about this page's own document.
+    pub fn start_script(&self) -> Result<(), crate::linked_pages::Blocked> {
+        self.page.start_script()
+    }
+
+    /// Runs an agent's script. A page that moves meanwhile can still get it, also when nobody waits for the answer
+    /// any more, so the answer notes the site again.
+    pub fn eval_agent(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        let answer = self.eval(js, cx);
+        let (sender, receiver) = smol::channel::bounded(1);
+        let page = self.page.clone();
+        cx.spawn(async move |_| {
+            let text = answer.recv().await;
+            page.note_script();
+            if let Ok(text) = text {
+                sender.try_send(text).ok();
+            }
+        })
+        .detach();
+        receiver
+    }
+
+    /// Ends a linked page together with its tab. The last frame that was drawn can hold the web view for longer, and
+    /// until it goes the page runs on and the pages linked to it see it as open.
+    pub fn end_linked_page(&mut self, cx: &App) {
+        #[cfg(target_os = "macos")]
+        if self.page.is_linked()
+            && let Some(registered) = self.registered.take()
+            && let Some(webview) = self.native_view(cx)
+        {
+            crate::js_dialogs::forget(self.webview_ptr(cx));
+            registered.end(&webview);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
     }
 
     /// Tells the page its tab id, which errors about linked pages name.
@@ -2266,15 +2405,17 @@ impl Browser {
     pub fn filled_check(&self, scripted: bool, cx: &App) -> smol::channel::Receiver<String> {
         if scripted {
             self.mark_agent(true, cx);
-            self.page.marks.mark_scripted();
         }
         #[cfg(script_world)]
         return self.eval_isolated(filled_check_script(scripted), cx);
         #[cfg(not(script_world))]
         {
             let _ = cx;
+            if scripted {
+                self.marks.mark_scripted();
+            }
             let (sender, receiver) = smol::channel::bounded(1);
-            sender.try_send(self.page.marks.filled().to_string()).ok();
+            sender.try_send(self.marks.filled().to_string()).ok();
             receiver
         }
     }
@@ -2304,12 +2445,12 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            if self.page.marks.scripted() {
+            if self.marks.scripted() {
                 return Err(tr("logins.error.scripted").into());
             }
             // The script runs in the page world here. The page can always read its own fields;
             // what matters is that agents cannot, which the marks enforce after the fill.
-            let marks = self.page.marks.clone();
+            let marks = self.marks.clone();
             let token = marks.fill_started();
             let (sender, receiver) = smol::channel::bounded(1);
             let view = match &self.view {
@@ -2319,9 +2460,7 @@ impl Browser {
                 .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
                     // wry hands back the JSON of the returned string.
                     let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
-                    if wrote_nothing(&text) {
-                        marks.fill_failed(token);
-                    }
+                    marks.fill_answered(token, &text);
                     sender.try_send(text).ok();
                 })
                 .map_err(|e| e.to_string())?;
@@ -2331,24 +2470,18 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            // The script itself refuses a document an agent ran a script in. This is about code from one that ran in
-            // a linked page.
-            if self.page.is_linked() && self.page.marks.holds_script() {
-                return Err(tr("logins.error.linked_scripted").into());
-            }
-            // Marked first, so that a script an agent starts in a linked page from now on is refused.
-            let token = self.page.marks.fill_started();
-            if self.page.linked_tab(DocMarks::scripted).is_some() {
-                self.page.marks.fill_failed(token);
-                return Err(tr("logins.error.linked_scripted").into());
-            }
+            // The script itself refuses a document an agent ran a script in. This is about the linked pages.
+            let started = self.page.start_fill().map_err(|blocked| match blocked.tabs() {
+                Some(tabs) => crate::i18n::tr_args("logins.error.linked_scripted", &[("tabs", &tabs)]),
+                None => tr("logins.error.scripted").to_owned(),
+            })?;
             let answer = self.eval_isolated(&fill_script(origin, fill, submit), cx);
             let (sender, receiver) = smol::channel::bounded(1);
-            let marks = self.page.marks.clone();
-            cx.background_spawn(async move {
+            let page = self.page.clone();
+            cx.spawn(async move |_| {
                 if let Ok(text) = answer.recv().await {
                     if wrote_nothing(&text) {
-                        marks.fill_failed(token);
+                        page.undo_fill(started);
                     }
                     sender.try_send(text).ok();
                 }
@@ -2521,7 +2654,7 @@ impl Browser {
         self.page.mark_agent_in_linked(script);
     }
 
-    /// An agent is about to click or run a script, which can open a window.
+    /// An agent is about to act in the page, which can open a window.
     pub fn expect_agent_window(&self) {
         self.agent_opens.set(Some(Instant::now()));
     }
@@ -3161,7 +3294,7 @@ impl Browser {
             return Navigation { started: false, expect: None, request: 0 };
         };
         #[cfg(not(script_world))]
-        self.page.marks.navigating(true);
+        self.marks.navigating();
         let expect = item.uri().map(|uri| uri.to_string());
         let request = self.loads.borrow_mut().request(expect.as_deref(), Instant::now());
         if back {
@@ -3187,7 +3320,7 @@ impl Browser {
             return Navigation { started: false, expect: None, request: 0 };
         }
         #[cfg(not(script_world))]
-        self.page.marks.navigating(true);
+        self.marks.navigating();
         let request = self.loads.borrow_mut().request(None, Instant::now());
         // SAFETY: as above.
         let went = unsafe { if back { webview.GoBack() } else { webview.GoForward() } };
@@ -3376,6 +3509,7 @@ impl Browser {
             "url": self.url(cx),
             "panel": self.is_panel,
             "header": crate::linked_pages::shown_origin(&self.url(cx)),
+            "near_script": self.page.is_near_script(),
             "on_top": self.is_on_top_at_center(cx),
             "under_overlay": self.is_under_overlay(cx),
         })
@@ -5662,7 +5796,7 @@ fn shows_page_address(focused: bool, edited: bool) -> bool {
 }
 
 /// No address, or `about:blank`: what a web view reports before a load commits or after its page ended.
-fn is_blank(url: &str) -> bool {
+pub fn is_blank(url: &str) -> bool {
     url.is_empty() || url.eq_ignore_ascii_case("about:blank")
 }
 
@@ -5755,8 +5889,16 @@ pub struct Frame {
     /// Address of the document that started the navigation, if known.
     pub source: Option<String>,
     pub is_new_window: bool,
+    pub kind: MoveKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum MoveKind {
     /// Back or forward, also by a script of the page.
-    pub is_history: bool,
+    History,
+    Reload,
+    Other,
 }
 
 /// Unknown counts as a top-level navigation with no known starter, the strictest case.
@@ -5766,7 +5908,7 @@ impl Default for Frame {
             main: true,
             source: None,
             is_new_window: false,
-            is_history: false,
+            kind: MoveKind::Other,
         }
     }
 }
@@ -6358,6 +6500,57 @@ mod tests {
         ] {
             assert!(super::allowed_after_fill(op, &[]).is_err(), "{op}");
         }
+    }
+
+    #[test]
+    fn document_marks_fail_closed() {
+        use super::DocMarks;
+        let m = DocMarks::default();
+        assert!(!m.filled());
+        // Filled from the moment the script is sent, before any answer.
+        let t = m.fill_started();
+        assert!(m.filled());
+        // A missing, unreadable or successful answer keeps the mark.
+        m.fill_answered(t, "");
+        m.fill_answered(t, "not json");
+        m.fill_answered(t, r#"{"ok":true}"#);
+        assert!(m.filled());
+        // Only a clear failure (the script wrote nothing) takes it back.
+        m.fill_answered(t, r#"{"ok":false,"error":"no fields"}"#);
+        assert!(!m.filled());
+        // A late failure answer for an older fill does not clear a newer one.
+        let old = m.fill_started();
+        m.committed();
+        let new = m.fill_started();
+        m.fill_answered(old, r#"{"ok":false}"#);
+        assert!(m.filled());
+        // A new document clears it.
+        m.committed();
+        assert!(!m.filled());
+        let _ = new;
+        // Back/forward after an eval: the cached page may still run that script, so no fill.
+        let e = DocMarks::default();
+        e.mark_scripted();
+        e.committed();
+        assert!(!e.scripted());
+        e.navigating();
+        assert!(e.scripted());
+        e.committed();
+        assert!(!e.scripted());
+        // Back/forward after a fill: no commit may come (cached page), so it stays filled.
+        m.navigating();
+        assert!(m.filled());
+        m.committed();
+        assert!(!m.filled());
+        // Without any fill in the tab, navigating blocks nothing.
+        let fresh = DocMarks::default();
+        fresh.navigating();
+        assert!(!fresh.filled());
+        // The eval mark is per document too.
+        fresh.mark_scripted();
+        assert!(fresh.scripted());
+        fresh.committed();
+        assert!(!fresh.scripted());
     }
 
     #[test]
