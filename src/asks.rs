@@ -246,6 +246,37 @@ fn settle_doubts(
     ended
 }
 
+/// The time every window here is measured with: how long a card has been on top, a request held, a key gone.
+mod clock {
+    use std::time::Instant;
+
+    #[cfg(not(test))]
+    pub(super) fn now() -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static STOPPED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// A stopped clock still goes on by a microsecond per reading: what came later must stay later.
+    #[cfg(test)]
+    pub(super) fn now() -> Instant {
+        let Some(at) = STOPPED.get() else {
+            return Instant::now();
+        };
+        STOPPED.set(Some(at + std::time::Duration::from_micros(1)));
+        at
+    }
+
+    /// Stops the clock for this test, so a busy machine cannot run a window out between two steps.
+    #[cfg(test)]
+    pub(super) fn stop() {
+        STOPPED.set(Some(Instant::now()));
+    }
+}
+
 /// How a settled request is remembered. The tab is part of it, so one tab cannot end another's.
 fn gone_key(tab: Option<usize>, key: &str) -> String {
     format!("{}/{key}", tab.map(|t| t.to_string()).unwrap_or_default())
@@ -337,7 +368,7 @@ impl CozzleApp {
             return false;
         };
         clean(&mut ask);
-        let now = std::time::Instant::now();
+        let now = clock::now();
         // Resolved while released (answered in the terminal): end the hook instead of a new card.
         self.asks_gone
             .retain(|(_, at)| now.duration_since(*at) < GONE_FOR);
@@ -427,13 +458,13 @@ impl CozzleApp {
     pub(super) fn tick_asks(&mut self, cx: &mut Context<Self>) {
         self.clear_doubts(cx);
         // A new card is measured in its first frame; the next one uses that (`render_corner`).
-        if self.ask_top.get().is_some_and(|(_, since)| since.elapsed() < TOP_FOR) {
+        if self.ask_top.get().is_some_and(|(_, since)| clock::now().duration_since(since) < TOP_FOR) {
             cx.notify();
         }
         if self.asks.is_empty() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = clock::now();
         let mut asks = std::mem::take(&mut self.asks);
         let prompts = |asks: &[PendingAsk]| asks.iter().filter(|a| a.seen_blocked).count();
         let before = prompts(&asks);
@@ -495,7 +526,7 @@ impl CozzleApp {
         doubts.retain(|(tab, _)| self.find_tab(*tab).is_some());
         let waiting: Vec<_> = self.asks.iter().filter_map(prompt_of).map(|(tab, p)| (tab, p.since)).collect();
         let typed = |tab| crate::term_activity::times(tab).answered;
-        let now = std::time::Instant::now();
+        let now = clock::now();
         let ended = settle_doubts(&mut doubts, &waiting, now, tab_status, typed);
         self.ask_doubt = doubts;
         // The same sign says nothing about the requests behind those, so they start over too.
@@ -518,7 +549,7 @@ impl CozzleApp {
         if gone.is_empty() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = clock::now();
         self.alerts
             .retain(|alert| !gone.iter().any(|(seq, _)| alert.ask == Some(*seq)));
         self.asks_gone
@@ -682,7 +713,7 @@ impl CozzleApp {
         let pending = shown[top];
         let seq = pending.seq;
         if self.ask_top.get().is_none_or(|(top, _)| top != seq) {
-            self.ask_top.set(Some((seq, std::time::Instant::now())));
+            self.ask_top.set(Some((seq, clock::now())));
             self.ask_seen.set(None);
             self.ask_scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -1089,7 +1120,7 @@ impl CozzleApp {
 
     /// Every answer given on the card, by button or key, goes through here.
     fn answer_on_card(&mut self, seq: u64, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        let settled = settled(self.ask_top.get(), seq, std::time::Instant::now());
+        let settled = settled(self.ask_top.get(), seq, clock::now());
         let before = self.asks.len();
         self.answer(seq, choice, Surface::Card { settled, seen: self.ask_seen.get() == Some(seq) }, cx);
         if self.asks.len() == before {
@@ -1823,12 +1854,13 @@ mod ui_tests {
     type Answer = smol::channel::Receiver<Result<Value, String>>;
 
     /// The app with its first terminal started and another tab in front, so a request from the first
-    /// gets the card; returns the first tab.
+    /// gets the card; returns the first tab. Time stands still from here: `age_card` moves it for the card.
     fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
         let app = test_ui::open_app(cx, &[&repo.work]);
         let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
         app.started(cx, tab);
         app.dispatch(cx, crate::shortcuts::NewTerminal);
+        super::clock::stop();
         (app, tab)
     }
 
@@ -1935,7 +1967,7 @@ mod ui_tests {
             let (_, rx) = ask(&app, cx, tab, question(&format!("s:claude:Ask:{multi}"), multi));
             app.act(cx, |a, window, cx| a.ask_focus.focus(window, cx));
             test_ui::settle(cx, app.window);
-            app.act(cx, |a, _, _| a.ask_top.set(a.ask_top.get().map(|(seq, _)| (seq, std::time::Instant::now()))));
+            app.act(cx, |a, _, _| a.ask_top.set(a.ask_top.get().map(|(seq, _)| (seq, super::clock::now()))));
             app.keys(cx, keys);
             assert!(rx.try_recv().is_err(), "keys wait like clicks");
             age_card(&app, cx);
@@ -2104,6 +2136,21 @@ mod ui_tests {
         app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::AllowSession, window, cx));
         assert!(rx.try_recv().is_err(), "the rest of it was never shown");
         app.act(cx, move |a, window, cx| a.answer_on_card(seq, Choice::Deny, window, cx));
+        assert_eq!(answer(&rx), "keys");
+    }
+
+    /// The steps between really take longer than a card stays fresh.
+    #[gpui_kit::test]
+    fn a_slow_machine_does_not_age_a_card(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-slow");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:slow"));
+        std::thread::sleep(super::TOP_FOR);
+        app.act(cx, |a, _, cx| a.tick_asks(cx));
+        allow_on_card(&app, cx, seq);
+        assert!(rx.try_recv().is_err(), "still fresh");
+        age_card(&app, cx);
+        allow_on_card(&app, cx, seq);
         assert_eq!(answer(&rx), "keys");
     }
 

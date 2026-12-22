@@ -740,7 +740,7 @@ mod ui_tests {
 
     /// Server answers arrive from other threads; a loaded machine starts the server slowly.
     fn until(cx: &mut TestAppContext, app: &AppWindow, what: &str, mut done: impl FnMut(&mut TestAppContext) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + test_ui::LIMIT;
         loop {
             test_ui::settle(cx, app.window);
             if done(cx) {
