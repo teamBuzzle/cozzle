@@ -649,6 +649,32 @@ fn opening_a_file_beside_puts_it_in_the_other_pane(cx: &mut TestAppContext) {
     assert_eq!(pane, other);
 }
 
+/// Reading the status of every repository in a folder can take seconds.
+#[gpui_kit::test]
+fn the_commit_shortcut_reads_the_repositories_in_the_background(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-shortcut");
+    repo.commit("a.txt", "one\n", "first");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.dispatch(cx, crate::shortcuts::ShowSearch);
+    // Without a message a commit only tells so, once for each that ran.
+    let told = |cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.alerts.iter().filter(|al| al.body == tr("app.git.need_message")).count())
+    };
+    for (user_leaves, expected) in [(false, 1), (true, 1)] {
+        app.act(cx, |a, window, cx| {
+            a.workspaces[0].repos.clear();
+            a.on_target_repo(super::CozzleApp::commit, window, cx);
+            assert!(a.workspaces[0].repos.is_empty() && a.is_finding_repos);
+            a.on_target_repo(super::CozzleApp::commit, window, cx);
+            if user_leaves {
+                a.open_tab_here(crate::workspace::TabKind::Shell, window, cx);
+            }
+        });
+        assert_eq!(app.read(cx, |a, _| (a.workspaces[0].repos.len(), a.is_finding_repos)), (1, false));
+        assert_eq!(told(cx), expected, "a second press, or another tab in view, commits nothing");
+    }
+}
+
 /// Opens the terminal menu of tab `id` and picks the enabled entry `label`.
 fn pick_terminal_menu(app: &AppWindow, cx: &mut TestAppContext, id: usize, label: &str) {
     let wanted = label.to_owned();

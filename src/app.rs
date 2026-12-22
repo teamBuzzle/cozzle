@@ -376,6 +376,8 @@ pub struct CozzleApp {
     focus_commit: bool,
     /// 지금 단축키가 갈 저장소. 패널을 그릴 때 정한다.
     shortcut_target: Option<PathBuf>,
+    /// A Commit or Push shortcut waits for the repositories of its workspace.
+    is_finding_repos: bool,
     /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
     strip_menu: bool,
     /// The control whose menu the current press closed, until that press ends. The click of the same
@@ -891,6 +893,7 @@ impl CozzleApp {
             last_repo: None,
             focus_commit: false,
             shortcut_target: None,
+            is_finding_repos: false,
             strip_menu: false,
             shut_by_press: None,
             alerts: Vec::new(),
@@ -1981,13 +1984,57 @@ impl CozzleApp {
         (ws.repos.len() == 1).then(|| ws.repos[0].path.clone())
     }
 
-    /// 단축키로 커밋·올리기할 저장소. 정하지 못하면 알리고 None.
+    /// Runs `act` on the repository that a Commit or Push shortcut is for. When the workspace's repositories are
+    /// not known yet, they are read in the background first.
+    fn on_target_repo(
+        &mut self,
+        act: fn(&mut Self, PathBuf, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = &mut self.workspaces[self.active_workspace];
+        // A server's list fills on its own.
+        if !ws.repos.is_empty() || ws.remote.is_some() {
+            if let Some(repo) = self.target_repo(window, cx) {
+                act(self, repo, cx);
+            }
+            return;
+        }
+        if std::mem::replace(&mut self.is_finding_repos, true) {
+            return;
+        }
+        (ws.repos_busy, ws.repos_stale) = (true, false);
+        let (root, at) = (ws.root.clone(), ws.root.clone());
+        let viewing = self.active_tab_id();
+        cx.notify();
+        let read = cx.background_spawn(async move { ws_git::repos(&at) });
+        cx.spawn_in(window, async move |this, cx| {
+            let repos = read.await;
+            this.update_in(cx, |this, window, cx| {
+                this.is_finding_repos = false;
+                cx.notify();
+                let Some(w) = this.ws_index(&root) else {
+                    return;
+                };
+                let ws = &mut this.workspaces[w];
+                (ws.repos, ws.repos_busy) = (repos, false);
+                // The tab in view decides which repository it is, so another one by now must not.
+                let is_same_view = w == this.active_workspace && this.active_tab_id() == viewing;
+                if !is_same_view {
+                    return;
+                }
+                if let Some(repo) = this.target_repo(window, cx) {
+                    act(this, repo, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The repository a Commit or Push shortcut goes to. Tells the user when there is none.
     fn target_repo(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<PathBuf> {
         let w = self.active_workspace;
-        // A server is not read on the UI thread; its list fills in the background.
-        if self.workspaces[w].repos.is_empty() && self.workspaces[w].remote.is_none() {
-            self.workspaces[w].refresh_git();
-        }
         let target = self.shortcut_repo(window, cx);
         if target.is_none() {
             let body = if self.workspaces[w].repos.is_empty() {
@@ -6596,16 +6643,8 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(
         cx.listener(|this: &mut A, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
     )
-    .on_action(cx.listener(|this: &mut A, _: &Commit, window, cx| {
-        if let Some(repo) = this.target_repo(window, cx) {
-            this.commit(repo, cx);
-        }
-    }))
-    .on_action(cx.listener(|this: &mut A, _: &Push, window, cx| {
-        if let Some(repo) = this.target_repo(window, cx) {
-            this.push(repo, cx);
-        }
-    }))
+    .on_action(cx.listener(|this: &mut A, _: &Commit, window, cx| this.on_target_repo(A::commit, window, cx)))
+    .on_action(cx.listener(|this: &mut A, _: &Push, window, cx| this.on_target_repo(A::push, window, cx)))
     .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
         if let Some(browser) = this.active_browser() {
             browser.update(cx, |b, cx| b.focus_address(window, cx));

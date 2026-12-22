@@ -573,12 +573,6 @@ impl Workspace {
         Some(ws)
     }
 
-    /// 저장소 상태를 지금 바로 읽는다. CLI처럼 기다려도 되는 곳에서만 부른다.
-    pub fn refresh_git(&mut self) {
-        self.repos = repos(&self.root);
-        self.repos_stale = false;
-    }
-
     pub fn toggle_dir(&mut self, path: &Path) {
         if !self.expanded.remove(path) {
             self.expanded.insert(path.to_path_buf());
@@ -2414,8 +2408,7 @@ mod tests {
         ws.toggle_dir(&dir.join("sub"));
         assert!(!names(&ws).contains(&"inner.txt".to_owned()));
         assert!(ws.repos_stale && ws.repos.is_empty());
-        ws.refresh_git();
-        assert!(!ws.repos_stale);
+        ws.repos = repos(&ws.root);
         assert_eq!(ws.repos.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
