@@ -47,7 +47,7 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 - `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`: agent state files, mode 600, deleted after 7 days.
 - Terminal host socket and token, and each app's file (`app-<pid>.json`, address and token): a mode 700 folder (`$XDG_RUNTIME_DIR/cozzle` or `~/Library/Caches/cozzle/pty`), files mode 600.
 - `~/.cache/cozzle/`: avatars and the per-user `cozzle` command link.
-- Browser cookies and site data: the operating system's web view store. Chromium tabs keep their own in `~/Library/Application Support/cozzle/`, next to the downloaded engine; nothing is copied between the two.
+- Browser cookies and site data: the operating system's web view store. Session cookies, which it drops at quit, also in `~/.config/cozzle/` (`src/browser_data.rs`): as they are with mode 600 on macOS, sealed on Windows and Linux (`src/session_cookies.rs`, `src/cookie_key.rs`). Chromium tabs keep their own in `~/Library/Application Support/cozzle/`, next to the downloaded engine; nothing is copied between the two.
 - A project's own `.cozzle/settings.json`, `.cozzle/launch.json`, `.devcontainer/devcontainer.json` and `.claude/` are repository content, read under the limits below.
 
 ## Trust boundaries

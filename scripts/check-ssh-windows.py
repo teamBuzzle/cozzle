@@ -1015,6 +1015,129 @@ def second_app():
     assert dump()["tabs"], "the first app does not answer"
 
 
+def session_cookies():
+    "session cookies outlive the last tab, a quit and a kill as they were; a sign-out or clearing site data ends them"
+    token = secrets.token_hex(12)
+    # Tells only names: the web view may keep a copy of a page on disk.
+    shown = """<!doctype html><title>Cookies</title><body>sent: %s; <script>
+        document.body.append("script: " + document.cookie.split("; ").map((c) => c.split("=")[0]).sort().join(" ") + ".")
+        </script>"""
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            sent = [c.split("=")[0] for c in self.headers.get("Cookie", "").split("; ") if c.endswith("=" + token)]
+            body = shown % " ".join(sorted(sent))
+            if self.path == "/jump":
+                body = f"<script>location = '{main}/app/see'</script>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            if self.path == "/in":
+                for cookie in ("host={}; Path=/app; HttpOnly; SameSite=Strict", "plain={}; Path=/",
+                               "shared={}; Path=/; Domain=a.localhost; SameSite=Lax"):
+                    self.send_header("Set-Cookie", cookie.format(token))
+            if self.path == "/app/out":
+                self.send_header("Set-Cookie", "host=; Path=/app; Max-Age=0")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # The browser engine finds every name below localhost on this machine.
+    main, below, other = (f"http://{name}.localhost:{server.server_address[1]}" for name in ("a", "sub.a", "b"))
+    config = P("home/.config/cozzle")
+    sealed = {"": os.path.join(config, "browser-session-cookies.sealed"),
+              "keep": os.path.join(config, "browser-sessions", "keep.sealed")}
+
+    def opens(url, session="keep"):
+        return opened(allowed("browser", "open", url, "--new", *(["--session", session] if session else [])))
+
+    def text(tab):
+        return until(lambda: next((t for t in [cli("browser", "text", "--tab", tab)] if "script:" in t), None), "the page")
+
+    def sees(tab, url, expect):
+        allowed("browser", "goto", url, "--tab", tab)
+        found = text(tab)
+        assert expect in found, (url, expect, found[-300:])
+
+    def all_there(tab):
+        sees(tab, main + "/app/see", "sent: host plain shared; script: plain shared.")
+        sees(tab, main + "/see", "sent: plain shared; script: plain shared.")
+        sees(tab, below + "/app/see", "sent: shared; script: shared.")
+        # From another site a Strict cookie stays out.
+        allowed("browser", "goto", other + "/jump", "--tab", tab)
+        until(lambda: "sent: plain shared;" in cli("browser", "text", "--tab", tab), "the page after another site")
+
+    def restart_app():
+        quit_app()
+        start_app()
+
+    def close_window():
+        "Quits as the user does. The local terminal in front tells the next start's address."
+        WM_CLOSE = 0x10
+        ctypes.windll.user32.PostMessageW(app_window()[0], WM_CLOSE, 0, 0)
+        assert app.wait(60) == 0, app.returncode
+
+    tab = opens(main + "/in")
+    all_there(tab)
+    until(lambda: os.path.exists(sealed["keep"]), "the saved copy")
+    cli("tab", "close", tab)
+    lock = P("local/Cozzle/browser-sessions/keep/EBWebView/lockfile")
+    until(lambda: not os.path.exists(lock), "the end of the session's browser process")
+    # The first page of the new process already gets them.
+    tab = opens(main + "/app/see")
+    assert "sent: host plain shared;" in text(tab), ("after the last tab closed", text(tab)[-300:])
+    all_there(tab)
+
+    restart_app()
+    tab = opens(main + "/app/see")
+    assert "sent: host plain shared;" in text(tab), ("after a restart", text(tab)[-300:])
+    all_there(tab)
+    assert "sent: ; script: ." in text(opens(main + "/app/see", "")), "another session's cookies"
+    for base, _, names in os.walk(config):
+        for name in names:
+            with open(os.path.join(base, name), "rb") as f:
+                assert token.encode() not in f.read(), "a cookie in plain text in " + name
+
+    before = os.path.getmtime(sealed["keep"])
+    allowed("browser", "goto", main + "/app/out", "--tab", tab)
+    until(lambda: os.path.getmtime(sealed["keep"]) != before, "the copy after the sign-out")
+    restart_app()
+    tab = opens(main + "/app/see")
+    assert "sent: plain shared;" in text(tab), ("after a sign-out and a restart", text(tab)[-300:])
+
+    # A cookie that only the save at a normal quit can have kept: no page loads after it, and the save of every
+    # 10 seconds did not come in between, or the file would have changed. Then the next name gets its turn.
+    # The setting keeps the question about running terminals away, which would hold the quit back.
+    allowed("settings", "set", "terminalConfirmClose", "false")
+    assert "Error" not in cli("tab", "select", "0")
+    for name in ("late0", "late1", "late2", "late3", "late4"):
+        before = os.path.getmtime(sealed["keep"])
+        allowed("browser", "eval", f"document.cookie = '{name}={token}; Path=/'", "--tab", tab)
+        if os.path.getmtime(sealed["keep"]) == before:
+            break
+    else:
+        raise AssertionError("a save came right after each cookie")
+    close_window()
+    assert os.path.getmtime(sealed["keep"]) != before, "nothing was saved at the quit"
+    start_app()
+    found = text(opens(main + "/app/see"))
+    sent = re.search(r"sent: ([^;]*);", found).group(1).split()
+    assert {name, "plain", "shared"} <= set(sent) and "host" not in sent, ("after a normal quit", found[-300:])
+
+    opens(main + "/in", "")
+    until(lambda: os.path.exists(sealed[""]), "the saved copy of the default session")
+    allowed("browser", "clear-data")
+    assert not [path for path in sealed.values() if os.path.exists(path)], "a saved copy is left"
+    restart_app()
+    for session in sealed:
+        found = text(opens(main + "/app/see", session))
+        assert "sent: ; script: ." in found, ("after clearing site data", session, found[-300:])
+
+
 state = {}
 
 
@@ -1028,7 +1151,7 @@ def main():
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
     for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
-                 forged_extension, blocking_rules, changed_while_closed):
+                 forged_extension, blocking_rules, changed_while_closed, session_cookies):
         try:
             case()
             say("ok  ", case.__name__, "-", case.__doc__)

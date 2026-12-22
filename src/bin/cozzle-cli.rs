@@ -105,6 +105,7 @@ use agent_skill::{BRIEF, GUIDE};
 /// Claude Code 2.1.332 `claude --help`와 도움말에 안 나오는 하위 명령(remote-control과 그 별칭, daemon 등)까지 넣었다.
 /// `remote-control` 앞에 다른 옵션이 붙으면 Claude Code가 오류로 끝낸다.
 const CLAUDE_SUBCOMMANDS: &[&str] = &[
+    "accept-program",
     "agents",
     "attach",
     "auth",
@@ -1838,7 +1839,7 @@ mod tests {
             args(&["mcp", "list"])
         );
         // 옵션이 앞에 붙으면 실패하던 하위 명령.
-        for sub in ["remote-control", "rc", "daemon", "self-hosted-runner"] {
+        for sub in ["accept-program", "remote-control", "rc", "daemon", "self-hosted-runner"] {
             assert_eq!(inject("claude", &args(&[sub]), true, None, ""), args(&[sub]));
         }
         // 플러그인이 없으면 긴 안내와 `--settings` 훅을 붙인다.

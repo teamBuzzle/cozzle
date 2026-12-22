@@ -51,7 +51,9 @@ mod browser_world_win;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod browser_world_gtk;
-#[cfg(chromium)]
+// Its tests need no engine, so they run in every build.
+#[cfg(any(chromium, all(test, target_os = "macos")))]
+#[cfg_attr(not(chromium), allow(dead_code))]
 mod cef_clones;
 #[cfg(chromium)]
 mod cef_runtime;
@@ -64,6 +66,9 @@ mod editor_agent;
 mod conflicts;
 mod crash;
 mod container;
+#[cfg(any(not(target_os = "macos"), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod cookie_key;
 mod ext_consent;
 mod ext_zip;
 mod extensions;
@@ -128,6 +133,9 @@ mod remote_fs;
 mod scm;
 mod search;
 mod session;
+#[cfg(any(not(target_os = "macos"), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod session_cookies;
 mod session_db;
 mod sessions;
 mod settings;

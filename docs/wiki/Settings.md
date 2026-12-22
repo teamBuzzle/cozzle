@@ -213,7 +213,7 @@ To install a server:
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |
 | Lock saved logins after | 15 minutes | Linux and Windows. How long the vault stays open without a sign-in, fill or save: 15 minutes, 1 hour, 4 hours, or **Only on quit, sleep or screen lock**. Unlock the vault to change it. Key `browser.loginVaultLock` (`"15m"`, `"1h"`, `"4h"`, `"quit"`). All projects only; a longer time written into the file has no effect until you choose it here or allow `cozzle settings set` on the request card. With the vault locked, `cozzle settings set` shortens the time only in the file. `cozzle settings get browser.loginVaultLock` prints the time in use. See [Browser](Browser.md#saved-logins) |
-| Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too |
+| Advanced › Site data | | **Clear…** → **Clear All**. This signs you out of every site, in [separate browser sessions](Browser.md#separate-sessions) too. On Windows and Linux the row also says when [session cookies aren't kept](Browser.md#staying-signed-in), and why |
 | Advanced › Safe rendering | Automatic | Linux only. Turns on a WebKitGTK workaround for blank or crashing pages at the next launch: Automatic, On, Off. Key `browserSafeRendering`. See [Browser](Browser.md#linux-rendering). All projects only |
 
 The search engine, start page, viewport size and zoom are pop-up buttons.
@@ -281,7 +281,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 |---|---|
 | `<workspace root>/.cozzle/settings.json` | This project's settings. See [above](#your-settings-and-project-overrides) |
 | `~/.config/cozzle/session.json` | Workspaces, tabs, split view and sidebars to restore. See [Session restore](Getting-Started.md#session-restore) |
-| `~/.config/cozzle/browser-session-cookies.plist` | Browser session cookies (macOS, mode 600) |
+| `~/.config/cozzle/browser-session-cookies.plist` or `.sealed` | Browser session cookies (macOS: mode 600; Windows and Linux: encrypted) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |

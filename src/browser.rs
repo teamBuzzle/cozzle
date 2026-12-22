@@ -1091,8 +1091,8 @@ pub struct Browser {
     /// The web view's load events, for commands that wait for their own load.
     #[cfg(not(target_os = "macos"))]
     loads: Rc<std::cell::RefCell<loads::Loads>>,
-    /// The named session of the tab (None: the default one), for the first load of its profile.
-    #[cfg(target_os = "windows")]
+    /// The named session of the tab (None: the default one), for the first load of its store.
+    #[cfg(not(target_os = "macos"))]
     session: Option<String>,
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
@@ -1351,9 +1351,6 @@ impl Browser {
             #[cfg(not(target_os = "macos"))]
             {
                 b.loads = page_loads;
-            }
-            #[cfg(target_os = "windows")]
-            {
                 b.session = session.map(str::to_owned);
             }
             cx.notify();
@@ -1461,12 +1458,13 @@ impl Browser {
         matches!(self.view, PageView::Chromium(_))
     }
 
-    /// Clears all site data (cookies, localStorage, IndexedDB, cache) of this tab's store, which
-    /// every tab of the same session shares. macOS clears a store without its tab (`browser_session::clear_all`).
+    /// Clears all site data (cookies, localStorage, IndexedDB, cache) of this tab's store, which every tab of
+    /// the same session shares, then calls `done`. macOS clears a store without its tab
+    /// (`browser_session::clear_all`).
     #[cfg(not(target_os = "macos"))]
-    pub fn clear_site_data(&self, cx: &App) -> wry::Result<()> {
+    pub fn clear_site_data(&self, cx: &App, done: impl FnOnce(Result<(), String>) + Send + 'static) {
         let PageView::System(view) = &self.view;
-        view.read(cx).raw().clear_all_browsing_data()
+        crate::session_cookies::clear(view.read(cx).raw(), done);
     }
 
     fn create(
@@ -1503,6 +1501,12 @@ impl Browser {
         #[cfg(target_os = "macos")]
         cx.on_release(|this: &mut Self, cx| crate::browser_nav::forget(this.webview_ptr(cx)))
             .detach();
+        #[cfg(target_os = "windows")]
+        cx.on_release(|this: &mut Self, cx| {
+            let PageView::System(view) = &this.view;
+            crate::session_cookies::closing(this.session.as_deref(), view, cx);
+        })
+        .detach();
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Ok(notice) = inbox.recv().await {
                 let applied = this.update_in(cx, |this, window, cx| {
@@ -1663,7 +1667,7 @@ impl Browser {
             marks: Default::default(),
             #[cfg(not(target_os = "macos"))]
             loads: Default::default(),
-            #[cfg(target_os = "windows")]
+            #[cfg(not(target_os = "macos"))]
             session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
@@ -2739,11 +2743,7 @@ impl Browser {
         #[cfg(not(target_os = "macos"))]
         {
             let request = self.loads.borrow_mut().request(Some(&url), Instant::now());
-            let PageView::System(view) = &self.view;
-            #[cfg(target_os = "linux")]
-            let _ = view.read(cx).raw().load_url(&url);
-            #[cfg(target_os = "windows")]
-            self.load_when_clear(view.read(cx).raw(), &url, cx);
+            self.load_when_ready(&url, cx);
             Navigation {
                 started: true,
                 expect: Some(url),
@@ -2752,20 +2752,43 @@ impl Browser {
         }
     }
 
-    /// Loads `url` once no extension that a past run left in the profile can run in the page.
+    /// Loads `url` once the last run's session cookies are back in the store, and no extension that a past run
+    /// left in the profile can run in the page.
     #[cfg(target_os = "windows")]
-    fn load_when_clear(&self, view: &wry::WebView, url: &str, cx: &App) {
+    fn load_when_ready(&self, url: &str, cx: &App) {
         use wry::WebViewExtWindows as _;
         if !self.loads.borrow_mut().hold(url) {
             return;
         }
-        let (webview, loads) = (view.webview(), self.loads.clone());
-        crate::extensions::when_clear(self.session.as_deref(), cx, move || {
+        let PageView::System(view) = &self.view;
+        let (webview, loads, session) = (view.read(cx).raw().webview(), self.loads.clone(), self.session.clone());
+        let load = move || {
             // In a statement of its own: WebView2 may tell of the start at once, which borrows it too.
             let url = loads.borrow_mut().release(Instant::now());
             if let Some(url) = url {
                 // SAFETY: WebView2 public API on the UI thread.
                 let _ = unsafe { webview.Navigate(&windows::core::HSTRING::from(url)) };
+            }
+        };
+        crate::extensions::when_clear(self.session.as_deref(), cx, move || {
+            crate::session_cookies::when_restored(session.as_deref(), load);
+        });
+    }
+
+    /// Loads `url` once the last run's session cookies are back in the store.
+    #[cfg(target_os = "linux")]
+    fn load_when_ready(&self, url: &str, cx: &App) {
+        use webkit2gtk::WebViewExt as _;
+        use wry::WebViewExtUnix as _;
+        if !self.loads.borrow_mut().hold(url) {
+            return;
+        }
+        let PageView::System(view) = &self.view;
+        let (webview, loads) = (view.read(cx).raw().webview(), self.loads.clone());
+        crate::session_cookies::when_restored(self.session.as_deref(), move || {
+            let url = loads.borrow_mut().release(Instant::now());
+            if let Some(url) = url {
+                webview.load_uri(&url);
             }
         });
     }
@@ -4872,6 +4895,7 @@ thread_local! {
 #[cfg(not(target_os = "macos"))]
 pub fn forget_web_context(session: &str) {
     CONTEXTS.with_borrow_mut(|contexts| crate::browser_session::drop_context(contexts, session));
+    crate::session_cookies::forget(session);
     #[cfg(target_os = "windows")]
     crate::extensions::forget(session);
 }
@@ -5018,6 +5042,9 @@ pub(crate) fn build_view(
     #[cfg(target_os = "linux")]
     if view.is_ok() {
         crate::webkit_env::succeeded();
+    }
+    if let Ok(view) = &view {
+        crate::session_cookies::opened(session, view, cx);
     }
     view
 }

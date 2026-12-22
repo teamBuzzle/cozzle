@@ -1887,11 +1887,13 @@ impl CozzleApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let confirm = self.confirm_clear_site_data;
-        let hint = caption(if confirm {
-            Self::site_data_question()
-        } else {
-            tr("app.site_data.detail").to_owned()
-        });
+        let hint = match crate::browser_data::not_kept().filter(|_| !confirm) {
+            Some(reason) => div()
+                .child(caption(tr("app.site_data.detail").to_owned()))
+                .child(caption(reason.text().to_owned())),
+            None if confirm => caption(Self::site_data_question()),
+            None => caption(tr("app.site_data.detail").to_owned()),
+        };
         let control = if confirm {
             div()
                 .flex()

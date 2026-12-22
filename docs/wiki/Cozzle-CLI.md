@@ -239,7 +239,7 @@ Without `--tab`, only tabs of the `--session <name>` given count (tabs without a
 
 ```
 cozzle browser open <url> [--split] [--new] [--name name] [--session name] [--focus]   # same as goto; waits for the load. url may be file:///… or an absolute path (reads only that file's folder)
-cozzle browser info                     # tab, url (the page shown, not one still loading), title, device, tools (number of page tools)
+cozzle browser info                     # tab, url (the page shown, not one still loading), title, device, tools (number of page tools); sessionCookiesNotKept (the reason) when session cookies end with cozzle
 cozzle browser tabs                     # every browser tab: id, url, title, visible, opener, session (null: your own tabs), tools
 cozzle browser snapshot [--max 300]     # clickable and editable elements with refs (e1, e2...); --limit works too
 cozzle browser screenshot [--full] [--selector <ref|css>]  # prints the path of a PNG; --full: the whole page, up to 16000 px high

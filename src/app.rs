@@ -1014,7 +1014,7 @@ impl CozzleApp {
                     tab.container.take();
                 }
             }
-            crate::browser_data::save_session_cookies();
+            crate::browser_data::save_session_cookies_at_quit();
             this.save_for_quit(cx);
             // Sleep is not held back past the app.
             if let Some(mut child) = this.awake.take() {
@@ -9377,7 +9377,7 @@ impl CozzleApp {
     /// happens here; finding each agent's session id (Codex walks its whole session folder) and the
     /// write run in the background.
     fn save_session(&self, cx: &App) {
-        crate::browser_data::save_session_cookies();
+        crate::browser_data::save_session_cookies(cx);
         let (mut saved, asks) = self.snapshot(cx);
         let stamp = crate::session::stamp();
         cx.background_spawn(async move {
@@ -10389,7 +10389,13 @@ impl CozzleApp {
                 return Err(tr("app.site_data.need_browser").to_owned());
             }
             for (_, browser) in &stores {
-                browser.read(cx).clear_site_data(cx).map_err(|e| e.to_string())?;
+                // Done only when the web view says so, as on macOS: until then a save would find the old cookies.
+                let left = left.clone();
+                browser.read(cx).clear_site_data(cx, move |cleared| {
+                    if let Err(error) = cleared {
+                        left.try_send(error).ok();
+                    }
+                });
             }
             stores.into_iter().filter_map(|(session, _)| session).collect::<Vec<_>>()
         };

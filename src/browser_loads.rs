@@ -41,21 +41,19 @@ pub struct Loads {
     pending: Option<Pending>,
     running: Vec<Running>,
     ended: Vec<(u64, Result<(), String>)>,
-    /// The address to load once the profile is clear of what a past run left there.
-    #[cfg(any(target_os = "windows", test))]
+    /// The address to load once the store is ready: its cookies are back and, on Windows, its profile is clear of
+    /// what a past run left there.
     held: Option<String>,
 }
 
 impl Loads {
     /// Keeps the load of `url` back until `release`. False when an older load is kept already: the newer
     /// address takes its place.
-    #[cfg(any(target_os = "windows", test))]
     pub fn hold(&mut self, url: &str) -> bool {
         self.held.replace(url.to_owned()).is_none()
     }
 
     /// The address to load now. Its wait for a start begins here.
-    #[cfg(any(target_os = "windows", test))]
     pub fn release(&mut self, now: Instant) -> Option<String> {
         if let Some(pending) = &mut self.pending {
             pending.at = now;

@@ -17,6 +17,9 @@ sources:
   - id: browser-data
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/browser_data.rs
     title: "src/browser_data.rs"
+  - id: session-cookies
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session_cookies.rs
+    title: "src/session_cookies.rs"
   - id: js-dialogs
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/js_dialogs.rs
     title: "src/js_dialogs.rs"
@@ -93,9 +96,11 @@ Browser tabs share cookies, localStorage and IndexedDB, and the data survives a 
 - On macOS, the web view's default store is already kept on disk. The web view drops session cookies (cookies without an expiry time) when the app quits, so cozzle writes them to `~/.config/cozzle/browser-session-cookies.plist` (readable only by you, mode 600) and restores them before the first tab of the next run.
 - [Chromium tabs](#chromium-tabs-optional) keep session cookies in their own profile.
 - On Windows and Linux, cozzle gives the web view a cozzle folder under the user data folder: `%LOCALAPPDATA%\Cozzle\WebView2` on Windows, `~/.local/share/cozzle/webview` on Linux (under `$XDG_DATA_HOME` when you set it). Cookies with an expiry time, localStorage and IndexedDB stay there.
-- On Windows and Linux, cozzle doesn't keep session cookies. A sign-in that a site keeps only in a session cookie ends when you quit cozzle. On Windows it also ends when you close the last browser tab, because the web view stops once no tab uses it.
-- Many sites keep you signed in with a session cookie unless you check an option such as "Keep me signed in" when you sign in. On Windows and Linux, check it for sites you want to stay signed in to.
+- On Windows and Linux, cozzle keeps session cookies in the encrypted file `~/.config/cozzle/browser-session-cookies.sealed` and restores them before the first page loads. On Windows it also does this when you open a tab after closing the last one, because the web view stops once no tab uses it.[^session-cookies]
+- On Linux, the file's key is in your keyring (Secret Service). cozzle reads the key only while the keyring is open, and never unlocks it or asks you to. If the keyring is locked or missing when cozzle needs the key, cozzle saves no session cookies and deletes the older copy.
+- When session cookies aren't kept, **Settings** → **Browser** → **Advanced** → **Site data** says why, for example **Session cookies aren't kept: keyring locked**. A sign-in that a site keeps only in a session cookie then ends when you quit cozzle. Unlock your keyring, or check an option such as "Keep me signed in" when you sign in to the site.
 - A site can also end a sign-in itself, for example after a time limit or a security check. cozzle can't keep such a sign-in.
+- On a shared computer, sign out on the site or clear site data before you quit cozzle, so that no sign-in stays behind.
 - To remove everything, go to [Settings](Settings.md#browser) → Browser → **Advanced** → **Site data**, click **Clear…**, and confirm with **Clear all**. This signs you out of every site, in [separate sessions](#separate-sessions) too.
 
 Agents use the session you signed in with. The agent guide tells them not to ask for or type passwords, and to ask you to sign in instead.[^agent-guide]
@@ -318,6 +323,7 @@ Safe rendering sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; after a failed launch al
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^webkit-env]: [src/webkit_env.rs](../../src/webkit_env.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs), [src/cef_runtime.rs](../../src/cef_runtime.rs)
+[^session-cookies]: [src/session_cookies.rs](../../src/session_cookies.rs), [src/cookie_key.rs](../../src/cookie_key.rs)
 [^js-dialogs]: [src/js_dialogs.rs](../../src/js_dialogs.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)

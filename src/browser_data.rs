@@ -6,6 +6,7 @@
 //! 들고 있는 사이트가 많아서, 세션 쿠키는 따로 적어 두었다가 다음 실행의 첫 브라우저 탭 전에 되돌린다.
 //! Windows(WebView2)와 Linux(WebKitGTK)는 데이터 폴더를 주지 않으면 실행 파일 옆에 두거나
 //! 쿠키를 아예 남기지 않아서, 사용자 데이터 폴더 아래 cozzle 폴더를 준다.
+//! There `session_cookies` keeps the session cookies, sealed.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -26,16 +27,59 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// macOS keeps the list of the web view as it is, the others a sealed one (`session_cookies`).
+const COOKIE_FILE: &str = if cfg!(target_os = "macos") { "plist" } else { "sealed" };
+
 /// The file that keeps session cookies, next to the other settings. A named browser session
 /// (`browser_session`) has its own file.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn session_cookies_path(session: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn session_cookies_path(session: Option<&str>) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     let config = PathBuf::from(home).join(".config/cozzle");
     Some(match session {
-        None => config.join("browser-session-cookies.plist"),
-        Some(name) => config.join("browser-sessions").join(format!("{name}.plist")),
+        None => config.join(format!("browser-session-cookies.{COOKIE_FILE}")),
+        Some(name) => config.join("browser-sessions").join(format!("{name}.{COOKIE_FILE}")),
     })
+}
+
+/// Why session cookies are not saved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum NotKept {
+    NoKeyring,
+    Locked,
+    Failed,
+}
+
+impl NotKept {
+    /// The line in Settings.
+    pub fn text(self) -> &'static str {
+        crate::i18n::tr(match self {
+            Self::NoKeyring => "app.site_data.not_kept.no_keyring",
+            Self::Locked => "app.site_data.not_kept.locked",
+            Self::Failed => "app.site_data.not_kept.failed",
+        })
+    }
+
+    /// The reason for `cozzle browser info`.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::NoKeyring => "no keyring",
+            Self::Locked => "keyring locked",
+            Self::Failed => "could not be saved",
+        }
+    }
+}
+
+static NOT_KEPT: Mutex<Option<NotKept>> = Mutex::new(None);
+
+/// Why the last session cookies were not saved, or None when they were or there were none.
+pub fn not_kept() -> Option<NotKept> {
+    *NOT_KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn set_not_kept(reason: Option<NotKept>) {
+    *NOT_KEPT.lock().unwrap_or_else(|e| e.into_inner()) = reason;
 }
 
 /// Named sessions with a tab in this run, so their session cookies are saved too.
@@ -56,6 +100,13 @@ fn first_open(session: &str) -> bool {
 /// Bumped when site data is cleared. A cookie read that started before that must not write its
 /// (old) cookies back afterwards.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The number a cookie read starts with, for `claim_write`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
 /// Hash of the last list written per file, so an unchanged cookie list is not written again.
 static LAST_WRITTEN: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
 /// A save is already scheduled (`save_soon`).
@@ -68,11 +119,16 @@ pub fn forget_session_cookies(session: Option<&str>) -> Result<(), String> {
     let Some(path) = session_cookies_path(session) else {
         return Ok(());
     };
+    delete_cookie_file(&path)
+}
+
+/// Deletes one session cookie file. The next list is written again, also when it is the same.
+pub(crate) fn delete_cookie_file(path: &std::path::Path) -> Result<(), String> {
     LAST_WRITTEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|(p, _)| *p != path);
-    gone(std::fs::remove_file(&path), &path)
+        .retain(|(p, _)| p != path);
+    gone(std::fs::remove_file(path), path)
 }
 
 /// The result of deleting `path`; that it was not there is fine too.
@@ -103,8 +159,7 @@ pub fn forget_all_session_cookies() -> Result<(), String> {
 
 /// Whether a cookie list read in `generation` should be written: site data was not cleared since,
 /// and it differs from what is already on disk. Records it as written when true.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn claim_write(generation: u64, path: &std::path::Path, bytes: &[u8]) -> bool {
+pub(crate) fn claim_write(generation: u64, path: &std::path::Path, bytes: &[u8]) -> bool {
     use std::hash::{Hash, Hasher};
     if GENERATION.load(Ordering::SeqCst) != generation {
         return false;
@@ -136,19 +191,18 @@ pub fn save_soon(cx: &mut gpui_kit::App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SAVE_DELAY).await;
         SAVE_PENDING.store(false, Ordering::SeqCst);
-        save_session_cookies();
+        cx.update(|cx| save_session_cookies(cx));
     })
     .detach();
 }
 
-/// 쿠키를 지니는 파일이라 본인만 읽게 쓴다.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+/// The file holds cookies, so only its owner may read it.
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temp = path.with_extension("plist.tmp");
+    let temp = path.with_extension("tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -158,10 +212,28 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{clear_store, clear_store_id, data_store, restore_session_cookies, save_session_cookies};
+pub use mac::{clear_store, clear_store_id, data_store, restore_session_cookies};
 
-#[cfg(not(target_os = "macos"))]
-pub fn save_session_cookies() {}
+/// Writes the session cookies of the default store and of every named session opened in this run to their
+/// files, when the web view answers.
+pub fn save_session_cookies(cx: &gpui_kit::App) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cx;
+        mac::save_session_cookies();
+    }
+    #[cfg(not(target_os = "macos"))]
+    crate::session_cookies::save(cx);
+}
+
+/// `save_session_cookies` when the app ends. Windows and Linux wait for the answer, because nothing reads it
+/// later.
+pub fn save_session_cookies_at_quit() {
+    #[cfg(target_os = "macos")]
+    mac::save_session_cookies();
+    #[cfg(not(target_os = "macos"))]
+    crate::session_cookies::save_at_quit();
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -241,8 +313,6 @@ mod mac {
         AnyClass::get(name)
     }
 
-    /// Writes the session cookies of the default store and of every named session opened in this
-    /// run to their files, when the cookie stores answer.
     pub fn save_session_cookies() {
         let opened = super::OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone();
         save_store_cookies(None);
@@ -375,7 +445,7 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{GENERATION, claim_write, forget_all_session_cookies, forget_session_cookies, session_cookies_path};
+    use super::{COOKIE_FILE, GENERATION, claim_write, forget_all_session_cookies, forget_session_cookies, session_cookies_path};
     use std::path::Path;
     use std::sync::atomic::Ordering;
 
@@ -413,7 +483,7 @@ mod tests {
         // A sign-in that stays on disk is told.
         std::fs::create_dir_all(&qa).expect("temp home is writable");
         let error = forget_session_cookies(Some("qa")).expect_err("a folder is no file");
-        assert!(error.contains("qa.plist"), "{error}");
+        assert!(error.contains(&format!("qa.{COOKIE_FILE}")), "{error}");
     }
 
     #[test]
@@ -421,6 +491,6 @@ mod tests {
         let default = session_cookies_path(None).expect("home");
         let qa = session_cookies_path(Some("qa")).expect("home");
         assert_ne!(default, qa);
-        assert!(qa.ends_with("browser-sessions/qa.plist"));
+        assert!(qa.ends_with(format!("browser-sessions/qa.{COOKIE_FILE}")));
     }
 }

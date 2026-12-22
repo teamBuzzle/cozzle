@@ -83,7 +83,7 @@ Every request follows `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`; see [For organi
 - Settings, session state, logs and caches are plain files under the user's home folder. The table of every file is in [Security and privacy](Security-and-Privacy.md#what-stays-on-disk).
 - Saved browser logins: on macOS the passwords and two-factor secrets are in the Keychain, as cozzle's own items (service `Cozzle Browser Login`). On Linux and Windows they are in `~/.config/cozzle/logins.vault`, encrypted with ChaCha20-Poly1305 under a key derived from a master password with Argon2id. cozzle never gives saved passwords to agents.
 - Saved SSH logins: the same storage, with the Keychain service `Cozzle SSH Login`. The system's `ssh` gets the secret only after the server showed the host key you allowed ([details](Security-and-Privacy.md#saved-ssh-logins)).
-- Browser cookies and site data stay in the operating system's web view store, as in any browser. The user can clear them in Settings.
+- Browser cookies and site data stay in the operating system's web view store, as in any browser. cozzle itself saves only session cookies, so that sign-ins survive a restart: on macOS in a file with mode 600 and no encryption, on Windows encrypted with DPAPI, on Linux encrypted with a key in the user's keyring. A program running as the user can read them ([details](Security-and-Privacy.md#session-cookies)). The user can clear everything in Settings.
 - An optional local audit log of agent actions (off by default) can be forced on by policy. Nothing is sent anywhere. See [For organizations](For-Organizations.md#audit-log).
 
 ## Process model and trust boundaries
