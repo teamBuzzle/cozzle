@@ -187,6 +187,13 @@ link = "https://github.com/rust-lang/rust"
 files = ["rust/LICENSE-APACHE", "rust/LICENSE-MIT"]
 
 [[component]]
+name = "libghostty-vt"
+version = "1.0.1"
+license = "MIT"
+link = "https://github.com/ghostty-org/ghostty"
+files = ["ghostty/ghostty-LICENSE"]
+
+[[component]]
 name = "Highway (in libghostty-vt)"
 license = "Apache-2.0 OR BSD-3-Clause"
 link = "https://github.com/google/highway"
