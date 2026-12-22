@@ -755,6 +755,10 @@ impl Updater {
         later: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // An installation began while the check ran. Its card must not offer the update again.
+        if !self.flow.may_check(manual) {
+            return;
+        }
         let release = match found {
             Ok(release) => release.filter(|r| r.version > current()),
             Err(error) => {
@@ -2446,6 +2450,25 @@ mod card_tests {
         assert_eq!(stage(cx, &view), Stage::Available);
         assert!(cx.opened_url().is_some());
         test_ui::act(cx, window, &view, |u, _, cx| u.install_as(|| super::install::Method::Source, cx));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &view), Stage::Source);
+    }
+
+    /// A check that began before the click can answer after it.
+    #[gpui_kit::test]
+    fn a_late_check_leaves_an_installation_alone(cx: &mut TestAppContext) {
+        let (window, view, _) = open(cx);
+        found(cx, (window, &view), Ok(Some(newer())), false, None);
+        test_ui::act(cx, window, &view, |u, _, cx| {
+            u.install_as(|| super::install::Method::Source, cx);
+            let working = u.flow.stage.clone();
+            for manual in [false, true] {
+                for answer in [Ok(Some(newer())), Ok(None), Err("offline".to_owned())] {
+                    u.found(answer, manual, None, cx);
+                    assert_eq!(u.flow.stage, working);
+                }
+            }
+        });
         cx.run_until_parked();
         assert_eq!(stage(cx, &view), Stage::Source);
     }

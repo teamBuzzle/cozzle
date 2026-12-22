@@ -344,13 +344,12 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
         Method::Winget { exe } => {
             let (program, args) = winget_command();
             // winget deletes the installed files before it places the new ones, and Windows cannot
-            // delete a running .exe. Renamed aside they are out of its way; a failed upgrade puts
-            // them back.
+            // delete a running .exe. Renamed aside they are out of its way.
             let aside = exe.parent().map(set_aside).unwrap_or_default();
-            if let Err(e) = run_logged(&program, &args, tx) {
-                put_back(&aside);
-                return Err(e);
-            }
+            let upgraded = run_logged(&program, &args, tx);
+            // Also after a success: winget may have upgraded another copy and placed nothing here.
+            put_back(&aside);
+            upgraded?;
             // The CLI between commands goes now; the running app goes at the next update.
             for (old, _) in &aside {
                 let _ = std::fs::remove_file(old);

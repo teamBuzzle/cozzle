@@ -102,11 +102,13 @@ Git refuses a checkout that conflicts with uncommitted changes. Its message appe
 
 ### cozzle freezes on Windows after a click on Update
 
-This can happen in version 0.33.0 and earlier: cozzle waits for winget, which sometimes doesn't end. Later versions don't ask winget.
+This can happen in version 0.33.0 and earlier: to find out how it was installed, cozzle waits for winget, which sometimes doesn't end. Later versions find that out without winget.
 
-1. End cozzle. If the window doesn't close, end it in Task Manager.
+1. Quit cozzle. If the window doesn't close, end it in Task Manager.
 2. Download `cozzle-v<version>-windows-x86_64.zip` from the [latest release](https://github.com/teamBuzzle/cozzle/releases/latest).
-3. Replace `cozzle.exe` and `cozzle-cli.exe` in your folder with the ones in the zip file, and start cozzle. Your settings and tabs stay.
+3. Unpack the zip file into a new folder and start the `cozzle.exe` in it. Your settings and tabs stay.
+
+Use a new folder, because Windows doesn't let you replace the old files: cozzle keeps your terminals running in the background with the old `cozzle-cli.exe`, also after you quit. You can delete the old folder after restarting the computer.
 
 ### macOS asks for permissions or the Keychain again after an update
 

@@ -102,11 +102,13 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 ### Windows에서 업데이트를 누르면 cozzle이 멈춘다
 
-0.33.0과 그 전 버전에서 생길 수 있어요. cozzle이 winget을 기다리는데 winget이 끝나지 않을 때가 있어요. 그다음 버전부터는 winget에 묻지 않아요.
+0.33.0과 그 전 버전에서 생길 수 있어요. cozzle이 설치 방식을 알아내려고 winget을 기다리는데, winget이 끝나지 않을 때가 있어요. 그다음 버전부터는 winget 없이 알아내요.
 
 1. cozzle을 꺼요. 창이 닫히지 않으면 작업 관리자에서 끝내요.
 2. [최신 릴리스](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `cozzle-v<버전>-windows-x86_64.zip`을 내려받아요.
-3. 쓰던 폴더의 `cozzle.exe`와 `cozzle-cli.exe`를 zip 안의 파일로 바꾸고 cozzle을 켜요. 설정과 탭은 그대로 남아요.
+3. zip을 새 폴더에 풀고 그 안의 `cozzle.exe`를 켜요. 설정과 탭은 그대로 남아요.
+
+쓰던 폴더의 파일은 Windows가 바꾸지 못하게 막아서 새 폴더가 필요해요. cozzle을 꺼도 예전 `cozzle-cli.exe`가 뒤에서 터미널을 계속 돌리고 있기 때문이에요. 예전 폴더는 컴퓨터를 다시 켠 뒤에 지우면 돼요.
 
 ### 업데이트 뒤 macOS가 권한이나 키체인을 다시 묻는다
 
