@@ -117,10 +117,20 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
     Ok(to)
 }
 
-/// 휴지통으로 보낸다.
+/// Sends `path` to the Trash. Slow where a program does it, so never call it on the UI thread.
 pub fn trash(root: &Path, path: &Path) -> Result<(), String> {
     check(root, path)?;
+    #[cfg(test)]
+    if let Some(bin) = FAKE_TRASH.with_borrow(Clone::clone) {
+        return fs::rename(path, bin.join(path.file_name().unwrap_or_default())).map_err(|e| e.to_string());
+    }
     move_to_trash(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The folder that stands in for the Trash on this test thread.
+    pub(crate) static FAKE_TRASH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(target_os = "macos")]
@@ -146,46 +156,81 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
     done.map_err(|e| e.localizedDescription().to_string())
 }
 
-/// Linux: the desktop's `gio trash`. Windows: the Recycle Bin through the .NET file API, with the
-/// path passed in an environment variable so it never becomes script text.
-#[cfg(not(target_os = "macos"))]
+/// The desktop's `gio trash`.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn move_to_trash(path: &Path) -> Result<(), String> {
-    let mut command = if cfg!(windows) {
-        let mut c = crate::background::command("powershell");
-        c.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            concat!(
-                "Add-Type -AssemblyName Microsoft.VisualBasic;",
-                "$p = $env:COZZLE_TRASH_PATH;",
-                // The Recycle Bin deletes for good, without a word, what it does not take: too large, on a
-                // drive without a bin, or turned off.
-                "$d = [IO.DriveInfo][IO.Path]::GetPathRoot($p);",
-                "if ($d.DriveType -ne 'Fixed') { exit 1 };",
-                "$v = (mountvol $d.Name /L).Trim() -replace '^.*(\\{.*\\}).*$', '$1';",
-                "$k = Get-ItemProperty -ErrorAction SilentlyContinue ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\' + $v);",
-                "if ($k.NukeOnDelete -eq 1) { exit 1 };",
-                "foreach ($r in 'HKCU:', 'HKLM:') { if ((Get-ItemProperty -ErrorAction SilentlyContinue ($r + '\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')).NoRecycleFiles -eq 1) { exit 1 } };",
-                "$max = if ($k.MaxCapacity) { 1MB * $k.MaxCapacity } else { $d.TotalSize / 20 };",
-                "$size = (Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction Stop | Measure-Object Length -Sum).Sum;",
-                "if ($size -ge $max) { exit 1 };",
-                "$fs = [Microsoft.VisualBasic.FileIO.FileSystem];",
-                "if (Test-Path -LiteralPath $p -PathType Container) { $fs::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }",
-                " else { $fs::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }",
-            ),
-        ])
-        // The file API takes neither a verbatim (`\\\\?\\`) path nor the forward slashes git prints.
-        .env("COZZLE_TRASH_PATH", dunce::simplified(path).components().collect::<std::path::PathBuf>());
-        c
-    } else {
-        let mut c = crate::background::command("gio");
-        c.args(["trash", "--"]).arg(path);
-        c
+    let done = crate::background::command("gio").args(["trash", "--"]).arg(path).status();
+    let is_moved = done.is_ok_and(|s| s.success());
+    is_moved.then_some(()).ok_or_else(|| tr("app.files.trash_unsupported").into())
+}
+
+/// The Recycle Bin.
+#[cfg(windows)]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    // The shell takes neither a verbatim (`\\?\`) path nor the forward slashes git prints.
+    let path = dunce::simplified(path).components().collect::<PathBuf>();
+    let is_moved = !is_too_long(&path) && bin_takes(&path) && recycle(&path);
+    is_moved.then_some(()).ok_or_else(|| tr("app.files.trash_unsupported").into())
+}
+
+/// Whether the shell cannot name `path`. The Recycle Bin does not keep such a file.
+#[cfg(windows)]
+fn is_too_long(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    /// `MAX_PATH`, with the zero at the end.
+    const LIMIT: usize = 260;
+    path.as_os_str().encode_wide().count() >= LIMIT
+}
+
+/// Whether the Recycle Bin keeps `path`. It deletes for good, without a word, what it does not take: too large,
+/// on a drive without a bin, or turned off. The path goes in an environment variable, so it never becomes
+/// script text.
+#[cfg(windows)]
+fn bin_takes(path: &Path) -> bool {
+    let script = concat!(
+        "$p = $env:COZZLE_TRASH_PATH;",
+        "$d = [IO.DriveInfo][IO.Path]::GetPathRoot($p);",
+        "if ($d.DriveType -ne 'Fixed') { exit 1 };",
+        "$v = (mountvol $d.Name /L).Trim() -replace '^.*(\\{.*\\}).*$', '$1';",
+        "$k = Get-ItemProperty -ErrorAction SilentlyContinue ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\' + $v);",
+        "if ($k.NukeOnDelete -eq 1) { exit 1 };",
+        "foreach ($r in 'HKCU:', 'HKLM:') { if ((Get-ItemProperty -ErrorAction SilentlyContinue ($r + '\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')).NoRecycleFiles -eq 1) { exit 1 } };",
+        "$max = if ($k.MaxCapacity) { 1MB * $k.MaxCapacity } else { $d.TotalSize / 20 };",
+        "$size = (Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction Stop | Measure-Object Length -Sum).Sum;",
+        "if ($size -ge $max) { exit 1 };",
+        "exit 0",
+    );
+    crate::background::command("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("COZZLE_TRASH_PATH", path)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Moves `path` to the Recycle Bin without any window. The .NET file API can only do it with error dialogs,
+/// which wait for an answer.
+#[cfg(windows)]
+fn recycle(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        SHFILEOPSTRUCTW, SHFileOperationW,
     };
-    let done = command.status().is_ok_and(|s| s.success());
-    done.then_some(())
-        .ok_or_else(|| tr("app.files.trash_unsupported").into())
+
+    const NO_WINDOW: u32 = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+    // A list of paths, which an empty one ends.
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut delete = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NO_CONNECTED_ELEMENTS | NO_WINDOW) as u16,
+        ..Default::default()
+    };
+    // SAFETY: `from` ends with two zeros and lives until the call returns. The other pointers are null, which
+    // the call allows.
+    let code = unsafe { SHFileOperationW(&mut delete) };
+    code == 0 && delete.fAnyOperationsAborted == 0
 }
 
 /// 이름 자체는 있는지. 깨진 바로가기도 있는 것으로 본다.
@@ -329,14 +374,56 @@ mod tests {
         dunce::canonicalize(&dir).unwrap()
     }
 
+    /// Whether the Recycle Bin holds what was at `path`: each item there has an `$I` file with its old path.
+    #[cfg(windows)]
+    fn is_in_bin(path: &Path) -> bool {
+        use std::os::windows::ffi::OsStrExt as _;
+        let old: Vec<u8> = path.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect();
+        let drive = path.ancestors().last().expect("an absolute path");
+        // The folders of other users cannot be read.
+        let users = fs::read_dir(drive.join("$Recycle.Bin")).expect("the drive has a bin").flatten();
+        let items = users.filter_map(|user| fs::read_dir(user.path()).ok()).flatten().flatten();
+        items
+            .filter(|item| item.file_name().to_string_lossy().starts_with("$I"))
+            .any(|item| fs::read(item.path()).is_ok_and(|info| info.windows(old.len()).any(|part| part == old)))
+    }
+
     #[cfg(windows)]
     #[test]
-    fn the_recycle_bin_takes_a_small_folder() {
-        let dir = std::env::temp_dir().join(format!("cozzle-bin-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("makes");
-        std::fs::write(dir.join("a"), "x").expect("writes");
-        super::move_to_trash(&dir).expect("takes it");
-        assert!(!dir.exists());
+    fn the_recycle_bin_keeps_a_file_and_a_folder() {
+        let dir = temp();
+        let (file, folder) = (dir.join("a file.txt"), dir.join("folder"));
+        fs::write(&file, "x").expect("writes");
+        fs::create_dir(&folder).expect("makes");
+        fs::write(folder.join("inner"), "x").expect("writes");
+        for path in [&file, &folder] {
+            assert_eq!(super::move_to_trash(path), Ok(()));
+            assert!(!path.exists() && is_in_bin(path), "{}", path.display());
+        }
+        fs::remove_dir_all(dir).expect("removes");
+    }
+
+    /// The bin deletes for good what it cannot name, unless it is not asked.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_too_long_for_the_recycle_bin_is_never_lost() {
+        let dir = temp();
+        let long = |parts: usize| (0..parts).fold(dir.join(format!("top{parts}")), |p, _| p.join("x".repeat(60)));
+        // Too long by itself, and short enough here but not under the bin's own folder.
+        let (deep, close) = (long(5), long(3));
+        for folder in [&deep, &close] {
+            fs::create_dir_all(folder).expect("makes");
+            fs::write(folder.join("kept.txt"), "x").expect("writes");
+        }
+        let file = deep.join("kept.txt");
+        assert!(super::move_to_trash(&file).is_err());
+        assert!(file.is_file());
+        for (top, file) in [(dir.join("top5"), file), (dir.join("top3"), close.join("kept.txt"))] {
+            let moved = super::move_to_trash(&top);
+            assert_eq!(moved.is_ok(), !file.exists(), "{moved:?}");
+            assert!(file.is_file() || is_in_bin(&top), "{} is gone for good", top.display());
+        }
+        fs::remove_dir_all(dir).expect("removes");
     }
 
     #[test]

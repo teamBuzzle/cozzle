@@ -141,19 +141,29 @@ impl CozzleApp {
             }
         };
         let verb = verb.to_owned();
-        self.ask_about(what, title, caller, reply.clone(), window, cx, look, move |this, _, _, window, cx| {
+        self.ask_about(what, title, caller, reply.clone(), window, cx, look, move |this, seen, reply, window, cx| {
+            if verb == "trash" {
+                let (what, seen, reply) = (from.clone(), seen.to_vec(), reply.clone());
+                let is_what_was_shown = move || {
+                    are_same()?;
+                    let is_same = file_ops::digest(&what, None)? == seen;
+                    is_same.then_some(()).ok_or_else(|| "it changed while the user was asked; try again".to_owned())
+                };
+                let done = this.trash_file(&root, &from, is_what_was_shown, cx);
+                cx.spawn(async move |_, _| {
+                    reply.try_send(done.await.map(|()| json!({ "trashed": from }))).ok();
+                })
+                .detach();
+                return Answer::Later;
+            }
+            if let Some(gone) = to.iter().chain([&from]).find(|path| this.is_trashing(path)) {
+                return Answer::Now(Err(already_trashing(gone)));
+            }
             if let Err(error) = are_same() {
                 return Answer::Now(Err(error));
             }
-            // `after_file_change` marks the workspace in view.
-            if let Some(w) = this.ws_index(&root) {
-                this.workspaces[w].repos_stale = true;
-            }
             let real = dunce::canonicalize(&from).ok();
             let done = match (verb.as_str(), &name, to.as_deref().and_then(Path::parent)) {
-                ("trash", ..) => {
-                    return Answer::Now(this.trash_file(&root, &from, cx).map(|()| json!({ "trashed": from })));
-                }
                 ("rename", Some(name), _) => {
                     file_ops::rename(&root, &from, name).inspect(|to| this.follow_move(&from, real, to, window, cx))
                 }
@@ -170,7 +180,7 @@ impl CozzleApp {
                     file_ops::create(&root, dir, &name.to_string_lossy(), is_folder)
                 }
             };
-            this.after_file_change(Ok(()), cx);
+            this.after_file_change(&root, Ok(()), cx);
             Answer::Now(done.map(|to| json!({ "path": to })))
         })
     }

@@ -448,6 +448,8 @@ pub struct CozzleApp {
     agent_input: Entity<InputState>,
     /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
     file_clip: Option<(PathBuf, bool)>,
+    /// Files and folders on their way to the Trash. Their rows show it.
+    trashing: std::collections::HashSet<PathBuf>,
     sidebar_hidden: bool,
     inspector_hidden: bool,
     sidebar_width: f32,
@@ -928,6 +930,7 @@ impl CozzleApp {
             agent_card: None,
             agent_input,
             file_clip: None,
+            trashing: Default::default(),
             sidebar_hidden: false,
             inspector_hidden: false,
             sidebar_width: SIDEBAR_WIDTH,
@@ -3727,7 +3730,7 @@ impl CozzleApp {
                     .parent()
                     .map_or_else(|| root.clone(), Path::to_path_buf);
                 let done = crate::file_ops::paste(&root, &from, &parent, false);
-                this.after_file_change(done.map(|_| ()), cx);
+                this.after_file_change(&root, done.map(|_| ()), cx);
             },
         ));
         entries.extend(path_entries(
@@ -3813,6 +3816,14 @@ impl CozzleApp {
             cx.notify();
             return;
         }
+        let target = match &edit {
+            FileEdit::Rename(path) => path.clone(),
+            FileEdit::Create { dir, .. } => dir.join(&name),
+        };
+        if self.is_trashing(&target) {
+            cx.notify();
+            return;
+        }
         let root = self.workspaces[self.active_workspace].root.clone();
         let done = match edit {
             FileEdit::Rename(path) => {
@@ -3834,7 +3845,7 @@ impl CozzleApp {
                     }
                 }),
         };
-        self.after_file_change(done, cx);
+        self.after_file_change(&root, done, cx);
     }
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
@@ -3891,6 +3902,10 @@ impl CozzleApp {
             return;
         };
         let root = self.workspaces[self.active_workspace].root.clone();
+        let to = dir.join(from.file_name().unwrap_or_default());
+        if cut && self.is_trashing(&from) || self.is_trashing(&to) {
+            return;
+        }
         let real = dunce::canonicalize(&from).ok();
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
@@ -3901,11 +3916,21 @@ impl CozzleApp {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
             }
         });
-        self.after_file_change(done, cx);
+        self.after_file_change(&root, done, cx);
     }
 
-    /// 휴지통으로 보낼지 묻는다.
+    /// Whether `path`, something in it or a folder it is in is on its way to the Trash. Nothing else may move it
+    /// or put a file there until that is done, or the Trash could take something the user did not mean.
+    fn is_trashing(&self, path: &Path) -> bool {
+        self.trashing.iter().any(|gone| path.starts_with(gone) || gone.starts_with(path))
+    }
+
+    /// Asks before `path` goes to the Trash.
     fn confirm_trash(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_trashing(&path) {
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -3919,62 +3944,84 @@ impl CozzleApp {
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| {
-                    let root = this.workspaces[this.active_workspace].root.clone();
-                    // A failure is shown as a notification.
-                    this.trash_file(&root, &path, cx).ok();
-                });
+                // A failure is shown as a notification.
+                let _ = this.update(cx, |this, cx| this.trash_file(&root, &path, || Ok(()), cx).detach());
             }
         })
         .detach();
     }
 
-    /// 휴지통으로 보낸다. 그 안의 파일을 연 편집 탭은 닫는다.
-    /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
-    fn trash_file(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
-        let real = dunce::canonicalize(path).ok();
-        let done = crate::file_ops::trash(root, path).map(|()| {
-            for w in 0..self.workspaces.len() {
-                let ws = &mut self.workspaces[w];
-                ws.expanded.retain(|p| !p.starts_with(path));
-                let gone: Vec<usize> = ws
-                    .tabs
-                    .iter()
-                    .filter(|t| !t.dirty)
-                    .filter(|t| {
-                        real.as_ref()
-                            .is_some_and(|r| t.file.as_ref().is_some_and(|f| f.starts_with(r)))
-                    })
-                    .map(|t| t.id)
-                    .collect();
-                if !gone.is_empty() {
-                    self.close_tabs(w, |_, id| gone.contains(&id), cx);
+    /// Sends `path` in the workspace `root` to the Trash in the background, right after `check` passed there.
+    fn trash_file(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        if self.is_trashing(path) {
+            return Task::ready(Err(already_trashing(path)));
+        }
+        self.trashing.insert(path.to_path_buf());
+        cx.notify();
+        let (root, path) = (root.to_path_buf(), path.to_path_buf());
+        cx.spawn(async move |this, cx| {
+            let (at, gone) = (root.clone(), path.clone());
+            let (real, done) = cx
+                .background_spawn(async move {
+                    // Editor tabs hold the real path, which nothing finds afterwards.
+                    let real = dunce::canonicalize(&gone).ok();
+                    (real, check().and_then(|()| crate::file_ops::trash(&at, &gone)))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.trashing.remove(&path);
+                if done.is_ok() {
+                    this.forget_file(&path, real.as_deref(), cx);
                 }
-            }
-            if self
-                .file_clip
-                .as_ref()
-                .is_some_and(|(c, _)| c.starts_with(path))
-            {
-                self.file_clip = None;
-            }
-        });
-        self.after_file_change(done.clone(), cx);
-        done
+                this.after_file_change(&root, done.clone(), cx);
+            })
+            .ok();
+            done
+        })
     }
 
-    /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
-    fn after_file_change(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    /// `path` went to the Trash: closes the editor tabs of the files in it (`real` is where it was). A tab with
+    /// unsaved text stays, so that no text is lost; saving it makes the file again.
+    fn forget_file(&mut self, path: &Path, real: Option<&Path>, cx: &mut Context<Self>) {
+        for w in 0..self.workspaces.len() {
+            let ws = &mut self.workspaces[w];
+            ws.expanded.retain(|p| !p.starts_with(path));
+            let was_in_it = |file: &PathBuf| real.is_some_and(|real| file.starts_with(real));
+            let gone: Vec<usize> = ws
+                .tabs
+                .iter()
+                .filter(|t| !t.dirty && t.file.as_ref().is_some_and(was_in_it))
+                .map(|t| t.id)
+                .collect();
+            if !gone.is_empty() {
+                self.close_tabs(w, |_, id| gone.contains(&id), cx);
+            }
+        }
+        if self.file_clip.as_ref().is_some_and(|(c, _)| c.starts_with(path)) {
+            self.file_clip = None;
+        }
+    }
+
+    /// After a file in the workspace `root` changed: a failure becomes a notification, and the Git status is
+    /// read again. The list itself is read when it is drawn.
+    fn after_file_change(&mut self, root: &Path, done: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = done {
-            let root = self.workspaces[self.active_workspace].root.clone();
             self.alert_at(
-                Some(crate::notify::Target::Workspace(root)),
+                Some(crate::notify::Target::Workspace(root.to_path_buf())),
                 tr("app.files.failed"),
                 error,
                 true,
             );
         }
-        self.workspaces[self.active_workspace].repos_stale = true;
+        if let Some(w) = self.ws_index(root) {
+            self.workspaces[w].repos_stale = true;
+        }
         self.refresh_marks(cx);
         cx.notify();
     }
@@ -6192,6 +6239,11 @@ pub(crate) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 
 /// The icon that means "working". Drawn turning by `spinner`.
 const SPINNER: &str = "loader-circle";
+
+/// What a command gets that is about a file on its way to the Trash. In the window its row shows it.
+fn already_trashing(path: &Path) -> String {
+    format!("already on its way to the Trash: {}", path.display())
+}
 
 /// A turning `SPINNER`. Reduced motion draws it still (`with_animation` shows the last frame).
 fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> AnimationElement<Svg> {
@@ -8913,7 +8965,11 @@ impl CozzleApp {
                             theme::text_muted(),
                         ))
                     }))
-                    .child(icon(icon_name, 14., rgb(tint)))
+                    .child(if self.trashing.contains(&row.path) {
+                        spinner(("file-busy", index), 14., theme::text_secondary()).into_any_element()
+                    } else {
+                        icon(icon_name, 14., rgb(tint)).into_any_element()
+                    })
                     .child(if renaming {
                         div()
                             .flex_1()
