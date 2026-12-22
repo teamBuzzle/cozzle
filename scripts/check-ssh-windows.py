@@ -447,6 +447,20 @@ def second():
     assert "password:" not in read(tab)
 
 
+def hidden_tab():
+    "a tab that is not on screen is read as it is now, also above the screen and while waiting for a text"
+    tab = open_login("pass")
+    signed_in(tab)
+    status = cli("tab", "status", str(tab))
+    assert re.search(r'visible"?: *"?hidden', status), ("the tab is on screen", status[:600])
+    for turn in range(3):
+        typed(tab, f"for i in $(seq 1 120); do echo turn{turn}-line$i; done; echo end''{turn}")
+        out = cli("tab", "read", str(tab), "--until", f"(?m)^end{turn}", "--timeout", "30000")
+        assert f"end{turn}" in out, (turn, out[-400:])
+        above = cli("tab", "read", str(tab), "--lines", "200", "--scrollback")
+        assert f"turn{turn}-line1\n" in above.replace("\r", "") and f"turn{turn}-line120" in above, (turn, above[-400:])
+
+
 def sftp():
     "sftp signs in, uploads and downloads"
     with open(P("up.txt"), "w") as f:
@@ -1150,7 +1164,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
+    for case in (first_contact, password, files, locked_files, second, hidden_tab, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules, changed_while_closed, session_cookies):
         try:
             case()
