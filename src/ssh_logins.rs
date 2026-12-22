@@ -530,10 +530,10 @@ pub fn list_json() -> Value {
     Value::Array(load().iter().map(item).collect())
 }
 
-/// `ssh` with the config file the user's ssh reads. Debug builds can name another file, so tests never
-/// read the real one.
+/// `ssh` with the config file the user's ssh reads. Tests and debug builds can name another file, so tests
+/// never read the real one.
 pub fn config_args() -> Vec<String> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Ok(file) = std::env::var("COZZLE_SSH_CONFIG") {
         return vec!["-F".into(), file];
     }

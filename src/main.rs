@@ -148,6 +148,8 @@ mod syntax;
 mod term_activity;
 #[cfg(test)]
 mod test_home;
+#[cfg(all(test, unix))]
+mod test_sshd;
 #[cfg(debug_assertions)]
 mod test_input;
 mod theme;

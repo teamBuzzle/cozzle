@@ -854,23 +854,67 @@ mod broker {
         dunce::canonicalize(crate::ipc::cli_path()?).ok()
     }
 
+    /// How a connection of a test is made.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Way {
+        /// The user's ssh with everything they set up. It cannot ask here, so an unknown server key ends it.
+        Own,
+        /// With cozzle's own options, so that cozzle can show a new key on a card and give the saved secret.
+        Closed,
+    }
+
+    /// What became of one connection of a test.
+    struct Tried {
+        result: Result<Option<&'static str>, String>,
+        /// The user trusted the server's key.
+        trusted: bool,
+    }
+
     pub fn test(login: &SshLogin) -> Result<Option<&'static str>, String> {
         super::forget_refusal(&login.dest());
-        let route = super::find(&login.target()).filter(|r| r.login == *login);
+        let Some(route) = super::find(&login.target()).filter(|r| r.login == *login) else {
+            return try_own(login).result;
+        };
+        if login.has_secret() {
+            return try_closed(login, route)?.result;
+        }
+        let tried = own_first(|way| match way {
+            Way::Own => Ok(try_own(login)),
+            Way::Closed => try_closed(login, route.clone()),
+        });
+        tried?.result
+    }
+
+    /// Tests a login without a secret. The user's own ssh goes first: only it has all their settings, such as
+    /// a certificate. `run` makes one connection, or says why it cannot.
+    fn own_first(mut run: impl FnMut(Way) -> Result<Tried, String>) -> Result<Tried, String> {
+        let has_unknown_key = |tried: &Tried| tried.result.as_ref().is_err_and(|e| e == tr("ssh.note.unknown_key"));
+        let own = run(Way::Own)?;
+        if !has_unknown_key(&own) {
+            return Ok(own);
+        }
+        let Ok(closed) = run(Way::Closed) else { return Ok(own) };
+        // Without the user's yes nothing more connects.
+        if closed.result.is_ok() || !closed.trusted {
+            return Ok(closed);
+        }
+        // The key is known now, and this way may only lack one of the user's settings.
+        let again = run(Way::Own)?;
+        Ok(if has_unknown_key(&again) { closed } else { again })
+    }
+
+    fn try_own(login: &SshLogin) -> Tried {
+        let mut args = [super::plain_args(login), ssh_logins::config_args()].concat();
+        args.extend(["-o".into(), "BatchMode=yes".into()]);
+        args.extend(super::test_args(login));
+        let mut ssh = crate::background::command(ssh_logins::ssh());
+        let result = super::finish_test(own_session(ssh.args(args)), |_| ());
+        Tried { result: result.map(|()| None), trusted: false }
+    }
+
+    fn try_closed(login: &SshLogin, route: Route) -> Result<Tried, String> {
         // Only the Test button in Settings gets here.
-        let permit = route.map(|route| Permit { tab: None, route, agent: false });
-        // Also without a secret: only a connection cozzle answers for can show the card about a new server key.
-        let closed = match permit.map(|p| launch(p, Use::Test)).transpose() {
-            Err(_) if !login.has_secret() => None,
-            closed => closed?,
-        };
-        let Some((id, launch)) = closed else {
-            let mut args = [super::plain_args(login), ssh_logins::config_args()].concat();
-            args.extend(["-o".into(), "BatchMode=yes".into()]);
-            args.extend(super::test_args(login));
-            let mut ssh = crate::background::command(ssh_logins::ssh());
-            return super::finish_test(own_session(ssh.args(args)), |_| ()).map(|()| None);
-        };
+        let (id, launch) = launch(Permit { tab: None, route, agent: false }, Use::Test)?;
         let mut command = crate::background::command(launch.program);
         command.args(launch.args).args(super::test_args(login)).envs(launch.env);
         let result = super::finish_test(own_session(&mut command), |pid| {
@@ -879,12 +923,13 @@ mod broker {
         });
         // Without a secret nothing else tells that ssh took the key.
         note_accepted_key(&id);
-        let (used, note, unsaved) =
-            with_conn(&id, |c| (c.used.is_some(), c.note.take(), c.key_unsaved)).unwrap_or_default();
+        let left = with_conn(&id, |c| (c.used.is_some(), c.note.take(), c.key_unsaved, c.trusted));
+        let (used, note, unsaved, trusted) = left.unwrap_or_default();
         if result.is_err() && used {
             lock(&REFUSED).push(login.dest());
         }
-        result.map(|()| unsaved.then(|| tr("ssh.note.key_unsaved"))).map_err(|error| note.unwrap_or(error))
+        let result = result.map(|()| unsaved.then(|| tr("ssh.note.key_unsaved"))).map_err(|error| note.unwrap_or(error));
+        Ok(Tried { result, trusted })
     }
 
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from. On
@@ -1987,6 +2032,40 @@ mod broker {
             assert_eq!(says("me@box.test: Permission denied (publickey)."), "me@box.test: Permission denied (publickey).");
         }
 
+        /// Each case: what the connections give in turn, and what the row then says.
+        #[test]
+        fn the_users_own_ssh_decides_and_a_card_only_adds_the_key() {
+            let unknown = tr("ssh.note.unknown_key");
+            let (denied, declined) = ("Permission denied (publickey).", "Host key verification failed.");
+            let own = |result: Result<(), &str>| (Way::Own, Ok((result.map(|()| None).map_err(str::to_owned), false)));
+            let closed = |result: Result<Option<&'static str>, &str>, trusted| (Way::Closed, Ok((result.map_err(str::to_owned), trusted)));
+            type Step = (Way, Result<(Result<Option<&'static str>, String>, bool), String>);
+            type Case<'a> = (&'a str, Vec<Step>, Result<Option<&'static str>, &'a str>);
+            let cases: Vec<Case> = vec![
+                ("the user's settings sign in", vec![own(Ok(()))], Ok(None)),
+                ("a sign-in that fails shows no card", vec![own(Err(denied))], Err(denied)),
+                // finish_test gives this with ssh's own reason, such as a changed or revoked key.
+                ("a key ssh has a reason against", vec![own(Err(declined))], Err(declined)),
+                ("the card adds the key", vec![own(Err(unknown)), closed(Ok(None), true)], Ok(None)),
+                ("with a warning", vec![own(Err(unknown)), closed(Ok(Some("unsaved")), true)], Ok(Some("unsaved"))),
+                ("the user said no", vec![own(Err(unknown)), closed(Err(declined), false)], Err(declined)),
+                ("cozzle cannot ask", vec![own(Err(unknown)), (Way::Closed, Err("old ssh".into()))], Err(unknown)),
+                ("a certificate is missing there", vec![own(Err(unknown)), closed(Err(denied), true), own(Ok(()))], Ok(None)),
+                ("it fails in every way", vec![own(Err(unknown)), closed(Err("x"), true), own(Err(denied))], Err(denied)),
+                ("the key was not kept", vec![own(Err(unknown)), closed(Err(denied), true), own(Err(unknown))], Err(denied)),
+            ];
+            for (what, steps, want) in cases {
+                let mut steps = steps.into_iter();
+                let tried = own_first(|way| {
+                    let (expected, given) = steps.next().unwrap_or_else(|| panic!("{what}: one connection too many"));
+                    assert_eq!(way, expected, "{what}");
+                    given.map(|(result, trusted)| Tried { result, trusted })
+                });
+                assert_eq!(tried.ok().map(|t| t.result), Some(want.map_err(str::to_owned)), "{what}");
+                assert!(steps.next().is_none(), "{what}: one connection too few");
+            }
+        }
+
         #[test]
         fn another_process_gets_nothing() {
             let me = proc(std::process::id()).unwrap();
@@ -2185,4 +2264,71 @@ mod broker {
 
 fn forget_refusal(dest: &str) {
     lock(&REFUSED).retain(|d| d != dest);
+}
+
+#[cfg(all(test, unix))]
+mod server_tests {
+    use crate::test_sshd::{self, Server, keygen};
+
+    /// Runs `test` again from a folder with a `cozzle-cli` beside the program, as in the app: without one no
+    /// connection has cozzle's own options. True in that process. This stand-in answers nothing, so ssh
+    /// decides everything by itself.
+    fn is_beside_a_helper(test: &str) -> bool {
+        if crate::ipc::cli_path().is_some() {
+            return true;
+        }
+        let me = std::env::current_exe().unwrap();
+        // On the same disk, where a link works.
+        let dir = me.parent().unwrap().join(format!("cozzle-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::hard_link(&me, dir.join("test")).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/true", dir.join("cozzle-cli")).unwrap();
+        let name = test.split_once("::").unwrap().1;
+        let mut again = crate::background::command(dir.join("test"));
+        let out = again.args([name, "--exact", "--test-threads=1", "--nocapture"]).output().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (said, errors) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{said}\n{errors}");
+        false
+    }
+
+    /// The server takes only a certificate, and only the user's ssh config says where that is.
+    #[test]
+    fn a_login_that_needs_the_users_ssh_config_passes_test() {
+        let name = concat!(module_path!(), "::a_login_that_needs_the_users_ssh_config_passes_test");
+        if !test_sshd::is_there() {
+            return;
+        }
+        let Some(home) = crate::test_home::isolated(name) else { return };
+        if !is_beside_a_helper(name) {
+            return;
+        }
+        let server = Server::start("certificate", "TrustedUserCAKeys @HERE@/ca.pub\nAuthorizedKeysFile none");
+        let (me, at) = (test_sshd::user(), |name: &str| server.dir.join(name).to_str().unwrap().to_owned());
+        test_sshd::make_key(&server.dir, "ca");
+        keygen(&server.dir, &["-q", "-s", "ca", "-I", "test", "-n", &me, "id.pub"]);
+        // Under this name ssh does not find it by itself.
+        std::fs::rename(at("id-cert.pub"), at("certificate")).unwrap();
+        std::fs::write(at("known"), server.known_host()).unwrap();
+        // SAFETY: this child process runs only this test, and no other thread has started yet.
+        unsafe {
+            std::env::set_var("COZZLE_SSH_CONFIG", at("ssh_config"));
+            // The home of a test has too long a path for a socket.
+            std::env::set_var("XDG_RUNTIME_DIR", at("run"));
+        }
+        std::fs::create_dir_all(home.join(".config/cozzle")).unwrap();
+        let logins = serde_json::json!([{ "name": "box", "host": "127.0.0.1", "port": server.port, "user": me, "method": "agent" }]);
+        std::fs::write(home.join(".config/cozzle/ssh-logins.json"), logins.to_string()).unwrap();
+        let login = crate::ssh_logins::load().remove(0);
+        let config = format!(
+            "IdentityFile {}\nIdentityAgent none\nUserKnownHostsFile {}\nGlobalKnownHostsFile none\n",
+            at("id"), at("known"),
+        );
+        std::fs::write(at("ssh_config"), &config).unwrap();
+        let without = super::test(&login);
+        assert!(without.as_ref().is_err_and(|why| why.contains("Permission denied")), "{without:?}");
+        std::fs::write(at("ssh_config"), format!("{config}CertificateFile {}\n", at("certificate"))).unwrap();
+        let with = super::test(&login);
+        assert!(with.is_ok(), "{with:?}");
+    }
 }
