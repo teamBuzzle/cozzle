@@ -5,6 +5,7 @@ use super::approval::{Approval, Decision, card_text};
 use super::commands::{Answer, Args};
 use super::*;
 use crate::ssh_auth::{Ask, Event, Launch, Route, Start};
+use crate::ssh_kind::{self, Kind};
 use crate::ssh_logins::{self, Method, SshLogin};
 use crate::ssh_logins_view::SshAction;
 use crate::workspace::SshTab;
@@ -233,7 +234,7 @@ impl CozzleApp {
         Ok(self.workspaces.len() - 1)
     }
 
-    /// `cozzle ssh list | open | add | edit | remove`. Nothing here answers with a secret. An agent's
+    /// `cozzle ssh list | open | test | add | edit | remove`. Nothing here answers with a secret. An agent's
     /// changes and starts always ask.
     pub(super) fn ssh_command(
         &mut self,
@@ -246,7 +247,7 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         let secret = secret.map(|mut s| zeroize::Zeroizing::new(std::mem::take(&mut s.password)));
-        let usage = "ssh list | open <name> [--sftp | --remote-workspace] [--focus] | add --name N --host H --user U \
+        let usage = "ssh list | open <name> [--sftp | --remote-workspace] [--focus] | test <name> | add --name N --host H --user U \
                      [--port P] [--jump J] (--password-stdin | --key FILE [--password-stdin] | --agent-key) \
                      | edit <name> [same options] | remove <name> | ls | get | put <name> ...";
         if !crate::policy::current().saved_logins() {
@@ -270,6 +271,10 @@ impl CozzleApp {
             Some("list") | None => return Answer::Now(Ok(ssh_logins::list_json())),
             Some("open") => match find_usable() {
                 Ok(login) => return self.open_ssh_for_agent(login, args, caller, me, reply, window, cx),
+                Err(error) => return Answer::Now(Err(error)),
+            },
+            Some("test") => match find_usable() {
+                Ok(login) => return self.test_ssh_for_agent(login, me, reply, cx),
                 Err(error) => return Answer::Now(Err(error)),
             },
             Some("ls" | "get" | "put") => match find_usable() {
@@ -342,24 +347,10 @@ impl CozzleApp {
     ) -> Answer {
         let (sftp, focus, remote) = (args.has("--sftp"), args.has("--focus"), args.has("--remote-workspace"));
         let (caller, me) = (self.caller_id(caller), self.caller_id(me));
-        let (reply, waits) = (reply.clone(), reply.clone());
-        let target = login.target();
+        let allowed = self.route_for_agent(login.clone(), me, reply.clone(), cx);
+        let reply = reply.clone();
         cx.spawn_in(window, async move |this, cx| {
-            // The card shows this route and allows only it.
-            let route = cx.background_spawn(async move { crate::ssh_auth::find(&target) }).await;
-            let Some(route) = route.filter(|r| r.login == login) else {
-                reply.try_send(Err(tr("ssh.note.unavailable").into())).ok();
-                return;
-            };
-            let ask = Ask::Start { route: route.clone(), agent: true, clicked: false, runs: None };
-            let Ok(decision) = this.update(cx, |this, cx| this.ask_ssh(&ask, me, move || !waits.is_closed(), cx)) else {
-                return;
-            };
-            let decision = decision.await;
-            if decision != Decision::Allowed {
-                reply.try_send(Err(refused(decision))).ok();
-                return;
-            }
+            let Some(route) = allowed.await else { return };
             let opened = this.update_in(cx, |this, window, cx| {
                 let at = caller.and_then(|id| this.find_tab(id));
                 let home = match remote && !sftp {
@@ -378,12 +369,114 @@ impl CozzleApp {
                     this.focus_active(window, cx);
                 }
                 cx.notify();
-                Ok(json!({ "id": id, "kind": "terminal" }))
+                let mut answer = json!({ "id": id, "kind": "terminal" });
+                if !sftp && ssh_kind::known(&login) == Some(Kind::SftpOnly) {
+                    answer["note"] = json!(format!(
+                        "this server allows only SFTP, so the terminal ends at once; use `cozzle ssh ls|get|put {}`",
+                        login.name
+                    ));
+                }
+                Ok(answer)
             });
             reply.try_send(opened.unwrap_or_else(|e| Err(e.to_string()))).ok();
         })
         .detach();
         Answer::Later
+    }
+
+    /// Asks whether an agent may use `login`. Gives the way to the server that the card showed, and only that
+    /// one is allowed. None: the user did not allow it, and `reply` has the reason.
+    fn route_for_agent(
+        &mut self,
+        login: SshLogin,
+        me: Option<usize>,
+        reply: crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Route>> {
+        let (target, waits) = (login.target(), reply.clone());
+        cx.spawn(async move |this, cx| {
+            let route = cx.background_spawn(async move { crate::ssh_auth::find(&target) }).await;
+            let Some(route) = route.filter(|r| r.login == login) else {
+                reply.try_send(Err(tr("ssh.note.unavailable").into())).ok();
+                return None;
+            };
+            let ask = Ask::Start { route: route.clone(), agent: true, clicked: false, runs: None };
+            let decision = this.update(cx, |this, cx| this.ask_ssh(&ask, me, move || !waits.is_closed(), cx)).ok()?;
+            match decision.await {
+                Decision::Allowed => Some(route),
+                decision => {
+                    reply.try_send(Err(refused(decision))).ok();
+                    None
+                }
+            }
+        })
+    }
+
+    /// `cozzle ssh test`: signs in once the user allowed it, as Test in Settings does.
+    fn test_ssh_for_agent(
+        &mut self,
+        login: SshLogin,
+        me: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let allowed = self.route_for_agent(login, self.caller_id(me), reply.clone(), cx);
+        let reply = reply.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(route) = allowed.await else { return };
+            let found = cx.background_spawn(async move { crate::ssh_auth::test_allowed(&route, true) }).await;
+            let answer = found.map(|tested| {
+                let mut answer = json!({ "ok": true, "access": tested.kind.map(Kind::id) });
+                if let Some(warning) = tested.warning {
+                    answer["warning"] = json!(warning);
+                }
+                answer
+            });
+            let why = |error: String| if error.is_empty() { tr("remote.error.connect").to_owned() } else { error };
+            reply.try_send(answer.map_err(why)).ok();
+            this.update(cx, |this, cx| this.ssh_panel.update(cx, |_, cx| cx.notify())).ok();
+        })
+        .detach();
+        Answer::Later
+    }
+
+    /// The terminal that the user opened on `route` ended at once. If the server allows only SFTP, says so and
+    /// offers its files. Signs in to find out, as the user's click on Connect just did.
+    pub(super) fn look_into_closed_ssh(&mut self, route: Route, cx: &mut Context<Self>) {
+        let login = route.login.clone();
+        let known = ssh_kind::known(&login).filter(|kind| *kind == Kind::SftpOnly);
+        cx.spawn(async move |this, cx| {
+            let kind = match known {
+                Some(kind) => Some(kind),
+                None => {
+                    let found = cx.background_spawn(async move { crate::ssh_auth::test_allowed(&route, false) });
+                    found.await.ok().and_then(|tested| tested.kind)
+                }
+            };
+            this.update(cx, |this, cx| {
+                if kind == Some(Kind::SftpOnly) {
+                    this.offer_server_files(&login);
+                }
+                this.ssh_panel.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn offer_server_files(&mut self, login: &SshLogin) {
+        let title = tr_args("ssh.sftp_only", &[("name", &login.name)]);
+        let files = crate::notify::Target::ServerFiles(login.dest());
+        self.alert_at(Some(files), title, tr("ssh.sftp_only_open"), false);
+    }
+
+    /// The user clicked the notice of `offer_server_files`.
+    pub(super) fn open_server_files(&mut self, dest: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match ssh_logins::load().into_iter().find(|login| login.dest() == dest) {
+            Some(login) => self.open_login_files(&login, window, cx),
+            None => self.alert(tr("ssh.error.gone"), String::new(), false),
+        }
     }
 
     /// The program of tab `t` if it signs in over SSH; `Some(None)` for a local shell. None when the tab
@@ -703,5 +796,90 @@ mod connect_tests {
             assert!(tab.shows_server(false), "a login tab in a local workspace shows the server");
             assert!(!a.workspaces[w].tabs[0].shows_server(false), "a local shell does not");
         });
+    }
+}
+
+#[cfg(all(test, unix))]
+mod access_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::super::test_ui::{self, AppWindow};
+    use super::{Kind, SshLogin, TabKind, ssh_kind, ssh_logins, tr};
+    use crate::agent_ask::Choice;
+    use crate::notify::Target;
+
+    /// An app with one saved login. Nothing listens on its port, so no sign-in works.
+    fn app_with_login(cx: &mut TestAppContext, test: &str) -> Option<(AppWindow, SshLogin)> {
+        let home = crate::test_home::isolated(test)?;
+        let config = home.join("ssh_config");
+        std::fs::write(&config, "").unwrap();
+        // SAFETY: this child process runs only this test, and no other thread has started yet.
+        unsafe { std::env::set_var("COZZLE_SSH_CONFIG", &config) };
+        std::fs::create_dir_all(home.join(".config/cozzle")).unwrap();
+        let login = serde_json::json!([{ "name": "prod", "host": "127.0.0.1", "port": 1, "user": "me", "method": "agent" }]);
+        std::fs::write(home.join(".config/cozzle/ssh-logins.json"), login.to_string()).unwrap();
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let app = test_ui::open_app(cx, &[&work]);
+        Some((app, ssh_logins::load().remove(0)))
+    }
+
+    fn answered(app: &AppWindow, cx: &mut TestAppContext, args: &[&str], choice: Choice) -> Result<serde_json::Value, String> {
+        let me = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let answer = app.command_later(cx, Some(me), args);
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| !a.asks.is_empty()));
+        app.act(cx, |a, _, cx| {
+            let seq = a.asks[0].seq;
+            a.answer_ask(seq, choice, cx);
+        });
+        let mut out = None;
+        test_ui::wait_until(cx, app.window, |_| {
+            out = answer.try_recv().ok();
+            out.is_some()
+        });
+        out.unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_hears_what_a_server_allows_and_signs_in_only_when_allowed(cx: &mut TestAppContext) {
+        let name = concat!(module_path!(), "::an_agent_hears_what_a_server_allows_and_signs_in_only_when_allowed");
+        let Some((app, login)) = app_with_login(cx, name) else { return };
+        let declined = answered(&app, cx, &["ssh", "test", "prod"], Choice::Deny);
+        assert_eq!(declined, Err("the user declined".to_owned()));
+        let tested = answered(&app, cx, &["ssh", "test", "prod"], Choice::Allow);
+        assert!(tested.as_ref().is_err_and(|why| why.contains("127.0.0.1")), "ssh's own reason: {tested:?}");
+        assert!(app.command(cx, None, &["ssh", "test", "other"]).is_err());
+
+        let access = |cx: &mut TestAppContext| app.command(cx, None, &["ssh", "list"]).unwrap()[0]["access"].clone();
+        assert!(access(cx).is_null(), "nothing is known yet");
+        ssh_kind::note(&login, Some(Kind::SftpOnly));
+        assert_eq!(access(cx), "sftp-only");
+        // It opens all the same.
+        let opened = answered(&app, cx, &["ssh", "open", "prod"], Choice::Allow).unwrap();
+        assert!(opened["id"].is_u64() && opened["note"].as_str().is_some_and(|n| n.contains("cozzle ssh ls|get|put prod")));
+    }
+
+    #[gpui_kit::test]
+    fn a_server_that_allows_only_sftp_offers_its_files(cx: &mut TestAppContext) {
+        let name = concat!(module_path!(), "::a_server_that_allows_only_sftp_offers_its_files");
+        let Some((app, login)) = app_with_login(cx, name) else { return };
+        let files = |cx: &mut TestAppContext| {
+            app.read(cx, |a, _| a.workspaces[0].tabs.iter().filter(|t| t.kind == TabKind::Files).count())
+        };
+        ssh_kind::note(&login, Some(Kind::SftpOnly));
+        let route = crate::ssh_auth::test_route(login.clone(), "");
+        app.act(cx, |a, _, cx| a.look_into_closed_ssh(route, cx));
+        let target = Target::ServerFiles(login.dest());
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, _| a.alerts.iter().any(|al| al.target.as_ref() == Some(&target) && al.title.contains("prod")))
+        });
+        assert_eq!(files(cx), 0, "only offered");
+        app.act(cx, |a, window, cx| a.go_to(&target, window, cx));
+        assert_eq!(files(cx), 1);
+        assert!(app.read(cx, |a, _| a.asks.is_empty()), "the user's click needs no card");
+        // The login went meanwhile.
+        app.act(cx, |a, window, cx| a.go_to(&Target::ServerFiles("me@gone.test:22".into()), window, cx));
+        assert_eq!(files(cx), 1);
+        assert!(app.read(cx, |a, _| a.alerts.iter().any(|al| al.title == tr("ssh.error.gone"))));
     }
 }

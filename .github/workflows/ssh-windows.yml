@@ -69,11 +69,13 @@ jobs:
           Set-Content "$etc\sshd_config" @(
             'Port 2222', 'ListenAddress 127.0.0.1', 'ListenAddress 127.0.0.2'
             'ListenAddress 127.0.0.3', 'ListenAddress 127.0.0.4', 'ListenAddress 127.0.0.5'
-            'ListenAddress 127.0.0.6'
+            'ListenAddress 127.0.0.6', 'ListenAddress 127.0.0.7'
             'HostKey __PROGRAMDATA__/ssh/cozzle_host_a'
             'PasswordAuthentication yes', 'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes'
             'AuthorizedKeysFile __PROGRAMDATA__/ssh/cozzle_keys', 'Subsystem sftp sftp-server.exe'
-            'SyslogFacility LOCAL0', 'LogLevel VERBOSE', 'AllowUsers cozzletest')
+            'SyslogFacility LOCAL0', 'LogLevel VERBOSE', 'AllowUsers cozzletest'
+            # One address is a server that allows only SFTP.
+            'Match LocalAddress 127.0.0.7', 'ForceCommand internal-sftp')
           # A remote folder needs a Unix shell on the server.
           New-Item -Force HKLM:\SOFTWARE\OpenSSH | Out-Null
           New-ItemProperty -Force HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value 'C:\Program Files\Git\bin\bash.exe' | Out-Null

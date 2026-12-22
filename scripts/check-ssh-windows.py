@@ -504,6 +504,24 @@ def wrong_password():
     assert PASSWORD not in read(tab), "the typed password shows"
 
 
+def sftp_only():
+    "Test tells a server that allows only SFTP from one with a shell, and a wrong password is still tried once"
+    def access(name):
+        return next(line for line in cli("ssh", "list").splitlines() if line.strip().startswith(name + ","))
+
+    add("only-sftp", "127.0.0.7", secret=PASSWORD)
+    assert row_test("only-sftp", "allow") == "ok", dump()["ssh_tests"]
+    assert "sftp-only" in access("only-sftp"), access("only-sftp")
+    # The default shell of this server is bash. `first_contact` tested it.
+    assert "shell-and-sftp" in access("first-pass"), access("first-pass")
+    allowed("ssh", "edit", "only-sftp", "--password-stdin", stdin=WRONG)
+    assert "null" in access("only-sftp"), access("only-sftp")
+    before = count("Failed password")
+    assert row_test("only-sftp", "allow").startswith("error: ")
+    assert count("Failed password") == before + 1, count("Failed password") - before
+    allowed("ssh", "remove", "only-sftp")
+
+
 def key():
     "a key file with a saved passphrase signs in"
     add("key", "127.0.0.2", "--key", P("key"), secret=PASSPHRASE)
@@ -1002,7 +1020,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
+    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules, changed_while_closed):
         try:
             case()

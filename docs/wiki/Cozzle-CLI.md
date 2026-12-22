@@ -328,8 +328,9 @@ cozzle browser login never [--site <origin> [--off]]  # sites where cozzle never
 ### SSH logins
 
 ```
-cozzle ssh list                         # name, host, port, user, method; no secrets
+cozzle ssh list                         # name, host, port, user, method, access; no secrets
 cozzle ssh open <name> [--sftp | --remote-workspace] [--focus]
+cozzle ssh test <name>
 cozzle ssh ls <name> [path]
 cozzle ssh get <name> <remote path> [folder] [--replace | --keep-both]
 cozzle ssh put <name> <file or folder> [remote folder] [--replace | --keep-both]
@@ -340,14 +341,23 @@ cozzle ssh remove <name>
 ```
 
 - `open` opens a terminal (or `sftp`) tab in the calling tab's workspace and prints its `id`. `--remote-workspace` opens the terminal in the server's remote workspace instead, with its file list, search and Git. cozzle signs in; the command never returns the secret.
+- `test` signs in and prints what the server allows as `access`. It does the same as **Test** in [Settings](Settings.md#what-test-checks). If the server's key couldn't be saved, it also prints a `warning`. `list` prints the last `access` of each login, or null when cozzle hasn't found it out since it started.
+
+| `access` | Meaning |
+|---|---|
+| `shell-and-sftp` | A terminal and files both work |
+| `sftp-only` | Only files work. `open` still opens a terminal, but the server ends it at once. Use `ls`, `get` and `put` |
+| `shell-only` | Only a terminal works |
+| `sftp-shell-unclear` | Files work and no shell answered, but cozzle can't tell why |
+
 - `ls`, `get` and `put` work over SFTP in a [Files tab](Workspaces-and-Tabs.md#files-on-a-server), which you can watch and stop. The card shows the server and both paths, and what happens to files that are already there. Without `--replace` or `--keep-both`, `get` and `put` stop at a name that exists.
 - `put` reads only inside the workspace folder. `get` writes there too, unless the command gives an absolute path outside it. Neither one touches a `.git` folder. Put a path with spaces in quotes. `~/` is the home folder on the server.
 - With an absolute path, `get` saves to a folder outside the workspace, such as a temporary folder. The card then says **Saves outside the workspace** and shows the folder with every link followed. `--replace` does not work there, so no file outside the workspace is replaced. If the folder changes before the copy starts, the command stops.
 - The local folder must exist; `get` does not create it. An error names the missing path and says whether it is local or on the server.
 - `get` and `put` print the `path`, the number of `files` and `bytes`, and what was `skipped`.
-- `open`, `ls`, `get`, `put`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
+- `open`, `test`, `ls`, `get`, `put`, `add`, `edit` and `remove` always ask you, even when **Ask before agents use saved logins** is off.
 - Other commands that start a saved login, such as `tab new` or `tab select` in a remote workspace, ask in the same way.
-- On Linux and Windows, while saved logins are locked, `open`, `ls`, `get` and `put` of a login with a saved secret stop at once with "Saved logins are locked", without a card. Unlock them in Settings → Terminal → **SSH logins**, then run the command again.
+- On Linux and Windows, while saved logins are locked, `open`, `test`, `ls`, `get` and `put` of a login with a saved secret stop at once with "Saved logins are locked", without a card. Unlock them in Settings → Terminal → **SSH logins**, then run the command again.
 - With `--key`, `--password-stdin` gives the key's passphrase. Secrets in arguments are refused.
 - Changing the host, port, user or method needs the secret again.
 - `cozzle ssh` does not run in containers.[^ssh-auth]

@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use crate::remote::Target;
+use crate::ssh_kind::{self, Kind, Request};
 use crate::ssh_logins::{self, SshLogin};
 
 /// What the user decides on a card.
@@ -356,7 +357,7 @@ fn match_login(resolved: &ssh_logins::Resolved, logins: &[SshLogin]) -> Option<S
 /// password cannot lock the account however many terminals open.
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -365,6 +366,7 @@ pub fn forget(dest: &str) {
     forget_refusal(dest);
     broker::forget_stored(dest);
     broker::stop_rides(dest);
+    ssh_kind::forget(dest);
 }
 
 /// The way of the newest terminal on each address that a card or click allowed.
@@ -422,6 +424,9 @@ fn connect(target: &Target, sftp: Option<&SshLogin>, permit: Option<Permit>) -> 
             crate::remote::stop_sharing(target);
         }
         show(target, permit.as_ref().map(|p| p.route.clone()));
+        if let Some(Permit { tab: Some(tab), route, agent }) = permit.as_ref().filter(|p| p.route.is_saved) {
+            ssh_kind::opened(*tab, route, *agent);
+        }
     }
     let (program, ours, theirs) = words(target, sftp, login.is_some());
     let note = match permit.map_or(Ok(None), |p| secret_launch(p, sftp.is_some())) {
@@ -533,7 +538,7 @@ fn secret_launch(permit: Permit, sftp: bool) -> Result<Option<Launch>, String> {
 enum Use {
     Terminal,
     Sftp,
-    /// The Test button: nothing runs on the server.
+    /// One connection of a test (`ssh_kind::find_out`).
     Test,
     /// One command in the background of a remote folder whose terminal signed in (`ride`).
     Ride,
@@ -559,54 +564,67 @@ pub const HIDDEN: &str = "COZZLE_SSH_HIDDEN";
 pub use broker::TEST_LOCKED;
 pub use broker::{child_started, ended, expects_child, locked_out, ride, stop, why_not};
 
-/// Signs in once without a terminal and runs nothing. A sign-in that worked may come with a warning. The
-/// error is the reason, or ssh's own last line.
-pub fn test(login: &SshLogin) -> Result<Option<&'static str>, String> {
+/// What a test of a login that signs in found.
+#[derive(Debug)]
+pub struct Tested {
+    /// None: more than that cannot be told.
+    pub kind: Option<Kind>,
+    /// What the user should know although it works.
+    pub warning: Option<&'static str>,
+}
+
+/// Signs in without a terminal, up to three times, and finds out what the server allows. The error is the
+/// reason, or ssh's own last line. Only for the Test button in Settings.
+pub fn test(login: &SshLogin) -> Result<Tested, String> {
+    // The user wants a refused secret to be tried again.
+    forget_refusal(&login.dest());
+    test_on(login, None, false)
+}
+
+/// `test` for the login that a click or a card allowed, only as long as it leads the same way.
+pub fn test_allowed(route: &Route, by_agent: bool) -> Result<Tested, String> {
+    test_on(&route.login, Some(route), by_agent)
+}
+
+fn test_on(login: &SshLogin, allowed: Option<&Route>, by_agent: bool) -> Result<Tested, String> {
     if !crate::policy::current().remote_workspaces() {
         return Err(crate::i18n::tr("policy.off").into());
     }
-    broker::test(login)
+    let route = find(&login.target()).filter(|r| r.login == *login);
+    if allowed.is_some_and(|allowed| !route.as_ref().is_some_and(|route| route.is_same(allowed))) {
+        return Err(crate::i18n::tr("ssh.note.unavailable").into());
+    }
+    let mut tester = broker::Tester::new(login, route.as_ref(), by_agent);
+    let kind = ssh_kind::find_out(&login.user, &mut |request, talk| tester.connect(request, talk))?;
+    // It may have changed meanwhile.
+    if ssh_logins::load().contains(login) {
+        ssh_kind::note(login, kind);
+    }
+    Ok(Tested { kind, warning: tester.key_unsaved.then(|| crate::i18n::tr("ssh.note.key_unsaved")) })
 }
 
 /// How long a test waits for the server to answer.
 const TEST_CONNECT_SECONDS: u32 = 10;
 
-fn test_args(login: &SshLogin) -> Vec<String> {
+pub fn test_args(login: &SshLogin, request: &Request) -> Vec<String> {
     let mut args = vec!["-T".to_owned()];
-    for option in ["ControlPath=none".to_owned(), format!("ConnectTimeout={TEST_CONNECT_SECONDS}")] {
+    // A command of the user's config would run in place of the request.
+    let options = ["ControlPath=none", "RemoteCommand=none"].map(str::to_owned);
+    for option in options.into_iter().chain([format!("ConnectTimeout={TEST_CONNECT_SECONDS}")]) {
         args.extend(["-o".to_owned(), option]);
     }
-    args.extend(["-p".into(), login.port.to_string(), "--".into()]);
-    args.extend([format!("{}@{}", login.user, login.host), "exit 0".into()]);
+    args.extend(["-p".into(), login.port.to_string()]);
+    let words = match request {
+        Request::Command(command) => vec![command.clone()],
+        Request::Sftp => vec!["sftp".to_owned()],
+        Request::Shell => Vec::new(),
+    };
+    if matches!(request, Request::Sftp) {
+        args.push("-s".into());
+    }
+    args.extend(["--".into(), format!("{}@{}", login.user, login.host)]);
+    args.extend(words);
     args
-}
-
-fn finish_test(ssh: &mut std::process::Command, started: impl FnOnce(u32)) -> Result<(), String> {
-    use std::process::Stdio;
-    let out = ssh
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .and_then(|child| {
-            started(child.id());
-            child.wait_with_output()
-        })
-        .map_err(|_| crate::i18n::tr("remote.error.no_ssh").to_owned())?;
-    // ssh itself fails with 255; any other code came from the server after signing in.
-    if out.status.code().is_some_and(|c| c != 255) {
-        return Ok(());
-    }
-    let text = String::from_utf8_lossy(&out.stderr).into_owned();
-    let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
-    let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
-    // Without a terminal ssh cannot ask about an unknown server key. Under these it said another reason: the
-    // key changed or was revoked, or the user's config refuses unknown keys.
-    let has_reason = ["@ WARNING: ", "strict checking"].iter().any(|part| text.contains(part));
-    if line == "Host key verification failed." && !has_reason {
-        return Err(crate::i18n::tr("ssh.note.unknown_key").into());
-    }
-    Err(line)
 }
 
 /// Options for a login that needs no secret: the user's ssh runs as they set it up.
@@ -635,6 +653,7 @@ mod broker {
     use crate::i18n::tr;
     use crate::pty_proto::{UnixListener, UnixStream};
     use crate::remote::{Target, as_on_windows};
+    use crate::ssh_kind::{self, End, Request, Talk};
     use crate::ssh_known::{self, Known, KnownHosts};
     use crate::ssh_logins::{self, Jump, Method, Resolved, SshLogin, Stored};
     use crate::ssh_peer::{Proc, exe, parent, peer_pid, proc, started_by_app};
@@ -697,6 +716,8 @@ mod broker {
         note: Option<String>,
         /// The accepted server key could not be written to the user's known-hosts file.
         key_unsaved: bool,
+        /// The fingerprint the user trusted on a card earlier in the same test.
+        agreed: Option<String>,
     }
 
     static CONNS: Mutex<Option<HashMap<String, Conn>>> = Mutex::new(None);
@@ -820,6 +841,7 @@ mod broker {
             signed_in: false,
             note: None,
             key_unsaved: false,
+            agreed: None,
         };
         let mut conns = lock(&CONNS);
         let conns = conns.get_or_insert_default();
@@ -863,73 +885,107 @@ mod broker {
         Closed,
     }
 
-    /// What became of one connection of a test.
-    struct Tried {
-        result: Result<Option<&'static str>, String>,
-        /// The user trusted the server's key.
-        trusted: bool,
+    /// The connections of one test. The user's click on Test or Connect, or a card, allowed all of them.
+    pub struct Tester<'a> {
+        login: &'a SshLogin,
+        /// None when the login has no way to its server that is its own.
+        route: Option<&'a Route>,
+        by_agent: bool,
+        /// How the first connection signed in. The others go the same way.
+        way: Option<Way>,
+        /// The fingerprint the user trusted for this test, so no second card asks about the same key.
+        agreed: Option<String>,
+        /// A connection could not write the accepted key to the user's file.
+        pub key_unsaved: bool,
     }
 
-    pub fn test(login: &SshLogin) -> Result<Option<&'static str>, String> {
-        super::forget_refusal(&login.dest());
-        let Some(route) = super::find(&login.target()).filter(|r| r.login == *login) else {
-            return try_own(login).result;
-        };
-        if login.has_secret() {
-            return try_closed(login, route)?.result;
+    impl<'a> Tester<'a> {
+        pub fn new(login: &'a SshLogin, route: Option<&'a Route>, by_agent: bool) -> Self {
+            Self { login, route, by_agent, way: None, agreed: None, key_unsaved: false }
         }
-        let tried = own_first(|way| match way {
-            Way::Own => Ok(try_own(login)),
-            Way::Closed => try_closed(login, route.clone()),
-        });
-        tried?.result
+
+        pub fn connect(&mut self, request: &Request, talk: Talk) -> Result<End, String> {
+            let way = match (self.way, self.route) {
+                (Some(way), _) => way,
+                (None, None) => Way::Own,
+                (None, Some(_)) if self.login.has_secret() => Way::Closed,
+                (None, Some(_)) => {
+                    let (way, end) = own_first(|way| self.run(way, request, &mut *talk))?;
+                    self.way = Some(way);
+                    return Ok(end);
+                }
+            };
+            self.run(way, request, talk)
+        }
+
+        fn run(&mut self, way: Way, request: &Request, talk: Talk) -> Result<End, String> {
+            match (way, self.route) {
+                (Way::Closed, Some(route)) => self.run_closed(route, request, talk),
+                _ => self.run_own(request, talk),
+            }
+        }
+
+        fn run_own(&self, request: &Request, talk: Talk) -> Result<End, String> {
+            let mut args = [super::plain_args(self.login), ssh_logins::config_args()].concat();
+            args.extend(["-o".into(), "BatchMode=yes".into()]);
+            if self.route.is_some() {
+                args.extend(super::shown_host(self.login));
+            }
+            args.extend(super::test_args(self.login, request));
+            let mut command = crate::background::command(ssh_logins::ssh());
+            ssh_kind::converse(own_session(command.args(args)), |_| (), || None, talk)
+        }
+
+        fn run_closed(&mut self, route: &Route, request: &Request, talk: Talk) -> Result<End, String> {
+            let permit = Permit { tab: None, route: route.clone(), agent: self.by_agent };
+            let (id, launch) = launch(permit, Use::Test)?;
+            with_conn(&id, |c| c.agreed.clone_from(&self.agreed));
+            let mut command = crate::background::command(launch.program);
+            command.args(launch.args).args(super::test_args(self.login, request)).envs(launch.env);
+            let started = |pid| {
+                let child = started_by_app(pid);
+                with_conn(&id, |c| c.child = child);
+            };
+            let asked = id.clone();
+            let signed_in = move || with_conn(&asked, |c| c.signed_in);
+            let end = ssh_kind::converse(own_session(&mut command), started, signed_in, talk)?;
+            // Without a secret nothing else tells that ssh took the key.
+            note_accepted_key(&id);
+            let conn = lock(&CONNS).as_mut().and_then(|conns| conns.remove(&id));
+            Ok(match conn {
+                Some(conn) => self.keep(conn, end),
+                None => end,
+            })
+        }
+
+        /// Takes from an ended connection what the next ones and the row need.
+        fn keep(&mut self, conn: Conn, end: End) -> End {
+            if conn.used.is_some() && end.signed_in != Some(true) && end.is_failure() {
+                lock(&REFUSED).push(self.login.dest());
+            }
+            self.key_unsaved |= conn.key_unsaved;
+            if conn.trusted {
+                self.agreed = conn.accepted.or(conn.host_key.map(|key| key.fingerprint));
+            }
+            End { note: conn.note, trusted: conn.trusted, ..end }
+        }
     }
 
-    /// Tests a login without a secret. The user's own ssh goes first: only it has all their settings, such as
-    /// a certificate. `run` makes one connection, or says why it cannot.
-    fn own_first(mut run: impl FnMut(Way) -> Result<Tried, String>) -> Result<Tried, String> {
-        let has_unknown_key = |tried: &Tried| tried.result.as_ref().is_err_and(|e| e == tr("ssh.note.unknown_key"));
+    /// The first connection of a test of a login without a secret. The user's own ssh goes first: only it has
+    /// all their settings, such as a certificate. `run` makes one connection, or says why it cannot.
+    fn own_first(mut run: impl FnMut(Way) -> Result<End, String>) -> Result<(Way, End), String> {
         let own = run(Way::Own)?;
-        if !has_unknown_key(&own) {
-            return Ok(own);
+        if !own.has_unknown_key() {
+            return Ok((Way::Own, own));
         }
-        let Ok(closed) = run(Way::Closed) else { return Ok(own) };
+        let Ok(closed) = run(Way::Closed) else { return Ok((Way::Own, own)) };
         // Without the user's yes nothing more connects.
-        if closed.result.is_ok() || !closed.trusted {
-            return Ok(closed);
+        if !closed.is_failure() || !closed.trusted {
+            return Ok((Way::Closed, closed));
         }
         // The key is known now, and this way may only lack one of the user's settings.
         let again = run(Way::Own)?;
-        Ok(if has_unknown_key(&again) { closed } else { again })
-    }
-
-    fn try_own(login: &SshLogin) -> Tried {
-        let mut args = [super::plain_args(login), ssh_logins::config_args()].concat();
-        args.extend(["-o".into(), "BatchMode=yes".into()]);
-        args.extend(super::test_args(login));
-        let mut ssh = crate::background::command(ssh_logins::ssh());
-        let result = super::finish_test(own_session(ssh.args(args)), |_| ());
-        Tried { result: result.map(|()| None), trusted: false }
-    }
-
-    fn try_closed(login: &SshLogin, route: Route) -> Result<Tried, String> {
-        // Only the Test button in Settings gets here.
-        let (id, launch) = launch(Permit { tab: None, route, agent: false }, Use::Test)?;
-        let mut command = crate::background::command(launch.program);
-        command.args(launch.args).args(super::test_args(login)).envs(launch.env);
-        let result = super::finish_test(own_session(&mut command), |pid| {
-            let child = started_by_app(pid);
-            with_conn(&id, |c| c.child = child);
-        });
-        // Without a secret nothing else tells that ssh took the key.
-        note_accepted_key(&id);
-        let left = with_conn(&id, |c| (c.used.is_some(), c.note.take(), c.key_unsaved, c.trusted));
-        let (used, note, unsaved, trusted) = left.unwrap_or_default();
-        if result.is_err() && used {
-            lock(&REFUSED).push(login.dest());
-        }
-        let result = result.map(|()| unsaved.then(|| tr("ssh.note.key_unsaved"))).map_err(|error| note.unwrap_or(error));
-        Ok(Tried { result, trusted })
+        Ok(if again.has_unknown_key() { (Way::Closed, closed) } else { (Way::Own, again) })
     }
 
     /// Without a terminal of its own, no prompt can reach the one cozzle itself was started from. On
@@ -1150,7 +1206,7 @@ mod broker {
             options.push("LogLevel=ERROR".into());
         }
         // Says that ssh signed in. sftp turns local commands off.
-        options.push(format!("PermitLocalCommand={}", if what == Use::Test { "no" } else { "yes" }));
+        options.push("PermitLocalCommand=yes".into());
         options.push(match cfg!(windows) {
             // cmd.exe takes the outer quotes away.
             true => format!("LocalCommand=\"\"{cli}\" ssh-signed-in\""),
@@ -1390,11 +1446,15 @@ mod broker {
         let Some((key, tab)) = with_conn(id, |c| c.host_key.clone().map(|k| (k, c.tab))).flatten() else {
             return tty(None);
         };
-        if !ask_host_key(&key, login, tab) {
+        if !has_agreed(id, &key) && !ask_host_key(&key, login, tab) {
             return json!({ "answer": "no" });
         }
         with_conn(id, |c| c.trusted = true);
         json!({ "answer": key.fingerprint })
+    }
+
+    fn has_agreed(id: &str, key: &HostKey) -> bool {
+        with_conn(id, |c| c.agreed.as_ref() == Some(&key.fingerprint)) == Some(true)
     }
 
     /// `trust_host_key` for an ssh that does not report keys: the question itself names the key. The
@@ -1430,7 +1490,7 @@ mod broker {
             // A login without a secret keeps no key of its own: the user's files decide, as for their ssh.
             let is_known = known == Known::Same && !login.has_secret();
             let is_refused = strict && known == Known::New || what == Use::Ride;
-            if !is_known && (is_refused || !ask_host_key(&key, login, tab)) {
+            if !is_known && !has_agreed(id, &key) && (is_refused || !ask_host_key(&key, login, tab)) {
                 return no;
             }
         }
@@ -1580,6 +1640,9 @@ mod broker {
         }
         let signed = with_conn(id, |c| {
             c.signed_in = true;
+            if let Some(tab) = c.tab.filter(|_| c.what == Use::Terminal) {
+                ssh_kind::signed_in(tab);
+            }
             c.used?;
             Some(SignedIn { tab: c.tab?, route: c.route.clone(), agent: c.by_agent, ended: None })
         });
@@ -1943,6 +2006,7 @@ mod broker {
                 signed_in: false,
                 note: None,
                 key_unsaved: false,
+                agreed: None,
             };
             lock(&CONNS).get_or_insert_default().insert("read-once".into(), conn);
             // It gets as far as the permit, which this connection does not have.
@@ -1987,6 +2051,7 @@ mod broker {
                     signed_in: false,
                     note: None,
                     key_unsaved: false,
+                    agreed: None,
                 };
                 lock(&CONNS).get_or_insert_default().insert("refused-key".into(), conn);
                 let key = HostKey { key: offered.into(), fingerprint: "SHA256:x".into() };
@@ -2039,6 +2104,7 @@ mod broker {
                     signed_in: false,
                     note: None,
                     key_unsaved: false,
+                    agreed: None,
                 };
                 let id = format!("asks-{tab}");
                 lock(&CONNS).get_or_insert_default().insert(id.clone(), conn);
@@ -2066,55 +2132,104 @@ mod broker {
             }
         }
 
-        /// Only ssh's bare "failed" is an unknown key; a reason ssh gave itself stays.
-        #[cfg(unix)]
-        #[test]
-        fn a_test_says_what_to_do_about_an_unknown_key() {
-            let says = |text: &str| {
-                let mut ssh = crate::background::command("/bin/sh");
-                super::super::finish_test(ssh.args(["-c", "printf '%s\\n' \"$0\" >&2; exit 255", text]), |_| ()).unwrap_err()
-            };
-            let unknown = tr("ssh.note.unknown_key");
-            assert_eq!(says("Host key verification failed."), unknown);
-            assert_eq!(says("Welcome\r\nHost key verification failed.\r"), unknown);
-            for reason in ["@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "you have requested strict checking."] {
-                assert_eq!(says(&format!("{reason}\nHost key verification failed.")), "Host key verification failed.");
-            }
-            assert_eq!(says("me@box.test: Permission denied (publickey)."), "me@box.test: Permission denied (publickey).");
-        }
-
-        /// Each case: what the connections give in turn, and what the row then says.
+        /// Each case: what the connections give in turn, and which one counts.
         #[test]
         fn the_users_own_ssh_decides_and_a_card_only_adds_the_key() {
-            let unknown = tr("ssh.note.unknown_key");
-            let (denied, declined) = ("Permission denied (publickey).", "Host key verification failed.");
-            let own = |result: Result<(), &str>| (Way::Own, Ok((result.map(|()| None).map_err(str::to_owned), false)));
-            let closed = |result: Result<Option<&'static str>, &str>, trusted| (Way::Closed, Ok((result.map_err(str::to_owned), trusted)));
-            type Step = (Way, Result<(Result<Option<&'static str>, String>, bool), String>);
-            type Case<'a> = (&'a str, Vec<Step>, Result<Option<&'static str>, &'a str>);
+            use Way::{Closed, Own};
+            let unknown = "Host key verification failed.";
+            let changed = "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.";
+            let denied = "me@box.test: Permission denied (publickey).";
+            let ok = || End { code: Some(0), ..Default::default() };
+            let fails = |said: &str| End { code: Some(255), said: said.into(), ..Default::default() };
+            let trusted = |end: End| End { trusted: true, ..end };
+            type Case<'a> = (&'a str, Vec<(Way, Result<End, String>)>, (Way, &'a str));
             let cases: Vec<Case> = vec![
-                ("the user's settings sign in", vec![own(Ok(()))], Ok(None)),
-                ("a sign-in that fails shows no card", vec![own(Err(denied))], Err(denied)),
-                // finish_test gives this with ssh's own reason, such as a changed or revoked key.
-                ("a key ssh has a reason against", vec![own(Err(declined))], Err(declined)),
-                ("the card adds the key", vec![own(Err(unknown)), closed(Ok(None), true)], Ok(None)),
-                ("with a warning", vec![own(Err(unknown)), closed(Ok(Some("unsaved")), true)], Ok(Some("unsaved"))),
-                ("the user said no", vec![own(Err(unknown)), closed(Err(declined), false)], Err(declined)),
-                ("cozzle cannot ask", vec![own(Err(unknown)), (Way::Closed, Err("old ssh".into()))], Err(unknown)),
-                ("a certificate is missing there", vec![own(Err(unknown)), closed(Err(denied), true), own(Ok(()))], Ok(None)),
-                ("it fails in every way", vec![own(Err(unknown)), closed(Err("x"), true), own(Err(denied))], Err(denied)),
-                ("the key was not kept", vec![own(Err(unknown)), closed(Err(denied), true), own(Err(unknown))], Err(denied)),
+                ("the user's settings sign in", vec![(Own, Ok(ok()))], (Own, "")),
+                ("a sign-in that fails shows no card", vec![(Own, Ok(fails(denied)))], (Own, denied)),
+                ("a changed key shows no card", vec![(Own, Ok(fails(changed)))], (Own, changed)),
+                ("the card adds the key", vec![(Own, Ok(fails(unknown))), (Closed, Ok(trusted(ok())))], (Closed, "")),
+                ("the user said no", vec![(Own, Ok(fails(unknown))), (Closed, Ok(fails(unknown)))], (Closed, unknown)),
+                ("cozzle cannot ask", vec![(Own, Ok(fails(unknown))), (Closed, Err("old ssh".into()))], (Own, unknown)),
+                (
+                    "a certificate is missing there",
+                    vec![(Own, Ok(fails(unknown))), (Closed, Ok(trusted(fails(denied)))), (Own, Ok(ok()))],
+                    (Own, ""),
+                ),
+                (
+                    "it fails in every way",
+                    vec![(Own, Ok(fails(unknown))), (Closed, Ok(trusted(fails("x")))), (Own, Ok(fails(denied)))],
+                    (Own, denied),
+                ),
+                (
+                    "the key was not kept",
+                    vec![(Own, Ok(fails(unknown))), (Closed, Ok(trusted(fails(denied)))), (Own, Ok(fails(unknown)))],
+                    (Closed, denied),
+                ),
             ];
             for (what, steps, want) in cases {
                 let mut steps = steps.into_iter();
-                let tried = own_first(|way| {
+                let (way, end) = own_first(|way| {
                     let (expected, given) = steps.next().unwrap_or_else(|| panic!("{what}: one connection too many"));
                     assert_eq!(way, expected, "{what}");
-                    given.map(|(result, trusted)| Tried { result, trusted })
-                });
-                assert_eq!(tried.ok().map(|t| t.result), Some(want.map_err(str::to_owned)), "{what}");
+                    given
+                })
+                .expect("the user's ssh starts");
+                assert_eq!((way, end.said.as_str()), want, "{what}");
                 assert!(steps.next().is_none(), "{what}: one connection too few");
             }
+        }
+
+        /// A test makes several connections. What the user has to know, and the key they trusted, stay.
+        #[test]
+        fn a_later_connection_of_a_test_forgets_nothing_and_asks_nothing_again() {
+            let login = login(Method::Agent);
+            let conn = |trusted: bool, key_unsaved: bool, agreed: Option<&str>| Conn {
+                tab: None,
+                login: login.clone(),
+                route: crate::ssh_auth::test_route(login.clone(), ""),
+                what: Use::Test,
+                permit: None,
+                by_agent: false,
+                created: Instant::now(),
+                child: None,
+                ssh: None,
+                host_key: Some(HostKey { key: "ssh-ed25519 A".into(), fingerprint: "SHA256:x".into() }),
+                trusted,
+                known: None,
+                stored: None,
+                accepted: None,
+                users_file: None,
+                used: None,
+                signed_in: true,
+                note: None,
+                key_unsaved,
+                agreed: agreed.map(str::to_owned),
+            };
+            let mut tester = Tester::new(&login, None, false);
+            assert!(tester.keep(conn(true, true, None), End::default()).trusted);
+            assert!(!tester.keep(conn(false, false, None), End::default()).trusted);
+            assert!(tester.key_unsaved);
+            assert_eq!(tester.agreed.as_deref(), Some("SHA256:x"));
+
+            let answer = |id: &str, agreed| {
+                lock(&CONNS).get_or_insert_default().insert(id.into(), conn(false, false, agreed));
+                let answer = trust_host_key(id, &login);
+                lock(&CONNS).as_mut().expect("is there").remove(id);
+                answer
+            };
+            assert_eq!(answer("agreed", Some("SHA256:x")), json!({ "answer": "SHA256:x" }));
+            // Another key gets a card of its own, which says no here.
+            let events = super::super::events();
+            let user = std::thread::spawn(move || {
+                while let Ok(event) = events.recv_blocking() {
+                    if let Event::Ask { ask: Ask::HostKey { fingerprint, .. }, reply, .. } = event {
+                        return reply.try_send(false).is_ok() && fingerprint == "SHA256:x";
+                    }
+                }
+                false
+            });
+            assert_eq!(answer("other", Some("SHA256:y")), json!({ "answer": "no" }));
+            assert!(user.join().unwrap());
         }
 
         #[test]
@@ -2144,6 +2259,7 @@ mod broker {
                 signed_in: false,
                 note: None,
                 key_unsaved: false,
+                agreed: None,
             };
             lock(&CONNS).get_or_insert_default().insert("grant".into(), conn);
             let child = Proc { pid: 1, ppid: me.pid, start: 0 };

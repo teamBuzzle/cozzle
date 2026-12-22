@@ -149,6 +149,7 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("ssh", Read),
         ("ssh list", Read),
         ("ssh open", Asks),
+        ("ssh test", Asks),
         ("ssh ls", Asks),
         ("ssh get", Asks),
         ("ssh put", Asks),

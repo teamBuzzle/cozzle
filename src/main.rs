@@ -138,6 +138,7 @@ mod sftp_session;
 mod sftp_transfer;
 mod sftp_view;
 mod ssh_auth;
+mod ssh_kind;
 mod ssh_known;
 mod ssh_logins;
 mod ssh_logins_view;

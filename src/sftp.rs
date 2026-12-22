@@ -49,6 +49,8 @@ const MAX_LIST: usize = 64 * 1024 * 1024;
 /// How much longer than the server said a file may get while it is copied, such as a log.
 const MAX_GROWTH: u64 = 1024 * 1024 * 1024;
 const POSIX_RENAME: &[u8] = b"posix-rename@openssh.com";
+/// The client's greeting, for version 3. A server that speaks SFTP answers it.
+pub const HELLO: [u8; 9] = [0, 0, 0, 5, INIT, 0, 0, 0, 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
@@ -223,7 +225,7 @@ impl<R: Read, W: Write> Sftp<R, W> {
     /// Greets the server. `from` and `to` are the program's standard output and input.
     pub fn start(from: R, to: W) -> Result<Self> {
         let mut sftp = Self { from, to, next: 0, posix_rename: false };
-        sftp.to.write_all(&[0, 0, 0, 5, INIT, 0, 0, 0, 3])?;
+        sftp.to.write_all(&HELLO)?;
         sftp.to.flush()?;
         let packet = sftp.packet()?;
         let mut fields = Fields(&packet);

@@ -5363,7 +5363,12 @@ impl CozzleApp {
             // 끝내는 중에 셸이 끝나도(exit 0) 탭을 닫지 않는다. 닫으면 저장 세션에서 빠진다.
             TerminalEvent::Exited(_) if self.quitting => return,
             TerminalEvent::Exited(status) => {
-                crate::ssh_auth::ended(self.workspaces[workspace].tabs[index].id, status.code());
+                let id = self.workspaces[workspace].tabs[index].id;
+                crate::ssh_auth::ended(id, status.code());
+                let typed = crate::term_activity::times(id).typed;
+                if let Some(route) = crate::ssh_kind::closed(id, status.code(), typed) {
+                    self.look_into_closed_ssh(route, cx);
+                }
                 if status.is_abnormal() && self.workspaces[workspace].remote.is_some() {
                     let key = crate::remote::exit_key(status.code());
                     self.workspaces[workspace].remote_error = Some(tr(key).to_owned());

@@ -105,7 +105,7 @@ Git refuses a checkout that conflicts with uncommitted changes. Its message appe
 macOS ties privacy permissions (files and folders, camera, microphone and so on) and Keychain access to the app's code signature. A build without a Developer ID signature (one you compile, or an ad-hoc signed release) looks like a different app after each update, so:
 
 - Permissions you granted may be missing. Turn cozzle on again in System Settings → Privacy & Security.
-- The first fill of a saved browser login asks for your login Keychain password. Choose **Always Allow** to stop the question until the next update. A saved SSH login asks too: up to twice the first time you connect, because cozzle also saves the server's key, and once after that.
+- The first fill of a saved browser login asks for your login Keychain password. Choose **Always Allow** to stop the question until the next update. A saved SSH login asks too: up to twice the first time you connect, because cozzle also saves the server's key, and once after that. **Test** in Settings signs in up to three times, so it can ask that often.
 - A program running in a cozzle terminal asks under the name of the process that holds the shell, the terminal host (`cozzle-cli`), not the program. A terminal host from before the update keeps the old signature, so its permissions can differ from what System Settings shows for the new app. Quit cozzle normally (`⌘Q`), which closes the terminals and ends the host, and open it again to start a new host.
 
 ## Known limitations

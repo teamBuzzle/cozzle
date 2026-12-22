@@ -23,6 +23,9 @@ sources:
   - id: lsp
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/lsp/servers.rs
     title: "src/lsp/servers.rs"
+  - id: ssh-kind
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ssh_kind.rs
+    title: "src/ssh_kind.rs"
 ---
 
 English | [한국어](Settings-ko.md)
@@ -135,7 +138,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 
 1. Click **Add**. To fill the form from a `Host` in `~/.ssh/config`, click **From SSH config**. cozzle only reads that file.
 2. Enter the host and user, and choose how to sign in.
-3. Click **Save**, then **Test**. The first time, a card shows the server's key fingerprint. Compare it with the server's and click **Allow**. The row shows **Sign-in works**.
+3. Click **Save**, then **Test**. The first time, a card shows the server's key fingerprint. Compare it with the server's and click **Allow**. The row shows **Sign-in works** and what the server allows, such as **SFTP only**.
 
 | Field | Values |
 |---|---|
@@ -148,6 +151,30 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 - If the row says that the server's key isn't accepted yet, cozzle couldn't show the card or you declined it. Click **Connect** and check the fingerprint there.
 - If the server's key changed for a good reason, open **Edit** and click **Forget host key**. The next sign-in shows the new fingerprint.
 - Where the secrets are kept: [Security and Privacy](Security-and-Privacy.md#saved-ssh-logins).
+
+### What Test checks
+
+**Test** finds out whether you can open a terminal on the server, copy files, or both. It never keeps you from using **Connect**.[^ssh-kind]
+
+| The row shows | What you can use |
+|---|---|
+| **Shell and SFTP** | **Connect** and **SFTP** |
+| **SFTP only** | **SFTP**. The server ends a terminal at once |
+| **Shell only** | **Connect** |
+| **SFTP works, the shell didn't answer** | **SFTP**. The server may allow no shell, or a startup file on the server may end it. cozzle can't tell which |
+| Only **Sign-in works** | The server didn't say. Try **Connect** or **SFTP** |
+
+To find out, **Test** signs in up to three times, and changes nothing on the server:
+
+1. It runs `echo` with a random word. If the word comes back, there is a shell. If an OpenSSH server answers with its fixed line for accounts that allow only SFTP, and SFTP works, cozzle takes its word for it.
+2. It starts SFTP. If no shell answered, it also reads the server's `/etc/passwd`, which names each account's shell. That file holds no passwords.
+3. If the server refused to run the command, it asks for a shell and types nothing into it.
+
+A login without a saved secret signs in with your own SSH config, certificates and agent. If the server is new to you, cozzle shows its key on a card first.
+
+If the first sign-in fails, there is no second one, so a wrong password is tried once. cozzle waits up to 10 seconds for each answer after signing in. It keeps the result until you change the login or quit.
+
+If a terminal you opened with **Connect** ends within 10 seconds and you typed nothing, cozzle runs the same check in the background. When the server allows only SFTP, a notification says so. Click it in the [notification list](Side-Panels.md#notifications) to open the server's files.
 
 ## Language servers
 
@@ -263,6 +290,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 [^app]: [src/app.rs](../../src/app.rs), [src/settings_view.rs](../../src/settings_view.rs)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^ssh-logins]: [src/ssh_logins.rs](../../src/ssh_logins.rs), [src/ssh_logins_view.rs](../../src/ssh_logins_view.rs)
+[^ssh-kind]: [src/ssh_kind.rs](../../src/ssh_kind.rs)
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^update]: [src/update.rs](../../src/update.rs)
 [^lsp]: [src/lsp/servers.rs](../../src/lsp/servers.rs)

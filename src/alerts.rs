@@ -12,6 +12,7 @@ pub(super) enum Jump {
     /// 워크스페이스로 가서 이 패널을 연다.
     Workspace(usize, Option<Panel>),
     Update,
+    ServerFiles,
 }
 
 /// 경로가 든 워크스페이스. 겹쳐 연 워크스페이스면 가장 깊은 쪽이다.
@@ -57,6 +58,8 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
             workspace_of(root, workspaces).map(|w| Jump::Workspace(w, Some(Panel::Settings)))
         }
         Target::Update => Some(Jump::Update),
+        // A login that is gone says so (`go_to`).
+        Target::ServerFiles(_) => Some(Jump::ServerFiles),
         // Opens outside the window (`go_to`).
         Target::Reveal(_) => None,
     }
@@ -66,7 +69,7 @@ pub(super) fn resolve(target: &Target, workspaces: &[Workspace]) -> Option<Jump>
 fn group_root<'a>(target: &Target, workspaces: &'a [Workspace]) -> Option<&'a Path> {
     match resolve(target, workspaces)? {
         Jump::Tab(w, _) | Jump::Workspace(w, _) => Some(&workspaces[w].root),
-        Jump::Update => None,
+        Jump::Update | Jump::ServerFiles => None,
     }
 }
 
@@ -190,6 +193,9 @@ impl CozzleApp {
             cx.reveal_path(path);
             return;
         }
+        if let Target::ServerFiles(dest) = target {
+            return self.open_server_files(dest, window, cx);
+        }
         match resolve(target, &self.workspaces) {
             Some(Jump::Tab(w, t)) => {
                 self.workspaces[w].open = true;
@@ -213,7 +219,7 @@ impl CozzleApp {
                 }
             }
             Some(Jump::Update) => self.updater.update(cx, |u, cx| u.reveal(cx)),
-            None => {}
+            Some(Jump::ServerFiles) | None => {}
         }
         cx.notify();
     }

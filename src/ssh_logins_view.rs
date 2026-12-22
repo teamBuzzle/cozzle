@@ -11,6 +11,7 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::logins;
 use crate::logins_view::{Unlock, UsesStore, chip, muted};
+use crate::ssh_kind;
 use crate::ssh_logins::{self, Method, SshLogin};
 use crate::theme;
 
@@ -43,7 +44,8 @@ struct Form {
 
 enum TestState {
     Running,
-    /// What to add to "Sign-in works", if anything, or why it failed.
+    /// What to add to "Sign-in works", if anything, or why it failed. What the server allows is in `ssh_kind`,
+    /// where a terminal can correct it.
     Done(Result<Option<&'static str>, String>),
 }
 
@@ -243,7 +245,7 @@ impl SshPanel {
         });
     }
 
-    /// Signs in once in the background and shows the result in the row.
+    /// Signs in in the background, finds out what the server allows and shows the result in the row.
     fn test(&mut self, login: SshLogin, cx: &mut Context<Self>) {
         if matches!(self.tests.get(&login.name), Some(TestState::Running)) {
             return;
@@ -253,7 +255,7 @@ impl SshPanel {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { crate::ssh_auth::test(&login) }).await;
             this.update(cx, |this, cx| {
-                this.tests.insert(name, TestState::Done(result));
+                this.tests.insert(name, TestState::Done(result.map(|tested| tested.warning)));
                 cx.notify();
             })
             .ok();
@@ -273,7 +275,8 @@ impl SshPanel {
         }
     }
 
-    /// The result each row shows, by login name: "running", "ok" or the error.
+    /// The result each row shows, by login name: "running", "ok" or the error. What the server allows is in
+    /// `cozzle ssh list`.
     #[cfg(debug_assertions)]
     pub fn debug_tests(&self) -> serde_json::Value {
         let text = |state: &TestState| match state {
@@ -331,17 +334,22 @@ impl SshPanel {
         if !login.jump.is_empty() {
             detail.push(crate::i18n::tr_args("ssh.via", &[("host", &login.jump)]));
         }
-        let test = self.tests.get(&login.name).map(|state| match state {
-            TestState::Running => muted(tr("ssh.testing")),
-            TestState::Done(Ok(None)) => muted(tr("ssh.test_ok")).text_color(theme::added()),
-            TestState::Done(Ok(Some(warning))) => {
-                muted(format!("{} · {warning}", tr("ssh.test_ok"))).text_color(theme::modified())
-            }
-            TestState::Done(Err(error)) => {
+        let works = |kind: Option<ssh_kind::Kind>, warning: Option<&'static str>| {
+            let words = [Some(tr("ssh.test_ok")), kind.map(ssh_kind::Kind::label), warning];
+            let color = if warning.is_some() { theme::modified() } else { theme::added() };
+            muted(words.into_iter().flatten().collect::<Vec<_>>().join(" · ")).text_color(color)
+        };
+        let kind = ssh_kind::known(login);
+        let test = match self.tests.get(&login.name) {
+            Some(TestState::Running) => Some(muted(tr("ssh.testing"))),
+            Some(TestState::Done(Ok(warning))) => Some(works(kind, *warning)),
+            Some(TestState::Done(Err(error))) => {
                 let text = if error.is_empty() { tr("remote.error.connect").into() } else { error.clone() };
-                muted(text).text_color(theme::deleted())
+                Some(muted(text).text_color(theme::deleted()))
             }
-        });
+            // A terminal that ended at once found it out.
+            None => kind.map(|kind| works(Some(kind), None)),
+        };
         div()
             .flex()
             .flex_wrap()
