@@ -129,6 +129,11 @@ fn placeholder(branch: &str) -> String {
     )
 }
 
+/// Names one repository's menu control (`open_control_menu`). By path: rows move when the list changes.
+fn repo_control(name: &str, repo: &Path) -> SharedString {
+    format!("{name}:{}", repo.display()).into()
+}
+
 /// 작은 아이콘 단추. 툴팁에 이름을 보인다.
 fn tool(id: impl Into<ElementId>, name: &str, label: String) -> Stateful<Div> {
     div()
@@ -337,8 +342,9 @@ impl CozzleApp {
         .detach();
     }
 
-    /// 브랜치 고르기: 있는 브랜치로 옮기거나 새 브랜치를 만든다.
-    fn open_branch_menu(&mut self, repo: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Opens the branch menu below `place`: switch to an existing branch or start a new one.
+    fn open_branch_menu(&mut self, repo: PathBuf, place: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let control = repo_control("scm-branch", &repo);
         let current = self.workspaces[self.active_workspace]
             .repos
             .iter()
@@ -364,7 +370,7 @@ impl CozzleApp {
             tr("app.git.new_branch"),
             move |this: &mut Self, window, cx| this.start_new_branch(repo.clone(), window, cx),
         ));
-        self.open_menu(at, entries, cx);
+        self.open_control_menu(control, Menu::below_left(place, entries), cx);
     }
 
     fn start_new_branch(&mut self, repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -553,6 +559,8 @@ impl CozzleApp {
         };
         let branch_path = path.clone();
         let more_path = path.clone();
+        let (branch_place, branch_probe) = menu::place_probe();
+        let (more_place, more_probe) = menu::place_probe();
         let sync_label = if repo.ahead > 0 || repo.behind > 0 {
             tr_args(
                 "app.git.sync_counts",
@@ -605,10 +613,12 @@ impl CozzleApp {
                             .child(repo.branch.clone()),
                     )
                     .child(icon("chevron-down", 10., theme::text_muted()))
+                    .child(branch_probe)
+                    .drawn_as(|| "scm-branch".into())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.open_branch_menu(branch_path.clone(), event.position, cx)
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_branch_menu(branch_path.clone(), branch_place.get(), cx)
                         }),
                     ),
             )
@@ -631,9 +641,9 @@ impl CozzleApp {
             )
             .child(tool(("scm-push", ix), "arrow-up", push_label).on_click(run(scm::push)))
             .child(
-                tool(("scm-more", ix), "ellipsis", tr("app.git.more").into()).on_mouse_down(
+                tool(("scm-more", ix), "ellipsis", tr("app.git.more").into()).child(more_probe).drawn_as(|| "scm-more".into()).on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, _, _, cx| {
                         let stash = |op: git_ops::Op| {
                             let root = more_path.clone();
                             move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
@@ -650,7 +660,8 @@ impl CozzleApp {
                             item(tr("graph.action.stash"), stash(git_ops::Op::Stash)),
                             item(tr("graph.action.pop"), stash(git_ops::Op::Pop)),
                         ];
-                        this.open_menu(event.position, entries, cx);
+                        let control = repo_control("scm-more", &more_path);
+                        this.open_control_menu(control, Menu::below_left(more_place.get(), entries), cx);
                     }),
                 ),
             )
@@ -727,6 +738,7 @@ impl CozzleApp {
             None => format!("{label} · {}", repo.name),
         };
         let (commit_path, menu_path) = (path.clone(), path.clone());
+        let (place, probe) = menu::place_probe();
         let primary = |id: &'static str| {
             div()
                 .id((id, ix))
@@ -773,9 +785,11 @@ impl CozzleApp {
                             .rounded_r(px(6.))
                             .tooltip(tip(tr("app.git.commit_options")))
                             .child(icon("chevron-down", 12., theme::text()))
+                            .child(probe)
+                            .drawn_as(|| "repo-commit-more".into())
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, _, _, cx| {
                                     let then = |then: Then| {
                                         let repo = menu_path.clone();
                                         move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
@@ -792,7 +806,8 @@ impl CozzleApp {
                                             this.confirm_amend(amend.clone(), window, cx)
                                         }),
                                     ];
-                                    this.open_menu(event.position, entries, cx);
+                                    let control = repo_control("repo-commit-more", &menu_path);
+                                    this.open_control_menu(control, Menu::below_left(place.get(), entries), cx);
                                 }),
                             ),
                     ),

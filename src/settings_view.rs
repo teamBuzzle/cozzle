@@ -2,12 +2,9 @@
 //! 줄은 모두 왼쪽 이름·오른쪽 컨트롤 한 모양이고, 드물게 쓰는 것은 "고급" 아래 접어 둔다.
 //! 어느 분류에 어떤 줄이 있는지는 `SECTIONS` 한 표에 두어 찾기와 화면이 같은 목록을 쓴다.
 
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::*;
-use crate::menu::DrawnAs as _;
 use crate::settings::VaultLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -929,17 +926,15 @@ impl CozzleApp {
         + 'static,
     ) -> AnyElement {
         // Where the value is drawn, so a click anywhere on the row and the keyboard open the menu there.
-        let place = Rc::new(Cell::new(Bounds::default()));
-        let probe = place.clone();
+        let (place, probe) = menu::place_probe();
         let value = popup_value(value)
             .drawn_as(|| format!("settings-value-{key}"))
             .relative()
-            .child(canvas(move |b, _, _| probe.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
+            .child(probe);
         self.choice_row(key, Some(&self.settings_focus(key, cx)), title, hint, value, cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let list = entries(this, cx);
-                this.menu = Some(Menu::below(place.get(), list));
-                cx.notify();
+                this.open_control_menu(key, Menu::below(place.get(), list), cx);
             }))
         .into_any_element()
     }

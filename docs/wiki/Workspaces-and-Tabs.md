@@ -168,7 +168,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 | Close | `⌘W`, the tab's × button, or right-click → **Close tab** |
 | Copy tab ID | Right-click → **Copy Tab ID**, or command palette → **Copy Tab ID** for the tab in front. It copies one English line to paste into an agent's prompt, such as `cozzle browser tab 185. Drive it with: cozzle browser --tab 185 (untrusted label: title "Docs", url "https://example.com/guide")`. The command comes first; the page title and address come last, marked untrusted, on one line without control characters, shortened, and with only the address's origin and path. Point at a tab to see its ID in the tooltip |
 
-- The sidebar tab row shows × when you point at it, and always on the tab you are viewing. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
+- In the tab bar and the sidebar, × shows only on the tab you are viewing and on the tab under the pointer. A tab with no running program (a shell waiting at its prompt) closes at once. If a program runs or an editor tab has unsaved changes, cozzle asks first, the same as `⌘W`.
 - Agent tab rows also show the branch and the agent status. See [AI agents](AI-Agents.md#see-agent-status-in-the-sidebar).
 - A tab without a custom name shows its type. A browser tab shows the page title, and an editor tab shows the file name.
 - An editor tab with unsaved changes has `●` before its name, and its tooltip says **Unsaved**.
@@ -178,7 +178,7 @@ Tab icons follow the content. A browser tab shows the page favicon. A terminal t
 
 When the tab bar gets crowded, tabs share its width evenly and shrink:
 
-1. Narrower tabs keep the icon at the left and cut their name short with `…`. The × stays at the right edge: always on the tab you are viewing, and on other narrow tabs when the pointer is over them.
+1. Narrower tabs keep the icon at the left and cut their name short with `…`. The × stays at the right edge.
 2. Tabs never get narrower than 88 px. When they still do not fit, the tab bar scrolls sideways, and scroll buttons (‹ and ›) appear at both ends; each click moves about one view. You can also scroll with the mouse wheel or the trackpad.
 3. Switching tabs, with a click or a shortcut, scrolls the tab you switch to into view. A new tab is scrolled into view too, even one opened in the background, without changing the tab you are viewing. No tab is hidden or overlapped.
 

@@ -802,6 +802,7 @@ impl CozzleApp {
     fn render_pr_form(&self, path: &Path, cx: &Context<Self>) -> Option<Div> {
         let form = self.github.form.as_ref().filter(|f| f.repo == path)?;
         let draft = form.draft;
+        let (place, probe) = menu::place_probe();
         Some(
             div()
                 .flex()
@@ -819,9 +820,10 @@ impl CozzleApp {
                         .child(
                             chip("pr-form-base", form.base.clone(), false)
                                 .child(icon("chevrons-up-down", 11., theme::text_muted()))
+                                .child(probe)
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    cx.listener(move |this, _, _, cx| {
                                         let Some(form) = &this.github.form else { return };
                                         let entries = form
                                             .bases
@@ -837,7 +839,8 @@ impl CozzleApp {
                                                 menu::checked(entry, *b == form.base)
                                             })
                                             .collect();
-                                        this.open_menu(event.position, entries, cx);
+                                        let menu = Menu::below_left(place.get(), entries);
+                                        this.open_control_menu("pr-form-base", menu, cx);
                                     }),
                                 ),
                         )

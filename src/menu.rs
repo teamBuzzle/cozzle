@@ -1,5 +1,6 @@
 //! 우클릭 메뉴. 화면마다 같은 모양을 쓴다.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -149,6 +150,8 @@ pub struct Menu<T> {
     pub at: Point<Pixels>,
     /// The corner of the menu that sits at `at`.
     corner: Anchor,
+    /// The control a left click opened it from (`CozzleApp::open_control_menu`).
+    pub control: Option<ElementId>,
     pub entries: Vec<Entry<T>>,
     /// 화살표로 고른 항목.
     pub selected: Option<usize>,
@@ -159,6 +162,7 @@ impl<T> Menu<T> {
         Self {
             at,
             corner: Anchor::TopLeft,
+            control: None,
             entries,
             selected: None,
         }
@@ -171,6 +175,11 @@ impl<T> Menu<T> {
             corner: Anchor::TopRight,
             ..Self::new(at, entries)
         }
+    }
+
+    /// Like `below`, with their left edges in line.
+    pub fn below_left(control: Bounds<Pixels>, entries: Vec<Entry<T>>) -> Self {
+        Self::new(control.bottom_left() + point(px(0.), px(CONTROL_GAP)), entries)
     }
 
     /// 화살표로 누를 수 있는 다음(또는 앞) 항목으로 옮긴다. 끝에서는 반대쪽으로 돈다.
@@ -218,16 +227,25 @@ impl<T> Menu<T> {
     }
 }
 
+/// Where a control is drawn, and the child of the control that notes it. A menu that opened at the
+/// pointer would cover its control and take the second click.
+pub fn place_probe() -> (Rc<Cell<Bounds<Pixels>>>, impl IntoElement) {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let noted = place.clone();
+    let probe = canvas(move |bounds, _, _| noted.set(bounds), |_, _, _, _| {});
+    (place, probe.absolute().top_0().left_0().size_full())
+}
+
 /// 메뉴를 창 맨 위에 그린다. 항목을 누르면 메뉴를 닫고 실행한다.
-/// `close`는 메뉴 밖을 눌렀을 때 부른다. `leaving`이면 이미 닫힌 메뉴가 흐려지는 모습이라
-/// 누름을 받지 않는다.
+/// `close` runs before a picked entry, `press_outside` when a left press lands outside the menu.
+/// With `leaving` the menu is closed and only fades out, so it takes no presses.
 pub fn render<T: 'static>(
     menu: &Menu<T>,
     leaving: bool,
     close: impl Fn(&mut T, &mut Context<T>) + Clone + 'static,
+    press_outside: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &Context<T>,
 ) -> AnyElement {
-    let outside = close.clone();
     let has_checks = menu.entries.iter().any(|e| matches!(e, Entry::Item { checked: Some(_), .. }));
     let rows = menu
         .entries
@@ -336,7 +354,7 @@ pub fn render<T: 'static>(
             d.on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // 다른 곳을 우클릭하면 그쪽이 새 메뉴를 연다.
                 if event.button == MouseButton::Left {
-                    outside(this, cx);
+                    press_outside(this, cx);
                     cx.notify();
                 }
             }))
@@ -365,10 +383,11 @@ pub(crate) trait DrawnAs: ParentElement + Sized {
     #[cfg(test)]
     fn drawn_as(self, name: impl FnOnce() -> String) -> Self {
         let name = name();
-        let note = move |bounds, _: &mut Window, _: &mut App| {
+        // On paint, which skips hidden elements.
+        let note = move |bounds, (), _: &mut Window, _: &mut App| {
             crate::app::test_ui::DRAWN.with_borrow_mut(|drawn| drawn.insert(name, bounds));
         };
-        self.child(canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+        self.child(canvas(|_, _, _| {}, note).absolute().top_0().left_0().size_full())
     }
 }
 
