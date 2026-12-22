@@ -866,6 +866,12 @@ fn git_dirs(dot_git: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((git_dir, common))
 }
 
+/// The root of the main checkout of the repository that holds `dir`, also from a linked worktree.
+pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    let (_, common) = git_dirs(&dot_git(dir)?)?;
+    dunce::canonicalize(common).ok()?.parent().map(Path::to_path_buf)
+}
+
 /// Config files that can name a program for `dir`, with what they hold: a time and a size can stay the same
 /// over a change. None when the repository config cannot be followed (includes, no `.git`), so the caller
 /// reads afresh.
