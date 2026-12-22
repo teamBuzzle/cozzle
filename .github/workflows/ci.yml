@@ -236,6 +236,10 @@ jobs:
         run: |
           python3 scripts/engine-age.py --test
           python3 scripts/engine-age.py --check
+      - name: Every part of a release has a license deny.toml allows, and its text
+        run: |
+          python3 scripts/third-party-notices.py --check
+          scripts/check-release-notices.sh --test
       # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
       - name: Worktrees that share a build directory do not take each other's results
         run: scripts/check-build-dir.sh

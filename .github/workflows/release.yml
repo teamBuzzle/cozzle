@@ -126,6 +126,11 @@ jobs:
           scripts/chromium-runtime.sh helpers dist/cozzle.app target/aarch64-apple-darwin/release/cozzle-chromium-helper
           # Static Linux hook forwarders for agent containers (Resources, so code signing seals them as data).
           scripts/build-container-hook.sh dist/cozzle.app/Contents/Resources aarch64 x86_64
+          # Before signing, so the signature covers them. The dmg and the zips are all made from this app.
+          licenses=dist/cozzle.app/Contents/Resources/licenses
+          mkdir "$licenses"
+          cp LICENSE "$licenses/"
+          python3 scripts/third-party-notices.py "$licenses/THIRD-PARTY-NOTICES.txt" aarch64-apple-darwin x86_64-apple-darwin
       # 알림 센터와 권한 요청이 제대로 돌려면 Developer ID 서명과 공증이 필요하다.
       # 서명 없는(ad-hoc) 번들은 UNUserNotificationCenter가 거절해 앱이 옛 NSUserNotificationCenter로 띄우고,
       # 권한을 허용해도 업데이트마다 서명이 바뀌어 다시 물을 수 있으며, 처음 열 때 Gatekeeper가 막는다.
@@ -299,6 +304,7 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$thin"
             zip_app "$thin" "$PWD/dist/cozzle-$TAG-macos-$arch.zip"
           done
+          scripts/check-release-notices.sh dist/*.zip dist/*.dmg
           ls -l dist
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -358,6 +364,9 @@ jobs:
           # The static hook forwarder agent containers mount (any image, glibc or musl).
           scripts/build-container-hook.sh "dist/$name" "$ARCH"
           cp assets/icon/cozzle-512.png "dist/$name/cozzle.png"
+          mkdir "dist/$name/licenses"
+          cp LICENSE "dist/$name/licenses/"
+          python3 scripts/third-party-notices.py "dist/$name/licenses/THIRD-PARTY-NOTICES.txt" "$ARCH-unknown-linux-gnu"
           # Same bytes for the same files: sorted entries, fixed owner, commit time, no gzip name or time.
           tar -C dist --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
             --format=gnu -cf - "$name" | gzip -n -9 > "dist/$name.tar.gz"
@@ -365,6 +374,7 @@ jobs:
           # signed here: the package repositories sign their indexes (scripts/package-repo.sh).
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/package-linux.sh "dist/$name" "$TAG" "$ARCH" dist
           rm -rf "dist/$name"
+          scripts/check-release-notices.sh dist/*.tar.gz dist/*.deb dist/*.rpm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
@@ -402,9 +412,11 @@ jobs:
         # Both executables sit at the top of the zip: packaging/winget (NestedInstallerFiles) and the app's
         # own update expect them there.
         run: |
-          mkdir -p dist
-          cd target/release
-          7z a -tzip "../../dist/cozzle-$TAG-windows-x86_64.zip" cozzle.exe cozzle-cli.exe
+          mkdir -p dist target/release/licenses
+          cp LICENSE target/release/licenses/
+          python scripts/third-party-notices.py target/release/licenses/THIRD-PARTY-NOTICES.txt x86_64-pc-windows-msvc
+          (cd target/release && 7z a -tzip "../../dist/cozzle-$TAG-windows-x86_64.zip" cozzle.exe cozzle-cli.exe licenses)
+          scripts/check-release-notices.sh dist/*.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -469,6 +481,8 @@ jobs:
         run: |
           scripts/set-version.sh "$TAG"
           cargo cyclonedx --features chromium-engine --format json --spec-version 1.5 --override-filename "cozzle-$TAG.cdx"
+          # Names a license the tool calls Unknown and adds the code that is in no crate.
+          python3 scripts/third-party-notices.py --sbom "cozzle-$TAG.cdx.json"
           mv "cozzle-$TAG.cdx.json" dist/
       - name: Checksums
         run: (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)

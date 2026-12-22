@@ -62,6 +62,12 @@ case $name in
 esac
 version=${name#cozzle-v}
 version=${version%-linux-"$arch"}
+# The release workflow puts these in; the last release may be from before it did.
+if [ ! -d "$rel/licenses" ]; then
+  mkdir "$rel/licenses"
+  cp "$root/LICENSE" "$rel/licenses/"
+  "$root/scripts/third-party-notices.py" "$rel/licenses/THIRD-PARTY-NOTICES.txt" "$arch-unknown-linux-gnu"
+fi
 case $arch in x86_64) deb_arch=amd64 ;; *) deb_arch=arm64 ;; esac
 
 # Put before the scripts that run in the containers. A mirror in the middle of a sync gives missing or
@@ -163,7 +169,9 @@ common="/usr/bin/cozzle
 /usr/bin/cozzle-cli
 /usr/bin/cozzle-hook-linux-$arch
 /usr/share/applications/cozzle.desktop
-/usr/share/icons/hicolor/512x512/apps/cozzle.png"
+/usr/share/icons/hicolor/512x512/apps/cozzle.png
+/usr/share/licenses/cozzle/LICENSE
+/usr/share/licenses/cozzle/THIRD-PARTY-NOTICES.txt"
 
 # Checks shared by both families once the package is installed. $1 lists the package's files.
 check_installed() {
@@ -242,8 +250,7 @@ EOF
 check_dnf() {
   image=$1
   box="$id-$(echo "$image" | tr ':/.' '---')"
-  expected="$common
-/usr/share/licenses/cozzle/LICENSE"
+  expected="$common"
   serve one
   docker run -d --name "$box" --network "$id" "$image" sleep infinity >> "$log"
   in_box <<'EOF' || dnf_failed $? "$image: adding the repository or installing failed" "$log"
