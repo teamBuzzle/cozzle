@@ -18,6 +18,7 @@ use smol::channel::unbounded;
 use crate::app::key_badge;
 use crate::key_hints::ShownHints;
 use crate::i18n::tr;
+use crate::linked_pages::{DocMarks, Page};
 use crate::settings::{BrowserSettings, SearchEngine};
 use crate::theme;
 
@@ -682,81 +683,6 @@ pub fn passkeys_available() -> bool {
     true
 }
 
-/// Per-document marks that the app keeps: for checks across linked pages, and for a page's own where there is no
-/// separate script world. `document` counts
-/// main-frame commits; a mark holds the count it was made in, so a new document clears it.
-///
-/// Both fail closed:
-/// - A fill marks the document before its script runs, and only an answer that clearly says
-///   nothing was filled (`ok: false`, which the fill script returns before touching any field)
-///   takes the mark back. No answer, or one that does not parse, keeps it.
-/// - A page restored from the back/forward cache fires no commit, so after any navigation in a tab
-///   that ever had a fill, the document counts as filled until the next commit. Marking a flag in
-///   the page instead would be readable and forgeable by page scripts in the shared world, and
-///   switching off the cache is engine-specific; this costs at most a blocked `eval` on a page
-///   reached by a same-document or history move, until it reloads.
-#[derive(Default)]
-pub struct DocMarks {
-    document: std::sync::atomic::AtomicU64,
-    filled: std::sync::atomic::AtomicU64,
-    scripted: std::sync::atomic::AtomicU64,
-    ever_filled: AtomicBool,
-    uncertain: AtomicBool,
-    ever_scripted: AtomicBool,
-    scripted_uncertain: AtomicBool,
-}
-
-impl DocMarks {
-    // Stored as document + 1 so 0 means never.
-    fn now(&self) -> u64 {
-        self.document.load(Ordering::SeqCst) + 1
-    }
-    /// A main-frame commit: a new document.
-    fn committed(&self) {
-        self.uncertain.store(false, Ordering::SeqCst);
-        self.scripted_uncertain.store(false, Ordering::SeqCst);
-        self.document.fetch_add(1, Ordering::SeqCst);
-    }
-    /// Any navigation request, including back and forward. See the type comment.
-    fn navigating(&self) {
-        if self.ever_filled.load(Ordering::SeqCst) {
-            self.uncertain.store(true, Ordering::SeqCst);
-        }
-        // Same for page scripts: a cached page an agent ran `eval` on must not get a fill.
-        if self.ever_scripted.load(Ordering::SeqCst) {
-            self.scripted_uncertain.store(true, Ordering::SeqCst);
-        }
-    }
-    /// Right before the fill script runs. The returned token goes to `fill_answered`.
-    pub fn fill_started(&self) -> u64 {
-        let token = self.now();
-        self.ever_filled.store(true, Ordering::SeqCst);
-        self.filled.store(token, Ordering::SeqCst);
-        token
-    }
-    /// The fill script's answer. Only a clear `ok: false` takes back this fill's mark.
-    fn fill_answered(&self, token: u64, answer: &str) {
-        let failed = serde_json::from_str::<serde_json::Value>(answer)
-            .is_ok_and(|v| v["ok"] == serde_json::Value::Bool(false));
-        if failed {
-            let _ = self
-                .filled
-                .compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
-        }
-    }
-    pub fn mark_scripted(&self) {
-        self.ever_scripted.store(true, Ordering::SeqCst);
-        self.scripted.store(self.now(), Ordering::SeqCst);
-    }
-    pub fn filled(&self) -> bool {
-        self.uncertain.load(Ordering::SeqCst) || self.filled.load(Ordering::SeqCst) == self.now()
-    }
-    pub fn scripted(&self) -> bool {
-        self.scripted_uncertain.load(Ordering::SeqCst)
-            || self.scripted.load(Ordering::SeqCst) == self.now()
-    }
-}
-
 /// 채움 여부를 읽는 떨어진 세계 스크립트. 한 스크립트라 채우기(login_fill.js)와 섞여 돌지 않는다.
 #[cfg_attr(not(script_world), allow(dead_code))]
 fn filled_check_script(scripted: bool) -> &'static str {
@@ -1143,15 +1069,13 @@ pub struct Browser {
     /// Design Mode is on: hovering outlines, a click picks instead of reaching the page.
     design: bool,
     design_card: Option<DesignCard>,
-    marks: Arc<DocMarks>,
-    /// Another page can change what this one shows: it opened that page or was opened by it.
-    is_linked: Rc<Cell<bool>>,
+    page: Rc<Page>,
     #[cfg(target_os = "macos")]
     registered: Option<crate::browser_popup::Registered>,
     /// The page size the opener asked for, when this is a pop-up.
     popup_size: Option<(f32, f32)>,
     /// The pop-up drawn over this page.
-    panel: Option<Entity<Browser>>,
+    panel: Option<WeakEntity<Browser>>,
     /// This page is drawn over the page that opened it.
     is_panel: bool,
     /// When this page last asked for more new windows than it may open.
@@ -1165,6 +1089,8 @@ pub struct Browser {
     sign_in: SignInMemory,
     /// When an agent last acted on the tab: a move after that may be the agent's.
     agent_acted: Cell<Option<Instant>>,
+    /// When an agent last did something here that can open a window (`expect_agent_window`).
+    agent_opens: Cell<Option<Instant>>,
     /// How many times a saved login was put into this tab, for reads that overlap a fill.
     fills: u64,
     _pump: Task<()>,
@@ -1177,22 +1103,20 @@ struct Links {
     inbox: smol::channel::Receiver<Notice>,
     external_links: Arc<AtomicBool>,
     file_root: Arc<Mutex<Option<String>>>,
-    marks: Arc<DocMarks>,
-    is_linked: Rc<Cell<bool>>,
+    page: Rc<Page>,
     #[cfg(not(script_world))]
     secret: String,
 }
 
 impl Links {
-    fn new(external_links: bool) -> Self {
+    fn new(external_links: bool, page: Rc<Page>) -> Self {
         let (notices, inbox) = unbounded();
         Self {
             notices,
             inbox,
             external_links: Arc::new(AtomicBool::new(external_links)),
             file_root: Arc::default(),
-            marks: Arc::default(),
-            is_linked: Rc::default(),
+            page,
             #[cfg(not(script_world))]
             secret: crate::ipc::token(),
         }
@@ -1202,7 +1126,7 @@ impl Links {
     fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
         let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
         let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
-        let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
+        let (nav_page, load_page) = (self.page.clone(), self.page.clone());
         // The web view's own message channel: everything without script worlds, the page world's
         // passkey notices on Windows (Linux and macOS have a page world handler for those).
         #[cfg(any(not(script_world), target_os = "windows"))]
@@ -1281,7 +1205,10 @@ impl Links {
                 if !may_navigate(&url, root.as_deref(), &frame) {
                     return false;
                 }
-                nav_marks.navigating();
+                // A frame that moves and a new window leave the document in place.
+                if frame.main && !frame.is_new_window {
+                    nav_page.marks.navigating(frame.is_history);
+                }
                 notices.try_send(Notice::Moved).ok();
                 true
             })
@@ -1289,7 +1216,7 @@ impl Links {
                 // `Started` is the main frame's commit.
                 if matches!(event, wry::PageLoadEvent::Started) {
                     // A new document: counted here, synchronously, so no fill can slip between.
-                    load_marks.committed();
+                    load_page.new_document();
                     loads.try_send(Notice::Committed).ok();
                 }
                 // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -1357,14 +1284,10 @@ pub struct MadePage {
     size: Option<(f32, f32)>,
 }
 
-/// Hooks up what wry does not offer: failed loads, cozzle's script worlds and new windows. `opener` is the page
-/// that opened this one, and whether it counts as a pop-up.
+/// Hooks up what wry does not offer: failed loads, cozzle's script worlds and new windows.
 #[cfg(target_os = "macos")]
-fn watch_page(
-    webview: &objc2::runtime::AnyObject,
-    links: &Links,
-    opener: Option<(Rc<crate::browser_popup::Page>, bool)>,
-) -> crate::browser_popup::Registered {
+fn watch_page(webview: &objc2::runtime::AnyObject, links: &Links) -> crate::browser_popup::Registered {
+    use objc2::Message as _;
     let (ended, closed) = (links.notices.clone(), links.notices.clone());
     let (world_notices, popups) = (links.notices.clone(), links.notices.clone());
     let external = links.external_links.clone();
@@ -1377,25 +1300,34 @@ fn watch_page(
             world_notices.try_send(notice).ok();
         }
     });
-    let parts = crate::browser_popup::Parts {
-        marks: links.marks.clone(),
-        is_linked: links.is_linked.clone(),
-        open: Box::new(move |opener, asked| {
-            open_window(opener, asked, external.load(Ordering::Relaxed), &popups)
+    let weak = objc2::rc::Weak::from_retained(&webview.retain());
+    let marked = weak.clone();
+    links.page.attach(crate::linked_pages::Engine {
+        address: Box::new(move || {
+            weak.load().and_then(|webview| crate::browser_nav::committed_url(&webview)).unwrap_or_default()
         }),
+        mark_agent: Box::new(move |script| {
+            if let Some(webview) = marked.load() {
+                drop(run_script_in(&webview, &agent_mark_script(script)));
+                drop(run_in_world(&webview, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
+            }
+        }),
+    });
+    let page = links.page.clone();
+    let callbacks = crate::browser_popup::Callbacks {
+        open: Box::new(move |asked| open_window(&page, asked, external.load(Ordering::Relaxed), &popups)),
         closed: Box::new(move || {
             closed.try_send(Notice::Closed).ok();
         }),
-        opener,
     };
-    crate::browser_popup::register(webview, parts)
+    crate::browser_popup::register(webview, links.page.clone(), callbacks)
 }
 
 /// Makes the page of a new window, or refuses it with None. Runs inside the page's `window.open`, where gpui may
 /// be in use further up the stack, so it leaves the tab to the app (`Browser::adopt`).
 #[cfg(target_os = "macos")]
 fn open_window(
-    opener: &Rc<crate::browser_popup::Page>,
+    opener: &Page,
     asked: crate::browser_popup::NewPage,
     external_links: bool,
     notices: &smol::channel::Sender<Notice>,
@@ -1414,25 +1346,22 @@ fn open_window(
     if !is_allowed {
         return None;
     }
-    let is_counted = asked.is_popup || !asked.by_user;
-    if !opener.may_open(is_counted) {
+    if !opener.may_open(asked.is_popup) {
         notices.try_send(Notice::PopupRefused { is_reported: opener.may_report() }).ok();
         return None;
     }
-    let parent = opener.webview()?.downcast_ref::<objc2_app_kit::NSView>()?.window()?;
+    let parent = asked.opener.downcast_ref::<objc2_app_kit::NSView>()?.window()?;
     let parent = AppView(gpui_view(&parent)?.downcast::<objc2_app_kit::NSView>().ok()?);
     // The opener's own controller holds handlers of the same names, and WebKit throws on a second one.
     // SAFETY: WebKit's public API on the main thread.
     unsafe { asked.config.setUserContentController(&objc2_web_kit::WKUserContentController::new(mtm)) };
     let size = asked.is_popup.then(|| popup_size(asked.size));
-    let links = Links::new(external_links);
-    if asked.has_opener {
-        opener.link();
-        links.is_linked.set(true);
-    }
+    let links = Links::new(external_links, opener.open(asked.is_popup, asked.has_opener));
+    // Out of sight until its tab draws it.
+    let (w, h) = park_size(size.map(|(w, h)| (f64::from(w), f64::from(h))), (0., 0.), (0., 0.), None);
     let built = keep_focus(None, || {
         let builder = wry::WebViewBuilder::new().with_webview_configuration(asked.config);
-        links.attach_to(builder).build_as_child(&parent)
+        links.attach_to(builder).with_bounds(parked_bounds(w, h)).build_as_child(&parent)
     });
     let view = match built {
         Ok(view) => view,
@@ -1443,7 +1372,7 @@ fn open_window(
     };
     let webview = view.webview();
     keep_visible_when_covered(&webview);
-    let registered = watch_page(&webview, &links, Some((opener.clone(), is_counted)));
+    let registered = watch_page(&webview, &links);
     let object: &objc2::runtime::AnyObject = &webview;
     let object = object.retain();
     let page = MadePage { view, links, registered, size };
@@ -1491,16 +1420,6 @@ fn popup_size(asked: (Option<f32>, Option<f32>)) -> (f32, f32) {
     )
 }
 
-/// The site on the header of a pop-up. A name before `@` is no part of it and could pass for one.
-fn shown_origin(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return if url.is_empty() { "about:blank".to_owned() } else { url.to_owned() };
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    format!("{scheme}://{host}")
-}
-
 /// The size of the whole panel of a pop-up over a page area of `area`.
 fn panel_size(page: (f32, f32), area: (f32, f32)) -> (f32, f32) {
     let room = |side: f32| (side - POPUP_MARGIN).max(0.);
@@ -1524,7 +1443,7 @@ impl Browser {
         if crate::cef_runtime::is_usable() {
             return Self::open_chromium(settings, session, window, cx);
         }
-        let links = Links::new(settings.external_links);
+        let links = Links::new(settings.external_links, Page::new());
         #[cfg(not(target_os = "macos"))]
         let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
         let view = build_view(
@@ -1538,7 +1457,7 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS as _;
-            let registered = watch_page(&view.raw().webview(), &links, None);
+            let registered = watch_page(&view.raw().webview(), &links);
             let browser = Self::show_new(view, links, None, settings, window, cx);
             browser.update(cx, |b, _| b.registered = Some(registered));
             Ok(browser)
@@ -1641,11 +1560,7 @@ impl Browser {
             (0., 0.),
             Some((f64::from(window_size.width), f64::from(window_size.height))),
         );
-        view.set_bounds(wry::Rect {
-            position: wry::dpi::LogicalPosition::new(-(w + PARK_GAP), 0.).into(),
-            size: wry::dpi::LogicalSize::new(w, h).into(),
-        })
-        .ok();
+        view.set_bounds(parked_bounds(w, h)).ok();
         let browser = Self::with_view(view, links, settings, window, cx);
         browser.update(cx, |b, _| b.popup_size = size);
         browser
@@ -1658,7 +1573,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let Links { notices, inbox, external_links, file_root, marks, is_linked, .. } = links;
+        let Links { notices, inbox, external_links, file_root, page, .. } = links;
         let view = PageView::System(cx.new(|_| view));
         let browser = cx.new(|cx| Self::create(view, inbox, window, cx));
         #[cfg(page_dialogs)]
@@ -1667,8 +1582,7 @@ impl Browser {
         });
         browser.update(cx, |b, cx| {
             b.configure(settings, external_links, file_root);
-            b.marks = marks;
-            b.is_linked = is_linked;
+            b.page = page;
             cx.notify();
         });
         browser
@@ -1983,8 +1897,7 @@ impl Browser {
             dialog: None,
             design: false,
             design_card: None,
-            marks: Default::default(),
-            is_linked: Default::default(),
+            page: Page::new(),
             #[cfg(target_os = "macos")]
             registered: None,
             popup_size: None,
@@ -1997,6 +1910,7 @@ impl Browser {
             session: None,
             sign_in: SignInMemory::default(),
             agent_acted: Cell::new(None),
+            agent_opens: Cell::new(None),
             fills: 0,
             _pump: pump,
             _address: address_sub,
@@ -2048,7 +1962,7 @@ impl Browser {
 
     /// Whether the tab should open `last_url` again. A linked page can be blanked by another one, which is no loss.
     fn lost_page(&self, ended: bool, loading: bool, cx: &App) -> bool {
-        let is_blank_on_purpose = self.is_linked.get() && !ended;
+        let is_blank_on_purpose = self.page.is_linked() && !ended;
         !is_blank_on_purpose && should_restore(ended, &self.page_url(cx), loading, &self.last_url)
     }
 
@@ -2332,34 +2246,17 @@ impl Browser {
         self.mark_agent(true, cx);
         #[cfg(script_world)]
         drop(self.eval_isolated("window.__cozzleScripted = true; 'ok'", cx));
-        self.marks.mark_scripted();
-    }
-
-    /// The tab of another page of this site that this one can read, or be read by, for which `test` holds. An
-    /// agent's script here would reach a login filled there, and the other way around.
-    fn linked_tab(&self, test: impl Fn(&DocMarks) -> bool, cx: &App) -> Option<usize> {
-        #[cfg(target_os = "macos")]
-        return crate::browser_popup::linked_tab(self.webview_ptr(cx), test);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (test, cx);
-            None
-        }
+        self.page.marks.mark_scripted();
     }
 
     /// The tab of a linked page that holds a filled login. Call after marking this one as scripted.
-    pub fn linked_login(&self, cx: &App) -> Option<usize> {
-        self.linked_tab(DocMarks::filled, cx)
+    pub fn linked_login(&self) -> Option<usize> {
+        self.page.linked_tab(DocMarks::filled)
     }
 
     /// Tells the page its tab id, which errors about linked pages name.
     pub fn set_tab(&self, tab: usize) {
-        #[cfg(target_os = "macos")]
-        if let Some(registered) = &self.registered {
-            registered.set_tab(tab);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = tab;
+        self.page.set_tab(tab);
     }
 
     /// 지금 문서에 로그인 정보를 채웠는지(답: JSON `true`/`false`). 채운 문서에서는 칸 값을 읽을 수 있는
@@ -2369,7 +2266,7 @@ impl Browser {
     pub fn filled_check(&self, scripted: bool, cx: &App) -> smol::channel::Receiver<String> {
         if scripted {
             self.mark_agent(true, cx);
-            self.marks.mark_scripted();
+            self.page.marks.mark_scripted();
         }
         #[cfg(script_world)]
         return self.eval_isolated(filled_check_script(scripted), cx);
@@ -2377,7 +2274,7 @@ impl Browser {
         {
             let _ = cx;
             let (sender, receiver) = smol::channel::bounded(1);
-            sender.try_send(self.marks.filled().to_string()).ok();
+            sender.try_send(self.page.marks.filled().to_string()).ok();
             receiver
         }
     }
@@ -2407,12 +2304,12 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            if self.marks.scripted() {
+            if self.page.marks.scripted() {
                 return Err(tr("logins.error.scripted").into());
             }
             // The script runs in the page world here. The page can always read its own fields;
             // what matters is that agents cannot, which the marks enforce after the fill.
-            let marks = self.marks.clone();
+            let marks = self.page.marks.clone();
             let token = marks.fill_started();
             let (sender, receiver) = smol::channel::bounded(1);
             let view = match &self.view {
@@ -2422,7 +2319,9 @@ impl Browser {
                 .evaluate_script_with_callback(&fill_script(origin, fill, submit), move |answer| {
                     // wry hands back the JSON of the returned string.
                     let text = serde_json::from_str::<String>(&answer).unwrap_or(answer);
-                    marks.fill_answered(token, &text);
+                    if wrote_nothing(&text) {
+                        marks.fill_failed(token);
+                    }
                     sender.try_send(text).ok();
                 })
                 .map_err(|e| e.to_string())?;
@@ -2432,18 +2331,25 @@ impl Browser {
         {
             let url = self.url(cx);
             fill_target_ok(&url, self.loading(cx), origin)?;
-            // Marked first: a script an agent starts in a linked page from now on sees the login.
-            let token = self.marks.fill_started();
-            if let Some(tab) = self.linked_tab(DocMarks::scripted, cx) {
-                self.marks.fill_answered(token, r#"{"ok":false}"#);
-                return Err(crate::i18n::tr_args("logins.error.linked_scripted", &[("tab", &tab)]));
+            // The script itself refuses a document an agent ran a script in. This is about code from one that ran in
+            // a linked page.
+            if self.page.is_linked() && self.page.marks.holds_script() {
+                return Err(tr("logins.error.linked_scripted").into());
+            }
+            // Marked first, so that a script an agent starts in a linked page from now on is refused.
+            let token = self.page.marks.fill_started();
+            if self.page.linked_tab(DocMarks::scripted).is_some() {
+                self.page.marks.fill_failed(token);
+                return Err(tr("logins.error.linked_scripted").into());
             }
             let answer = self.eval_isolated(&fill_script(origin, fill, submit), cx);
             let (sender, receiver) = smol::channel::bounded(1);
-            let marks = self.marks.clone();
+            let marks = self.page.marks.clone();
             cx.background_spawn(async move {
                 if let Ok(text) = answer.recv().await {
-                    marks.fill_answered(token, &text);
+                    if wrote_nothing(&text) {
+                        marks.fill_failed(token);
+                    }
                     sender.try_send(text).ok();
                 }
             })
@@ -2612,17 +2518,17 @@ impl Browser {
         // A submit on this document is no longer the user's alone: no save bar (login_capture.js).
         #[cfg(script_world)]
         drop(self.eval_isolated(AGENT_ACTED_SCRIPT, cx));
-        // What an agent does here can show in a linked page of the site.
-        #[cfg(target_os = "macos")]
-        crate::browser_popup::with_linked(self.webview_ptr(cx), |other| {
-            drop(run_script_in(other, &agent_mark_script(script)));
-            drop(run_in_world(other, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
-        });
+        self.page.mark_agent_in_linked(script);
     }
 
-    /// Whether an agent acted in the page so recently that a new window is its doing.
-    pub fn agent_acts(&self) -> bool {
-        self.agent_acted.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
+    /// An agent is about to click or run a script, which can open a window.
+    pub fn expect_agent_window(&self) {
+        self.agent_opens.set(Some(Instant::now()));
+    }
+
+    /// Whether a window that opens now is an agent's doing.
+    pub fn agent_opens_windows(&self) -> bool {
+        self.agent_opens.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
     }
 
     /// Whether the page was refused a new window since `at`.
@@ -3153,7 +3059,7 @@ impl Browser {
     /// show under the address that was there before.
     pub fn url(&self, cx: &App) -> String {
         let page = self.page_url(cx);
-        if self.is_linked.get() && !self.page_ended {
+        if self.page.is_linked() && !self.page_ended {
             return page;
         }
         shown_url(page, &self.last_url)
@@ -3255,7 +3161,7 @@ impl Browser {
             return Navigation { started: false, expect: None, request: 0 };
         };
         #[cfg(not(script_world))]
-        self.marks.navigating();
+        self.page.marks.navigating(true);
         let expect = item.uri().map(|uri| uri.to_string());
         let request = self.loads.borrow_mut().request(expect.as_deref(), Instant::now());
         if back {
@@ -3281,7 +3187,7 @@ impl Browser {
             return Navigation { started: false, expect: None, request: 0 };
         }
         #[cfg(not(script_world))]
-        self.marks.navigating();
+        self.page.marks.navigating(true);
         let request = self.loads.borrow_mut().request(None, Instant::now());
         // SAFETY: as above.
         let went = unsafe { if back { webview.GoBack() } else { webview.GoForward() } };
@@ -3469,6 +3375,7 @@ impl Browser {
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
             "panel": self.is_panel,
+            "header": crate::linked_pages::shown_origin(&self.url(cx)),
             "on_top": self.is_on_top_at_center(cx),
             "under_overlay": self.is_under_overlay(cx),
         })
@@ -4419,7 +4326,7 @@ impl Browser {
         .absolute()
         .size_full();
 
-        let panel = self.panel.clone().and_then(|panel| {
+        let panel = self.panel.as_ref().and_then(WeakEntity::upgrade).and_then(|panel| {
             let (w, h) = panel_size(panel.read(cx).popup_size?, (area_w, area_h));
             Some(div().absolute().w(px(w)).h(px(h)).child(panel))
         });
@@ -4442,7 +4349,7 @@ impl Browser {
     /// cozzle's own drawing, so it would cover request cards and menus. Drawn like any page, it lies above its
     /// opener, because its view is newer. The header and the border are `deferred` to be above the opener's page.
     fn render_panel(&mut self, cx: &mut Context<Self>) -> Div {
-        let origin = shown_origin(&self.url(cx));
+        let origin = crate::linked_pages::shown_origin(&self.url(cx));
         let page = self.page_area(cx);
         let header = div()
             .h(px(BAR_HEIGHT))
@@ -4477,7 +4384,7 @@ impl Browser {
     }
 
     /// The pop-up to draw over this page.
-    pub fn set_panel(&mut self, panel: Option<Entity<Browser>>, cx: &mut Context<Self>) {
+    pub fn set_panel(&mut self, panel: Option<WeakEntity<Browser>>, cx: &mut Context<Self>) {
         if self.panel != panel {
             self.panel = panel;
             cx.notify();
@@ -5081,10 +4988,16 @@ fn park(
         (f64::from(area.0), f64::from(area.1)),
         content.map(|c| (c.width, c.height)),
     );
-    view.set_bounds(wry::Rect {
+    view.set_bounds(parked_bounds(width, height))
+}
+
+/// Left of the window, where nobody sees or clicks the page.
+#[cfg(target_os = "macos")]
+fn parked_bounds(width: f64, height: f64) -> wry::Rect {
+    wry::Rect {
         position: wry::dpi::LogicalPosition::new(-(width + PARK_GAP), 0.).into(),
         size: wry::dpi::LogicalSize::new(width, height).into(),
-    })
+    }
 }
 
 /// The size a parked page keeps: its device size first, since nothing draws a hidden tab to give
@@ -5686,6 +5599,12 @@ pub fn allowed_after_fill(op: &str, targets: &[String]) -> Result<(), String> {
     }
 }
 
+/// Whether the answer of the fill script clearly says that it filled nothing. No answer, or one that does not
+/// parse, says nothing.
+fn wrote_nothing(answer: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(answer).is_ok_and(|v| v["ok"] == serde_json::Value::Bool(false))
+}
+
 /// 채우기 스크립트. 인자는 JSON 값으로만 넣는다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn fill_script(origin: &str, fill: &Fill, submit: bool) -> String {
@@ -5835,6 +5754,9 @@ pub struct Frame {
     pub main: bool,
     /// Address of the document that started the navigation, if known.
     pub source: Option<String>,
+    pub is_new_window: bool,
+    /// Back or forward, also by a script of the page.
+    pub is_history: bool,
 }
 
 /// Unknown counts as a top-level navigation with no known starter, the strictest case.
@@ -5843,6 +5765,8 @@ impl Default for Frame {
         Self {
             main: true,
             source: None,
+            is_new_window: false,
+            is_history: false,
         }
     }
 }
@@ -5984,23 +5908,14 @@ mod tests {
     }
 
     #[test]
-    fn popups_fit_their_page_and_name_their_site() {
-        use super::{BAR_HEIGHT, panel_size, popup_size, shown_origin};
+    fn popups_fit_their_page() {
+        use super::{BAR_HEIGHT, panel_size, popup_size};
         assert_eq!(popup_size((None, None)), (500., 600.));
         assert_eq!(popup_size((Some(10.), Some(400.))), (320., 400.), "too small to read");
         assert_eq!(popup_size((Some(f32::NAN), Some(-5.))), (500., 600.));
         assert_eq!(panel_size((500., 600.), (1000., 900.)), (500., 600. + BAR_HEIGHT));
         assert_eq!(panel_size((3000., 3000.), (1000., 900.)), (976., 876.), "the page stays around it");
         assert_eq!(panel_size((500., 600.), (0., 0.)), (0., 0.));
-        for (url, want) in [
-            ("https://bank.test@evil.test:8443/x?y#z", "https://evil.test:8443"),
-            ("http://localhost:3000/idp", "http://localhost:3000"),
-            ("blob:https://app.test/1", "blob:https://app.test"),
-            ("about:blank", "about:blank"),
-            ("", "about:blank"),
-        ] {
-            assert_eq!(shown_origin(url), want);
-        }
     }
 
     #[test]
@@ -6446,57 +6361,6 @@ mod tests {
     }
 
     #[test]
-    fn document_marks_fail_closed() {
-        use super::DocMarks;
-        let m = DocMarks::default();
-        assert!(!m.filled());
-        // Filled from the moment the script is sent, before any answer.
-        let t = m.fill_started();
-        assert!(m.filled());
-        // A missing, unreadable or successful answer keeps the mark.
-        m.fill_answered(t, "");
-        m.fill_answered(t, "not json");
-        m.fill_answered(t, r#"{"ok":true}"#);
-        assert!(m.filled());
-        // Only a clear failure (the script wrote nothing) takes it back.
-        m.fill_answered(t, r#"{"ok":false,"error":"no fields"}"#);
-        assert!(!m.filled());
-        // A late failure answer for an older fill does not clear a newer one.
-        let old = m.fill_started();
-        m.committed();
-        let new = m.fill_started();
-        m.fill_answered(old, r#"{"ok":false}"#);
-        assert!(m.filled());
-        // A new document clears it.
-        m.committed();
-        assert!(!m.filled());
-        let _ = new;
-        // Back/forward after an eval: the cached page may still run that script, so no fill.
-        let e = DocMarks::default();
-        e.mark_scripted();
-        e.committed();
-        assert!(!e.scripted());
-        e.navigating();
-        assert!(e.scripted());
-        e.committed();
-        assert!(!e.scripted());
-        // Back/forward after a fill: no commit may come (cached page), so it stays filled.
-        m.navigating();
-        assert!(m.filled());
-        m.committed();
-        assert!(!m.filled());
-        // Without any fill in the tab, navigating blocks nothing.
-        let fresh = DocMarks::default();
-        fresh.navigating();
-        assert!(!fresh.filled());
-        // The eval mark is per document too.
-        fresh.mark_scripted();
-        assert!(fresh.scripted());
-        fresh.committed();
-        assert!(!fresh.scripted());
-    }
-
-    #[test]
     fn filled_documents_take_only_refs_and_text_targets() {
         use super::allowed_after_fill;
         let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -6753,6 +6617,7 @@ mod tests {
         let child = Frame {
             main: false,
             source: Some("https://a.test/page".into()),
+            ..Default::default()
         };
         for url in ["https://a.test/", "HTTP://a.test/", "about:blank", "about:srcdoc"] {
             assert!(may_navigate(url, None, &top), "{url}");
@@ -6765,6 +6630,7 @@ mod tests {
         let same = Frame {
             main: true,
             source: Some("https://a.test/x".into()),
+            ..Default::default()
         };
         assert!(may_navigate("blob:https://a.test/1", None, &same));
         assert!(!may_navigate("blob:https://b.test/1", None, &same));

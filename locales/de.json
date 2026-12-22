@@ -789,7 +789,7 @@
   "logins.error.restart": "„{name}“ wurde während der Ausführung geändert oder konnte nicht beendet werden. Starte cozzle neu, um gespeicherte Anmeldungen wieder auszufüllen",
   "logins.error.extension": "„{name}“ braucht deine Erlaubnis, bevor Logins eingetragen werden. Unter Einstellungen › Erweiterungen prüfen. Nicht selbst hinzugefügt? Dann entfernen und cozzle neu starten",
   "logins.error.scripted": "Ein Agent hat auf dieser Seite `browser eval` ausgeführt, daher werden keine Logins eingetragen. Zuerst neu laden",
-  "logins.error.linked_scripted": "Ein Agent hat in Tab {tab}, der diese Seite lesen kann, ein Skript ausgeführt, daher werden keine Logins eingetragen. Lade zuerst diesen Tab neu",
+  "logins.error.linked_scripted": "Ein Agent hat in einer mit dieser Seite verbundenen Seite ein Skript ausgeführt, daher werden keine Logins eingetragen. Schließe das Pop-up, lade die Seite neu, die es geöffnet hat, und öffne es erneut",
   "logins.error.totp_base32": "Das Zwei-Faktor-Geheimnis ist kein gültiges Base32",
   "logins.error.totp_settings": "Ungültige Zwei-Faktor-Einstellungen (Stellen oder Intervall)",
   "logins.field.note": "Notiz",

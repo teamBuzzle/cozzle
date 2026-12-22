@@ -104,7 +104,15 @@ impl CozzleApp {
     /// 칸 트리를 바꾸고 탭 목록·보는 탭을 맞춘다.
     pub(super) fn with_layout<R>(&mut self, w: usize, f: impl FnOnce(&mut Layout) -> R) -> R {
         self.sync_workspace(w);
+        let popups = self.popup_panes(w);
         let out = f(&mut self.workspaces[w].layout);
+        for (popup, leader, before) in popups {
+            let layout = &mut self.workspaces[w].layout;
+            let (stays, moved) = (layout.pane_of(popup) == before, layout.pane_of(leader) != before);
+            if stays && moved {
+                layout.place_at(popup, &[leader, popup]);
+            }
+        }
         self.apply_layout(w);
         out
     }

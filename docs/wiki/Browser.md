@@ -124,6 +124,7 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 - The pop-up hides, moves and closes with the page under it. Once you open it as a tab, it stays when that page closes.
 - A pop-up that a page opens by itself, without a click, only gets a tab in the tab bar.
 - A page can have 5 pop-ups open and open 10 new windows in 10 seconds. cozzle refuses more and tells you in Notifications.
+- The pop-up has no key button for saved logins. To fill one yourself, open the pop-up as a tab.
 - Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.
 - A pop-up over its page isn't restored when you start cozzle again. One you opened as a tab is.
 - Some sites refuse sign-in in any embedded browser. Sign in with another method there.

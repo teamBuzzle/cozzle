@@ -124,7 +124,7 @@ impl CozzleApp {
             }
             TabKind::Browser => {
                 // Its opener may still wait for an answer from a window it opened.
-                tab.opener.is_none()
+                !tab.is_popup
                     && !self.browser_asks.contains_key(&tab.id)
                     && tab.browser.as_ref().is_none_or(|b| {
                         let dialog = crate::js_dialogs::open_json(super::commands::webview_key(b, cx)).is_some();

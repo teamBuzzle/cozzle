@@ -41,7 +41,7 @@ impl CozzleApp {
         };
         let from = &self.workspaces[w].tabs[t];
         let from_browser = from.browser.clone();
-        let by_agent = from_browser.as_ref().is_some_and(|b| b.read(cx).agent_acts());
+        let by_agent = from_browser.as_ref().is_some_and(|b| b.read(cx).agent_opens_windows());
         let had_keyboard = from_browser.as_ref().is_some_and(|b| b.read(cx).has_keyboard(window, cx));
         let page = popup.page.take();
         let is_linked = page.is_some();
@@ -51,6 +51,7 @@ impl CozzleApp {
         let mut tab = Tab::new(TabKind::Browser, from.cwd.clone());
         tab.opener = Some(opener);
         tab.leader = is_panel.then(|| from.leader.unwrap_or(opener));
+        tab.is_popup = is_panel;
         // A sign-in popup must see the opener's cookies, so it stays in the opener's session.
         tab.browser_session = from.browser_session.clone();
         if by_agent {
@@ -61,10 +62,12 @@ impl CozzleApp {
         }
         let id = tab.id;
         let url = (!popup.url.is_empty() && popup.url != "about:blank").then(|| popup.url.clone());
-        if is_linked {
-            self.insert_after(w, t, tab);
-        } else {
+        if !is_linked {
             tab.url = url.clone();
+        }
+        if is_panel {
+            self.insert_popup(w, t, tab);
+        } else {
             self.workspaces[w].tabs.push(tab);
         }
         let Some((w, new)) = self.find_tab(id) else {
@@ -83,17 +86,20 @@ impl CozzleApp {
             if let Some(browser) = browser.filter(|_| had_keyboard && !by_agent) {
                 browser.update(cx, |b, cx| b.take_keyboard(window, cx));
             }
-        } else if popup.by_user && self.popup_takes_view(w, t, by_agent) {
+        } else if popup.size.is_none() && self.popup_takes_view(w, t, by_agent) {
             self.select_tab(w, new);
         }
         cx.notify();
     }
 
-    /// Puts `tab` right after tab (w, t), in the same pane.
-    fn insert_after(&mut self, w: usize, t: usize, tab: Tab) {
+    /// Puts `tab` after tab (w, t), whose page opened it, and the pop-ups that page opened before. In the same pane.
+    fn insert_popup(&mut self, w: usize, t: usize, tab: Tab) {
         let id = tab.id;
-        self.workspaces[w].tabs.insert(t + 1, tab);
-        if w == self.active_workspace && t < self.active_tab {
+        let tabs = &mut self.workspaces[w].tabs;
+        let opener = Some(tabs[t].id);
+        let older = tabs[t + 1..].iter().take_while(|tab| tab.is_popup && tab.opener == opener).count();
+        tabs.insert(t + 1 + older, tab);
+        if w == self.active_workspace && t + older < self.active_tab {
             self.active_tab += 1;
         }
         self.adopt_pane(id);
@@ -117,18 +123,17 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// Closes a window that a page opened. The page it came from gets the view and the keyboard that it had.
+    /// Closes a window that a page opened. The page a pop-up came from gets the keyboard that it had.
     pub(super) fn close_popup(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((w, t)) = self.find_tab(id) else {
             return;
         };
         let tab = &self.workspaces[w].tabs[t];
-        let opener = tab.opener;
+        let opener = tab.opener.filter(|_| tab.is_popup);
         let (had_focus, had_keyboard) = tab.browser.as_ref().map_or((false, false), |b| {
             let b = b.read(cx);
             (b.has_focus(window, cx), b.has_keyboard(window, cx))
         });
-        let was_active = self.active_tab_id() == Some(id);
         self.close_tabs(w, |_, tab| tab == id, cx);
         self.sync_split();
         let opener = opener
@@ -137,7 +142,8 @@ impl CozzleApp {
             .and_then(|(w, t)| self.workspaces[w].tabs[t].browser.clone());
         match opener {
             Some(opener) if had_keyboard => opener.update(cx, |b, cx| b.take_keyboard(window, cx)),
-            _ if had_focus || was_active => self.focus_active(window, cx),
+            _ if had_focus => self.focus_active(window, cx),
+            // The user types somewhere else, and a page may close itself at any time.
             _ => {}
         }
         cx.notify();
@@ -148,7 +154,8 @@ impl CozzleApp {
     pub(super) fn leave_closing_popup(&mut self, w: usize, closing: &[usize]) {
         let tabs = &self.workspaces[w].tabs;
         let active = tabs.get(self.active_tab).filter(|tab| w == self.active_workspace && closing.contains(&tab.id));
-        let opener = active.and_then(|tab| tab.opener).filter(|opener| !closing.contains(opener));
+        let popup = active.filter(|tab| tab.is_popup);
+        let opener = popup.and_then(|tab| tab.opener).filter(|opener| !closing.contains(opener));
         if let Some(t) = opener.and_then(|opener| tabs.iter().position(|tab| tab.id == opener)) {
             self.select_tab(w, t);
             self.sync_split();
@@ -160,6 +167,17 @@ impl CozzleApp {
         let tabs = &self.workspaces[w].tabs;
         let leader = tabs.get(t).filter(|tab| tab.kind == TabKind::Browser)?.leader?;
         tabs.iter().position(|tab| tab.id == leader)
+    }
+
+    /// The pop-ups of workspace `w` that show over a page, with that page's tab and the pane they are in with it.
+    pub(super) fn popup_panes(&self, w: usize) -> Vec<(usize, usize, Option<usize>)> {
+        let ws = &self.workspaces[w];
+        let popups = ws.tabs.iter().filter(|tab| tab.kind == TabKind::Browser);
+        let with_leader = popups.filter_map(|tab| Some((tab.id, tab.leader?)));
+        with_leader
+            .map(|(popup, leader)| (popup, leader, ws.layout.pane_of(popup)))
+            .filter(|(_, leader, pane)| ws.layout.pane_of(*leader) == *pane)
+            .collect()
     }
 
     /// The place of the pop-up that shows over the page of tab (w, t): the newest one. The rest are in the strip.
@@ -202,9 +220,9 @@ impl CozzleApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tab, TabKind};
+    use super::{CozzleApp, PopupEvent, RenamePlace, Tab, TabKind};
     use crate::app::test_ui::{self, AppWindow, Repo};
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{Focusable as _, TestAppContext};
 
     /// Adds a browser tab the way a page opens one. Tests have no web view.
     fn popup(app: &AppWindow, cx: &mut TestAppContext, opener: usize, is_panel: bool) -> usize {
@@ -214,10 +232,11 @@ mod tests {
             let mut tab = Tab::new(TabKind::Browser, from.cwd.clone());
             tab.opener = Some(opener);
             tab.leader = is_panel.then(|| from.leader.unwrap_or(opener));
+            tab.is_popup = is_panel;
             tab.used.made = true;
             let id = tab.id;
             a.browser_failed.insert(id, "no web view in tests".into());
-            a.insert_after(w, t, tab);
+            if is_panel { a.insert_popup(w, t, tab) } else { a.workspaces[w].tabs.push(tab) }
             id
         })
     }
@@ -260,7 +279,7 @@ mod tests {
         let newer = popup(&app, cx, older, true);
         let quiet = popup(&app, cx, opener, false);
         let order = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect::<Vec<_>>());
-        assert_eq!(order, [first, opener, quiet, older, newer], "each right after the page that opened it");
+        assert_eq!(order, [first, opener, older, newer, quiet], "a pop-up comes after the page that opened it");
         assert_eq!(seen(&app, cx, opener), "main", "the view stays");
         assert_eq!(seen(&app, cx, newer), "split", "a pop-up of a pop-up lies over the same page");
         assert_eq!(seen(&app, cx, older), "hidden", "only the newest shows");
@@ -286,13 +305,70 @@ mod tests {
         let repo = Repo::new("popup-close");
         let app = test_ui::open_app(cx, &[&repo.work]);
         let opener = page(&app, cx);
-        let chosen = popup(&app, cx, opener, true);
-        // Stands between the two in the strip.
-        popup(&app, cx, opener, false);
-        select(&app, cx, chosen);
-        app.act(cx, move |a, window, cx| a.close_popup(chosen, window, cx));
-        assert_eq!(seen(&app, cx, chosen), "gone");
+        let (first, second) = (popup(&app, cx, opener, true), popup(&app, cx, opener, true));
+        let link = popup(&app, cx, opener, false);
+        let last = page(&app, cx);
+        let order = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).skip(1).collect::<Vec<_>>());
+        assert_eq!(order, [opener, first, second, link, last], "in the order they opened");
+        // Another tab stands between the two.
+        select(&app, cx, second);
+        app.act(cx, move |a, window, cx| a.close_popup(second, window, cx));
+        assert_eq!(seen(&app, cx, second), "gone");
         assert_eq!(seen(&app, cx, opener), "main");
+        // A tab that a link opened closes like any other.
+        select(&app, cx, link);
+        app.act(cx, move |a, window, cx| a.close_popup(link, window, cx));
+        assert_eq!(seen(&app, cx, last), "main");
+    }
+
+    #[gpui_kit::test]
+    fn a_page_that_closes_itself_leaves_the_keyboard(cx: &mut TestAppContext) {
+        let repo = Repo::new("popup-keys");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let opener = page(&app, cx);
+        let chosen = popup(&app, cx, opener, true);
+        select(&app, cx, chosen);
+        app.act(cx, move |a, window, cx| a.start_rename(opener, RenamePlace::Strip, window, cx));
+        test_ui::settle(cx, app.window);
+        let is_typing = |app: &AppWindow, cx: &mut TestAppContext| {
+            app.act(cx, |a, window, cx| a.rename_input.read(cx).focus_handle(cx).is_focused(window))
+        };
+        assert!(is_typing(&app, cx), "the user names a tab");
+        app.act(cx, move |a, window, cx| a.popup_event(chosen, &PopupEvent::Closed, window, cx));
+        assert_eq!(seen(&app, cx, chosen), "gone");
+        assert!(is_typing(&app, cx), "a page closing itself takes nothing");
+    }
+
+    #[gpui_kit::test]
+    fn a_popup_moves_to_the_pane_of_its_page(cx: &mut TestAppContext) {
+        let repo = Repo::new("popup-pane");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let side = app.command(cx, None, &["tab", "new", "terminal", "--split"]).unwrap();
+        let side = side["id"].as_u64().unwrap() as usize;
+        let opener = page(&app, cx);
+        let shown = popup(&app, cx, opener, true);
+        assert_eq!(seen(&app, cx, shown), "split");
+        let pane = |a: &CozzleApp, id: usize| a.layout().pane_of(id).expect("pane");
+        app.act(cx, move |a, _, cx| {
+            let to = pane(a, side);
+            assert_ne!(pane(a, opener), to);
+            a.move_to_pane(opener, to, None);
+            cx.notify();
+        });
+        assert_eq!(seen(&app, cx, shown), "split", "still over its page");
+        app.read(cx, move |a, _| {
+            assert_eq!(pane(a, shown), pane(a, opener));
+            assert!(a.workspaces[0].tabs.iter().any(|tab| tab.id == shown && tab.leader == Some(opener)));
+        });
+        // Moved on its own, it is a tab from then on.
+        app.act(cx, move |a, _, cx| {
+            let first = a.workspaces[0].tabs.iter().map(|tab| tab.id).find(|id| pane(a, *id) != pane(a, shown));
+            let to = pane(a, first.expect("another pane"));
+            a.move_to_pane(shown, to, None);
+            cx.notify();
+        });
+        seen(&app, cx, shown);
+        assert!(app.read(cx, move |a, _| a.workspaces[0].tabs.iter().any(|tab| tab.id == shown && tab.leader.is_none())));
     }
 
     #[gpui_kit::test]
@@ -317,7 +393,8 @@ mod tests {
                 a.reuse_block(usize::MAX, w, t, Default::default(), cx)
             };
             assert_eq!(block(plain), None);
-            assert_eq!(block(last.unwrap()), Some("busy"), "its opener may wait for it");
+            assert_eq!(block(last.unwrap()), None, "a link opened it");
+            assert!(block(shown).is_some());
         });
     }
 }

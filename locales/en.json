@@ -789,7 +789,7 @@
   "logins.error.restart": "“{name}” changed while it was running, or couldn't be stopped. Restart cozzle to fill saved logins again",
   "logins.error.extension": "“{name}” needs your OK before saved logins are filled. Review it in Settings › Extensions. If you didn't add it, remove it and restart cozzle",
   "logins.error.scripted": "An agent ran `browser eval` on this page, so saved logins aren't filled here. Reload it first",
-  "logins.error.linked_scripted": "An agent ran a script in tab {tab}, which can read this page, so saved logins aren't filled here. Reload that tab first",
+  "logins.error.linked_scripted": "An agent ran a script in a page linked to this one, so saved logins aren't filled here. Close the pop-up, reload the page that opened it and open it again",
   "logins.error.totp_base32": "Two-factor secret isn't valid base32",
   "logins.error.totp_settings": "Invalid two-factor settings (digits or period)",
   "logins.field.note": "Note",

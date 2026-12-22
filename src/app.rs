@@ -5105,7 +5105,7 @@ impl CozzleApp {
             for (t, tab) in ws.tabs.iter().enumerate() {
                 if let Some(browser) = &tab.browser {
                     let in_view = self.is_shown(w, t);
-                    let panel = self.panel_over(w, t).and_then(|p| ws.tabs[p].browser.clone());
+                    let panel = self.panel_over(w, t).and_then(|p| ws.tabs[p].browser.as_ref()).map(Entity::downgrade);
                     browser.update(cx, |b, cx| {
                         b.set_is_panel(tab.leader.is_some(), cx);
                         b.set_panel(panel, cx);

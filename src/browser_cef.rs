@@ -95,7 +95,7 @@ impl Shared {
 fn may_load_resource(url: &str, root: Option<&str>) -> bool {
     let is_file = url.trim().get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
     !is_file
-        || (may_navigate(url, root, &super::Frame { main: false, source: None })
+        || (may_navigate(url, root, &super::Frame { main: false, ..Default::default() })
             && !leaves_folder(url, root))
 }
 
@@ -1408,7 +1408,7 @@ wrap_request_handler! {
             let url = request.map(|request| owned(&request.url())).unwrap_or_default();
             // The engine does not say which document started the navigation, so a `blob:` address
             // never opens in the top frame.
-            let target = super::Frame { main: is_main(&frame), source: None };
+            let target = super::Frame { main: is_main(&frame), ..Default::default() };
             let root = self.shared.root();
             // A frame's file is checked as a resource too, on the I/O thread.
             let leaves = url.starts_with("file:") && leaves_folder(&url, root.as_deref());

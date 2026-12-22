@@ -100,6 +100,7 @@ mod logins;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod login_vault;
 mod logins_view;
+mod linked_pages;
 mod lsp;
 mod media;
 mod media_edit;

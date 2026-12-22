@@ -118,7 +118,10 @@ unsafe extern "C-unwind" fn decide(
             let url: Option<Retained<NSURL>> = msg_send![&*request?, URL];
             url?.absoluteString().map(|u| u.to_string())
         });
-        Frame { main, source }
+        // WKNavigationTypeBackForward
+        const BACK_FORWARD: isize = 2;
+        let kind: isize = msg_send![action, navigationType];
+        Frame { main, source, is_new_window: target.is_none(), is_history: kind == BACK_FORWARD }
     };
     FRAME.with_borrow_mut(|f| *f = frame);
     if let Some(original) = DECIDE.get() {

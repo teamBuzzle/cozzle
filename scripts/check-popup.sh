@@ -174,6 +174,10 @@ until_state "page($popup).url == \"about:blank\"" "e: blanked by its page, it dr
 cli browser eval 'opener.location = "about:blank"; 1' --tab "$popup" > /dev/null 2>&1 || true
 until_state "page($page).url == \"about:blank\" and page($page).address == \"about:blank\"" "e: the page drops its own when the pop-up blanks it"
 
+page=$(new_page --focus)
+cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); 1' --tab "$page" > /dev/null
+until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
+
 # (f) Without the right panel the page reaches the corner where cards show.
 send "key cmd-alt-b"
 page=$(new_page --focus)

@@ -789,7 +789,7 @@
   "logins.error.restart": "“{name}”在运行时被更改或无法停止。请重启 cozzle 以重新填充已保存的登录信息",
   "logins.error.extension": "填写已保存的登录前，需要你允许“{name}”。请在“设置 › 扩展”中查看。如果不是你添加的，请移除并重新启动 cozzle",
   "logins.error.scripted": "代理在此页面运行过 `browser eval`，因此不会填写已保存的登录。请先重新加载",
-  "logins.error.linked_scripted": "代理在可读取此页面的标签页 {tab} 中运行过脚本，因此不会填写已保存的登录。请先重新加载该标签页",
+  "logins.error.linked_scripted": "代理在与此页面相连的页面中运行过脚本，因此不会填写已保存的登录。请关闭弹出窗口，重新加载打开它的页面，然后再次打开",
   "logins.error.totp_base32": "双重认证密钥不是有效的 base32",
   "logins.error.totp_settings": "双重认证设置无效（位数或周期）",
   "logins.field.note": "备注",
