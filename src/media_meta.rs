@@ -615,7 +615,8 @@ pub mod tests {
         let flat: String = (0..MAX_ATTRIBUTES).map(|n| format!(" a{n}=''")).collect();
         xmp((nested + &"</a>".repeat(MAX_NAMESPACES)).as_bytes());
         xmp(format!("<a{flat}/>").as_bytes());
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        // Far above what a busy machine needs: a run at the lowest priority took 20 s.
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     }
 
     #[test]
