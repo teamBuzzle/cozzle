@@ -385,4 +385,6 @@ Project documents: [Governance](GOVERNANCE.md), [Code of conduct](CODE_OF_CONDUC
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Every download also holds the licenses of the open source software in cozzle (`THIRD-PARTY-NOTICES.txt`).
+
+Claude Code, Codex and other product names are trademarks of their owners. cozzle is not affiliated with them.

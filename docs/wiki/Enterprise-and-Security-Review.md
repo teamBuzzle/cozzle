@@ -126,7 +126,7 @@ Example and the full reference: [For organizations](For-Organizations.md). Check
 | Sigstore signature | `SHA256SUMS.txt.sigstore.json`: the checksums are also signed keylessly with cosign by the release workflow's GitHub identity and recorded in the public Rekor transparency log | [Reliability and supply chain](Reliability-and-Supply-Chain.md) |
 | GitHub build provenance | A signed statement that each release file was built by this repository's release workflow | `gh attestation verify` |
 | SLSA Build Level 3 provenance | `cozzle-<tag>.intoto.jsonl` from the SLSA generic generator, a reusable workflow | `slsa-verifier` |
-| SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5, every Rust dependency with version, license and package URL, covered by the signed checksums | Release assets |
+| SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5, every Rust dependency with version, license and package URL and the code that is in no crate, covered by the signed checksums | Release assets |
 | Dependency policy | cargo-deny on every push and weekly: RustSec advisories, a license allowlist, crates.io only. The terminal engine is not a crate and is compared with its published security advisories in the same check. `osv-scanner.toml` lists the few transitive advisories with no fix upstream, each with a reason | [Reliability and supply chain](Reliability-and-Supply-Chain.md#dependency-rules)[^deny] |
 | Static analysis | CodeQL for the Rust code | [Reliability and supply chain](Reliability-and-Supply-Chain.md) |
 | OpenSSF Scorecard | Weekly score of the repository's practices, shown as a badge in the README | [Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) |
@@ -193,7 +193,9 @@ Roles, decisions, access continuity and the code of conduct: [GOVERNANCE.md](../
 
 ## License
 
-cozzle is under the [MIT License](../../LICENSE): internal or commercial use, changes and redistribution, with no fees and no copyleft. The condition is to keep the copyright and license notice. Dependencies must fit the license allowlist in `deny.toml` (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0), and the one exception is the embedded JetBrains Mono font under OFL-1.1.[^deny] Every file states its license under the [REUSE](https://reuse.software) rules, checked in CI. The per-dependency list with licenses is the SBOM attached to each release. Open source license compliance and security assurance practices are described in [docs/openchain](../openchain/PROGRAM.md).
+cozzle is under the [MIT License](../../LICENSE): internal or commercial use, changes and redistribution, with no fees and no copyleft. The condition is to keep the copyright and license notice. Dependencies must fit the license allowlist in `deny.toml` (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0), and the one exception is the embedded JetBrains Mono font under OFL-1.1.[^deny] Every file states its license under the [REUSE](https://reuse.software) rules, checked in CI. The per-dependency list with licenses is the SBOM attached to each release, and the full license texts are in `THIRD-PARTY-NOTICES.txt` in every download. Open source license compliance and security assurance practices are described in [docs/openchain](../openchain/PROGRAM.md).
+
+Claude Code, Codex and other product names are trademarks of their owners. cozzle is not affiliated with them.
 
 ## Known limitations
 

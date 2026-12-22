@@ -386,4 +386,6 @@ Buzzle チームは 2022 年 2 月から Buzzle を途切れなく開発・運�
 
 ## ライセンス
 
-MIT。[LICENSE](LICENSE) を参照してください。
+MIT。[LICENSE](LICENSE) を参照してください。cozzle に含まれるオープンソースソフトウェアのライセンスは、ダウンロードしたファイル内の `THIRD-PARTY-NOTICES.txt` にあります。
+
+Claude Code、Codex などの製品名は、それぞれの所有者の商標です。cozzle はこれらの所有者と提携関係にありません。

@@ -386,4 +386,6 @@ Documentos del proyecto: [Gobernanza](GOVERNANCE.md), [Código de conducta](CODE
 
 ## Licencia
 
-MIT. Consulta [LICENSE](LICENSE).
+MIT. Consulta [LICENSE](LICENSE). Cada descarga incluye también las licencias del software de código abierto que contiene cozzle (`THIRD-PARTY-NOTICES.txt`).
+
+Claude Code, Codex y otros nombres de productos son marcas de sus propietarios. cozzle no está afiliado a ellos.

@@ -386,4 +386,6 @@ cozzle은 터미널, 로그인된 브라우저, 인증 정보 바로 옆에서 �
 
 ## 라이선스
 
-MIT. [LICENSE](LICENSE)를 보세요.
+MIT. [LICENSE](LICENSE)를 보세요. cozzle에 든 오픈소스의 라이선스는 내려받은 파일 안의 `THIRD-PARTY-NOTICES.txt`에 있어요.
+
+Claude Code, Codex 등 제품 이름은 각 소유자의 상표예요. cozzle은 이들과 제휴 관계가 아니에요.

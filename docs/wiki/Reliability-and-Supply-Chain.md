@@ -87,6 +87,7 @@ main is protected: every change arrives through a pull request that a team membe
 Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
 
 - cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
+- Every archive, app bundle and package holds cozzle's `LICENSE` and `THIRD-PARTY-NOTICES.txt`, with the license texts and copyright lines of everything in it. `scripts/third-party-notices.py` writes the file from the locked dependencies and fails on a license `deny.toml` does not allow or a missing text. The build then opens each file it made and checks that both are there.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - `SHA256SUMS.txt` also has a keyless [Sigstore](https://docs.sigstore.dev) signature, `SHA256SUMS.txt.sigstore.json`, recorded in the public Rekor transparency log. Check it with [cosign](https://github.com/sigstore/cosign), then check the files against the checksums:
 
@@ -104,7 +105,7 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
     --provenance-path cozzle-v0.20.0.intoto.jsonl \
     --source-uri github.com/teamBuzzle/cozzle --source-branch main
   ```
-- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
+- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL, and the code that is in no crate, such as the terminal engine and the libraries inside it. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
 
 ### Reproducible builds
 

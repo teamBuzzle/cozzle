@@ -386,4 +386,6 @@ Projektdokumente: [Governance](GOVERNANCE.md), [Verhaltenskodex](CODE_OF_CONDUCT
 
 ## Lizenz
 
-MIT. Siehe [LICENSE](LICENSE).
+MIT. Siehe [LICENSE](LICENSE). Die Lizenzen der Open-Source-Software in cozzle liegen jedem Download bei (`THIRD-PARTY-NOTICES.txt`).
+
+Claude Code, Codex und andere Produktnamen sind Marken ihrer jeweiligen Inhaber. cozzle steht in keiner Verbindung zu ihnen.

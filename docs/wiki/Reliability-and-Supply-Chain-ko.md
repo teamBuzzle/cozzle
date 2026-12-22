@@ -87,6 +87,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 릴리스는 릴리스 워크플로가 태그된 커밋에서 macOS, Linux, Windows용으로 빌드해요.[^release]
 
 - 게시 전에 태그된 소스에서 cargo-deny를 다시 돌려요. 알려진 취약점이 있거나 `deny.toml` 규칙을 벗어난 의존성이 있으면 릴리스를 내지 않아요.
+- 모든 압축 파일, 앱, 패키지에 cozzle의 `LICENSE`와 `THIRD-PARTY-NOTICES.txt`가 들어 있어요. 고지 파일에는 그 안에 든 모든 소프트웨어의 라이선스 원문과 저작권자가 있어요. `scripts/third-party-notices.py`가 잠긴 의존성으로 만들고, `deny.toml`이 허용하지 않는 라이선스가 있거나 원문이 없으면 실패해요. 빌드는 완성된 파일을 열어 둘 다 있는지 확인해요.
 - `SHA256SUMS.txt`는 팀의 Ed25519 키로 서명되고, **지금 업데이트**와 설치 스크립트는 이와 맞지 않는 파일을 거부해요. [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명)을 보세요.
 - `SHA256SUMS.txt`에는 키 없는 [Sigstore](https://docs.sigstore.dev) 서명 `SHA256SUMS.txt.sigstore.json`도 있고, 공개 Rekor 투명성 로그에 기록돼요. [cosign](https://github.com/sigstore/cosign)으로 확인한 뒤 파일을 체크섬과 대조하세요.
 
@@ -104,7 +105,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
     --provenance-path cozzle-v0.20.0.intoto.jsonl \
     --source-uri github.com/teamBuzzle/cozzle --source-branch main
   ```
-- `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)이에요. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담아요. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패해요.
+- `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)이에요. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담고, 터미널 엔진과 그 안의 라이브러리처럼 크레이트가 아닌 코드도 담아요. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패해요.
 
 ### 재현 가능한 빌드
 

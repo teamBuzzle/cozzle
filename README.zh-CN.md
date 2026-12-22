@@ -386,4 +386,6 @@ Buzzle 团队自 2022 年 2 月起持续开发和运营 Buzzle，cozzle 就是�
 
 ## 许可证
 
-MIT。见 [LICENSE](LICENSE)。
+MIT。见 [LICENSE](LICENSE)。cozzle 所含开源软件的许可证在下载文件中的 `THIRD-PARTY-NOTICES.txt` 里。
+
+Claude Code、Codex 等产品名称是其各自所有者的商标。cozzle 与这些所有者没有关联。
