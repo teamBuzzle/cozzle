@@ -108,6 +108,8 @@ pub fn preload() {
     {
         clean_up(&profile);
     }
+    // Not earlier: it starts a thread, and none may exist while the library loads.
+    crate::cef_clones::sweep();
 }
 
 /// Whether engine objects may still be used.
@@ -479,7 +481,8 @@ fn close_pages(is_closed: impl Fn(Option<&str>) -> bool) -> bool {
 ///
 /// The engine's own `shutdown()` is not called. With this version it waits ten seconds for its
 /// network process, which does not end, and then its watchdog kills the app. The helpers end with
-/// the app either way.
+/// the app either way. The clone of the app that the engine would delete there goes at a later start
+/// (`cef_clones.rs`).
 pub fn shut_down() {
     if !running() {
         return;

@@ -24,6 +24,7 @@
 //! - `split-tab 탭id right|down` 탭 메뉴의 오른쪽·아래에 나눠 보기 누르기
 //! - `open-vault file` create or unlock the login vault (Windows and Linux) with the password in that file
 //! - `lock-vault` lock it
+//! - `ssh-row test|connect name` press that button in the login's row in Settings > SSH logins; `dump` has the results in `ssh_tests`
 //! - `save-login` press Save on the save bar of the browser tab in front
 //! - `dump-graph 경로` 보는 그래프 탭의 상태를 JSON으로 써 두기(화면을 찍지 않고 확인하려고)
 //! - `menu-pick 이름표` 열린 우클릭 메뉴에서 그 이름표의 항목 누르기
@@ -97,6 +98,7 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                                 #[cfg(debug_assertions)]
                                 {
                                     state["ext_agree"] = serde_json::json!(crate::extensions::agree_at());
+                                    state["ssh_tests"] = app.ssh_panel.read(cx).debug_tests();
                                 }
                                 state
                             })
@@ -205,6 +207,13 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                         eprintln!("open-vault: {:?}", opened.await);
                     }
                     Some("lock-vault") => crate::login_vault::shared().lock(),
+                    #[cfg(debug_assertions)]
+                    Some("ssh-row") => {
+                        let (action, name) = (words.get(1).copied().unwrap_or_default(), words.get(2..).unwrap_or_default().join(" "));
+                        let _ = this.update(cx, |app, cx| {
+                            app.ssh_panel.update(cx, |panel, cx| panel.debug_press(action, &name, cx));
+                        });
+                    }
                     Some("save-login") => {
                         let _ = this.update(cx, |app, cx| {
                             if let Some(browser) = app.active_browser() {

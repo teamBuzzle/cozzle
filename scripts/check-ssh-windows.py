@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -121,7 +122,12 @@ def setup():
     make_home()
     made = run(os.path.join(SSH, "ssh-keygen.exe"), "-q", "-t", "ed25519", "-N", PASSPHRASE, "-C", "test", "-f", P("key"))
     assert made.returncode == 0, made.stderr
-    shutil.copy(P("key.pub"), os.path.join(ETC, "cozzle_keys"))
+    made = run(os.path.join(SSH, "ssh-keygen.exe"), "-q", "-t", "ed25519", "-N", "", "-C", "open", "-f", P("open-key"))
+    assert made.returncode == 0, made.stderr
+    with open(os.path.join(ETC, "cozzle_keys"), "w") as keys:
+        for name in ("key.pub", "open-key.pub"):
+            with open(P(name)) as f:
+                keys.write(f.read())
 
 
 def make_home():
@@ -290,6 +296,105 @@ def watch_processes():
 # ---- the cases, in this order
 
 
+def row_test(name, choice=None):
+    "Presses Test in the row of a login in Settings, answers the card about the server's key, gives the row's result."
+    send("ssh-row test " + name)
+    if choice:
+        until(lambda: button(choice) or dump()["ssh_tests"][name] != "running", "Test ends or asks: " + name)
+        assert button(choice), f"{name}: no card about the key, the row says {dump()['ssh_tests'][name]!r}"
+        card(choice, "Trust the key of")
+
+    def ended():
+        state_now = dump()
+        assert not any(c["name"] == "ask-allow" for c in state_now["asks"]["corner"]), name + " asks again"
+        return state_now["ssh_tests"][name].replace("running", "")
+
+    return until(ended, "Test ends: " + name)
+
+
+def knows(host):
+    "The user's own known-hosts file, where ssh keeps it without a setting, has the key of the host."
+    file = os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")
+    return run(os.path.join(SSH, "ssh-keygen.exe"), "-F", f"[{host}]:{PORT}", "-f", file).returncode == 0
+
+
+def ssh_folder_users():
+    "Who the access list of the user's .ssh folder names, without the user, the system and the administrators."
+    script = ("$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+              "(Get-Acl -LiteralPath $env:SSH_FOLDER).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])"
+              " | ForEach-Object { $_.IdentityReference.Value }"
+              " | Where-Object { $_ -notin $me, 'S-1-5-18', 'S-1-5-32-544' }")
+    env = dict(os.environ, SSH_FOLDER=os.path.join(os.path.expanduser("~"), ".ssh"))
+    # The workflow's newer PowerShell names its own modules there, which this one cannot load.
+    env.pop("PSMODULEPATH", None)
+    done = run("powershell", "-NoProfile", "-Command", script, env=env)
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    return done.stdout.split()
+
+
+def first_contact():
+    "Test and Connect in Settings show the key of a server nobody trusted yet, and keep the answer"
+    with open(P("sshconfig")) as f:
+        config = f.read()
+    # The known-hosts files are where ssh has them without any setting.
+    with open(P("sshconfig"), "w") as f:
+        f.write(f'Host *\n  IdentityFile "{P("none")}"\n')
+    wrong = []
+    folder = os.path.join(os.path.expanduser("~"), ".ssh")
+    if os.path.isdir(folder):  # as on a new computer
+        shutil.rmtree(folder)
+    try:
+        add("first-pass", "127.0.0.3", secret=PASSWORD)
+        allowed("ssh", "add", "--name", "first-key", "--host", "127.0.0.4", "--port", PORT, "--user", USER, "--key", P("open-key"))
+        add("first-connect", "127.0.0.5", secret=PASSWORD)
+        for name, host in (("first-pass", "127.0.0.3"), ("first-key", "127.0.0.4")):
+            try:
+                said = row_test(name, "deny")
+                assert said.startswith("error: ") and not knows(host), (name, said)
+                assert row_test(name, "allow") == "ok" and knows(host), (name, dump()["ssh_tests"], knows(host))
+                assert row_test(name) == "ok", (name, dump()["ssh_tests"])
+            except Exception as error:  # the other login must be tried too
+                wrong.append(repr(error)[:600])
+        try:
+            before = count("Accepted password")
+            send("ssh-row connect first-connect")
+            card("allow", "Trust the key of")
+            until(lambda: count("Accepted password") > before, "Connect signs in")
+            assert knows("127.0.0.5"), "Connect did not keep the key"
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        # A key that can't be kept: the sign-in goes on, and the row says so.
+        known = os.path.join(folder, "known_hosts")
+        try:
+            allowed("ssh", "add", "--name", "first-unsaved", "--host", "127.0.0.6", "--port", PORT, "--user", USER, "--key", P("open-key"))
+            os.chmod(known, stat.S_IREAD)
+            said = row_test("first-unsaved", "allow")
+            assert said.startswith("ok, ") and "saved" in said and not knows("127.0.0.6"), said
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        finally:
+            if os.path.exists(known):
+                os.chmod(known, stat.S_IREAD | stat.S_IWRITE)
+        try:
+            others = ssh_folder_users()
+            assert not others, f"others may open the .ssh folder: {others}"
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        host_key("cozzle_host_b")
+        try:
+            for name in ("first-pass", "first-key"):
+                said = row_test(name)
+                assert said.startswith("error: "), (name, "took a changed key", said)
+        except Exception as error:
+            wrong.append(repr(error)[:600])
+        finally:
+            host_key("cozzle_host_a")
+    finally:
+        with open(P("sshconfig"), "w") as f:
+            f.write(config)
+    assert not wrong, wrong
+
+
 def password():
     "a saved password signs in by itself; the list shows no secret"
     add("pass", "127.0.0.1", secret=PASSWORD)
@@ -401,6 +506,24 @@ def wrong_password():
     press(size["width"] / 2, size["height"] / 2, PASSWORD + "\n")
     signed_in(tab)
     assert PASSWORD not in read(tab), "the typed password shows"
+
+
+def sftp_only():
+    "Test tells a server that allows only SFTP from one with a shell, and a wrong password is still tried once"
+    def access(name):
+        return next(line for line in cli("ssh", "list").splitlines() if line.strip().startswith(name + ","))
+
+    add("only-sftp", "127.0.0.7", secret=PASSWORD)
+    assert row_test("only-sftp", "allow") == "ok", dump()["ssh_tests"]
+    assert "sftp-only" in access("only-sftp"), access("only-sftp")
+    # The default shell of this server is bash. `first_contact` tested it.
+    assert "shell-and-sftp" in access("first-pass"), access("first-pass")
+    allowed("ssh", "edit", "only-sftp", "--password-stdin", stdin=WRONG)
+    assert "null" in access("only-sftp"), access("only-sftp")
+    before = count("Failed password")
+    assert row_test("only-sftp", "allow").startswith("error: ")
+    assert count("Failed password") == before + 1, count("Failed password") - before
+    allowed("ssh", "remove", "only-sftp")
 
 
 def key():
@@ -685,8 +808,8 @@ def page():
     return (found or [{}])[0], state
 
 
-def press(x, y, keys):
-    "Clicks in the app's window and types, as the system's own input: a page trusts only that."
+def app_window():
+    "The app's window and the width of its content in pixels."
     user32 = ctypes.windll.user32
     user32.SetProcessDPIAware()
     windows = []
@@ -703,6 +826,36 @@ def press(x, y, keys):
 
     user32.EnumWindows(each, 0)
     _, width, window = max(windows, key=lambda w: w[0])
+    return window, width
+
+
+def web_views():
+    "Where the system shows a web view in the app's window: [x, y, width, height] in the app's units."
+    user32 = ctypes.windll.user32
+    window, width = app_window()
+    scale = width / dump()["window"]["width"]
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(child, name, 64)
+        if name.value == "WRY_WEBVIEW" and user32.IsWindowVisible(child):
+            area = wintypes.RECT()
+            user32.GetWindowRect(child, ctypes.byref(area))
+            at = wintypes.POINT(area.left, area.top)
+            user32.ScreenToClient(window, ctypes.byref(at))
+            found.append([round(v / scale) for v in (at.x, at.y, area.right - area.left, area.bottom - area.top)])
+        return True
+
+    user32.EnumChildWindows(window, each, 0)
+    return found
+
+
+def press(x, y, keys):
+    "Clicks in the app's window and types, as the system's own input: a page trusts only that."
+    user32 = ctypes.windll.user32
+    window, width = app_window()
     user32.SetForegroundWindow(window)
     time.sleep(1)
     scale = width / dump()["window"]["width"]
@@ -765,6 +918,43 @@ def page_loads():
     shows("Not here", "goto", site + "/missing")
     fails_with("goto", "http://127.0.0.1:1/")
     fails_with("goto", "http://no-such-host.invalid/")
+
+
+def closed_tab():
+    "the page of a tab closed while a command runs in it leaves the window"
+    def in_view(*tabs):
+        "The app shows the pages of `tabs`, and the system shows the web views of the shown pages and no other."
+        pages = {str(t["id"]): t["page"]["bounds"] for t in dump()["tabs"] if t.get("page") and t["page"]["shown"]}
+        views = web_views()
+        say("  web views:", views, "| pages:", pages)
+        return pages.keys() >= set(tabs) and len(views) == len(pages) and all(
+            abs(a - b) <= 2 for view, page in zip(sorted(views), sorted(pages.values())) for a, b in zip(view, page))
+
+    site = state["site"]
+    first = opened(allowed("browser", "open", site + "/again", "--new", "--focus"))
+    until(lambda: in_view(first), "the first page", 20)
+    second = opened(allowed("browser", "open", site + "/missing", "--new", "--split"))
+    until(lambda: in_view(first, second), "a page in each pane", 20)
+    waiting = cli("browser", "wait", "#never", "--timeout", "90000", "--tab", first, wait=False)
+    try:
+        time.sleep(3)
+        cli("tab", "select", first)
+        send("key ctrl-shift-w")  # as the user closes it
+        until(lambda: first not in [str(t["id"]) for t in dump()["tabs"]], "the tab closes", 20)
+        code, out = answered("tab", "close", first)
+        assert code, ("a closed tab closed again", out)
+        cli("tab", "select", second)
+        allowed("browser", "device", "mobile", "--tab", second)
+        for _ in range(2):
+            allowed("browser", "screenshot", "--full", "--tab", second)
+        until(lambda: in_view(second), "no web view but those of the pages in view", 20)
+        assert waiting.poll() is None, "the command ended, so nothing held the closed page"
+    finally:
+        waiting.kill()
+        allowed("browser", "device", "fit", "--tab", second)
+        # The next cases use the page in view, so there must be one pane again.
+        allowed("tab", "close", second)
+    until(lambda: len(web_views()) == 1 and web_views()[0][3] > 400, "one pane again", 20)
 
 
 def save_bar():
@@ -837,7 +1027,7 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (password, files, locked_files, second, sftp, files_tab, wrong_password, key, changed_key, browser_login, page_loads, save_bar, named_session, second_app, restart, restored,
+    for case in (first_contact, password, files, locked_files, second, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
                  forged_extension, blocking_rules, changed_while_closed):
         try:
             case()

@@ -326,8 +326,9 @@ cozzle browser login never [--site <origin> [--off]]  # 로그인 저장을 묻�
 ### SSH 로그인
 
 ```
-cozzle ssh list                         # 이름·호스트·포트·사용자·방법. 비밀값은 없음
+cozzle ssh list                         # 이름·호스트·포트·사용자·방법·access. 비밀값은 없음
 cozzle ssh open <이름> [--sftp | --remote-workspace] [--focus]
+cozzle ssh test <이름>
 cozzle ssh ls <이름> [경로]
 cozzle ssh get <이름> <원격 경로> [폴더] [--replace | --keep-both]
 cozzle ssh put <이름> <파일이나 폴더> [원격 폴더] [--replace | --keep-both]
@@ -338,14 +339,23 @@ cozzle ssh remove <이름>
 ```
 
 - `open`은 부른 탭의 워크스페이스에 터미널(또는 `sftp`) 탭을 열고 `id`를 출력해요. `--remote-workspace`를 주면 서버의 원격 워크스페이스에 터미널을 열어요. 그 워크스페이스에서는 파일 목록·검색·Git을 쓸 수 있어요. 로그인은 cozzle이 하고, 명령은 비밀값을 돌려주지 않아요.
+- `test`는 로그인해 보고 서버가 허용하는 것을 `access`로 출력해요. [설정](Settings-ko.md#테스트가-확인하는-것)의 **테스트**와 같은 일을 해요. 서버 키를 저장하지 못했으면 `warning`도 출력해요. `list`는 로그인마다 마지막 `access`를 출력해요. cozzle을 켠 뒤 아직 알아내지 못했으면 null이에요.
+
+| `access` | 뜻 |
+|---|---|
+| `shell-and-sftp` | 터미널과 파일을 모두 쓸 수 있어요 |
+| `sftp-only` | 파일만 쓸 수 있어요. `open`은 그래도 터미널을 열지만 서버가 바로 끝내요. `ls`, `get`, `put`을 쓰세요 |
+| `shell-only` | 터미널만 쓸 수 있어요 |
+| `sftp-shell-unclear` | 파일은 쓸 수 있고 셸은 답이 없어요. 이유는 cozzle이 알 수 없어요 |
+
 - `ls`, `get`, `put`은 [파일 탭](Workspaces-and-Tabs-ko.md#서버-파일-주고받기)에서 SFTP로 돌아요. 진행을 지켜보고 멈출 수 있어요. 카드에는 서버와 두 경로, 이미 있는 파일을 어떻게 하는지가 나와요. `--replace`나 `--keep-both`가 없으면 `get`과 `put`은 같은 이름이 있을 때 멈춰요.
 - `put`은 워크스페이스 폴더 안에서만 읽어요. `get`도 그 안에 쓰고, 명령에 워크스페이스 밖 절대 경로를 줄 때만 밖에 써요. 어느 쪽도 `.git` 폴더는 건드리지 않아요. 빈칸이 있는 경로는 따옴표로 감싸요. `~/`는 서버의 홈 폴더예요.
 - 절대 경로를 주면 `get`은 임시 폴더처럼 워크스페이스 밖 폴더에 저장해요. 이때 카드에 **워크스페이스 밖에 저장해요**가 나오고, 링크를 모두 따라간 실제 폴더가 보여요. 밖에서는 `--replace`를 쓸 수 없어서 있던 파일을 바꾸지 않아요. 복사를 시작하기 전에 폴더가 바뀌면 명령을 멈춰요.
 - 로컬 폴더는 미리 있어야 해요. `get`은 폴더를 만들지 않아요. 오류에는 없는 경로와 그 경로가 로컬인지 서버인지가 나와요.
 - `get`과 `put`은 `path`, `files` 개수, `bytes`, 건너뛴 항목(`skipped`)을 출력해요.
-- **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `ls`, `get`, `put`, `add`, `edit`, `remove`는 항상 나에게 물어요.
+- **에이전트가 로그인 정보를 쓸 때 묻기**를 꺼도 `open`, `test`, `ls`, `get`, `put`, `add`, `edit`, `remove`는 항상 나에게 물어요.
 - 원격 워크스페이스의 `tab new`나 `tab select`처럼 저장한 로그인을 시작하는 다른 명령도 똑같이 물어요.
-- Linux와 Windows에서 로그인 정보가 잠겨 있으면, 비밀값을 저장한 로그인의 `open`, `ls`, `get`, `put`은 카드 없이 바로 "로그인 정보가 잠겨 있어요"로 멈춰요. 설정 → 터미널 → **SSH 로그인**에서 잠금을 풀고 명령을 다시 실행해요.
+- Linux와 Windows에서 로그인 정보가 잠겨 있으면, 비밀값을 저장한 로그인의 `open`, `test`, `ls`, `get`, `put`은 카드 없이 바로 "로그인 정보가 잠겨 있어요"로 멈춰요. 설정 → 터미널 → **SSH 로그인**에서 잠금을 풀고 명령을 다시 실행해요.
 - `--key`와 함께 쓰면 `--password-stdin`은 키의 암호 문구예요. 인자로 준 비밀값은 거절해요.
 - 호스트, 포트, 사용자, 로그인 방법을 바꾸면 비밀값을 다시 줘야 해요.
 - 컨테이너에서는 `cozzle ssh`를 쓸 수 없어요.[^ssh-auth]

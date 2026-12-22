@@ -47,6 +47,14 @@ impl KnownHosts {
         if lines.is_empty() {
             return Ok(());
         }
+        // On a new computer the user's `.ssh` folder is not there yet. ssh makes that one only, too.
+        if let Some(dir) = to.parent().filter(|dir| dir.ends_with(".ssh") && !dir.exists()) {
+            #[cfg_attr(windows, allow(unused_mut))]
+            let mut make = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+            make.create(dir)?;
+        }
         // A last line without its end would run into the new one.
         let ends = std::fs::read(to).ok().is_none_or(|had| had.is_empty() || had.ends_with(b"\n"));
         let mut file = std::fs::OpenOptions::new().append(true).create(true).open(to)?;
@@ -332,6 +340,17 @@ mod tests {
         std::fs::write(&mine, format!("other {B}")).unwrap();
         known.copy_accepted(&print(A), &mine).unwrap();
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), format!("other {B}\n|1|x=|y= {A}\n"));
+        // The first server on a new computer: ssh's folder is made, any other is not.
+        let first = dir.join(".ssh").join("known_hosts");
+        known.copy_accepted(&print(A), &first).unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), format!("|1|x=|y= {A}\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(first.parent().unwrap()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "only the user's");
+        }
+        assert!(known.copy_accepted(&print(A), &dir.join("gone").join("known_hosts")).is_err());
         known.copy_accepted("SHA256:none", &mine).unwrap();
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), format!("other {B}\n|1|x=|y= {A}\n"), "nothing accepted");
         drop(known);

@@ -522,18 +522,19 @@ fn remove_now(gone: &SshLogin) -> Result<(), String> {
     Ok(())
 }
 
-/// The list for agents: no secret, and not the key's path.
+/// The list for agents: no secret, and not the key's path. `access` is null until something found it out.
 pub fn list_json() -> Value {
     let item = |l: &SshLogin| {
-        json!({ "name": l.name, "host": l.host, "port": l.port, "user": l.user, "method": l.method.id(), "jump": l.jump })
+        let access = crate::ssh_kind::known(l).map(crate::ssh_kind::Kind::id);
+        json!({ "name": l.name, "host": l.host, "port": l.port, "user": l.user, "method": l.method.id(), "jump": l.jump, "access": access })
     };
     Value::Array(load().iter().map(item).collect())
 }
 
-/// `ssh` with the config file the user's ssh reads. Debug builds can name another file, so tests never
-/// read the real one.
+/// `ssh` with the config file the user's ssh reads. Tests and debug builds can name another file, so tests
+/// never read the real one.
 pub fn config_args() -> Vec<String> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     if let Ok(file) = std::env::var("COZZLE_SSH_CONFIG") {
         return vec!["-F".into(), file];
     }

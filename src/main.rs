@@ -52,6 +52,8 @@ mod browser_world_win;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod browser_world_gtk;
 #[cfg(chromium)]
+mod cef_clones;
+#[cfg(chromium)]
 mod cef_runtime;
 #[cfg(chromium)]
 mod cef_store;
@@ -136,6 +138,7 @@ mod sftp_session;
 mod sftp_transfer;
 mod sftp_view;
 mod ssh_auth;
+mod ssh_kind;
 mod ssh_known;
 mod ssh_logins;
 mod ssh_logins_view;
@@ -146,6 +149,8 @@ mod syntax;
 mod term_activity;
 #[cfg(test)]
 mod test_home;
+#[cfg(all(test, unix))]
+mod test_sshd;
 #[cfg(debug_assertions)]
 mod test_input;
 mod theme;

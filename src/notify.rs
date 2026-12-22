@@ -36,6 +36,8 @@ pub enum Target {
     Update,
     /// Shows this file or folder in the file manager.
     Reveal(PathBuf),
+    /// The files of the saved SSH login `user@host:port`, in a new tab that signs in.
+    ServerFiles(String),
 }
 
 /// 누른 운영체제 알림. `alert`는 이번 실행에서 낸 알림일 때만 그 번호가 온다.
@@ -97,6 +99,9 @@ fn encode(launch: &str, alert: u64, target: Option<&Target>) -> String {
         Some(Target::Logins(path)) => ("logins", path.to_string_lossy().into_owned()),
         Some(Target::Update) => ("update", String::new()),
         Some(Target::Reveal(path)) => ("reveal", path.to_string_lossy().into_owned()),
+        // This text comes back from outside the app, also from notifications of an earlier run, so it must not
+        // sign in anywhere. A click in the window's own list does.
+        Some(Target::ServerFiles(_)) => ("", String::new()),
     };
     format!("{launch}\n{alert}\n{kind}\n{value}")
 }
@@ -979,6 +984,14 @@ mod tests {
         assert_eq!(decode(&encode("L", 1, Some(&target)), "L").target, Some(target));
         // A path target without a path goes nowhere.
         assert_eq!(decode("L\n1\nreveal\n", "L").target, None);
+    }
+
+    /// The click comes from outside the app and would sign in.
+    #[test]
+    fn a_system_notification_never_opens_server_files() {
+        let target = Target::ServerFiles("me@box.test:22".into());
+        let click = decode(&encode("L", 1, Some(&target)), "L");
+        assert_eq!((click.alert, click.target), (Some(1), None));
     }
 
     #[test]

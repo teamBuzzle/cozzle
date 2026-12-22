@@ -10,6 +10,8 @@
 #     (d) 부모가 끝나 남은 시험용 터미널 호스트(이 저장소의 target/ 아래 cozzle-cli)와 웹 서버를 끈다.
 #         사용자가 설치한 cozzle과 그 호스트는 경로가 달라 걸리지 않는다.
 #     (e) /tmp·$TMPDIR의 하루 넘은 cozzle 시험 부산물(cozzle-*, 시험 스크립트의 임시 폴더)을 지운다.
+#     (f) Deletes the clones the Chromium engine left of test apps (bundle id test.cozzle.*) that no process
+#         uses. The installed app cleans up its own (src/cef_clones.rs).
 set -eu
 
 yes=
@@ -18,7 +20,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1 ;;
     --max-gb) max_gb=$2; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "clean-dev: 모르는 인자 $1" >&2; exit 2 ;;
   esac
   shift
@@ -141,5 +143,18 @@ for d in /tmp "$tmpdir"; do
 done | sort -u | while read -r f; do
   act "$f" rm -rf "$f"
 done
+
+echo "[f] engine clones of test apps"
+if temp=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null); then
+  for clone in "$(dirname "$temp")"/X/test.cozzle.*.code_sign_clone/code_sign_clone.??????; do
+    # A real folder of this user, and not a new one: an app may be starting right now.
+    [ ! -L "${clone%/*}" ] || continue
+    [ -n "$(find "$clone" -maxdepth 0 -type d -user "$me" -mmin +1 2>/dev/null)" ] || continue
+    # The app that made the clone runs this very file. Anything lsof prints, also an error, keeps the clone.
+    program=$(echo "$clone"/*/Contents/MacOS/cozzle)
+    [ -f "$program" ] && [ -z "$(lsof -t -- "$program" 2>&1)" ] || continue
+    act "$clone" rm -rf "$clone"
+  done
+fi
 
 [ -n "$yes" ] || echo "보이기만 했습니다. 지우려면 --yes를 붙입니다."

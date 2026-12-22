@@ -11,6 +11,7 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::logins;
 use crate::logins_view::{Unlock, UsesStore, chip, muted};
+use crate::ssh_kind;
 use crate::ssh_logins::{self, Method, SshLogin};
 use crate::theme;
 
@@ -43,7 +44,9 @@ struct Form {
 
 enum TestState {
     Running,
-    Done(Result<(), String>),
+    /// What to add to "Sign-in works", if anything, or why it failed. What the server allows is in `ssh_kind`,
+    /// where a terminal can correct it.
+    Done(Result<Option<&'static str>, String>),
 }
 
 #[derive(Default)]
@@ -242,7 +245,7 @@ impl SshPanel {
         });
     }
 
-    /// Signs in once in the background and shows the result in the row.
+    /// Signs in in the background, finds out what the server allows and shows the result in the row.
     fn test(&mut self, login: SshLogin, cx: &mut Context<Self>) {
         if matches!(self.tests.get(&login.name), Some(TestState::Running)) {
             return;
@@ -252,13 +255,37 @@ impl SshPanel {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { crate::ssh_auth::test(&login) }).await;
             this.update(cx, |this, cx| {
-                this.tests.insert(name, TestState::Done(result));
+                this.tests.insert(name, TestState::Done(result.map(|tested| tested.warning)));
                 cx.notify();
             })
             .ok();
         })
         .detach();
         cx.notify();
+    }
+
+    /// Presses `test` or `connect` in the row of the login `name` (`test_input`).
+    #[cfg(debug_assertions)]
+    pub fn debug_press(&mut self, action: &str, name: &str, cx: &mut Context<Self>) {
+        let login = ssh_logins::load().into_iter().find(|l| l.name == name);
+        match (action, login) {
+            ("test", Some(login)) => self.test(login, cx),
+            ("connect", Some(login)) => cx.emit(SshAction::Connect(login)),
+            _ => eprintln!("ssh-row: no {action} {name}"),
+        }
+    }
+
+    /// The result each row shows, by login name: "running", "ok" or the error. What the server allows is in
+    /// `cozzle ssh list`.
+    #[cfg(debug_assertions)]
+    pub fn debug_tests(&self) -> serde_json::Value {
+        let text = |state: &TestState| match state {
+            TestState::Running => "running".to_owned(),
+            TestState::Done(Ok(None)) => "ok".to_owned(),
+            TestState::Done(Ok(Some(warning))) => format!("ok, {warning}"),
+            TestState::Done(Err(error)) => format!("error: {error}"),
+        };
+        self.tests.iter().map(|(name, state)| (name.clone(), text(state).into())).collect::<serde_json::Map<_, _>>().into()
     }
 
     fn row_actions(&self, i: usize, login: &SshLogin, cx: &Context<Self>) -> Div {
@@ -307,14 +334,22 @@ impl SshPanel {
         if !login.jump.is_empty() {
             detail.push(crate::i18n::tr_args("ssh.via", &[("host", &login.jump)]));
         }
-        let test = self.tests.get(&login.name).map(|state| match state {
-            TestState::Running => muted(tr("ssh.testing")),
-            TestState::Done(Ok(())) => muted(tr("ssh.test_ok")).text_color(theme::added()),
-            TestState::Done(Err(error)) => {
+        let works = |kind: Option<ssh_kind::Kind>, warning: Option<&'static str>| {
+            let words = [Some(tr("ssh.test_ok")), kind.map(ssh_kind::Kind::label), warning];
+            let color = if warning.is_some() { theme::modified() } else { theme::added() };
+            muted(words.into_iter().flatten().collect::<Vec<_>>().join(" · ")).text_color(color)
+        };
+        let kind = ssh_kind::known(login);
+        let test = match self.tests.get(&login.name) {
+            Some(TestState::Running) => Some(muted(tr("ssh.testing"))),
+            Some(TestState::Done(Ok(warning))) => Some(works(kind, *warning)),
+            Some(TestState::Done(Err(error))) => {
                 let text = if error.is_empty() { tr("remote.error.connect").into() } else { error.clone() };
-                muted(text).text_color(theme::deleted())
+                Some(muted(text).text_color(theme::deleted()))
             }
-        });
+            // A terminal that ended at once found it out.
+            None => kind.map(|kind| works(Some(kind), None)),
+        };
         div()
             .flex()
             .flex_wrap()

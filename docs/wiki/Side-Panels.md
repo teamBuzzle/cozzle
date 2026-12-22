@@ -345,6 +345,7 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 | A terminal that exited abnormally, a file action that failed | That workspace |
 | Project settings that cozzle ignored or could not save | Settings |
 | A new version, an update that failed | The update card |
+| A server that allows only SFTP | A new Files tab on that server. The operating system notification only opens cozzle |
 
 - A row you can click shows a pointer and a hover color. Other rows, such as **Test notification**, have neither.
 - If the tab or workspace is closed, the row shows **Tab closed** or **Already closed** and you cannot click it.

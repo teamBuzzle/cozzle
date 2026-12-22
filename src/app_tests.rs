@@ -1,7 +1,7 @@
 //! Behavior of the main window through its shortcuts, menus and CLI: tabs, workspaces, panels, the
 //! command palette, the file list, editor tabs, alerts and the saved session.
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 
 use super::test_ui::{self, AppWindow};
 use super::{FileEdit, Panel, RenamePlace, TabKind};
@@ -751,4 +751,17 @@ fn a_close_that_waits_for_saves_says_so_and_heeds_what_changed(cx: &mut TestAppC
     pass(cx, 1100);
     assert!(!app.read(cx, |a, _| a.quitting));
     assert!(cx.has_pending_prompt() || app.read(cx, |a, _| a.close_prompt.is_some()), "asks about it");
+}
+
+/// What `show_active_browser` hides each frame. Tests have no web view, so plain entities stand in for pages.
+#[gpui_kit::test]
+fn the_page_of_a_closed_tab_is_found_while_a_command_holds_it(cx: &mut TestAppContext) {
+    let (open, held, gone) = cx.update(|cx| (cx.new(|_| ()), cx.new(|_| ()), cx.new(|_| ())));
+    let mut pages = vec![open.downgrade(), held.downgrade(), gone.downgrade()];
+    cx.update(|_| drop(gone));
+    let tabs = [open.entity_id()];
+    assert_eq!(super::closed_pages(&mut pages, &tabs), std::slice::from_ref(&held));
+    assert_eq!(pages.len(), 2, "a page that is gone is forgotten");
+    cx.update(|_| drop(held));
+    assert!(super::closed_pages(&mut pages, &tabs).is_empty());
 }
