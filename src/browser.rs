@@ -1207,9 +1207,6 @@ impl Links {
         let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
         let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
         let (page, moving) = (self.page.clone(), self.page.clone());
-        // A move in the history can bring an old document back, and only the request for it says so.
-        let from_history = Rc::new(Cell::new(false));
-        let asked_history = from_history.clone();
         #[cfg(not(script_world))]
         let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
         // The web view's own message channel: everything without script worlds, the page world's
@@ -1294,13 +1291,7 @@ impl Links {
                 nav_marks.navigating();
                 // A frame that moves and a new window leave the document in place.
                 if frame.main && !frame.is_new_window {
-                    moving.allow_move();
-                    match frame.kind {
-                        MoveKind::History => asked_history.set(true),
-                        // No login is filled while it loads, also when an older request still arrives.
-                        MoveKind::Reload => asked_history.set(false),
-                        MoveKind::Other => {}
-                    }
+                    moving.allow_move(frame.is_history);
                 }
                 notices.try_send(Notice::Moved).ok();
                 true
@@ -1311,7 +1302,7 @@ impl Links {
                     // A new document: counted here, synchronously, so no fill can slip between.
                     #[cfg(not(script_world))]
                     load_marks.committed();
-                    page.new_document(from_history.take());
+                    page.new_document();
                     loads.try_send(Notice::Committed).ok();
                 }
                 // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
@@ -1396,12 +1387,12 @@ fn watch_page(webview: &objc2::runtime::AnyObject, links: &Links) -> crate::brow
         }
     });
     let weak = objc2::rc::Weak::from_retained(&webview.retain());
-    let (marked, loading) = (weak.clone(), weak.clone());
+    let (marked, moving) = (weak.clone(), weak.clone());
     links.page.attach(crate::linked_pages::Engine {
         address: Box::new(move || {
             weak.load().and_then(|webview| crate::browser_nav::committed_url(&webview)).unwrap_or_default()
         }),
-        is_loading: Box::new(move || loading.load().is_some_and(|webview| is_loading(&webview))),
+        is_moving: Box::new(move || moving.load().is_some_and(|webview| crate::browser_nav::is_moving(&webview))),
         mark_agent: Box::new(move |script| {
             if let Some(webview) = marked.load() {
                 drop(run_script_in(&webview, &agent_mark_script(script)));
@@ -2325,7 +2316,9 @@ impl Browser {
                 #[cfg(chromium)]
                 PageView::Chromium(page) => return page.loading(),
             };
-            is_loading(&webview)
+            // SAFETY: WKWebView의 isLoading 속성이다.
+            let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![&*webview, isLoading] };
+            loading.as_bool()
         }
         // WebKitGTK says so itself, from the request on.
         #[cfg(target_os = "linux")]
@@ -2374,16 +2367,12 @@ impl Browser {
         receiver
     }
 
-    /// Ends a linked page together with its tab. The last frame that was drawn can hold the web view for longer, and
-    /// until it goes the page runs on and the pages linked to it see it as open.
+    /// Ends a linked page together with its tab (`browser_popup::Registered`).
     pub fn end_linked_page(&mut self, cx: &App) {
         #[cfg(target_os = "macos")]
-        if self.page.is_linked()
-            && let Some(registered) = self.registered.take()
-            && let Some(webview) = self.native_view(cx)
-        {
+        if self.page.is_linked() {
             crate::js_dialogs::forget(self.webview_ptr(cx));
-            registered.end(&webview);
+            drop(self.registered.take());
         }
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
@@ -3504,6 +3493,7 @@ impl Browser {
             "panel": self.is_panel,
             "header": crate::linked_pages::shown_origin(&self.url(cx)),
             "near_script": self.page.is_near_script(),
+            "moving": self.page.is_moving(),
             "on_top": self.is_on_top_at_center(cx),
             "under_overlay": self.is_under_overlay(cx),
         })
@@ -4583,13 +4573,6 @@ fn toolbar_button(
                 .text_color(theme::text_secondary()),
         )
         .children(hints.and_then(|held| key_badge(label, held)))
-}
-
-#[cfg(target_os = "macos")]
-fn is_loading(webview: &objc2::runtime::AnyObject) -> bool {
-    // SAFETY: a property of WKWebView, read on the main thread.
-    let loading: objc2::runtime::Bool = unsafe { objc2::msg_send![webview, isLoading] };
-    loading.as_bool()
 }
 
 /// Runs JavaScript in the page of `webview` and answers with its result as JSON text. The web view library panics,
@@ -5931,16 +5914,8 @@ pub struct Frame {
     /// Address of the document that started the navigation, if known.
     pub source: Option<String>,
     pub is_new_window: bool,
-    pub kind: MoveKind,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub enum MoveKind {
     /// Back or forward, also by a script of the page.
-    History,
-    Reload,
-    Other,
+    pub is_history: bool,
 }
 
 /// Unknown counts as a top-level navigation with no known starter, the strictest case.
@@ -5950,7 +5925,7 @@ impl Default for Frame {
             main: true,
             source: None,
             is_new_window: false,
-            kind: MoveKind::Other,
+            is_history: false,
         }
     }
 }
@@ -6555,12 +6530,12 @@ mod tests {
 
         let shop = Page::new();
         let popup = shop.open(true, true);
-        let script = shop.start_script().ok().expect("nothing was filled");
+        let script = shop.start_script().expect("nothing was filled");
         let (sender, answer) = channel();
         drop(sender);
         assert_eq!(smol::block_on(script_answer(answer, script, never())), None, "the page is gone");
         assert!(!is_busy(&popup));
-        let script = shop.start_script().ok().expect("nothing was filled");
+        let script = shop.start_script().expect("nothing was filled");
         let (sender, answer) = channel();
         smol::block_on(async {
             let mut waits = std::pin::pin!(script_answer(answer, script, async {}));
@@ -6574,7 +6549,7 @@ mod tests {
         for (text, is_on_record) in [(Some(failed), false), (Some(filled), true), (None, true)] {
             let shop = Page::new();
             let popup = shop.open(true, true);
-            let fill = popup.start_fill().ok().expect("no script ran");
+            let fill = popup.start_fill().expect("no script ran");
             let (sender, answer) = channel();
             if let Some(text) = text {
                 sender.try_send(text.into()).expect("room for one");

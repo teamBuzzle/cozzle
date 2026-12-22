@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool, Sel};
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{Message as _, msg_send, sel};
 use objc2_foundation::{NSNumber, NSString};
 use objc2_web_kit::WKWebViewConfiguration;
@@ -23,10 +23,19 @@ thread_local! {
     static VIEWS: RefCell<HashMap<usize, Rc<View>>> = RefCell::default();
     /// Web views whose page called `window.close()`, until another one gets the address.
     static CLOSED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-    /// When the user last chose "Open Link in New Window" in the menu of a page.
-    static MENU_PICK: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The web view whose menu opened last.
+    static MENU_PAGE: Cell<Option<usize>> = const { Cell::new(None) };
+    /// In which web view, and when, the user last chose one of `OPENS_WINDOW`.
+    static MENU_PICK: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
 }
 
+/// The entries of a page's menu that open a new window.
+const OPENS_WINDOW: &[&str] = &[
+    "WKMenuItemIdentifierOpenLinkInNewWindow",
+    "WKMenuItemIdentifierOpenImageInNewWindow",
+    "WKMenuItemIdentifierOpenMediaInNewWindow",
+    "WKMenuItemIdentifierOpenFrameInNewWindow",
+];
 /// The new window comes this soon after the choice in the menu.
 const MENU_WAIT: Duration = Duration::from_secs(2);
 
@@ -61,24 +70,12 @@ pub struct NewPage {
     pub config: Retained<WKWebViewConfiguration>,
 }
 
-/// Keeps a page known while its tab is open.
+/// Keeps a page known while its tab is open. Dropping it ends a linked page at once: the last frame that was drawn can
+/// hold the web view for longer, and until it goes the page runs on and the pages linked to it see it as open.
 pub struct Registered {
     key: usize,
     page: Rc<Page>,
-}
-
-impl Registered {
-    /// Ends the page together with its tab.
-    pub fn end(self, webview: &AnyObject) {
-        // SAFETY: private, so asked for first. WebKit does the same when it frees a web view.
-        unsafe {
-            let can_close: Bool = msg_send![webview, respondsToSelector: sel!(_close)];
-            if can_close.as_bool() {
-                let _: () = msg_send![webview, _close];
-                self.page.end();
-            }
-        }
-    }
+    webview: Weak<AnyObject>,
 }
 
 impl Drop for Registered {
@@ -87,6 +84,25 @@ impl Drop for Registered {
         // Dropped after the borrow ends.
         let _gone = VIEWS.with_borrow_mut(|views| views.remove(&self.key));
         crate::browser_nav::forget(self.key);
+        let is_gone = match self.webview.load() {
+            Some(webview) => self.page.is_linked() && close_page(&webview),
+            None => true,
+        };
+        if is_gone {
+            self.page.end();
+        }
+    }
+}
+
+/// Ends the page of `webview`. False when this system cannot, and the page may run until the web view is freed.
+fn close_page(webview: &AnyObject) -> bool {
+    // SAFETY: private, so asked for first. WebKit does the same when it frees a web view.
+    unsafe {
+        let can_close: Bool = msg_send![webview, respondsToSelector: sel!(_close)];
+        if can_close.as_bool() {
+            let _: () = msg_send![webview, _close];
+        }
+        can_close.as_bool()
     }
 }
 
@@ -94,14 +110,43 @@ pub fn register(webview: &AnyObject, page: Rc<Page>, callbacks: Callbacks) -> Re
     let key = webview as *const AnyObject as usize;
     CLOSED.with_borrow_mut(|closed| closed.retain(|other| *other != key));
     let _older = VIEWS.with_borrow_mut(|views| views.insert(key, Rc::new(View { page: page.clone(), callbacks })));
-    Registered { key, page }
+    // SAFETY: AppKit's signature. A class that has the method already keeps its own, and then a window from its menu
+    // counts as the page's own doing.
+    unsafe {
+        let class = webview.class() as *const AnyClass as *mut AnyClass;
+        let opens = std::mem::transmute::<WillOpenMenu, Imp>(will_open_menu);
+        objc2::ffi::class_addMethod(class, sel!(willOpenMenu:withEvent:), opens, c"v@:@@".as_ptr());
+    }
+    Registered { key, page, webview: Weak::from_retained(&webview.retain()) }
+}
+
+type WillOpenMenu = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+
+/// AppKit tells a view that its menu opens.
+unsafe extern "C-unwind" fn will_open_menu(this: &AnyObject, name: Sel, menu: *mut AnyObject, event: *mut AnyObject) {
+    MENU_PAGE.set(Some(this as *const AnyObject as usize));
+    let classes = std::iter::successors(Some(this.class()), |class| class.superclass());
+    let mut methods = classes.filter_map(|class| class.instance_method(name)).map(|method| method.implementation());
+    if let Some(inherited) = methods.find(|method| *method as usize != will_open_menu as WillOpenMenu as usize) {
+        // SAFETY: the method that this one stands in front of, called with the same arguments.
+        unsafe { std::mem::transmute::<Imp, WillOpenMenu>(inherited)(this, name, menu, event) };
+    }
+}
+
+/// Whether the window that web view `key` asks for is the user's choice in the menu of that page.
+fn is_from_menu(key: usize) -> bool {
+    let is_picked = MENU_PICK.get().is_some_and(|(page, at)| page == key && at.elapsed() < MENU_WAIT);
+    if is_picked {
+        MENU_PICK.set(None);
+    }
+    is_picked
 }
 
 fn view(key: usize) -> Option<Rc<View>> {
     VIEWS.with_borrow(|views| views.get(&key).cloned())
 }
 
-/// Watches the menus of pages. WebKit does not say that a window from "Open Link in New Window" is the user's doing.
+/// Watches the menus of pages. WebKit does not say that a window from `OPENS_WINDOW` is the user's doing.
 /// Call once at startup.
 pub fn install_menu_watch() {
     let picked = block2::RcBlock::new(|note: *mut AnyObject| {
@@ -113,8 +158,8 @@ pub fn install_menu_watch() {
                 info.and_then(|info| msg_send![&info, objectForKey: &*NSString::from_str("MenuItem")]);
             item.and_then(|item| msg_send![&item, identifier])
         };
-        if name.is_some_and(|name| name.to_string() == "WKMenuItemIdentifierOpenLinkInNewWindow") {
-            MENU_PICK.set(Some(Instant::now()));
+        if name.is_some_and(|name| OPENS_WINDOW.contains(&name.to_string().as_str())) {
+            MENU_PICK.set(MENU_PAGE.get().map(|page| (page, Instant::now())));
         }
     });
     let (sender, queue): (Option<&AnyObject>, Option<&AnyObject>) = (None, None);
@@ -168,7 +213,7 @@ pub fn create(
             is_placed || number(sel!(toolbarsVisibility)).is_some_and(|on| !on.boolValue())
         };
         let is_popup = flag(features, sel!(_wantsPopup)).unwrap_or_else(looks_like_popup);
-        let by_menu = !is_popup && MENU_PICK.take().is_some_and(|at| at.elapsed() < MENU_WAIT);
+        let by_menu = !is_popup && is_from_menu(webview as *const AnyObject as usize);
         NewPage {
             opener: webview.retain(),
             url: request_url(request.as_deref()).unwrap_or_default(),
@@ -219,6 +264,32 @@ mod tests {
     fn register_page(webview: &AnyObject, page: Rc<Page>, tab: usize) -> Registered {
         page.set_tab(tab);
         register(webview, page, Callbacks { open: Box::new(|_| None), closed: Box::new(|| ()) })
+    }
+
+    #[test]
+    fn a_choice_in_the_menu_counts_for_that_page_only() {
+        MENU_PICK.set(Some((1, Instant::now())));
+        assert!(!is_from_menu(2), "another page opened a window by itself");
+        assert!(is_from_menu(1));
+        assert!(!is_from_menu(1), "one choice opens one window");
+    }
+
+    #[test]
+    fn the_record_stays_until_the_web_view_is_known_to_be_gone() {
+        let stand_in = || -> Retained<AnyObject> { objc2_foundation::NSObject::new().into() };
+        for is_freed in [false, true] {
+            let (shop, popup) = (stand_in(), stand_in());
+            let page = Page::new();
+            let closing = register_page(&popup, page.open(true, true), 11);
+            let _shop = register_page(&shop, page.clone(), 10);
+            drop(page.start_script());
+            // It has no `_close`.
+            let held = (!is_freed).then_some(popup);
+            drop(closing);
+            page.new_document();
+            assert_eq!(page.is_near_script(), !is_freed);
+            drop(held);
+        }
     }
 
     #[test]

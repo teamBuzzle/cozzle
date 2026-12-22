@@ -222,6 +222,7 @@ until_js "$apart" '1 + 1' 2 "i: it goes on after the answer"
 page=$(cli browser open "$shop?framed" --new --focus | sed -n 's/^tab: //p' | head -1)
 popup_of "$page" "#signin"
 until_state "page($popup).url == \"$idp/idp\" and page($popup).near_script == false" "j: a login may be filled at first"
+until_state "page($popup).moving == false and page($page).moving == false" "j: loaded pages do not count as moving"
 until_js "$popup" '(() => { try { return opener.frames[0].planted = "code" } catch (e) { return String(e) } })()' code "j: a script in the pop-up reaches a frame in its page"
 cli browser reload --tab "$popup" > /dev/null
 until_state "page($popup).near_script and (page($page).near_script | not)" "j: after a reload the site is still closed, the page's own is not"

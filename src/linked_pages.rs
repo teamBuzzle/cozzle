@@ -26,7 +26,7 @@ const MAX_RECENT: usize = 10;
 const RECENT: Duration = Duration::from_secs(10);
 /// A page that keeps asking is reported once in this time.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
-/// An engine shows a move as loading this soon after it was allowed. A link to `#` never does.
+/// An engine tells about a move this soon after it was allowed. A link to `#` needs no longer.
 const MOVE_STARTS: Duration = Duration::from_secs(1);
 
 /// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
@@ -51,8 +51,10 @@ impl Record {
 /// Pages that can reach each other: a page and the windows opened from it that kept their opener.
 #[derive(Default)]
 struct Linked {
-    /// A page stays in here until `end` or until its engine lets go of it, which can be long after its tab closed.
     pages: RefCell<Vec<Weak<Page>>>,
+    /// How many of them did not `end` yet. A page can run on for a while after its tab closed, so nothing else tells
+    /// that its document is gone.
+    running: Cell<usize>,
     now: RefCell<Record>,
     /// Of documents that are gone, but that the history can bring back with their scripts and fields.
     past: RefCell<Record>,
@@ -79,7 +81,8 @@ fn alive(pages: &RefCell<Vec<Weak<Page>>>) -> Vec<Rc<Page>> {
 pub struct Engine {
     /// The address of the document that shows now.
     pub address: Box<dyn Fn() -> String>,
-    pub is_loading: Box<dyn Fn() -> bool>,
+    /// Whether it is about to show another document.
+    pub is_moving: Box<dyn Fn() -> bool>,
     /// Tells the document that an agent acted in it, or with true, that it may hold an agent's code.
     pub mark_agent: Box<dyn Fn(bool)>,
 }
@@ -99,8 +102,11 @@ pub struct Page {
     is_counted: bool,
     /// Its tab closed.
     is_closed: Cell<bool>,
+    is_ended: Cell<bool>,
     /// When the engine last allowed a move that has not opened a document yet.
     move_allowed: Cell<Option<Instant>>,
+    /// The engine allowed a move back or forward since the last document.
+    asked_history: Cell<bool>,
 }
 
 /// An agent's script that `Page::start_script` allowed. Drop it when the script answered or its page is gone.
@@ -196,6 +202,7 @@ impl Page {
             pages.retain(|page| page.strong_count() > 0);
             pages.push(Rc::downgrade(&page));
         }
+        page.linked.running.update(|running| running + 1);
         page
     }
 
@@ -219,9 +226,11 @@ impl Page {
         self.is_closed.set(true);
     }
 
-    /// The engine closed its document, so nothing of it runs any more.
+    /// The engine said that its document is gone. Without this the record of the linked pages stays.
     pub fn end(&self) {
-        self.linked.pages.borrow_mut().retain(|page| !std::ptr::eq(page.as_ptr(), self));
+        if !self.is_ended.replace(true) {
+            self.linked.running.update(|running| running - 1);
+        }
     }
 
     pub fn is_child(&self) -> bool {
@@ -256,8 +265,12 @@ impl Page {
         alive(pages).into_iter().filter(|page| !std::ptr::eq(Rc::as_ptr(page), self)).collect()
     }
 
+    fn address(&self) -> String {
+        self.engine.get().map(|engine| (engine.address)()).unwrap_or_default()
+    }
+
     fn site(&self) -> Site {
-        host(&self.engine.get().map(|engine| (engine.address)()).unwrap_or_default())
+        host(&self.address())
     }
 
     fn refused(&self) -> Refused {
@@ -266,15 +279,19 @@ impl Page {
         if tabs.is_empty() { Refused::Alone } else { Refused::Linked(tabs.join(", ")) }
     }
 
-    /// The engine allowed the top document to move.
-    pub fn allow_move(&self) {
+    /// The engine allowed the top document to move, `through_history` when it goes back or forward.
+    pub fn allow_move(&self, through_history: bool) {
         self.move_allowed.set(Some(Instant::now()));
+        // Stays when another move is asked for: the old document can still come first.
+        if through_history {
+            self.asked_history.set(true);
+        }
     }
 
     /// Whether another document may show soon.
-    fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         let is_starting = self.move_allowed.get().is_some_and(|at| at.elapsed() < MOVE_STARTS);
-        is_starting || self.engine.get().is_some_and(|engine| (engine.is_loading)())
+        is_starting || self.engine.get().is_some_and(|engine| (engine.is_moving)())
     }
 
     /// Whether a login was filled into a document that a script here could read.
@@ -321,22 +338,26 @@ impl Page {
     /// Tells the other linked pages of this site that an agent acted here: it can show there.
     pub fn mark_agent_in_linked(&self, script: bool) {
         let site = self.site();
-        for page in self.others(&self.linked.pages) {
+        for page in self.others(&self.linked.pages).iter().filter(|page| !page.is_ended.get()) {
             if let Some(engine) = page.engine.get().filter(|_| reaches(&site, &page.site())) {
                 (engine.mark_agent)(script);
             }
         }
     }
 
-    /// The main frame committed a document, `through_history` when it went back or forward.
-    pub fn new_document(&self, through_history: bool) {
+    /// The main frame committed a document.
+    pub fn new_document(&self) {
         self.move_allowed.set(None);
-        let Linked { now, past, round, .. } = &*self.linked;
-        if through_history {
+        let Linked { now, past, round, running, .. } = &*self.linked;
+        if self.asked_history.take() {
             now.borrow_mut().add(&past.borrow());
-        } else if self.others(&self.linked.pages).is_empty() {
+        } else if running.get() == 1 {
             past.borrow_mut().add(&now.take());
             round.set(round.get() + 1);
+        }
+        // A script writes the whole document of such an address, and it keeps the site of the page that made it.
+        if self.address().starts_with("blob:") {
+            now.borrow_mut().scripted.insert(self.site());
         }
         // Code in reach can use what this document offers, such as a passkey request.
         if self.is_near_script()
@@ -470,27 +491,37 @@ mod tests {
         fn new(page: Rc<Page>, tab: usize, address: &str) -> Self {
             let (now, marked) = (Rc::new(RefCell::new(String::new())), Rc::new(Cell::new(0)));
             let (read, count) = (now.clone(), marked.clone());
-            let loading = Rc::new(Cell::new(false));
-            let is_loading = loading.clone();
+            let moving = Rc::new(Cell::new(false));
+            let is_moving = moving.clone();
             page.attach(Engine {
                 address: Box::new(move || read.borrow().clone()),
-                is_loading: Box::new(move || is_loading.get()),
+                is_moving: Box::new(move || is_moving.get()),
                 mark_agent: Box::new(move |_| count.set(count.get() + 1)),
             });
             page.set_tab(tab);
-            let tab = Self(page, now, marked, loading);
+            let tab = Self(page, now, marked, moving);
             tab.go(address);
             tab
         }
 
         fn go(&self, address: &str) {
-            self.1.replace(address.to_owned());
-            self.0.new_document(false);
+            self.0.allow_move(false);
+            self.open(address);
         }
 
         fn go_back(&self, address: &str) {
+            self.0.allow_move(true);
+            self.open(address);
+        }
+
+        fn open(&self, address: &str) {
             self.1.replace(address.to_owned());
-            self.0.new_document(true);
+            self.0.new_document();
+        }
+
+        fn end(self) {
+            self.0.close();
+            self.0.end();
         }
 
         fn eval(&self) -> Result<(), Refused> {
@@ -537,15 +568,15 @@ mod tests {
     #[test]
     fn a_failed_fill_takes_back_only_itself() {
         let (shop, popup) = shop_and_popup(LOGIN);
-        popup.0.start_fill().ok().unwrap().undo();
+        popup.0.start_fill().unwrap().undo();
         assert!(!shop.0.is_near_login(), "nothing was written");
         // The password, then a code that finds no field.
         popup.login().unwrap();
-        popup.0.start_fill().ok().unwrap().undo();
+        popup.0.start_fill().unwrap().undo();
         assert_eq!(shop.eval(), blocked(&[2]));
         // An answer that comes after the record was dropped changes nothing in the new one.
-        let late = popup.0.start_fill().ok().unwrap();
-        drop(shop);
+        let late = popup.0.start_fill().unwrap();
+        shop.end();
         popup.go(LOGIN);
         popup.login().unwrap();
         late.undo();
@@ -563,13 +594,19 @@ mod tests {
         shop.go(OTHER);
         assert_eq!(popup.login(), blocked(&[1]));
         // One page left, which still shows the old document.
-        drop(shop);
+        shop.end();
         assert_eq!(popup.login(), blocked(&[]));
         popup.go(LOGIN);
         assert_eq!(popup.login(), Ok(()));
         // The history brings the old document back.
         popup.go(OTHER);
         popup.go_back(LOGIN);
+        assert_eq!(popup.login(), blocked(&[]));
+        // Also when something else was asked for before it came.
+        popup.go(OTHER);
+        popup.0.allow_move(true);
+        popup.0.allow_move(false);
+        popup.open(LOGIN);
         assert_eq!(popup.login(), blocked(&[]));
     }
 
@@ -581,9 +618,31 @@ mod tests {
         assert_eq!(popup.eval(), Ok(()));
         popup.go(OTHER);
         assert_eq!(popup.login(), blocked(&[1]));
-        drop(popup);
+        popup.end();
         let again = Tab::new(shop.0.open(true, true), 3, OTHER);
         assert_eq!(again.login(), blocked(&[1]), "the frame is still there");
+    }
+
+    #[test]
+    fn a_page_that_a_script_wrote_keeps_logins_out() {
+        // A blob: document keeps the site of the page that made it.
+        let page = Tab::new(Page::new(), 1, APP);
+        page.eval().unwrap();
+        page.go("blob:https://app.test/1");
+        let popup = Tab::new(page.0.open(true, true), 2, LOGIN);
+        assert_eq!(popup.login(), blocked(&[1]));
+    }
+
+    #[test]
+    fn a_window_that_a_script_wrote_keeps_logins_out() {
+        // It has no link to the page of the script.
+        let page = Tab::new(Page::new(), 1, APP);
+        page.eval().unwrap();
+        let apart = Tab::new(page.0.open(false, false), 2, "blob:https://app.test/2");
+        let popup = Tab::new(apart.0.open(true, true), 3, LOGIN);
+        assert_eq!(popup.login(), blocked(&[2]));
+        popup.go(OTHER);
+        assert_eq!(popup.login(), Ok(()), "another site");
     }
 
     #[test]
@@ -608,11 +667,16 @@ mod tests {
         shop.eval().unwrap();
         assert_eq!(popup.login(), blocked(&[1, 3, 4, 5]));
         // A link to `#` commits no document, so it changes nothing.
-        drop(more);
+        more.into_iter().for_each(Tab::end);
         shop.0.close();
         popup.go(LOGIN);
         assert_eq!(popup.login(), blocked(&[]), "the document of the closed tab still runs");
-        shop.0.end();
+        let page = shop.0.clone();
+        drop(shop);
+        popup.go(LOGIN);
+        assert_eq!(popup.login(), blocked(&[]), "nobody said that it ended");
+        page.end();
+        page.end();
         assert_eq!(popup.login(), blocked(&[]));
         popup.go(LOGIN);
         assert_eq!(popup.login(), Ok(()));
@@ -624,7 +688,7 @@ mod tests {
     fn no_login_is_filled_while_a_script_runs() {
         // The shop may be on its way to the pop-up's site, and then the script runs there.
         let (shop, popup) = shop_and_popup(OTHER);
-        let (one, two) = (shop.0.start_script().ok().unwrap(), shop.0.start_script().ok().unwrap());
+        let (one, two) = (shop.0.start_script().unwrap(), shop.0.start_script().unwrap());
         assert_eq!(popup.login(), Err(Refused::Busy));
         drop(one);
         assert_eq!(popup.login(), Err(Refused::Busy));
@@ -633,7 +697,7 @@ mod tests {
         assert_eq!(popup.login(), blocked(&[1]), "it may have run in the new document");
         // Another way round.
         let (shop, popup) = shop_and_popup(OTHER);
-        let fill = popup.0.start_fill().ok().unwrap();
+        let fill = popup.0.start_fill().unwrap();
         assert_eq!(shop.eval(), Err(Refused::Busy));
         drop(fill);
         assert_eq!(shop.eval(), Ok(()));
@@ -643,7 +707,7 @@ mod tests {
     fn a_script_without_an_answer_blocks_nothing_forever() {
         // Its page closed.
         let (shop, popup) = shop_and_popup(OTHER);
-        let script = shop.0.start_script().ok().unwrap();
+        let script = shop.0.start_script().unwrap();
         shop.0.close();
         shop.0.end();
         assert_eq!(popup.login(), Err(Refused::Busy));
@@ -651,7 +715,7 @@ mod tests {
         assert_eq!(popup.login(), Ok(()));
         // Its page hangs, so the script may still run anywhere.
         let (shop, popup) = shop_and_popup(OTHER);
-        shop.0.start_script().ok().unwrap().give_up();
+        shop.0.start_script().unwrap().give_up();
         assert_eq!(popup.login(), blocked(&[1]));
         shop.0.close();
         shop.0.end();
@@ -660,7 +724,7 @@ mod tests {
         // Its page closed while it opened another document.
         let (shop, popup) = shop_and_popup(OTHER);
         shop.3.set(true);
-        let script = shop.0.start_script().ok().unwrap();
+        let script = shop.0.start_script().unwrap();
         shop.0.close();
         shop.0.end();
         drop(script);
@@ -672,7 +736,7 @@ mod tests {
     #[test]
     fn with_a_login_on_record_no_script_starts_in_a_page_that_moves() {
         let (shop, popup) = shop_and_popup(OTHER);
-        shop.0.allow_move();
+        shop.0.allow_move(false);
         assert_eq!(shop.eval(), Ok(()), "there is no login yet");
         popup.login().unwrap();
         assert_eq!(shop.eval(), Err(Refused::Busy), "it may be on its way to the login");

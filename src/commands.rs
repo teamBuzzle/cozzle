@@ -2885,9 +2885,9 @@ fn script_refused(refused: &crate::linked_pages::Refused) -> String {
     format!("a saved login was filled on this site, where a script could read it. {way_out}, or use snapshot and text")
 }
 
-/// Commands that change a tab without acting in its page, and `ask`, after which the user acts.
+/// Commands that change a tab without acting in its page, and those after which the user acts.
 const NOT_IN_PAGE: &[&str] =
-    &["open", "goto", "back", "forward", "reload", "device", "design", "devtools", "ask"];
+    &["open", "goto", "back", "forward", "reload", "device", "design", "devtools", "ask", "draw"];
 
 /// Whether a window that the page opens right after `op` is the agent's doing. Yes for every command that does more
 /// than read, so that a new one counts until somebody lists it above.
