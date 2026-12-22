@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 fn recorded(name: &str, pid: u32) -> Vec<u32> {
     let root = std::env::temp_dir().join(format!("cozzle-agent-hook-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("the temp folder is writable");
-    let mut hook = Command::new(env!("CARGO_BIN_EXE_cozzle-cli"))
+    // nextest sets the variable at run time to where it unpacked an archive built on another machine.
+    let cli = std::env::var_os("CARGO_BIN_EXE_cozzle-cli").unwrap_or_else(|| env!("CARGO_BIN_EXE_cozzle-cli").into());
+    let mut hook = Command::new(cli)
         .args(["agent-hook", "--agent", "opencode", &pid.to_string()])
         .env("HOME", &root)
         .env("USERPROFILE", &root)
