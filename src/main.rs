@@ -84,6 +84,7 @@ mod ipc;
 mod js_dialogs;
 #[cfg(target_os = "windows")]
 mod js_dialogs_win;
+mod input_method;
 mod key_hints;
 mod key_route;
 mod logins;

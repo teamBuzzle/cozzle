@@ -95,6 +95,10 @@ The file shows the time and size of each input, so it can tell how long a passwo
 
 cozzle keeps the last 200 inputs of each tab in memory only, and writes the file only when this command runs. Each line holds the time, the source (key, text, paste, mouse, focus, or the terminal's own reply to a program), the size (text and pastes only roughly, such as `10-99` characters), and whether you or cozzle sent it. On macOS it adds whether the input came with a new key press in this tab, the same one as an earlier line, or none, and for a key press how long before it was, whether it was a repeat, and whether another program made it. It never holds the text or which key it was, and tells nothing about keys pressed in other tabs. When cozzle starts, it removes such files that are more than a day old.
 
+## Korean does not appear in a terminal (macOS)
+
+If Korean vanishes as you type it in a terminal while English letters arrive, attach `input-method.txt` from the folder above to your bug report. When several letters in a row don't reach the terminal, or cozzle takes the keyboard back from a web page, it adds a line to that file, at most one a minute. The line holds the time, what happened, which view gets the keys, and the selected input source. It never holds the letters or any text. `cozzle tab status <id>` shows the same state at that moment.
+
 ## Security problems
 
 **Do not report a vulnerability in a public issue.**[^security] Report it through a [private security advisory](https://github.com/teamBuzzle/cozzle/security/advisories/new).

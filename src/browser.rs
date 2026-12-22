@@ -4099,6 +4099,14 @@ type MakeFirstResponder = unsafe extern "C-unwind" fn(
     *mut objc2::runtime::AnyObject,
 ) -> objc2::runtime::Bool;
 
+/// For `COZZLE_TEST_INPUT`: `page` gets the keys, as after a click in the key window.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub fn give_keyboard_in_test(window: &objc2::runtime::AnyObject, page: &objc2::runtime::AnyObject) {
+    let _allow = AllowFocus::new();
+    // SAFETY: a window and a view in it, on the main thread.
+    let _: bool = unsafe { objc2::msg_send![window, makeFirstResponder: page] };
+}
+
 /// 살아 있는 동안 웹뷰가 키 입력 자리를 받게 둔다.
 #[cfg(target_os = "macos")]
 struct AllowFocus(bool);
@@ -4201,6 +4209,7 @@ pub fn install_drag_guard() {
         // SAFETY: 원래 메서드와 같은 (self, _cmd, id) -> void 모양이다.
         unsafe { method.set_implementation(std::mem::transmute::<SendEvent, Imp>(ours)) }
     });
+    crate::input_method::install();
 }
 
 #[cfg(target_os = "macos")]
@@ -4212,6 +4221,8 @@ unsafe extern "C-unwind" fn send_event(
     use objc2::msg_send;
     // SAFETY: AppKit이 넘긴 창·이벤트는 살아 있는 객체다.
     if let (Some(window), Some(native)) = unsafe { (this.as_ref(), event.as_ref()) } {
+        crate::input_method::take_keyboard_for_terminal(native);
+        crate::input_method::watch_key(native);
         // 키는 입력기보다 앱이 먼저 볼 것이 있다(⌥+숫자).
         if crate::key_route::send_event(window, native) {
             return;
@@ -4233,6 +4244,10 @@ unsafe extern "C-unwind" fn send_event(
                 }
                 let on_page = pressed_on_page(window, native);
                 PAGE_PRESS.set(on_page);
+                if on_page {
+                    // The page gets the focus; the next paint tells when it does not.
+                    crate::input_method::forget_terminal();
+                }
                 let page = PAGE_BUTTONS.get() & !stale;
                 PAGE_BUTTONS.set(if on_page { page | button } else { page });
             }
@@ -4548,6 +4563,28 @@ fn user_pressed(window: &objc2::runtime::AnyObject, page: &objc2_app_kit::NSView
         && local.y >= b.origin.y
         && local.x <= b.origin.x + b.size.width
         && local.y <= b.origin.y + b.size.height
+}
+
+/// Whether a page, not the app, gets the keys of the window `app_view` is in.
+#[cfg(target_os = "macos")]
+pub fn page_has_keyboard(app_view: &objc2_app_kit::NSView) -> bool {
+    let responder = app_view.window().and_then(|window| window.firstResponder());
+    responder.is_some_and(|responder| page_of(&responder).is_some())
+}
+
+/// gpui's own view in the window. None in tests, whose windows have none.
+#[cfg(target_os = "macos")]
+pub fn app_view(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if cfg!(test) {
+        return None;
+    }
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: gpui's own NSView, alive while the window is; retained here.
+    unsafe { objc2::rc::Retained::retain(handle.ns_view.as_ptr().cast()) }
 }
 
 /// 웹뷰를 만들거나 숨기는 동안 바뀐 키 입력 자리와 앞에 선 앱을 되돌린다. wry는 웹뷰를 만들 때마다

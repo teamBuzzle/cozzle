@@ -253,7 +253,7 @@ cozzle tab send <id|self> <text> [--enter] # type without Enter
 cozzle tab send <id|self> --keys <key>... # enter, tab, esc, backspace, space, up, down, left, right, home, end, pageup, pagedown, delete, ctrl-a..ctrl-z
 cozzle tab clear <id|self>                # Ctrl+L (clears the screen at a shell prompt)
 cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; editor tab: file, dirty, text incl. unsaved edits
-cozzle tab status <id|self>               # tab list fields plus program, agent, agent_state, input (allowed|ask|blocked), file, dirty, url
+cozzle tab status <id|self>               # tab list fields plus program, agent, agent_state, input (allowed|ask|blocked), file, dirty, url; macOS terminal: input_method (state of text input, for Korean or other composed text that does not arrive)
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab input-log <id|self>            # only when user asks (unexpected letters in terminal); asks user, also for your own tab; writes record of tab's last 200 inputs, prints file path; times, source, rough sizes, flags, no text, no key names
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs

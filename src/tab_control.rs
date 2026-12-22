@@ -319,7 +319,16 @@ impl CozzleApp {
                 };
             }
             "read" => return self.read_tab(w, t, args, reply, cx),
-            "status" => Ok(self.tab_status(w, t, me, cx)),
+            "status" => {
+                let mut status = self.tab_status(w, t, me, cx);
+                if let Some(terminal) = &self.workspaces[w].tabs[t].terminal {
+                    let is_composing = terminal.read(cx).marked_text().is_some();
+                    if let Some(state) = crate::input_method::state(window, is_composing) {
+                        status["input_method"] = state;
+                    }
+                }
+                Ok(status)
+            }
             "cwd" => Ok(json!(self.tab_cwd(w, t, cx))),
             "input-log" => return self.write_input_log(w, t, me, reply, window, cx),
             "save" => {

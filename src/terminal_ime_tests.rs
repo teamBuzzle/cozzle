@@ -91,6 +91,25 @@ fn at(text: &str, column: u16, row: u16) -> Option<(String, u16, u16)> {
     Some((text.to_owned(), column, row))
 }
 
+/// The window takes the system keyboard back from a page only while a terminal is known to have the focus.
+#[gpui_kit::test]
+fn the_focused_terminal_is_known_until_the_focus_leaves(cx: &mut TestAppContext) {
+    let t = Typing::new(cx, "ime-keyboard", "$ ");
+    let known = crate::input_method::focused_terminal;
+    t.with(cx, |_, window, cx| window.blur(cx));
+    test_ui::settle(cx, t.app.window);
+    assert_eq!(known(), None);
+    t.with(cx, |c, window, cx| {
+        let focus = c.terminal.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    });
+    test_ui::settle(cx, t.app.window);
+    assert!(known().is_some(), "focus moved to the terminal without a click");
+    // A press on a page, whose own focus change comes later.
+    crate::input_method::forget_terminal();
+    assert_eq!(known(), None);
+}
+
 #[gpui_kit::test]
 fn composed_text_is_drawn_at_the_cursor_and_sent_once(cx: &mut TestAppContext) {
     let t = Typing::new(cx, "ime-end", "$ ab");
