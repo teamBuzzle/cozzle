@@ -1016,7 +1016,7 @@ def second_app():
 
 
 def session_cookies():
-    "session cookies outlive the last tab and a restart as they were; a sign-out or clearing site data ends them"
+    "session cookies outlive the last tab, a quit and a kill as they were; a sign-out or clearing site data ends them"
     token = secrets.token_hex(12)
     # Tells only names: the web view may keep a copy of a page on disk.
     shown = """<!doctype html><title>Cookies</title><body>sent: %s; <script>
@@ -1075,6 +1075,12 @@ def session_cookies():
         quit_app()
         start_app()
 
+    def close_window():
+        "Quits as the user does. The local terminal in front tells the next start's address."
+        WM_CLOSE = 0x10
+        ctypes.windll.user32.PostMessageW(app_window()[0], WM_CLOSE, 0, 0)
+        assert app.wait(60) == 0, app.returncode
+
     tab = opens(main + "/in")
     all_there(tab)
     until(lambda: os.path.exists(sealed["keep"]), "the saved copy")
@@ -1102,6 +1108,25 @@ def session_cookies():
     restart_app()
     tab = opens(main + "/app/see")
     assert "sent: plain shared;" in text(tab), ("after a sign-out and a restart", text(tab)[-300:])
+
+    # A cookie that only the save at a normal quit can have kept: no page loads after it, and the save of every
+    # 10 seconds did not come in between, or the file would have changed. Then the next name gets its turn.
+    # The setting keeps the question about running terminals away, which would hold the quit back.
+    allowed("settings", "set", "terminalConfirmClose", "false")
+    assert "Error" not in cli("tab", "select", "0")
+    for name in ("late0", "late1", "late2", "late3", "late4"):
+        before = os.path.getmtime(sealed["keep"])
+        allowed("browser", "eval", f"document.cookie = '{name}={token}; Path=/'", "--tab", tab)
+        if os.path.getmtime(sealed["keep"]) == before:
+            break
+    else:
+        raise AssertionError("a save came right after each cookie")
+    close_window()
+    assert os.path.getmtime(sealed["keep"]) != before, "nothing was saved at the quit"
+    start_app()
+    found = text(opens(main + "/app/see"))
+    sent = re.search(r"sent: ([^;]*);", found).group(1).split()
+    assert {name, "plain", "shared"} <= set(sent) and "host" not in sent, ("after a normal quit", found[-300:])
 
     opens(main + "/in", "")
     until(lambda: os.path.exists(sealed[""]), "the saved copy of the default session")
