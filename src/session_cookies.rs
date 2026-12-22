@@ -60,6 +60,35 @@ fn delete_copy(path: &std::path::Path) {
     }
 }
 
+/// Takes over what the last reads of several sessions found: session, generation and cookies. `ask` gives the
+/// key. It is asked once for all of them, because a keyring that does not answer takes seconds, and not at all
+/// when there is nothing to seal.
+fn keep_all(found: &[(Option<String>, u64, Vec<Value>)], ask: impl FnOnce() -> Result<std::sync::Arc<Key>, NotKept>) {
+    let has_cookies = found.iter().any(|(_, _, cookies)| !cookies.is_empty());
+    let key = if has_cookies { ask() } else { Err(NotKept::Failed) };
+    for (session, generation, cookies) in found {
+        keep(session.as_deref(), *generation, cookies, key.as_deref().map_err(|reason| *reason));
+    }
+}
+
+/// The sealed file of a session and the generation it belongs to.
+fn read_copy(session: Option<&str>) -> Option<(u64, Vec<u8>)> {
+    // The number first, so that a file from before the user cleared site data never counts as a newer one.
+    let generation = browser_data::generation();
+    let sealed = std::fs::read(browser_data::session_cookies_path(session)?).ok()?;
+    Some((generation, sealed))
+}
+
+/// Which of the `saved` cookies go back into a store that holds the session cookies `live`: all or none. None
+/// when site data was cleared since `generation`, and none when the store already has some: another cozzle uses
+/// it, and an older copy would replace its sign-ins or undo a sign-out. That also goes for a store that could
+/// not be read (`live` is None): signing in again is better than either.
+fn to_put_back(generation: u64, saved: Vec<Value>, live: Option<&[Value]>) -> Vec<Value> {
+    let is_current = browser_data::generation() == generation;
+    let is_store_empty = live.is_some_and(<[Value]>::is_empty);
+    if is_current && is_store_empty { saved } else { Vec::new() }
+}
+
 /// The cookies in a sealed file. None when another key, account or session sealed it.
 fn unseal(session: Option<&str>, key: &Key, sealed: &[u8]) -> Option<Vec<Value>> {
     serde_json::from_slice(&key.open(&label(session), sealed)?).ok()
@@ -164,6 +193,14 @@ impl<V: Clone + PartialEq> Stores<V> {
     }
 }
 
+/// Whether to keep a cookie that `Network.getAllCookies` told: one without an expiry, but none of a frame with
+/// a temporary partition. Such a cookie comes without its partition key and would go back as an ordinary one, so
+/// any page could replace a real sign-in with it. The field alone marks it; its value can be false.
+#[cfg(any(windows, test))]
+fn is_kept(cookie: &Value) -> bool {
+    cookie["session"] == true && cookie.get("partitionKeyOpaque").is_none()
+}
+
 /// The DevTools parameters that set `cookie`, as `Network.getAllCookies` told it. It has no expiry, so it stays
 /// a session cookie. A host-only cookie must be set by its address: with a domain it would go to every
 /// subdomain too.
@@ -203,7 +240,7 @@ mod flow {
     use serde_json::Value;
     use smol::channel::Receiver;
 
-    use super::{Stores, engine, keep, unseal};
+    use super::{Stores, engine, keep, keep_all, read_copy, to_put_back, unseal};
     use crate::browser_data;
     use crate::cookie_key::current as key;
 
@@ -218,37 +255,36 @@ mod flow {
 
     /// Puts the last session cookies back when this is the first web view of its store, or on Windows the first
     /// one since the store's tabs were all closed.
-    // ponytail: a second cozzle on the same Windows store puts its copy, up to 10 s old, over the live cookies.
-    // Read those first if that ever matters.
     pub fn opened(session: Option<&str>, view: &WebView, cx: &App) {
         let Some((view, process)) = engine::view(view.raw()) else { return };
         if !STORES.with_borrow_mut(|stores| stores.opened(session, process, view.clone())) {
             return;
         }
         let session = session.map(str::to_owned);
-        let sealed = browser_data::session_cookies_path(session.as_deref()).and_then(|path| std::fs::read(path).ok());
-        let Some(sealed) = sealed else { return let_pages_load(session.as_deref(), process) };
+        let Some(copy) = read_copy(session.as_deref()) else { return let_pages_load(session.as_deref(), process) };
         cx.spawn(async move |cx| {
             let late = cx.background_executor().timer(RESTORE_WAIT);
-            smol::future::or(restore(session.clone(), &view, sealed, cx), late).await;
+            smol::future::or(restore(session.clone(), &view, copy, cx), late).await;
             let_pages_load(session.as_deref(), process);
         })
         .detach();
     }
 
-    async fn restore(session: Option<String>, view: &engine::View, sealed: Vec<u8>, cx: &AsyncApp) {
-        let generation = browser_data::generation();
+    async fn restore(session: Option<String>, view: &engine::View, copy: (u64, Vec<u8>), cx: &AsyncApp) {
+        let (generation, sealed) = copy;
         let found = cx.background_executor().spawn(async move {
             let key = key().await?;
             Ok(unseal(session.as_deref(), &key, &sealed).unwrap_or_default())
         });
-        match found.await {
-            // The user cleared site data meanwhile.
-            Ok(_) if browser_data::generation() != generation => {}
-            // Closes once the web view answered for each cookie.
-            Ok(cookies) => drop(engine::put(view, &cookies).recv().await),
-            Err(reason) => browser_data::set_not_kept(Some(reason)),
-        }
+        let saved = match found.await {
+            Ok(saved) => saved,
+            Err(reason) => return browser_data::set_not_kept(Some(reason)),
+        };
+        // Read last, so that nothing comes between this and `put`. Without an answer the time limit ends it all.
+        let live = engine::read(view).recv().await.ok();
+        let cookies = to_put_back(generation, saved, live.as_deref());
+        // Closes once the web view answered for each cookie.
+        engine::put(view, &cookies).recv().await.ok();
     }
 
     fn let_pages_load(session: Option<&str>, process: u32) {
@@ -308,14 +344,11 @@ mod flow {
         let end = Instant::now() + QUIT_WAIT;
         let is_open = |read: &Read| read.answer.is_empty() && !read.answer.is_closed();
         while reads.iter().any(is_open) && Instant::now() < end && engine::pump() {}
-        for read in reads {
-            let Ok(cookies) = read.answer.try_recv() else { continue };
-            let key = match cookies.is_empty() {
-                true => Err(browser_data::NotKept::Failed),
-                false => smol::block_on(key()),
-            };
-            keep(read.session.as_deref(), read.generation, &cookies, key.as_deref().map_err(|reason| *reason));
-        }
+        let found: Vec<_> = reads
+            .into_iter()
+            .filter_map(|read| Some((read.session, read.generation, read.answer.try_recv().ok()?)))
+            .collect();
+        keep_all(&found, || smol::block_on(key()));
     }
 
     /// Reads the cookies when the last tab of a store closes, and holds its web view, hidden, until the answer:
@@ -376,7 +409,7 @@ mod engine {
         view.call("Network.getAllCookies", &json!({}), move |answer| {
             let answer = answer.ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
             if let Some(Value::Array(mut cookies)) = answer.map(|mut answer| answer["cookies"].take()) {
-                cookies.retain(|cookie| cookie["session"] == true);
+                cookies.retain(super::is_kept);
                 sender.try_send(cookies).ok();
             }
         });
@@ -612,7 +645,9 @@ mod engine {
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, NotKept, Stores, browser_data, devtools_params, keep, unseal};
+    use super::{
+        Key, NotKept, Stores, browser_data, devtools_params, is_kept, keep, keep_all, read_copy, to_put_back, unseal,
+    };
     use serde_json::{Value, json};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -726,6 +761,72 @@ mod tests {
         keep(None, browser_data::generation(), &[cookie("sid")], Err(NotKept::NoKeyring));
         save(None, &[], &key);
         assert_eq!(browser_data::not_kept(), Some(NotKept::NoKeyring));
+    }
+
+    #[test]
+    fn the_key_is_asked_for_once_at_quit_and_only_for_cookies() {
+        let test = concat!(module_path!(), "::the_key_is_asked_for_once_at_quit_and_only_for_cookies");
+        if crate::test_home::isolated(test).is_none() {
+            return;
+        }
+        let (key, now) = (std::sync::Arc::new(Key::for_test()), browser_data::generation());
+        save(Some("out"), &["sid"], &key);
+        let signed_out = [(Some("out".to_owned()), now, Vec::new()), (None, now, Vec::new())];
+        keep_all(&signed_out, || panic!("nothing to seal"));
+        assert!(!file(Some("out")).exists(), "the sign-out counts without a key");
+
+        let found = [(None, now, vec![cookie("a")]), (Some("qa".to_owned()), now, vec![cookie("b")])];
+        // `ask` can run only once, so both get this key.
+        keep_all(&found, || Ok(key.clone()));
+        assert_eq!((next_start(None, &key), next_start(Some("qa"), &key)), (vec!["a".into()], vec!["b".into()]));
+        keep_all(&found, || Err(NotKept::NoKeyring));
+        assert!(!file(None).exists() && !file(Some("qa")).exists());
+        assert_eq!(browser_data::not_kept(), Some(NotKept::NoKeyring));
+    }
+
+    #[test]
+    fn site_data_cleared_while_a_copy_is_put_back_stays_cleared() {
+        let test = concat!(module_path!(), "::site_data_cleared_while_a_copy_is_put_back_stays_cleared");
+        if crate::test_home::isolated(test).is_none() {
+            return;
+        }
+        let key = Key::for_test();
+        assert!(read_copy(None).is_none(), "nothing saved yet");
+        save(None, &["sid"], &key);
+        let (generation, sealed) = read_copy(None).expect("just saved");
+        let saved = unseal(None, &key, &sealed).expect("this key sealed it");
+        assert_eq!(to_put_back(generation, saved.clone(), Some(&[])), saved);
+        browser_data::forget_session_cookies(None).expect("deletes");
+        assert!(to_put_back(generation, saved, Some(&[])).is_empty());
+    }
+
+    #[test]
+    fn a_saved_copy_never_replaces_cookies_in_use() {
+        // Alone in its process: another test may clear site data.
+        let test = concat!(module_path!(), "::a_saved_copy_never_replaces_cookies_in_use");
+        if crate::test_home::isolated(test).is_none() {
+            return;
+        }
+        let (now, saved) = (browser_data::generation(), vec![cookie("sid"), cookie("theme")]);
+        // Another cozzle has the store open. It may have signed out of what the copy still holds.
+        let live = [json!({ "name": "theme", "value": "new", "domain": "a.test", "path": "/" })];
+        assert!(to_put_back(now, saved.clone(), Some(&live)).is_empty());
+        assert!(to_put_back(now, saved.clone(), None).is_empty(), "the store did not answer");
+        assert_eq!(to_put_back(now, saved.clone(), Some(&[])), saved);
+    }
+
+    #[test]
+    fn a_cookie_of_a_temporary_partition_is_not_kept() {
+        let mut told = json!({ "name": "sid", "value": "evil", "domain": "a.test", "path": "/", "session": true });
+        assert!(is_kept(&told));
+        told["partitionKey"] = json!({ "topLevelSite": "https://b.test", "hasCrossSiteAncestor": true });
+        assert!(is_kept(&told), "a lasting partition goes back with its key");
+        told.as_object_mut().expect("an object").remove("partitionKey");
+        for value in [false, true] {
+            told["partitionKeyOpaque"] = value.into();
+            assert!(!is_kept(&told), "partitionKeyOpaque: {value}");
+        }
+        assert!(!is_kept(&json!({ "name": "a", "session": false })), "the web view keeps one with an expiry");
     }
 
     /// The numbers of the loads that ran.
