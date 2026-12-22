@@ -1,0 +1,218 @@
+# What scripts/third-party-notices.py cannot read from the crates in a build.
+#
+# [[crate]]: crates by name (`*` allowed). `files` are the license texts for a crate that ships none, taken from
+# the project's repository. `license` is for a crate that names none. `note` states the changes to a copy in
+# vendor/, as its license asks.
+# [[component]]: code in a release that no crate stands for.
+#
+# Three projects publish no text at all (block, objc_exception, mac). Theirs is the MIT text for the license and
+# the author their Cargo.toml names.
+
+[[crate]]
+names = ["gpui-component"]
+note = "Changed by teamBuzzle: fold ranges are collected with an explicit stack instead of recursion."
+
+[[crate]]
+names = ["gpui-fast-windows"]
+note = "Changed by teamBuzzle: the window draws below its child windows, not over them."
+
+[[crate]]
+names = ["tree-sitter-graphql"]
+license = "MIT"
+
+[[crate]]
+names = ["objc2", "objc2-*", "objc-sys", "block2", "dispatch2"]
+files = ["objc2/LICENSE.txt"]
+
+[[crate]]
+names = ["block", "objc_exception"]
+files = ["steven-sheldon/LICENSE"]
+
+[[crate]]
+names = ["mac"]
+files = ["rust-mac/LICENSE"]
+
+[[crate]]
+names = ["accesskit", "accesskit_*"]
+files = ["accesskit/AUTHORS", "accesskit/LICENSE-APACHE", "accesskit/LICENSE-MIT"]
+
+[[crate]]
+names = ["taffy"]
+files = ["taffy/LICENSE"]
+
+[[crate]]
+names = ["xim-parser", "xim-ctext"]
+files = ["xim-rs/LICENSE"]
+
+[[crate]]
+names = ["malloc_buf"]
+files = ["malloc_buf/LICENSE"]
+
+[[crate]]
+names = ["profiling", "profiling-procmacros"]
+files = ["profiling/LICENSE-APACHE", "profiling/LICENSE-MIT"]
+
+[[crate]]
+names = ["zune-core", "zune-inflate", "zune-jpeg"]
+files = ["zune-image/LICENSE-ZLIB", "zune-image/LICENSE.md"]
+
+[[crate]]
+names = ["spirv"]
+files = ["rspirv/LICENSE"]
+
+[[crate]]
+names = ["harfrust"]
+files = ["harfrust/LICENSE"]
+
+[[crate]]
+names = ["gpui-kit", "gpui-webview"]
+files = ["gpui-kit/LICENSE-APACHE"]
+
+[[crate]]
+names = ["rust-i18n-support", "rust-i18n-macro"]
+files = ["rust-i18n/LICENSE"]
+
+[[crate]]
+names = ["lyon", "lyon_*"]
+files = ["lyon/LICENSE-APACHE", "lyon/LICENSE-MIT"]
+
+[[crate]]
+names = ["svg_fmt"]
+files = ["rust_debug/LICENSE"]
+
+[[crate]]
+names = ["pathfinder_*"]
+files = ["pathfinder/LICENSE-APACHE", "pathfinder/LICENSE-MIT"]
+
+[[crate]]
+names = ["cef", "cef-dll-sys", "download-cef"]
+files = ["cef-rs/LICENSE-APACHE", "cef-rs/LICENSE-MIT"]
+
+[[crate]]
+names = ["webview2-com", "webview2-com-*"]
+files = ["webview2-rs/LICENSE"]
+
+[[crate]]
+names = ["seahash"]
+files = ["seahash/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-md"]
+files = ["tree-sitter-markdown/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-toml-ng"]
+files = ["tree-sitter-toml/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-bash"]
+files = ["tree-sitter-bash/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-cpp"]
+files = ["tree-sitter-cpp/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-css"]
+files = ["tree-sitter-css/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-diff"]
+files = ["tree-sitter-diff/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-go"]
+files = ["tree-sitter-go/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-html"]
+files = ["tree-sitter-html/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-java"]
+files = ["tree-sitter-java/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-javascript"]
+files = ["tree-sitter-javascript/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-jsdoc"]
+files = ["tree-sitter-jsdoc/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-json"]
+files = ["tree-sitter-json/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-lua"]
+files = ["tree-sitter-lua/LICENSE.md"]
+
+[[crate]]
+names = ["tree-sitter-make"]
+files = ["tree-sitter-make/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-proto"]
+files = ["tree-sitter-proto/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-python"]
+files = ["tree-sitter-python/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-ruby"]
+files = ["tree-sitter-ruby/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-scala"]
+files = ["tree-sitter-scala/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-scss"]
+files = ["tree-sitter-scss/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-typescript"]
+files = ["tree-sitter-typescript/LICENSE"]
+
+[[crate]]
+names = ["tree-sitter-zig"]
+files = ["tree-sitter-zig/LICENSE"]
+
+[[component]]
+name = "Rust standard library"
+license = "MIT OR Apache-2.0"
+link = "https://github.com/rust-lang/rust"
+files = ["rust/LICENSE-APACHE", "rust/LICENSE-MIT"]
+
+[[component]]
+name = "Highway (in libghostty-vt)"
+license = "Apache-2.0 OR BSD-3-Clause"
+link = "https://github.com/google/highway"
+files = ["ghostty/highway-LICENSE-APACHE", "ghostty/highway-LICENSE-BSD3"]
+
+[[component]]
+name = "simdutf (in libghostty-vt)"
+license = "Apache-2.0 OR MIT"
+link = "https://github.com/simdutf/simdutf"
+files = ["ghostty/simdutf-LICENSE-MIT"]
+
+[[component]]
+name = "uucode (in libghostty-vt)"
+license = "MIT"
+link = "https://github.com/jacobsandlund/uucode"
+files = ["ghostty/uucode-LICENSE.md"]
+
+[[component]]
+name = "Wuffs (in libghostty-vt)"
+license = "Apache-2.0 OR MIT"
+link = "https://github.com/google/wuffs"
+files = ["ghostty/wuffs-LICENSE"]
+
+[[component]]
+name = "Chromium Embedded Framework wrapper"
+license = "BSD-3-Clause"
+link = "https://github.com/chromiumembedded/cef"
+files = ["cef/LICENSE.txt"]
+targets = ["aarch64-apple-darwin"]
