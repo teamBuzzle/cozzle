@@ -140,7 +140,6 @@ fn is_used_by_another(program: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cef_runtime::TestFolder;
     use std::io::BufRead as _;
     use std::process::{Command, Stdio};
 
@@ -149,6 +148,23 @@ mod tests {
     const RUNNING: &str = "COZZLE_TEST_CLONES";
     /// The line it prints once it runs.
     const READY: &str = "ready";
+
+    struct TestFolder(PathBuf);
+
+    impl TestFolder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cozzle-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     /// A clone as the engine makes it, two minutes old, with `program` linked in.
     fn clone(root: &Path, id: &str, name: &str, program: &Path) -> PathBuf {
