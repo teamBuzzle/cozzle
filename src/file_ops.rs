@@ -152,11 +152,7 @@ pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
     let at = to.with_file_name(&part);
     let copy = || {
         copy_checked(from, &at, allowed)?;
-        // The rename would replace it.
-        if folder.find(name).map_err(text)?.is_some() {
-            return Err(already(to));
-        }
-        folder.rename(&part, name).map_err(text)
+        folder.move_new(&part, &folder, name).map_err(|e| not_moved(&e, to))
     };
     copy().inspect_err(|_| {
         fs::remove_file(&at).or_else(|_| fs::remove_dir_all(&at)).ok();
@@ -174,10 +170,18 @@ pub fn move_only(from: &Path, to: &Path) -> Result<(), String> {
     if fs::symlink_metadata(from).map_err(text)?.is_dir() && to.parent().is_some_and(|dir| is_in(dir, from)) {
         return Err(tr("app.files.into_itself").into());
     }
-    if folder.find(new).map_err(text)?.is_some() && !same(from, to) {
-        return Err(already(to));
+    match source.move_new(name, &folder, new) {
+        // Some systems find the file itself there when only the case of its name changes.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && same(from, to) => {
+            source.move_into(name, &folder, new).map_err(text)
+        }
+        done => done.map_err(|e| not_moved(&e, to)),
     }
-    source.move_into(name, &folder, new).map_err(text)
+}
+
+/// Why `SafeDir::move_new` did not give something the path `to`.
+fn not_moved(error: &std::io::Error, to: &Path) -> String {
+    if error.kind() == std::io::ErrorKind::AlreadyExists { already(to) } else { error.to_string() }
 }
 
 /// Sends `path` to the Trash. Slow where a program does it, so never call it on the UI thread.
@@ -276,19 +280,31 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-/// Whether both name one file. A link and what it leads to are two.
+/// Whether both are one entry of a folder, written in two ways. A link and what it leads to are two, and so are two
+/// hard links of one file.
 fn same(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        let id = |path: &Path| fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()));
-        matches!((id(a), id(b)), (Ok(a), Ok(b)) if a == b)
+        let (Ok(at), Ok(there)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else { return false };
+        let has_one_name = at.is_dir() || at.nlink() == 1;
+        (at.dev(), at.ino()) == (there.dev(), there.ino()) && (has_one_name || differs_in_case(a, b))
     }
     #[cfg(not(unix))]
     {
         let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
         !is_link(a) && !is_link(b) && matches!((dunce::canonicalize(a), dunce::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
     }
+}
+
+/// Whether `b` is the name of `a` in another case, and no entry of its own beside it.
+#[cfg(unix)]
+fn differs_in_case(a: &Path, b: &Path) -> bool {
+    let low = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    let is_listed = |mut all: fs::ReadDir| all.any(|e| e.is_ok_and(|e| Some(e.file_name().as_os_str()) == b.file_name()));
+    a.parent() == b.parent()
+        && low(a) == low(b)
+        && b.parent().is_some_and(|dir| fs::read_dir(dir).is_ok_and(|all| !is_listed(all)))
 }
 
 fn already(path: &Path) -> String {
@@ -652,6 +668,11 @@ mod tests {
             assert_eq!(move_only(&root.join("to/link"), &to), Err(already(&to)));
             assert!(rename(&root, &root.join("to/link"), "a.txt").is_err());
             assert_eq!(fs::read_to_string(&to).expect("reads"), "there");
+            // Nor does the name of another hard link of the same file count as its own.
+            fs::hard_link(&to, root.join("to/second")).expect("links");
+            assert_eq!(move_only(&root.join("to/second"), &to), Err(already(&to)));
+            assert!(rename(&root, &root.join("to/second"), "a.txt").is_err());
+            move_only(&root.join("to/second"), &root.join("to/Second")).expect("only the case differs");
             // Each folder leads somewhere else by now.
             fs::create_dir(root.join("other")).expect("makes");
             fs::write(root.join("other/c.txt"), "other").expect("writes");

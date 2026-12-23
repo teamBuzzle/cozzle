@@ -63,7 +63,8 @@ mod imp {
     use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt as _;
 
-    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fchmod, mkdirat, openat, renameat, statat, unlinkat};
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, RenameFlags};
+    use rustix::fs::{fchmod, mkdirat, openat, renameat, renameat_with, statat, unlinkat};
     use rustix::io::Errno;
 
     pub struct SafeDir(OwnedFd);
@@ -170,6 +171,18 @@ mod imp {
             Ok(renameat(&self.0, from, &folder.0, to)?)
         }
 
+        /// `move_into` that replaces nothing: `AlreadyExists` when the name is taken.
+        pub fn move_new(&self, from: &OsStr, folder: &Self, to: &OsStr) -> io::Result<()> {
+            match renameat_with(&self.0, from, &folder.0, to, RenameFlags::NOREPLACE) {
+                // This file system cannot look and rename in one step.
+                Err(Errno::INVAL | Errno::NOTSUP | Errno::NOSYS) => match folder.find(to)? {
+                    Some(_) => Err(ErrorKind::AlreadyExists.into()),
+                    None => self.move_into(from, folder, to),
+                },
+                done => Ok(done?),
+            }
+        }
+
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
             Ok(unlinkat(&self.0, name, AtFlags::empty())?)
         }
@@ -180,21 +193,22 @@ mod imp {
 mod imp {
     use super::*;
     use std::fs::{self, OpenOptions};
-    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
     use std::os::windows::fs::OpenOptionsExt as _;
     use std::os::windows::io::AsRawHandle as _;
     use std::path::PathBuf;
 
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFinalPathNameByHandleW, SetFileInformationByHandle,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFinalPathNameByHandleW, MoveFileExW,
+        SetFileInformationByHandle,
     };
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
 
     pub struct SafeDir {
         path: PathBuf,
         /// Open without the right for others to move or remove the folder.
-        _held: File,
+        held: File,
     }
 
     /// Where an open file or folder is.
@@ -256,7 +270,7 @@ mod imp {
             }
             // After it is held, so that the answer stays true.
             is_at(&held, path)?;
-            Ok(Self { path: path.to_owned(), _held: held })
+            Ok(Self { path: path.to_owned(), held })
         }
 
         pub(super) fn again(&self) -> io::Result<Self> {
@@ -321,6 +335,24 @@ mod imp {
             fs::rename(self.path.join(from), folder.path.join(to))
         }
 
+        /// `move_into` that replaces nothing: `AlreadyExists` when the name is taken.
+        pub fn move_new(&self, from: &OsStr, folder: &Self, to: &OsStr) -> io::Result<()> {
+            let (from, to) = (self.wide(from)?, folder.wide(to)?);
+            // SAFETY: both paths end in a zero and live for the call.
+            match unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } {
+                0 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            }
+        }
+
+        /// The path of `name` here for a call of the system, in the form that may be of any length. That form takes
+        /// a name as it is, so dots and spaces at its end go first, as Windows drops them elsewhere.
+        fn wide(&self, name: &OsStr) -> io::Result<Vec<u16>> {
+            let path = std::path::absolute(self.path.join(name))?;
+            let path = place(&self.held)?.join(path.file_name().ok_or(ErrorKind::InvalidInput)?);
+            Ok(path.as_os_str().encode_wide().chain([0]).collect())
+        }
+
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
             fs::remove_file(self.path.join(name))
         }
@@ -376,6 +408,16 @@ mod tests {
         sub.rename("b".as_ref(), "a".as_ref()).unwrap();
         assert_eq!(fs::read_to_string(place.0.join("work/sub/a")).unwrap(), "");
         sub.create_dir("c".as_ref()).unwrap();
+        // A name that is taken stays what it was.
+        fs::write(place.0.join("work/new"), "new").unwrap();
+        for taken in ["a", "c"] {
+            let refused = work.move_new("new".as_ref(), &sub, taken.as_ref()).unwrap_err();
+            assert_eq!(refused.kind(), ErrorKind::AlreadyExists, "{taken}");
+        }
+        assert_eq!(fs::read_to_string(place.0.join("work/sub/a")).unwrap(), "");
+        work.move_new("new".as_ref(), &sub, "d".as_ref()).unwrap();
+        assert_eq!(fs::read_to_string(place.0.join("work/sub/d")).unwrap(), "new");
+        sub.remove("d".as_ref()).unwrap();
         sub.remove("a".as_ref()).unwrap();
         let all = sub.entries().unwrap();
         assert!(all.len() == 1 && all[0].0 == "c" && all[0].1.kind == Kind::Folder);
