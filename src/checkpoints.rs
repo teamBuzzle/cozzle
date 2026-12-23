@@ -822,6 +822,12 @@ mod tests {
         let _ = fs::remove_dir_all(&bin);
     }
 
+    fn add_submodule(dir: &Path, library: &Path, at: &str) {
+        // Git clones from no verbatim (`\\?\`) path.
+        let from = dunce::simplified(library).to_str().unwrap();
+        sh(dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, at]);
+    }
+
     /// A repository with the submodule `sub`, which is on the second of three commits of `library`.
     fn with_submodule(name: &str) -> (PathBuf, PathBuf) {
         let (library, dir) = (repo_dir(&format!("{name}-library")), repo_dir(name));
@@ -829,7 +835,7 @@ mod tests {
             fs::write(library.join("a.txt"), text).unwrap();
             sh(&library, &["commit", "-qam", text]);
         }
-        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.to_str().unwrap(), "sub"]);
+        add_submodule(&dir, &library, "sub");
         sh(&dir, &["-C", "sub", "checkout", "-q", "HEAD~1"]);
         sh(&dir, &["add", "sub"]);
         sh(&dir, &["commit", "-qm", "sub"]);
@@ -843,8 +849,7 @@ mod tests {
     /// `with_submodule`, where a merge stopped on a conflict in `sub`.
     fn with_conflict(name: &str) -> (PathBuf, PathBuf) {
         let (library, dir) = with_submodule(name);
-        let from = library.to_str().unwrap();
-        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "other"]);
+        add_submodule(&dir, &library, "other");
         sh(&dir, &["commit", "-qm", "other"]);
         sh(&dir, &["switch", "-q", "-c", "side"]);
         sh(&dir, &["-C", "sub", "checkout", "-q", "HEAD~1"]);
@@ -895,7 +900,7 @@ mod tests {
         fs::write(dir.join("lib/old.txt"), "old\n").unwrap();
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         fs::remove_dir_all(dir.join("lib")).unwrap();
-        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.to_str().unwrap(), "lib"]);
+        add_submodule(&dir, &library, "lib");
         let listed: Vec<_> = changes(&dir, &c.id).unwrap().into_iter().map(|c| (c.status, c.path)).collect();
         assert!(listed.contains(&('A', "lib".to_owned())) && listed.contains(&('D', "lib/old.txt".to_owned())), "{listed:?}");
         let bin = dir.with_extension("bin");
@@ -957,9 +962,7 @@ mod tests {
     #[test]
     fn a_restore_sends_a_file_in_the_place_of_a_submodule_to_the_trash() {
         let (library, dir) = (repo_dir("library-file"), repo_dir("submodule-file"));
-        // Git clones from no verbatim (`\\?\`) path.
-        let from = dunce::simplified(&library).to_str().unwrap();
-        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
+        add_submodule(&dir, &library, "sub");
         sh(&dir, &["commit", "-qm", "sub"]);
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         sh(&dir, &["rm", "-q", "--cached", "sub"]);
@@ -1010,9 +1013,7 @@ mod tests {
     #[test]
     fn a_restore_leaves_the_folder_of_a_submodule_alone() {
         let (library, dir) = (repo_dir("library"), repo_dir("submodule"));
-        // Git clones from no verbatim (`\\?\`) path.
-        let from = dunce::simplified(&library).to_str().unwrap();
-        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
+        add_submodule(&dir, &library, "sub");
         sh(&dir, &["commit", "-qm", "sub"]);
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         sh(&dir, &["rm", "-q", "--cached", "sub"]);
