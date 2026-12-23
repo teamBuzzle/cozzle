@@ -123,6 +123,24 @@ fn mouse_on_page(bounds: Bounds<Pixels>, at: Point<Pixels>, page_on_top: bool) -
     page_on_top && bounds.contains(&at)
 }
 
+/// The listener that steps in the history of a page when a side button of the mouse is pressed on it. It ends the event
+/// there: gpui must not count the button as pressed on the page, or the page keeps every later click of the window.
+#[cfg(target_os = "macos")]
+fn step_with_side_button(
+    page: WeakEntity<Browser>,
+    bounds: Bounds<Pixels>,
+    on_page: impl Fn(Bounds<Pixels>, Point<Pixels>) -> bool,
+) -> impl Fn(&MouseDownEvent, DispatchPhase, &mut Window, &mut App) {
+    move |event, phase, _, cx| {
+        let MouseButton::Navigate(direction) = event.button else { return };
+        if phase == DispatchPhase::Capture && on_page(bounds, event.position) {
+            cx.stop_propagation();
+            let back = direction == NavigationDirection::Back;
+            page.update(cx, |page, cx| drop(page.go(back, cx))).ok();
+        }
+    }
+}
+
 /// Whether the native page is the topmost view under the mouse. GPUI cannot tell, as its hit test
 /// stops at native content, so AppKit's own hit test answers.
 #[cfg(target_os = "macos")]
@@ -4677,6 +4695,8 @@ impl Browser {
             let page_on_top = true;
             mouse_on_page(bounds, at, page_on_top)
         };
+        #[cfg(target_os = "macos")]
+        let this = cx.weak_entity();
         let frame = frame.child(
             canvas(
                 |_, _, _| {},
@@ -4685,6 +4705,8 @@ impl Browser {
                     if painted_on_page {
                         window.set_window_cursor_style(cursor);
                     }
+                    #[cfg(target_os = "macos")]
+                    window.on_mouse_event(step_with_side_button(this, bounds, on_page.clone()));
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                         if phase == DispatchPhase::Bubble
                             && on_page(bounds, event.position) != painted_on_page
@@ -4695,7 +4717,8 @@ impl Browser {
                 },
             )
             .absolute()
-            .size_full(),
+            // Without a place of its own it would start below the system web view, which takes the whole height.
+            .inset_0(),
         );
         let area = self.area.clone();
         let entity = cx.entity().downgrade();
@@ -5237,6 +5260,16 @@ unsafe extern "C-unwind" fn send_event(
             0
         };
         let button = 1u64.checked_shl(number).unwrap_or(0);
+        if is_for_history(&route, number, || pressed_on_page(window, native)) {
+            crate::press_watch::note_button(if route == Route::Press { "down on a page" } else { "up" }, number);
+            give_to_app(window, native, kind);
+            return;
+        }
+        // NSEventTypeSwipe.
+        if kind == 31 && pressed_on_page(window, native) {
+            click_for_swipe(window, native);
+            return;
+        }
         match route {
             Route::Press => {
                 let held: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
@@ -5259,7 +5292,7 @@ unsafe extern "C-unwind" fn send_event(
                     send_to_window(this, cmd, event);
                     crate::press_watch::after_press(&target, || {
                         release_page_buttons(window, native, GPUI_BUTTONS);
-                        press_again(window, native, kind);
+                        give_to_app(window, native, kind);
                     });
                     return;
                 }
@@ -5308,9 +5341,17 @@ fn send_to_window(
 #[cfg(target_os = "macos")]
 const GPUI_BUTTONS: u64 = 0b1_1111;
 
-/// Gives gpui's own view a press that it had given to a page. `kind` is the press's NSEventType.
+/// Whether only gpui gets this button event: a side button (AppKit's 3 is back, 4 is forward) pressed on a page, and
+/// its release anywhere. `step_with_side_button` takes the press; the web view would step a second time.
+// ponytail: pages never see the side buttons. Ask the page first if one has a use for them.
+#[cfg(any(target_os = "macos", test))]
+fn is_for_history(route: &Route, number: u32, on_page: impl FnOnce() -> bool) -> bool {
+    matches!(number, 3 | 4) && (*route == Route::Release || *route == Route::Press && on_page())
+}
+
+/// Gives a button event to gpui's own view and not to the one under the pointer. `kind` is its NSEventType.
 #[cfg(target_os = "macos")]
-fn press_again(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyObject, kind: usize) {
+fn give_to_app(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyObject, kind: usize) {
     use objc2::msg_send;
     let Some(view) = gpui_view(window) else {
         return;
@@ -5320,8 +5361,48 @@ fn press_again(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyOb
         match kind {
             1 => msg_send![&view, mouseDown: press],
             3 => msg_send![&view, rightMouseDown: press],
+            26 => msg_send![&view, otherMouseUp: press],
             _ => msg_send![&view, otherMouseDown: press],
         }
+    }
+}
+
+/// Some mice, or the programs that come with them, send a swipe for a side button. gpui would take it for a press that
+/// never ends, so it gets a click of that button instead. As in WebKit, only the event that has the direction counts:
+/// the begin of the swipe for some, the end for others.
+#[cfg(target_os = "macos")]
+fn click_for_swipe(window: &objc2::runtime::AnyObject, swipe: &objc2::runtime::AnyObject) {
+    // SAFETY: main thread; a swipe has it.
+    let delta: f64 = unsafe { objc2::msg_send![swipe, deltaX] };
+    let Some(number) = swiped_button(delta) else { return };
+    let Some(click) = side_click(swipe, number) else { return };
+    crate::press_watch::note_button("swipe on a page", number);
+    for (kind, event) in click {
+        give_to_app(window, &event, kind);
+    }
+}
+
+/// The press and the release of a side button at the place of the event `like`, with their NSEventTypes. Both or none:
+/// not every page has a `step_with_side_button` that ends the press, and gpui would count it until its release.
+#[cfg(target_os = "macos")]
+fn side_click(
+    like: &objc2::runtime::AnyObject,
+    number: u32,
+) -> Option<[(usize, objc2::rc::Retained<objc2::runtime::AnyObject>); 2]> {
+    // SAFETY: main thread; an event has it.
+    let at: objc2_foundation::NSPoint = unsafe { objc2::msg_send![like, locationInWindow] };
+    // NSEventTypeOtherMouseDown·OtherMouseUp.
+    let (down, up) = (25, 26);
+    Some([(down, button_event(like, down, number, at)?), (up, button_event(like, up, number, at)?)])
+}
+
+/// The side button for the `deltaX` of a swipe. None for the event without a direction.
+#[cfg(any(target_os = "macos", test))]
+fn swiped_button(delta: f64) -> Option<u32> {
+    match delta {
+        back if back > 0. => Some(3),
+        forward if forward < 0. => Some(4),
+        _ => None,
     }
 }
 
@@ -5344,39 +5425,22 @@ fn release_page_buttons(
     stale: u64,
 ) {
     use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
     let Some(view) = gpui_view(window) else {
         return;
     };
-    // SAFETY: main thread; builds mouse events for that window.
-    unsafe {
-        let window_number: isize = msg_send![press, windowNumber];
-        let time: f64 = msg_send![press, timestamp];
-        let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
-        let none: Option<&AnyObject> = None;
-        for number in (0..64u32).filter(|n| stale & (1 << n) != 0) {
-            // NSEventTypeLeftMouseUp·RightMouseUp·OtherMouseUp.
-            let kind: usize = match number {
-                0 => 2,
-                1 => 4,
-                _ => 26,
-            };
-            let up: Option<Retained<AnyObject>> = msg_send![
-                objc2::class!(NSEvent),
-                mouseEventWithType: kind,
-                location: far,
-                modifierFlags: 0usize,
-                timestamp: time,
-                windowNumber: window_number,
-                context: none,
-                eventNumber: 0isize,
-                clickCount: 1isize,
-                pressure: 0f32
-            ];
-            let Some(up) = up.and_then(|up| with_button(up, number)) else {
-                continue;
-            };
+    let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
+    for number in (0..64u32).filter(|n| stale & (1 << n) != 0) {
+        // NSEventTypeLeftMouseUp·RightMouseUp·OtherMouseUp.
+        let kind: usize = match number {
+            0 => 2,
+            1 => 4,
+            _ => 26,
+        };
+        let Some(up) = button_event(press, kind, number, far) else {
+            continue;
+        };
+        // SAFETY: main thread; a mouse event for that window.
+        unsafe {
             match number {
                 0 => msg_send![&view, mouseUp: &*up],
                 1 => msg_send![&view, rightMouseUp: &*up],
@@ -5384,6 +5448,36 @@ fn release_page_buttons(
             }
         }
     }
+}
+
+/// A button event for the window of the event `like`. `kind` is its NSEventType, `number` AppKit's number of the button.
+#[cfg(target_os = "macos")]
+fn button_event(
+    like: &objc2::runtime::AnyObject,
+    kind: usize,
+    number: u32,
+    at: objc2_foundation::NSPoint,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::msg_send;
+    let none: Option<&objc2::runtime::AnyObject> = None;
+    // SAFETY: main thread; the class method gets its documented arguments.
+    let event: Option<_> = unsafe {
+        let window: isize = msg_send![like, windowNumber];
+        let time: f64 = msg_send![like, timestamp];
+        msg_send![
+            objc2::class!(NSEvent),
+            mouseEventWithType: kind,
+            location: at,
+            modifierFlags: 0usize,
+            timestamp: time,
+            windowNumber: window,
+            context: none,
+            eventNumber: 0isize,
+            clickCount: 1isize,
+            pressure: 0f32
+        ]
+    };
+    with_button(event?, number)
 }
 
 /// gpui's own view in the window.
@@ -7102,6 +7196,58 @@ mod tests {
     }
 
     #[test]
+    fn side_buttons_on_a_page_go_to_the_app_only() {
+        use super::{Route, is_for_history};
+        let (middle, back, forward) = (2, 3, 4);
+        for side in [back, forward] {
+            assert!(is_for_history(&Route::Press, side, || true));
+            // Outside a page the press goes its normal way. The release never reaches a page.
+            assert!(!is_for_history(&Route::Press, side, || false));
+            assert!(is_for_history(&Route::Release, side, || false));
+            assert!(!is_for_history(&Route::Original, side, || true));
+        }
+        for other in [0, 1, middle, 5] {
+            assert!(!is_for_history(&Route::Press, other, || true));
+            assert!(!is_for_history(&Route::Release, other, || true));
+        }
+        // A swipe that stands for a button has its direction in one of its two events.
+        assert_eq!([1., -1., 0.].map(super::swiped_button), [Some(back), Some(forward), None]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_swipe_gives_the_app_a_press_with_its_release() {
+        use objc2::msg_send;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        let none: Option<&AnyObject> = None;
+        // Any event does for the swipe. NSEventTypeMouseMoved. SAFETY: the class method gets its documented arguments.
+        let swipe: Retained<AnyObject> = unsafe {
+            msg_send![
+                objc2::class!(NSEvent),
+                mouseEventWithType: 5usize,
+                location: objc2_foundation::NSPoint::new(30., 40.),
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: 0isize,
+                context: none,
+                eventNumber: 0isize,
+                clickCount: 0isize,
+                pressure: 0f32
+            ]
+        };
+        for side in [3, 4] {
+            let click = super::side_click(&swipe, side).expect("AppKit makes events without a window");
+            let seen = click.map(|(kind, event)| {
+                // SAFETY: a mouse event has both.
+                let (is, number): (usize, isize) = unsafe { (msg_send![&event, type], msg_send![&event, buttonNumber]) };
+                (kind, is, number)
+            });
+            assert_eq!(seen, [(25, 25, side as isize), (26, 26, side as isize)]);
+        }
+    }
+
+    #[test]
     fn decodes_base64_favicons() {
         assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
         assert_eq!(base64_decode("aGk").unwrap(), b"hi");
@@ -8000,5 +8146,7 @@ mod tests {
         assert_eq!(button(&middle), 2);
         let right = super::with_button(up(4), 1).unwrap();
         assert_eq!(button(&right), 1);
+        let back = super::button_event(&left, 25, 3, objc2_foundation::NSPoint::new(0., 0.)).unwrap();
+        assert_eq!(button(&back), 3);
     }
 }

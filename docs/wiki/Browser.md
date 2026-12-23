@@ -78,6 +78,8 @@ Press Enter to move focus to the page.
 
 cozzle shortcuts work even when the page has keyboard focus. On Linux and Windows, only tab and workspace switching and focusing the address bar work from inside the page, since a page there could fake those keys.
 
+The back and forward side buttons of your mouse work too while the pointer is on the page.
+
 ## Viewport sizes
 
 Click the viewport button to show the list of sizes in place of the address row.
