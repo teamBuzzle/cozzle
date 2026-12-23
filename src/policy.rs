@@ -215,7 +215,8 @@ pub fn current() -> Arc<Policy> {
 }
 
 /// Reads the policy again (at startup and when the app becomes active). Windows runs a program for it, so once
-/// the window is open this belongs in the background. When it cannot be read, the last known one stays in force.
+/// the window is open this belongs in the background. When it cannot be read, the last known one stays in force. On
+/// Windows that holds only when `reg` does not start or is stopped: its other failures look like no policy.
 pub fn reload() -> Arc<Policy> {
     let read = read_store();
     let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
@@ -252,12 +253,13 @@ fn read() -> Option<Value> {
 
 #[cfg(target_os = "linux")]
 fn read() -> Option<Value> {
-    Some(linux_read(std::path::Path::new(LINUX_FILE)))
+    linux_read(std::path::Path::new(LINUX_FILE))
 }
 
 #[cfg(windows)]
 fn read() -> Option<Value> {
-    /// How `reg` ends when the key is not there.
+    /// How `reg` ends when the key is not there. It ends the same way on every other failure, such as a key it may
+    /// not read, and only its translated text tells them apart. So those count as no policy too.
     const NO_KEY: i32 = 1;
     let reg = std::env::var_os("SystemRoot")
         .map_or_else(|| PathBuf::from("reg.exe"), |r| PathBuf::from(r).join(r"System32\reg.exe"));
@@ -320,31 +322,45 @@ fn trusted(uid: u32, mode: u32) -> bool {
 
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn linux_read(path: &std::path::Path) -> Value {
+fn linux_read(path: &std::path::Path) -> Option<Value> {
     use std::os::unix::fs::MetadataExt as _;
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Value::Null;
+    read_file(path, |p| std::fs::metadata(p).map(|m| trusted(m.uid(), m.mode())))
+}
+
+/// The policy in the file `path`, Null without one or when `is_trusted` refuses it or its folder. None when it cannot
+/// be read, also while it is only half written.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn read_file(
+    path: &std::path::Path,
+    is_trusted: impl Fn(&std::path::Path) -> std::io::Result<bool>,
+) -> Option<Value> {
+    let unread = |p: &std::path::Path, e: &dyn std::fmt::Display| eprintln!("cozzle: could not read {}: {e}", p.display());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Value::Null),
+        Err(e) => {
+            unread(path, &e);
+            return None;
+        }
     };
-    let checks = [Some(path), path.parent()];
-    for p in checks.into_iter().flatten() {
-        match std::fs::metadata(p) {
-            Ok(m) if trusted(m.uid(), m.mode()) => {}
-            _ => {
+    for p in [Some(path), path.parent()].into_iter().flatten() {
+        match is_trusted(p) {
+            Ok(true) => {}
+            Ok(false) => {
                 eprintln!(
                     "cozzle: ignored {}: must be owned by root and not writable by group or others",
                     p.display()
                 );
-                return Value::Null;
+                return Some(Value::Null);
+            }
+            Err(e) => {
+                unread(p, &e);
+                return None;
             }
         }
     }
-    match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("cozzle: ignored {}: {e}", path.display());
-            Value::Null
-        }
-    }
+    serde_json::from_str(&text).inspect_err(|e| unread(path, e)).ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -524,6 +540,32 @@ mod tests {
         assert!(!trusted(501, 0o100644));
     }
 
+    /// Only root can own a policy file that counts, so the check of the owner is left out here.
+    #[cfg(unix)]
+    #[test]
+    fn a_policy_file_that_is_being_written_changes_nothing() {
+        let test = concat!(module_path!(), "::a_policy_file_that_is_being_written_changes_nothing");
+        let Some(home) = crate::test_home::isolated(test) else {
+            return;
+        };
+        fn file() -> PathBuf {
+            crate::test_home::home().expect("this is the child").join("policy.json")
+        }
+        assert_eq!(file(), home.join("policy.json"));
+        *TEST_STORE.lock().expect("no test panicked") = Some(|| read_file(&file(), |_| Ok(true)));
+        std::fs::write(file(), r#"{"designMode": false}"#).expect("writes");
+        assert!(!current().design_mode());
+        for half in ["", r#"{"designMode": fal"#] {
+            std::fs::write(file(), half).expect("writes");
+            assert!(!reload().design_mode(), "{half:?}");
+        }
+        std::fs::remove_file(file()).expect("removes");
+        std::fs::create_dir(file()).expect("makes");
+        assert!(!reload().design_mode(), "nothing to read there");
+        std::fs::remove_dir(file()).expect("removes");
+        assert!(reload().design_mode(), "the organization took it back");
+    }
+
     #[cfg(unix)]
     #[test]
     fn ignores_a_file_the_user_owns() {
@@ -533,7 +575,7 @@ mod tests {
         std::fs::write(&file, r#"{"updateCheck": false}"#).unwrap();
         // Tests never run as root here, so the user-owned file must be refused.
         if unsafe { libc::geteuid() } != 0 {
-            assert_eq!(linux_read(&file), Value::Null);
+            assert_eq!(linux_read(&file), Some(Value::Null));
         }
         std::fs::remove_dir_all(&dir).ok();
     }
