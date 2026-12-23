@@ -213,7 +213,7 @@ Open cozzle from the Applications folder. If you built it yourself, pass folders
 
 cozzle saves its state to `~/.config/cozzle/session.json` every 10 seconds and when it quits. When you start it again with no folder, it restores:[^session]
 
-- Workspaces and whether they are collapsed, plus the last workspace and tab you viewed
+- Workspaces and sub-workspaces and whether they are collapsed, plus the last workspace and tab you viewed
 - Tab types, custom names and order
 - The working folder of each terminal
 - The address of each browser tab (`http` and `https` only)

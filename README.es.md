@@ -168,6 +168,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Un menú contextual para copiar, pegar, limpiar, dividir o abrir una terminal en la misma carpeta; teclas de edición de línea de macOS como <code>⌘←</code> y <code>⌥⌫</code>; ajustes de tipografía, tema, cursor, campana, desplazamiento e historial.</li>
         <li>Cerrar una pestaña con un programa en marcha pregunta antes. Si sales con algo ejecutándose, eliges <b>Terminar todo y salir</b> o <b>Seguir en segundo plano</b>.</li>
         <li>Cuatro tipos de pestaña: terminal, navegador, grafo de Git y editor de archivos. Renómbralas, reordénalas, duplícalas y ciérralas; el icono muestra qué se ejecuta en cada una. Cambia el ancho de las dos barras laterales u ocúltalas.</li>
+        <li>Los <b>subespacios de trabajo</b> reúnen las pestañas de una tarea bajo un nombre en la barra lateral. Haz clic en el nombre para ver solo sus pestañas, contráelo o filtra las notificaciones. La pestaña que abre un agente entra en el grupo de su terminal.</li>
         <li><b>Copiar ID de pestaña</b> copia una línea para pegar a un agente, con la pestaña y el comando para manejarla.</li>
         <li>Haz clic derecho en una pestaña para ver qué agente trabaja en ella e ir a ese agente.</li>
         <li>Una paleta de comandos con todas las acciones, y los atajos a la vista mientras mantienes pulsada <code>⌘</code>.</li>

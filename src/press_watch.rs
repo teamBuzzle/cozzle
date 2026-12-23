@@ -349,7 +349,7 @@ mod mac {
             "{}\n\ngpui: {gpui}\nlast drawn: {drawn}\nbuttons down: {held:#b}\n{of_window}mouse buttons, newest first:\n{events}",
             trouble.text()
         );
-        crate::crash::write_report("hang", &body);
+        let _ = crate::crash::write_report_in_background("hang", body);
     }
 }
 

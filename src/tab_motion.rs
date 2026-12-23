@@ -565,11 +565,13 @@ impl Motion {
 }
 
 impl CozzleApp {
-    /// 사이드바 탭 목록에서 탭마다 차지하는 높이(아래 서브에이전트 줄과 사이 간격까지).
-    pub(super) fn sidebar_sizes(&self, workspace: usize) -> Vec<f32> {
+    /// How high each tab is in one list of the sidebar, with its subagent rows and the gap after it.
+    /// `sub` picks the list: a sub-workspace, or the tabs directly in the workspace.
+    pub(super) fn sidebar_sizes(&self, workspace: usize, sub: Option<&str>) -> Vec<f32> {
         self.workspaces[workspace]
             .tabs
             .iter()
+            .filter(|tab| tab.sub.as_deref() == sub)
             .map(|tab| {
                 let rows = self.subagent_row_count(tab.id) as f32;
                 ROW_HEIGHT + rows * (subagent_view::SUB_ROW_HEIGHT + 1.) + 1.
@@ -677,7 +679,10 @@ impl CozzleApp {
         if let Some((over, at)) =
             foreign.filter(|&(over, _)| place == RenamePlace::Strip && over == pane)
         {
-            self.move_to_pane(dragged.id, over, Some(at));
+            // It lands among the tabs of that strip, so it joins their sub-workspace.
+            let (first, sub) = self.strip_group(over);
+            self.move_to_sub(dragged.id, sub.as_deref());
+            self.move_to_pane(dragged.id, over, Some(first + at));
         } else if let Some(d) = drag.filter(|d| d.place == place && d.inside) {
             let tab = DraggedTab {
                 id: d.id,
@@ -687,12 +692,30 @@ impl CozzleApp {
                 place,
                 label: SharedString::default(),
             };
-            self.move_tab(&tab, d.workspace, d.start + d.target, cx);
+            let to = match place {
+                RenamePlace::Sidebar => self.workspaces[d.workspace].place_in_section(d.id, d.target),
+                RenamePlace::Strip => d.start + d.target,
+            };
+            self.move_tab(&tab, d.workspace, to, cx);
             if place == RenamePlace::Sidebar {
                 self.adopt_pane(d.id);
             }
         }
         self.motion.target = None;
+        cx.notify();
+    }
+
+    /// A tab dropped on a sub-workspace of the sidebar, or on the tabs directly in the workspace, goes there. Within
+    /// its own list it only changes place.
+    pub(super) fn drop_on_sub(&mut self, w: usize, sub: Option<&str>, dragged: &DraggedTab, cx: &mut Context<Self>) {
+        if dragged.workspace != w || self.sub_of(dragged.id) == sub {
+            return self.drop_on_list(RenamePlace::Sidebar, 0, dragged, cx);
+        }
+        self.pin_tab(dragged.id);
+        self.motion.drag = None;
+        self.motion.foreign = None;
+        self.motion.target = None;
+        self.move_to_sub(dragged.id, sub);
         cx.notify();
     }
 
@@ -756,8 +779,8 @@ impl CozzleApp {
             let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
             let layout = self.layout();
             let from = layout.pane_of(dragged.id);
-            // 그 칸에 끈 탭 하나뿐이면 나눌 것도 옮길 것도 없다.
-            let alone = from == Some(pane) && layout.pane(pane).is_some_and(|p| p.tabs.len() < 2);
+            // Alone in this pane, it has nothing to be split from and nowhere to move.
+            let alone = from == Some(pane) && self.is_alone_in_pane(self.active_workspace, dragged.id);
             match zone_at(x, y) {
                 Some(edge) if !alone => Some((pane, Some(edge))),
                 None if from != Some(pane) => Some((pane, None)),
@@ -978,7 +1001,7 @@ mod ui_tests {
     fn sidebar_rows_grow_with_subagent_rows(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("motion-sizes");
         let (app, _) = three_tabs(cx, &repo);
-        let sizes = app.read(cx, |a, _| a.sidebar_sizes(0));
+        let sizes = app.read(cx, |a, _| a.sidebar_sizes(0, None));
         assert_eq!(sizes.len(), 3);
         assert!(sizes.iter().all(|s| *s == sizes[0]), "no subagents: equal rows {sizes:?}");
     }

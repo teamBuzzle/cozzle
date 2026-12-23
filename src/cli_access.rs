@@ -145,6 +145,15 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("workspace open", Act),
         ("workspace select", Act),
         ("workspace move", Act),
+        // Bare or `list` reads. The handler refuses any other word.
+        ("workspace sub", Read),
+        ("workspace sub list", Read),
+        ("workspace sub new", Act),
+        ("workspace sub rename", Act),
+        ("workspace sub remove", Act),
+        ("workspace sub select", Act),
+        ("workspace sub fold", Act),
+        ("workspace sub unfold", Act),
         ("workspace close", Act),
         ("ssh", Read),
         ("ssh list", Read),
@@ -345,7 +354,7 @@ impl CozzleApp {
                         if let Some(lines) = notice.as_deref().filter(|_| by_mode) {
                             this.note_allowed_by_mode(caller.tab(), lines, cx);
                         }
-                        caller.acts(|| run(this, &reply, window, cx))
+                        caller.acts(|| this.run_for(caller.tab(), |this| run(this, &reply, window, cx)))
                     });
                     match ran {
                         Ok(Answer::Now(result)) => result,
@@ -397,7 +406,9 @@ impl CozzleApp {
                     cx.spawn_in(window, async move |this, cx| {
                         let done = match cx.background_spawn(async move { again() }).await {
                             Ok(now) if now == seen => {
-                                this.update_in(cx, |this, window, cx| caller.acts(|| run(this, &seen.1, &reply, window, cx)))
+                                this.update_in(cx, |this, window, cx| {
+                                    caller.acts(|| this.run_for(caller.tab(), |this| run(this, &seen.1, &reply, window, cx)))
+                                })
                             }
                             Ok(_) => Ok(Answer::Now(Err("it changed while the user was asked; try again".into()))),
                             Err(error) => Ok(Answer::Now(Err(error))),

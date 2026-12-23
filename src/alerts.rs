@@ -198,7 +198,7 @@ impl CozzleApp {
         }
         match resolve(target, &self.workspaces) {
             Some(Jump::Tab(w, t)) => {
-                self.workspaces[w].open = true;
+                self.unfold_to(w, t);
                 self.select_tab(w, t);
                 self.show_asks(self.workspaces[w].tabs[t].id);
                 // 나눠 보는 중이면 그 탭이 든 칸을 보이고 그 칸으로 옮긴다.
@@ -254,8 +254,10 @@ impl CozzleApp {
         }
     }
 
+    /// Marks what the list shows as read.
     pub(super) fn mark_alerts_read(&mut self) {
-        for alert in &mut self.alerts {
+        let shown: Vec<u64> = self.shown_alerts().map(|alert| alert.id).collect();
+        for alert in self.alerts.iter_mut().filter(|alert| shown.contains(&alert.id)) {
             alert.read = true;
         }
     }
@@ -291,7 +293,8 @@ impl CozzleApp {
     }
 
     pub(super) fn render_inbox(&self, cx: &Context<Self>) -> Option<Div> {
-        let items = self.inbox();
+        let mut items = self.inbox();
+        items.retain(|(id, _)| self.is_listed(Some(*id)));
         if items.is_empty() {
             return None;
         }

@@ -1010,6 +1010,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
         kind: crate::workspace::TabKind::Shell,
         cwd: root.clone(),
         title: Some(format!("t{id}")),
+        sub: None,
         url: None,
         browser_session: None,
         drawings: Vec::new(),
@@ -1031,7 +1032,7 @@ fn an_older_session_file_brings_back_its_two_panes(cx: &mut TestAppContext) {
     };
     let base = crate::workspace::Tab::next_id() + 1000;
     let saved = Saved {
-        workspaces: vec![SavedWorkspace { root: root.clone(), remote: None, open: true, layout: None, tabs: vec![tab(base), tab(base + 1), tab(base + 2)] }],
+        workspaces: vec![SavedWorkspace { root: root.clone(), remote: None, open: true, layout: None, tabs: vec![tab(base), tab(base + 1), tab(base + 2)], subs: Vec::new() }],
         active_workspace: 0,
         active_tab: 0,
         split: Some(SavedSplit { workspace: 0, panes: [0, 2], second: vec![2], active: 1, down: false, ratio: 0.4 }),

@@ -459,6 +459,9 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) {
         crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+        // A tab it opened gets its place while the calling tab is still known.
+        self.sync_split();
+        self.calling_tab = None;
     }
 
     fn run_command(
@@ -482,6 +485,7 @@ impl CozzleApp {
         // The caller counts as itself (own tab, tabs it spawned, its grants) only when it sent its
         // tab's input key; `tab`/`term` alone can name any tab.
         let me = caller.filter(|&at| self.proves_tab(request.tab_key.as_deref(), at));
+        self.calling_tab = self.caller_id(caller);
         // A shell whose key an old terminal host lost still runs what it could before; what asks gets its card
         // as from an unknown caller. Only the app's own record of that shell counts, not that no key came.
         let lost_key = known.is_some_and(|tab| self.caller_id(caller) == Some(tab) && crate::pty_client::lost_key(tab));
@@ -529,6 +533,9 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("ssh") => self.ssh_command(&args, caller, me, secret.take(), &reply, window, cx),
+            Some("workspace") if args.word(1) == Some("sub") => {
+                Answer::Now(self.sub_command(&args, caller, window, cx))
+            }
             Some("workspace") => Answer::Now(self.workspace_command(&args, me, window, cx)),
             // Like `tab`: the card names the asking agent, and a project is written only from its own tab.
             Some("settings") => self.settings_command(&args, me, &reply, window, cx),
@@ -586,6 +593,7 @@ impl CozzleApp {
             // 터미널 프로그램이 `$BROWSER`로 연 주소(`cozzle-browser`). 숨은 명령이라 안내에 적지 않는다.
             Some("open-url") => Answer::Now(self.open_program_link(args.word(1), window, cx)),
             // These run processes and read files, so they answer from a background thread.
+            Some("agents") if args.has("--sub") => Answer::Now(self.sub_agents(&args, caller, cx)),
             Some("agents") => match args.word(1).map_or_else(
                 // Documented as `agents [id|self]`, and it only reads, so no word still means the calling tab.
                 || caller.ok_or_else(|| "agents <id>".to_owned()),
@@ -806,7 +814,7 @@ impl CozzleApp {
 
     pub(super) fn tab_json(&self, w: usize, t: usize, cx: &App) -> Value {
         let tab = &self.workspaces[w].tabs[t];
-        json!({
+        let mut row = json!({
             "id": tab.id,
             "workspace": w + 1,
             "kind": kind_name(tab.kind),
@@ -818,7 +826,11 @@ impl CozzleApp {
             "pane": self.pane_of(w, t).map(|pane| pane + 1),
             // The agent terminal tab that last drove this tab (`note_agent`), if still open.
             "owner": self.tab_owner(w, t).map(|(id, _)| id),
-        })
+        });
+        if self.has_subs() {
+            row["sub"] = json!(tab.sub);
+        }
+        row
     }
 
     /// Records the caller's agent on tab `target` when the caller is another terminal running an agent,
@@ -982,7 +994,7 @@ impl CozzleApp {
             let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash, None);
             return later(work, reply, cx);
         };
-        // Followed once: the answer is about this file.
+        // Followed once: the card names this file, and the answer is about it.
         let real = match dunce::canonicalize(&*file) {
             Ok(real) => real,
             Err(e) => return Answer::Now(Err(format!("{file}: {e}"))),
@@ -991,7 +1003,7 @@ impl CozzleApp {
         let what = format!("media {}", args.word(1).unwrap_or_default());
         let mut options: Vec<&str> = args.flags.keys().map(String::as_str).collect();
         options.sort_unstable();
-        let lines = vec![args.words.join(" "), options.join(" ")];
+        let lines = vec![format!("media {}", words.join(" ")), options.join(" ")];
         let title = tr_args("app.ask.card_media", &[("agent", &self.asker(Some(tab), cx))]);
         let look = move || Ok((lines.clone(), crate::file_ops::digest(&real, None)?));
         let caller = super::approval::Caller::now(Some(tab));
@@ -1033,6 +1045,9 @@ impl CozzleApp {
             Some("list") | None => {
                 self.tab_list(args, self.caller_id(me), self.caller_workspace(caller), cx)
             }
+            Some("new") if args.has("--container") && (args.has("--sub") || args.has("--no-sub")) => {
+                Err("--container takes no sub-workspace; move the tab once it is open: `cozzle tab move <id> --sub <name>`".into())
+            }
             Some("new") if args.has("--container") => {
                 return self.container_command(args, me, reply.clone(), window, cx);
             }
@@ -1040,6 +1055,10 @@ impl CozzleApp {
                 None => Err("tab new <terminal|browser|graph>".into()),
                 Some(kind) => {
                     let w = self.caller_workspace(caller);
+                    let sub = match self.sub_option(args, w) {
+                        Ok(sub) => sub,
+                        Err(error) => return Answer::Now(Err(error)),
+                    };
                     let cwd = args
                         .flags
                         .get("--cwd")
@@ -1049,6 +1068,7 @@ impl CozzleApp {
                         name: args.flags.get("--name").map(String::as_str),
                         run: args.flags.get("--run").map(String::as_str),
                         cwd: Some(&cwd),
+                        sub: sub.as_ref().map(Option::as_deref),
                         ..Default::default()
                     };
                     if let Some((t, reuse)) = self.reusable_tab(w, kind, want, args, me, cx) {
@@ -1064,6 +1084,9 @@ impl CozzleApp {
                     tab.startup = args.flags.get("--run").map(|c| format!("{c}\n"));
                     tab.run = args.flags.get("--run").cloned();
                     tab.spawned_by = self.caller_id(me);
+                    if let Some(sub) = sub {
+                        (tab.sub, tab.placed) = (sub, true);
+                    }
                     self.workspaces[w].tabs.push(tab);
                     let t = self.workspaces[w].tabs.len() - 1;
                     self.mark_made(w, t, self.caller_id(caller));
@@ -1317,6 +1340,7 @@ impl CozzleApp {
                     && tab.leader.is_none()
                     && tab.run.as_deref() == want.run
                     && Some(tab.cwd.as_path()) == want.cwd
+                    && want.sub.is_none_or(|sub| tab.sub.as_deref() == sub)
                     && !idle()
             })
         {

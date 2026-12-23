@@ -201,14 +201,23 @@ impl CozzleApp {
         cx: &mut Context<Self>,
     ) -> Answer {
         match (args.word(1), args.word(2)) {
-            (Some("list"), None) => Answer::Now(Ok(self
-                .alerts
-                .iter()
-                .map(|a| {
+            (Some("list"), None) => {
+                let home = me.map_or(self.active_workspace, |(w, _)| w);
+                let sub = match self.sub_option(args, home) {
+                    Ok(sub) => sub,
+                    Err(error) => return Answer::Now(Err(error)),
+                };
+                let is_asked = |a: &&Alert| {
+                    let Some(sub) = &sub else { return true };
+                    let Some(crate::notify::Target::Tab(id)) = a.target else { return false };
+                    self.find_tab(id).is_some_and(|(w, t)| w == home && self.workspaces[w].tabs[t].sub == *sub)
+                };
+                let row = |a: &Alert| {
                     let at = a.at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                     json!({ "id": a.id, "title": a.title, "body": a.body, "failed": a.failed, "read": a.read, "at_ms": at })
-                })
-                .collect())),
+                };
+                Answer::Now(Ok(self.alerts.iter().filter(is_asked).map(row).collect()))
+            }
             (Some(verb @ ("read" | "clear")), id)
                 if if verb == "read" { id.is_some() != args.has("--all") } else { id.is_none() && args.flags.is_empty() } =>
             {

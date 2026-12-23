@@ -419,6 +419,10 @@ struct FakeIo {
     sizes: Vec<(u16, u16)>,
     exit: Option<i32>,
     closed: bool,
+    is_broken: bool,
+    /// The program does not take its input now, and whether the engine waits for that.
+    is_held: bool,
+    is_waiting: bool,
     foreground: Option<gpui_cn::terminal::ForegroundProcess>,
 }
 
@@ -464,8 +468,20 @@ impl gpui_cn::terminal::ByteSource for FakePty {
 
 impl gpui_cn::terminal::ByteHandle for FakeHandle {
     fn write(&self, bytes: &[u8]) -> std::io::Result<usize> {
-        fake(self.0, |io| io.typed.extend_from_slice(bytes));
-        Ok(bytes.len())
+        let is_held = |io: &mut FakeIo| {
+            io.is_waiting = io.is_held;
+            io.is_held
+        };
+        while fake(self.0, is_held) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        fake(self.0, |io| {
+            if io.is_broken {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            io.typed.extend_from_slice(bytes);
+            Ok(bytes.len())
+        })
     }
 
     fn resize(&self, size: gpui_cn::terminal::frame::Viewport) -> std::io::Result<()> {
@@ -534,6 +550,30 @@ pub(crate) fn typed(tab: usize) -> String {
 /// Whether the app ended the fake shell of tab `tab`.
 pub(crate) fn shell_closed(tab: usize) -> bool {
     fake(tab, |io| io.closed)
+}
+
+/// The connection to the fake shell of tab `tab` breaks: its terminal fails at the next input.
+pub(crate) fn shell_breaks(tab: usize) {
+    fake(tab, |io| io.is_broken = true);
+}
+
+/// Runs `act` while the engine of tab `tab` is busy, so that it finds all that `act` asked of it at once. It waits
+/// for the program to take the answer to a question about the terminal.
+pub(crate) fn while_busy(tab: usize, act: impl FnOnce()) {
+    let hold = |is_held: bool| {
+        fake(tab, |io| io.is_held = is_held);
+        if is_held {
+            shell_says(tab, "\x1b[c");
+        }
+        let start = std::time::Instant::now();
+        while fake(tab, |io| io.is_waiting) != is_held {
+            assert!(start.elapsed() < LIMIT, "the engine answers and goes on");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    hold(true);
+    act();
+    hold(false);
 }
 
 /// Every size the fake shell of tab `tab` was given, oldest first.

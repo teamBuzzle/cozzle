@@ -151,6 +151,8 @@ mod ssh_view;
 mod worktree_view;
 #[path = "workspace_order.rs"]
 mod workspace_order;
+#[path = "sub_workspace.rs"]
+mod sub_workspace;
 use workspace_order::DraggedWorkspace;
 #[path = "container_view.rs"]
 mod container_view;
@@ -385,6 +387,8 @@ pub struct CozzleApp {
     shut_by_press: Option<ElementId>,
     /// 새것이 앞.
     alerts: Vec<Alert>,
+    /// Notifications shows only this sub-workspace of the workspace in view (`alert_filter`).
+    alert_sub: Option<String>,
     /// 다음 알림 번호. 운영체제 알림을 누르면 이 번호로 목록의 알림을 찾아 읽음으로 칠한다.
     alert_seq: u64,
     /// 보고 있는 워크스페이스의 실제 설정(기본값 ← 사용자 ← 워크스페이스).
@@ -422,6 +426,8 @@ pub struct CozzleApp {
     menu: Option<Menu<CozzleApp>>,
     /// 이름을 바꾸는 중인 탭과 입력 칸을 보인 자리.
     renaming: Option<(usize, RenamePlace)>,
+    /// The sub-workspace being renamed in the sidebar: its workspace and its name. Shares `rename_input`.
+    renaming_sub: Option<(usize, String)>,
     rename_input: Entity<InputState>,
     /// 파일 목록에서 이름을 적는 중인 줄.
     file_edit: Option<FileEdit>,
@@ -525,6 +531,9 @@ pub struct CozzleApp {
     anim: Anim,
     /// 탭 끌기와 탭 자리 움직임.
     motion: tab_motion::Motion,
+    /// The terminal tab whose `cozzle` command runs now, also when it had to wait for the user (`run_for`). A tab
+    /// the command opens joins its sub-workspace.
+    calling_tab: Option<usize>,
     /// 새 버전 확인과 우측 위 업데이트 카드.
     updater: Entity<crate::update::Updater>,
 }
@@ -901,6 +910,7 @@ impl CozzleApp {
             strip_menu: false,
             shut_by_press: None,
             alerts: Vec::new(),
+            alert_sub: None,
             alert_seq: 0,
             settings: settings.clone(),
             settings_root: None,
@@ -921,6 +931,7 @@ impl CozzleApp {
             focus: cx.focus_handle(),
             menu: None,
             renaming: None,
+            renaming_sub: None,
             rename_input,
             file_edit: None,
             file_input,
@@ -980,6 +991,7 @@ impl CozzleApp {
             window_state: None,
             anim: Anim::default(),
             motion: Default::default(),
+            calling_tab: None,
             updater,
         };
         Self::watch_hint_keys(window, cx);
@@ -3068,6 +3080,8 @@ impl CozzleApp {
                     .min(ws.tabs.len().saturating_sub(1)),
             };
         }
+        // The panes pick the tab to go on with. Callers move the keyboard to it right away.
+        self.sync_workspace(workspace);
     }
 
     fn active_tab_id(&self) -> Option<usize> {
@@ -3317,6 +3331,12 @@ impl CozzleApp {
         key_badge(label, self.shown_hints()?)
     }
 
+    /// `held_badge` of the number key that goes to tab `t` of the workspace in view.
+    fn number_badge(&self, t: usize) -> Option<Div> {
+        self.shown_hints()?;
+        self.held_badge(&tr_args("shortcuts.select_tab", &[("n", &self.tab_number(t)?)]))
+    }
+
     fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
         self.workspaces
             .iter()
@@ -3411,7 +3431,14 @@ impl CozzleApp {
         let tab = &self.workspaces[w].tabs[t];
         let current = tab_name(tab).unwrap_or_else(|| tab_label(tab, cx).to_string());
         self.renaming = Some((id, place));
+        self.renaming_sub = None;
+        self.type_name(current, tr("app.tab.rename_placeholder"), window, cx);
+    }
+
+    /// Puts the keyboard in the rename field with `current` selected.
+    fn type_name(&mut self, current: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.rename_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
             input.set_value(current, window, cx);
             input.select_all(window, cx);
         });
@@ -3422,10 +3449,13 @@ impl CozzleApp {
 
     /// 입력한 이름을 붙인다. 비우면 원래 이름으로 돌아간다.
     fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let name = self.rename_input.read(cx).value().trim().to_owned();
+        if let Some((w, old)) = self.renaming_sub.take() {
+            self.name_sub(w, &old, &name, cx);
+        }
         let Some((id, _)) = self.renaming.take() else {
             return;
         };
-        let name = self.rename_input.read(cx).value().trim().to_owned();
         // 고치지 않고 나가면 자동 이름("Claude Code")을 굳히지 않는다. 프로그램이 끝나면 돌아가야 한다.
         let unchanged = self.find_tab(id).is_some_and(|(w, t)| {
             let tab = &self.workspaces[w].tabs[t];
@@ -3584,7 +3614,9 @@ impl CozzleApp {
         };
         let id = tab.id;
         let cwd = tab.cwd.clone();
-        let count = self.workspaces[workspace].tabs.len();
+        // "Others" and "to the right" are the tabs the user sees next to it: those of its sub-workspace.
+        let mates = self.workspaces[workspace].section(tab.sub.as_deref());
+        let place_among = mates.iter().position(|&t| t == index).unwrap_or(0);
         let mut entries = self.tab_agent_entries(workspace, index, cx);
         entries.extend([
             item(tr("app.tab.rename"), move |this: &mut Self, window, cx| {
@@ -3616,29 +3648,32 @@ impl CozzleApp {
                 }
             },
         ));
-        if count > 1 {
+        if mates.len() > 1 {
             entries.push(danger(
                 tr("app.tab.close_others"),
                 move |this: &mut Self, window, cx| {
-                    if let Some((w, _)) = this.find_tab(id) {
-                        this.close_tabs(w, |_, tab| tab != id, cx);
+                    if let Some((w, t)) = this.find_tab(id) {
+                        let mates = this.workspaces[w].section(this.workspaces[w].tabs[t].sub.as_deref());
+                        this.close_tabs(w, |i, _| i != t && mates.contains(&i), cx);
                         this.focus_active(window, cx);
                     }
                 },
             ));
         }
-        if index + 1 < count {
+        if place_among + 1 < mates.len() {
             entries.push(danger(
                 tr("app.tab.close_right"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, t)) = this.find_tab(id) {
-                        this.close_tabs(w, |i, _| i > t, cx);
+                        let mates = this.workspaces[w].section(this.workspaces[w].tabs[t].sub.as_deref());
+                        this.close_tabs(w, |i, _| i > t && mates.contains(&i), cx);
                         this.focus_active(window, cx);
                     }
                 },
             ));
         }
         entries.extend(self.split_entries(workspace, id));
+        entries.extend(self.move_to_sub_entries(workspace, index));
         let _ = cx;
         entries
     }
@@ -3696,6 +3731,7 @@ impl CozzleApp {
         }
         let mut copy = crate::workspace::Tab::new(source.kind, source.cwd.clone());
         copy.title = source.title.clone();
+        (copy.sub, copy.placed) = (source.sub.clone(), true);
         copy.repo = source.repo.clone();
         copy.browser_session = source.browser_session.clone();
         copy.ssh = source.ssh.as_ref().filter(|s| s.own_login().is_some()).map(|s| crate::workspace::SshTab {
@@ -3717,12 +3753,15 @@ impl CozzleApp {
                 item(
                     tr_args("app.menu.new_kind_tab", &[("kind", &kind.label())]),
                     move |this: &mut Self, window, cx| {
-                        this.open_tab(workspace, kind);
+                        this.open_tab_in(workspace, None, kind);
                         this.focus_active(window, cx);
                     },
                 )
             })
             .collect();
+        entries.push(item(tr("sub.menu.new"), move |this: &mut Self, window, cx| {
+            this.start_new_sub(workspace, window, cx)
+        }));
         entries.extend(self.files_entry(workspace));
         entries.extend(self.container_entries(workspace));
         entries.extend(self.worktree_entries(workspace));
@@ -4423,6 +4462,7 @@ impl CozzleApp {
             return;
         };
         let new = self.push_terminal(w, cwd);
+        self.place_with(new, tab);
         crate::ssh_auth::clicked(new, None);
         self.with_layout(w, |l| l.split_pane(pane, down, new, false));
         self.focus_active(window, cx);
@@ -4485,9 +4525,13 @@ impl CozzleApp {
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
                 let media = is_media.then(|| self.make_viewer(&path, window, cx));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
-                let reuse = preview
-                    .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
-                    .flatten();
+                let previewing = self.workspaces[w].tabs.iter().find(|tab| tab.preview).map(|tab| tab.id);
+                let reuse = previewing.filter(|_| preview).and_then(|id| {
+                    // It may be in a sub-workspace the user left. It comes along to where a new tab would open.
+                    let sub = self.current_sub(w).map(str::to_owned);
+                    self.move_to_sub(id, sub.as_deref());
+                    Some(self.find_tab(id)?.1)
+                });
                 let ws = &mut self.workspaces[w];
                 let t = match reuse {
                     Some(t) => t,
@@ -4969,6 +5013,9 @@ impl CozzleApp {
             let is_login_terminal = tab.ssh.as_ref().is_some_and(|s| s.login.is_some());
             if remote.is_some() || is_login_terminal {
                 options = options.with_cwd(WorkingDirectory::Home);
+            }
+            if let Some(dir) = launch.cwd {
+                options = options.with_cwd(WorkingDirectory::Path(dir));
             }
         } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
@@ -5791,11 +5838,12 @@ impl CozzleApp {
 
     /// 지금 워크스페이스 안에서 탭을 앞뒤로 옮긴다. 끝에서 반대쪽으로 돈다.
     fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.workspaces[self.active_workspace].tabs.len() as isize;
-        if count == 0 {
+        let tabs = self.tabs_in_view();
+        if tabs.is_empty() {
             return;
         }
-        let next = (self.active_tab as isize + step).rem_euclid(count) as usize;
+        let at = tabs.iter().position(|&t| t == self.active_tab).unwrap_or(0) as isize;
+        let next = tabs[(at + step).rem_euclid(tabs.len() as isize) as usize];
         self.select_tab(self.active_workspace, next);
         self.focus_active(window, cx);
         cx.notify();
@@ -6161,6 +6209,7 @@ impl Render for CozzleApp {
                     this.close_menu(cx);
                     cx.notify();
                 } else if this.renaming.take().is_some()
+                    || this.renaming_sub.take().is_some()
                     || this.file_edit.take().is_some()
                     || this.worktree_ask.take().is_some()
                     || this.remote_ask.take().is_some()
@@ -6527,9 +6576,8 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         cx.listener(|this: &mut A, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)),
     )
     .on_action(cx.listener(|this: &mut A, action: &SelectTab, window, cx| {
-        let count = this.workspaces[this.active_workspace].tabs.len();
-        if action.0 < count {
-            this.select_tab(this.active_workspace, action.0);
+        if let Some(&tab) = this.tabs_in_view().get(action.0) {
+            this.select_tab(this.active_workspace, tab);
             this.focus_active(window, cx);
             cx.notify();
         }
@@ -6674,7 +6722,7 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
         }),
     )
     .on_action(cx.listener(|this: &mut A, _: &ClearNotifications, _, cx| {
-        this.alerts.clear();
+        this.clear_alerts();
         cx.notify();
     }))
     .on_action(
@@ -7527,11 +7575,12 @@ impl CozzleApp {
             .flex_col()
             .gap(px(1.))
             .when_some(fold, |d, amount| {
-                let mut rows = ws.tabs.len() + 1;
+                let shown = || ws.tabs.iter().filter(|t| ws.is_unfolded(t));
+                let mut rows = shown().count() + ws.subs.len() + 1;
                 if self.new_tab_menu == Some(index) {
                     rows += TabKind::ALL.len();
                 }
-                let subs = ws.tabs.iter().map(|t| self.subagent_row_count(t.id)).sum();
+                let subs = shown().map(|t| self.subagent_row_count(t.id)).sum();
                 d.max_h(px(ROW_HEIGHT + fold_height(rows, subs) * amount))
                     .overflow_hidden()
             })
@@ -7543,200 +7592,202 @@ impl CozzleApp {
             .children(self.fanout_row(ws, cx))
             .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
-                let ids: Vec<usize> = ws.tabs.iter().map(|t| t.id).collect();
-                let blocks: Vec<(usize, Div)> = ws
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .map(|(tab_index, tab)| {
-                        let current =
-                            index == self.active_workspace && tab_index == self.active_tab;
-                        let visual = tab_visual(tab, 14., cx);
-                        let tab_id = tab.id;
-                        let label = tab_label(tab, cx);
-                        let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
-                        let row_group = SharedString::from(format!("sidebar-tab-{tab_id}"));
-                        let unread = self.tab_unread(tab_id);
-                        let row = div()
-                            .id(("sidebar-tab", tab_id))
-                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
-                            .h(px(ROW_HEIGHT))
+                list.child(self.render_tab_list(index, None, cx))
+                    .child(self.render_new_tab(index, cx))
+                    .children(ws.subs.iter().map(|sub| self.render_sub(index, sub, cx)))
+            })
+    }
+
+    /// The tabs of a workspace that are in the sub-workspace `sub`, or directly in the workspace.
+    fn render_tab_list(&self, index: usize, sub: Option<&str>, cx: &Context<Self>) -> Div {
+        let ws = &self.workspaces[index];
+        let section = ws.section(sub);
+        let name = sub.map(str::to_owned);
+        let ids: Vec<usize> = section.iter().map(|&t| ws.tabs[t].id).collect();
+        let blocks: Vec<Div> = section
+            .iter()
+            .enumerate()
+            .map(|(place, &tab_index)| {
+                let tab = &ws.tabs[tab_index];
+                let current =
+                    index == self.active_workspace && tab_index == self.active_tab;
+                let visual = tab_visual(tab, 14., cx);
+                let tab_id = tab.id;
+                let label = tab_label(tab, cx);
+                let renaming = self.renaming == Some((tab_id, RenamePlace::Sidebar));
+                let row_group = SharedString::from(format!("sidebar-tab-{tab_id}"));
+                let unread = self.tab_unread(tab_id);
+                let row = div()
+                    .id(("sidebar-tab", tab_id))
+                    .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
+                    .h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .pl(px(20.))
+                    .pr(px(6.))
+                    .rounded(px(6.))
+                    .when(current, |row| row.bg(theme::selection()))
+                    .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        this.select_tab(index, tab_index);
+                        if event.click_count() >= 2 {
+                            if !this.pin_tab(tab_id) {
+                                this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
+                            }
+                        } else {
+                            this.focus_active(window, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let entries =
+                                this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
+                            this.open_menu(event.position, entries, cx);
+                        }),
+                    )
+                    .on_drag(
+                        DraggedTab {
+                            id: tab_id,
+                            workspace: index,
+                            index: place,
+                            pane: self.workspaces[index].layout.pane_of(tab_id).unwrap_or(0),
+                            place: RenamePlace::Sidebar,
+                            label: label.clone(),
+                        },
+                        {
+                            let motion = self.motion.preview_source();
+                            move |tab, grab, _, cx| {
+                                motion.preview(tab.label.clone(), grab, cx)
+                            }
+                        },
+                    )
+                    .relative()
+                    .when(index == self.active_workspace, |row| row.children(self.number_badge(tab_index)))
+                    .child(
+                        agent_state_mark(
+                            tab_id,
+                            self.agent_states.get(&tab_id).map(|t| &t.state),
+                            self.agent_done.contains(&tab_id) && !current,
+                            14.,
+                        )
+                        .or_else(|| self.browser_ask_icon(tab_id, 14.))
+                        .unwrap_or(visual),
+                    )
+                    .child(if renaming {
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(Input::new(&self.rename_input))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .when(tab.preview, |d| {
+                                d.italic().text_color(theme::text_muted())
+                            })
+                            .child(label)
+                            .into_any_element()
+                    })
+                    .children(
+                        self.tab_branches
+                            .get(&tab_id)
+                            .map(|b| tab_branch_badge(tab_id, b)),
+                    )
+                    .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, true)))
+                    .children(self.browser_ask_badge(tab_id))
+                    // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
+                    .group(row_group.clone())
+                    .child(
+                        div()
+                            .id(("sidebar-close-tab", tab_id))
+                            .flex_none()
+                            .size(px(18.))
                             .flex()
                             .items_center()
-                            .gap(px(7.))
-                            .pl(px(20.))
-                            .pr(px(6.))
-                            .rounded(px(6.))
-                            .when(current, |row| row.bg(theme::selection()))
-                            .when(!current, |row| row.hover(|s| s.bg(rgba(0xFFFFFF0F))))
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                this.select_tab(index, tab_index);
-                                if event.click_count() >= 2 {
-                                    if !this.pin_tab(tab_id) {
-                                        this.start_rename(tab_id, RenamePlace::Sidebar, window, cx);
-                                    }
-                                } else {
-                                    this.focus_active(window, cx);
-                                }
+                            .justify_center()
+                            .rounded(px(5.))
+                            .relative()
+                            .tooltip(tip(tr("common.close_tab")))
+                            // 읽지 않은 알림 수와 닫기 단추는 같은 자리다. 포인터를 올리면 닫기 단추가 된다.
+                            .children((unread > 0).then(|| {
+                                unread_badge(unread).group_hover(row_group.clone(), |s| s.invisible())
+                            }))
+                            .when(!current || unread > 0, |d| {
+                                d.invisible().group_hover(row_group, |s| s.visible())
+                            })
+                            .hover(|s| s.bg(theme::selection()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                // 도는 프로그램·저장 안 한 글이 있으면 닫기 확인을 거친다.
+                                this.close_tabs(index, |_, id| id == tab_id, cx);
+                                this.focus_active(window, cx);
                                 cx.notify();
                             }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    let entries =
-                                        this.tab_menu(index, tab_index, RenamePlace::Sidebar, cx);
-                                    this.open_menu(event.position, entries, cx);
-                                }),
-                            )
-                            .on_drag(
-                                DraggedTab {
-                                    id: tab_id,
-                                    workspace: index,
-                                    index: tab_index,
-                                    pane: self.workspaces[index].layout.pane_of(tab_id).unwrap_or(0),
-                                    place: RenamePlace::Sidebar,
-                                    label: label.clone(),
-                                },
-                                {
-                                    let motion = self.motion.preview_source();
-                                    move |tab, grab, _, cx| {
-                                        motion.preview(tab.label.clone(), grab, cx)
-                                    }
-                                },
-                            )
-                            .relative()
-                            .when(
-                                self.shown_hints().is_some()
-                                    && index == self.active_workspace
-                                    && tab_index < 10,
-                                |row| {
-                                    row.children(self.held_badge(&tr_args(
-                                        "shortcuts.select_tab",
-                                        &[("n", &(tab_index + 1))],
-                                    )))
-                                },
-                            )
-                            .child(
-                                agent_state_mark(
-                                    tab_id,
-                                    self.agent_states.get(&tab_id).map(|t| &t.state),
-                                    self.agent_done.contains(&tab_id) && !current,
-                                    14.,
-                                )
-                                .or_else(|| self.browser_ask_icon(tab_id, 14.))
-                                .unwrap_or(visual),
-                            )
-                            .child(if renaming {
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(Input::new(&self.rename_input))
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .when(tab.preview, |d| {
-                                        d.italic().text_color(theme::text_muted())
-                                    })
-                                    .child(label)
-                                    .into_any_element()
-                            })
-                            .children(
-                                self.tab_branches
-                                    .get(&tab_id)
-                                    .map(|b| tab_branch_badge(tab_id, b)),
-                            )
-                            .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, true)))
-                            .children(self.browser_ask_badge(tab_id))
-                            // 닫기 단추는 마우스를 올린 줄과 보는 줄에만 보인다. 자리는 늘 잡아 두어 줄이 흔들리지 않는다.
-                            .group(row_group.clone())
-                            .child(
-                                div()
-                                    .id(("sidebar-close-tab", tab_id))
-                                    .flex_none()
-                                    .size(px(18.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.))
-                                    .relative()
-                                    .tooltip(tip(tr("common.close_tab")))
-                                    // 읽지 않은 알림 수와 닫기 단추는 같은 자리다. 포인터를 올리면 닫기 단추가 된다.
-                                    .children((unread > 0).then(|| {
-                                        unread_badge(unread).group_hover(row_group.clone(), |s| s.invisible())
-                                    }))
-                                    .when(!current || unread > 0, |d| {
-                                        d.invisible().group_hover(row_group, |s| s.visible())
-                                    })
-                                    .hover(|s| s.bg(theme::selection()))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        // 도는 프로그램·저장 안 한 글이 있으면 닫기 확인을 거친다.
-                                        this.close_tabs(index, |_, id| id == tab_id, cx);
-                                        this.focus_active(window, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(icon("x", 10., theme::text_muted())),
-                            );
-                        let subs = self.subagent_rows(index, tab_id, cx);
-                        let block = div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .relative()
-                            .child(row)
-                            .children(subs);
-                        (tab_index, block)
-                    })
-                    .collect();
-                let sizes = self.sidebar_sizes(index);
-                let offsets = self
-                    .motion
-                    .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
-                list.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .relative()
-                        .on_drag_move(cx.listener(
-                            move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                                let sizes = this.sidebar_sizes(index);
-                                let list = tab_motion::List {
-                                    place: RenamePlace::Sidebar,
-                                    pane: 0,
-                                    workspace: index,
-                                    start: 0,
-                                    scrolled: 0.,
-                                };
-                                this.drag_list(list, &sizes, 1., event, cx)
-                            },
-                        ))
-                        .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
-                            this.drop_on_list(RenamePlace::Sidebar, 0, dragged, cx)
-                        }))
-                        .children(blocks.into_iter().map(|(tab_index, block)| {
-                            let lifted = self.motion.lifted(RenamePlace::Sidebar, ids[tab_index]);
-                            let block = block
-                                .top(px(offsets[tab_index]))
-                                // 나눠 보는 옆 칸의 탭은 은은하게 표시한다.
-                                .when(
-                                    tab_index != self.active_tab
-                                        && self.is_shown(index, tab_index),
-                                    |b| b.rounded(px(6.)).bg(rgba(0xFFFFFF0A)),
-                                )
-                                .when(lifted, |b| b.rounded(px(6.)).bg(theme::selection()));
-                            if lifted {
-                                deferred(block).into_any_element()
-                            } else {
-                                block.into_any_element()
-                            }
-                        })),
-                )
-                .child(self.render_new_tab(index, cx))
+                            .child(icon("x", 10., theme::text_muted())),
+                    );
+                let subs = self.subagent_rows(index, tab_id, cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .relative()
+                    .child(row)
+                    .children(subs)
             })
+            .collect();
+        let sizes = self.sidebar_sizes(index, sub);
+        let offsets = self
+            .motion
+            .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
+        let dropped_in = name.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .relative()
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    // A tab slides only within its own list; another list takes it on the drop.
+                    if this.sub_of(event.drag(cx).id) != name.as_deref() {
+                        return;
+                    }
+                    let sizes = this.sidebar_sizes(index, name.as_deref());
+                    let list = tab_motion::List {
+                        place: RenamePlace::Sidebar,
+                        pane: 0,
+                        workspace: index,
+                        start: 0,
+                        scrolled: 0.,
+                    };
+                    this.drag_list(list, &sizes, 1., event, cx)
+                },
+            ))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                this.drop_on_sub(index, dropped_in.as_deref(), dragged, cx)
+            }))
+            .children(blocks.into_iter().enumerate().map(|(place, block)| {
+                let tab_index = section[place];
+                let lifted = self.motion.lifted(RenamePlace::Sidebar, ids[place]);
+                let block = block
+                    .top(px(offsets[place]))
+                    // 나눠 보는 옆 칸의 탭은 은은하게 표시한다.
+                    .when(
+                        tab_index != self.active_tab
+                            && self.is_shown(index, tab_index),
+                        |b| b.rounded(px(6.)).bg(rgba(0xFFFFFF0A)),
+                    )
+                    .when(lifted, |b| b.rounded(px(6.)).bg(theme::selection()));
+                if lifted {
+                    deferred(block).into_any_element()
+                } else {
+                    block.into_any_element()
+                }
+            }))
     }
 
     fn render_new_tab(&self, workspace: usize, cx: &Context<Self>) -> impl IntoElement {
@@ -7762,6 +7813,9 @@ impl CozzleApp {
                     .text_color(theme::text_muted())
                     .relative()
                     .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+                    .when(!self.workspaces[workspace].subs.is_empty(), |row| {
+                        self.takes_tabs(row, workspace, None, cx)
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.new_tab_menu = if open { None } else { Some(workspace) };
                         cx.notify();
@@ -7786,7 +7840,7 @@ impl CozzleApp {
                         .relative()
                         .child(crate::motion::hover_fill(theme::selection(), 6.))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_tab(workspace, kind);
+                            this.open_tab_in(workspace, None, kind);
                             cx.notify();
                         }))
                         .child(icon(icon_name, 14., tint))
@@ -8144,12 +8198,7 @@ impl CozzleApp {
                                     }
                                 },
                             )
-                            .when(self.shown_hints().is_some() && index < 10, |t| {
-                                t.children(self.held_badge(&tr_args(
-                                    "shortcuts.select_tab",
-                                    &[("n", &(index + 1))],
-                                )))
-                            })
+                            .children(self.number_badge(index))
                             .child(div().flex_none().flex().child(self.browser_ask_icon(tab_id, 13.).unwrap_or(visual)))
                             .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, false)))
                             .when(renaming, |t| {
@@ -9104,7 +9153,8 @@ impl CozzleApp {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .when(self.unread_count() > 0, |row| {
+                            .children(self.render_alert_filter(cx))
+                            .when(self.shown_alerts().any(|a| !a.read), |row| {
                                 row.child(
                                     div()
                                         .id("read-alerts")
@@ -9123,7 +9173,7 @@ impl CozzleApp {
                                         .child(tr("app.alerts.mark_all_read")),
                                 )
                             })
-                            .when(!self.alerts.is_empty(), |row| {
+                            .when(self.shown_alerts().next().is_some(), |row| {
                                 row.child(
                                     keyed(
                                         div().id("clear-alerts"),
@@ -9138,7 +9188,7 @@ impl CozzleApp {
                                     .text_color(theme::text_secondary())
                                     .hover(|s| s.bg(theme::selection()))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.alerts.clear();
+                                        this.clear_alerts();
                                         cx.notify();
                                     }))
                                     .child(tr("app.clear_all")),
@@ -9147,10 +9197,10 @@ impl CozzleApp {
                     ),
             )
             .children(self.render_inbox(cx))
-            .when(self.alerts.is_empty(), |d| {
+            .when(self.shown_alerts().next().is_none(), |d| {
                 d.child(note(tr("app.alerts.empty")))
             })
-            .children(self.alerts.iter().enumerate().map(|(index, alert)| {
+            .children(self.shown_alerts().enumerate().map(|(index, alert)| {
                 let text = if alert.body.is_empty() {
                     alert.title.clone()
                 } else {
@@ -9211,9 +9261,7 @@ impl CozzleApp {
                                 copy_entry(tr("app.alerts.copy_text"), text.clone()),
                                 separator(),
                                 danger(tr("app.alerts.clear_one"), move |this: &mut Self, _, _| {
-                                    if index < this.alerts.len() {
-                                        this.alerts.remove(index);
-                                    }
+                                    this.alerts.retain(|a| a.id != id);
                                 }),
                             ];
                             this.open_menu(event.position, entries, cx);
@@ -9671,6 +9719,7 @@ impl CozzleApp {
                 root: ws.root.clone(),
                 remote: ws.remote.as_ref().map(crate::remote::Target::spec),
                 open: ws.open,
+                subs: ws.subs.iter().map(|sub| (sub.name.clone(), sub.open)).collect(),
                 layout: Some(self.saved_layout(w)),
                 // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
                 tabs: ws
@@ -9707,6 +9756,7 @@ impl CozzleApp {
                             key: Some(tab.key.clone()),
                             kind: tab.kind,
                             title: tab.title.clone(),
+                            sub: tab.sub.clone(),
                             url: saved_url(
                                 tab.browser.as_ref().map(|b| b.read(cx).url(cx)),
                                 tab.url.as_deref(),
@@ -9990,6 +10040,11 @@ impl CozzleApp {
             };
             let is_remote = workspace.remote.is_some();
             workspace.open = ws.open;
+            for (name, open) in &ws.subs {
+                if let Ok(name) = workspace.new_sub_name(name) {
+                    workspace.subs.push(ws_git::Sub { name, open: *open, shown: Vec::new() });
+                }
+            }
             let mut ids = std::collections::HashMap::new();
             if !ws.tabs.is_empty() {
                 workspace.tabs = ws
@@ -10025,6 +10080,8 @@ impl CozzleApp {
                             tab.key = key.clone();
                         }
                         tab.title = saved.title.clone();
+                        tab.sub = saved.sub.clone().filter(|name| workspace.subs.iter().any(|s| s.name == *name));
+                        tab.placed = true;
                         tab.url = saved.url.clone();
                         tab.browser_session = saved.browser_session.clone();
                         tab.drawings = saved.drawings.clone();
@@ -10859,6 +10916,7 @@ mod tests {
             kind: crate::workspace::TabKind::Editor,
             cwd: "/tmp".into(),
             title: None,
+            sub: None,
             url: None,
             browser_session: None,
             drawings: Vec::new(),
@@ -10885,6 +10943,7 @@ mod tests {
                 open: true,
                 layout: None,
                 tabs: ids.iter().map(tab).collect(),
+                subs: Vec::new(),
             }],
             active_workspace: 0,
             active_tab: 0,

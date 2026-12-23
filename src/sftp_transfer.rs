@@ -409,7 +409,8 @@ impl<R: Read, W: Write> Copy<'_, R, W> {
             (Some((kind, _)), _) => Ok(kind == Kind::Folder),
             (None, Way::Down { .. }) => {
                 let (folder, name) = split(rel);
-                self.here.folder(folder).and_then(|dir| dir.create_dir(name.as_ref())).map(|()| true).map_err(local)
+                let folder = self.here.folder(folder).and_then(SafeDir::keep);
+                folder.and_then(|dir| dir.create_dir(name.as_ref())).map(|()| true).map_err(local)
             }
             (None, Way::Up { to, .. }) => self.sftp.mkdir(&join(to, rel)).map(|()| true),
         }
@@ -448,7 +449,7 @@ impl<R: Read, W: Write> Copy<'_, R, W> {
 
     fn download(&mut self, path: &str, size: u64, target: &str, replaces: bool) -> Result<u64, Error> {
         let (folder, name) = split(target);
-        let folder = self.here.folder(folder).map_err(local)?;
+        let folder = self.here.folder(folder).and_then(SafeDir::keep).map_err(local)?;
         let name = OsStr::new(name);
         let temp = Temp(&folder, temp_name().into());
         let mut out = folder.create_private(&temp.1).map_err(local)?;

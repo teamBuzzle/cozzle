@@ -14,6 +14,9 @@ sources:
   - id: usage
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
     title: "src/usage.rs"
+  - id: ssh-auth
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ssh_auth.rs
+    title: "src/ssh_auth.rs"
 ---
 
 English | [한국어](FAQ-ko.md)
@@ -110,6 +113,15 @@ This can happen in version 0.33.0 and earlier: to find out how it was installed,
 
 Use a new folder, because Windows doesn't let you replace the old files: cozzle keeps your terminals running in the background with the old `cozzle-cli.exe`, also after you quit. You can delete the old folder after restarting the computer.
 
+### A saved SSH login fails on Windows without showing the server's key
+
+**Test** says "Host key verification failed" or that the server's key isn't accepted yet, and no card with the fingerprint shows, while `ssh` in a Windows terminal connects. This happens in older versions when the path of cozzle's folder has letters other than English ones, for example a Korean user name. Windows' `ssh` can't start cozzle's sign-in helper from such a path.[^ssh-auth]
+
+1. Update cozzle, and click **Test** again.
+2. If the card still doesn't show, quit cozzle, unpack the zip file into a folder such as `C:\cozzle`, and start the `cozzle.exe` in it.
+
+`cozzle ssh open --sftp` needs such a folder also after the update. From any other, the `sftp` prompt asks for the fingerprint and the password itself. Use the **SFTP** button in Settings instead.
+
 ### macOS asks for permissions or the Keychain again after an update
 
 macOS ties privacy permissions (files and folders, camera, microphone and so on) and Keychain access to the app's code signature. A build without a Developer ID signature (one you compile, or an ad-hoc signed release) looks like a different app after each update, so:
@@ -165,3 +177,4 @@ Yes. Anyone can open a pull request.[^close-prs] For a bigger change, open an [i
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): the Pull requests section lists the requirements and the review steps.
 [^usage]: [src/usage.rs](../../src/usage.rs)
+[^ssh-auth]: [src/ssh_auth.rs](../../src/ssh_auth.rs)

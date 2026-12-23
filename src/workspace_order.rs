@@ -222,7 +222,7 @@ impl CozzleApp {
     }
 
     /// Top and bottom of each workspace on screen, from the last frame.
-    fn workspace_edges(&self) -> Option<Vec<(f32, f32)>> {
+    pub(super) fn workspace_edges(&self) -> Option<Vec<(f32, f32)>> {
         let list = &self.motion.workspace_list;
         let count = self.workspaces.len();
         // The remote address row can come before the workspaces.

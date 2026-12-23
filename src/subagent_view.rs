@@ -445,9 +445,9 @@ fn subagents_value(
 }
 
 impl CozzleApp {
-    /// 서브에이전트를 연다. 이미 열려 있으면 그 탭으로 간다.
-    /// 새 탭은 보던 탭 바로 옆에 두고 리더 옆 칸에 보인다(`show_beside`).
-    /// tmux 창에서 도는 팀원은 그 창에 붙는 터미널 탭, 나머지는 진행 보기 탭이다.
+    /// Opens a subagent, or goes to its tab when it has one. A new tab joins the sub-workspace of its leader and
+    /// shows in the pane beside it (`show_beside`). A teammate in a tmux window gets a terminal tab attached to
+    /// that window, the others a progress tab.
     fn open_subagent(
         &mut self,
         workspace: usize,
@@ -504,6 +504,9 @@ impl CozzleApp {
             }
             None => (None, Vec::new()),
         };
+        if let Some(leader) = leader.filter(|_| open.is_none()) {
+            self.place_with(id, leader);
+        }
         self.show_beside(id, leader, &mates);
         self.focus_active(window, cx);
     }
@@ -1245,7 +1248,9 @@ mod tests {
         RECENT, State, Subagent, empty_note, follow_after_scroll, header_text, state_icon,
         sidebar_rows,
     };
-    use gpui_kit::px;
+    use super::super::test_ui;
+    use crate::workspace::TabKind;
+    use gpui_kit::{TestAppContext, px};
     use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
 
@@ -1295,6 +1300,33 @@ mod tests {
         );
         fresh.elapsed = Duration::from_secs(60);
         assert!(sidebar_rows(std::slice::from_ref(&fresh), &none, now).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_subagent_opens_in_the_sub_workspace_of_its_agent(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-subagent");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let leader = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let id = leader.to_string();
+        for args in [
+            &["workspace", "sub", "new", "web"][..],
+            &["tab", "move", &id, "--sub", "web"],
+            // The user looks at another tab when they click the subagent's row.
+            &["tab", "new", "terminal", "--new", "--no-sub", "--focus"],
+        ] {
+            app.command(cx, Some(leader), args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        }
+        app.act(cx, |a, window, cx| {
+            let helper = agent("helper", None, State::Running);
+            a.sub.lists.insert(leader, (Default::default(), vec![helper.clone()]));
+            a.open_subagent(0, &helper, window, cx);
+        });
+        let subs = app.read(cx, |a, _| {
+            let views = a.workspaces[0].tabs.iter().filter(|tab| tab.kind == TabKind::Subagent);
+            views.map(|tab| tab.sub.clone()).collect::<Vec<_>>()
+        });
+        assert_eq!(subs, [Some("web".to_owned())]);
+        assert_eq!(app.read(cx, |a, _| a.current_sub(0).map(str::to_owned)).as_deref(), Some("web"), "it is in view");
     }
 
     /// 실제 Claude Code 기록 꼴: 도는 동안 설명 파일에 `finished`가 없고, 기록은 자라거나

@@ -168,6 +168,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
         <li>Un menu contextuel pour copier, coller, effacer, scinder ou ouvrir un terminal dans le même dossier ; les touches d'édition de ligne de macOS comme <code>⌘←</code> et <code>⌥⌫</code> ; des réglages de police, de thème, de curseur, de sonnerie, de défilement et d'historique.</li>
         <li>Fermer un onglet où un programme tourne demande d'abord confirmation. Si vous quittez pendant que quelque chose tourne, choisissez <b>Tout arrêter et quitter</b> ou <b>Continuer en arrière-plan</b>.</li>
         <li>Quatre types d'onglet : terminal, navigateur, graphe Git et éditeur de fichiers. Renommez-les, réordonnez-les, dupliquez-les et fermez-les ; l'icône d'un onglet montre ce qui y tourne. Les deux barres latérales se redimensionnent ou se masquent.</li>
+        <li>Les <b>sous-espaces de travail</b> regroupent les onglets d’une même tâche sous un nom dans la barre latérale. Cliquez sur le nom pour ne voir que ses onglets, repliez-le ou filtrez les notifications. L’onglet qu’un agent ouvre rejoint le groupe de son terminal.</li>
         <li><b>Copier l’ID de l’onglet</b> copie une ligne à coller à un agent, avec l’onglet et la commande pour le piloter.</li>
         <li>Un clic droit sur un onglet montre l’agent qui y travaille et permet d’aller à cet agent.</li>
         <li>Une palette de commandes pour toutes les actions, et l'affichage des raccourcis quand vous maintenez <code>⌘</code>.</li>

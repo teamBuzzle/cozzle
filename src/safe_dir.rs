@@ -49,11 +49,24 @@ impl SafeDir {
 
     /// Opens a plain file to read it.
     pub fn read(&self, name: &OsStr) -> io::Result<File> {
-        let file = self.open_to_read(name)?;
-        match file.metadata()?.is_file() {
-            true => Ok(file),
-            false => Err(io::Error::new(ErrorKind::InvalidInput, "not a plain file")),
-        }
+        plain(self.open_to_read(name)?)
+    }
+
+    /// Opens a plain file to read and change it. Fails if it has a second name, which can be anywhere.
+    pub fn change(&self, name: &OsStr) -> io::Result<File> {
+        let file = plain(self.open_to_change(name)?)?;
+        self.is_only(&file, name).map(|()| file)
+    }
+}
+
+fn linked() -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, "a link is in the way")
+}
+
+fn plain(file: File) -> io::Result<File> {
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(io::Error::new(ErrorKind::InvalidInput, "not a plain file")),
     }
 }
 
@@ -64,7 +77,7 @@ mod imp {
     use std::os::unix::ffi::OsStrExt as _;
 
     use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, RenameFlags};
-    use rustix::fs::{fchmod, mkdirat, openat, renameat, renameat_with, statat, unlinkat};
+    use rustix::fs::{fchmod, fstat, linkat, mkdirat, openat, renameat, renameat_with, statat, symlinkat, unlinkat};
     use rustix::io::Errno;
 
     pub struct SafeDir(OwnedFd);
@@ -103,7 +116,8 @@ mod imp {
             Ok(Self(self.0.try_clone()?))
         }
 
-        pub(super) fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
+        /// The folder `name` in this one.
+        pub fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
             Ok(Self(openat(&self.0, name.as_ref(), STEP, Mode::empty())?))
         }
 
@@ -138,6 +152,24 @@ mod imp {
             // Opening a pipe would wait for its other end.
             let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
             Ok(openat(&self.0, name, flags, Mode::empty())?.into())
+        }
+
+        pub(super) fn open_to_change(&self, name: &OsStr) -> io::Result<File> {
+            let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            Ok(openat(&self.0, name, flags, Mode::empty())?.into())
+        }
+
+        /// Fails unless the open `file` has the name `name` here and no other name anywhere.
+        pub fn is_only(&self, file: &File, name: &OsStr) -> io::Result<()> {
+            // Both asked through the name: a second one could go between two questions.
+            let (named, own) = (statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?, fstat(file)?);
+            let is_only = named.st_nlink <= 1 && (named.st_dev, named.st_ino) == (own.st_dev, own.st_ino);
+            if is_only { Ok(()) } else { Err(linked()) }
+        }
+
+        /// Windows needs this before anything is made in the folder.
+        pub fn keep(self) -> io::Result<Self> {
+            Ok(self)
         }
 
         pub fn create_new(&self, name: &OsStr) -> io::Result<File> {
@@ -186,6 +218,60 @@ mod imp {
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
             Ok(unlinkat(&self.0, name, AtFlags::empty())?)
         }
+
+        /// Removes what has the name `name`, a folder with all that is in it. Goes through no link.
+        pub fn remove_all(&self, name: &OsStr) -> io::Result<()> {
+            if !matches!(self.find(name)?, Some(Found { kind: Kind::Folder, .. })) {
+                return self.remove(name);
+            }
+            let inner = self.child(name)?;
+            for name in inner.names()? {
+                inner.remove_all(&name)?;
+            }
+            Ok(unlinkat(&self.0, name, AtFlags::REMOVEDIR)?)
+        }
+
+        /// Gives the file `name` the second name `new`.
+        pub fn name_again(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+            Ok(linkat(&self.0, name, &self.0, new, AtFlags::empty())?)
+        }
+
+        /// Makes the link `name`.
+        pub fn link(&self, target: &OsStr, name: &OsStr) -> io::Result<()> {
+            Ok(symlinkat(target, &self.0, name)?)
+        }
+
+        /// Copies the plain file `from` of `folder` to the free name `to` here, with its rights and what else
+        /// `fs::copy` keeps, which on macOS are its attributes too.
+        pub fn copy_file(&self, folder: &Self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            self.fill(&folder.read(from)?, to)
+        }
+
+        #[cfg(target_os = "macos")]
+        fn fill(&self, source: &File, to: &OsStr) -> io::Result<()> {
+            use rustix::fs::{CloneFlags, CopyfileFlags, fclonefileat, fcopyfile};
+            use rustix::fs::{copyfile_state_alloc, copyfile_state_free};
+            // Without NOFOLLOW it would make the file a link there leads to.
+            match fclonefileat(source, &self.0, to, CloneFlags::NOOWNERCOPY | CloneFlags::NOFOLLOW) {
+                // Another disk, or one that cannot share content between files.
+                Err(Errno::NOTSUP | Errno::XDEV) => {}
+                done => return Ok(done?),
+            }
+            let (file, state) = (self.create_private(to)?, copyfile_state_alloc()?);
+            // SAFETY: the state comes from the call above and is freed once, after its last use.
+            unsafe {
+                let done = fcopyfile(source, &file, state, CopyfileFlags::ALL);
+                copyfile_state_free(state)?;
+                Ok(done?)
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn fill(&self, mut source: &File, to: &OsStr) -> io::Result<()> {
+            let mut file = self.create_private(to)?;
+            io::copy(&mut source, &mut file)?;
+            Ok(fchmod(&file, Mode::from_raw_mode(fstat(source)?.st_mode as _) & Mode::from_raw_mode(0o777))?)
+        }
     }
 }
 
@@ -199,8 +285,9 @@ mod imp {
     use std::path::PathBuf;
 
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFinalPathNameByHandleW, MoveFileExW,
+        BY_HANDLE_FILE_INFORMATION, CopyFileW, DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW, MoveFileExW,
         SetFileInformationByHandle,
     };
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
@@ -209,6 +296,8 @@ mod imp {
         path: PathBuf,
         /// Open without the right for others to move or remove the folder.
         held: File,
+        /// See `keep`.
+        kept: Option<File>,
     }
 
     /// Where an open file or folder is.
@@ -246,16 +335,21 @@ mod imp {
     /// does not tell names apart by it.
     fn is_at(file: &File, path: &Path) -> io::Result<()> {
         let real = place(file)?;
-        let low = |path: &Path| dunce::simplified(path).to_string_lossy().to_lowercase().replace('/', "\\");
-        match low(&real) == low(path) {
-            true => Ok(()),
-            false => Err(io::Error::new(ErrorKind::InvalidInput, "a link is in the way")),
-        }
+        let low = |path: &Path| {
+            let text = path.to_string_lossy().to_lowercase().replace('/', "\\");
+            // `dunce` leaves that start on a long path.
+            match text.strip_prefix(r"\\?\unc\") {
+                Some(rest) => format!(r"\\{rest}"),
+                None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+            }
+        };
+        if low(&real) == low(path) { Ok(()) } else { Err(linked()) }
     }
 
-    fn hold(path: &Path, flags: u32) -> io::Result<File> {
+    fn hold(path: &Path, flags: u32, can_write: bool) -> io::Result<File> {
         OpenOptions::new()
             .read(true)
+            .write(can_write)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(flags | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
@@ -264,20 +358,46 @@ mod imp {
     impl SafeDir {
         /// Opens the folder at the absolute `path`. Fails if any part of it is a link.
         pub fn open(path: &Path) -> io::Result<Self> {
-            let held = hold(path, FILE_FLAG_BACKUP_SEMANTICS)?;
+            let held = hold(path, FILE_FLAG_BACKUP_SEMANTICS, false)?;
             if !held.metadata()?.file_type().is_dir() {
                 return Err(ErrorKind::NotADirectory.into());
             }
             // After it is held, so that the answer stays true.
             is_at(&held, path)?;
-            Ok(Self { path: path.to_owned(), held })
+            Ok(Self { path: path.to_owned(), held, kept: None })
+        }
+
+        /// An empty folder can become a link while it is held, but not with a file in it that nobody else can
+        /// remove. Call before anything is made in the folder. The file goes when the folder is closed.
+        pub fn keep(mut self) -> io::Result<Self> {
+            let path = self.path.join(format!(".cozzle-hold-{}", crate::ipc::token()));
+            let mut new = OpenOptions::new();
+            new.write(true).create_new(true).access_mode(GENERIC_WRITE | DELETE);
+            let kept = new.share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(&path)?;
+            is_at(&kept, &path)?;
+            self.kept = Some(kept);
+            Ok(self)
+        }
+
+        /// How many names (hard links) the open file has.
+        pub fn count_names(file: &File) -> Option<u64> {
+            // SAFETY: an all-zero struct is valid, and the handle is open for the call.
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let is_read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
+            is_read.then(|| info.nNumberOfLinks.into())
+        }
+
+        /// Fails unless the open `file` has the name `name` here and no other name anywhere.
+        pub fn is_only(&self, file: &File, name: &OsStr) -> io::Result<()> {
+            is_at(file, &self.path.join(name))?;
+            if Self::count_names(file).is_some_and(|n| n <= 1) { Ok(()) } else { Err(linked()) }
         }
 
         pub(super) fn again(&self) -> io::Result<Self> {
             Self::open(&self.path)
         }
 
-        pub(super) fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
+        pub fn child(&self, name: impl AsRef<OsStr>) -> io::Result<Self> {
             Self::open(&self.path.join(name.as_ref()))
         }
 
@@ -300,8 +420,16 @@ mod imp {
         }
 
         pub(super) fn open_to_read(&self, name: &OsStr) -> io::Result<File> {
+            self.open_file(name, false)
+        }
+
+        pub(super) fn open_to_change(&self, name: &OsStr) -> io::Result<File> {
+            self.open_file(name, true)
+        }
+
+        fn open_file(&self, name: &OsStr, can_write: bool) -> io::Result<File> {
             let path = self.path.join(name);
-            let file = hold(&path, 0)?;
+            let file = hold(&path, 0, can_write)?;
             is_at(&file, &path)?;
             Ok(file)
         }
@@ -355,6 +483,39 @@ mod imp {
 
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
             fs::remove_file(self.path.join(name))
+        }
+
+        /// Removes what has the name `name`, a folder with all that is in it. Goes through no link.
+        pub fn remove_all(&self, name: &OsStr) -> io::Result<()> {
+            let path = self.path.join(name);
+            fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path))
+        }
+
+        /// Gives the file `name` the second name `new`.
+        pub fn name_again(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+            fs::hard_link(self.path.join(name), self.path.join(new))
+        }
+
+        /// A link cannot be made again as it is here, so it is left out.
+        pub fn link(&self, _target: &OsStr, _name: &OsStr) -> io::Result<()> {
+            Ok(())
+        }
+
+        /// Copies the plain file `from` of `folder` to the free name `to` here, with what else `fs::copy` keeps. The
+        /// system's copy takes paths, so what they lead through stays open: `keep` this folder. It would also make
+        /// the file a link with that name leads to, so the copy first gets a name nobody can know.
+        pub fn copy_file(&self, folder: &Self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            debug_assert!(self.kept.is_some(), "the folder can become a link");
+            let _source = folder.read(from)?;
+            let temp = OsString::from(format!(".cozzle-copy-{}", crate::ipc::token()));
+            let (source, copy) = (folder.wide(from)?, self.wide(&temp)?);
+            // SAFETY: both paths end in a zero and live for the call.
+            if unsafe { CopyFileW(source.as_ptr(), copy.as_ptr(), 1) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            self.move_new(&temp, self, to).inspect_err(|_| {
+                self.remove(&temp).ok();
+            })
         }
     }
 }
@@ -451,6 +612,99 @@ mod tests {
         assert_eq!(io::read_to_string(open.read("a".as_ref()).unwrap()).unwrap(), "mine");
         drop(open.create_new("new".as_ref()).unwrap());
         assert!(!secret.join("new").exists());
+    }
+
+    #[test]
+    fn a_file_with_a_name_elsewhere_is_not_opened_to_change() {
+        let place = Place::new("change");
+        let (sub, secret) = (place.0.join("work/sub"), place.0.join("secret/a"));
+        fs::hard_link(&secret, sub.join("second")).unwrap();
+        let dir = SafeDir::open(&sub).unwrap();
+        let file = dir.change("a".as_ref()).unwrap();
+        assert!(dir.change("second".as_ref()).is_err() && dir.is_only(&file, "second".as_ref()).is_err());
+        #[cfg(unix)]
+        {
+            link(&secret, &sub.join("link"));
+            assert!(dir.change("link".as_ref()).is_err());
+            fs::rename(sub.join("link"), sub.join("a")).unwrap();
+            assert!(dir.is_only(&file, "a".as_ref()).is_err(), "it has lost its name to a link");
+        }
+    }
+
+    #[test]
+    fn a_copy_makes_no_file_a_link_leads_to() {
+        let place = Place::new("nowhere");
+        let (sub, none) = (place.0.join("work").join("sub"), place.0.join("secret").join("none"));
+        let dir = SafeDir::open(&sub).and_then(SafeDir::keep).unwrap();
+        link(&none, &sub.join("folder"));
+        let is_refused = dir.create_dir("folder".as_ref()).is_err();
+        assert!(!none.exists() && is_refused, "a folder");
+        #[cfg(unix)]
+        link(&none, &sub.join("new"));
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_file(&none, sub.join("new")) {
+            assert!(std::env::var_os("CI").is_none(), "{e}");
+            // It takes a right that not every user has.
+            return;
+        }
+        let is_refused = dir.copy_file(&dir, "a".as_ref(), "new".as_ref()).is_err();
+        assert!(!none.exists() && is_refused, "a file");
+        dir.copy_file(&dir, "a".as_ref(), "copy".as_ref()).unwrap();
+        assert_eq!(fs::read_to_string(sub.join("copy")).unwrap(), "mine");
+    }
+
+    /// Turns the empty folder `at` into a junction, as another program can while it is open here.
+    #[cfg(windows)]
+    fn turn_into_link(at: &Path, to: &Path) -> bool {
+        use std::os::windows::{ffi::OsStrExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+        const FSCTL_SET_REPARSE_POINT: u32 = 0x000900a4;
+        let to: Vec<u16> = OsStr::new(r"\??\").encode_wide().chain(to.as_os_str().encode_wide()).collect();
+        let size = (to.len() * 2) as u16;
+        // IO_REPARSE_TAG_MOUNT_POINT, the length of the rest, and where the two names are, the second one empty.
+        let head = [0x0003, 0xa000, size + 12, 0, 0, size, size + 2, 0];
+        let data: Vec<u16> = head.into_iter().chain(to).chain([0, 0]).collect();
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+        let dir = fs::OpenOptions::new().write(true).custom_flags(flags).open(at).unwrap();
+        let (from, length, mut got) = (data.as_ptr().cast(), (data.len() * 2) as u32, 0);
+        let none = std::ptr::null_mut();
+        // SAFETY: an open handle and a buffer of the given length; nothing is written back.
+        unsafe {
+            windows_sys::Win32::System::IO::DeviceIoControl(
+                dir.as_raw_handle(), FSCTL_SET_REPARSE_POINT, from, length, none, 0, &mut got, std::ptr::null_mut(),
+            ) != 0
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_kept_folder_cannot_become_a_link() {
+        let place = Place::new("kept");
+        let (work, secret) = (SafeDir::open(&place.0.join("work")).unwrap(), place.0.join("secret"));
+        let empty = place.0.join("work/empty");
+        fs::create_dir(&empty).unwrap();
+        let kept = work.child("empty").and_then(SafeDir::keep).unwrap();
+        assert!(!turn_into_link(&empty, &secret));
+        drop(kept);
+        assert_eq!(fs::read_dir(&empty).unwrap().count(), 0, "nothing is left");
+        let held = work.child("empty").unwrap();
+        assert!(turn_into_link(&empty, &secret), "holding it is not enough");
+        assert!(held.create_new("new".as_ref()).is_err() && held.keep().is_err());
+        work.remove_all("empty".as_ref()).unwrap();
+        assert!(!empty.exists());
+        assert_eq!(fs::read_dir(&secret).unwrap().count(), 1, "as it was");
+        assert_eq!(fs::read_to_string(secret.join("a")).unwrap(), "secret");
+    }
+
+    /// Windows gives long paths another form.
+    #[test]
+    fn a_long_path_is_no_link() {
+        let place = Place::new("long");
+        let (deep, name) = (place.0.join("work/func").join("d".repeat(120)).join("e".repeat(120)), "f".repeat(60));
+        fs::create_dir_all(&deep).unwrap();
+        let dir = SafeDir::open(&deep).and_then(SafeDir::keep).unwrap();
+        drop(dir.create_new(name.as_ref()).unwrap());
+        assert!(dir.read(name.as_ref()).is_ok());
     }
 
     #[cfg(unix)]

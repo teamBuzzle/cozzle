@@ -168,6 +168,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
         <li>Um menu de contexto para copiar, colar, limpar, dividir ou abrir um terminal na mesma pasta; teclas de edição de linha do macOS como <code>⌘←</code> e <code>⌥⌫</code>; configurações de fonte, tema, cursor, campainha, rolagem e histórico.</li>
         <li>Fechar uma aba com um programa rodando pergunta antes. Ao sair com algo em execução, escolha <b>Encerrar tudo e sair</b> ou <b>Continuar em segundo plano</b>.</li>
         <li>Quatro tipos de aba: terminal, navegador, grafo do Git e editor de arquivos. Renomeie, reordene, duplique e feche; o ícone da aba mostra o que roda nela. Redimensione ou oculte as duas barras laterais.</li>
+        <li>Os <b>subespaços de trabalho</b> reúnem as abas de uma tarefa sob um nome na barra lateral. Clique no nome para ver só as abas dele, recolha-o ou filtre as notificações. A aba que um agente abre entra no grupo do terminal dele.</li>
         <li><b>Copiar ID da aba</b> copia uma linha para colar para um agente, com a aba e o comando que a controla.</li>
         <li>Clique com o botão direito numa aba para ver qual agente trabalha nela e ir até esse agente.</li>
         <li>Uma paleta de comandos com todas as ações, e as dicas de atalho aparecem enquanto você segura <code>⌘</code>.</li>

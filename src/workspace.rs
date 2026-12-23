@@ -160,6 +160,19 @@ pub struct Tab {
     pub container: Option<crate::container::Running>,
     /// Set for a tab that signs in over SSH and needs more than its workspace says.
     pub ssh: Option<SshTab>,
+    /// The sub-workspace (`Workspace::subs`) it is in, by name. None: directly in the workspace. Saved.
+    pub sub: Option<String>,
+    /// `sub` is decided. A new tab gets its place at the next `Workspace::place_new_tabs`.
+    pub placed: bool,
+}
+
+/// A named group of tabs in a workspace, shown under it in the sidebar (`sub_workspace`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sub {
+    pub name: String,
+    pub open: bool,
+    /// Its tabs that the panes showed when it was last in view, the one with the keyboard first.
+    pub shown: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -254,6 +267,8 @@ impl Tab {
             env: Vec::new(),
             container: None,
             ssh: None,
+            sub: None,
+            placed: false,
         }
     }
 }
@@ -490,6 +505,8 @@ pub struct Workspace {
     pub name: String,
     pub root: PathBuf,
     pub tabs: Vec<Tab>,
+    /// Sub-workspaces, in sidebar order.
+    pub subs: Vec<Sub>,
     pub open: bool,
     pub expanded: HashSet<PathBuf>,
     /// 소스 제어 패널이 보일 저장소들. 백그라운드에서 읽어 채운다.
@@ -548,6 +565,7 @@ impl Workspace {
         Self {
             name,
             tabs: vec![Tab::new(TabKind::Shell, root.clone())],
+            subs: Vec::new(),
             root,
             open: true,
             expanded: HashSet::new(),
@@ -744,6 +762,10 @@ pub fn git_at(dir: &Path) -> Command {
         match crate::ssh_auth::ride(&target) {
             Ok(Some(ssh)) => {
                 command.env(crate::remote::RIDE, crate::remote::ride_json(&ssh.program, &ssh.args, &ssh.env));
+                // Its ssh starts where it does. `-C` names the folder on the server.
+                if let Some(dir) = ssh.cwd {
+                    command.current_dir(dir);
+                }
             }
             Ok(None) => {}
             // The CLI shows it as its error instead of connecting.

@@ -93,6 +93,20 @@ pub struct Launch {
     pub in_app: bool,
     /// Join the terminal that still runs in the terminal host; never start the program.
     pub attach_only: bool,
+    /// Where it must start, if ssh finds the helper only from there (`broker::askpass`).
+    pub cwd: Option<PathBuf>,
+}
+
+impl Launch {
+    /// The program without a terminal.
+    pub fn command(self) -> std::process::Command {
+        let mut command = crate::background::command(self.program);
+        command.args(self.args).envs(self.env);
+        if let Some(dir) = self.cwd {
+            command.current_dir(dir);
+        }
+        command
+    }
 }
 
 /// A saved login exactly as it is now, with everything the user's ssh config says about its host. A
@@ -495,8 +509,8 @@ pub fn files(tab: usize, target: &Target, login: Option<&SshLogin>) -> Files {
             let route = permit.route.clone();
             match broker::launch(permit, Use::Files) {
                 Ok((_, launch)) => {
-                    let mut command = crate::background::command(launch.program);
-                    broker::own_session(command.args(launch.args).args(UNSHARED).args(&tail).envs(launch.env));
+                    let mut command = launch.command();
+                    broker::own_session(command.args(UNSHARED).args(&tail));
                     Files::Go(command.into(), Some(route))
                 }
                 // Only a secret needs the closed connection.
@@ -509,18 +523,18 @@ pub fn files(tab: usize, target: &Target, login: Option<&SshLogin>) -> Files {
 
 /// Joins the terminal that outlived the app. The program is not used and fails if it ever runs.
 fn attach() -> Launch {
-    Launch { program: "/usr/bin/false".into(), args: Vec::new(), env: Vec::new(), in_app: false, attach_only: true }
+    Launch { program: "/usr/bin/false".into(), args: Vec::new(), env: Vec::new(), in_app: false, attach_only: true, cwd: None }
 }
 
 /// ssh as the user set it up, asking in the terminal. A note says first why a saved secret is not used.
 fn by_hand(program: PathBuf, args: Vec<String>, note: Option<String>) -> Launch {
     let Some(note) = note else {
-        return Launch { program, args, env: Vec::new(), in_app: false, attach_only: false };
+        return Launch { program, args, env: Vec::new(), in_app: false, attach_only: false, cwd: None };
     };
     let script = r#"printf 'cozzle: %s\n' "$0" >&2; exec "$@""#;
     let mut words = vec!["-c".to_owned(), script.into(), note, program.to_string_lossy().into_owned()];
     words.extend(args);
-    Launch { program: "/bin/sh".into(), args: words, env: Vec::new(), in_app: false, attach_only: false }
+    Launch { program: "/bin/sh".into(), args: words, env: Vec::new(), in_app: false, attach_only: false, cwd: None }
 }
 
 /// ssh (or sftp) options for a connection that may get the secret. None: the login has no secret.
@@ -809,18 +823,24 @@ mod broker {
         if !keeps_host_key_checks(resolved) {
             return Err(tr("ssh.note.host_key_config").into());
         }
+        let cli = cli().ok_or(tr("ssh.note.unavailable"))?;
+        let (askpass, cwd) = askpass(&cli, as_on_windows()).ok_or(tr("ssh.note.unavailable"))?;
+        // The prompt must start in the tab's folder, for its local files.
+        if cwd.is_some() && what == Use::Sftp {
+            return Err(tr("ssh.note.sftp_folder").into());
+        }
         let id = crate::ipc::token();
         let ready = || {
-            let (cli, socket) = (cli()?, socket()?);
+            let socket = socket()?;
             let known = match as_on_windows() {
                 true => Some(KnownHosts::new(socket.parent()?, &id).ok()?),
                 false => None,
             };
             let file = known.as_ref().map(KnownHosts::path);
             let args = closed_args(login, resolved, pin, &cli, what, version, file)?;
-            Some((ssh_logins::slashed(cli.to_str()?), args, socket.to_str()?.to_owned(), known))
+            Some((args, socket.to_str()?.to_owned(), known))
         };
-        let (cli, args, socket, known) = ready().ok_or(tr("ssh.note.unavailable"))?;
+        let (args, socket, known) = ready().ok_or(tr("ssh.note.unavailable"))?;
         let conn = Conn {
             tab,
             login: login.clone(),
@@ -858,7 +878,7 @@ mod broker {
             (GRANT, id.as_str()),
             (SOCKET, &socket),
             (STEP, "askpass"),
-            ("SSH_ASKPASS", &cli),
+            ("SSH_ASKPASS", &askpass),
             ("SSH_ASKPASS_REQUIRE", "force"),
             // ssh starts the jump host's ssh through this shell, as its own child. The user's shell
             // would run their startup files there, which any program can write to.
@@ -869,11 +889,24 @@ mod broker {
         ];
         let program = if what == Use::Sftp { ssh_logins::sftp() } else { ssh_logins::ssh() };
         let env = env.map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec();
-        Ok((id, Launch { program: program.into(), args, env, in_app: true, attach_only: false }))
+        Ok((id, Launch { program: program.into(), args, env, in_app: true, attach_only: false, cwd }))
     }
 
     fn cli() -> Option<PathBuf> {
         dunce::canonicalize(crate::ipc::cli_path()?).ok()
+    }
+
+    /// `SSH_ASKPASS`, by which ssh starts the helper `cli`, and the folder ssh must start in for it. ssh for
+    /// Windows gets the variable in the system's code page and takes it for UTF-8, so it finds no helper under a
+    /// path with other than ASCII letters, such as a Korean user name. It then fails as if the user had not
+    /// trusted the server. From the helper's own folder the name alone is enough.
+    fn askpass(cli: &Path, on_windows: bool) -> Option<(String, Option<PathBuf>)> {
+        let path = cli.to_str()?;
+        if !on_windows || path.is_ascii() {
+            return Some((ssh_logins::slashed(path), None));
+        }
+        let name = cli.file_name()?.to_str().filter(|name| name.is_ascii())?;
+        Some((format!("./{name}"), Some(cli.parent()?.to_owned())))
     }
 
     /// How a connection of a test is made.
@@ -940,8 +973,8 @@ mod broker {
             let permit = Permit { tab: None, route: route.clone(), agent: self.by_agent };
             let (id, launch) = launch(permit, Use::Test)?;
             with_conn(&id, |c| c.agreed.clone_from(&self.agreed));
-            let mut command = crate::background::command(launch.program);
-            command.args(launch.args).args(super::test_args(self.login, request)).envs(launch.env);
+            let mut command = launch.command();
+            command.args(super::test_args(self.login, request));
             let started = |pid| {
                 let child = started_by_app(pid);
                 with_conn(&id, |c| c.child = child);
@@ -1696,7 +1729,7 @@ mod broker {
         }
         let plain = |login: &SshLogin| {
             let args = [ssh_logins::config_args(), super::plain_args(login), super::shown_host(login)].concat();
-            Launch { program: ssh_logins::ssh().into(), args, env: Vec::new(), in_app: true, attach_only: false }
+            Launch { program: ssh_logins::ssh().into(), args, env: Vec::new(), in_app: true, attach_only: false, cwd: None }
         };
         let saved = ssh_logins::load();
         let can_lead = |login: &SshLogin| saved.contains(login) && !lock(&REFUSED).contains(&login.dest());
@@ -1820,6 +1853,49 @@ mod broker {
             let question = "The authenticity of host 'x' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
             assert_eq!(classify(question, &password), Prompt::HostKey);
             assert_eq!(classify(&format!("(me@box.test) {question}"), &password), Prompt::Other);
+        }
+
+        /// Only ssh for Windows needs the helper's folder, and only for a path it cannot read.
+        #[test]
+        fn a_helper_under_a_path_ssh_cannot_read_is_named_from_its_folder() {
+            let korean = Path::new("/users/홍길동/cozzle-cli");
+            let named = |path: &Path, on_windows| askpass(path, on_windows).expect("a name");
+            assert_eq!(named(Path::new("/app/cozzle-cli"), true), ("/app/cozzle-cli".into(), None));
+            assert_eq!(named(korean, false), ("/users/홍길동/cozzle-cli".into(), None));
+            assert_eq!(named(korean, true), ("./cozzle-cli".into(), Some("/users/홍길동".into())));
+        }
+
+        /// The system's own OpenSSH starts the helper by that name. `ssh-keygen` asks for the passphrase of a key as
+        /// ssh asks for everything. What the helper answers does not matter: it says nothing, which is no passphrase.
+        #[test]
+        fn openssh_starts_the_helper_from_its_folder() {
+            let dir = std::env::temp_dir().join(format!("cozzle 도우미 {}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let helper = dir.join(if cfg!(windows) { "helper.exe" } else { "helper" });
+            #[cfg(windows)]
+            std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\hostname.exe"), &helper).unwrap();
+            #[cfg(unix)]
+            {
+                std::fs::write(&helper, "#!/bin/sh\n").unwrap();
+                std::fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            }
+            let keygen = |args: &[&str], askpass: &str, folder: &Path| {
+                let mut keygen = crate::background::command(ssh_logins::keygen());
+                keygen.args(args).arg("-f").arg(dir.join("key")).current_dir(folder);
+                keygen.env("SSH_ASKPASS", askpass).env("SSH_ASKPASS_REQUIRE", "force");
+                let out = keygen.output().unwrap();
+                (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+            };
+            let made = keygen(&["-q", "-t", "ed25519", "-N", &crate::login_vault::tests::new_password()], "", &dir);
+            assert!(made.0, "{}", made.1);
+            let (name, folder) = askpass(&helper, true).unwrap();
+            let (_, said) = keygen(&["-y"], &name, &folder.unwrap());
+            assert!(said.contains("incorrect passphrase") && !said.contains("ssh_askpass: "), "{said}");
+            // It does say so when a helper does not start.
+            let (_, said) = keygen(&["-y"], "./gone", &dir);
+            assert!(said.contains("ssh_askpass: "), "{said}");
+            let _ = std::fs::remove_dir_all(dir);
         }
 
         /// Where ssh does not report keys, it gets the connection's own empty file and must ask.

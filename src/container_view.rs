@@ -326,6 +326,7 @@ impl CozzleApp {
             PromptButton::cancel(tr("common.cancel")),
         ];
         let answer = window.prompt(PromptLevel::Warning, title, Some(&offer.shown), &answers, cx);
+        let caller = self.calling_tab;
         cx.spawn_in(window, async move |this, cx| {
             let yes = match answer.await {
                 Ok(0) => true,
@@ -336,7 +337,7 @@ impl CozzleApp {
                 // Workspaces may have moved while the prompt was open.
                 let Some(w) = this.ws_index(&root) else { return };
                 this.container_consent.push((root, offer.key(), yes));
-                this.open_container_agent(w, agent, window, cx);
+                this.run_for(caller, |this| this.open_container_agent(w, agent, window, cx));
             });
         })
         .detach();
@@ -507,6 +508,47 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).expect("reads"), "FROM scratch\n");
         drop(app.act(cx, |a, _, _| a.workspaces[0].tabs[a.active_tab].container.take()));
         assert!(!copy.exists());
+    }
+
+    #[gpui_kit::test]
+    fn a_container_an_agent_asked_for_joins_its_sub_workspace(cx: &mut TestAppContext) {
+        let Some(home) =
+            crate::test_home::isolated(concat!(module_path!(), "::a_container_an_agent_asked_for_joins_its_sub_workspace"))
+        else {
+            return;
+        };
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join(".devcontainer")).expect("temp home is writable");
+        std::fs::write(repo.join(".devcontainer/devcontainer.json"), r#"{ "image": "repo/image:2" }"#).expect("writable");
+        let app = open(cx, &repo, Some("mine:1"));
+        pretend(Some(Runtime::Podman));
+        let caller = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let id = caller.to_string();
+        let run = |cx: &mut TestAppContext, args: &[&str]| {
+            app.command(cx, Some(caller), args).unwrap_or_else(|e| panic!("{args:?}: {e}"))
+        };
+        run(cx, &["workspace", "sub", "new", "web"]);
+        run(cx, &["tab", "move", &id, "--sub", "web"]);
+        let elsewhere = run(cx, &["tab", "new", "terminal", "--new", "--no-sub"])["id"].to_string();
+        // The first one also waits for the answer about the repository's image.
+        for asks_about_image in [true, false] {
+            run(cx, &["tab", "select", &elsewhere]);
+            let rx = app.command_later(cx, Some(caller), &["tab", "new", "--container", crate::agent_cli::CODEX]);
+            let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq));
+            let seq = seq.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+            app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+            test_ui::settle(cx, app.window);
+            assert_eq!(cx.has_pending_prompt(), asks_about_image);
+            if asks_about_image {
+                cx.simulate_prompt_answer(tr("container.use_settings_image"));
+                test_ui::settle(cx, app.window);
+            }
+        }
+        let subs = app.read(cx, |a, _| {
+            let containers = a.workspaces[0].tabs.iter().filter(|tab| tab.container.is_some());
+            containers.map(|tab| tab.sub.clone()).collect::<Vec<_>>()
+        });
+        assert_eq!(subs, vec![Some("web".to_owned()); 2]);
     }
 
     #[gpui_kit::test]

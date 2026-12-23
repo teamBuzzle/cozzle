@@ -38,6 +38,8 @@ pub(super) struct Want<'a> {
     pub cwd: Option<&'a Path>,
     pub url: Option<&'a str>,
     pub session: Option<&'a str>,
+    /// The sub-workspace asked for (`Some(None)`: directly in the workspace), else the asking agent's own.
+    pub sub: Option<Option<&'a str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +172,10 @@ impl CozzleApp {
     /// site, then its own, then one whose agent has ended. Equal ones: the one used last.
     pub(super) fn reusable(&self, me: usize, w: usize, kind: TabKind, want: Want, cx: &App) -> Option<usize> {
         let site = want.url.and_then(origin);
-        (0..self.workspaces[w].tabs.len())
+        let sub = want.sub.unwrap_or_else(|| self.sub_of(me));
+        self.workspaces[w]
+            .section(sub)
+            .into_iter()
             .filter(|t| self.workspaces[w].tabs[*t].kind == kind && self.reuse_block(me, w, *t, want, cx).is_none())
             .filter(|t| kind != TabKind::Shell || self.can_move_to(w, *t, want.cwd, cx))
             .min_by_key(|t| {
@@ -300,11 +305,17 @@ impl CozzleApp {
         };
         let site = args.flags.get("--url").map(|url| origin(url).ok_or(format!("not a web address: {url}"))).transpose()?;
         let want = Want { session: args.flags.get("--session").map(String::as_str), ..Want::default() };
+        let sub = self.sub_option(args, home)?;
+        let asked_from = sub.as_ref().map_or_else(|| me.and_then(|me| self.sub_of(me)), Option::as_deref);
         let mut rows = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
+                if sub.as_ref().is_some_and(|sub| w != home || tab.sub != *sub) {
+                    continue;
+                }
                 let reuse = match me {
                     Some(_) if w != home => "workspace",
+                    Some(_) if tab.sub.as_deref() != asked_from => "sub-workspace",
                     Some(me) => self.reuse_block(me, w, t, want, cx).unwrap_or("yes"),
                     None => "unknown caller",
                 };

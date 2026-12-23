@@ -125,17 +125,11 @@ fn is_in(dir: &Path, folder: &Path) -> bool {
 }
 
 /// The folder of the real path `path`, reached through no link, and its name there.
-fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
+pub fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(tr("app.files.outside").into());
     };
     Ok((SafeDir::open(dir).map_err(|e| e.to_string())?, name))
-}
-
-/// Copies `from` to the free place `to`. Fails when the copy does not hold what the `digest` `allowed` stands for,
-/// and leaves it there then.
-pub fn copy_checked(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
-    if walk(from, Some(to), None)? == allowed { Ok(()) } else { Err(CHANGED.into()) }
 }
 
 /// Copies `from` to `to`, which is free, if the copy holds what the `digest` `allowed` stands for. Both are real
@@ -144,18 +138,20 @@ pub fn copy_checked(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String
 pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     let (folder, name) = open_parent(to)?;
+    let folder = folder.keep().map_err(text)?;
     if fs::symlink_metadata(from).map_err(text)?.is_dir() && to.parent().is_some_and(|dir| is_in(dir, from)) {
         return Err(tr("app.files.into_itself").into());
     }
     // It gets its name only once it is known to be the right one.
     let part = OsString::from(format!(".cozzle-copy-{}", crate::ipc::token()));
-    let at = to.with_file_name(&part);
     let copy = || {
-        copy_checked(from, &at, allowed)?;
+        if walk(from, Some((&folder, &part)), None)? != allowed {
+            return Err(CHANGED.into());
+        }
         folder.move_new(&part, &folder, name).map_err(|e| not_moved(&e, to))
     };
     copy().inspect_err(|_| {
-        fs::remove_file(&at).or_else(|_| fs::remove_dir_all(&at)).ok();
+        folder.remove_all(&part).ok();
     })
 }
 
@@ -167,6 +163,7 @@ pub fn move_only(from: &Path, to: &Path) -> Result<(), String> {
         return Ok(());
     }
     let ((source, name), (folder, new)) = (open_parent(from)?, open_parent(to)?);
+    let (source, folder) = (source.keep().map_err(text)?, folder.keep().map_err(text)?);
     if fs::symlink_metadata(from).map_err(text)?.is_dir() && to.parent().is_some_and(|dir| is_in(dir, from)) {
         return Err(tr("app.files.into_itself").into());
     }
@@ -356,38 +353,55 @@ pub fn content_id(bytes: &[u8]) -> String {
     hex(&file_digest(&sha2::Sha256::digest(bytes)))
 }
 
+const TOO_MUCH: &str = "too large to check";
+
+/// The SHA-256 of the rest of `file`, which is at `path`. It takes what it reads from `max_bytes`, if that is a limit.
+pub fn hash_rest(file: &mut fs::File, path: &Path, max_bytes: &mut Option<u64>) -> Result<Vec<u8>, String> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let (mut hash, mut buffer) = (sha2::Sha256::new(), vec![0; 64 << 10]);
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| format!("{}: {e}", path.display()))?;
+        if read == 0 {
+            return Ok(hash.finalize().to_vec());
+        }
+        if let Some(bytes) = max_bytes {
+            *bytes = bytes.checked_sub(read as u64).ok_or(TOO_MUCH)?;
+        }
+        hash.update(&buffer[..read]);
+    }
+}
+
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
-/// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
+/// anything but files and folders. Without, a link counts by its target. Reads all of it, however large, so never call
+/// it on the UI thread.
 pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     walk(path, None, max_bytes)
 }
 
-/// The `digest` of `path`, or of the copy of it that this makes at `to`, a free place.
-fn walk(path: &Path, to: Option<&Path>, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
+/// The `digest` of `path`, or of the copy of it that gets the free name `to` in an open folder. A copy needs a real
+/// path. It is written through no link, also when one takes the place of a folder meanwhile.
+fn walk(path: &Path, to: Option<(&SafeDir, &OsStr)>, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     use sha2::Digest as _;
     const MAX_ENTRIES: usize = 100_000;
-    const HUGE: u64 = 64 << 20;
-    const TOO_MUCH: &str = "too large to check";
     struct Left(Option<u64>, usize);
-    fn add(hash: &mut sha2::Sha256, path: &Path, to: Option<&Path>, left: &mut Left) -> Result<(), String> {
-        use std::io::Read as _;
+    fn add(
+        hash: &mut sha2::Sha256,
+        path: &Path,
+        to: Option<(&SafeDir, &OsStr)>,
+        left: &mut Left,
+    ) -> Result<(), String> {
         let text = |e: std::io::Error| format!("{}: {e}", path.display());
         left.1 = left.1.checked_sub(1).ok_or(TOO_MUCH)?;
-        let (mut counted, mut meta) = (path, fs::symlink_metadata(path).map_err(text)?);
-        if let Some(to) = to {
-            let made = if meta.is_dir() { fs::create_dir(to) } else { copy_all(path, to) };
-            made.map_err(text)?;
-            // What cannot be copied here, a link, counts as it is there.
-            if !meta.is_dir() && exists(to) {
-                (counted, meta) = (to, fs::symlink_metadata(to).map_err(text)?);
-            }
-        }
+        let meta = fs::symlink_metadata(path).map_err(text)?;
         let mut part = |kind: &[u8], data: &[u8]| {
             hash.update(kind);
             hash.update((data.len() as u64).to_le_bytes());
             hash.update(data);
         };
         if meta.is_dir() {
+            let made = to.map(|(folder, name)| folder.create_dir(name).and_then(|()| folder.child(name)?.keep()));
+            let copy = made.transpose().map_err(text)?;
             let entries: Result<Vec<_>, _> = fs::read_dir(path).map_err(text)?.collect();
             let mut entries = entries.map_err(text)?;
             entries.sort_by_key(|e| e.file_name());
@@ -397,32 +411,32 @@ fn walk(path: &Path, to: Option<&Path>, max_bytes: Option<u64>) -> Result<Vec<u8
                 let name = entry.file_name();
                 hash.update((name.len() as u64).to_le_bytes());
                 hash.update(name.as_encoded_bytes());
-                add(hash, &entry.path(), to.map(|to| to.join(&name)).as_deref(), left)?;
+                add(hash, &entry.path(), copy.as_ref().map(|copy| (copy, &*name)), left)?;
             }
+            // Still the folder and no link.
+            to.map(|(folder, name)| folder.child(name)).transpose().map_err(text)?;
         } else if meta.is_file() {
-            if left.0.is_none() && meta.len() > HUGE {
-                // A copy has a time of its own.
-                let time = fs::symlink_metadata(path).map_err(text)?.modified();
-                part(b"h", format!("{} {time:?}", meta.len()).as_bytes());
-                return Ok(());
-            }
+            let file = match to {
+                Some((folder, name)) => {
+                    let (source, from) = open_parent(path)?;
+                    folder.copy_file(&source, from, name).and_then(|()| folder.read(name))
+                }
+                None => fs::File::open(path),
+            };
             // Hashed apart, so its length does not have to be known first.
-            let (mut file, mut own, mut buffer) = (fs::File::open(counted).map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
-            loop {
-                let read = file.read(&mut buffer).map_err(text)?;
-                if read == 0 {
-                    break;
-                }
-                if let Some(bytes) = &mut left.0 {
-                    *bytes = bytes.checked_sub(read as u64).ok_or(TOO_MUCH)?;
-                }
-                own.update(&buffer[..read]);
-            }
-            part(b"f", &own.finalize());
+            part(b"f", &hash_rest(&mut file.map_err(text)?, path, &mut left.0)?);
         } else if left.0.is_some() {
             return Err(format!("{} is not a regular file", path.display()));
         } else {
-            part(b"l", fs::read_link(counted).unwrap_or_default().as_os_str().as_encoded_bytes());
+            let target = fs::read_link(path).unwrap_or_default();
+            if let Some((folder, name)) = to {
+                // Reading a pipe or a device can wait forever.
+                if !meta.is_symlink() {
+                    return Err(format!("{} is not a file or folder", path.display()));
+                }
+                folder.link(target.as_os_str(), name).map_err(text)?;
+            }
+            part(b"l", target.as_os_str().as_encoded_bytes());
         }
         Ok(())
     }
@@ -625,13 +639,6 @@ mod tests {
         let dir = root.join("dir");
         let allowed = digest(&dir, None).expect("reads");
         assert_eq!(copy_only(&dir, &dir.join("deep/dir"), &allowed), Err(tr("app.files.into_itself").into()));
-        // One that counts by its size and time, which is another for the copy.
-        let huge = fs::File::create(root.join("huge")).expect("makes");
-        huge.set_len(65 << 20).expect("grows");
-        huge.set_modified(std::time::UNIX_EPOCH).expect("sets");
-        let allowed = digest(&root.join("huge"), None).expect("reads");
-        copy_only(&root.join("huge"), &root.join("to/huge"), &allowed).expect("copies");
-        fs::remove_file(root.join("to/huge")).expect("removes");
         // The folder leads somewhere else by now.
         #[cfg(unix)]
         {
@@ -641,6 +648,120 @@ mod tests {
             assert!(copy_only(&root.join("a.txt"), &root.join("to/a.txt"), &allowed).is_err());
             assert!(is_empty("other"));
         }
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    /// A program that can write in the folder puts a link in the place of one that is being copied.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_writes_only_into_the_folder_that_was_allowed() {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = temp();
+        for dir in ["dir/deep", "to", "outside"] {
+            fs::create_dir_all(root.join(dir)).expect("makes");
+        }
+        for n in 0..1_000 {
+            fs::write(root.join(format!("dir/deep/{n}")), "allowed").expect("writes");
+        }
+        // A clean-up that went through the link would find these.
+        let others = [0, 500, 999].map(|n| root.join(format!("outside/{n}")));
+        for other in &others {
+            fs::write(other, "mine").expect("writes");
+        }
+        let (from, to, link) = (root.join("dir"), root.join("to/dir"), root.join("link"));
+        let allowed = digest(&from, None).expect("reads");
+        // The copy can be faster than the other program.
+        let is_swapped = (0..50).any(|_| {
+            fs::remove_file(&link).ok();
+            std::os::unix::fs::symlink(root.join("outside"), &link).expect("links");
+            let is_done = AtomicBool::new(false);
+            let swap = || {
+                while !is_done.load(Ordering::Relaxed) {
+                    let parts = fs::read_dir(root.join("to")).expect("reads").flatten();
+                    for deep in parts.map(|part| part.path().join("deep")) {
+                        if renameat_with(CWD, &link, CWD, &deep, RenameFlags::EXCHANGE).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                false
+            };
+            let (is_swapped, copied) = std::thread::scope(|scope| {
+                let other = scope.spawn(swap);
+                let copied = copy_only(&from, &to, &allowed);
+                is_done.store(true, Ordering::Relaxed);
+                (other.join().expect("runs"), copied)
+            });
+            assert_eq!(fs::read_dir(root.join("outside")).expect("reads").count(), others.len());
+            assert!(others.iter().all(|other| fs::read(other).expect("reads") == b"mine"), "outside the folder");
+            // A swap after the folder was done is a change to a finished copy.
+            let is_in_time = is_swapped && copied.is_err();
+            if is_in_time {
+                assert!(fs::read_dir(root.join("to")).expect("reads").next().is_none(), "nothing is left");
+            }
+            fs::remove_dir_all(&to).ok();
+            fs::remove_dir_all(&link).ok();
+            is_in_time
+        });
+        assert!(is_swapped, "the link never came in time");
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_keeps_links_rights_and_attributes() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = temp();
+        fs::create_dir_all(root.join("dir/deep")).expect("makes");
+        let program = root.join("dir/deep/run.sh");
+        fs::write(&program, "echo\n").expect("writes");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o750)).expect("sets");
+        std::os::unix::fs::symlink("deep/run.sh", root.join("dir/link")).expect("links");
+        #[cfg(target_os = "macos")]
+        rustix::fs::setxattr(&program, "cozzle.test", b"kept", rustix::fs::XattrFlags::empty()).expect("sets");
+        let allowed = digest(&root.join("dir"), None).expect("reads");
+        copy_only(&root.join("dir"), &root.join("copy"), &allowed).expect("copies");
+        let copy = root.join("copy/deep/run.sh");
+        assert_eq!(fs::metadata(&copy).expect("there").permissions().mode() & 0o777, 0o750);
+        assert_eq!(fs::read_link(root.join("copy/link")).expect("a link"), Path::new("deep/run.sh"));
+        #[cfg(target_os = "macos")]
+        {
+            let mut value = [0; 4];
+            assert_eq!(rustix::fs::getxattr(&copy, "cozzle.test", &mut value).expect("there"), 4);
+            assert_eq!(&value, b"kept");
+        }
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    /// Windows keeps there that a file came from the web.
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_keeps_the_other_streams_of_a_file() {
+        let root = temp();
+        fs::write(root.join("a.txt"), "text").expect("writes");
+        fs::write(root.join("a.txt:Zone.Identifier"), "kept").expect("writes");
+        let allowed = digest(&root.join("a.txt"), None).expect("reads");
+        copy_only(&root.join("a.txt"), &root.join("b.txt"), &allowed).expect("copies");
+        assert_eq!(fs::read(root.join("b.txt:Zone.Identifier")).expect("there"), b"kept");
+        assert_eq!(fs::read_dir(&root).expect("reads").count(), 2, "nothing else is left");
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    #[test]
+    fn a_large_file_counts_by_its_content_too() {
+        use std::io::Write as _;
+        let root = temp();
+        let (from, to) = (root.join("large"), root.join("copy"));
+        let mut large = fs::File::create(&from).expect("makes");
+        large.set_len(65 << 20).expect("grows");
+        large.set_modified(std::time::UNIX_EPOCH).expect("sets");
+        let allowed = digest(&from, None).expect("reads");
+        // The same size and time.
+        large.write_all(b"another").expect("writes");
+        large.set_modified(std::time::UNIX_EPOCH).expect("sets");
+        assert_eq!(copy_only(&from, &to, &allowed), Err(CHANGED.to_owned()));
+        assert!(!to.exists());
         fs::remove_dir_all(root).expect("removes");
     }
 

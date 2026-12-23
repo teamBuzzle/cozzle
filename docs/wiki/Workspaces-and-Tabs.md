@@ -17,6 +17,9 @@ sources:
   - id: split
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/split.rs
     title: "src/split.rs"
+  - id: sub
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/sub_workspace.rs
+    title: "src/sub_workspace.rs"
   - id: remote
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/remote.rs
     title: "src/remote.rs"
@@ -43,9 +46,38 @@ A workspace is one folder. Tabs belong to a workspace, and a new tab starts in t
 
 You cannot close the last workspace; its × is dimmed and its tooltip says so. The × in the sidebar always asks first, and the question names the workspace, its number of tabs and how many of them run a program. If an editor tab has unsaved changes, cozzle then asks whether to save them.[^app]
 
-Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **Copy path**, **Show in Finder** (Explorer on Windows, the file manager on Linux), **Move Up** and **Move Down**. In a Git repository it also has the worktree items below.
+Right-click a workspace name for **New terminal tab**, **New browser tab**, **New Git graph tab**, **New Sub-workspace**, **Copy path**, **Show in Finder** (Explorer on Windows, the file manager on Linux), **Move Up** and **Move Down**. In a Git repository it also has the worktree items below.
 
 A workspace moves with its tabs, and cozzle saves the order right away. A repository takes the worktrees shown under it along. A worktree moves only among the worktrees of its repository. `⌥1`…`⌥0` follow the new order.
+
+### Group tabs in sub-workspaces
+
+When several tasks run in one workspace, give each task its own named group of tabs. The tab bar then lists only the tabs of the group you're in.[^sub]
+
+1. Right-click the workspace name and choose **New Sub-workspace**. Type a name and press `Enter`.
+2. Point at the new name and click **+** to open a tab in it. To move a tab you already have, drag it onto the name, or right-click the tab → **Move to “name”**.
+3. Click another sub-workspace's name to go there.
+
+![The sidebar lists the coordinator tab in the shop workspace, then the sub-workspaces api and web checkout with two tabs each. The tab bar shows only the two tabs of api](https://raw.githubusercontent.com/teamBuzzle/cozzle/main/assets/screenshots/features/sub-workspaces.png)
+
+| Task | How |
+|---|---|
+| Switch | Click its name. The panes show the tabs you last saw there |
+| Collapse or expand | Click the arrow before the name, or the name of the one you're in |
+| Rename | Right-click the name → **Rename** |
+| Take a tab out | Drag it to the tabs above, or right-click the tab → **Move Out of “name”** |
+| Remove | Right-click the name → **Remove, Keep Tabs**. Its tabs stay open, directly in the workspace |
+| See only its notifications | Choose it in the pop-up button at the top of [Notifications](Side-Panels.md#notifications) |
+
+- `⌘1`…`⌘0`, next and previous tab, **Close Other Tabs** and **Close Tabs to the Right** stay within the sub-workspace you're in.
+- A new tab opens in the sub-workspace of the tab you're viewing. **New Tab** in the sidebar opens one directly in the workspace. A tab an agent opens joins the sub-workspace of the agent's terminal, and so does a subagent you open from the sidebar.
+- A collapsed name shows the agent state that needs you most and the number of unread notifications.
+- Sub-workspaces share the workspace's folder, Git state and panes. When the view is split, each pane lists the tabs of the sub-workspace it shows. To give agents separate files, use a [worktree per agent](#worktree-per-agent).
+- They come back after a restart. A cozzle version that doesn't have sub-workspaces opens the same tabs without the groups.
+
+Agents make and use them with [`cozzle workspace sub`](Cozzle-CLI.md#sub-workspaces).
+
+[^sub]: [src/sub_workspace.rs](../../src/sub_workspace.rs)
 
 ### Remote folders over SSH
 
@@ -196,6 +228,7 @@ The tab context menu has:
 - Split right, Split down: moves the tab into a new pane beside or below its pane; when it is the only tab of its pane, opens a new terminal in the same folder there instead
 - Close split, while the view is split
 - Close tab, Close other tabs, Close tabs to the right
+- Move to or Move Out of a [sub-workspace](#group-tabs-in-sub-workspaces), when the workspace has one
 
 ## Split view
 

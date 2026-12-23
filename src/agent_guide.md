@@ -30,6 +30,7 @@ Local, reversible actions (reading, editing workspace files, builds, tests, open
 - When the user does not need to see it (server logs, builds, tests), create the tab without `--split` or `--focus`; it goes into a tab bar and does not change what the user sees.
 - Use `--focus` only when the user asks you to switch to that tab, because it replaces their view and takes their keyboard. Without it, the keyboard stays where the user is typing.
 - Reuse tabs first: `tab new` and `browser open` take over idle tab agent opened, never one user touched or views (`reused`, `id` in answer). Candidates: `cozzle tab list --reusable [--kind terminal|browser] [--url <origin>]`. Tab to keep: give `--name`. Close temporary tabs when done.
+- Sub-workspaces: named tab groups inside a workspace. Tab you open joins your own tab's group; `--sub <name>` picks another, `--no-sub` none. Tab bar shows only the group in view, so a `--split` tab of another group comes back `listed: true`. You run several tasks or agents side by side: make one group per task (`cozzle workspace sub new <name>`), open its tabs there. Reuse the user's groups. Rename or remove one only when you made it or the user asks. One checkout still: agents that edit the same files need worktrees.
 - cozzle places `--split` tabs itself and leaves the user's pane and your terminal's pane in place; `--direction` is accepted but ignored.
 - Browser tabs are shared with the user. Keep the tab they are looking at open; use another with `--name` or `--new` when you need a different page.
 - To sign in with a test or QA account, open the site in a named session: `cozzle browser open <url> --session qa`. A session's tabs keep their own cookies, localStorage and IndexedDB, so the user's own sign-ins in other tabs stay intact. Never sign out of, or sign in with another account on, the default session (tabs without `--session`): it holds the user's accounts.
@@ -246,26 +247,27 @@ cozzle browser extensions install <abs-path> | enable <id>   # folder, .zip, .cr
 cozzle browser extensions disable|remove <id>   # asks user
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list                           # visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace)
-cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
+cozzle tab list [--sub <name>|--no-sub]   # --sub: only that sub-workspace of this workspace; sub: only when some workspace has one; visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace|sub-workspace)
+cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus] [--sub <name>|--no-sub]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
 cozzle tab new --container claude|codex   # agent in isolated container on this workspace; asks user; id null: user is asked about image too
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
-cozzle tab send <id|self> <text> [--enter] # type without Enter
+cozzle tab send <id|self> <text> [--enter] # type without Enter; run, send and clear fail when the terminal is not running
 cozzle tab send <id|self> --keys <key>... # enter, tab, esc, backspace, space, up, down, left, right, home, end, pageup, pagedown, delete, ctrl-a..ctrl-z
 cozzle tab clear <id|self>                # Ctrl+L (clears the screen at a shell prompt)
-cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; editor tab: file, dirty, text incl. unsaved edits
+cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; tab out of view: read at its end; tab in view: as the user sees it; editor tab: file, dirty, text incl. unsaved edits
 cozzle tab status <id|self>               # tab list fields plus program, agent, agent_state, input (allowed|ask|blocked), file, dirty, url; macOS terminal: input_method (state of text input, for Korean or other composed text that does not arrive)
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab input-log <id|self>            # only when user asks (unexpected letters in terminal); asks user, also for your own tab; writes record of tab's last 200 inputs, prints file path; times, source, rough sizes, flags, no text, no key names
 cozzle tab save <id> | reload <id>        # editor: save the buffer | read the file again (refused with unsaved edits); reload also works on browser tabs
-cozzle tab move <id> [--pane N] [--index N]  # into pane N (as tab list shows) and/or to place N in the tab list
+cozzle tab move <id> [--sub <name>|--no-sub] [--pane N] [--index N]  # into a sub-workspace or out of it; into pane N (as tab list shows) and/or to place N in the tab list, within its sub-workspace
 cozzle tab select|focus <id> | close <id> | rename <id> <name>   # close ends the programs in the tab and never prompts the user; refused while an editor tab has unsaved edits, for your own tab while a program (you) runs in it, and for a tab you did not open whose program still runs (ask the user to close it); `workspace close`, `worktree merge` and `worktree remove` refuse the same way, and the worktree ones also for unsaved edits, even with --yes
 cozzle ssh list | open <name> [--sftp] [--focus] | test <name> | remove <name>   # saved SSH logins, no secrets; open returns the tab id; test signs in and returns access
 cozzle ssh ls <name> [path] | get <name> <remote> [folder] [--replace|--keep-both] | put <name> <file> [remote folder] [--replace|--keep-both]
 cozzle ssh add --name <n> --host <h> --user <u> [--port <p>] [--jump <user@host:port>] --password-stdin | --key <file> [--password-stdin] | --agent-key   # edit <name> takes the same options
 cozzle workspace list | open <path> | select <n> | close <n> | move <n> --index N   # worktrees stay under their repo; returns the final number; user can reorder: `list` right before using <n>
+cozzle workspace sub list | new <name> | rename <name> <new name> | remove <name> | select <name> | fold|unfold <name>   # sub-workspaces of this workspace: sub, tabs, agents, active, folded; name: 1-40 characters, quote spaces; remove keeps its tabs open (tabs_moved_out); select shows it to the user, like --focus: only when asked
 cozzle worktree new [branch] [--run <cmd>] [--focus]  # new branch (default agent-N) in <repo>.worktrees/<branch>, opened as a workspace; --run starts there
 cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # id: claude, codex, gemini, qwen, copilot, opencode, cursor-agent, goose, kiro-cli; amp, aider, crush only without --prompt. start the agent with the task (- reads stdin); N up to 4, no branch when N > 1; returns branch, path, workspace, tab
 cozzle worktree list                      # branch, path, changes, workspace (null when not open), base, fanout (group id)
@@ -277,6 +279,7 @@ cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused wh
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
+cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|idle)
 cozzle agent list                         # agents found on this computer or in the project
 cozzle agent config [id]
 cozzle agent sessions [id]
@@ -322,7 +325,7 @@ cozzle git continue|skip|abort
 cozzle git init | ignore <path>
 cozzle files new <path> [--folder] | rename <path> <name> | copy|move <path> <folder> | trash <path> | reveal <path>  # this workspace only; open tabs follow; asks user, except reveal
 cozzle files replace <text> <new> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # whole workspace; globs comma-separated; files with unsaved edits skipped (unsaved); asks user
-cozzle notifications list | read <id>|--all | clear  # read, clear ask user
+cozzle notifications list [--sub <name>] | read <id>|--all | clear  # --sub: only about that sub-workspace's tabs; read, clear ask user
 cozzle language list | install|retry <id> | trust|untrust [folder] | local on|off  # language servers; local: servers inside workspaces; asks user: install, retry, trust, local on
 cozzle update status | install | restart  # cozzle itself; install, restart ask user; look for version: action run check-for-updates
 cozzle action list                        # every palette/menu/shortcut action: action, label, available, asks_user, use (command to use instead)
