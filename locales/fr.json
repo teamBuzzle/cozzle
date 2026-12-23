@@ -1311,7 +1311,7 @@
   "worktree.error.stopped": "Un rebase ou un bisect est en cours ici. Terminez-le ou annulez-le d’abord.",
   "worktree.error.kept": "Fusionné, mais le worktree reste : {error}",
   "worktree.error.unfinished": "Git n'a pas terminé la fusion. Le worktree reste.",
-  "worktree.error.changed": "La branche extraite a changé entre-temps. Vérifiez-la et réessayez.",
+  "worktree.error.changed": "La branche ou ses commits ont changé entre-temps. Vérifiez-les et réessayez.",
   "worktree.error.unsaved": "« {name} » a des modifications non enregistrées. Enregistrez-le ou fermez-le d’abord.",
   "worktree.error.detached": "Aucune branche n’est extraite dans le worktree",
   "worktree.error.no_repo": "Ce n’est pas un dépôt Git",

@@ -1311,7 +1311,7 @@
   "worktree.error.stopped": "リベースまたはbisectが途中で止まっています。先に完了するか中止してください。",
   "worktree.error.kept": "マージしましたが、worktreeは残しました: {error}",
   "worktree.error.unfinished": "Git がマージを完了しませんでした。worktreeは残しました。",
-  "worktree.error.changed": "その間にチェックアウト中のブランチが変わりました。確認してからやり直してください。",
+  "worktree.error.changed": "その間にブランチまたはコミットが変わりました。確認してからやり直してください。",
   "worktree.error.unsaved": "“{name}”に未保存の変更があります。先に保存するか閉じてください。",
   "worktree.error.detached": "worktreeでブランチがチェックアウトされていません",
   "worktree.error.no_repo": "Gitリポジトリではありません",

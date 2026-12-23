@@ -1311,7 +1311,7 @@
   "worktree.error.stopped": "Hier ist ein Rebase oder Bisect angehalten. Zuerst abschließen oder abbrechen.",
   "worktree.error.kept": "Gemergt, aber der Worktree bleibt: {error}",
   "worktree.error.unfinished": "Git hat den Merge nicht abgeschlossen. Der Worktree bleibt.",
-  "worktree.error.changed": "Der ausgecheckte Branch hat sich inzwischen geändert. Prüfe ihn und versuche es erneut.",
+  "worktree.error.changed": "Der Branch oder seine Commits haben sich inzwischen geändert. Prüfe sie und versuche es erneut.",
   "worktree.error.unsaved": "„{name}“ hat ungesicherte Änderungen. Zuerst sichern oder schließen.",
   "worktree.error.detached": "Im Worktree ist kein Branch ausgecheckt",
   "worktree.error.no_repo": "Kein Git-Repository",

@@ -1311,7 +1311,7 @@
   "worktree.error.stopped": "Há um rebase ou bisect parado aqui. Conclua ou cancele primeiro.",
   "worktree.error.kept": "Mesclado, mas o worktree fica: {error}",
   "worktree.error.unfinished": "O Git não concluiu a mesclagem. O worktree fica.",
-  "worktree.error.changed": "O branch em checkout mudou nesse meio-tempo. Confira e tente de novo.",
+  "worktree.error.changed": "O branch ou os commits dele mudaram nesse meio-tempo. Confira e tente de novo.",
   "worktree.error.unsaved": "“{name}” tem alterações não salvas. Salve ou feche primeiro.",
   "worktree.error.detached": "O worktree não tem branch em checkout",
   "worktree.error.no_repo": "Não é um repositório Git",
