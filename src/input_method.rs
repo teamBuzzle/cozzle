@@ -175,9 +175,11 @@ pub use watch::{install, source_changed, take_keyboard_for_terminal, watch_key};
 
 #[cfg(target_os = "macos")]
 mod watch {
+    use std::ffi::c_void;
+
     use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-    use objc2::{msg_send, sel};
+    use objc2::{class, msg_send, sel};
     use objc2_app_kit::{NSView, NSWindow};
     use objc2_foundation::NSRange;
 
@@ -188,6 +190,53 @@ mod watch {
     thread_local! {
         /// The view the keys of the focused terminal come through.
         static VIEW: RefCell<Weak<NSView>> = RefCell::default();
+        /// The view `terminal_context` was last asked for, and its answer.
+        static CONTEXT: RefCell<(Weak<NSView>, Option<Retained<AnyObject>>)> = RefCell::default();
+        /// Whether a terminal had the focus at the last event.
+        static WAS_IN_TERMINAL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// A text input context for the terminals in `view`. AppKit tells input methods that the text of every view can
+    /// be replaced later, but what a terminal has sent is gone. The Korean input method believes it: it inserts the
+    /// first letter as it is, to replace it when the syllable grows, and composes in marked text only after it saw
+    /// that fail. So the first syllable came apart. Without the claim it uses marked text from the first letter.
+    fn terminal_context(view: &NSView) -> Option<Retained<AnyObject>> {
+        // SAFETY: gpui's view implements NSTextInputClient, and the context does not keep it alive.
+        let context: Retained<AnyObject> = unsafe {
+            let new: *mut AnyObject = msg_send![class!(NSTextInputContext), alloc];
+            Retained::from_raw(msg_send![new, initWithClient: view])?
+        };
+        // The claim must be gone before the context is first active, which is when an input method asks for it. The
+        // system tells the document only of an active one.
+        let document = context.class().instance_variable(c"_documentID").filter(|v| v.type_encoding() == c"^v")?;
+        // SAFETY: the field is a plain pointer, as just checked.
+        let document: *mut c_void = unsafe { *document.load_ptr(&context) };
+        system::disclaim_replaceable_text(document).then_some(context)
+    }
+
+    /// `-[GPUIView inputContext]`: a terminal has a context of its own, everything else in the window shares AppKit's.
+    unsafe extern "C-unwind" fn input_context(this: &NSView, _: Sel) -> *mut AnyObject {
+        let is_this = |view: &Weak<NSView>| view.load().is_some_and(|view| std::ptr::eq(&*view, this));
+        if TERMINAL.get().is_some() && VIEW.with_borrow(is_this) {
+            if !CONTEXT.with_borrow(|(view, _)| is_this(view)) {
+                let context = terminal_context(this);
+                CONTEXT.set((VIEW.with_borrow(Weak::clone), context));
+            }
+            if let Some(context) = CONTEXT.with_borrow(|(_, context)| context.clone()) {
+                return Retained::autorelease_return(context);
+            }
+        }
+        // SAFETY: NSView's own getter.
+        unsafe { msg_send![super(this, class!(NSView)), inputContext] }
+    }
+
+    /// AppKit changes the active context when it is asked for it, and gpui never asks.
+    fn follow_focus() {
+        let is_in_terminal = TERMINAL.get().is_some();
+        if WAS_IN_TERMINAL.replace(is_in_terminal) != is_in_terminal {
+            // SAFETY: a getter, on the main thread.
+            let _: *mut AnyObject = unsafe { msg_send![class!(NSTextInputContext), currentInputContext] };
+        }
     }
 
     pub fn keep_view(window: &Window, cx: &mut App) {
@@ -260,6 +309,7 @@ mod watch {
         {
             take_keyboard(&view, TERMINAL.get().is_some());
         }
+        follow_focus();
     }
 
     /// Call before the window handles `event`: notes when the letters before it were lost.
@@ -349,7 +399,8 @@ mod watch {
         }
     }
 
-    /// Counts the calls of the input method to gpui's view. Call once at startup.
+    /// Counts the calls of the input method to gpui's view, and gives terminals their own context. Call once at
+    /// startup.
     pub fn install() {
         let Some(view) = AnyClass::get(c"GPUIView") else {
             return;
@@ -369,6 +420,47 @@ mod watch {
                 COMMAND.get_or_init(|| std::mem::transmute::<Imp, Command>(method.implementation()));
                 method.set_implementation(std::mem::transmute::<Command, Imp>(command));
             }
+            type Context = unsafe extern "C-unwind" fn(&NSView, Sel) -> *mut AnyObject;
+            let ours = std::mem::transmute::<Context, Imp>(input_context);
+            let view = std::ptr::from_ref(view).cast_mut();
+            objc2::ffi::class_addMethod(view, sel!(inputContext), ours, c"@@:".as_ptr());
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn context_of(view: &NSView) -> Retained<AnyObject> {
+            // SAFETY: NSView's getter, which `install` replaced for gpui's view.
+            unsafe { msg_send![view, inputContext] }
+        }
+
+        /// What an input method is told before it composes.
+        fn claims_replaceable_text(context: &AnyObject) -> bool {
+            let document = context.class().instance_variable(c"_documentID").expect("AppKit's field");
+            // SAFETY: as in `terminal_context`.
+            system::claims_replaceable_text(unsafe { *document.load_ptr(context) })
+        }
+
+        #[test]
+        fn only_a_terminal_says_that_its_text_cannot_be_replaced() {
+            install();
+            let class = AnyClass::get(c"GPUIView").expect("gpui registers it at launch");
+            // SAFETY: a view in no window. Never freed: gpui would free a window that is not there.
+            let view: std::mem::ManuallyDrop<Retained<NSView>> =
+                std::mem::ManuallyDrop::new(unsafe { msg_send![class, new] });
+            VIEW.set(Weak::from_retained(&view));
+            let others = context_of(&view);
+            assert!(claims_replaceable_text(&others), "an editor in the same view stays a full document");
+
+            TERMINAL.set(Some(EntityId::from(1)));
+            let terminals = context_of(&view);
+            assert!(!std::ptr::eq(&*terminals, &*others) && !claims_replaceable_text(&terminals));
+            assert!(std::ptr::eq(&*context_of(&view), &*terminals), "one for all terminals in the view");
+
+            forget_terminal();
+            assert!(std::ptr::eq(&*context_of(&view), &*others) && claims_replaceable_text(&others));
         }
     }
 }
@@ -460,6 +552,8 @@ pub(crate) mod system {
 
     /// kTSMDocumentEnabledInputSourcesPropertyTag
     const ENABLED_SOURCES: u32 = u32::from_be_bytes(*b"enis");
+    /// kTSMDocumentSupportDocumentAccessPropertyTag. There or not, whatever its value.
+    const REPLACEABLE_TEXT: u32 = u32::from_be_bytes(*b"dapy");
     /// The limit for the whole app, kept apart from that of each document.
     const WHOLE_APP: *mut c_void = std::ptr::null_mut();
 
@@ -471,6 +565,7 @@ pub(crate) mod system {
         fn TISGetInputSourceProperty(source: *const c_void, key: *const c_void) -> *const c_void;
         fn IsSecureEventInputEnabled() -> u8;
         fn TSMGetDocumentProperty(doc: *mut c_void, tag: u32, size: u32, actual: *mut u32, buffer: *mut c_void) -> i32;
+        fn TSMRemoveDocumentProperty(doc: *mut c_void, tag: u32) -> i32;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -529,6 +624,19 @@ pub(crate) mod system {
         result == 0
     }
 
+    /// Takes back that the text of `document` can be read and replaced. False when that failed.
+    pub fn disclaim_replaceable_text(document: *mut c_void) -> bool {
+        // SAFETY: a document of this process. Null would mean the whole app.
+        document != WHOLE_APP && unsafe { TSMRemoveDocumentProperty(document, REPLACEABLE_TEXT) } == 0
+    }
+
+    #[cfg(test)]
+    pub fn claims_replaceable_text(document: *mut c_void) -> bool {
+        let (mut value, mut size) = (0u32, 0);
+        // SAFETY: a document of this process, and a buffer of the size given.
+        unsafe { TSMGetDocumentProperty(document, REPLACEABLE_TEXT, 4, &mut size, (&raw mut value).cast()) == 0 }
+    }
+
     /// For `COZZLE_TEST_INPUT`: sets the limit as a web engine does for a password field, or lifts it.
     #[cfg(debug_assertions)]
     pub fn limit_to_ascii(is_on: bool) {
@@ -536,7 +644,6 @@ pub(crate) mod system {
         unsafe extern "C" {
             fn TISCreateASCIICapableInputSourceList() -> *const c_void;
             fn TSMSetDocumentProperty(doc: *mut c_void, tag: u32, size: u32, value: *const c_void) -> i32;
-            fn TSMRemoveDocumentProperty(doc: *mut c_void, tag: u32) -> i32;
         }
         // SAFETY: the value is one CFArray pointer. The list is not released: a test app sets it once or twice.
         unsafe {
