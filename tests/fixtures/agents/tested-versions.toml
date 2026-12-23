@@ -10,13 +10,13 @@
 [claude-code]
 registry = "npm"
 package = "@anthropic-ai/claude-code"
-version = "2.1.355"
+version = "2.1.357"
 changelog = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
 
 [codex]
 registry = "npm"
 package = "@openai/codex"
-version = "0.179.0"
+version = "0.180.0"
 changelog = "https://github.com/openai/codex/releases"
 
 [gemini]
