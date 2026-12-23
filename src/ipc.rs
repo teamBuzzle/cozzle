@@ -141,19 +141,10 @@ pub struct Server {
     pub requests: smol::channel::Receiver<(Request, Reply)>,
 }
 
-/// 추측하기 어려운 토큰. 운영체제 난수를 쓰고, 없으면 해시 난수로 대신한다.
+/// A key nobody can guess, from the random numbers of the system. Without those there is no safe key, so it panics.
 pub fn token() -> String {
     let mut bytes = [0u8; 24];
-    let filled = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_ok();
-    if !filled {
-        use std::hash::{BuildHasher, RandomState};
-        for chunk in bytes.chunks_mut(8) {
-            let n = RandomState::new().hash_one(std::time::SystemTime::now());
-            chunk.copy_from_slice(&n.to_le_bytes()[..chunk.len()]);
-        }
-    }
+    getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
