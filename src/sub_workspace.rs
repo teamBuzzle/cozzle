@@ -1026,6 +1026,8 @@ mod ui_tests {
     fn the_mouse_drags_a_tab_onto_a_name_and_back_to_the_top(cx: &mut TestAppContext) {
         let repo = Repo::new("sub-mouse");
         let (app, [top, a1, a2, w1]) = grouped(cx, &repo);
+        // Without the slides: the test takes the next row before the last one is back in its place.
+        cx.update(|cx| cx.set_reduce_motion(true));
         // Rows: the workspace, top, New Tab, api, a1, a2, web, w1.
         drag_row(&app, cx, 4, 6);
         assert_eq!((in_sub(&app, cx, Some("api")), in_sub(&app, cx, Some("web"))), (vec![a2], vec![w1, a1]));
