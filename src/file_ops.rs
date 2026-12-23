@@ -246,6 +246,16 @@ pub fn real_place(root: &Path, path: &Path) -> Result<PathBuf, String> {
     find().ok_or_else(|| tr("app.files.outside").into())
 }
 
+/// What `digest` gives for a file whose content has the SHA-256 `content`.
+pub fn file_digest(content: &[u8]) -> Vec<u8> {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    hash.update(b"f");
+    hash.update((content.len() as u64).to_le_bytes());
+    hash.update(content);
+    hash.finalize().to_vec()
+}
+
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
 /// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
 pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {

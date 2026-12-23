@@ -139,6 +139,7 @@ Parsers of outside input (terminal output, git output, language server messages,
 - Releases are automatic: `.github/workflows/release.yml` runs daily and on `gh workflow run release.yml -R teamBuzzle/cozzle`. Commit types decide the version (`docs/wiki/Releases-and-Versioning.md`).
 - Before a manual run: remote `main` is up to date and green. Watch the run until it finishes.
 - The release signs `SHA256SUMS.txt` with an ed25519 key. The app (`UPDATE_KEY` in `src/update.rs`) and `scripts/install.sh` (PEM block) hold the public key; the private key exists only in the repository secret `COZZLE_UPDATE_SIGNING_KEY`. A missing secret or a mismatched key stops the release.
+- After a release is published, publish the GitHub wiki from its tag: check the tag out in a separate clone, run `python3 .claude/skills/cozzle-wiki/scripts/publish.py docs/wiki <wiki-checkout>` there (first with `--dry-run`), then commit and push the wiki checkout. Update the landing pages in `docs/landing-map.md` too.
 
 ### Windows package repository (winget)
 

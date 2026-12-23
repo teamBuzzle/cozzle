@@ -510,6 +510,8 @@ pub struct Workspace {
     pub worktree_of: Option<PathBuf>,
     /// worktree의 (브랜치, 커밋 안 한 변경 수). 뒤에서 읽어 채운다.
     pub worktree: Option<(String, usize)>,
+    /// Whether other worktrees of its fan-out were there at the last look.
+    pub has_siblings: bool,
     /// 가운데 영역의 칸 트리. 탭 목록(`tabs`)은 늘 이 트리를 읽는 순서로 맞춘다.
     pub layout: crate::pane_tree::Layout,
     /// Set for an SSH remote workspace: its terminals run on that host and `root` is a placeholder.
@@ -558,6 +560,7 @@ impl Workspace {
             save_target: Default::default(),
             worktree_of,
             worktree: None,
+            has_siblings: false,
             layout: Default::default(),
             remote: None,
             remote_error: None,

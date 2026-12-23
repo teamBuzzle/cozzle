@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "已恢复 {n} 个文件。提交保持不变",
   "app.checkpoints.no_changes": "无更改",
   "app.checkpoints.failed": "无法恢复文件",
+  "app.checkpoints.failed_undo": "{error} · 如需撤销，请恢复到检查点 {id}",
+  "app.checkpoints.to_trash": "恢复时会将 {path} 移到废纸篓",
   "app.checkpoints.missed": "本轮没有检查点",
   "app.checkpoints.earlier": "之前的会话",
   "app.files.cut": "剪切",

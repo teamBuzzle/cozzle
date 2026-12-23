@@ -11,6 +11,8 @@ use std::process::Command;
 /// `allow` and its reason.
 #[allow(clippy::disallowed_methods)]
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg(test)]
+    MADE.with_borrow_mut(|made| made.push(program.as_ref().to_owned()));
     #[allow(unused_mut)]
     let mut command = Command::new(program);
     #[cfg(windows)]
@@ -24,6 +26,21 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         }
     }
     command
+}
+
+#[cfg(test)]
+thread_local! {
+    static MADE: std::cell::RefCell<Vec<std::ffi::OsString>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What `work` gives, and the programs it is about to run itself. For what runs on the thread that draws the window:
+/// a test runs background work on that thread too, but only once `work` is done.
+#[cfg(test)]
+#[allow(dead_code)] // the CLI, which shares this module, draws no window
+pub fn programs_of<R>(work: impl FnOnce() -> R) -> (R, Vec<std::ffi::OsString>) {
+    MADE.take();
+    let out = work();
+    (out, MADE.take())
 }
 
 #[cfg(all(test, windows))]

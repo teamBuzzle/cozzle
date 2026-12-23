@@ -5,12 +5,18 @@
 //! 읽기만 하는 질문은 `quiet_git`으로 한다. 강제 옵션(`--force`, `-D`, `reset --hard`)은 쓰지 않는다.
 //! 커밋하지 않은 변경이 있는 worktree는 지우지 않고 휴지통으로 보낸다.
 
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use sha2::Digest as _;
+
 use crate::git_ops::{self, NameKind, Op};
 use crate::i18n::{tr, tr_args};
+use crate::safe_dir::SafeDir;
 use crate::workspace::{self as ws_git};
 
 /// worktree 폴더의 `.git` 파일이 가리키는 곳으로 원래 저장소를 찾는다. git을 돌리지 않는다.
@@ -57,9 +63,18 @@ pub fn next_name(taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// 읽기만 하는 git 질문. 실패하면 None.
+/// A git question that only reads. None when git fails.
 fn ask(dir: &Path, args: &[&str]) -> Option<String> {
-    let o = ws_git::quiet_git(dir).args(args).output().ok()?;
+    answer(ws_git::quiet_git(dir).args(args))
+}
+
+/// `ask` about the path `rel` as it is written: a `:` or `*` in a name is no pattern.
+fn ask_about(dir: &Path, args: &[&str], rel: &str) -> Option<String> {
+    answer(ws_git::quiet_git(dir).env("GIT_LITERAL_PATHSPECS", "1").args(args).args(["--", rel]))
+}
+
+fn answer(git: &mut std::process::Command) -> Option<String> {
+    let o = git.output().ok()?;
     o.status
         .success()
         .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -126,7 +141,7 @@ pub fn ignored(dir: &Path) -> Option<Vec<String>> {
 
 /// Files at `rel` that Git was told not to look at, so that a change in one shows nowhere. None when git fails.
 fn unwatched(dir: &Path, rel: &str) -> Option<Vec<String>> {
-    let tracked = ask(dir, &["ls-files", "-v", "-z", "--", rel])?;
+    let tracked = ask_about(dir, &["ls-files", "-v", "-z"], rel)?;
     let is_unwatched = |l: &&str| l.starts_with('S') || l.starts_with(|c: char| c.is_ascii_lowercase());
     let files = tracked.split('\0').filter(is_unwatched).filter_map(|l| l.get(2..));
     Some(files.filter(|f| fs::symlink_metadata(dir.join(f)).is_ok()).map(str::to_owned).collect())
@@ -236,13 +251,28 @@ pub fn group_of(origin: &Path, branch: &str) -> Option<String> {
     config_get(origin, branch, GROUP_KEY)
 }
 
-/// Worktrees of the repository that came from a fan-out, with their group.
+/// Worktrees of the repository that came from a fan-out, with their group. Asked every few seconds while a
+/// worktree is open, so one git process reads the groups of all branches.
 pub fn fanout_list(origin: &Path) -> Vec<(Entry, String)> {
+    let pattern = format!(r"^branch\..*\.{GROUP_KEY}$");
+    let groups = ask(origin, &["config", "-z", "--get-regexp", &pattern]).unwrap_or_default();
+    let groups = parse_groups(&groups);
     list(origin)
         .into_iter()
         .filter_map(|e| {
-            let group = group_of(origin, e.branch.as_deref()?)?;
-            Some((e, group))
+            let group = groups.get(e.branch.as_deref()?).filter(|group| !group.is_empty())?;
+            Some((e, (*group).to_owned()))
+        })
+        .collect()
+}
+
+/// The group of each branch in the output of `git config -z --get-regexp`: `<key>\n<value>\0`. The last one counts.
+fn parse_groups(text: &str) -> HashMap<&str, &str> {
+    text.split('\0')
+        .filter_map(|entry| {
+            let (key, group) = entry.split_once('\n')?;
+            let branch = key.strip_prefix("branch.")?.strip_suffix(GROUP_KEY)?.strip_suffix('.')?;
+            Some((branch, group.trim()))
         })
         .collect()
 }
@@ -349,29 +379,128 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(at)
 }
 
-/// Copies one file as it is in the `from` worktree into `to` (the repository or another worktree).
+/// Looks whether one file can be copied as it is in the `from` worktree into `to` (the repository or another
+/// worktree). Runs git. The window has to look too before the copy: git does not see unsaved text in an editor.
 /// Refuses when `to` has uncommitted changes to that file, so nothing unsaved is overwritten,
 /// and when the file is missing or not a regular file in `from`. Ignored files count as changes:
-/// a local `.env` there exists only in that folder.
-pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+/// a local `.env` there exists only in that folder. So does an existing file that Git does not know by that name.
+pub fn look_to_take(from: &Path, to: &Path, rel: &str) -> Result<Taking, String> {
     let source = inside(from, rel)?;
     let target = inside(to, rel)?;
-    if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
+    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_file()) {
         return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
     }
-    let dirty = ask(
-        to,
-        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", rel],
-    )
-        .ok_or_else(|| tr("worktree.error.no_repo"))?;
+    let seen = stamp(&target);
+    let status = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty"];
+    let dirty = ask_about(to, &status, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
     let unwatched = unwatched(to, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
-    if !dirty.trim().is_empty() || !unwatched.is_empty() {
+    // The status is also empty for a name that Git does not know: one that differs only in case, or a file in a
+    // submodule.
+    let is_known = || ask_about(to, &["ls-files", "-z"], rel).is_some_and(|known| !known.is_empty());
+    let is_unknown = seen.is_some() && !is_known();
+    if !dirty.trim().is_empty() || !unwatched.is_empty() || is_unknown {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    Ok(Taking { from: from.to_path_buf(), to: to.to_path_buf(), rel: rel.to_owned(), seen, allowed: None })
+}
+
+/// The answer when something is no longer what was looked at.
+pub const CHANGED: &str = "the worktree changed meanwhile; try again";
+
+/// A file that `look_to_take` allows to copy.
+pub struct Taking {
+    from: PathBuf,
+    to: PathBuf,
+    rel: String,
+    seen: Stamp,
+    /// The `content_id` that the user allowed. None: nobody was asked about one.
+    allowed: Option<String>,
+}
+
+impl Taking {
+    /// Copies only the content that the user allowed.
+    pub fn only(self, allowed: String) -> Self {
+        Self { allowed: Some(allowed), ..self }
     }
-    fs::copy(&source, &target).map(|_| ()).map_err(|e| e.to_string())
+
+    /// The file it writes.
+    pub fn target(&self) -> PathBuf {
+        self.to.join(&self.rel)
+    }
+
+    /// Copies the file and gives the checkout it went into. It is read once and no link is followed. The target is
+    /// replaced only when all of it is there.
+    pub fn copy(self) -> Result<PathBuf, String> {
+        let rel = Path::new(&self.rel);
+        let name = rel.file_name().ok_or_else(|| tr_args("worktree.error.bad_path", &[("path", &self.rel)]))?;
+        let source = open_folder(&self.from, rel, false).and_then(|folder| folder.read(name)).map_err(|e| e.to_string())?;
+        let folder = open_folder(&self.to, rel, true).map_err(|e| e.to_string())?;
+        let part = std::ffi::OsString::from(format!(".cozzle-take-{}", crate::ipc::token()));
+        let written = self.write(source, &folder, &part, name);
+        if written.is_err() {
+            let _ = folder.remove(&part);
+        }
+        written.map(|()| self.to)
+    }
+
+    /// Writes `source` to the new file `part` and gives it the `name` of the target.
+    fn write(&self, mut source: fs::File, folder: &SafeDir, part: &OsStr, name: &OsStr) -> Result<(), String> {
+        let text = |e: std::io::Error| e.to_string();
+        let mut file = folder.create_private(part).map_err(text)?;
+        let (mut hash, mut buffer) = (sha2::Sha256::new(), vec![0; 64 << 10]);
+        loop {
+            let read = source.read(&mut buffer).map_err(text)?;
+            if read == 0 {
+                break;
+            }
+            hash.update(&buffer[..read]);
+            file.write_all(&buffer[..read]).map_err(text)?;
+        }
+        let content = hex(&crate::file_ops::file_digest(&hash.finalize()));
+        if self.allowed.as_ref().is_some_and(|allowed| *allowed != content) {
+            return Err(CHANGED.into());
+        }
+        let permissions = source.metadata().map_err(text)?.permissions();
+        file.set_permissions(permissions).map_err(text)?;
+        drop(file);
+        // The window goes on while git looks, and the user can save there.
+        inside(&self.to, &self.rel)?;
+        if stamp(&self.target()) != self.seen {
+            return Err(tr_args("worktree.error.take_dirty", &[("path", &self.rel)]));
+        }
+        folder.rename(part, name).map_err(text)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The folder of the file `rel` below `root`, reached through no link. `makes` the folders that are missing.
+fn open_folder(root: &Path, rel: &Path, makes: bool) -> std::io::Result<SafeDir> {
+    let mut at = SafeDir::open(&dunce::canonicalize(root)?)?;
+    for part in rel.parent().into_iter().flat_map(Path::components) {
+        let name = part.as_os_str();
+        if makes && at.find(name)?.is_none() {
+            at.create_dir(name)?;
+        }
+        at = at.folder(name.to_str().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    }
+    Ok(at)
+}
+
+/// Both halves without the look of the window, for tests that have none.
+#[cfg(test)]
+pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+    look_to_take(from, to, rel)?.copy().map(|_| ())
+}
+
+/// The size of a file and when it was last written. None: there is no file.
+type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
 }
 
 /// 원래 저장소에 딸린 worktree 하나.
@@ -620,6 +749,145 @@ mod tests {
             }
         }
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Takes `asked` from a new worktree over `changed`, the same file in the repository with text that is not
+    /// committed. It must be refused, and the text must still be there. Gives the worktree.
+    fn refuses_to_take(repo: &crate::app::test_ui::Repo, asked: &str, changed: &str) -> PathBuf {
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        let source = dir.join(asked);
+        fs::create_dir_all(source.parent().expect("a folder")).expect("makes");
+        fs::write(&source, "theirs\n").expect("writes");
+        fs::write(repo.work.join(changed), "mine\n").expect("writes");
+        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &asked)]));
+        assert_eq!(take(&dir, &repo.work, asked), refused);
+        assert_eq!(fs::read_to_string(repo.work.join(changed)).expect("there"), "mine\n");
+        dir
+    }
+
+    /// Git knows the file by the other name only, and shows no change for this one.
+    #[test]
+    fn take_refuses_a_changed_file_whose_name_differs_only_in_case() {
+        let repo = crate::app::test_ui::Repo::new("wt-take-case");
+        repo.commit("Readme.md", "base\n", "first");
+        // Elsewhere they are two files.
+        if repo.work.join("README.md").exists() {
+            refuses_to_take(&repo, "README.md", "Readme.md");
+        }
+    }
+
+    /// Git reads such a name as a pattern, unless told otherwise. Windows has no such names.
+    #[cfg(not(windows))]
+    #[test]
+    fn take_reads_a_name_that_starts_with_a_colon_as_it_is() {
+        let repo = crate::app::test_ui::Repo::new("wt-take-colon");
+        fs::write(repo.work.join(":a.txt"), "base\n").expect("writes");
+        repo.git(&["add", "--all"]);
+        repo.git(&["commit", "-q", "-m", "first"]);
+        let dir = refuses_to_take(&repo, ":a.txt", ":a.txt");
+        repo.git(&["checkout", "-q", "--", "."]);
+        fs::write(dir.join(":new.txt"), "theirs\n").expect("writes");
+        for name in [":a.txt", ":new.txt"] {
+            take(&dir, &repo.work, name).expect("unchanged or new");
+            assert_eq!(fs::read_to_string(repo.work.join(name)).expect("there"), "theirs\n");
+        }
+    }
+
+    /// The repository around a submodule shows no change of a file in it.
+    #[test]
+    fn take_refuses_a_changed_file_in_a_submodule() {
+        let [library, repo] = ["wt-take-library", "wt-take-submodule"].map(crate::app::test_ui::Repo::new);
+        library.commit("a.txt", "base\n", "first");
+        let from = library.work.to_str().expect("utf-8");
+        repo.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
+        repo.git(&["commit", "-q", "-m", "first"]);
+        refuses_to_take(&repo, "sub/a.txt", "sub/a.txt");
+    }
+
+    /// Git takes a moment to look, and the user can save the file in the window meanwhile.
+    #[test]
+    fn a_file_saved_while_git_looked_is_not_taken_over() {
+        let repo = crate::app::test_ui::Repo::new("wt-saved");
+        let [from, to] = ["theirs", "ours"].map(|name| repo.work.join(name));
+        for dir in [&from.join("folder"), &to] {
+            fs::create_dir_all(dir).expect("makes");
+        }
+        let target = to.join("folder/a.txt");
+        fs::write(from.join("folder/a.txt"), "theirs\n").expect("writes");
+        let copy = |seen: Stamp| {
+            let (from, to) = (from.clone(), to.clone());
+            Taking { from, to, rel: "folder/a.txt".into(), seen, allowed: None }.copy().map(|_| ())
+        };
+        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &"folder/a.txt")]));
+        let missing = stamp(&target);
+        fs::create_dir_all(to.join("folder")).expect("makes");
+        fs::write(&target, "new\n").expect("writes");
+        assert_eq!(copy(missing), refused);
+        let seen = stamp(&target);
+        fs::write(&target, "saved again\n").expect("writes");
+        assert_eq!(copy(seen), refused);
+        assert_eq!(fs::read_to_string(&target).expect("there"), "saved again\n");
+        copy(stamp(&target)).expect("nothing changed");
+        assert_eq!(fs::read_to_string(&target).expect("there"), "theirs\n");
+    }
+
+    #[test]
+    fn take_writes_only_the_content_that_was_allowed() {
+        let repo = crate::app::test_ui::Repo::new("wt-allowed");
+        fs::create_dir(repo.work.join("folder")).expect("makes");
+        repo.commit("folder/a.txt", "base\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        let (rel, source, target) = ("folder/a.txt", dir.join("folder/a.txt"), repo.work.join("folder/a.txt"));
+        fs::write(&source, "allowed\n").expect("writes");
+        let allowed = hex(&crate::file_ops::digest(&source, Some(1 << 20)).expect("reads"));
+        let look = || look_to_take(&dir, &repo.work, rel).expect("clean").only(allowed.clone());
+        let is_untouched = || {
+            let names: Vec<_> = fs::read_dir(repo.work.join("folder")).expect("there").map(|e| e.expect("reads").file_name()).collect();
+            assert_eq!(names, ["a.txt"], "nothing is left over");
+            assert_eq!(fs::read_to_string(&target).expect("there"), "base\n");
+        };
+        let taking = look();
+        fs::write(&source, "another\n").expect("writes");
+        assert_eq!(taking.copy(), Err(CHANGED.to_owned()));
+        is_untouched();
+        #[cfg(unix)]
+        {
+            let taking = look();
+            let elsewhere = dir.join("elsewhere.txt");
+            fs::write(&elsewhere, "allowed\n").expect("writes");
+            fs::remove_file(&source).expect("removes");
+            std::os::unix::fs::symlink(&elsewhere, &source).expect("links");
+            assert!(taking.copy().is_err(), "a link is not what was allowed");
+            is_untouched();
+            fs::remove_file(&source).expect("removes");
+        }
+        fs::write(&source, "allowed\n").expect("writes");
+        look().copy().expect("it is what was allowed");
+        assert_eq!(fs::read_to_string(&target).expect("there"), "allowed\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_program_can_still_be_run() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let repo = crate::app::test_ui::Repo::new("wt-program");
+        repo.commit("a.sh", "base\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        fs::create_dir_all(dir.join("new/folder")).expect("makes");
+        for rel in ["a.sh", "new/folder/b.sh"] {
+            fs::write(dir.join(rel), "echo\n").expect("writes");
+            fs::set_permissions(dir.join(rel), fs::Permissions::from_mode(0o755)).expect("sets");
+            take(&dir, &repo.work, rel).expect("taken");
+            let mode = fs::metadata(repo.work.join(rel)).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o755, "{rel}");
+        }
+    }
+
+    #[test]
+    fn reads_the_group_of_each_branch() {
+        let text = "branch.agent-1.cozzlefanout\nf1\0branch.v1.2/Fix.cozzlefanout\nf1\0branch.agent-1.cozzlefanout\nf2\0";
+        assert_eq!(parse_groups(text), HashMap::from([("agent-1", "f2"), ("v1.2/Fix", "f1")]));
+        assert!(parse_groups("").is_empty());
     }
 
     #[test]

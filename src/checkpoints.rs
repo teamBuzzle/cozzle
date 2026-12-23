@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::tr_args;
 use crate::workspace::quiet_git;
 
 pub const REF_ROOT: &str = "refs/cozzle/checkpoints";
@@ -62,6 +63,8 @@ pub struct Change {
     pub status: char,
     /// Path from the repository top.
     pub path: String,
+    /// What a restore sends to the Trash to make room for this file, from the repository top (`unseen`).
+    pub unseen: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -169,6 +172,17 @@ impl Drop for TempIndex {
 
 /// Tree of the workspace files as they are now.
 fn snapshot_tree(repo: &Repo) -> Result<String, String> {
+    let index = TempIndex::new();
+    let real = git(&repo.top, &["rev-parse", "--git-path", "index"], &[], None)
+        .map(|p| repo.top.join(p.trim()))
+        .ok();
+    // Without an index every file is new to Git, and it lists none that it ignores. The last commit tells what it
+    // tracks, submodules too.
+    let is_from_head = real.as_ref().is_some_and(|real| !real.exists()) && head(repo).is_some();
+    if is_from_head {
+        git(&repo.top, &["read-tree", "HEAD"], &index.env(), None)?;
+    }
+    let from_head = index.env();
     let listed = git(
         &repo.top,
         &[
@@ -180,7 +194,7 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
             "--",
             &repo.prefix,
         ],
-        &[],
+        if is_from_head { &from_head } else { &[] },
         None,
     )?;
     let mut add = Vec::new();
@@ -194,14 +208,13 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
         }
     }
     // Start from a copy of the user's index so unchanged files keep their stat data and are not hashed
-    // again. Fall back to an empty index (for example while a merge has conflicts).
-    let index = TempIndex::new();
-    let real = git(&repo.top, &["rev-parse", "--git-path", "index"], &[], None)
-        .map(|p| repo.top.join(p.trim()))
-        .ok();
+    // again. Fall back to an empty index (for example while a submodule has a merge conflict).
     for seed in [true, false] {
-        let _ = std::fs::remove_file(&index.0);
-        if seed {
+        let is_ready = seed && is_from_head;
+        if !is_ready {
+            let _ = std::fs::remove_file(&index.0);
+        }
+        if seed && !is_ready {
             match &real {
                 Some(real) if copy_index(real, &index.0).is_ok() => {}
                 _ => continue,
@@ -213,6 +226,8 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
             input.extend_from_slice(path.as_bytes());
             input.push(0);
         }
+        // They are folders, so none of the files adds them. First, so that a file in such a place wins.
+        let has_submodules = seed || add_submodules(repo, &index).is_ok();
         let added = git(
             &repo.top,
             &["update-index", "--add", "--remove", "-z", "--stdin"],
@@ -234,6 +249,7 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
             .is_ok();
         if added.is_ok()
             && removed
+            && has_submodules
             && let Ok(tree) = git(&repo.top, &["write-tree"], &env, None)
         {
             return Ok(tree.trim().to_owned());
@@ -243,6 +259,22 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
         }
     }
     Err(String::new())
+}
+
+/// Adds the submodules that the user's index names to `index`. Of one with a merge conflict, our side: its folder is
+/// still on that.
+fn add_submodules(repo: &Repo, index: &TempIndex) -> Result<(), String> {
+    let entries = git(&repo.top, &["ls-files", "--stage", "-z", "--", &repo.prefix], &[], None)?;
+    let mut found = std::collections::BTreeMap::new();
+    // `<mode> <hash> <stage>`, tab, path.
+    for (entry, path) in entries.split('\0').filter_map(|entry| entry.split_once('\t')) {
+        let [mode, hash, stage] = entry.split(' ').collect::<Vec<_>>()[..] else { continue };
+        if mode == "160000" && (stage == "2" || !found.contains_key(path)) {
+            found.insert(path, hash);
+        }
+    }
+    let lines: String = found.iter().map(|(path, hash)| format!("160000 {hash} 0\t{path}\0")).collect();
+    git(&repo.top, &["update-index", "-z", "--index-info"], &index.env(), Some(lines.as_bytes())).map(|_| ())
 }
 
 /// Copies the index with its own mtime. Git trusts an entry's stat data only when the entry is older
@@ -510,7 +542,7 @@ fn diff(repo: &Repo, from: &str, to_tree: &str) -> Result<Vec<Change>, String> {
             "-r",
             "-z",
             "--no-renames",
-            "--name-status",
+            "--raw",
             "--no-ext-diff",
             &format!("{from}^{{tree}}"),
             to_tree,
@@ -522,20 +554,27 @@ fn diff(repo: &Repo, from: &str, to_tree: &str) -> Result<Vec<Change>, String> {
     )?;
     let mut out = Vec::new();
     let mut fields = text.split('\0');
-    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-        if let Some(status) = status.chars().next() {
-            out.push(Change {
-                status,
-                path: path.to_owned(),
-            });
+    let mut submodules = Vec::new();
+    // `:<mode before> <mode now> <hash before> <hash now> <status>`, then the path.
+    while let (Some(entry), Some(path)) = (fields.next(), fields.next()) {
+        if let Some(status) = entry.rsplit(' ').next().and_then(|status| status.chars().next()) {
+            let unseen = unseen(&repo.top, path, status, entry.starts_with(":160000 "));
+            if entry.starts_with(":000000 160000 ") {
+                submodules.push(path);
+            }
+            out.push(Change { status, path: path.to_owned(), unseen });
         }
     }
+    // A submodule that the checkpoint lacks is no file created since: older checkpoints lack those that were there,
+    // too. A restore leaves its folder alone, unless the checkpoint has files in that place.
+    submodules.retain(|at| !out.iter().any(|c| c.path != *at && Path::new(&c.path).starts_with(at)));
+    out.retain(|c| !submodules.contains(&c.path.as_str()));
     Ok(out)
 }
 
 /// Restores the workspace files that changed since checkpoint `id`, after taking a checkpoint of now
-/// for tab `tab` so the restore can be undone. Files created since go through `trash`; commits and
-/// branches stay as they are.
+/// for tab `tab` so the restore can be undone. Files created since go through `trash`, and so does what that
+/// checkpoint does not have but the restore would write over; commits and branches stay as they are.
 pub fn restore(
     root: &Path,
     id: &str,
@@ -547,16 +586,40 @@ pub fn restore(
     let checkpoint = find(&repo, id)?;
     // Keep the target even when the extra checkpoint would push it past the limit.
     let before = take_kind(root, tab, "", true, limit.max(2))?.ok_or("not a Git repository")?;
-    let now = tree_of(&repo, &before.commit).ok_or("no snapshot")?;
-    let changed = diff(&repo, &checkpoint.commit, &now)?;
+    // It can stop half way, with files in the Trash already.
+    let undo = |error: String| tr_args("app.checkpoints.failed_undo", &[("error", &error), ("id", &before.id)]);
+    let files = put_back(&repo, &checkpoint, &before, trash).map_err(undo)?;
+    Ok(Restored {
+        files,
+        committed_since: head(&repo) != checkpoint.head,
+        before,
+    })
+}
+
+/// Makes the files those of `checkpoint`, where `before` has the ones of now. Gives how many changed.
+fn put_back(
+    repo: &Repo,
+    checkpoint: &Checkpoint,
+    before: &Checkpoint,
+    trash: impl Fn(&Path) -> Result<(), String>,
+) -> Result<usize, String> {
+    let now = tree_of(repo, &before.commit).ok_or("no snapshot")?;
+    let changed = diff(repo, &checkpoint.commit, &now)?;
+    let (new, old): (Vec<_>, Vec<_>) = changed.iter().partition(|change| change.status == 'A');
+    for change in new {
+        trash(&repo.top.join(&change.path))?;
+    }
     let mut back = Vec::new();
-    for change in &changed {
-        if change.status == 'A' {
-            trash(&repo.top.join(&change.path))?;
-        } else {
-            back.extend_from_slice(change.path.as_bytes());
-            back.push(0);
+    for change in old {
+        // Gone by now when it stood in the way of an earlier file too, or was a new file: also one that is an old one
+        // under a name in other letters.
+        if let Some(path) = change.unseen.as_ref().map(|path| repo.top.join(path))
+            && std::fs::symlink_metadata(&path).is_ok()
+        {
+            trash(&path)?;
         }
+        back.extend_from_slice(change.path.as_bytes());
+        back.push(0);
     }
     if !back.is_empty() {
         // A throwaway index: checkout writes it, and the user's index stays as it was.
@@ -573,11 +636,26 @@ pub fn restore(
             Some(&back),
         )?;
     }
-    Ok(Restored {
-        files: changed.len(),
-        committed_since: head(&repo) != checkpoint.head,
-        before,
-    })
+    Ok(changed.len())
+}
+
+/// What is on the disk where checkout would write `path`, although the snapshot of now does not have it: a file that
+/// Git ignores by now or that grew past `MAX_FILE`, or a folder with such files. Looks at the disk only for a path
+/// that the snapshot lacks or has as another type. `was_submodule`: checkout leaves a folder there alone.
+fn unseen(top: &Path, path: &str, status: char, was_submodule: bool) -> Option<PathBuf> {
+    if !matches!(status, 'D' | 'T') {
+        return None;
+    }
+    let mut at = PathBuf::new();
+    for part in Path::new(path).components() {
+        at.push(part);
+        let is_folder = std::fs::symlink_metadata(top.join(&at)).ok()?.is_dir();
+        if !is_folder {
+            // The snapshot has a file whose type changed.
+            return (status == 'D').then_some(at);
+        }
+    }
+    (!was_submodule).then_some(at)
 }
 
 #[cfg(test)]
@@ -709,6 +787,242 @@ mod tests {
         restore(&dir, &done.before.id, "a1", 50, |_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "agent\n");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The checkpoint that a restore takes of now has no file that Git ignores by now and no large one, so that
+    /// text would be gone for good.
+    #[test]
+    fn a_restore_sends_what_no_checkpoint_has_to_the_trash() {
+        let dir = repo_dir("unseen");
+        for name in ["notes.txt", "grown.txt", "box"] {
+            fs::write(dir.join(name), "early\n").unwrap();
+        }
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        fs::write(dir.join(".gitignore"), "ignored.txt\nnotes.txt\nbox/\n").unwrap();
+        fs::write(dir.join("notes.txt"), "typed later\n").unwrap();
+        let grown = vec![b'x'; MAX_FILE as usize + 1];
+        fs::write(dir.join("grown.txt"), &grown).unwrap();
+        fs::remove_file(dir.join("box")).unwrap();
+        fs::create_dir(dir.join("box")).unwrap();
+        fs::write(dir.join("box/deep.txt"), "inner\n").unwrap();
+        let bin = dir.with_extension("bin");
+        let _ = fs::remove_dir_all(&bin);
+        fs::create_dir(&bin).unwrap();
+        restore(&dir, &c.id, "a1", 50, |path| {
+            fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        for name in ["notes.txt", "grown.txt", "box"] {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), "early\n", "{name}");
+        }
+        assert_eq!(fs::read_to_string(bin.join("notes.txt")).unwrap(), "typed later\n");
+        assert!(fs::read(bin.join("grown.txt")).unwrap() == grown);
+        assert_eq!(fs::read_to_string(bin.join("box/deep.txt")).unwrap(), "inner\n");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&bin);
+    }
+
+    fn add_submodule(dir: &Path, library: &Path, at: &str) {
+        // Git clones from no verbatim (`\\?\`) path.
+        let from = dunce::simplified(library).to_str().unwrap();
+        sh(dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, at]);
+    }
+
+    /// A repository with the submodule `sub`, which is on the second of three commits of `library`.
+    fn with_submodule(name: &str) -> (PathBuf, PathBuf) {
+        let (library, dir) = (repo_dir(&format!("{name}-library")), repo_dir(name));
+        for text in ["a2\n", "a3\n"] {
+            fs::write(library.join("a.txt"), text).unwrap();
+            sh(&library, &["commit", "-qam", text]);
+        }
+        add_submodule(&dir, &library, "sub");
+        sh(&dir, &["-C", "sub", "checkout", "-q", "HEAD~1"]);
+        sh(&dir, &["add", "sub"]);
+        sh(&dir, &["commit", "-qm", "sub"]);
+        (library, dir)
+    }
+
+    fn no_trash(path: &Path) -> Result<(), String> {
+        Err(format!("{} is nothing for the Trash", path.display()))
+    }
+
+    /// `with_submodule`, where a merge stopped on a conflict in `sub`.
+    fn with_conflict(name: &str) -> (PathBuf, PathBuf) {
+        let (library, dir) = with_submodule(name);
+        add_submodule(&dir, &library, "other");
+        sh(&dir, &["commit", "-qm", "other"]);
+        sh(&dir, &["switch", "-q", "-c", "side"]);
+        sh(&dir, &["-C", "sub", "checkout", "-q", "HEAD~1"]);
+        sh(&dir, &["commit", "-qam", "back"]);
+        sh(&dir, &["switch", "-q", "main"]);
+        sh(&dir, &["-C", "sub", "checkout", "-q", "origin/main"]);
+        sh(&dir, &["commit", "-qam", "on"]);
+        let merged = Command::new("git").arg("-C").arg(&dir).args(["merge", "side"]).output().unwrap();
+        assert!(!merged.status.success() && !sh(&dir, &["ls-files", "--unmerged"]).is_empty());
+        (library, dir)
+    }
+
+    /// Git cannot write a tree from an index in which a submodule has a conflict.
+    #[test]
+    fn a_checkpoint_during_a_conflict_in_a_submodule_has_it() {
+        let (library, dir) = with_conflict("conflict");
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        let ours = sh(&dir, &["rev-parse", "HEAD:sub"]);
+        assert_eq!(sh(&dir, &["rev-parse", &format!("{}:sub", c.commit)]), ours);
+        sh(&dir, &["reset", "-q", "--hard"]);
+        fs::write(dir.join("sub/a.txt"), "mine\n").unwrap();
+        restore(&dir, &c.id, "a1", 50, no_trash).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("sub/a.txt")).unwrap(), "mine\n");
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The index still names the submodule there.
+    #[test]
+    fn a_checkpoint_during_a_conflict_has_a_file_in_the_place_of_a_submodule() {
+        let (library, dir) = with_conflict("conflict-file");
+        fs::remove_dir_all(dir.join("other")).unwrap();
+        fs::write(dir.join("other"), "mine\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        assert_eq!(sh(&dir, &["cat-file", "-p", &format!("{}:other", c.commit)]).trim(), "mine");
+        assert!(sh(&dir, &["ls-tree", &c.commit, "sub"]).starts_with("160000 "));
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The old files belong there, so the submodule makes room for them and the card says so.
+    #[test]
+    fn a_restore_moves_a_submodule_that_took_the_place_of_files() {
+        let (library, dir) = (repo_dir("place-library"), repo_dir("place"));
+        fs::create_dir(dir.join("lib")).unwrap();
+        fs::write(dir.join("lib/old.txt"), "old\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        fs::remove_dir_all(dir.join("lib")).unwrap();
+        add_submodule(&dir, &library, "lib");
+        let listed: Vec<_> = changes(&dir, &c.id).unwrap().into_iter().map(|c| (c.status, c.path)).collect();
+        assert!(listed.contains(&('A', "lib".to_owned())) && listed.contains(&('D', "lib/old.txt".to_owned())), "{listed:?}");
+        let bin = dir.with_extension("bin");
+        let _ = fs::remove_dir_all(&bin);
+        fs::create_dir(&bin).unwrap();
+        restore(&dir, &c.id, "a1", 50, |path| {
+            fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(bin.join("lib/a.txt").is_file());
+        let left: Vec<_> = fs::read_dir(dir.join("lib")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["old.txt"]);
+        for dir in [library, dir, bin] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Git takes every file for a new one then, and does not list those it ignores.
+    #[test]
+    fn a_checkpoint_without_an_index_has_what_the_last_commit_tracks() {
+        let (library, dir) = with_submodule("no-index");
+        fs::write(dir.join("ignored.txt"), "tracked all the same\n").unwrap();
+        sh(&dir, &["add", "--force", "ignored.txt"]);
+        sh(&dir, &["commit", "-qm", "ignored"]);
+        fs::remove_file(dir.join("gone.txt")).unwrap();
+        let index = dir.join(".git/index");
+        let kept = dir.join(".git/index-kept");
+        fs::rename(&index, &kept).unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        assert!(!index.exists(), "the user's index is not made up");
+        let files = sh(&dir, &["ls-tree", "-r", "--name-only", &c.commit]);
+        assert_eq!(files.lines().collect::<Vec<_>>(), [".gitignore", ".gitmodules", "a.txt", "ignored.txt", "sub"]);
+        fs::rename(&kept, &index).unwrap();
+        assert!(changes(&dir, &c.id).unwrap().is_empty());
+        restore(&dir, &c.id, "a1", 50, no_trash).unwrap();
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Like one from before cozzle kept submodules in every checkpoint.
+    #[test]
+    fn a_restore_leaves_a_submodule_alone_that_the_checkpoint_lacks() {
+        let (library, dir) = with_submodule("lacks");
+        sh(&dir, &["rm", "-q", "--cached", "sub"]);
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        assert!(!sh(&dir, &["ls-tree", "-r", "--name-only", &c.commit]).lines().any(|path| path == "sub"));
+        sh(&dir, &["reset", "-q"]);
+        fs::write(dir.join("sub/a.txt"), "mine\n").unwrap();
+        assert!(changes(&dir, &c.id).unwrap().is_empty());
+        restore(&dir, &c.id, "a1", 50, no_trash).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("sub/a.txt")).unwrap(), "mine\n");
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Checkout deletes a file to make the folder of a submodule.
+    #[test]
+    fn a_restore_sends_a_file_in_the_place_of_a_submodule_to_the_trash() {
+        let (library, dir) = (repo_dir("library-file"), repo_dir("submodule-file"));
+        add_submodule(&dir, &library, "sub");
+        sh(&dir, &["commit", "-qm", "sub"]);
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        sh(&dir, &["rm", "-q", "--cached", "sub"]);
+        fs::remove_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join(".gitignore"), "ignored.txt\nsub\n").unwrap();
+        fs::write(dir.join("sub"), "mine\n").unwrap();
+        let kept = std::cell::RefCell::new(Vec::new());
+        restore(&dir, &c.id, "a1", 50, |path| {
+            kept.borrow_mut().push(fs::read_to_string(path).map_err(|e| e.to_string())?);
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(*kept.borrow(), ["mine\n"]);
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Files are in the Trash by then, and the checkpoint of before is the way back.
+    #[test]
+    fn a_restore_that_stops_half_way_names_the_checkpoint_that_undoes_it() {
+        let dir = repo_dir("half");
+        fs::write(dir.join("notes.txt"), "early\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        fs::write(dir.join(".gitignore"), "ignored.txt\nnotes.txt\n").unwrap();
+        fs::write(dir.join("notes.txt"), "typed later\n").unwrap();
+        fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        for name in ["new1.txt", "new2.txt"] {
+            fs::write(dir.join(name), "new\n").unwrap();
+        }
+        let error = restore(&dir, &c.id, "a1", 50, |path| {
+            if path.ends_with("new2.txt") {
+                return Err("the Trash is full".into());
+            }
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap_err();
+        let before = list(&dir).into_iter().find(|c| c.before_restore).unwrap();
+        assert!(error.contains("the Trash is full") && error.contains(&before.id), "{error}");
+        let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!([text("notes.txt"), text("a.txt"), text("new2.txt")], ["typed later\n", "agent\n", "new\n"]);
+        restore(&dir, &before.id, "a1", 50, |path| Err(format!("{} stays", path.display()))).unwrap();
+        assert_eq!([text("notes.txt"), text("a.txt"), text("new1.txt")], ["typed later\n", "agent\n", "new\n"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Git no longer lists the submodule, but its folder is still there with changes of its own.
+    #[test]
+    fn a_restore_leaves_the_folder_of_a_submodule_alone() {
+        let (library, dir) = (repo_dir("library"), repo_dir("submodule"));
+        add_submodule(&dir, &library, "sub");
+        sh(&dir, &["commit", "-qm", "sub"]);
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        sh(&dir, &["rm", "-q", "--cached", "sub"]);
+        fs::write(dir.join("sub/a.txt"), "mine\n").unwrap();
+        restore(&dir, &c.id, "a1", 50, |path| Err(format!("{} is no file of the restore", path.display()))).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("sub/a.txt")).unwrap(), "mine\n");
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

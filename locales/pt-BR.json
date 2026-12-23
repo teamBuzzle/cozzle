@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "{n} arquivos restaurados. Os commits foram mantidos",
   "app.checkpoints.no_changes": "Sem mudanças",
   "app.checkpoints.failed": "Não foi possível restaurar os arquivos",
+  "app.checkpoints.failed_undo": "{error} · Para desfazer, restaure o ponto de restauração {id}",
+  "app.checkpoints.to_trash": "Ao restaurar, {path} vai para a Lixeira",
   "app.checkpoints.missed": "Este turno não tem ponto de restauração",
   "app.checkpoints.earlier": "Sessões anteriores",
   "app.files.cut": "Recortar",

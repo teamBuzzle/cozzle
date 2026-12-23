@@ -333,6 +333,94 @@ fn unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved(cx: &m
     assert!(!test_ui::config_dir().join("restore.json").exists());
 }
 
+/// On Windows a program reads the policy each time the window comes back, and it can hang.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn the_window_does_not_wait_for_the_policy(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gpui_kit::AppContext as _;
+
+    let Some(home) =
+        crate::test_home::isolated(concat!(module_path!(), "::the_window_does_not_wait_for_the_policy"))
+    else {
+        return;
+    };
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let read_as = |read: fn() -> Option<serde_json::Value>| {
+        *crate::policy::TEST_STORE.lock().expect("no test panicked") = Some(read);
+    };
+    read_as(|| Some(serde_json::json!({ "designMode": false })));
+    let app = open_started(cx, &[&folder(&home, "work")]);
+    assert!(!crate::policy::current().design_mode());
+    read_as(|| {
+        READS.fetch_add(1, Ordering::Relaxed);
+        Some(serde_json::json!({ "remoteWorkspaces": false }))
+    });
+    gpui_kit::VisualTestContext::from_window(app.window, cx).deactivate_window();
+    cx.update_window(app.window, |_, window, _| window.activate_window()).expect("window is open");
+    // One step at a time, up to the one that tells the window.
+    let start = std::time::Instant::now();
+    while !app.read(cx, |a, _| a.policy_reading) {
+        assert_eq!(READS.load(Ordering::Relaxed), 0, "the window does not wait for it");
+        assert!(start.elapsed() < test_ui::LIMIT, "the window became active");
+        cx.executor().tick();
+    }
+    assert!(!crate::policy::current().design_mode(), "the last known one counts until then");
+    // Coming back again meanwhile reads it once.
+    cx.update(|cx| app.app.update(cx, |a, cx| a.reread_policy(cx)));
+    test_ui::settle(cx, app.window);
+    let policy = crate::policy::current();
+    assert!(policy.design_mode() && !policy.remote_workspaces());
+    assert_eq!(READS.load(Ordering::Relaxed), 1);
+    assert!(!app.read(cx, |a, _| a.policy_reading));
+}
+
+/// A quit asks no program who owns a session. It goes by what was last seen, and a tab nobody looked at keeps its own.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_quit_goes_by_the_last_look_at_the_agents(cx: &mut TestAppContext) {
+    use std::os::unix::process::CommandExt as _;
+    const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    let Some(home) =
+        crate::test_home::isolated(concat!(module_path!(), "::a_quit_goes_by_the_last_look_at_the_agents"))
+    else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let claude = crate::sessions::claude_dir(&home);
+    let record = crate::sessions::claude_project_dir(&claude, &dir).join(format!("{ID}.jsonl"));
+    std::fs::create_dir_all(record.parent().expect("a folder")).expect("temp home is writable");
+    std::fs::create_dir_all(claude.join("sessions")).expect("temp home is writable");
+    std::fs::write(&record, "{}\n").expect("temp home is writable");
+    // Two programs under the name of Claude Code on one session, which the later one owns. They end with their input.
+    let [mut older, mut newer] = [1_000_u64, 2_000].map(|started| {
+        let mut command = std::process::Command::new("cat");
+        let program = command.arg0("claude").stdin(std::process::Stdio::piped()).spawn().expect("starts");
+        let info = serde_json::json!({ "sessionId": ID, "cwd": dir, "startedAt": started });
+        std::fs::write(claude.join(format!("sessions/{}.json", program.id())), info.to_string()).expect("temp home is writable");
+        program
+    });
+    // Without the watchers, which look in the background.
+    let app = test_ui::open_app(cx, &[&dir]);
+    let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, tab);
+    test_ui::shell_runs(tab, Some((older.id(), "claude")));
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.agent_tabs(cx).is_empty()));
+    let resumed = |cx: &mut TestAppContext| {
+        let (saved, programs) = app.read(cx, |a, cx| crate::background::programs_of(|| a.saved_state(cx)));
+        assert!(programs.is_empty(), "{programs:?}");
+        saved.workspaces[0].tabs[0].resume.clone()
+    };
+    assert_eq!(resumed(cx).map(|(_, id)| id).as_deref(), Some(ID), "nobody looked yet, and the quit does not");
+    assert!(crate::subagents::disowned(older.id()), "a look finds the later one");
+    assert_eq!(resumed(cx).map(|(_, id)| id), None, "now the session is known to be the other one's");
+    for program in [&mut older, &mut newer] {
+        program.kill().expect("runs");
+        program.wait().expect("ended");
+    }
+}
+
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
 // store and ends a test process; elsewhere that step does nothing.
 #[cfg(target_os = "linux")]

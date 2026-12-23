@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "{n} 個のファイルを戻しました。コミットはそのままです",
   "app.checkpoints.no_changes": "変更なし",
   "app.checkpoints.failed": "ファイルを戻せませんでした",
+  "app.checkpoints.failed_undo": "{error} · 元に戻すにはチェックポイント {id} に戻してください",
+  "app.checkpoints.to_trash": "戻すと {path} はゴミ箱に入ります",
   "app.checkpoints.missed": "このターンのチェックポイントはありません",
   "app.checkpoints.earlier": "以前のセッション",
   "app.files.cut": "切り取り",

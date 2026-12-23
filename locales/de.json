@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "{n} Dateien zurückgesetzt. Commits bleiben",
   "app.checkpoints.no_changes": "Keine Änderungen",
   "app.checkpoints.failed": "Dateien konnten nicht zurückgesetzt werden",
+  "app.checkpoints.failed_undo": "{error} · Zum Rückgängigmachen auf Checkpoint {id} zurücksetzen",
+  "app.checkpoints.to_trash": "Beim Zurücksetzen kommt {path} in den Papierkorb",
   "app.checkpoints.missed": "Kein Checkpoint für diesen Durchgang",
   "app.checkpoints.earlier": "Frühere Sitzungen",
   "app.files.cut": "Ausschneiden",

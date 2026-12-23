@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "Restored {n} files. Commits kept",
   "app.checkpoints.no_changes": "No changes",
   "app.checkpoints.failed": "Couldn't restore files",
+  "app.checkpoints.failed_undo": "{error} · To undo it, restore checkpoint {id}",
+  "app.checkpoints.to_trash": "Restoring moves {path} to the Trash",
   "app.checkpoints.missed": "No checkpoint for this turn",
   "app.checkpoints.earlier": "Earlier sessions",
   "app.files.cut": "Cut",

@@ -3238,7 +3238,7 @@ impl GraphView {
                             let (from, path) = (from.clone(), path.clone());
                             let entries = vec![item(
                                 tr("worktree.take"),
-                                move |this: &mut CozzleApp, _, cx| this.take_file(&from, &path, cx),
+                                move |this: &mut CozzleApp, window, cx| this.take_file(&from, &path, window, cx),
                             )];
                             app.update(cx, |this, cx| this.open_menu(event.position, entries, cx))
                                 .ok();

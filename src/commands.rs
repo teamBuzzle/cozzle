@@ -658,16 +658,8 @@ impl CozzleApp {
             Some("pr") if matches!(args.word(1), Some("create" | "merge")) => {
                 self.pr_action(&args, me, reply.clone(), window, cx)
             }
-            Some("pr") => match self.pr_command(&args, caller, reply.clone(), cx) {
-                Ok(Some(value)) => Answer::Now(Ok(value)),
-                Ok(None) => Answer::Later,
-                Err(error) => Answer::Now(Err(error)),
-            },
-            Some("issue") => match self.issue_command(&args, caller, reply.clone(), window, cx) {
-                Ok(Some(value)) => Answer::Now(Ok(value)),
-                Ok(None) => Answer::Later,
-                Err(error) => Answer::Now(Err(error)),
-            },
+            Some("pr") => self.pr_command(&args, caller, reply.clone(), cx),
+            Some("issue") => self.issue_command(&args, caller, reply.clone(), window, cx),
             Some("panel") => Answer::Now(match args.word(1).and_then(parse_panel) {
                 Some(Panel::Agent) if args.word(2).is_some_and(|id| agent_cli::by_id(id).is_none()) => {
                     Err(unknown_agent(args.word(2).unwrap_or_default()))
@@ -868,7 +860,7 @@ impl CozzleApp {
     }
 
     /// `note_agent` for every tab the command created (ids from `first_new` on).
-    fn note_agent_on_new_tabs(&mut self, first_new: usize, caller: Option<(usize, usize)>, cx: &App) {
+    pub(super) fn note_agent_on_new_tabs(&mut self, first_new: usize, caller: Option<(usize, usize)>, cx: &App) {
         let Some((me, agent)) = self.caller_agent(caller, cx) else {
             return;
         };

@@ -482,6 +482,8 @@ pub struct CozzleApp {
     /// 에이전트가 일하는 동안 잠자기를 막는 프로세스와, 일이 멈춘 때(멈춘 뒤 잠시 더 둔다).
     awake: Option<std::process::Child>,
     awake_idle: Option<std::time::Instant>,
+    /// The organization's policy is being read again.
+    policy_reading: bool,
     /// 끝내는 중. 셸이 끝나도 탭을 닫지 않아 저장 세션에 남는다.
     quitting: bool,
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
@@ -954,6 +956,7 @@ impl CozzleApp {
             ipc_env: Vec::new(),
             awake: None,
             awake_idle: None,
+            policy_reading: false,
             quitting: false,
             close_prompt: None,
             close_asks: 0,
@@ -1166,12 +1169,7 @@ impl CozzleApp {
             this.window_active = window.is_window_active();
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
-                // IT may have pushed a new policy while the app was in the background.
-                let before = crate::policy::current();
-                if crate::policy::reload() != before {
-                    crate::extensions::apply_policy();
-                    this.apply_settings(cx);
-                }
+                this.reread_policy(cx);
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
@@ -1276,6 +1274,28 @@ impl CozzleApp {
                 crate::session::clear_restore();
             }
         });
+    }
+
+    /// IT may have pushed a new policy while the app was in the background. Until it is read, the last known one
+    /// counts.
+    fn reread_policy(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.policy_reading, true) {
+            return;
+        }
+        let before = crate::policy::current();
+        let read = cx.background_spawn(async { crate::policy::reload() });
+        cx.spawn(async move |this, cx| {
+            let policy = read.await;
+            this.update(cx, |this, cx| {
+                this.policy_reading = false;
+                if policy != before {
+                    crate::extensions::apply_policy();
+                    this.apply_settings(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 에이전트 구성을 보고 있는 동안 몇 초마다 다시 읽는다. 워크스페이스를 바꿔도 따라간다.
@@ -2242,7 +2262,7 @@ impl CozzleApp {
                             cx.notify();
                         }
                         this.apply_agent_states(read, cx);
-                        this.update_awake();
+                        this.update_awake(cx);
                     })
                     .is_err()
                 {
@@ -6002,7 +6022,7 @@ impl Render for CozzleApp {
         self.ensure_partner(window, cx);
         self.ensure_subagent_log(cx);
         self.show_active_browser(cx);
-        self.update_awake();
+        self.update_awake(cx);
         if window.focused(cx).is_none() {
             self.picker_focus(cx)
                 .unwrap_or_else(|| self.focus.clone())
@@ -9522,17 +9542,17 @@ impl CozzleApp {
         let (mut saved, asks) = self.snapshot(cx);
         let stamp = crate::session::stamp();
         cx.background_spawn(async move {
-            fill_resume(&mut saved, asks);
+            fill_resume(&mut saved, asks, &crate::subagents::owns_session);
             crate::session::save_at(&saved, stamp);
         })
         .detach();
     }
 
-    /// The state to restore on the next start, complete. Blocks on the session id lookups, so this is
-    /// for quitting and restarting only.
+    /// The state to restore on the next start, complete. Reads session files, so this is for quitting and
+    /// restarting only. It waits for no program: which process owns a session is what was last seen.
     fn saved_state(&self, cx: &App) -> crate::session::Saved {
         let (mut saved, asks) = self.snapshot(cx);
-        fill_resume(&mut saved, asks);
+        fill_resume(&mut saved, asks, &crate::subagents::owned_when_last_seen);
         saved
     }
 
@@ -10095,7 +10115,7 @@ impl CozzleApp {
     /// SetThreadExecutionState. Each ends when cozzle dies.
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
     /// Runs on every frame and every agent state reading, because a hidden window draws no frames.
-    fn update_awake(&mut self) {
+    fn update_awake(&mut self, cx: &App) {
         let working = self
             .agent_states
             .values()
@@ -10111,8 +10131,10 @@ impl CozzleApp {
             return;
         }
         if let Some(mut child) = self.awake.take() {
+            // Killed here, so that nothing holds sleep back when cozzle quits right now. Only its end is awaited in
+            // the background, which leaves no zombie.
             let _ = child.kill();
-            let _ = child.wait();
+            cx.background_spawn(async move { child.wait() }).detach();
             return;
         }
         let pid = std::process::id().to_string();
@@ -10391,13 +10413,13 @@ fn display_model(model: &str) -> String {
 type ResumeAsk = (usize, usize, sessions::Agent, Option<u32>);
 
 /// Looks up the session each agent tab resumes. Reads session files, so not for the UI thread
-/// outside quitting.
-fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>) {
+/// outside quitting. `owns`: whether a process owns a session (`sessions::resume_ids`).
+fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>, owns: &dyn Fn(u32, &str) -> bool) {
     let tabs: Vec<(sessions::Agent, Option<u32>, &Path)> = asks
         .iter()
         .map(|(w, t, agent, pid)| (*agent, *pid, saved.workspaces[*w].tabs[*t].cwd.as_path()))
         .collect();
-    let ids = sessions::resume_ids(&tabs, &crate::subagents::owns_session);
+    let ids = sessions::resume_ids(&tabs, owns);
     for ((w, t, agent, _), id) in asks.into_iter().zip(ids) {
         saved.workspaces[w].tabs[t].resume = id.map(|id| (agent, id));
     }

@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "{n} fichiers restaurés. Les commits sont conservés",
   "app.checkpoints.no_changes": "Aucune modification",
   "app.checkpoints.failed": "Impossible de restaurer les fichiers",
+  "app.checkpoints.failed_undo": "{error} · Pour annuler, restaurez le point de contrôle {id}",
+  "app.checkpoints.to_trash": "La restauration met {path} à la corbeille",
   "app.checkpoints.missed": "Pas de point de contrôle pour ce tour",
   "app.checkpoints.earlier": "Sessions précédentes",
   "app.files.cut": "Couper",

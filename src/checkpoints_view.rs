@@ -294,34 +294,34 @@ impl CozzleApp {
                 None
             }
             (Some("restore"), Some(id)) => {
-                let tab = tab?;
-                let Some(found) =
-                    cp::parse_id(id).and_then(|_| cp::list(&root).into_iter().find(|c| c.id == id))
-                else {
-                    return Some(Err(format!("no checkpoint {id}")));
-                };
-                self.ask_restore(root, found, tab, reply.clone(), cx);
+                self.ask_restore(root, id.to_owned(), tab?, reply.clone(), cx);
                 None
             }
             _ => Some(Err(USAGE.into())),
         }
     }
 
-    /// An agent asked to restore: the user answers on the ask card before anything changes. The card names
-    /// every file; when the list is another one by the time of the answer, it asks again.
+    /// An agent asked to restore checkpoint `id`: the user answers on the ask card before anything changes. The
+    /// card names every file; when the list is another one by the time of the answer, it asks again.
     fn ask_restore(
         &mut self,
         root: PathBuf,
-        checkpoint: Checkpoint,
+        id: String,
         tab: usize,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
-        let changes = {
-            let (root, id) = (root.clone(), checkpoint.id.clone());
-            move || cp::changes(&root, &id)
-        };
         cx.spawn(async move |this, cx| {
+            let (at, asked_for) = (root.clone(), id.clone());
+            let find = async move { cp::list(&at).into_iter().find(|c| c.id == asked_for) };
+            let Some(checkpoint) = cx.background_spawn(find).await else {
+                reply.try_send(Err(format!("no checkpoint {id}"))).ok();
+                return;
+            };
+            let changes = {
+                let root = root.clone();
+                move || cp::changes(&root, &id)
+            };
             let mut asked: Option<Vec<Change>> = None;
             let error = loop {
                 let files = match cx.background_spawn({ let changes = changes.clone(); async move { changes() } }).await {
@@ -339,7 +339,7 @@ impl CozzleApp {
                     let when = crate::sessions::time_ago(at_time(checkpoint.at_ms));
                     // The agent wrote the prompt in the title; the id and the files say what would really change.
                     let mut lines = vec![format!("{} · {when}", checkpoint_title(&checkpoint)), checkpoint.id.clone()];
-                    lines.extend(files.iter().map(|f| format!("{} {}", f.status, f.path)));
+                    lines.extend(files.iter().map(change_line));
                     let title = tr_args("app.ask.card_restore", &[("agent", &this.asker(Some(tab), cx))]);
                     let asking = reply.clone();
                     // The agent could write the files back from its own shell.
@@ -589,9 +589,9 @@ impl CozzleApp {
                             div()
                                 .flex_1()
                                 .min_w(px(0.))
-                                .truncate()
                                 .text_color(theme::text())
-                                .child(f.path.clone()),
+                                .child(div().truncate().child(f.path.clone()))
+                                .children(to_trash(f).map(|note| div().text_color(theme::text_muted()).child(note))),
                         )
                         .when(!gone, |d| {
                             d.child(crate::motion::hover_fill(theme::row_hover(), 4.))
@@ -633,6 +633,21 @@ impl CozzleApp {
 
 fn at_time(ms: u64) -> std::time::SystemTime {
     std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)
+}
+
+/// What a restore sends to the Trash for this change, although the change itself does not say so.
+fn to_trash(change: &Change) -> Option<String> {
+    let path = change.unseen.as_ref()?;
+    Some(tr_args("app.checkpoints.to_trash", &[("path", &path.display())]))
+}
+
+/// The line of the card for one change.
+fn change_line(change: &Change) -> String {
+    let line = format!("{} {}", change.status, change.path);
+    match to_trash(change) {
+        Some(note) => format!("{line} · {note}"),
+        None => line,
+    }
 }
 
 fn checkpoint_title(c: &Checkpoint) -> String {
@@ -798,10 +813,13 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
-    fn restore_of_an_unknown_checkpoint_fails_at_once(cx: &mut TestAppContext) {
+    fn restore_of_an_unknown_checkpoint_fails_and_the_window_does_not_wait(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-unknown");
         let (app, tab) = open(cx, &repo);
-        assert!(app.command(cx, Some(tab), &["checkpoint", "restore", "nope"]).is_err());
+        for id in ["nope", "ab/1"] {
+            let refused = app.command_in_background(cx, Some(tab), &["checkpoint", "restore", id]);
+            assert_eq!(refused, Err(format!("no checkpoint {id}")));
+        }
         assert!(app.command(cx, Some(tab), &["checkpoint", "bogus"]).is_err());
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
     }
@@ -949,6 +967,52 @@ mod ui_tests {
         allow(cx);
         assert!(rx.try_recv().expect("answered").is_ok());
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).unwrap(), "one\n");
+    }
+
+    /// Git ignores them by now, so the change alone says that they are deleted.
+    #[gpui_kit::test]
+    fn the_card_names_what_goes_to_the_trash_and_asks_again_for_more(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("cp-unseen");
+        // Nothing is restored here. If it were, it must not reach the user's Trash.
+        let bin = repo.work.with_file_name("bin");
+        std::fs::create_dir(&bin).unwrap();
+        crate::file_ops::FAKE_TRASH.set(Some(bin));
+        let (app, tab) = open(cx, &repo);
+        let at = |name: &str| repo.work.join(name);
+        std::fs::create_dir(at("deep")).unwrap();
+        for name in ["deep/b.txt", "late.txt", "notes.txt"] {
+            std::fs::write(at(name), "early\n").unwrap();
+        }
+        let id = take(&app, cx, tab, "edit");
+        std::fs::write(at(".gitignore"), "deep\nlate.txt\nnotes.txt\n").unwrap();
+        std::fs::remove_dir_all(at("deep")).unwrap();
+        std::fs::remove_file(at("late.txt")).unwrap();
+        // One in the place of a folder, and one in its own.
+        for name in ["deep", "notes.txt"] {
+            std::fs::write(at(name), "mine\n").unwrap();
+        }
+        let line = |path: &str, trash: &str| {
+            format!("D {path} · {}", crate::i18n::tr_args("app.checkpoints.to_trash", &[("path", &trash)]))
+        };
+        let card = |cx: &mut TestAppContext| app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone()))).expect("a card");
+        let rx = app.command_later(cx, Some(tab), &["checkpoint", "restore", &id]);
+        test_ui::settle(cx, app.window);
+        let (seq, detail) = card(cx);
+        for named in [line("deep/b.txt", "deep"), line("notes.txt", "notes.txt")] {
+            assert!(detail.contains(&named), "{named} in {detail}");
+        }
+        assert!(detail.contains("D late.txt") && !detail.contains(&line("late.txt", "late.txt")), "{detail}");
+        std::fs::write(at("late.txt"), "mine\n").unwrap();
+        app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
+        assert!(rx.try_recv().is_err(), "the answer was not about late.txt");
+        let (seq, detail) = card(cx);
+        assert!(detail.contains(&line("late.txt", "late.txt")), "{detail}");
+        app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Deny, cx));
+        test_ui::settle(cx, app.window);
+        for name in ["deep", "late.txt", "notes.txt"] {
+            assert_eq!(std::fs::read_to_string(at(name)).unwrap(), "mine\n", "{name}");
+        }
     }
 
     #[gpui_kit::test]
