@@ -367,6 +367,7 @@ impl CozzleApp {
                     Ok(Some(edit)) => {
                         let rows = rename_rows(&edit, root.as_deref());
                         this.pending_rename = Some(edit);
+                        this.rename_seen = None;
                         this.set_palette_rows(rows, tr("editor.rename.preview"), window, cx);
                     }
                     Ok(None) => this.set_palette_rows(Vec::new(), tr("editor.rename.none"), window, cx),
@@ -380,6 +381,7 @@ impl CozzleApp {
     /// Applies the previewed rename: open tabs get the edits as one undo step each, other
     /// files inside a workspace are rewritten on disk.
     pub(super) fn apply_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = self.rename_seen.take();
         let Some(edit) = self.pending_rename.take() else { return };
         let mut failed: Vec<String> = Vec::new();
         for file in &edit.files {
@@ -394,9 +396,11 @@ impl CozzleApp {
                 .flat_map(|ws| ws.tabs.iter())
                 .find(|tab| tab.file.as_deref() == Some(path.as_path()))
                 .and_then(|tab| tab.editor.clone());
+            // No content has an empty id, so a file that was not shown stays as it is.
+            let allowed = seen.as_ref().map(|seen| seen.get(&path).map_or("", String::as_str));
             let done = match open {
                 Some(editor) => nav::edit_editor(&editor, &file.edits, edit.encoding, window, cx),
-                None => self.rewrite_file(&path, &file.edits, edit.encoding).is_ok(),
+                None => self.rewrite_file(&path, &file.edits, edit.encoding, allowed).is_ok(),
             };
             if !done {
                 failed.push(path.display().to_string());
@@ -408,11 +412,21 @@ impl CozzleApp {
         cx.notify();
     }
 
-    fn rewrite_file(&self, path: &Path, edits: &[lsp_types::TextEdit], encoding: nav::Encoding) -> Result<(), String> {
+    /// `allowed`: only while the file holds what has this `content_id`.
+    fn rewrite_file(
+        &self,
+        path: &Path,
+        edits: &[lsp_types::TextEdit],
+        encoding: nav::Encoding,
+        allowed: Option<&str>,
+    ) -> Result<(), String> {
         let root = self.root_of(path).ok_or("outside")?;
         let rel = path.strip_prefix(&root).map_err(|e| e.to_string())?;
         let file = crate::search::inside(&root, &rel.to_string_lossy())?;
         let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        if allowed.is_some_and(|allowed| allowed != crate::file_ops::content_id(text.as_bytes())) {
+            return Err(crate::file_ops::CHANGED.into());
+        }
         let next = nav::apply_edits(&text, edits, encoding).ok_or("overlap")?;
         crate::search::write_atomic(&file, &next)
     }
@@ -771,6 +785,70 @@ mod ui_tests {
         });
         until(cx, &app, "the server", |_| crate::lsp::ready(&editor));
         (app, editor)
+    }
+
+    // Builds a `file://` URI by hand, which is only right for Unix paths.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_rename_changes_a_file_only_as_it_was_allowed(cx: &mut TestAppContext) {
+        use crate::lsp::nav::{Encoding, FileEdits, WorkspaceEdit};
+        use lsp_types::{Position, Range, TextEdit};
+        let repo = test_ui::Repo::new("rename-seen");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let file = repo.work.join("a.rs");
+        let seen = crate::file_ops::content_id(b"fn old() {}\n");
+        for (now, after) in [("fn old() { late() }\n", "fn old() { late() }\n"), ("fn old() {}\n", "fn new() {}\n")] {
+            std::fs::write(&file, now).expect("temp dir is writable");
+            let edits = vec![TextEdit::new(Range::new(Position::new(0, 3), Position::new(0, 6)), "new".into())];
+            let files = vec![FileEdits { uri: format!("file://{}", file.display()), edits }];
+            let allowed = [(file.clone(), seen.clone())].into();
+            app.act(cx, |a, window, cx| {
+                a.pending_rename = Some(WorkspaceEdit { files, encoding: Encoding::Utf16 });
+                a.rename_seen = Some(allowed);
+                a.apply_rename(window, cx);
+            });
+            assert_eq!(std::fs::read_to_string(&file).expect("reads"), after);
+        }
+    }
+
+    /// The command hands over the files by the paths that the rename looks them up with. With others it changes none.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn an_allowed_rename_finds_its_files_by_the_same_paths(cx: &mut TestAppContext) {
+        use crate::lsp::nav::{Encoding, FileEdits, WorkspaceEdit};
+        use lsp_types::{Position, Range, TextEdit};
+        const OLD: &str = "fn old() {}\n";
+        let repo = test_ui::Repo::new("rename-keys");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        std::fs::create_dir(repo.work.join("real")).expect("temp dir is writable");
+        std::os::unix::fs::symlink("real", repo.work.join("link")).expect("links");
+        let files = ["a.rs", "real/b.rs"].map(|name| repo.work.join(name));
+        for file in &files {
+            std::fs::write(file, OLD).expect("temp dir is writable");
+        }
+        // A server may name a file through a link.
+        let edit = |file: &str| FileEdits {
+            uri: format!("file://{}/{file}", repo.work.display()),
+            edits: vec![TextEdit::new(Range::new(Position::new(0, 3), Position::new(0, 6)), "new".into())],
+        };
+        let rename = || WorkspaceEdit { files: ["a.rs", "link/b.rs"].map(edit).into(), encoding: Encoding::Utf16 };
+        let read = || files.each_ref().map(|file| std::fs::read_to_string(file).expect("reads"));
+        let others = files.each_ref().map(|file| (file.with_extension("other"), crate::file_ops::content_id(OLD.as_bytes())));
+        app.act(cx, |a, window, cx| {
+            a.pending_rename = Some(rename());
+            a.rename_seen = Some(others.into());
+            a.apply_rename(window, cx);
+        });
+        assert_eq!(read(), [OLD, OLD]);
+        app.act(cx, |a, _, _| a.pending_rename = Some(rename()));
+        let rx = app.command_later(cx, Some(tab), &["action", "run", "apply-rename"]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq));
+        let seq = seq.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+        app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
+        rx.try_recv().expect("answered").expect("it runs");
+        assert_eq!(read(), ["fn new() {}\n"; 2]);
     }
 
     /// Runs a palette row's or a menu's action the way picking it does.

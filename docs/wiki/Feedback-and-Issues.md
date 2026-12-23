@@ -77,7 +77,7 @@ Blank issues are turned off. Choose one of the three forms.
 
 ## Crash and hang reports
 
-If cozzle crashes (a panic in the app, the `cozzle` command or the terminal host) or its window stops responding for 5 seconds or more, it writes a text report on your computer. Nothing is sent anywhere. At the next launch, Notifications shows **cozzle crashed or froze**; click it to show the newest report in your file manager, then attach the file to a [bug report](https://github.com/teamBuzzle/cozzle/issues/new/choose).
+If cozzle crashes (a panic in the app, the `cozzle` command or the terminal host) or its window stops responding for 5 seconds or more, it writes a text report on your computer. On macOS it also writes one when only web pages still take clicks: the rest of the window misses several clicks in a row, stays undrawn after a click, or answers one only after a page lets go of the mouse. Nothing is sent anywhere. At the next launch, Notifications shows **cozzle crashed or froze**; click it to show the newest report in your file manager, then attach the file to a [bug report](https://github.com/teamBuzzle/cozzle/issues/new/choose).
 
 | System | Folder |
 |---|---|
@@ -85,7 +85,7 @@ If cozzle crashes (a panic in the app, the `cozzle` command or the terminal host
 | Linux | `$XDG_STATE_HOME/cozzle/logs` (default `~/.local/state/cozzle/logs`) |
 | Windows | `%LOCALAPPDATA%\Cozzle\Logs` |
 
-A report holds the time, cozzle version, operating system, which part failed, and for a crash the thread name, panic message, source location and backtrace; for a hang, how long the window did not respond. It does not collect terminal or page contents, but a panic message can quote a value, so read the file before you attach it. The newest 20 reports are kept. Crashes outside cozzle's own code (for example inside a system library) are not caught; use the operating system's crash report for those.
+A report holds the time, cozzle version, operating system, which part failed, and for a crash the thread name, panic message, source location and backtrace; for a hang, how long the window did not respond. A report about clicks also lists the last 16 mouse button events (which button, when, and whether it went down on a page, never where), when the window was last drawn, and which view gets the keys. It does not collect terminal or page contents, but a panic message can quote a value, so read the file before you attach it. The newest 20 reports are kept. Crashes outside cozzle's own code (for example inside a system library) are not caught; use the operating system's crash report for those.
 
 ## Unexpected input in a terminal
 

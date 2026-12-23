@@ -14,6 +14,17 @@ pub fn install(cx: &App) {
     APP.set(Some(cx.to_async()));
 }
 
+/// Why gpui cannot change a window of the app now. None when it can.
+#[cfg(target_os = "macos")]
+pub fn window_error() -> Option<String> {
+    if is_borrowed() {
+        return Some("at work with the app".into());
+    }
+    let mut app = APP.with_borrow(Clone::clone)?;
+    let windows = app.update(|cx| cx.windows());
+    windows.into_iter().find_map(|window| app.update_window(window, |_, _, _| ()).err()).map(|error| error.to_string())
+}
+
 pub fn is_borrowed() -> bool {
     // A copy, because the update below also finishes the app's waiting work, and the system may call in here from that.
     let Some(mut app) = APP.with_borrow(Clone::clone) else { return false };

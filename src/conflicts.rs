@@ -250,6 +250,7 @@ fn merges(op: &Op) -> bool {
     matches!(
         op,
         Op::Merge(_)
+            | Op::MergeCommit { .. }
             | Op::Rebase(_)
             | Op::CherryPick { .. }
             | Op::Revert { .. }
@@ -258,10 +259,24 @@ fn merges(op: &Op) -> bool {
     )
 }
 
+/// Refuses what merges in a repository on a server: a conflict is read and settled in files on this computer. Runs
+/// nothing, so that it can be asked before anything starts.
+pub fn check_place(root: &Path, op: &Op) -> Result<(), String> {
+    if merges(op) { check_local(root) } else { Ok(()) }
+}
+
+/// The same for what goes on with a conflict or settles one.
+pub fn check_local(root: &Path) -> Result<(), String> {
+    if crate::remote::locate(root).is_some() { Err(tr("remote.unsupported").into()) } else { Ok(()) }
+}
+
 /// 그래프의 동작을 돌린다. 합치는 동작이면 위 설정을 붙이고, 멈추면 확실한 덩어리를 저절로 푼다.
 pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
     if !merges(op) {
         return (git_ops::run(root, op), After::default());
+    }
+    if let Err(error) = check_place(root, op) {
+        return (Err(error), After::default());
     }
     let mut args = match crate::git_guard::prepare(root, op) {
         Ok(args) => args,
@@ -274,7 +289,44 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
             ["-X".to_owned(), "diff-algorithm=histogram".to_owned()],
         );
     }
-    finish_step(root, &args)
+    let (result, after) = finish_step(root, &args);
+    let Op::MergeCommit { commit, name, .. } = op else {
+        return (result, after);
+    };
+    name_theirs(root, commit, name);
+    (result.map_err(|error| error.replace(commit.as_str(), name)), after)
+}
+
+/// `Op::StashApply`, set up like `Op::Pop`.
+pub fn apply(root: &Path, stash: &str) -> (Result<String, String>, After) {
+    if let Err(error) = check_place(root, &Op::Pop) {
+        return (Err(error), After::default());
+    }
+    match crate::git_guard::prepare(root, &Op::StashApply(stash.to_owned())) {
+        Ok(args) => finish_step(root, &args),
+        Err(error) => (Err(error), After::default()),
+    }
+}
+
+/// Git marks the other side of a conflict with what it was given to merge, which is `commit`. Puts `name` there.
+fn name_theirs(root: &Path, commit: &str, name: &str) {
+    for file in load(root).files.iter().filter(|file| file.kind.textual()) {
+        let Ok(text) = read(root, &file.path) else { continue };
+        let Some(doc) = parse(&text) else { continue };
+        let named = doc.render(|_, h| with_name(h, commit, name));
+        if named != text {
+            // The conflict is the same without it.
+            write(root, &file.path, &named).ok();
+        }
+    }
+}
+
+/// `h` with `name` for `commit` in the mark of the other side. In a renamed file Git puts `:` and the path after it.
+fn with_name(h: &Hunk, commit: &str, name: &str) -> Option<String> {
+    h.theirs_label.strip_prefix(commit).filter(|rest| rest.is_empty() || rest.starts_with(':'))?;
+    let last = h.raw.trim_end_matches(['\n', '\r']).rfind('\n').map_or(0, |at| at + 1);
+    let at = last + MARKER + 1;
+    Some(format!("{}{name}{}", &h.raw[..at], &h.raw[at + commit.len()..]))
 }
 
 /// 멈춘 동작을 이어 가거나 건너뛰거나 그만둔다.
@@ -1118,6 +1170,82 @@ mod tests {
         result.unwrap();
         assert!(!load(&work).active());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn what_merges_is_refused_on_a_server_and_runs_nothing() {
+        use crate::background::programs_of;
+        let root = crate::remote::Target::parse("me@server.invalid:/srv/app").unwrap().root().expect("a runtime folder");
+        let name = || "side".to_owned();
+        let refused = || Err(tr("remote.unsupported").to_owned());
+        for op in [
+            Op::Merge(name()),
+            Op::MergeCommit { commit: name(), name: name(), message: name() },
+            Op::Rebase(name()),
+            Op::CherryPick { hash: name(), merge: false },
+            Op::Revert { hash: name(), merge: false },
+            Op::Pull(PullMode::Merge),
+            Op::Pull(PullMode::Rebase),
+            Op::Pop,
+        ] {
+            assert_eq!(programs_of(|| run(&root, &op).0), (refused(), Vec::new()), "{op:?}");
+            assert_eq!(check_place(Path::new("/srv/app"), &op), Ok(()), "{op:?} here");
+        }
+        assert_eq!(programs_of(|| apply(&root, "side").0), (refused(), Vec::new()));
+        for op in [Op::Pull(PullMode::FfOnly), Op::Checkout(name()), Op::Stash, Op::StashApply(name()), Op::StashPop(name())] {
+            assert_eq!(check_place(&root, &op), Ok(()), "{op:?} works there");
+        }
+    }
+
+    #[test]
+    fn a_merge_of_a_commit_stops_like_one_by_name() {
+        let (base, work) = repo("named");
+        let commit = git(&work, &["rev-parse", "side"]);
+        let by_commit = crate::git_guard::merge_of_branch(&work, "side".into(), commit.clone()).unwrap();
+        let [first, second] = [by_commit, Op::Merge("side".into())].map(|op| {
+            assert!(!run(&work, &op).0.unwrap_err().contains(&commit));
+            let message = std::fs::read_to_string(work.join(".git/MERGE_MSG")).unwrap();
+            let text = read(&work, "f.txt").unwrap();
+            step(&work, Operation::Merge, Step::Abort).0.unwrap();
+            (message, text)
+        });
+        assert_eq!(first, second);
+        assert!(first.1.contains(">>>>>>> side\r\n"), "{}", first.1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_conflict_in_a_renamed_file_shows_the_name_too() {
+        let (base, work) = repo("named-renamed");
+        let lines = |fifth: &str| (1..=20).map(|n| if n == 5 { format!("{fifth}\n") } else { format!("line {n}\n") }).collect::<String>();
+        std::fs::write(work.join("old.txt"), lines("base")).unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "long"]);
+        git(&work, &["switch", "-q", "-c", "moved"]);
+        git(&work, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(work.join("new.txt"), lines("theirs")).unwrap();
+        git(&work, &["commit", "-q", "-am", "moved"]);
+        let commit = git(&work, &["rev-parse", "HEAD"]);
+        git(&work, &["switch", "-q", "main"]);
+        std::fs::write(work.join("old.txt"), lines("ours")).unwrap();
+        git(&work, &["commit", "-q", "-am", "ours"]);
+        let op = crate::git_guard::merge_of_branch(&work, "moved".into(), commit).unwrap();
+        assert!(run(&work, &op).0.is_err());
+        let text = read(&work, "new.txt").unwrap();
+        assert!(text.contains(">>>>>>> moved:new.txt\n"), "{text}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_the_label_of_the_mark_gets_the_name() {
+        let named = |label: &str| {
+            let doc = parse(&format!("<<<<<<< HEAD\r\nabc\r\n=======\r\nabc:x\r\n>>>>>>> {label}\r\n")).unwrap();
+            with_name(doc.hunks().next().unwrap(), "abc", "side")
+        };
+        let made = |label: &str| Some(format!("<<<<<<< HEAD\r\nabc\r\n=======\r\nabc:x\r\n>>>>>>> {label}\r\n"));
+        assert_eq!(named("abc"), made("side"));
+        assert_eq!(named("abc:dir/abc.txt"), made("side:dir/abc.txt"));
+        assert_eq!((named("abcd"), named("other:abc")), (None, None));
     }
 
     /// 병합이 쓴 파일의 시각만 바뀌면 맨 `merge --abort`는 거절되고, 앱의 그만두기는 된다.

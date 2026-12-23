@@ -262,15 +262,14 @@ pub fn chown_args(volume: &str, image: &str, uid: u32, gid: u32) -> Vec<String> 
     .collect()
 }
 
-/// `build` arguments for a devcontainer Dockerfile the user agreed to build.
-pub fn build_args(build: &Build, tag: &str) -> Vec<String> {
-    vec![
-        "build".to_owned(),
-        format!("--file={}", build.dockerfile.display()),
-        format!("--tag={tag}"),
-        "--".to_owned(),
-        build.context.display().to_string(),
-    ]
+/// `build` arguments for a devcontainer Dockerfile the user agreed to build. `ignore`: the list of what to leave out
+/// that the program has to be told (`Build::with_copy`).
+pub fn build_args(build: &Build, tag: &str, ignore: Option<&Path>) -> Vec<String> {
+    let mut args =
+        vec!["build".to_owned(), format!("--file={}", build.dockerfile.display()), format!("--tag={tag}")];
+    args.extend(ignore.map(|list| format!("--ignorefile={}", list.display())));
+    args.extend(["--".to_owned(), build.context.display().to_string()]);
+    args
 }
 
 /// The `sh -c` text that runs each step in order and becomes the last one. Every word is quoted.
@@ -461,10 +460,32 @@ impl Drop for Running {
     }
 }
 
-/// Where a container tab's hook records live: a private folder of its own, so they never mix with
-/// host sessions (whose records the app finds by process id).
+/// Where a container tab's hook records and the copy of its Dockerfile live: a private folder of its own, so they never
+/// mix with host sessions (whose records the app finds by process id) or with another running app.
 pub fn state_dir(tab: usize) -> Option<PathBuf> {
-    Some(crate::sessions::statusline_dir()?.join("containers").join(tab.to_string()))
+    Some(state_dirs()?.join(format!("{tab}-{}", std::process::id())))
+}
+
+fn state_dirs() -> Option<PathBuf> {
+    Some(crate::sessions::statusline_dir()?.join("containers"))
+}
+
+/// Removes the state folders that a crashed app left.
+pub fn sweep_state() {
+    if let Some(all) = state_dirs() {
+        sweep(&all, crate::pty_proto::alive);
+    }
+}
+
+fn sweep(all: &Path, is_alive: impl Fn(u32) -> bool) {
+    for entry in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        // One without a process id is from an older version.
+        let app = name.to_str().and_then(|name| name.split_once('-')).and_then(|(_, pid)| pid.parse().ok());
+        if !app.is_some_and(&is_alive) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// The state the tab's container agent last reported, if any.
@@ -541,17 +562,69 @@ pub struct Build {
 }
 
 impl Build {
-    /// The real file it builds from and a hash of its content. What the context holds is not covered.
-    pub fn recipe(&self, root: &Path) -> Result<(PathBuf, String), String> {
-        let outside = || crate::i18n::tr("app.files.outside").to_owned();
-        let real = dunce::canonicalize(&self.dockerfile).map_err(|e| e.to_string())?;
-        let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
-        if !real.starts_with(root) || !real.is_file() {
-            return Err(outside());
-        }
-        let hash = crate::file_ops::digest(&real, Some(MAX_FILE))?;
-        Ok((real, hash.iter().map(|b| format!("{b:02x}")).collect()))
+    /// The real file it builds from, a hash of its content and that content. What the context holds is not covered.
+    pub fn recipe(&self, root: &Path) -> Result<(PathBuf, String, Vec<u8>), String> {
+        let (real, text) = read_inside(root, &self.dockerfile)?;
+        Ok((real, crate::file_ops::content_id(&text), text))
     }
+
+    /// The same build from a copy of the Dockerfile that holds `text`, in the private folder `dir`. The context stays,
+    /// so that `COPY` finds the files of the repository `root`. Also the list of what to leave out for `build_args`.
+    pub fn with_copy(
+        &self,
+        text: &[u8],
+        dir: &Path,
+        root: &Path,
+        runtime: Runtime,
+    ) -> Result<(Self, Option<PathBuf>), &'static str> {
+        const NAME: &str = "Dockerfile";
+        let build = Self { dockerfile: write_copy(dir, NAME, text)?, context: self.context.clone() };
+        // What a Dockerfile alone leaves out stands beside it. Docker looks beside the copy too. Podman may look only
+        // in the context, so it is told; of two lists it takes the first one here.
+        let kinds: &[&str] = match runtime {
+            Runtime::Docker => &[".dockerignore"],
+            Runtime::Podman => &[".containerignore", ".dockerignore"],
+        };
+        let beside = |kind: &str| {
+            let mut path = self.dockerfile.clone().into_os_string();
+            path.push(kind);
+            PathBuf::from(path)
+        };
+        let is_missing = |path: &Path| {
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        let Some(kind) = kinds.iter().find(|kind| !is_missing(&beside(kind))) else {
+            return Ok((build, None));
+        };
+        // Without it, files that the repository leaves out would go into the build.
+        let (_, list) = read_inside(root, &beside(kind)).map_err(|_| "container.error.path")?;
+        let list = write_copy(dir, &format!("{NAME}{kind}"), &list)?;
+        Ok((build, (runtime == Runtime::Podman).then_some(list)))
+    }
+}
+
+/// The real path of a small file in the repository `root`, and its content.
+fn read_inside(root: &Path, path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
+    use std::io::Read as _;
+    let real = dunce::canonicalize(path).map_err(|e| e.to_string())?;
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    if !real.starts_with(root) || !real.is_file() {
+        return Err(crate::i18n::tr("app.files.outside").to_owned());
+    }
+    let (file, mut text) = (std::fs::File::open(&real).map_err(|e| e.to_string())?, Vec::new());
+    file.take(MAX_FILE + 1).read_to_end(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(format!("{} is too large", real.display()));
+    }
+    Ok((real, text))
+}
+
+/// Writes `text` to the file `name` in the private folder `dir` and reads it back.
+fn write_copy(dir: &Path, name: &str, text: &[u8]) -> Result<PathBuf, &'static str> {
+    crate::agent_state::write_private(dir, name, text);
+    let copy = dir.join(name);
+    let is_written = std::fs::read(&copy).is_ok_and(|written| written == text);
+    is_written.then_some(copy).ok_or("container.error.path")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -715,14 +788,64 @@ mod tests {
         std::fs::write(root.join("real"), "FROM a\n").expect("writes");
         std::os::unix::fs::symlink("real", root.join("Dockerfile")).expect("links");
         let build = super::Build { dockerfile: root.join("Dockerfile"), context: root.clone() };
-        let (real, hash) = build.recipe(&root).expect("reads");
+        let (real, hash, text) = build.recipe(&root).expect("reads");
         assert!(real.ends_with("real"));
         std::fs::write(root.join("real"), "FROM b\n").expect("writes");
+        let own = root.join("own");
+        let copied = build.with_copy(&text, &own, &root, super::Runtime::Docker).expect("copies");
+        assert_eq!(copied, (super::Build { dockerfile: own.join("Dockerfile"), context: root.clone() }, None));
+        assert_eq!(std::fs::read(own.join("Dockerfile")).expect("reads"), b"FROM a\n");
+        // A list that leads out of the repository is there but not read, so nothing is built.
+        std::os::unix::fs::symlink("/etc/hosts", root.join("Dockerfile.dockerignore")).expect("links");
+        for runtime in [super::Runtime::Docker, super::Runtime::Podman] {
+            assert!(build.with_copy(&text, &own, &root, runtime).is_err(), "{runtime:?}");
+        }
         assert_ne!(build.recipe(&root).expect("reads").1, hash);
         std::fs::remove_file(root.join("Dockerfile")).expect("removes");
         std::os::unix::fs::symlink("/etc/hosts", root.join("Dockerfile")).expect("links");
         assert!(build.recipe(&root).is_err(), "outside");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_build_from_a_copy_leaves_out_what_the_repository_does() {
+        let root = std::env::temp_dir().join(format!("cozzle-ignore-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("makes");
+        let build = Build { dockerfile: root.join("Dockerfile"), context: root.clone() };
+        let own = root.join("own");
+        let args = |runtime| {
+            let (copy, ignore) = build.with_copy(b"FROM a\n", &own, &root, runtime)?;
+            Ok::<_, &str>(build_args(&copy, "t", ignore.as_deref()))
+        };
+        let expected = |list: Option<&str>| {
+            let mut all = vec!["build".to_owned(), format!("--file={}", own.join("Dockerfile").display()), "--tag=t".into()];
+            all.extend(list.map(|list| format!("--ignorefile={}", own.join(list).display())));
+            all.extend(["--".into(), root.display().to_string()]);
+            Ok(all)
+        };
+        let (docker, podman) = ("Dockerfile.dockerignore", "Dockerfile.containerignore");
+        assert_eq!((args(Runtime::Docker), args(Runtime::Podman)), (expected(None), expected(None)));
+        std::fs::write(root.join(docker), "secret\n").expect("writes");
+        assert_eq!((args(Runtime::Docker), args(Runtime::Podman)), (expected(None), expected(Some(docker))));
+        assert_eq!(std::fs::read(own.join(docker)).expect("Docker finds it there"), b"secret\n");
+        std::fs::write(root.join(podman), "other\n").expect("writes");
+        assert_eq!((args(Runtime::Docker), args(Runtime::Podman)), (expected(None), expected(Some(podman))));
+        assert_eq!(std::fs::read(own.join(podman)).expect("copied"), b"other\n");
+        std::fs::write(root.join(podman), vec![b'x'; MAX_FILE as usize + 1]).expect("writes");
+        assert_eq!(args(Runtime::Podman), Err("container.error.path"), "too large to read");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_state_of_a_crashed_app_goes_and_that_of_a_running_one_stays() {
+        let all = std::env::temp_dir().join(format!("cozzle-states-{}", std::process::id()));
+        for name in ["3-10", "3-11", "4"] {
+            std::fs::create_dir_all(all.join(name)).expect("makes");
+        }
+        sweep(&all, |pid| pid == 10);
+        let left: Vec<_> = std::fs::read_dir(&all).expect("reads").flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["3-10"]);
+        std::fs::remove_dir_all(&all).ok();
     }
 
     use super::*;
@@ -1163,6 +1286,6 @@ mod tests {
         assert_eq!(exit_key(Some(125)), "container.error.start");
         assert_eq!(exit_key(Some(1)), "container.error.closed");
         let b = Build { dockerfile: PathBuf::from("/r/D"), context: PathBuf::from("/r") };
-        assert_eq!(build_args(&b, "t"), ["build", "--file=/r/D", "--tag=t", "--", "/r"]);
+        assert_eq!(build_args(&b, "t", None), ["build", "--file=/r/D", "--tag=t", "--", "/r"]);
     }
 }

@@ -229,12 +229,17 @@ impl CozzleApp {
                     Err(error) => return Answer::Now(Err(error)),
                 };
                 let lines = label(name).into_iter().chain([name.to_owned()]).chain(front.1.clone()).collect();
+                let edit = self.pending_rename.as_ref().filter(|_| name == "apply-rename");
+                // One that cannot be read now is not in it, and then stays as it is.
+                let renamed: Option<std::collections::HashMap<_, _>> =
+                    edit.map(|edit| edit.files.iter().filter_map(|file| self.rename_target(file, cx).ok()).collect());
                 let what = format!("action run {name}");
                 self.ask_first(what, title, lines, caller.clone(), reply.clone(), window, cx, move |this, _, window, cx| {
                     // Agents start and stop while the card waits, and quitting works on no content.
                     if name != "quit" && this.in_front(name, cx).as_ref() != Ok(&front) {
                         return Answer::Now(Err("another view or other content is in front than when the user was asked; try again".into()));
                     }
+                    this.rename_seen = renamed;
                     Answer::Now(this.run_action(name, &agent, &caller, window, cx))
                 })
             }
@@ -261,7 +266,7 @@ impl CozzleApp {
         if let Some(edit) = self.pending_rename.as_ref().filter(|_| name == "apply-rename") {
             content = format!("{edit:?}");
             for file in &edit.files {
-                content.push_str(&self.rename_target(file, cx)?);
+                content.push_str(&self.rename_target(file, cx)?.1);
             }
             lines.extend(edit.files.iter().map(|file| {
                 let path = crate::lsp::nav::uri_path(&file.uri).map_or_else(|| file.uri.clone(), |p| p.display().to_string());
@@ -281,16 +286,17 @@ impl CozzleApp {
         Ok((self.active_tab_id(), lines, content))
     }
 
-    /// What a file of a rename holds now: in its editor, or else on disk.
-    fn rename_target(&self, file: &crate::lsp::nav::FileEdits, cx: &App) -> Result<String, String> {
+    /// A file of a rename and what it holds now: the text in its editor, or else the `content_id` on disk.
+    fn rename_target(&self, file: &crate::lsp::nav::FileEdits, cx: &App) -> Result<(PathBuf, String), String> {
         let path = crate::lsp::nav::uri_path(&file.uri).ok_or_else(|| format!("no file {}", file.uri))?;
         let path = dunce::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
         let editor = tabs.find(|tab| tab.file.as_deref() == Some(path.as_path())).and_then(|tab| tab.editor.as_ref());
-        match editor {
-            Some(editor) => Ok(editor.read(cx).text().to_string()),
-            None => super::cli_files::content_id(&path),
-        }
+        let content = match editor {
+            Some(editor) => editor.read(cx).text().to_string(),
+            None => super::cli_files::content_id(&path)?,
+        };
+        Ok((path, content))
     }
 
     fn run_action(

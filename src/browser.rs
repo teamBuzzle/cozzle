@@ -4956,12 +4956,13 @@ unsafe extern "C-unwind" fn send_event(
         }
         let kind: usize = unsafe { msg_send![native, type] };
         let route = drag_route(kind, PAGE_PRESS.get());
-        let button = if matches!(route, Route::Press | Route::Release) {
+        let number = if matches!(route, Route::Press | Route::Release) {
             let number: isize = unsafe { msg_send![native, buttonNumber] };
-            1u64.checked_shl(number as u32).unwrap_or(0)
+            number as u32
         } else {
             0
         };
+        let button = 1u64.checked_shl(number).unwrap_or(0);
         match route {
             Route::Press => {
                 let held: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
@@ -4977,6 +4978,17 @@ unsafe extern "C-unwind" fn send_event(
                 }
                 let page = PAGE_BUTTONS.get() & !stale;
                 PAGE_BUTTONS.set(if on_page { page | button } else { page });
+                crate::press_watch::note_button(if on_page { "down on a page" } else { "down" }, number);
+                // Also while a button seems held since a press on a page: `held` counts events that programs make too.
+                if !on_page {
+                    let target = crate::press_watch::before_press(window, native);
+                    send_to_window(this, cmd, event);
+                    crate::press_watch::after_press(&target, || {
+                        release_page_buttons(window, native, GPUI_BUTTONS);
+                        press_again(window, native, kind);
+                    });
+                    return;
+                }
             }
             Route::Plain => {
                 // SAFETY: GPUIWindow는 NSWindow의 하위 클래스다.
@@ -4989,16 +5001,54 @@ unsafe extern "C-unwind" fn send_event(
             Route::Release => {
                 PAGE_PRESS.set(false);
                 PAGE_BUTTONS.set(PAGE_BUTTONS.get() & !button);
+                crate::press_watch::note_button("up", number);
             }
             Route::Original => {}
         }
     }
+    send_to_window(this, cmd, event);
+}
+
+/// For `COZZLE_TEST_INPUT`: a press on a page whose release was lost in a way that nothing here noticed.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub(crate) fn forget_page_presses() {
+    PAGE_BUTTONS.set(0);
+}
+
+/// The window's own `sendEvent:`.
+#[cfg(target_os = "macos")]
+fn send_to_window(
+    this: *mut objc2::runtime::AnyObject,
+    cmd: objc2::runtime::Sel,
+    event: *mut objc2::runtime::AnyObject,
+) {
     let Some(original) = ORIGINAL_SEND_EVENT.get() else {
         return;
     };
     // SAFETY: install_drag_guard에서 같은 모양의 원래 구현을 저장했다.
     let original = unsafe { std::mem::transmute::<objc2::runtime::Imp, SendEvent>(*original) };
     unsafe { original(this, cmd, event) }
+}
+
+/// The buttons gpui knows: left, right, middle, back and forward.
+#[cfg(target_os = "macos")]
+const GPUI_BUTTONS: u64 = 0b1_1111;
+
+/// Gives gpui's own view a press that it had given to a page. `kind` is the press's NSEventType.
+#[cfg(target_os = "macos")]
+fn press_again(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyObject, kind: usize) {
+    use objc2::msg_send;
+    let Some(view) = gpui_view(window) else {
+        return;
+    };
+    // SAFETY: main thread; the event AppKit passed to the window, for the methods of its kind.
+    unsafe {
+        match kind {
+            1 => msg_send![&view, mouseDown: press],
+            3 => msg_send![&view, rightMouseDown: press],
+            _ => msg_send![&view, otherMouseDown: press],
+        }
+    }
 }
 
 /// Page presses whose release never came, as seen at a new press of `button`. A web view can swallow

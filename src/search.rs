@@ -8,6 +8,8 @@ use ignore::WalkBuilder;
 use ignore::overrides::{Override, OverrideBuilder};
 use regex::{Regex, RegexBuilder};
 
+use crate::file_ops;
+
 /// 찾은 곳을 이만큼만 모은다. 넘으면 "처음 N개" 표시를 한다.
 pub const MAX_MATCHES: usize = 20_000;
 /// 이보다 큰 파일은 건너뛴다. 대개 만들어진 묶음이나 자료 파일이다.
@@ -411,9 +413,10 @@ pub fn replace_text(
     (out, count)
 }
 
-/// 워크스페이스 안의 파일 하나를 바꿔 쓴다. 바꾼 수를 돌려준다.
-/// 루트 밖(심볼릭 링크로 나가는 것 포함)·바이너리·UTF-8이 아닌 파일은 쓰지 않는다.
-/// 같은 폴더의 임시 파일에 쓰고 권한을 옮긴 뒤 바꿔 끼워, 도중에 실패해도 원본이 남는다.
+/// Replaces in one file of the workspace and gives the number of matches. Never writes outside the root, also not
+/// through a link, nor a binary file or one that is not UTF-8. It writes a temporary file in the same folder and
+/// swaps it in, so a failure leaves the original. `allowed`: only while the file holds what has this `content_id`.
+/// It is read once, for that and for the new text.
 pub fn replace_file(
     root: &Path,
     rel: &str,
@@ -421,11 +424,17 @@ pub fn replace_file(
     with: &str,
     expand: bool,
     target: Target,
+    allowed: Option<&str>,
 ) -> Result<usize, String> {
+    let check = |bytes: &[u8]| {
+        let is_allowed = allowed.is_none_or(|allowed| allowed == file_ops::content_id(bytes));
+        if is_allowed { Ok(()) } else { Err(file_ops::CHANGED.to_owned()) }
+    };
     if crate::remote::locate(root).is_some() {
         // `locate` refuses `..`; the write resolves links on the server and refuses one that leaves the root.
         let file = root.join(rel);
         let (text, _) = crate::remote_fs::read_text(&file)?;
+        check(text.as_bytes())?;
         let (next, count) = replace_text(&text, regex, with, expand, target);
         if count > 0 {
             crate::remote_fs::write(root, &file, next.as_bytes()).map_err(|(reason, _)| reason)?;
@@ -434,6 +443,7 @@ pub fn replace_file(
     }
     let file = inside(root, rel)?;
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+    check(&bytes)?;
     if is_binary(&bytes) {
         return Err(crate::i18n::tr("app.search.binary").into());
     }
@@ -607,6 +617,24 @@ mod tests {
     }
 
     #[test]
+    fn replace_file_starts_from_what_was_allowed() {
+        let root = std::env::temp_dir().join(format!("cozzle-search-allowed-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("makes");
+        let file = root.join("a.txt");
+        let write = |text: &str| std::fs::write(&file, text).expect("writes");
+        let text = || std::fs::read_to_string(&file).expect("reads");
+        write("one\n");
+        let id = file_ops::hex(&file_ops::digest(&file, None).expect("reads"));
+        let re = build_regex(&query("one", true, false, false)).expect("a word");
+        let run = || replace_file(&root, "a.txt", &re, "two", false, Target::All, Some(&id));
+        write("one more\n");
+        assert_eq!((run(), text().as_str()), (Err(file_ops::CHANGED.to_owned()), "one more\n"));
+        write("one\n");
+        assert_eq!((run(), text().as_str()), (Ok(1), "two\n"));
+        std::fs::remove_dir_all(root).expect("removes");
+    }
+
+    #[test]
     fn replace_file_writes_inside_root_only() {
         let base = std::env::temp_dir().join(format!("cozzle-search-{}", std::process::id()));
         let root = base.join("ws");
@@ -615,14 +643,14 @@ mod tests {
         std::fs::write(root.join("bin.dat"), b"one\0one").unwrap();
         std::fs::write(base.join("out.txt"), "one").unwrap();
         let re = build_regex(&query("one", true, false, false)).unwrap();
-        let n = replace_file(&root, "src/a.txt", &re, "1", false, Target::All).unwrap();
+        let n = replace_file(&root, "src/a.txt", &re, "1", false, Target::All, None).unwrap();
         assert_eq!(n, 2);
         assert_eq!(
             std::fs::read_to_string(root.join("src/a.txt")).unwrap(),
             "1\r\ntwo 1\r\n"
         );
-        assert!(replace_file(&root, "bin.dat", &re, "1", false, Target::All).is_err());
-        assert!(replace_file(&root, "../out.txt", &re, "1", false, Target::All).is_err());
+        assert!(replace_file(&root, "bin.dat", &re, "1", false, Target::All, None).is_err());
+        assert!(replace_file(&root, "../out.txt", &re, "1", false, Target::All, None).is_err());
         assert_eq!(
             std::fs::read_to_string(base.join("out.txt")).unwrap(),
             "one"

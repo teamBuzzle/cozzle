@@ -545,6 +545,11 @@ impl GraphView {
         if self.busy.is_some() {
             return;
         }
+        if let Err(error) = crate::conflicts::check_place(&self.root, &op) {
+            self.prompt = None;
+            self.notice = Some(Err(error));
+            return cx.notify();
+        }
         self.busy = Some(label.clone());
         let asked = self.prompt.take();
         self.notice = None;

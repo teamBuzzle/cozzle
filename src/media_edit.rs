@@ -177,7 +177,7 @@ fn editable(path: &Path) -> &'static [&'static str] {
 
 /// Changes the file at `path` and keeps the original in the `trash`, if any. On any error the file is exactly
 /// as it was.
-fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
+fn apply(path: &Path, edit: &Edit, trash: Option<Trash>, allowed: Option<&[u8]>) -> Result<()> {
     if editable(path).is_empty() {
         let kind = crate::media::extension(path).to_uppercase();
         let hint = match kind.as_str() {
@@ -190,7 +190,7 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
         return Err("this file has other names (hard links, maybe in the Trash) that would keep the location; nothing was changed".into());
     }
     if crate::media::is_video(path) {
-        return replace(path, trash, |copy| {
+        return replace(path, trash, allowed, |copy| {
             if edit.drops_place() {
                 bare_attributes(copy)?;
             }
@@ -198,7 +198,7 @@ fn apply(path: &Path, edit: &Edit, trash: Option<Trash>) -> Result<()> {
             crate::media_edit_video::edit(&mut original, copy, edit)
         });
     }
-    replace(path, trash, |temp| {
+    replace(path, trash, allowed, |temp| {
         if edit.drops_place() {
             bare_attributes(temp)?;
         }
@@ -302,8 +302,14 @@ pub fn text(error: std::io::Error) -> String {
     error.to_string()
 }
 
-/// Lets `write` change a copy next to the file, then puts the copy in the file's place.
-fn replace(path: &Path, trash: Option<Trash>, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
+/// Lets `write` change a copy next to the file, then puts the copy in the file's place. `allowed`: only while the
+/// file holds what this `digest` stands for.
+fn replace(
+    path: &Path,
+    trash: Option<Trash>,
+    allowed: Option<&[u8]>,
+    write: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<()> {
     struct Temp(std::path::PathBuf);
     impl Drop for Temp {
         fn drop(&mut self) {
@@ -317,7 +323,10 @@ fn replace(path: &Path, trash: Option<Trash>, write: impl FnOnce(&mut std::fs::F
     }
     let temp = Temp(path.with_file_name(format!(".cozzle-media-{}", crate::ipc::token())));
     // A copy keeps the permissions and, where the system has them, the extended attributes.
-    std::fs::copy(path, &temp.0).map_err(text)?;
+    match allowed {
+        Some(allowed) => crate::file_ops::copy_checked(path, &temp.0, allowed)?,
+        None => std::fs::copy(path, &temp.0).map(|_| ()).map_err(text)?,
+    }
     let mut file = std::fs::OpenOptions::new().read(true).write(true).open(&temp.0).map_err(text)?;
     write(&mut file)?;
     file.sync_all().map_err(text)?;
@@ -1483,6 +1492,7 @@ pub fn command(
     flags: &std::collections::HashMap<String, String>,
     root: &Path,
     trash: fn(&Path, &Path) -> Result<()>,
+    allowed: Option<&[u8]>,
 ) -> Result<serde_json::Value> {
     const LONG: &str = "too long to be listed before it goes; remove it first; nothing was changed";
     const LIMIT: &str = "only the details of the file are cleaned, not what the content shows or says, nor data someone hid in the \
@@ -1519,7 +1529,7 @@ pub fn command(
         return Err(format!("{name} is {LONG}"));
     }
     if let Some(edit) = &edit {
-        let done = apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)));
+        let done = apply(&path, edit, is_kept.then_some(&|file| trash(&root, file)), allowed);
         done.map_err(|why| if edit.drops_place() { format!("{}; {STILL_THERE}", why.trim_end_matches("; nothing was changed")) } else { why })?;
     }
     let (details, problem) = if crate::media::is_video(&path) {
@@ -1573,7 +1583,7 @@ pub mod tests {
 
     /// Nothing of a test goes to the user's Trash.
     fn apply(path: &Path, edit: &Edit) -> Result<()> {
-        super::apply(path, edit, None)
+        super::apply(path, edit, None, None)
     }
 
     /// A Trash in the folder of the workspace.
@@ -1582,7 +1592,7 @@ pub mod tests {
     }
 
     fn command(words: &[String], root: &Path) -> Result<serde_json::Value> {
-        super::command(words, &std::collections::HashMap::new(), root, own_trash)
+        super::command(words, &std::collections::HashMap::new(), root, own_trash, None)
     }
 
     struct Folder(std::path::PathBuf);
@@ -2083,7 +2093,7 @@ pub mod tests {
         // The two ways a Trash can be missing: it says so, or it deletes the file.
         let none = std::collections::HashMap::new();
         for trash in [(|_, _| Err("no Trash".into())) as fn(&Path, &Path) -> Result<()>, |_, path| std::fs::remove_file(path).map_err(text)] {
-            assert!(super::command(&words, &none, &dir.0, trash).unwrap_err().contains(FOR_GOOD));
+            assert!(super::command(&words, &none, &dir.0, trash, None).unwrap_err().contains(FOR_GOOD));
             assert_eq!((&read("a.png"), names()), (old, vec!["a.png".into()]));
         }
         // A file of the user's keeps its name, and the Trash gets the original with all its details.
@@ -2095,7 +2105,13 @@ pub mod tests {
         assert!(&read("a.png") != old && names().len() == 3);
 
         let flags = [(FOR_GOOD.to_owned(), String::new())].into();
-        let answer = super::command(&words, &flags, &dir.0, |_, _| Err("not asked".into())).expect("edits");
+        let replace = |allowed: &[u8]| super::command(&words, &flags, &dir.0, |_, _| Err("not asked".into()), Some(allowed));
+        let (seen, there) = (crate::file_ops::digest(&path, None).expect("reads"), read("a.png"));
+        dir.put("a.png", old);
+        assert!(replace(&seen).unwrap_err().starts_with(crate::file_ops::CHANGED));
+        assert_eq!((&read("a.png"), names().len()), (old, 3), "nothing was allowed for this content");
+        dir.put("a.png", &there);
+        let answer = replace(&seen).expect("edits");
         assert_eq!(answer["original"], "replaced");
         assert!(!answer["note"].as_str().is_some_and(|n| n.contains("Trash")));
     }

@@ -1243,9 +1243,10 @@ fn codex_record(path: &Path) -> Option<CodexRecord> {
     RECORDS.get(path, &file, || {
         let meta = first_json(path)?;
         let (parent, depth, nickname, role) = codex_spawn(&meta)?;
-        // 별명이 없으면 맡긴 일의 첫 줄을 이름으로 쓴다.
+        // Without a nickname, the first line of its task is the name.
         let name = nickname.or_else(|| {
             sessions::json_lines(path)
+                .filter(sessions::codex_own(&meta))
                 .take(64)
                 .flat_map(|v| codex_entries(&v))
                 .find_map(|e| match e {
@@ -1410,7 +1411,8 @@ pub enum Entry {
     },
 }
 
-/// 서브에이전트 기록의 진행. 맨 앞 요청과 기록 끝부분만 읽는다. Codex 기록도 같은 꼴로 푼다.
+/// The progress in a subagent's record. Reads only the request at the start and the end of the
+/// record. Codex records give the same entries.
 pub fn log(path: &Path) -> Vec<Entry> {
     if let Some(entries) = Homes::new().and_then(|homes| other::log(&homes, path)) {
         return entries;
@@ -1420,37 +1422,19 @@ pub fn log(path: &Path) -> Vec<Entry> {
     } else {
         record_entries
     };
-    let Ok(mut file) = File::open(path) else {
-        return Vec::new();
-    };
-    let len = file.metadata().map_or(0, |m| m.len());
-    let start = len.saturating_sub(LOG_TAIL);
+    let first = first_json(path).unwrap_or_default();
+    let is_own = sessions::codex_own(&first);
+    let is_long = fs::metadata(path).is_ok_and(|m| m.len() > LOG_TAIL);
+    let lines = tail_lines(path, LOG_TAIL);
+    // A tail that begins in the parent's conversation has all of the sub-agent's own lines.
+    let is_cut = is_long && lines.first().is_none_or(&is_own);
     let mut entries = Vec::new();
-    if start > 0 {
-        // 첫 줄이 처음 받은 요청이다.
-        let mut first = String::new();
-        BufReader::new(&file).read_line(&mut first).ok();
-        if let Ok(value) = serde_json::from_str::<Value>(&first) {
-            entries.extend(entries_of(&value));
-        }
+    if is_cut {
+        // The first line is the request it got.
+        entries.extend(entries_of(&first));
         entries.push(Entry::Text(tr("agent.subagent.log_truncated").into()));
     }
-    let mut bytes = Vec::new();
-    if file.seek(SeekFrom::Start(start)).is_ok() {
-        file.read_to_end(&mut bytes).ok();
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    // 중간에서 잘린 첫 줄은 버린다.
-    let text = if start > 0 {
-        text.split_once('\n').map_or("", |(_, rest)| rest)
-    } else {
-        &text
-    };
-    let tail: Vec<Entry> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .flat_map(|value| entries_of(&value))
-        .collect();
+    let tail: Vec<Entry> = lines.iter().filter(|line| is_own(line)).flat_map(entries_of).collect();
     let skip = tail.len().saturating_sub(MAX_ENTRIES);
     entries.extend(tail.into_iter().skip(skip));
     entries
@@ -1548,6 +1532,17 @@ fn codex_entries(value: &Value) -> Vec<Entry> {
                 })
                 .collect()
         }
+        // The task from the agent that started it. Codex mostly keeps the task itself encrypted and
+        // leaves the text after this heading empty.
+        "agent_message" => item["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str()?.strip_prefix("Message Type: NEW_TASK\n"))
+            .filter_map(|text| Some(text.split_once("\nPayload:\n")?.1.trim()))
+            .filter(|task| !task.is_empty())
+            .map(|task| Entry::Prompt(task.to_owned()))
+            .collect(),
         "function_call" => {
             let input = item["arguments"]
                 .as_str()
@@ -1845,8 +1840,8 @@ mod tests {
             );
             assert_eq!(
                 log(&path),
+                // Nothing of the parent's conversation; the task itself is encrypted.
                 vec![
-                    Entry::Prompt("Find every caller of parse_date.".into()),
                     Entry::Tool { name: "exec_command".into(), summary: "grep -rn parse_date src".into() },
                     Entry::Result {
                         lines: vec!["src/main.rs:12".into(), "src/report.rs:40".into()],
@@ -2966,6 +2961,38 @@ mod tests {
                 Entry::Text("다 고쳤다".into()),
             ]
         );
+    }
+
+    /// The parent's conversation in front of a sub-agent's own part is neither its name nor its
+    /// progress, and is not counted as a cut-off part of it when it is long.
+    #[test]
+    fn codex_subagent_leaves_out_the_parents_conversation() {
+        let dir = temp_dir("codex-copy");
+        let path = dir.join("rollout-2020-01-01T00-00-00-c1.jsonl");
+        let mut meta: Value =
+            serde_json::from_str(&codex_meta("c1", "2020-01-01T00:00:01.000Z", Some(("root", 1, None)))).unwrap();
+        meta["ordinal"] = 0.into();
+        meta["payload"]["subagent_history_start_ordinal"] = 3.into();
+        let item = |ordinal: u64, payload: Value| {
+            serde_json::json!({"ordinal": ordinal, "type": "response_item", "payload": payload})
+        };
+        let message = |role: &str, text: &str| {
+            serde_json::json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]})
+        };
+        let task = "Message Type: NEW_TASK\nTask name: /root/tests\nSender: /root\nPayload:\nFix the tests";
+        let long = "x".repeat(usize::try_from(LOG_TAIL).unwrap());
+        let lines = [
+            meta,
+            item(1, message("user", &long)),
+            item(2, message("user", "Release it")),
+            item(3, serde_json::json!({"type": "agent_message", "content": [{"type": "input_text", "text": task}]})),
+            item(4, message("assistant", "Fixed")),
+        ];
+        fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+        let (entries, agent) = (log(&path), agent(&path, None));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(entries, [Entry::Prompt("Fix the tests".into()), Entry::Text("Fixed".into())]);
+        assert_eq!(agent.unwrap().name, "Fix the tests");
     }
 
     #[test]

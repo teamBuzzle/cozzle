@@ -503,7 +503,7 @@ impl CozzleApp {
         let at = root.to_path_buf();
         let branches = move || [Some(at.clone()), worktree::origin_of(&at)].map(|dir| ws_git::head_branch(&dir?));
         let seen = branches();
-        let check = move || (branches() == seen).then_some(()).ok_or_else(|| tr("worktree.error.changed").to_owned());
+        let check = move || (branches() == seen).then_some(None).ok_or_else(|| tr("worktree.error.changed").to_owned());
         let worktrees = self.workspaces.iter().filter(|ws| ws.worktree_of.is_some());
         let ran = worktrees.flat_map(|ws| &ws.tabs).filter(|tab| tab.busy).map(|tab| tab.id).collect();
         let done = |this: &mut Self, merged: Result<Value, String>, _: &mut Window, _: &mut Context<Self>| {
@@ -514,16 +514,16 @@ impl CozzleApp {
         self.merge_worktree(root, others, None, check, Closer::User(ran), done, window, cx);
     }
 
-    /// Merges the worktree `root` into its repository and closes it, in the background, right after `check`
-    /// passed there. `others`: also closes the other worktrees of its fan-out, with changes only when it holds
-    /// true, and none but `only` when that is given.
+    /// Merges the worktree `root` into its repository and closes it, in the background, right after `check` passed
+    /// there. It gives the commit that was allowed, or None for the one that is there. `others`: also closes the
+    /// other worktrees of its fan-out, with changes only when it holds true, and none but `only` when that is given.
     #[allow(clippy::too_many_arguments)]
     fn merge_worktree(
         &mut self,
         root: &Path,
         others: Option<bool>,
         only: Option<Vec<PathBuf>>,
-        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        check: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
         by: Closer,
         done: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -542,8 +542,8 @@ impl CozzleApp {
                 (e.path, head)
             };
             let others: Vec<_> = siblings.into_iter().map(with_head).collect();
-            check()?;
-            let Merged::Done { branch } = worktree::merge(&at)? else {
+            let commit = check()?.or_else(|| worktree::head(&at)).ok_or_else(|| tr("worktree.error.no_repo"))?;
+            let Merged::Done { branch } = worktree::merge(&at, &commit)? else {
                 return Ok((MergeStep { branch: None, others, left: Vec::new() }, Vec::new()));
             };
             let is_meant = |path: &PathBuf| only.as_ref().is_none_or(|only| only.contains(path));
@@ -914,6 +914,10 @@ impl CozzleApp {
         let ids = [caller, me].map(|at| self.caller_id(at));
         let by = Caller::now(ids[1]);
         let (args, here) = (args.clone(), self.workspaces[self.caller_workspace(caller)].root.clone());
+        // As for every merge (`conflicts::check_place`).
+        if args.word(1) == Some("merge") && crate::remote::locate(&here).is_some() {
+            return Answer::Now(Err(tr("remote.unsupported").into()));
+        }
         let (asked, at) = (args.clone(), here.clone());
         let card = cx.background_spawn(async move { worktree_card(&asked, &at) });
         cx.spawn_in(window, async move |this, cx| {
@@ -960,7 +964,7 @@ impl CozzleApp {
             let (asked, path, closing) = (args.clone(), card.path.clone(), card.closing.clone());
             let check = move || {
                 let is_same = worktree_card(&asked, &here)?.as_ref() == Some(&card);
-                is_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
+                is_same.then_some(card.head).ok_or_else(|| CHANGED.to_owned())
             };
             args.flags.remove("--yes");
             return self.close_worktree_by(&args, &path, closing, by, check, &reply, window, cx);
@@ -983,7 +987,7 @@ impl CozzleApp {
             let allowed = card.writes.clone().map(|(_, content)| content).unwrap_or_default();
             let check = move || {
                 let is_same = worktree_card(&asked, &here)?.as_ref() == Some(&card) && uncommitted_in(&card.dirty)? == seen;
-                is_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
+                is_same.then_some(card.head).ok_or_else(|| CHANGED.to_owned())
             };
             if args.word(1) == Some("take") {
                 return this.take_by(&args, &origin, into, allowed, check, reply, window, cx);
@@ -1001,7 +1005,7 @@ impl CozzleApp {
         origin: &Path,
         into: PathBuf,
         allowed: String,
-        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        check: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
         reply: &crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1065,7 +1069,7 @@ impl CozzleApp {
     }
 
     /// `worktree merge` or `remove` of `path`, which closes no worktrees but `closing`. `check` runs first in the
-    /// job, once it has its turn.
+    /// job, once it has its turn, and gives the commit that was allowed when there was a card.
     #[allow(clippy::too_many_arguments)]
     fn close_worktree_by(
         &mut self,
@@ -1073,7 +1077,7 @@ impl CozzleApp {
         path: &Path,
         closing: Vec<PathBuf>,
         by: Caller,
-        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        check: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
         reply: &crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1094,7 +1098,7 @@ impl CozzleApp {
         let compare = move || {
             // Before `check`, which then also covers a commit made in between.
             let head = worktree::head(&at);
-            check().map(|()| (head, vec![at]))
+            check().map(|allowed| (allowed.or(head), vec![at]))
         };
         let remove = move |head: &Option<String>, at: &Path| {
             // A commit made since the comparison can be on no branch.
@@ -1386,6 +1390,8 @@ struct Card {
     /// The worktrees that close.
     closing: Vec<PathBuf>,
     lines: Vec<String>,
+    /// The commit of the worktree that is merged or removed, when the card names one.
+    head: Option<String>,
     /// The worktrees with changes that would be thrown away.
     dirty: Vec<PathBuf>,
     /// The user has to decide.
@@ -1413,7 +1419,8 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
         let to = format!("→ {}", target.display());
         let lines = vec![format!("worktree take {branch}"), file.display().to_string(), to, format!("sha256 {content}")];
         let writes = Some((target, content));
-        return Ok(Some(Card { origin, path: file, writes, closing: Vec::new(), lines, dirty: Vec::new(), asks: true }));
+        let (closing, dirty) = (Vec::new(), Vec::new());
+        return Ok(Some(Card { origin, path: file, writes, closing, lines, head: None, dirty, asks: true }));
     }
     let path = pick_worktree(here, &origin, Some(branch))?;
     let closing = if op == "merge" { closed_by_merge(&path, args) } else { vec![path.clone()] };
@@ -1426,32 +1433,37 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
     if op == "remove"
         && if changes(&path)? == 0 { ignored(&path)?.is_empty() && !is_detached } else { !args.has("--yes") }
     {
-        return Ok(Some(Card { origin, path, writes: None, closing, lines: Vec::new(), dirty: Vec::new(), asks: false }));
+        let (lines, dirty) = (Vec::new(), Vec::new());
+        return Ok(Some(Card { origin, path, writes: None, closing, lines, head: None, dirty, asks: false }));
     }
     let mut flags: Vec<&str> = args.flags.keys().map(String::as_str).collect();
     flags.sort_unstable();
     let mut lines = vec![[args.words.join(" "), flags.join(" ")].join(" ").trim().to_owned()];
     // The branch too: a merge goes into it, and it can be switched while the card waits.
-    let head = |path: &Path| {
+    let head = |path: &Path, commit: &str| {
         let (branch, _) = ws_git::head_branch(path).ok_or_else(|| tr("worktree.error.no_repo").to_owned())?;
-        Ok::<_, String>(format!("{branch} {}", super::cli_git::rev(path, "HEAD")?))
+        Ok::<_, String>(format!("{branch} {commit}"))
     };
+    let commit = |path: &Path| super::cli_git::rev(path, "HEAD");
     if op == "merge" {
-        lines.push(format!("→ {} ({})", origin.display(), head(&origin)?));
+        lines.push(format!("→ {} ({})", origin.display(), head(&origin, &commit(&origin)?)?));
     }
     if op == "remove" && is_detached {
         lines.push("detached HEAD: commits without a branch may be lost".to_owned());
     }
-    let mut dirty = Vec::new();
-    for path in &closing {
-        let changes = changes(path)?;
-        lines.push(format!("{} ({}) · {changes}", path.display(), head(path)?));
-        lines.extend(ignored(path)?.into_iter().map(|file| format!("ignored by Git, to the Trash: {file}")));
+    let (mut dirty, mut allowed) = (Vec::new(), None);
+    for at in &closing {
+        let (changes, commit) = (changes(at)?, commit(at)?);
+        lines.push(format!("{} ({}) · {changes}", at.display(), head(at, &commit)?));
+        if *at == path {
+            allowed = Some(commit);
+        }
+        lines.extend(ignored(at)?.into_iter().map(|file| format!("ignored by Git, to the Trash: {file}")));
         if changes > 0 {
-            dirty.push(path.clone());
+            dirty.push(at.clone());
         }
     }
-    Ok(Some(Card { origin, path, writes: None, closing, lines, dirty, asks: true }))
+    Ok(Some(Card { origin, path, writes: None, closing, lines, head: allowed, dirty, asks: true }))
 }
 
 /// A hash over the changes in `worktrees`.

@@ -14,6 +14,7 @@ use std::process::Stdio;
 
 use sha2::Digest as _;
 
+use crate::file_ops;
 use crate::git_ops::{self, NameKind, Op};
 use crate::i18n::{tr, tr_args};
 use crate::safe_dir::SafeDir;
@@ -115,7 +116,7 @@ pub fn unsaved(dir: &Path) -> Option<usize> {
 
 /// The commit HEAD is on.
 pub fn head(dir: &Path) -> Option<String> {
-    ask(dir, &["rev-parse", "--verify", "-q", "HEAD"])
+    ask(dir, &["rev-parse", "--verify", "-q", "HEAD"]).map(|hash| hash.trim().to_owned())
 }
 
 /// Puts a detached HEAD on a new branch with a free name, `worktree-<short hash>`, and returns the name.
@@ -456,7 +457,7 @@ impl Taking {
             hash.update(&buffer[..read]);
             file.write_all(&buffer[..read]).map_err(text)?;
         }
-        let content = hex(&crate::file_ops::file_digest(&hash.finalize()));
+        let content = file_ops::hex(&file_ops::file_digest(&hash.finalize()));
         if self.allowed.as_ref().is_some_and(|allowed| *allowed != content) {
             return Err(CHANGED.into());
         }
@@ -470,10 +471,6 @@ impl Taking {
         }
         folder.rename(part, name).map_err(text)
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The folder of the file `rel` below `root`, reached through no link. `makes` the folders that are missing.
@@ -568,7 +565,7 @@ pub fn check_closable(worktree: &Path) -> Result<(), String> {
 /// One with ignored files goes to the Trash too: `git worktree remove` would delete them for good. True when
 /// it did. When the Trash does not take it, it stays.
 pub fn remove(worktree: &Path, discard: bool) -> Result<bool, String> {
-    remove_with(worktree, discard, crate::file_ops::trash)
+    remove_with(worktree, discard, file_ops::trash)
 }
 
 fn remove_with(
@@ -603,9 +600,9 @@ pub enum Merged {
     Conflict,
 }
 
-/// Merges the worktree's branch into the branch checked out in its repository. Does not start with uncommitted
-/// changes, and closes nothing.
-pub fn merge(worktree: &Path) -> Result<Merged, String> {
+/// Merges `commit` of the worktree's branch into the branch checked out in its repository, and nothing that came
+/// after it. Does not start with uncommitted changes, and closes nothing.
+pub fn merge(worktree: &Path, commit: &str) -> Result<Merged, String> {
     let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
     let branch = match ws_git::head_branch(worktree) {
         Some((name, false)) => name,
@@ -614,7 +611,8 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
     if changes(worktree).ok_or_else(|| tr("worktree.error.no_repo"))? > 0 {
         return Err(tr("worktree.error.dirty").into());
     }
-    let (result, _) = crate::conflicts::run(&origin, &Op::Merge(branch.clone()));
+    let op = crate::git_guard::merge_of_branch(&origin, branch.clone(), commit.to_owned())?;
+    let (result, _) = crate::conflicts::run(&origin, &op);
     if let Err(error) = result {
         return if crate::conflicts::load(&origin).active() {
             Ok(Merged::Conflict)
@@ -623,7 +621,7 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
         };
     }
     // With `--squash` or `--no-commit` in the user's config, git ends well without a merge.
-    if !git_ops::merged(&origin, &format!("refs/heads/{branch}")) {
+    if !git_ops::merged(&origin, commit) {
         return Err(tr("worktree.error.unfinished").into());
     }
     Ok(Merged::Done { branch })
@@ -839,7 +837,7 @@ mod tests {
         let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
         let (rel, source, target) = ("folder/a.txt", dir.join("folder/a.txt"), repo.work.join("folder/a.txt"));
         fs::write(&source, "allowed\n").expect("writes");
-        let allowed = hex(&crate::file_ops::digest(&source, Some(1 << 20)).expect("reads"));
+        let allowed = file_ops::hex(&file_ops::digest(&source, Some(1 << 20)).expect("reads"));
         let look = || look_to_take(&dir, &repo.work, rel).expect("clean").only(allowed.clone());
         let is_untouched = || {
             let names: Vec<_> = fs::read_dir(repo.work.join("folder")).expect("there").map(|e| e.expect("reads").file_name()).collect();
@@ -958,6 +956,32 @@ mod tests {
         assert_eq!(left, std::slice::from_ref(&away));
         fs::rename(&unplugged, &away).expect("moves back");
         assert_eq!(changes(&away), Some(0), "it is still a worktree");
+    }
+
+    /// The commit that is there.
+    fn merge(dir: &Path) -> Result<Merged, String> {
+        super::merge(dir, &head(dir).expect("a commit"))
+    }
+
+    #[test]
+    fn a_merge_brings_only_the_commit_that_was_allowed() {
+        let repo = crate::app::test_ui::Repo::new("wt-only");
+        repo.commit("a.txt", "a\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("goes-on"), None).expect("makes");
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "work"]);
+        let allowed = head(&dir).expect("a commit");
+        fs::write(dir.join("late.txt"), "late\n").expect("writes");
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "late"]);
+        repo.commit("b.txt", "b\n", "here");
+        assert_eq!(super::merge(&dir, &allowed), Ok(Merged::Done { branch: "goes-on".into() }));
+        let made = ask(&repo.work, &["log", "-1", "--format=%P %s"]).expect("a merge");
+        assert!(made.trim().ends_with(&format!("{allowed} Merge branch 'goes-on'")), "{made}");
+        assert!(!repo.work.join("late.txt").exists());
+        // What came later is in the worktree and its branch only.
+        assert_eq!(close_merged(&dir, "goes-on"), Err(tr("worktree.error.changed").into()));
+        assert!(dir.join("late.txt").is_file());
+        git(&repo.work, &["cat-file", "-e", "refs/heads/goes-on:late.txt"]);
     }
 
     /// A program can leave the branch while the hooks of the merge run, or commit right after it.

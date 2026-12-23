@@ -145,6 +145,11 @@ impl GraphView {
         if self.busy.is_some() {
             return;
         }
+        if let Err(error) = conflicts::check_local(&self.root) {
+            self.conflict.confirm_abort = false;
+            self.notice = Some(Err(error));
+            return cx.notify();
+        }
         self.busy = Some(label.clone());
         self.notice = None;
         self.conflict.confirm_abort = false;
@@ -244,7 +249,9 @@ impl GraphView {
             cx,
         );
         // 다시 만들 명령은 알림 대신 한 줄로 남긴다(성공 알림이 덮지 않게 뒤에서 바꾼다).
-        self.conflict.hint = Some(tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+        if self.busy.is_some() {
+            self.conflict.hint = Some(tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+        }
     }
 
     fn step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -1081,6 +1088,42 @@ mod ui_tests {
         let hint = cx.update(|cx| w.1.read(cx).conflict.hint.clone());
         assert!(hint.is_some_and(|h| h.contains(command)));
         repo.git_may_fail(&["merge", "--abort"]);
+    }
+
+    #[gpui_kit::test]
+    fn what_merges_is_refused_on_a_server_with_a_notice(cx: &mut TestAppContext) {
+        use crate::git_ops::{Op, PullMode};
+        let repo = two_commits("graph-server");
+        let w = open_graph(cx, &repo);
+        let target = crate::remote::Target::parse("me@server.invalid:/srv/app").expect("a target");
+        let root = target.root().expect("a runtime folder");
+        for op in [Op::Merge("side".into()), Op::Rebase("side".into()), Op::Pull(PullMode::Merge), Op::Pop] {
+            let root = root.clone();
+            with_view(cx, &w, move |v, _, cx| {
+                // Only while the action starts: the view would ask the server for its commits.
+                let own = std::mem::replace(&mut v.root, root);
+                let ((), programs) = crate::background::programs_of(|| v.run_op(op.clone(), "an action".into(), cx));
+                v.root = own;
+                assert!(programs.is_empty() && v.busy.is_none(), "{op:?}: {programs:?}");
+                assert_eq!(v.notice.take(), Some(Err(tr("remote.unsupported").to_owned())), "{op:?}");
+            });
+        }
+        type Press = fn(&mut super::GraphView, &mut gpui_kit::Context<super::GraphView>);
+        let buttons: [(&str, Press); 3] = [
+            ("take a side", |v, cx| v.take("a.txt", Choice::Ours, cx)),
+            ("take the lockfile", |v, cx| v.take_lockfile("Cargo.lock", "cargo update", cx)),
+            ("undo", |v, cx| v.undo_auto("a.txt", cx)),
+        ];
+        for (name, press) in buttons {
+            let root = root.clone();
+            with_view(cx, &w, move |v, _, cx| {
+                let own = std::mem::replace(&mut v.root, root);
+                let ((), programs) = crate::background::programs_of(|| press(v, cx));
+                v.root = own;
+                assert!(programs.is_empty() && v.busy.is_none() && v.conflict.hint.is_none(), "{name}: {programs:?}");
+                assert_eq!(v.notice.take(), Some(Err(tr("remote.unsupported").to_owned())), "{name}");
+            });
+        }
     }
 
     /// Adjacent lines changed on each side: git stops, the app solves it, and undo brings the markers back.

@@ -228,7 +228,9 @@ impl Job {
         }
     }
 
-    fn run(self, root: &Path, changes: &[Change], push: Option<&Push>) -> Result<String, String> {
+    /// `seen`: what the user allowed. A commit is taken from there, not looked up by its name again.
+    fn run(self, root: &Path, changes: &[Change], seen: Option<&Seen>) -> Result<String, String> {
+        let push = seen.and_then(|seen| seen.push.as_ref());
         match self {
             Job::Op(op) => {
                 let new = match &op {
@@ -245,7 +247,29 @@ impl Job {
                 if let Some(push) = push {
                     return push.run(root);
                 }
-                conflicts::run(root, &op).0
+                let Some(allowed) = seen.and_then(|seen| seen.subject.as_deref()) else {
+                    return conflicts::run(root, &op).0;
+                };
+                let made = match &op {
+                    // A conflict keeps the stash, as in Git.
+                    Op::Pop | Op::StashPop(_) => {
+                        let (done, _) = match &op {
+                            Op::Pop => conflicts::apply(root, allowed),
+                            _ => conflicts::run(root, &Op::StashApply(allowed.to_owned())),
+                        };
+                        let out = done?;
+                        return drop_stash(root, allowed).map(|_| out);
+                    }
+                    Op::StashDrop(_) => return drop_stash(root, allowed),
+                    Op::DeleteBranch { name, force: true } => return delete_branch(root, name, allowed),
+                    Op::BranchAt { name, .. } => Some(format!("refs/heads/{name}")),
+                    _ => None,
+                };
+                let out = conflicts::run(root, &crate::git_guard::only(root, op, allowed)?).0?;
+                if let Some(made) = made {
+                    put_on(root, &made, allowed)?;
+                }
+                Ok(out)
             }
             Job::Stage(_) => scm::stage(root, changes),
             Job::Unstage(_) => scm::unstage(root, changes),
@@ -282,6 +306,52 @@ impl Job {
         }
     }
 }
+
+/// Puts the branch `made`, which Git made by a name so that it follows what it should, on the `allowed` commit.
+fn put_on(root: &Path, made: &str, allowed: &str) -> Result<(), String> {
+    let (now, commit) = (rev(root, made)?, rev(root, &format!("{allowed}^{{commit}}"))?);
+    if now == commit {
+        return Ok(());
+    }
+    let mut git = crate::workspace::git_at(root);
+    git_ops::finish(git.args(["update-ref", made, &commit, &now]).output()).map(|_| ())
+}
+
+/// Takes the stash `allowed` out of the list. Git goes by its place there, which can hold another one by then.
+fn drop_stash(root: &Path, allowed: &str) -> Result<String, String> {
+    let place = crate::as_shown::stash(root, allowed)?;
+    let out = git_ops::run(root, &Op::StashDrop(place))?;
+    let message = |gone: &str| git_ops::message(root, gone).and_then(|text| text.lines().next().map(str::to_owned));
+    bring_back(root, &out, allowed, |gone| {
+        ["stash", "store", "-m", &message(gone).unwrap_or_default(), gone].map(str::to_owned).into()
+    })
+}
+
+/// Deletes the branch `name`, merged or not, that is at the commit `allowed`.
+fn delete_branch(root: &Path, name: &str, allowed: &str) -> Result<String, String> {
+    let mut git = crate::workspace::git_at(root);
+    // Git names the commit in full then.
+    git.args(["-c", &format!("core.abbrev={}", allowed.len())]);
+    git.args(Op::DeleteBranch { name: name.to_owned(), force: true }.args()?);
+    let out = git_ops::finish(git.output())?;
+    bring_back(root, &out, allowed, |gone| ["branch", "--no-track", "--", name, gone].map(str::to_owned).into())
+}
+
+/// `out` of a Git that took something away and named its commit. When that is not the `allowed` one, runs Git with what
+/// `restore` gives for it, and fails. In another language only the words around the commit differ.
+fn bring_back(root: &Path, out: &str, allowed: &str, restore: impl Fn(&str) -> Vec<String>) -> Result<String, String> {
+    let is_commit = |word: &&str| word.len() == allowed.len() && word.bytes().all(|b| b.is_ascii_hexdigit());
+    // The last one: a branch can be called like a commit, and its name comes first.
+    let gone = out.split(|c: char| !c.is_ascii_alphanumeric()).rfind(is_commit);
+    let Some(gone) = gone.filter(|gone| *gone != allowed) else {
+        return Ok(out.to_owned());
+    };
+    let back = git_ops::finish(crate::workspace::git_at(root).args(restore(gone)).output());
+    Err(back.map_or_else(|error| format!("{MOVED}; it took {gone}, which could not be put back: {error}"), |_| MOVED.into()))
+}
+
+/// The answer when something is no longer what the card showed.
+const MOVED: &str = "the repository changed while the user was asked; try again";
 
 /// The output of a sync that pulled something and has not pushed.
 const PULLED: &str = "pulled; the push asks the user again";
@@ -714,6 +784,14 @@ impl CozzleApp {
             Ok(job) => job,
             Err(error) => return Answer::Now(Err(error)),
         };
+        let place = match &job {
+            Job::Op(op) => conflicts::check_place(&ws, op),
+            Job::Step(_) | Job::Take(..) | Job::Resolved(_) => conflicts::check_local(&ws),
+            _ => Ok(()),
+        };
+        if let Err(error) = place {
+            return Answer::Now(Err(error));
+        }
         let caller = Caller::now(self.caller_id(me));
         let agent = self.asker(caller.tab(), cx);
         // The exact words, as the user would type them.
@@ -820,7 +898,7 @@ impl CozzleApp {
         let work = move |root: &Path| {
             let done = (|| {
                 let changes = if job == Job::Init { Vec::new() } else { look_again(root, &job, approved.as_ref())? };
-                job.run(root, &changes, approved.as_ref().and_then(|seen| seen.push.as_ref()))
+                job.run(root, &changes, approved.as_ref())
             })();
             let stopped = conflict_json(root);
             let stopped = Some(stopped).filter(|s| s["files"].as_array().is_some_and(|f| !f.is_empty()));
@@ -842,7 +920,7 @@ impl CozzleApp {
 fn look_again(root: &Path, job: &Job, approved: Option<&Seen>) -> Result<Vec<Change>, String> {
     let (changes, now) = look(root, job)?;
     match approved {
-        Some(seen) if *seen != now => Err("the repository changed while the user was asked; try again".into()),
+        Some(seen) if *seen != now => Err(MOVED.into()),
         _ => Ok(changes),
     }
 }
@@ -939,6 +1017,111 @@ mod tests {
         std::fs::write(&todo, "exec make two\n").expect("writes");
         assert!(super::look_again(&repo.work, &step, Some(&seen)).unwrap_err().contains("changed"));
         run(&["rebase", "--abort"]);
+    }
+
+    /// A name can stand for another commit by the time Git reads it.
+    #[test]
+    fn a_command_acts_on_the_commit_that_was_allowed() {
+        let repo = crate::app::test_ui::Repo::new("cli-git-allowed");
+        let run = |args: &[&str]| repo.git_ok(args).unwrap_or_else(|| panic!("{args:?}"));
+        run(&["config", "branch.autoSetupMerge", "true"]);
+        repo.commit("a.txt", "one\n", "first");
+        run(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "allowed\n", "allowed");
+        let allowed = run(&["rev-parse", "HEAD"]);
+        repo.commit("c.txt", "late\n", "late");
+        let late = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "-q", "-c", "here", "main"]);
+        repo.commit("d.txt", "here\n", "here");
+        let here = run(&["rev-parse", "HEAD"]);
+        let move_to = |hash: &str| {
+            for name in ["refs/heads/side", "refs/remotes/origin/side"] {
+                run(&["update-ref", name, hash]);
+            }
+        };
+        for (line, made) in [
+            ("git merge side", "HEAD"),
+            ("git merge origin/side", "HEAD"),
+            ("git rebase side", "HEAD"),
+            ("git cherry-pick side", "HEAD"),
+            ("git reset side --mode hard", "HEAD"),
+            ("git switch side --detach", "HEAD"),
+            ("git tag made --at side", "refs/tags/made"),
+            ("git branch made --at origin/side", "refs/heads/made"),
+        ] {
+            run(&["switch", "-q", "-C", "here", &here]);
+            move_to(&allowed);
+            let job = job(line).expect("parses");
+            let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+            move_to(&late);
+            job.run(&repo.work, &changes, Some(&seen)).expect(line);
+            let files = run(&["ls-tree", "--name-only", made]);
+            assert!(files.contains("b.txt") && !files.contains("c.txt"), "{line}: {files}");
+            let message = match line {
+                "git merge side" => "Merge branch 'side' into here",
+                "git merge origin/side" => "Merge remote-tracking branch 'origin/side' into here",
+                _ => continue,
+            };
+            assert_eq!(run(&["log", "-1", "--format=%s"]), message);
+        }
+        assert_eq!(run(&["for-each-ref", "--format=%(upstream:short)", "refs/heads/made"]), "origin/side");
+        // The newest stash is at the same place as the one before it was.
+        let stash = |text: &str| {
+            std::fs::write(repo.work.join("a.txt"), text).expect("writes");
+            run(&["stash", "-q"]);
+        };
+        stash("allowed\n");
+        let job = job("git stash apply stash@{0}").expect("parses");
+        let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+        stash("late\n");
+        job.run(&repo.work, &changes, Some(&seen)).expect("applies");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).expect("reads"), "allowed\n");
+    }
+
+    /// Git takes a stash by its place and a branch by its name, and says afterwards what it took.
+    #[test]
+    fn what_was_not_allowed_to_go_comes_back() {
+        let repo = crate::app::test_ui::Repo::new("cli-git-back");
+        let run = |args: &[&str]| repo.git_ok(args).unwrap_or_else(|| panic!("{args:?}"));
+        repo.commit("a.txt", "one\n", "first");
+        let stash = |text: &str| {
+            std::fs::write(repo.work.join("a.txt"), text).expect("writes");
+            run(&["stash", "-q"]);
+            run(&["rev-parse", "stash@{0}"])
+        };
+        let list = || run(&["stash", "list", "--format=%H"]);
+        let text = || std::fs::read_to_string(repo.work.join("a.txt")).expect("reads");
+        for (line, after) in [("git stash drop stash@{0}", "one\n"), ("git stash pop stash@{0}", "allowed\n"), ("git stash pop", "allowed\n")] {
+            let allowed = stash("allowed\n");
+            let job = job(line).expect("parses");
+            let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+            assert_eq!(seen.subject.as_ref(), Some(&allowed));
+            let late = stash("late\n");
+            job.run(&repo.work, &changes, Some(&seen)).expect(line);
+            assert_eq!((list(), text().as_str()), (late, after), "{line}");
+            run(&["stash", "clear"]);
+            run(&["checkout", "-q", "--", "a.txt"]);
+        }
+        // Another one took its place at the last moment.
+        let (allowed, late) = (stash("allowed\n"), stash("late\n"));
+        let out = run(&["stash", "drop", "stash@{0}"]);
+        let restore = |gone: &str| ["stash", "store", "-m", "late", gone].map(str::to_owned).into();
+        assert_eq!(super::bring_back(&repo.work, &out, &allowed, restore), Err(super::MOVED.to_owned()));
+        assert_eq!(list(), format!("{late}\n{allowed}"));
+        assert_eq!(super::bring_back(&repo.work, &out, &late, restore), Ok(out.clone()));
+        // A branch that went on after the card.
+        run(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "allowed\n", "allowed");
+        run(&["switch", "-q", "main"]);
+        let job = || job("git delete-branch side --force").expect("parses");
+        let (changes, seen) = super::look(&repo.work, &job()).expect("reads");
+        let later = run(&["commit-tree", "side^{tree}", "-p", "side", "-m", "late"]);
+        run(&["update-ref", "refs/heads/side", &later]);
+        assert_eq!(job().run(&repo.work, &changes, Some(&seen)), Err(super::MOVED.to_owned()));
+        assert_eq!(run(&["rev-parse", "refs/heads/side"]), later);
+        let (changes, seen) = super::look(&repo.work, &job()).expect("reads");
+        job().run(&repo.work, &changes, Some(&seen)).expect("deletes what was allowed");
+        assert!(repo.git_ok(&["rev-parse", "--verify", "-q", "refs/heads/side"]).is_none());
     }
 
     #[test]
@@ -1071,6 +1254,42 @@ mod ui_tests {
         let log = git(&app, cx, tab, &["log"], None).expect("reads");
         assert_eq!(log[0]["subject"], "second change");
         assert!(app.read(cx, |a, _| a.alerts.iter().any(|a| a.body.contains("git commit"))));
+    }
+
+    #[gpui_kit::test]
+    fn what_merges_or_settles_is_refused_on_a_server_before_the_card(cx: &mut TestAppContext) {
+        let (_repo, app, tab) = open(cx, "cli-git-server");
+        let target = crate::remote::Target::parse("me@server.invalid:/srv/app").expect("a target");
+        let root = target.root().expect("a runtime folder");
+        for line in [
+            "git merge side",
+            "git rebase side",
+            "git cherry-pick side",
+            "git revert HEAD",
+            "git stash pop",
+            "git pull --mode merge",
+            "git pull --mode rebase",
+            "git continue",
+            "git skip",
+            "git abort",
+            "git resolve a.txt --with ours",
+            "git resolved a.txt",
+            "worktree merge side",
+        ] {
+            let (tx, rx) = smol::channel::unbounded();
+            let args = line.split(' ').map(str::to_owned).collect();
+            app.act(cx, |a, window, cx| {
+                let tab_key = Some(a.workspaces[0].tabs[0].input_key.clone());
+                let request = crate::ipc::Request { args, tab: Some(tab), term: None, secret: None, scope: None, tab_key };
+                // Only while the command starts: the window would ask the server for its files.
+                let own = std::mem::replace(&mut a.workspaces[0].root, root.clone());
+                let ((), programs) = crate::background::programs_of(|| a.handle_command(request, tx, window, cx));
+                a.workspaces[0].root = own;
+                assert!(programs.is_empty() && a.asks.is_empty(), "{line}: {programs:?}");
+            });
+            let answer = rx.try_recv().unwrap_or_else(|_| panic!("{line} is not answered at once"));
+            assert_eq!(answer, Err(crate::i18n::tr("remote.unsupported").to_owned()), "{line}");
+        }
     }
 
     #[gpui_kit::test]
