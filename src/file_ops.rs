@@ -140,7 +140,8 @@ pub fn copy_checked(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String
 
 /// Copies `from` to `to`, which is free, if the copy holds what the `digest` `allowed` stands for. Both are real
 /// paths (`real_place`), so a link that took the place of a folder since then is not followed. On an error nothing
-/// is left there. Slow for much content, so never call it on the UI thread.
+/// is left there. Slow for much content, so never call it on the UI thread. The copy itself goes by path: only the
+/// system's own copy keeps the attributes of a file, and it takes nothing else.
 pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     let (folder, name) = open_parent(to)?;
@@ -357,7 +358,8 @@ pub fn content_id(bytes: &[u8]) -> String {
 }
 
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
-/// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
+/// anything but files and folders. Without, a link counts by its target. Reads all of it, however large, so never call
+/// it on the UI thread.
 pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     walk(path, None, max_bytes)
 }
@@ -366,7 +368,6 @@ pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
 fn walk(path: &Path, to: Option<&Path>, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     use sha2::Digest as _;
     const MAX_ENTRIES: usize = 100_000;
-    const HUGE: u64 = 64 << 20;
     const TOO_MUCH: &str = "too large to check";
     struct Left(Option<u64>, usize);
     fn add(hash: &mut sha2::Sha256, path: &Path, to: Option<&Path>, left: &mut Left) -> Result<(), String> {
@@ -400,12 +401,6 @@ fn walk(path: &Path, to: Option<&Path>, max_bytes: Option<u64>) -> Result<Vec<u8
                 add(hash, &entry.path(), to.map(|to| to.join(&name)).as_deref(), left)?;
             }
         } else if meta.is_file() {
-            if left.0.is_none() && meta.len() > HUGE {
-                // A copy has a time of its own.
-                let time = fs::symlink_metadata(path).map_err(text)?.modified();
-                part(b"h", format!("{} {time:?}", meta.len()).as_bytes());
-                return Ok(());
-            }
             // Hashed apart, so its length does not have to be known first.
             let (mut file, mut own, mut buffer) = (fs::File::open(counted).map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
             loop {
@@ -625,13 +620,6 @@ mod tests {
         let dir = root.join("dir");
         let allowed = digest(&dir, None).expect("reads");
         assert_eq!(copy_only(&dir, &dir.join("deep/dir"), &allowed), Err(tr("app.files.into_itself").into()));
-        // One that counts by its size and time, which is another for the copy.
-        let huge = fs::File::create(root.join("huge")).expect("makes");
-        huge.set_len(65 << 20).expect("grows");
-        huge.set_modified(std::time::UNIX_EPOCH).expect("sets");
-        let allowed = digest(&root.join("huge"), None).expect("reads");
-        copy_only(&root.join("huge"), &root.join("to/huge"), &allowed).expect("copies");
-        fs::remove_file(root.join("to/huge")).expect("removes");
         // The folder leads somewhere else by now.
         #[cfg(unix)]
         {
@@ -641,6 +629,23 @@ mod tests {
             assert!(copy_only(&root.join("a.txt"), &root.join("to/a.txt"), &allowed).is_err());
             assert!(is_empty("other"));
         }
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    #[test]
+    fn a_large_file_counts_by_its_content_too() {
+        use std::io::Write as _;
+        let root = temp();
+        let (from, to) = (root.join("large"), root.join("copy"));
+        let mut large = fs::File::create(&from).expect("makes");
+        large.set_len(65 << 20).expect("grows");
+        large.set_modified(std::time::UNIX_EPOCH).expect("sets");
+        let allowed = digest(&from, None).expect("reads");
+        // The same size and time.
+        large.write_all(b"another").expect("writes");
+        large.set_modified(std::time::UNIX_EPOCH).expect("sets");
+        assert_eq!(copy_only(&from, &to, &allowed), Err(CHANGED.to_owned()));
+        assert!(!to.exists());
         fs::remove_dir_all(root).expect("removes");
     }
 
