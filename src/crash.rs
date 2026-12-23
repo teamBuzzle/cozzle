@@ -9,6 +9,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Reports kept in the folder; older ones are removed at app launch.
@@ -95,6 +97,12 @@ pub fn write_report(kind: &str, body: &str) -> Option<PathBuf> {
     file.write_all(text.as_bytes()).ok()?;
     let _ = file.sync_all();
     Some(path)
+}
+
+/// `write_report` for the UI thread, which must not wait for the disk.
+#[cfg(target_os = "macos")]
+pub fn write_report_in_background(kind: &'static str, body: String) -> std::io::Result<JoinHandle<Option<PathBuf>>> {
+    std::thread::Builder::new().name("cozzle-report".into()).spawn(move || write_report(kind, &body))
 }
 
 fn header(kind: &str, secs: u64, process: &str) -> String {
@@ -298,6 +306,12 @@ mod tests {
         let written = write_report("hang", "body\n").unwrap();
         assert!(std::fs::read_to_string(&written).unwrap().ends_with("process: app\nbody\n"));
         assert_eq!(take_new().unwrap().0, 1);
+        #[cfg(target_os = "macos")]
+        {
+            let writer = write_report_in_background("hang", "from the UI thread\n".into()).unwrap();
+            let written = writer.join().unwrap().unwrap();
+            assert!(std::fs::read_to_string(written).unwrap().ends_with("process: app\nfrom the UI thread\n"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
