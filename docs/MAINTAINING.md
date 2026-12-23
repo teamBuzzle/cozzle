@@ -16,6 +16,8 @@ For team members. cozzle leans on three things that move fast: the pre-1.0 UI cr
 | Before a push | `scripts/check-push.sh` | Clippy as in CI, tests in the dev profile |
 | Before a merge | `cargo build --release` and `cargo test --release`; CI runs the same tests on macOS, Linux and Windows | release, as shipped |
 
+- Rust is not pinned, so that a new version shows its warnings in CI, at the latest in the weekly run. `scripts/check-push.sh` says so when a newer stable Rust is out than the one it used, because CI may then refuse what passed.
+- A change to code that mentions the Chromium engine is also linted with it, as CI does on macOS. That needs no engine files.
 - The checks in `scripts/check-push.sh` build incrementally (`CARGO_INCREMENTAL=1`), so a second run compiles only what changed.
 - A test that passes in one profile and fails in the other is a bug. Fix it; do not skip it.
 - Debug builds read test hooks from the environment (`COZZLE_TEST_INPUT`, `COZZLE_KEYCHAIN_SERVICE` and others); release builds do not contain them. Tests use stand-ins for the Keychain and the settings folder in both profiles.

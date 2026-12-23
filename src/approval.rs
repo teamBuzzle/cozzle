@@ -118,6 +118,14 @@ impl Caller {
     }
 }
 
+/// Records `event` for the command that asked, or without one for the user.
+pub(super) fn record_for(by: Option<&Caller>, root: Option<&Path>, event: &str, detail: Value) {
+    match by {
+        Some(by) => by.record(root, event, detail),
+        None => crate::audit::event(root, event, detail),
+    }
+}
+
 impl CozzleApp {
     /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from.
     pub(super) fn receive_outside_ask(

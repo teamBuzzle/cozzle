@@ -135,6 +135,8 @@ mod pty_proto;
 // 앱은 환경 변수 이름만 쓰고, 나머지는 cozzle-cli가 쓴다.
 #[allow(dead_code)]
 mod rebase_todo;
+#[cfg(target_os = "windows")]
+mod recycle_win;
 mod remote;
 mod remote_fs;
 mod scm;

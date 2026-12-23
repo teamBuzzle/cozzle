@@ -4819,6 +4819,47 @@ pub fn install_focus_guard() {
         // SAFETY: 원래 메서드와 같은 (self, _cmd, id) -> BOOL 모양이다.
         unsafe { method.set_implementation(std::mem::transmute::<MakeFirstResponder, Imp>(ours)) }
     });
+    install_front_guard();
+}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// While `keep_focus` runs in an app that is not in front.
+    static STAY_BEHIND: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The web view library brings the app to the front for every web view it makes. Doing that and taking it back at once
+/// did not always work, and the user's keys went to cozzle. While `STAY_BEHIND` is set the app now ignores it.
+#[cfg(target_os = "macos")]
+fn install_front_guard() {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{class, msg_send, sel};
+    unsafe extern "C-unwind" fn activate(app: &AnyObject, _: Sel) {
+        if !STAY_BEHIND.get() {
+            // SAFETY: added only when the superclass has it.
+            unsafe { msg_send![super(app, class!(NSApplication)), activate] }
+        }
+    }
+    unsafe extern "C-unwind" fn activate_ignoring(app: &AnyObject, _: Sel, others: Bool) {
+        if !STAY_BEHIND.get() {
+            // SAFETY: as above.
+            unsafe { msg_send![super(app, class!(NSApplication)), activateIgnoringOtherApps: others] }
+        }
+    }
+    let Some(class) = AnyClass::get(c"GPUIApplication") else {
+        return;
+    };
+    let class = class as *const AnyClass as *mut AnyClass;
+    // SAFETY: main thread; each function has the shape its type string says. gpui's class has neither method itself.
+    unsafe {
+        // macOS 14 and later.
+        if class!(NSApplication).instance_method(sel!(activate)).is_some() {
+            let ours = std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel), Imp>(activate);
+            objc2::ffi::class_addMethod(class, sel!(activate), ours, c"v@:".as_ptr());
+        }
+        let ours = std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(activate_ignoring);
+        objc2::ffi::class_addMethod(class, sel!(activateIgnoringOtherApps:), ours, c"v@:B".as_ptr());
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -5279,10 +5320,10 @@ pub fn app_view(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NS
     unsafe { objc2::rc::Retained::retain(handle.ns_view.as_ptr().cast()) }
 }
 
-/// 웹뷰를 만들거나 숨기는 동안 바뀐 키 입력 자리와 앞에 선 앱을 되돌린다. wry는 웹뷰를 만들 때마다
-/// 앱을 앞으로 올리고(activate), WKWebView가 창의 first responder를 가져갈 수 있다. 뒤에서 여는 탭이
-/// 사용자가 치던 곳(다른 앱 포함)을 빼앗지 않게 그 전 상태로 돌린다. 키 입력이 `page` 안에 있었으면
-/// 그 페이지가 숨으며 내놓는 것이라 되돌리지 않는다.
+/// 웹뷰를 만들거나 숨기는 동안 바뀐 키 입력 자리를 되돌리고, 앱이 앞으로 나오지 않게 한다(`install_front_guard`).
+/// WKWebView가 창의 first responder를 가져갈 수 있다. 뒤에서 여는 탭이 사용자가 치던 곳(다른 앱 포함)을
+/// 빼앗지 않게 그 전 상태로 돌린다. 키 입력이 `page` 안에 있었으면 그 페이지가 숨으며 내놓는 것이라 되돌리지
+/// 않는다.
 #[cfg(target_os = "macos")]
 fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T) -> T {
     use objc2_app_kit::NSApplication;
@@ -5299,7 +5340,9 @@ fn keep_focus<T>(page: Option<&objc2_app_kit::NSView>, make: impl FnOnce() -> T)
             (w, responder)
         })
         .collect();
+    let was_behind = STAY_BEHIND.replace(!active);
     let made = make();
+    STAY_BEHIND.set(was_behind);
     let _allow = AllowFocus::new();
     let inside = |responder: &objc2_app_kit::NSResponder| {
         page.is_some_and(|page| {

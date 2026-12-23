@@ -573,12 +573,6 @@ impl Workspace {
         Some(ws)
     }
 
-    /// 저장소 상태를 지금 바로 읽는다. CLI처럼 기다려도 되는 곳에서만 부른다.
-    pub fn refresh_git(&mut self) {
-        self.repos = repos(&self.root);
-        self.repos_stale = false;
-    }
-
     pub fn toggle_dir(&mut self, path: &Path) {
         if !self.expanded.remove(path) {
             self.expanded.insert(path.to_path_buf());
@@ -771,7 +765,7 @@ pub fn git_at(dir: &Path) -> Command {
 ///
 /// Full protection needs git 2.45.
 pub fn quiet_git(dir: &Path) -> Command {
-    let mut command = git_at(dir);
+    let mut command = git_in_repo(dir);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -816,9 +810,6 @@ pub fn quiet_git(dir: &Path) -> Command {
     for pair in FIXED {
         command.args(["-c", pair]);
     }
-    if in_outer_repo(dir) {
-        command.args(["-c", "safe.bareRepository=explicit"]);
-    }
     let Some(programs) = config_programs(dir) else {
         // Not a setting, so git stops with this text.
         command.args(["-c", "cozzle could not read which programs the repository config names"]);
@@ -838,9 +829,19 @@ pub fn quiet_git(dir: &Path) -> Command {
     command
 }
 
+/// Git that takes no folder among the files of a repository for a repository of its own.
+fn git_in_repo(dir: &Path) -> Command {
+    let mut command = git_at(dir);
+    if in_outer_repo(dir) {
+        command.args(["-c", "safe.bareRepository=explicit"]);
+    }
+    command
+}
+
 /// Whether `dir` lies in the files of a repository. A folder there that only looks like a bare repository is
 /// content of it, and its config must not be read. A bare repository of its own, or the one that `.git`
-/// points to, still works. On a server this cannot be seen, so it counts as one that does.
+/// points to, still works, but not a folder in a worktree that was put into that repository's git folder. On a
+/// server this cannot be seen, so it counts as one that does.
 fn in_outer_repo(dir: &Path) -> bool {
     if crate::remote::locate(dir).is_some() {
         return true;
@@ -848,7 +849,9 @@ fn in_outer_repo(dir: &Path) -> bool {
     let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let Some(dot_git) = dot_git(&real) else { return false };
     let Some((git_dir, common)) = git_dirs(&dot_git) else { return true };
-    ![git_dir, common].iter().any(|d| dunce::canonicalize(d).is_ok_and(|d| real.starts_with(d)))
+    let top = dot_git.parent().unwrap_or(&dot_git);
+    let is_opened = |d: PathBuf| real.starts_with(&d) && !top.starts_with(&d);
+    ![git_dir, common].iter().any(|d| dunce::canonicalize(d).is_ok_and(is_opened))
 }
 
 /// The nearest `.git` from `dir` up.
@@ -967,10 +970,10 @@ fn remote_programs(dir: &Path) -> Option<Programs> {
     Some(names)
 }
 
-/// Asks git, which follows includes. Reading config runs nothing. The whole list is read, because a pattern
+/// Asks git, which follows includes, but reads no config among the repository's files. Reading runs nothing. The whole list is read, because a pattern
 /// given to git does not match names that are no text in the user's language setting.
 fn read_programs(dir: &Path) -> Option<Programs> {
-    let output = git_at(dir)
+    let output = git_in_repo(dir)
         .args(["config", "-z", "--name-only", "--list"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
@@ -1649,6 +1652,36 @@ mod tests {
         assert!(git(&root.join(".bare"), &["rev-parse", "--absolute-git-dir"]).is_some());
     }
 
+    /// A worktree can lie in the git folder of its repository. What is in it are files all the same.
+    #[test]
+    fn a_worktree_in_the_git_folder_holds_no_repository_of_its_own() {
+        let named = Named::new("nested");
+        let bare = named.dir.join("proj.git");
+        git_result(&named.dir, &["clone", "-q", "--bare", "r", "proj.git"]).expect("clones");
+        for (opened, git_dir) in [(&bare, bare.clone()), (&named.repo, named.repo.join(".git"))] {
+            let tree = git_dir.join("wt");
+            git_result(opened, &["worktree", "add", "-q", "-b", "side", &tree.display().to_string()]).expect("adds");
+            let inner = tree.join("data");
+            fs::create_dir_all(inner.join("objects/info")).expect("makes a folder");
+            fs::create_dir_all(inner.join("refs/heads")).expect("makes a folder");
+            fs::write(inner.join("HEAD"), "ref: refs/heads/main\n").expect("writes");
+            let config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n[filter \"inner\"]\n\tclean = cat\n";
+            fs::write(inner.join("config"), config).expect("writes");
+            let has_inner = |out: &str| out.contains("filter.inner.clean");
+            assert!(has_inner(&git_result(&inner, &["config", "--list"]).expect("reads")), "plain git reads it");
+
+            assert!(in_outer_repo(&inner) && in_outer_repo(&inner.join("objects")));
+            assert!(git(&inner, &["rev-parse", "--absolute-git-dir"]).is_none());
+            let programs = read_programs(&inner).expect("reads");
+            assert!(!programs.iter().any(|(_, name)| name == "inner"), "{programs:?}");
+            // The worktree, the repository and its git folder open as before.
+            for dir in [&tree, opened, &git_dir] {
+                assert!(git(dir, &["log", "-1", "--format=%s"]).is_some_and(|out| out.trim() == "one"), "{}", dir.display());
+            }
+            assert!(!in_outer_repo(&git_dir));
+        }
+    }
+
     #[test]
     fn drivers_without_a_name_are_blanked() {
         let named = Named::new("empty");
@@ -1757,6 +1790,19 @@ mod tests {
         assert!(!named.ran(), "scm");
         assert_eq!(crate::worktree::diff(&tree, false).as_deref(), Ok(""));
         assert!(!named.ran(), "worktree");
+        for root in [&named.repo, &tree] {
+            let _ = read_repo(&named.dir, root.clone());
+            assert!(!named.ran(), "read_repo");
+            let _ = file_marks(root);
+            assert!(!named.ran(), "file_marks");
+            assert!(!crate::git_ops::status(root).dirty && !named.ran(), "git_ops");
+            let _ = crate::conflicts::load(root);
+            assert!(!named.ran(), "conflicts");
+            assert!(crate::worktree::changes(root).is_some() && !named.ran(), "changes");
+            assert!(crate::worktree::ignored(root).is_some() && !named.ran(), "ignored");
+        }
+        let _ = crate::worktree::take(&tree, &named.repo, "sub/a.txt");
+        assert!(!named.ran(), "take");
     }
 
     /// A change that keeps the time and the size of the config is still seen.
@@ -2414,8 +2460,7 @@ mod tests {
         ws.toggle_dir(&dir.join("sub"));
         assert!(!names(&ws).contains(&"inner.txt".to_owned()));
         assert!(ws.repos_stale && ws.repos.is_empty());
-        ws.refresh_git();
-        assert!(!ws.repos_stale);
+        ws.repos = repos(&ws.root);
         assert_eq!(ws.repos.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }

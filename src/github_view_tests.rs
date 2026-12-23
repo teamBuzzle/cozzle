@@ -147,7 +147,18 @@ fn a_branch_without_a_pull_request_offers_create(cx: &mut TestAppContext) {
     let status = entry(&app, cx, &root, |e| e.status.clone()).expect("asked").expect("answered");
     assert_eq!((status.pr, status.default_branch.as_deref()), (None, Some("main")));
     // "Create PR" fills the form from the branch's commit.
-    app.act(cx, |a, window, cx| a.open_pr_form(root.clone(), None, window, cx));
+    app.act(cx, |a, window, cx| {
+        a.open_pr_form(root.clone(), None, window, cx);
+        assert!(a.github.form.is_none() && a.github.opening.as_ref() == Some(&root), "read in the background");
+        a.open_pr_form(root.clone(), Some((9, "A second click".into())), window, cx);
+        // The user goes on typing elsewhere.
+        a.focus.focus(window, cx);
+    });
+    let has_keys = cx.update_window(app.window, |_, window, cx| {
+        let form = app.app.read(cx).github.form.as_ref().expect("the form is open");
+        form.title.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(!has_keys.expect("window is open"), "the form does not take the keyboard then");
     let (title, body, base, bases) = app.read(cx, |a, cx| {
         let f = a.github.form.as_ref().expect("the form is open");
         (f.title.read(cx).value().to_string(), f.body.read(cx).value().to_string(), f.base.clone(), f.bases.clone())
@@ -565,6 +576,40 @@ fn the_audit_log_names_who_asked_for_an_issue(cx: &mut TestAppContext) {
     });
     let user = (json!({"kind": "user"}), Value::Null);
     assert_eq!(test_ui::audited("issue.start"), [agent.clone(), agent, user]);
+}
+
+/// The queue is looked at on every frame, also while a worktree is made.
+#[gpui_kit::test]
+fn a_starting_issue_starts_once(cx: &mut TestAppContext) {
+    let repo = repo("gh-issue-once");
+    let fake = FakeCli::new("gh-issue-once", json!({"rules": [rule(&["graphql"], status_text_none())]}));
+    fake.agent("claude");
+    let app = test_ui::open_app_with(
+        cx,
+        &[&repo.work],
+        r#"{ "systemNotifications": false, "keepAwake": false, "terminalShell": "/bin/zsh", "editorAgent": "claude" }"#,
+    );
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let issue = |n: u64, origin: &Path| gh::Issue {
+        number: n,
+        title: format!("Issue {n}"),
+        body: String::new(),
+        url: String::new(),
+        origin: origin.to_path_buf(),
+    };
+    let state = |a: &CozzleApp| (a.github.queue.starting.len(), a.github.queue.running.len(), a.workspaces.len());
+    app.act(cx, |a, window, cx| {
+        a.start_issue(issue(5, &root), None, window, cx).expect("a slot is free");
+        a.run_issue_queue(window, cx);
+        assert!(a.start_issue(issue(5, &root), None, window, cx).is_err(), "a second click");
+        assert_eq!(state(a), (1, 0, 1), "the worktree is made in the background");
+    });
+    assert_eq!(app.read(cx, |a, _| state(a)), (0, 1, 2));
+    // One that cannot start frees its slot and says why.
+    let nowhere = repo.work.join("missing");
+    app.act(cx, |a, window, cx| a.start_issue(issue(6, &nowhere), None, window, cx)).expect("taken");
+    assert_eq!(app.read(cx, |a, _| state(a)), (0, 1, 2));
+    assert_eq!(app.read(cx, |a, _| a.alerts[0].title.clone()), tr_args("github.issue.failed", &[("n", &6)]));
 }
 
 #[gpui_kit::test]

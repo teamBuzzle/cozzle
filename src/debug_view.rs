@@ -32,6 +32,8 @@ pub(super) struct DebugUi {
     /// The last approved start, for Restart.
     last: Option<(PathBuf, Launch, Vec<String>)>,
     pending: Option<Pending>,
+    /// Looks for the adapter of the next start. Stop and Restart drop it.
+    finding: Option<Task<()>>,
     /// Why the last start did not happen (no configuration, no adapter).
     pub(super) notice: Option<String>,
     configs: Vec<Launch>,
@@ -103,6 +105,7 @@ impl DebugUi {
             session: None,
             last: None,
             pending: None,
+            finding: None,
             notice: None,
             configs: Vec::new(),
             picked: 0,
@@ -228,6 +231,9 @@ impl CozzleApp {
             }
             return;
         }
+        if self.debug.finding.is_some() {
+            return;
+        }
         self.debug.notice = None;
         self.debug.pending = None;
         let root = match self.debug_root() {
@@ -241,7 +247,25 @@ impl CozzleApp {
         let Some(launch) = self.debug.configs.get(self.debug.picked).cloned() else {
             return self.debug_notice(tr("debug.no_config").into(), cx);
         };
-        let Some(command) = config::adapter_command(launch.adapter, Some(&root)) else {
+        // The panel tells how far it is.
+        self.jump_panel(Panel::Debug, cx);
+        let (adapter, at) = (launch.adapter, root.clone());
+        let find = cx.background_spawn(async move { config::adapter_command(adapter, Some(&at)) });
+        self.debug.finding = Some(cx.spawn(async move |this, cx| {
+            let command = find.await;
+            this.update(cx, |this, cx| this.debug_found(root, launch, command, cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    /// The adapter for `launch` was looked for: starts it, or asks first.
+    fn debug_found(&mut self, root: PathBuf, launch: Launch, command: Option<Vec<String>>, cx: &mut Context<Self>) {
+        self.debug.finding = None;
+        cx.notify();
+        if self.ws_index(&root).is_none() {
+            return;
+        }
+        let Some(command) = command else {
             return self.debug_notice(tr(config::install_hint(launch.adapter)).into(), cx);
         };
         if config::store().approved.contains(&launch.fingerprint(&root)) {
@@ -270,6 +294,7 @@ impl CozzleApp {
     }
 
     fn debug_launch(&mut self, root: PathBuf, launch: Launch, command: Vec<String>, cx: &mut Context<Self>) {
+        self.debug.finding = None;
         // Before a failed start's notice: opening the panel clears notices.
         self.jump_panel(Panel::Debug, cx);
         if let Some(old) = self.debug.session.take() {
@@ -314,6 +339,7 @@ impl CozzleApp {
             session.stop();
         }
         self.debug.pending = None;
+        self.debug.finding = None;
         cx.notify();
     }
 
@@ -401,6 +427,9 @@ impl CozzleApp {
     }
 
     pub(super) fn debug_status_text(&self) -> Option<String> {
+        if self.debug.finding.is_some() {
+            return Some(tr("debug.state.starting").into());
+        }
         let session = self.debug.session.as_ref()?;
         let state = session.state();
         Some(match state.phase {
@@ -438,7 +467,7 @@ impl CozzleApp {
             .px(px(8.))
             .py(px(4.))
             .child(
-                button("debug-start", "play", tr("shortcuts.debug_start"), phase.is_none() || stopped)
+                button("debug-start", "play", tr("shortcuts.debug_start"), ui.finding.is_none() && (phase.is_none() || stopped))
                     .on_click(cx.listener(|this, _, _, cx| this.debug_start(cx))),
             )
             .child(
@@ -462,7 +491,7 @@ impl CozzleApp {
                     .on_click(cx.listener(|this, _, _, cx| this.debug_restart(cx))),
             )
             .child(
-                button("debug-stop", "square", tr("shortcuts.debug_stop"), phase.is_some())
+                button("debug-stop", "square", tr("shortcuts.debug_stop"), phase.is_some() || ui.finding.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.debug_stop(cx))),
             )
             .child(

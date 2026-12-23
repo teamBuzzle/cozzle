@@ -74,6 +74,15 @@ fn start_at_breakpoint(cx: &mut TestAppContext, project: &Project) -> AppWindow 
     app.act(cx, move |a, _, _| {
         a.debug.breakpoints.lock().unwrap().toggle(&source, 2);
     });
+    app.act(cx, |a, _, cx| {
+        a.debug_start(cx);
+        assert!(a.debug.pending.is_none() && a.debug.finding.is_some(), "the adapter is looked for in the background");
+        assert_eq!(a.debug_status_text().as_deref(), Some(tr("debug.state.starting")));
+        // A second press starts nothing, and Stop gives up.
+        a.debug_start(cx);
+        a.debug_stop(cx);
+    });
+    assert!(app.read(cx, |a, _| a.debug.pending.is_none() && a.debug.finding.is_none()));
     app.act(cx, |a, _, cx| a.debug_start(cx));
     let summary = app.read(cx, |a, _| a.debug.pending.as_ref().map(|p| p.launch.summary()));
     // A Windows path is quoted, so look for the program and its argument apart.

@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use serde_json::{Value, json};
 
-use super::approval::Caller;
+use super::approval::{Caller, record_for};
 use super::scm_view::{DiffView, Group};
 use super::*;
 use crate::github::{self as gh, CheckState, PrState, Refresh};
@@ -17,10 +17,14 @@ use crate::worktree;
 pub(super) struct GithubView {
     prs: HashMap<PathBuf, Entry>,
     form: Option<Form>,
+    /// The repository whose form is being filled in.
+    opening: Option<PathBuf>,
     issues: Issues,
     queue: gh::Queue,
     /// The command that asked for a waiting issue, by number. Issues the user started have none.
     asked_by: HashMap<u64, Caller>,
+    /// Closes when the issue that starts is running, or could not start.
+    launches: HashMap<u64, smol::channel::Receiver<()>>,
 }
 
 /// One repository's pull request, for the branch it is on.
@@ -63,6 +67,27 @@ impl Entry {
     fn pr(&self) -> Option<&gh::Pr> {
         self.status.as_ref()?.as_ref().ok()?.pr.as_ref()
     }
+}
+
+/// What the "Create PR" form starts with.
+struct Draft {
+    base: String,
+    bases: Vec<String>,
+    commits: Vec<(String, String)>,
+}
+
+/// None without a remote cozzle has a CLI for. `default` is the host's default branch. Runs git.
+fn read_draft(repo: &Path, branch: &str, default: Option<String>) -> Option<Draft> {
+    let (remote, _) = gh::resolve(repo, branch)?;
+    let bases = gh::remote_branches(repo, &remote);
+    let recorded = worktree::origin_of(repo).and_then(|o| worktree::base_of(&o, branch));
+    let base = recorded
+        .filter(|b| bases.contains(b))
+        .or(default)
+        .or_else(|| bases.iter().find(|b| *b == "main" || *b == "master").cloned())
+        .unwrap_or_else(|| "main".to_owned());
+    let commits = gh::branch_commits(repo, &remote, &base);
+    Some(Draft { base, bases, commits })
 }
 
 /// The "Create PR" form.
@@ -320,7 +345,9 @@ impl CozzleApp {
                                     .child(tr(if merge_requests(e.target.as_ref()) { "github.no_mr" } else { "github.no_pr" })),
                             )
                             .when(!default && self.github.form.is_none(), |d| {
-                                d.child(chip(("pr-create", ix), create_label(merge_requests(e.target.as_ref())), true).on_click(cx.listener(
+                                let is_opening = self.github.opening.as_ref() == Some(&path);
+                                let label = create_label(merge_requests(e.target.as_ref()));
+                                d.child(chip(("pr-create", ix), label, true).when(is_opening, |b| b.opacity(0.5)).on_click(cx.listener(
                                     move |this, _, window, cx| this.open_pr_form(open.clone(), None, window, cx),
                                 )))
                             }),
@@ -746,7 +773,8 @@ impl CozzleApp {
 
     // ---------- create ----------
 
-    /// Opens the form with a title and body from the branch's commits (and the issue, if any).
+    /// Opens the form with a title and body from the branch's commits (and the issue, if any), once they are read
+    /// in the background.
     pub(super) fn open_pr_form(
         &mut self,
         repo: PathBuf,
@@ -757,23 +785,50 @@ impl CozzleApp {
         let Some((branch, false)) = ws_git::head_branch(&repo) else {
             return;
         };
-        let Some((remote, _)) = gh::resolve(&repo, &branch) else {
-            self.alert(tr("github.failed"), tr("github.no_repo"), true);
+        if self.github.opening.is_some() {
             return;
-        };
+        }
+        self.github.opening = Some(repo.clone());
+        cx.notify();
         let default = self
             .github
             .prs
             .get(&repo)
             .and_then(|e| e.status.as_ref()?.as_ref().ok()?.default_branch.clone());
-        let bases = gh::remote_branches(&repo, &remote);
-        let recorded = worktree::origin_of(&repo).and_then(|o| worktree::base_of(&o, &branch));
-        let base = recorded
-            .filter(|b| bases.contains(b))
-            .or(default)
-            .or_else(|| bases.iter().find(|b| *b == "main" || *b == "master").cloned())
-            .unwrap_or_else(|| "main".to_owned());
-        let commits = gh::branch_commits(&repo, &remote, &base);
+        let (at, on) = (repo.clone(), branch.clone());
+        let keys = window.focused(cx);
+        let read = cx.background_spawn(async move { read_draft(&at, &on, default) });
+        cx.spawn_in(window, async move |this, cx| {
+            let draft = read.await;
+            this.update_in(cx, |this, window, cx| {
+                this.github.opening = None;
+                cx.notify();
+                if this.workspace_of(&repo).is_none() {
+                    return;
+                }
+                // The user may type elsewhere by now.
+                let takes_keys = window.focused(cx) == keys;
+                match draft {
+                    Some(draft) => this.show_pr_form(repo, branch, draft, issue, takes_keys, window, cx),
+                    None => this.alert(tr("github.failed"), tr("github.no_repo"), true),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_pr_form(
+        &mut self,
+        repo: PathBuf,
+        branch: String,
+        draft: Draft,
+        issue: Option<(u64, String)>,
+        takes_keys: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Draft { base, bases, commits } = draft;
         let (title, body) = gh::pr_draft(&commits, issue.as_ref().map(|(n, t)| (*n, t.as_str())));
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("github.create.title")));
         title_input.update(cx, |s, cx| s.set_value(title, window, cx));
@@ -783,7 +838,9 @@ impl CozzleApp {
                 .placeholder(tr("github.create.body"))
         });
         body_input.update(cx, |s, cx| s.set_value(body, window, cx));
-        title_input.read(cx).focus_handle(cx).focus(window, cx);
+        if takes_keys {
+            title_input.read(cx).focus_handle(cx).focus(window, cx);
+        }
         self.github.form = Some(Form {
             repo,
             branch,
@@ -894,25 +951,34 @@ impl CozzleApp {
         let body = form.body.read(cx).value().to_string();
         let (repo, base, draft, issue) = (form.repo.clone(), form.base.clone(), form.draft, form.issue);
         let branch = form.branch.clone();
-        if let Err(error) = crate::as_shown::still_on(&repo, Some(&branch)) {
-            form.error = Some(error);
-            return cx.notify();
-        }
-        let Some((_, slug)) = gh::resolve(&repo, &branch) else {
-            return;
-        };
         (form.busy, form.error) = (true, None);
         cx.notify();
-        crate::audit::event(Some(&repo), "github.create", json!({ "draft": draft, "issue": issue }));
         cx.spawn(async move |this, cx| {
-            let root = repo.clone();
-            let result = cx
-                .background_spawn(async move { gh::create_pr(&root, &slug, &branch, &base, &title, &body, draft) })
+            let (root, on) = (repo.clone(), branch.clone());
+            let checked = cx
+                .background_spawn(async move {
+                    crate::as_shown::still_on(&root, Some(&on))?;
+                    gh::resolve(&root, &on).map(|(_, slug)| slug).ok_or_else(|| tr("github.no_repo").to_owned())
+                })
                 .await;
+            let root = repo.clone();
+            let result = match checked {
+                Ok(slug) => {
+                    crate::audit::event(Some(&repo), "github.create", json!({ "draft": draft, "issue": issue }));
+                    // Checks the branch again right before the push.
+                    let create = async move { gh::create_pr(&root, &slug, &branch, &base, &title, &body, draft) };
+                    cx.background_spawn(create).await
+                }
+                Err(error) => Err(error),
+            };
             this.update(cx, |this, cx| {
+                // The user may have closed the form, or opened another one.
+                let form = this.github.form.as_mut().filter(|f| f.busy && f.repo == repo);
                 match result {
                     Ok(url) => {
-                        this.github.form = None;
+                        if form.is_some() {
+                            this.github.form = None;
+                        }
                         if let Some(n) = issue {
                             this.github.queue.done.retain(|(i, _)| i.number != n);
                         }
@@ -921,7 +987,7 @@ impl CozzleApp {
                         }
                     }
                     Err(error) => {
-                        if let Some(f) = &mut this.github.form {
+                        if let Some(f) = form {
                             (f.busy, f.error) = (false, Some(error));
                         }
                     }
@@ -1024,10 +1090,10 @@ impl CozzleApp {
             }))
             .child(icon(if issues.open { "chevron-down" } else { "chevron-right" }, 12., theme::text_muted()))
             .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr("github.issues")))
-            .when(!q.waiting.is_empty() || !q.running.is_empty(), |d| {
+            .when(!q.waiting.is_empty() || q.taken() > 0, |d| {
                 d.child(caption(tr_args(
                     "github.queue.count",
-                    &[("running", &q.running.len()), ("waiting", &q.waiting.len())],
+                    &[("running", &q.taken()), ("waiting", &q.waiting.len())],
                 )))
             });
         let body = issues.open.then(|| {
@@ -1058,7 +1124,7 @@ impl CozzleApp {
                     .map(|issue| {
                         let (open, start) = (issue.url.clone(), issue.clone());
                         let n = issue.number;
-                        let state = if q.running.iter().any(|r| r.issue.number == n) {
+                        let state = if q.has_started(n) {
                             Some(tr("github.queue.running"))
                         } else if q.waiting.iter().any(|i| i.number == n) {
                             Some(tr("github.queue.waiting"))
@@ -1173,7 +1239,9 @@ impl CozzleApp {
                 .children(done.into_iter().map(|(i, dir)| {
                     let (n, title, dir) = (i.number, i.title.clone(), dir.clone());
                     row(n, &i.title).child(
-                        chip(SharedString::from(format!("queue-pr-{n}")), create_label(mr), true).on_click(
+                        chip(SharedString::from(format!("queue-pr-{n}")), create_label(mr), true)
+                            .when(self.github.opening.as_ref() == Some(&dir), |b| b.opacity(0.5))
+                            .on_click(
                             cx.listener(move |this, _, window, cx| {
                                 this.create_pr_for_issue(dir.clone(), n, title.clone(), window, cx)
                             }),
@@ -1200,7 +1268,7 @@ impl CozzleApp {
         by: Option<Caller>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         if worktree::max_agents() == 0 {
             self.alert(tr("policy.off"), String::new(), false);
             return Err(tr("policy.off").into());
@@ -1216,23 +1284,25 @@ impl CozzleApp {
         };
         self.run_issue_queue(window, cx);
         cx.notify();
-        Ok(self.github.queue.running.iter().any(|r| r.issue.number == n))
+        Ok(())
     }
 
     /// Starts waiting issues while fewer agents than the concurrency limit run. Called on every
     /// frame, because starting a terminal needs the window, and on a timer, because a hidden window draws none.
     pub(super) fn run_issue_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(issue) = self.github.queue.next(worktree::max_agents()) {
+            let n = issue.number;
             // It may start long after the command that asked for it.
-            let launched = match self.github.asked_by.remove(&issue.number) {
-                Some(by) => by.acts(|| self.launch_issue(&issue, window, cx)),
-                None => self.launch_issue(&issue, window, cx),
-            };
-            match launched {
-                Ok(tab) => self.github.queue.started(issue, tab, Instant::now()),
-                Err(error) => self.alert(tr_args("github.issue.failed", &[("n", &issue.number)]), error, true),
+            let by = self.github.asked_by.remove(&n);
+            if let Err(error) = self.launch_issue(issue, by, window, cx) {
+                self.issue_failed(n, error);
             }
         }
+    }
+
+    fn issue_failed(&mut self, n: u64, error: String) {
+        self.github.queue.failed(n);
+        self.alert(tr_args("github.issue.failed", &[("n", &n)]), error, true);
     }
 
     /// The default agent setting, if the policy allows it and it is installed.
@@ -1254,8 +1324,14 @@ impl CozzleApp {
     }
 
     /// A worktree and branch for the issue, a terminal tab there named `#n`, and the agent in it
-    /// with the issue as its prompt. Returns the tab.
-    fn launch_issue(&mut self, issue: &gh::Issue, window: &mut Window, cx: &mut Context<Self>) -> Result<usize, String> {
+    /// with the issue as its prompt. The issue runs, or failed, once the worktree is made in the background.
+    fn launch_issue(
+        &mut self,
+        issue: gh::Issue,
+        by: Option<Caller>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let agent = self.issue_agent()?;
         let origin = issue.origin.clone();
         let w = self
@@ -1269,23 +1345,42 @@ impl CozzleApp {
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_default();
         let line = worktree::prompt_line(agent, &shell).ok_or_else(|| tr("worktree.error.shell"))?;
-        let prompt = gh::issue_prompt(issue);
+        let prompt = gh::issue_prompt(&issue);
         worktree::check_prompt(&prompt)?;
-        let branch = gh::free_branch(issue.number, &issue.title, |b| {
-            worktree::dir_for(&origin, b).exists()
-                || ws_git::quiet_git(&origin)
-                    .args(["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-        });
-        let value = self.start_worktree(&origin, Some(&branch), Some(line), Some(&prompt), None, false, window, cx)?;
-        let tab = value["tab"].as_u64().unwrap_or_default() as usize;
-        if let Some(t) = self.tab_mut(tab) {
-            t.title = Some(format!("#{}", issue.number));
-        }
-        // The issue text is someone else's and stays out of the audit log.
-        crate::audit::event(Some(&origin), "issue.start", json!({ "issue": issue.number, "agent": agent }));
-        Ok(tab)
+        let (n, title, at) = (issue.number, issue.title.clone(), origin.clone());
+        let add = move || {
+            let branch = gh::free_branch(n, &title, |b| {
+                worktree::dir_for(&at, b).exists()
+                    || ws_git::quiet_git(&at)
+                        .args(["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")])
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+            });
+            worktree::add_in(&at, Some(&branch), None)
+        };
+        let (starting, settled) = smol::channel::bounded(1);
+        self.github.launches.insert(n, settled);
+        let repo = origin.clone();
+        let opened = move |this: &mut Self, made: Result<(PathBuf, String), String>, window: &mut Window, cx: &mut Context<Self>| {
+            this.github.launches.remove(&n);
+            match made {
+                Ok((dir, branch)) => {
+                    let value = this.open_worktree(&repo, dir, &branch, Some(line), Some(&prompt), false, window, cx);
+                    let tab = value["tab"].as_u64().unwrap_or_default() as usize;
+                    if let Some(t) = this.tab_mut(tab) {
+                        t.title = Some(format!("#{n}"));
+                    }
+                    // The issue text is someone else's and stays out of the audit log.
+                    let detail = json!({ "issue": n, "agent": agent });
+                    record_for(by.as_ref(), Some(&repo), "issue.start", detail);
+                    this.github.queue.started(issue, tab, Instant::now());
+                }
+                Err(error) => this.issue_failed(n, error),
+            }
+            drop(starting);
+        };
+        self.worktree_job(&origin, vec![origin.clone()], add, opened, window, cx).detach();
+        Ok(())
     }
 
     /// Frees the slots of issue agents that ended: tab closed, agent exited, or never started.
@@ -1431,6 +1526,7 @@ impl CozzleApp {
                 Ok(None)
             }
             Some("queue") => Ok(Some(json!({
+                "starting": self.github.queue.starting.iter().map(|i| i.number).collect::<Vec<_>>(),
                 "running": self.github.queue.running.iter().map(|r| json!({ "issue": r.issue.number, "tab": r.tab })).collect::<Vec<_>>(),
                 "waiting": self.github.queue.waiting.iter().map(|i| i.number).collect::<Vec<_>>(),
                 "done": self.github.queue.done.iter().map(|(i, _)| i.number).collect::<Vec<_>>(),
@@ -1443,17 +1539,28 @@ impl CozzleApp {
                 let by = Caller::now(self.caller_id(caller));
                 cx.spawn_in(window, async move |this, cx| {
                     let found = cx.background_spawn(async move { gh::view_issue(&slug, n) }).await;
-                    let answer = match found {
+                    let asked = match found {
                         Err(error) => Err(error),
                         Ok(issue) => this
                             .update_in(cx, |this, window, cx| {
-                                let issue = gh::Issue { origin, ..issue };
-                                this.start_issue(issue, Some(by), window, cx).map(|started| {
-                                    let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
-                                    json!({ "issue": n, "started": started, "tab": tab })
-                                })
+                                this.start_issue(gh::Issue { origin, ..issue }, Some(by), window, cx)?;
+                                Ok(this.github.launches.get(&n).cloned())
                             })
                             .unwrap_or_else(|_| Err(tr("github.failed").into())),
+                    };
+                    let answer = match asked {
+                        Err(error) => Err(error),
+                        Ok(launch) => {
+                            // Without one, it waits for a free slot.
+                            if let Some(launch) = launch {
+                                launch.recv().await.ok();
+                            }
+                            this.update(cx, |this, _| {
+                                let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
+                                json!({ "issue": n, "started": tab.is_some(), "tab": tab })
+                            })
+                            .map_err(|_| tr("github.failed").to_owned())
+                        }
                     };
                     reply.try_send(answer).ok();
                 })
