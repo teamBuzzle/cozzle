@@ -27,6 +27,8 @@ use crate::theme;
 mod browser_cef;
 #[cfg(chromium)]
 pub use browser_cef::{close_pages as close_chromium_pages, open_pages as chromium_pages};
+#[cfg(all(chromium, debug_assertions))]
+pub use browser_cef::spare_layers as spare_chromium_layers;
 #[cfg(any(not(target_os = "macos"), test))]
 #[path = "browser_loads.rs"]
 mod loads;
@@ -1774,7 +1776,7 @@ impl Browser {
             }
             #[cfg(chromium)]
             MadeView::Chromium(page) => {
-                if let Err(error) = keep_focus(None, || page.move_to(window, cx)) {
+                if let Err(error) = keep_focus(None, || page.move_to(size.is_some(), window, cx)) {
                     page.close();
                     return Err(wry::Error::Io(std::io::Error::other(error)));
                 }
@@ -5246,6 +5248,8 @@ unsafe extern "C-unwind" fn send_event(
     event: *mut objc2::runtime::AnyObject,
 ) {
     use objc2::msg_send;
+    // NSEventTypeKeyDown.
+    const KEY_DOWN: usize = 10;
     // SAFETY: AppKit이 넘긴 창·이벤트는 살아 있는 객체다.
     if let (Some(window), Some(native)) = unsafe { (this.as_ref(), event.as_ref()) } {
         crate::input_method::take_keyboard_for_terminal(native);
@@ -5255,6 +5259,14 @@ unsafe extern "C-unwind" fn send_event(
             return;
         }
         let kind: usize = unsafe { msg_send![native, type] };
+        if kind == KEY_DOWN {
+            // SAFETY: AppKit's own window.
+            let responder: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
+                unsafe { msg_send![window, firstResponder] };
+            if let Some(page) = responder.and_then(|responder| page_of(&responder)) {
+                crate::browser_popup::note_user(&page);
+            }
+        }
         let route = drag_route(kind, PAGE_PRESS.get());
         let number = if matches!(route, Route::Press | Route::Release) {
             let number: isize = unsafe { msg_send![native, buttonNumber] };
@@ -5263,13 +5275,13 @@ unsafe extern "C-unwind" fn send_event(
             0
         };
         let button = 1u64.checked_shl(number).unwrap_or(0);
-        if is_for_history(&route, number, || pressed_on_page(window, native)) {
+        if is_for_history(&route, number, || pressed_page(window, native).is_some()) {
             crate::press_watch::note_button(if route == Route::Press { "down on a page" } else { "up" }, number);
             give_to_app(window, native, kind);
             return;
         }
         // NSEventTypeSwipe.
-        if kind == 31 && pressed_on_page(window, native) {
+        if kind == 31 && pressed_page(window, native).is_some() {
             click_for_swipe(window, native);
             return;
         }
@@ -5280,9 +5292,11 @@ unsafe extern "C-unwind" fn send_event(
                 if stale != 0 {
                     release_page_buttons(window, native, stale);
                 }
-                let on_page = pressed_on_page(window, native);
+                let page = pressed_page(window, native);
+                let on_page = page.is_some();
                 PAGE_PRESS.set(on_page);
-                if on_page {
+                if let Some(page) = page {
+                    crate::browser_popup::note_user(&page);
                     // The page gets the focus; the next paint tells when it does not.
                     crate::input_method::forget_terminal();
                 }
@@ -5567,18 +5581,19 @@ pub fn pressing_page() -> bool {
     false
 }
 
-/// 누름 자리 맨 위의 뷰가 웹뷰(안)인지.
+/// The web view that is on top where the press is.
 #[cfg(target_os = "macos")]
-fn pressed_on_page(window: &objc2::runtime::AnyObject, event: &objc2::runtime::AnyObject) -> bool {
+fn pressed_page(
+    window: &objc2::runtime::AnyObject,
+    event: &objc2::runtime::AnyObject,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2_foundation::NSPoint;
     // SAFETY: 메인 스레드에서 AppKit 뷰 계층을 읽기만 한다.
     unsafe {
         let content: Option<objc2::rc::Retained<AnyObject>> = msg_send![window, contentView];
-        let Some(content) = content else {
-            return false;
-        };
+        let content = content?;
         let at: NSPoint = msg_send![event, locationInWindow];
         let none: Option<&AnyObject> = None;
         let parent: Option<objc2::rc::Retained<AnyObject>> = msg_send![&content, superview];
@@ -5587,7 +5602,7 @@ fn pressed_on_page(window: &objc2::runtime::AnyObject, event: &objc2::runtime::A
             None => at,
         };
         let hit: Option<objc2::rc::Retained<AnyObject>> = msg_send![&content, hitTest: local];
-        hit.is_some_and(|hit| page_of(&hit).is_some())
+        hit.and_then(|hit| page_of(&hit))
     }
 }
 

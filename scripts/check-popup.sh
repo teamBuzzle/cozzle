@@ -21,9 +21,12 @@
 #     (k) a plain new tab is told from a window that keeps its opener
 #     (l) cozzle's scripts are in the first document of a window, and a blank one gets no passkey
 #     (o) a pop-up that a person opens gets the keys, also (p) on the next site, and gives them back to its page
+#     (s) one that a page opens a moment after a person's click shows over it too
+#     (t) a frame of another site gets nothing from that click
 #     (r) the script of cozzle in a pop-up reaches the app
 #     (q) the app does not stop when the system calls it while a tab comes or goes
 #     (n) a window opened while its page closes leaves no page behind
+#     (u) the app goes on when several tabs come at once and go at once
 #     (m) the keys go to the pop-up, its page or the terminal, whichever was clicked last, also after the pop-up closed
 #     (j) a site where an agent ran a script stays closed to saved logins while a linked page can hold its code
 #     With an image folder, the app draws a frame with a pop-up there (web pages stay blank in it).
@@ -248,8 +251,12 @@ cli browser eval 'opener.location = "about:blank"; 1' --tab "$popup" > /dev/null
 until_state "page($page).url == \"about:blank\" and page($page).address == \"about:blank\"" "e: the page drops its own when the pop-up blanks it"
 
 page=$(new_page --focus)
-cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); 1' --tab "$page" > /dev/null
-until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
+made=$(cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); w !== null' --tab "$page")
+if [ "$made" = false ]; then # WebKit of macOS 26 writes the # as %23, and cozzle opens no such address.
+  ok "e: no window for text after about:blank#"
+else
+  until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
+fi
 
 # (f) Without the right panel the page reaches the corner where cards show.
 if [ -n "$is_mac" ]; then
@@ -263,7 +270,8 @@ cli browser eval 'w = open("/child?big", "big", "width=3000,height=3000"); 1' --
 until_state "any(.tabs[]; .page.panel and .shown)" "f: a pop-up as big as its page"
 popup=$(jq -r 'first(.tabs[] | select(.page.panel and .shown)) | .id' "$tmp/out/state.json")
 printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"cargo test"}}' > "$tmp/ask.json"
-( COZZLE_TAB=$term CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/ask.json" > "$tmp/ask.out" 2>&1 ) &
+COZZLE_TAB=$term CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/ask.json" > "$tmp/ask.out" 2>&1 &
+asking=$!
 until_state '[.asks.corner[].name] | index("ask-card") != null' "f: a request card is up"
 if [ -n "$is_mac" ]; then
   until_state "page($popup).under_overlay and page($page).under_overlay" "f: cozzle's cards and menus lie above both pages"
@@ -277,6 +285,9 @@ if [ -n "$shots" ]; then
   send draw "shot $shots/popup-card.png"
   wait_file "$shots/popup-card.png"
 fi
+# On a small screen the card would cover the corner where later checks click.
+kill "$asking"
+until_state '[.asks.corner[].name] | index("ask-card") == null' "f: the card goes with the command that asked"
 
 # (h)
 cli browser eval 'document.cookie = "who=main; path=/"; 1' --tab "$page" > /dev/null
@@ -392,6 +403,47 @@ if [ -n "${CHECK_CHROMIUM:-}" ]; then
   until_state ".engine_pages == ([.tabs[] | select(.page)] | length)" "n: the engine runs no page without a tab"
 fi
 
+# (u) Nobody waits for the first tab before the next ones.
+no_layer() { grep -c "no layer was ready" "$tmp/app.log" || true; }
+for round in 1 2 3 4 5; do
+  if [ -n "${CHECK_CHROMIUM:-}" ]; then
+    until_state ".engine_spare_layers >= 10" "u: layers wait for the next tabs, round $round"
+    before=$(no_layer)
+  fi
+  opening=
+  for n in 1 2 3; do
+    new_page > "$tmp/out/new-$n" &
+    opening="$opening $!"
+  done
+  wait $opening
+  tabs=$(cat "$tmp/out/new-1" "$tmp/out/new-2" "$tmp/out/new-3")
+  for page in $tabs; do until_js "$page" 'document.title === "Shop"' true "u: tab $page came with others"; done
+  closing=
+  for page in $tabs; do
+    cli tab close "$page" > /dev/null &
+    closing="$closing $!"
+  done
+  wait $closing
+  for page in $tabs; do gone "$page" "u: and went with them"; done
+  if [ -n "${CHECK_CHROMIUM:-}" ]; then
+    [ "$(no_layer)" = "$before" ] && ok "u: each found its layer ready" || fail "u: a layer was made while tabs came"
+  fi
+done
+if [ -n "${CHECK_CHROMIUM:-}" ]; then
+  # Plain windows are not limited like pop-ups, so one click can open more of them, and each needs a layer.
+  page=$(new_page --focus)
+  until_state ".engine_spare_layers >= 10" "u: layers wait for the windows of a page"
+  before=$(no_layer)
+  plain="[.tabs[] | select(.id > $page and ((.page.url // \"\") | contains(\"plain\"))) | .id]"
+  cli browser eval 'for (let i = 0; i < 6; i++) open("/child?plain" + i, "plain" + i); 1' --tab "$page" > /dev/null
+  until_state "$plain | length == 6" "u: a page opens six plain windows at once"
+  [ "$(no_layer)" = "$before" ] && ok "u: each found its layer ready" || fail "u: a layer was made while windows came"
+  for tab in $(jq -r "$plain | .[]" "$tmp/out/state.json"); do cli tab close "$tab" > /dev/null; done
+  until_state "$plain | length == 0" "u: and all six close"
+  cli tab close "$page" > /dev/null
+  gone "$page" "u: so does their page"
+fi
+
 # (r) cozzle's own script reaches the app from the first document of a window, here with a press on the page.
 press_in() {
   until_state "native($1).hidden == false and native($1).frame[2] > 0 and page($1).focused == false" "r: $2 is drawn"
@@ -414,6 +466,10 @@ button_spot() {
   sleep 4 # Until then a window counts as opened by the agent that asked for the spot.
   dump
   jq -r --arg spot "$spot" "$defs native($page).frame as [\$x, \$y] | (\$spot | split(\" \") | map(tonumber)) as [\$dx, \$dy] | \"\(\$x + \$dx | floor) \(\$y + \$dy | floor)\"" "$tmp/out/state.json"
+}
+# A free corner of $page, left of the scroll bar, which some Macs always show.
+free_corner() {
+  jq -r "$defs native($page).frame | \"\(.[0] + .[2] - 40 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json"
 }
 if [ -z "$is_mac" ]; then
   # (o) without the keys: on Linux they go to a page when it is clicked.
@@ -499,7 +555,7 @@ until_typed 한글 "m: and the text of an input method"
 page=$(new_page --focus)
 until_state "tab($page).shown and native($page).hidden == false" "o: the page is drawn"
 at=$(button_spot)
-beside=$(jq -r "$defs native($page).frame | \"\(.[0] + .[2] - 9 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json")
+beside=$(free_corner)
 send "os-down $beside" "os-up $beside" "page-keyboard $beside"
 until_state "$has_page" "o: the page has the keyboard"
 send "os-down $at" "os-up $at"
@@ -527,4 +583,21 @@ sleep 1
 cli browser eval 'keys = ""; 1' --tab "$page" > /dev/null
 send "os-key j 38"
 until_js "$page" keys j "p: that takes nothing from the page"
+# (s) Many sign-ins ask their server first. By then the click is over, and the system engine no longer knows of it.
+page=$(new_page --focus)
+until_state "tab($page).shown and native($page).hidden == false" "s: the page is drawn"
+cli browser eval 'document.getElementById("near").onclick = () => setTimeout(() => open("/child?later", "later", "width=300,height=300"), 1500); 1' --tab "$page" > /dev/null
+at=$(button_spot)
+beside=$(free_corner)
+send "os-down $beside" "os-up $beside" "page-keyboard $beside" "os-down $at" "os-up $at"
+until_state "any(.tabs[]; .id > $page and .shown and .page.panel and (.page.url | endswith(\"later\")))" "s: a pop-up that comes later shows over its page"
+# (t) The frame hears of the click and opens a window by itself. The click is still there for the page.
+page=$(cli browser open "$shop?framed" --new --focus | sed -n 's/^tab: //p' | head -1)
+until_state "tab($page).shown and native($page).hidden == false" "t: the page is drawn"
+cli browser eval 'document.onmousedown = () => { document.querySelector("iframe").contentWindow.postMessage("open", "*"); setTimeout(() => open("/child?own", "own", "width=300,height=300"), 2500); }; 1' --tab "$page" > /dev/null
+at=$(button_spot) # Also waits until the agent's time is over.
+beside=$(free_corner)
+send "os-down $beside" "os-up $beside" "page-keyboard $beside"
+until_state "any(.tabs[]; .id > $page and .page.panel and (.page.url | endswith(\"own\")) and .shown)" "t: the page opens its pop-up over it"
+until_state "any(.tabs[]; .id > $page and (.page.url | endswith(\"advert\")) and (.shown | not))" "t: the window of the frame only got a tab"
 echo "check-popup: ok"

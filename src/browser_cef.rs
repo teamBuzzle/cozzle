@@ -222,7 +222,7 @@ impl CefPage {
         cef_runtime::start()?;
         let mut context = cef_runtime::context(session)?;
         let app_view = app_view(window)?;
-        let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let surface = Surface::new(false, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
         let shared = Shared::new(links, session.map(str::to_owned));
         let bounds = Rect { x: 0, y: 0, width: width as _, height: height as _ };
         let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
@@ -380,11 +380,12 @@ impl CefPage {
         opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, by_agent, page })).ok();
     }
 
-    /// Puts the page of a new window into its place in the window, still out of sight.
-    pub fn move_to(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
-        let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
-        let parent = surface.parent()?.cast::<NSView>();
+    /// Puts the page of a new window into its place in the window, still out of sight: `on_top` for a pop-up, which
+    /// shows over its opener.
+    pub fn move_to(&self, on_top: bool, window: &mut Window, cx: &mut App) -> Result<(), String> {
         let view = self.view().ok_or("the page closed")?;
+        let surface = Surface::new(on_top, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let parent = surface.parent()?.cast::<NSView>();
         let (width, height) = self.size();
         // SAFETY: the surface's own view, alive with it, on the main thread.
         unsafe { (*parent).addSubview(&view) };
@@ -434,6 +435,11 @@ impl CefPage {
         if let Some(host) = host {
             host.close_browser(1);
         }
+    }
+
+    /// Whether the engine is still making the page, or has not ended it yet.
+    fn is_coming_or_going(&self) -> bool {
+        self.0.closing.get() || self.0.window.borrow().is_some() || self.0.setup.get() == Setup::Running
     }
 
     /// Lets go of a closing page's view. The engine ends the page when its view goes away.
@@ -978,22 +984,102 @@ fn is_main(frame: &Option<&mut Frame>) -> bool {
 
 // ---- Native place ----
 
+thread_local! {
+    /// Empty layers for the next pages.
+    static SPARE: RefCell<Vec<Surface>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The window layer that holds the engine's view, below the app's overlays.
+///
+/// To add or remove one, gpui takes every layer out of the window and puts it back, which the engine cannot take while
+/// a page comes or goes. So a layer is kept for another page, and new ones are made ahead (`Surface::fill`).
 struct Surface {
     surface: WindowCompositionSurface,
+    /// Counts up. A layer lies above all with a lower number.
+    height: usize,
     scale: Cell<f32>,
     window: AnyWindowHandle,
-    cx: AsyncApp,
+}
+
+/// Layers that wait above those in use: enough for all windows, plain ones included, that a page may open at once.
+// ponytail: when more pages come before the first ones are ready, a layer is still made between them. Let a page wait
+// for its layer if that ever happens in use.
+const SPARES: usize = linked_pages::MAX_RECENT;
+
+/// How many layers wait for a page.
+#[cfg(debug_assertions)]
+pub fn spare_layers() -> usize {
+    SPARE.with_borrow(Vec::len)
 }
 
 impl Surface {
-    fn new(window: &Window, cx: &App) -> anyhow::Result<Self> {
+    /// An empty layer, `on_top` of those in use for a window that shows over its opener. Call it in `keep_focus`.
+    fn new(on_top: bool, window: &Window, cx: &App) -> anyhow::Result<Self> {
+        let handle = window.window_handle();
+        // The first page of a window finds none, and the next may come before it is ready.
+        Self::fill(window);
+        let least = if on_top { Self::top() } else { None };
+        let open = cx.windows();
+        let spare = SPARE.with_borrow_mut(|spare| {
+            spare.retain(|s| open.contains(&s.window));
+            let fits = |s: &Self| s.window == handle && Some(s.height) > least;
+            let at = lowest(spare.iter().map(|s| fits(s).then_some(s.height)))?;
+            Some(spare.swap_remove(at))
+        });
+        Self::stock(handle, cx.to_async());
+        if let Some(spare) = spare {
+            spare.scale.set(window.scale_factor());
+            return Ok(spare);
+        }
+        eprintln!("cozzle: no layer was ready for a Chromium page");
+        Self::make(window)
+    }
+
+    fn make(window: &Window) -> anyhow::Result<Self> {
+        thread_local!(static MADE: Cell<usize> = const { Cell::new(0) });
+        MADE.set(MADE.get() + 1);
         Ok(Self {
             surface: window.enable_window_composition()?.create_native_surface()?,
+            height: MADE.get(),
             scale: Cell::new(window.scale_factor()),
             window: window.window_handle(),
-            cx: cx.to_async(),
         })
+    }
+
+    /// The height of the highest layer with a page in it.
+    fn top() -> Option<usize> {
+        all_pages().iter().filter_map(|page| page.0.surface.borrow().as_ref().map(|s| s.height)).max()
+    }
+
+    /// Makes the spare layers that are missing. False while a page comes or goes.
+    fn fill(window: &Window) -> bool {
+        if all_pages().iter().any(CefPage::is_coming_or_going) {
+            return false;
+        }
+        let (handle, top) = (window.window_handle(), Self::top());
+        let is_ready = |s: &&Self| s.window == handle && Some(s.height) > top;
+        for _ in SPARE.with_borrow(|spare| spare.iter().filter(is_ready).count())..SPARES {
+            let Ok(made) = Self::make(window) else { break };
+            made.release();
+        }
+        true
+    }
+
+    /// Fills up the spare layers as soon as no page comes or goes.
+    fn stock(window: AnyWindowHandle, cx: AsyncApp) {
+        cx.spawn(async move |cx| {
+            for _ in 0..100 {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                if all_pages().iter().any(CefPage::is_coming_or_going) {
+                    continue;
+                }
+                // Also over when the window is gone.
+                if window.update(cx, |_, window, _| super::keep_focus(None, || Self::fill(window))).unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The NSView the engine makes its own view in.
@@ -1025,20 +1111,16 @@ impl Surface {
         self.surface.platform_surface().and_then(|surface| surface.set_visible(false)).ok();
     }
 
-    /// Removes the layer from the window, later: a tab may close while the app is borrowed. That mounts every other page
-    /// again, and AppKit takes the keyboard from the one that has it without a word.
+    /// Keeps the layer, which is empty now, for another page.
     fn release(self) {
-        self.cx
-            .clone()
-            .spawn(async move |cx| {
-                self.window
-                    .update(cx, |_, window, _| {
-                        super::keep_focus(None, || window.enable_window_composition()?.remove_surface(self.surface.id()))
-                    })
-                    .ok();
-            })
-            .detach();
+        self.hide();
+        SPARE.with_borrow_mut(|spare| spare.push(self));
     }
+}
+
+/// The place of the lowest of these heights.
+fn lowest(heights: impl Iterator<Item = Option<usize>>) -> Option<usize> {
+    heights.enumerate().filter_map(|(at, height)| Some((height?, at))).min().map(|(_, at)| at)
 }
 
 fn app_view(window: &Window) -> Result<Retained<NSView>, String> {
@@ -1372,6 +1454,13 @@ fn load_error(reason: &str, url: &str) -> String {
     format!("{what} ({reason}, {url})")
 }
 
+/// Whether the engine made up the title of a page that has none: from the address, or for a local file from its name.
+/// A tab has its own way to show that.
+fn is_address(title: &str, address: &str) -> bool {
+    let Some(before) = address.strip_suffix(title) else { return false };
+    matches!(before, "" | "http://") || before.starts_with("file://") && before.ends_with('/')
+}
+
 wrap_display_handler! {
     struct PageDisplay {
         shared: Arc<Shared>,
@@ -1393,10 +1482,7 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = text(title);
             let address = page(self.shared.id).map(|page| page.url()).unwrap_or_default();
-            // For a page without a title the engine gives the address; a tab has its own way to
-            // show that.
-            let is_address = !title.is_empty() && address.ends_with(&title);
-            self.shared.send(Notice::Title(if is_address { String::new() } else { title }));
+            self.shared.send(Notice::Title(if is_address(&title, &address) { String::new() } else { title }));
         }
 
         fn on_console_message(
@@ -1723,6 +1809,27 @@ mod tests {
         assert!(matches!(new_window("about:blank".into(), true, false), Some(Notice::Popup(_))));
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
             assert!(new_window(url.into(), false, false).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_lowest_layer_that_fits_is_used_first() {
+        assert_eq!(lowest([Some(4), None, Some(2), Some(9)].into_iter()), Some(2));
+        assert_eq!(lowest([None, None].into_iter()), None);
+    }
+
+    #[test]
+    fn a_title_is_not_taken_for_the_address() {
+        for (title, address) in [
+            ("127.0.0.1:3000/menu", "http://127.0.0.1:3000/menu"),
+            ("https://a.test/menu", "https://a.test/menu"),
+            ("page.html", "file:///Users/me/page.html"),
+            ("about:blank", "about:blank"),
+        ] {
+            assert!(is_address(title, address), "{title}");
+        }
+        for (title, address) in [("menu", "http://127.0.0.1:3000/menu"), ("docs", "https://a.test/docs"), ("", "https://a.test/")] {
+            assert!(!is_address(title, address), "{title:?}");
         }
     }
 

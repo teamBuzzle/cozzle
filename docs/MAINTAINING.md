@@ -123,6 +123,16 @@ When a new version is out:
 4. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
 5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit, and set `checked` to today (UTC) if the entry has one. Close the issue when every row is handled; the next run opens a new one if needed.
 
+For a new Codex version, also check how cozzle passes its guide. It uses `-c developer_instructions=<short note>`, and Codex calls `-c` deprecated. Look at the source of that version ([openai/codex](https://github.com/openai/codex)):
+
+| Question | Where |
+|---|---|
+| Does `-c` still accept `developer_instructions`? | The list in `codex-rs/utils/cli/src/legacy_fields.rs` |
+| Is there an option now that adds instructions for one launch? | `cli/src/main.rs`, `tui/src/cli.rs` and `exec/src/cli.rs` under `codex-rs/` |
+| Is `-c` gone, or does the documentation name a replacement? | The release notes and the [configuration page](https://learn.chatgpt.com/docs/config-file/config-advanced) |
+
+Reopen [#102](https://github.com/teamBuzzle/cozzle/issues/102) when Codex removes this way or adds an option for it. The issue also says why a settings profile and `AGENTS.md` don't fit.
+
 ## Property tests and fuzzing
 
 Parsers of outside input (terminal output, git output, language server messages, repository files, agent text) must never panic.

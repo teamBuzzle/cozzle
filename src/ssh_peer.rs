@@ -1,6 +1,8 @@
 //! Which process is at the other end of the sign-in socket, from the kernel and never from what the
 //! process says (`ssh_auth`).
 
+#[cfg(any(windows, test))]
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::pty_proto::UnixStream;
@@ -23,15 +25,25 @@ pub fn parent(child: Proc) -> Option<Proc> {
 /// newest process, which may already be one that ssh or sftp started.
 #[cfg(windows)]
 pub fn started_by_app(pid: u32) -> Option<Proc> {
-    let mut at = proc(pid)?;
-    // A loop of reused numbers ends here too.
-    for _ in 0..8 {
-        if at.ppid == std::process::id() {
-            return Some(at);
-        }
-        at = parent(at)?;
+    app_child(pid, proc(std::process::id())?, &parents(), proc)
+}
+
+/// The child of `app` from which the numbers in `parents` (process to parent) lead down to `pid`. The terminal
+/// goes by these numbers alone: when its program got the number of a parent that ended before, it takes that
+/// parent's children for the program's. So this goes back up by the numbers, too. When what started the app had
+/// that number, they pass other children of the app as well, and the terminal just started the newest. Its start
+/// time, which `look` reads, tells that it really is the app's.
+#[cfg(any(windows, test))]
+fn app_child(pid: u32, app: Proc, parents: &HashMap<u32, u32>, look: impl Fn(u32) -> Option<Proc>) -> Option<Proc> {
+    let mut path = Vec::new();
+    let mut at = pid;
+    // Reused numbers can lead in a circle.
+    while let Some(parent) = parents.get(&at).filter(|_| !path.contains(&at)) {
+        path.push(at);
+        at = *parent;
     }
-    None
+    let children = path.into_iter().filter(|pid| parents[pid] == app.pid).filter_map(look);
+    children.filter(|p| p.ppid == app.pid && app.start < p.start).max_by_key(|p| p.start)
 }
 
 /// The process `pid`, if the app itself started it.
@@ -179,10 +191,7 @@ impl Drop for Open {
 
 #[cfg(windows)]
 pub fn proc(pid: u32) -> Option<Proc> {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
     let process = Open::new(pid)?;
     let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
@@ -192,24 +201,35 @@ pub fn proc(pid: u32) -> Option<Proc> {
     if got == 0 {
         return None;
     }
-    let mut ppid = None;
+    let ppid = *parents().get(&pid)?;
+    let start = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
+    Some(Proc { pid, ppid, start })
+}
+
+/// The parent's number of every process. Also of those the user may not open.
+#[cfg(windows)]
+fn parents() -> HashMap<u32, u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut parents = HashMap::new();
     // SAFETY: the snapshot is checked and closed here; the entry's size is set as the API asks.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
-            return None;
+            return parents;
         }
         let mut entry =
             PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snapshot, &raw mut entry) != 0;
-        while more && ppid.is_none() {
-            ppid = (entry.th32ProcessID == pid).then_some(entry.th32ParentProcessID);
+        while more {
+            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
             more = Process32NextW(snapshot, &raw mut entry) != 0;
         }
         CloseHandle(snapshot);
     }
-    let start = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
-    Some(Proc { pid, ppid: ppid?, start })
+    parents
 }
 
 #[cfg(windows)]
@@ -250,6 +270,84 @@ mod tests {
         assert!(parent(me).is_none_or(|p| p.pid == me.ppid && p.start <= me.start));
     }
 
+    /// A program that the app started, waiting for input, is found by its number.
+    #[test]
+    fn a_running_child_is_the_apps() {
+        let mut child = crate::background::command(if cfg!(windows) { "cmd" } else { "cat" })
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let found = started_by_app(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(found.map(|p| (p.pid, p.ppid)), Some((child.id(), std::process::id())));
+    }
+
+    const fn process(pid: u32, ppid: u32, start: u64) -> Proc {
+        Proc { pid, ppid, start }
+    }
+    const APP: Proc = process(100, 1, 50);
+    const SSH: Proc = process(500, 100, 900);
+    const HELPER: Proc = process(600, 500, 901);
+
+    /// `app_child` in a process table whose first row is the app.
+    fn child_in(named: u32, table: &[Proc]) -> Option<Proc> {
+        let parents = table.iter().map(|p| (p.pid, p.ppid)).collect();
+        // Another user's process has a row, but its start time can't be read.
+        app_child(named, table[0], &parents, |pid| table.iter().find(|p| p.pid == pid && p.start > 0).copied())
+    }
+
+    /// The cases with another answer than `want`.
+    fn wrong<'a>(want: Option<Proc>, cases: &[(&'a str, u32, Vec<Proc>)]) -> Vec<(&'a str, Option<Proc>)> {
+        let found = cases.iter().map(|(what, named, table)| (*what, child_in(*named, table)));
+        found.filter(|(_, found)| *found != want).collect()
+    }
+
+    /// `named` is the process the terminal takes for its newest: the deepest one below ssh, by the numbers.
+    #[test]
+    fn ssh_is_found_when_its_number_was_used_before() {
+        // Its parent had ssh's number and ended.
+        let (old, below_old) = (process(300, 500, 20), process(301, 300, 21));
+        // What started the app had ssh's number and ended. Another tab runs a shell.
+        let (app, shell) = (process(100, 500, 50), process(400, 100, 60));
+        let cases = [
+            ("a new number", 500, vec![APP, SSH]),
+            ("a new number, the helper runs", 600, vec![APP, SSH, HELPER]),
+            ("an old process below", 301, vec![APP, old, below_old, SSH]),
+            ("an old process below, the helper runs", 301, vec![APP, old, below_old, SSH, HELPER]),
+            ("the app below", 400, vec![app, shell, SSH]),
+            ("the app below, the helper runs", 400, vec![app, shell, SSH, HELPER]),
+            ("another user's process below", 301, vec![APP, process(300, 500, 0), process(301, 300, 0), SSH]),
+        ];
+        let wrong = wrong(Some(SSH), &cases);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Only what the app started may get a secret.
+    #[test]
+    fn a_process_the_app_did_not_start_is_never_its_child() {
+        // Its parent had the app's number and ended before the app started.
+        let (older, below_older) = (process(700, 100, 10), process(701, 700, 11));
+        let cases = [
+            ("the app itself", 100, vec![APP, SSH]),
+            ("somebody else's", 700, vec![APP, SSH, process(700, 1, 60)]),
+            ("older than the app", 700, vec![APP, SSH, older]),
+            ("below one older than the app", 701, vec![APP, SSH, older, below_older]),
+            ("as old as the app", 700, vec![APP, SSH, process(700, 100, 50)]),
+            ("no start time", 700, vec![APP, SSH, process(700, 100, 0)]),
+            ("what started the app", 1, vec![APP, SSH, process(1, 0, 5)]),
+            ("beside the app", 700, vec![APP, SSH, process(1, 0, 5), process(700, 1, 60)]),
+            ("ended", 700, vec![APP, SSH]),
+            ("a circle", 700, vec![APP, SSH, process(700, 701, 60), process(701, 700, 61)]),
+        ];
+        let wrong = wrong(None, &cases);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // Another tab's program with the number of what started the app is not the one just started.
+        let (app, other) = (process(100, 400, 50), process(400, 100, 60));
+        assert_eq!(child_in(500, &[app, other, SSH]), Some(SSH));
+    }
+
     /// The listening side learns who connected, here this process itself.
     #[test]
     fn the_kernel_names_the_peer() {
@@ -268,6 +366,21 @@ mod tests {
         fn outside_text_never_panics(text in "[a-z0-9()@ \\n]{0,60}", number in 0u32..9) {
             parse_stat(number, &text);
             parse_stat(number, &format!("1 (x) {text}"));
+        }
+
+        /// However the numbers were used before: what is found is a child that the app started, on the way up from
+        /// `named`, and nothing is found only when there is none.
+        #[test]
+        fn only_a_child_of_the_app_is_found(rows in proptest::collection::vec((0u32..12, 0u64..9), 12), named in 0u32..12) {
+            let table: Vec<Proc> = (0u32..).zip(&rows).map(|(pid, &(ppid, start))| process(pid, ppid, start)).collect();
+            let app = table[0];
+            // As many steps as there are processes reach every one on the way.
+            let way: Vec<Proc> = std::iter::successors(Some(table[named as usize]), |p| Some(table[p.ppid as usize])).take(12).collect();
+            let is_child = |p: &Proc| p.ppid == app.pid && p.start > app.start;
+            match child_in(named, &table) {
+                Some(found) => assert!(is_child(&found) && way.contains(&found), "{found:?} in {table:?}"),
+                None => assert!(!way.iter().any(is_child), "{table:?}"),
+            }
         }
     }
 

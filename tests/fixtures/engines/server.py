@@ -63,7 +63,9 @@ IDP = """<!doctype html><html><head><meta charset="utf-8"><title>Account</title>
 };</script></body></html>"""
 CHILD = """<!doctype html><title>Child</title><p id="has"></p><p id="cookie"></p>
 <script>if (location.search === "?disown") opener = null; // As a page that hides its link does.
-has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
+has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;
+if (location.search === "?frame") // Late enough that the click behind the message is over.
+  onmessage = () => setTimeout(() => open("/child?advert", "advert", "width=300,height=300"), 1500);</script>"""
 
 # Passkey requests from every kind of document a site can make. Served as `localhost`, because a passkey needs a name;
 # `127.0.0.1` is then another site. Each answer has to be `refused`: NotAllowedError with the text of a refusal (the

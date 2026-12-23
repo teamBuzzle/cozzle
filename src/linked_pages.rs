@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// not count.
 const MAX_OPEN: usize = 5;
 /// New windows of any kind within `RECENT`.
-const MAX_RECENT: usize = 10;
+pub const MAX_RECENT: usize = 10;
 const RECENT: Duration = Duration::from_secs(10);
 /// A page that keeps asking is reported once in this time.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
@@ -31,6 +31,10 @@ const MOVE_STARTS: Duration = Duration::from_secs(1);
 const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 6 } else { 3 });
 /// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
 const MAX_WAITED: Duration = Duration::from_secs(10);
+/// A window that the top document opens this soon after a click or key in the page counts as asked for by the user.
+/// WebKit says so only for a window from the click's own handler, but many sign-ins ask their server first.
+#[cfg(any(target_os = "macos", test))]
+const USER_WINDOW: Duration = Duration::from_secs(5);
 
 /// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
 type Site = Option<String>;
@@ -142,6 +146,8 @@ pub struct Page {
     /// When the engine last allowed a move that has not opened a document yet.
     move_allowed: Cell<Option<Instant>>,
     agent_acted: Cell<Option<AgentAct>>,
+    /// When the user last clicked or typed in the document that shows now.
+    user_acted: Cell<Option<Instant>>,
     /// The engine allowed a move back or forward since the last document.
     asked_history: Cell<bool>,
 }
@@ -313,6 +319,21 @@ impl Page {
         self.agent_acted.get().is_some_and(|act| act.opens_windows(Instant::now()))
     }
 
+    /// The user clicks or types in the page.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn note_user(&self) {
+        self.user_acted.set(Some(Instant::now()));
+    }
+
+    /// Whether a window that opens now is the user's doing. `is_asked`: the engine or the menu says so. One click stands
+    /// for one window. A frame may be of another site, so it gets nothing from a click in the page around it.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn user_opens_window(&self, is_main_frame: bool, is_asked: bool) -> bool {
+        let uses_click = is_main_frame || is_asked;
+        let is_recent = uses_click && self.user_acted.take().is_some_and(|at| at.elapsed() < USER_WINDOW);
+        is_asked || is_recent
+    }
+
     /// Whether the page may lead to one more window now; counts it when it may.
     pub fn may_open(&self, is_counted: bool) -> bool {
         let open = alive(&self.family.pages).iter().filter(|page| page.is_counted.get() && !page.is_closed.get()).count();
@@ -423,6 +444,7 @@ impl Page {
     /// The main frame committed a document.
     pub fn new_document(&self) {
         self.move_allowed.set(None);
+        self.user_acted.set(None);
         let linked = self.linked();
         let Linked { now, past, round, running, .. } = &*linked;
         if self.asked_history.take() {
@@ -552,6 +574,32 @@ mod tests {
         assert!(!page.agent_opens_windows(), "no agent acted");
         page.expect_agent_window();
         assert!(page.agent_opens_windows());
+    }
+
+    #[test]
+    fn a_click_stands_for_one_window_of_its_document() {
+        let page = Page::new();
+        let opens = || page.user_opens_window(true, false);
+        assert!(!opens(), "nobody touched the page");
+        page.note_user();
+        assert!(opens());
+        assert!(!opens(), "the page opens a second one by itself");
+        page.note_user();
+        page.new_document();
+        assert!(!opens(), "the click was in the document before");
+        page.user_acted.set(Instant::now().checked_sub(USER_WINDOW));
+        assert!(!opens(), "too long ago");
+    }
+
+    #[test]
+    fn a_frame_cannot_use_a_click_in_the_page_around_it() {
+        let page = Page::new();
+        page.note_user();
+        assert!(!page.user_opens_window(false, false), "a frame opens a window by itself");
+        assert!(page.user_opens_window(true, false), "the page still has its click");
+        page.note_user();
+        assert!(page.user_opens_window(false, true), "the user clicks in the frame");
+        assert!(!page.user_opens_window(true, false), "that click had its window");
     }
 
     #[test]
