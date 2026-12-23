@@ -514,9 +514,9 @@ impl CozzleApp {
         self.merge_worktree(root, others, None, check, Closer::User(ran), done, window, cx);
     }
 
-    /// Merges the worktree `root` into its repository and closes it, in the background, right after `check`
-    /// passed there. It gives the commit that was allowed, or None for the one that is there. `others`: also closes the other worktrees of its fan-out, with changes only when it holds
-    /// true, and none but `only` when that is given.
+    /// Merges the worktree `root` into its repository and closes it, in the background, right after `check` passed
+    /// there. It gives the commit that was allowed, or None for the one that is there. `others`: also closes the
+    /// other worktrees of its fan-out, with changes only when it holds true, and none but `only` when that is given.
     #[allow(clippy::too_many_arguments)]
     fn merge_worktree(
         &mut self,
