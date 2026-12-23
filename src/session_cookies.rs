@@ -14,6 +14,8 @@ use crate::browser_data::{self, NotKept};
 use crate::cookie_key::Key;
 
 #[cfg(target_os = "windows")]
+pub use engine::pump;
+#[cfg(target_os = "windows")]
 pub use flow::closing;
 #[cfg(not(target_os = "macos"))]
 pub use flow::{clear, forget, opened, save, save_at_quit, when_restored};
@@ -352,13 +354,13 @@ mod flow {
     }
 
     /// Reads the cookies when the last tab of a store closes, and holds its web view, hidden, until the answer:
-    /// the browser process ends with it.
+    /// the browser process ends with it. Returns whether it does.
     #[cfg(target_os = "windows")]
-    pub fn closing(session: Option<&str>, view: &gpui_kit::Entity<WebView>, cx: &App) {
+    pub fn closing(session: Option<&str>, view: &gpui_kit::Entity<WebView>, cx: &App) -> bool {
         const CLOSE_WAIT: Duration = Duration::from_secs(2);
-        let Some((engine, _)) = engine::view(view.read(cx).raw()) else { return };
+        let Some((engine, _)) = engine::view(view.read(cx).raw()) else { return false };
         if !STORES.with_borrow_mut(|stores| stores.closed(session, &engine)) {
-            return;
+            return false;
         }
         let _ = view.read(cx).set_visible(false);
         let (read, view) = (Read::start(session.map(str::to_owned), &engine), view.clone());
@@ -368,6 +370,7 @@ mod flow {
             cx.update(|_| drop(view));
         })
         .detach();
+        true
     }
 
     /// The store of a deleted session is gone, so its next tab starts a new one.
@@ -385,7 +388,8 @@ mod engine {
     use webview2_com::ClearBrowsingDataCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2_13, ICoreWebView2Profile2};
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, WM_QUIT,
+        DispatchMessageW, MSG, PM_QS_PAINT, PM_QS_POSTMESSAGE, PM_QS_SENDMESSAGE, PM_REMOVE, PeekMessageW,
+        PostQuitMessage, WM_QUIT,
     };
     use windows::core::Interface as _;
     use wry::WebViewExtWindows as _;
@@ -453,12 +457,15 @@ mod engine {
         }
     }
 
-    /// Lets the web view answer while the app no longer runs its own loop. False when Windows ends the app.
+    /// Lets the web view answer while the app does not run its own loop. False when Windows ends the app.
+    ///
+    /// Keys and clicks stay in the queue for the app's own loop: the app is borrowed now, and gpui would drop them.
     pub fn pump() -> bool {
+        let all_but_input = PM_REMOVE | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE | PM_QS_PAINT;
         let mut message = MSG::default();
         // SAFETY: this thread's own queue. A quit message goes back for whoever waits for it.
         unsafe {
-            if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            if !PeekMessageW(&mut message, None, 0, 0, all_but_input).as_bool() {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             } else if message.message == WM_QUIT {
                 PostQuitMessage(message.wParam.0 as i32);

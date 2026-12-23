@@ -33,7 +33,8 @@
   let ipcPost;
   const notify = (reason) => {
     try {
-      if (ipcPost) ipcPost(stringify({ kind: "passkey", reason }));
+      // The address is for Linux, where linked pages share a channel (browser_world_gtk.rs).
+      if (ipcPost) ipcPost(stringify({ kind: "passkey", reason, href: location.href }));
     } catch (_) {}
   };
   // Also when an agent acted in a document of the same origin that this one is framed in or was opened by.

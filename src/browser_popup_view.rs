@@ -60,7 +60,7 @@ impl CozzleApp {
         };
         let from = &self.workspaces[w].tabs[t];
         let from_browser = from.browser.clone();
-        let by_agent = from_browser.as_ref().is_some_and(|b| b.read(cx).agent_opens_windows());
+        let by_agent = popup.by_agent;
         let had_keyboard = from_browser.as_ref().is_some_and(|b| b.read(cx).has_keyboard(window, cx));
         let page = popup.page.take();
         let is_linked = page.is_some();
@@ -301,7 +301,7 @@ mod tests {
         ] {
             assert_eq!(super::place(true, is_popup, by_user, by_agent), want, "{is_popup} {by_user} {by_agent}");
         }
-        // An engine that cannot link pages opens tabs only.
+        // A window that could not be linked gets a tab only.
         assert_eq!(super::place(false, true, true, false), Tab { may_take_view: true });
     }
 

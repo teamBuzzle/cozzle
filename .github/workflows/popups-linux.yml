@@ -1,0 +1,55 @@
+# Drives the real app on Linux on a virtual X display: pop-ups of the built-in browser, with real pointer clicks
+# (scripts/check-popup.sh). Runs only when the code behind them changes, and is not a required check.
+name: Pop-ups on Linux
+
+on:
+  pull_request:
+    paths:
+      - src/browser*.rs
+      - src/browser*.js
+      - src/js_dialogs*.rs
+      - src/linked_pages.rs
+      - src/test_input.rs
+      # The web view library and gpui. Their updates often change nothing else.
+      - Cargo.lock
+      - scripts/check-lib.sh
+      - scripts/check-popup.sh
+      - scripts/x-page-at.py
+      - tests/fixtures/engines/server.py
+      - .github/workflows/popups-linux.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. A run started by hand has a group of its own, because
+# GitHub also cancels a run that waits in a shared one.
+concurrency:
+  group: popups-linux-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_NET_RETRY: 10
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-setup
+      # From the signed archive of the Ubuntu release that `runs-on` names, like the packages of the build.
+      # mesa-vulkan-drivers draws without a graphics card.
+      - name: Display, window manager and pointer
+        run: >-
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends
+          xvfb xauth openbox xdotool mesa-vulkan-drivers libgl1-mesa-dri zsh lsof jq
+      # The debug build takes test input (`COZZLE_TEST_INPUT`). No build cache: only runs on main save one, and those
+      # of ci.yml hold release builds.
+      - name: Build
+        run: cargo build --locked --bins
+      - name: Check
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & exec scripts/check-popup.sh'

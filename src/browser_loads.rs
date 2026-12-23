@@ -146,12 +146,29 @@ impl Loads {
         }
     }
 
+    /// Whether another document may show soon, so that the web view's address may not be that of the one that shows.
+    /// `is_loading` is what WebKitGTK says: it loads from the request on, and before it tells of the start.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn is_opening(&self, is_loading: bool) -> bool {
+        let is_starting = is_loading && (self.pending.is_some() || self.running.is_empty());
+        is_starting || self.running.iter().any(|load| !load.shown)
+    }
+
     /// Whether a load runs or is about to start.
     #[cfg(any(target_os = "windows", test))]
     pub fn loading(&self, now: Instant) -> bool {
-        !self.running.is_empty()
-            || self.held.is_some()
-            || self.pending.as_ref().is_some_and(|p| now.duration_since(p.at) < START_WAIT)
+        !self.running.is_empty() || self.is_starting(now)
+    }
+
+    /// Whether another document may show soon. Not while only the pictures of this one still load.
+    #[cfg(any(target_os = "windows", test))]
+    pub fn moving(&self, now: Instant) -> bool {
+        self.running.iter().any(|load| !load.shown) || self.is_starting(now)
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    fn is_starting(&self, now: Instant) -> bool {
+        self.held.is_some() || self.pending.as_ref().is_some_and(|p| now.duration_since(p.at) < START_WAIT)
     }
 }
 
@@ -181,6 +198,21 @@ pub fn webview2_end(success: bool, status: i32, http: i32) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_moves_until_its_new_document_shows() {
+        let (mut loads, now) = (Loads::default(), Instant::now());
+        assert!(!loads.moving(now));
+        loads.request(Some("https://a.test/"), now);
+        assert!(loads.moving(now));
+        loads.started(1, "https://a.test/");
+        assert!(loads.moving(now));
+        loads.shown(1);
+        assert!(!loads.moving(now) && loads.loading(now), "only its pictures are missing");
+        // The page goes on by itself.
+        loads.started(2, "https://b.test/");
+        assert!(loads.moving(now));
+    }
 
     #[test]
     fn a_reload_loads_until_the_web_view_says_it_ended() {
@@ -281,6 +313,26 @@ mod tests {
         let back = loads.request(None, now);
         assert!(loads.loading(now) && !loads.loading(now + START_WAIT));
         assert!(!loads.finished(back));
+    }
+
+    #[test]
+    fn a_page_opens_until_its_document_shows() {
+        let (mut loads, now) = (Loads::default(), Instant::now());
+        assert!(!loads.is_opening(false));
+        loads.request(Some("https://a.test/"), now);
+        assert!(!loads.is_opening(false), "held back: nothing loads yet");
+        assert!(loads.is_opening(true), "WebKitGTK has the new address already");
+        loads.started(0, "https://a.test/");
+        assert!(loads.is_opening(true) && loads.is_opening(false));
+        loads.shown(0);
+        assert!(!loads.is_opening(true), "only its pictures still load");
+        loads.request(Some("https://b.test/"), now);
+        assert!(loads.is_opening(true), "the next one was asked for meanwhile");
+        loads.ended(0, End::Cancelled, now);
+        loads.started(0, "https://b.test/");
+        loads.ended(0, End::Failed("no".into()), now);
+        assert!(loads.is_opening(true), "the engine's error page is on its way");
+        assert!(!loads.is_opening(false));
     }
 
     #[test]

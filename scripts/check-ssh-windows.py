@@ -1,5 +1,5 @@
-"""Checks saved SSH and browser logins on Windows: drives a debug cozzle and its CLI against a local
-OpenSSH server and a local HTTPS site.
+"""Checks saved SSH and browser logins and pop-ups on Windows: drives a debug cozzle and its CLI against a local
+OpenSSH server and local sites.
 
 Run by .github/workflows/ssh-windows.yml, which sets up the server and an account for it. Standard input
 has the account's password, the first argument names the site's certificate and key (one PEM file). Needs
@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import ssl
 import stat
 import struct
@@ -48,6 +49,7 @@ P = lambda *a: os.path.join(tmp, *a)
 fails, leaks, app, me = [], [], None, ""  # me: which cozzle the functions below talk to
 counter = iter(range(1, 10**6))
 moved = {}  # variables that `korean_folder` gives the app and its CLI another value
+servers = []
 
 
 def hide(text):
@@ -857,6 +859,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/shop":
+            return self.page("<button id=in onclick=\"open('/robot', 'in', 'width=420,height=360')\">Sign in</button>")
         if self.path == "/slow":
             time.sleep(3)
             return self.page("after a while")
@@ -942,6 +946,11 @@ def web_views():
 
 def press(x, y, keys):
     "Clicks in the app's window and types, as the system's own input: a page trusts only that."
+    click_at(x, y)
+    type_keys(keys)
+
+
+def click_at(x, y, right=False):
     user32 = ctypes.windll.user32
     window, width = app_window()
     user32.SetForegroundWindow(window)
@@ -950,12 +959,19 @@ def press(x, y, keys):
     at = wintypes.POINT(int(x * scale), int(y * scale))
     user32.ClientToScreen(window, ctypes.byref(at))
     user32.SetCursorPos(at.x, at.y)
-    for flag in (2, 4):  # left button down, up
+    for flag in (8, 16) if right else (2, 4):  # button down, up
         user32.mouse_event(flag, 0, 0, 0, 0)
         time.sleep(0.1)
     time.sleep(1)
+
+
+ARROW_DOWN = "\x0e"
+
+
+def type_keys(keys):
+    user32 = ctypes.windll.user32
     for key in keys:
-        code = {"\t": 9, "\n": 13}.get(key)
+        code = {"\t": 9, "\n": 13, ARROW_DOWN: 40}.get(key)
         scan = user32.VkKeyScanW(ctypes.c_wchar(key)) if code is None else code
         shift = scan & 0x100
         if shift:
@@ -1058,6 +1074,453 @@ def save_bar():
     allowed("browser", "open", state["site"] + "/again", "--new")
     allowed("browser", "login", "--account", "hand", "--submit")
     until(lambda: "Welcome hand" in cli("browser", "text"), "filled")
+
+# ---- pop-ups, the counterpart of scripts/check-popup.sh. Its pages are in tests/fixtures/engines/server.py.
+
+
+def start_shop():
+    "Two sites that open each other's pages: `127.0.0.1`, with the shop, and `localhost`."
+    ports = []
+    for _ in range(2):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            ports.append(str(free.getsockname()[1]))
+    server = os.path.join(ROOT, "tests", "fixtures", "engines", "server.py")
+    for port, other in (ports, ports[::-1]):
+        servers.append(subprocess.Popen([sys.executable, server, port, other], stdout=subprocess.DEVNULL))
+    return f"http://127.0.0.1:{ports[0]}/popup", f"http://localhost:{ports[1]}"
+
+
+def tab_state(tab):
+    "The tab in the dump, with its page. Empty when it is gone."
+    return next((t for t in dump()["tabs"] if str(t["id"]) == tab), {})
+
+
+def until_page(tab, what, **expect):
+    "Waits until the page of the tab has these values in the dump."
+    def there():
+        page = tab_state(tab).get("page") or {}
+        return all(page.get(key) == value for key, value in expect.items())
+
+    try:
+        until(there, what)
+    except AssertionError as error:
+        raise AssertionError(f"{error}: {json.dumps(tab_state(tab))[:900]}") from None
+
+
+def until_js(tab, script, expect, what):
+    seen = []
+
+    def there():
+        seen.append(cli("browser", "eval", script, "--tab", tab).strip())
+        return seen[-1] == expect
+
+    try:
+        until(there, what)
+    except AssertionError as error:
+        raise AssertionError(f"{error}: {seen[-1][-400:]}") from None
+
+
+def shop_page(*args, url=None):
+    return opened(allowed("browser", "open", url or state["shop"], "--new", *(args or ["--focus"])))
+
+
+def click(tab, target):
+    "Clicks as an agent does. Gives the tab of the window that opened, and the answer."
+    out = allowed("browser", "click", target, "--tab", tab)
+    found = re.search(r"(?m)^popup:\n(?:  .*\n)*?  tab: (\d+)", out)
+    return found and found.group(1), out
+
+
+def popup_of(tab, target):
+    popup, out = click(tab, target)
+    assert popup, (target, "opened no window", out)
+    return popup
+
+
+def close(tab):
+    allowed("tab", "close", tab)
+    gone(tab)
+
+
+def gone(tab):
+    until(lambda: not tab_state(tab), "the tab closes", 30)
+
+
+def shows_only(tab):
+    "The system shows the web view of this tab and no other, where the app says that its page is."
+    def there():
+        views, page = web_views(), tab_state(tab)["page"]["bounds"]
+        return len(views) == 1 and all(abs(a - b) <= 2 for a, b in zip(views[0], page))
+
+    until(there, f"only the web view of {tab}: {web_views()}", 30)
+
+
+def popup_signin():
+    "a sign-in window of another site shows over its page, answers it and closes itself"
+    page = shop_page()
+    shows_only(page)
+    under = tab_state(page)["page"]["bounds"]
+    popup = popup_of(page, "#signin")
+    until_page(popup, "its own address over the page", url=state["idp"] + "/idp", panel=True, shown=True)
+    # The page and what cozzle draws cannot share a place, so the page hides while the pop-up shows.
+    shows_only(popup)
+    (x, y, w, h), (px, py, pw, ph) = under, tab_state(popup)["page"]["bounds"]
+    assert px >= x and py - 32 >= y and px + pw <= x + w and py + ph <= y + h, (under, (px, py, pw, ph))
+    assert abs(pw - 420) <= 2 and tab_state(page)["active"], (pw, "the view moved")
+    until_js(popup, "typeof window.__cozzle", "object", "cozzle's scripts are in the first document")
+    # The script in cozzle's own world tells the app about a press, so that world came along too.
+    assert not tab_state(popup)["page"]["focused"], "an agent's pop-up took the focus"
+    click_at(px + pw / 2, py + ph - 12)
+    until_page(popup, "a press in its first document reaches the app", focused=True)
+    until_js(page, "document.visibilityState", "visible", "the page under it goes on")
+    allowed("browser", "fill", "#user", "ann", "--tab", popup)
+    _, out = click(popup, "#go")
+    assert "closed: true" in out, out
+    gone(popup)
+    until_js(page, 'document.getElementById("out").textContent', state["idp"] + " signed in as ann", "the answer")
+    until_js(page, "w.closed", "true", "the page sees that it closed")
+    shows_only(page)
+    close(page)
+
+
+def popup_ways():
+    "windows opened late, blank, by a form and by links have an opener when the page asked for one"
+    page = shop_page()
+    click(page, "#two")
+    panels = until(lambda: next((p for p in [[t for t in dump()["tabs"] if (t.get("page") or {}).get("panel")]] if len(p) == 2), None),
+                   "two pop-ups")
+    assert [t["shown"] for t in sorted(panels, key=lambda t: t["id"])] == [False, True], "the newest shows"
+    for tab in panels:
+        close(str(tab["id"]))
+    popup = popup_of(page, "#late")
+    until_js(popup, "has.textContent", "opener true", "opened after a request")
+    close(popup)
+    until_js(page, "w.closed", "true", "the page sees that the tab was closed")
+    popup = popup_of(page, "#blank")
+    until_js(popup, 'document.getElementById("made").textContent', "made here", "a blank one that the page fills in")
+    until_page(popup, "no made-up address", url="about:blank", header="about:blank")
+    close(popup)
+    popup = popup_of(page, "#post")
+    until_js(popup, "has.textContent", "opener true", "the target of a form")
+    cli("tab", "select", popup)
+    until(lambda: tab_state(popup)["active"] and not tab_state(popup)["page"]["panel"], "opened as a tab")
+    shows_only(popup)
+    until_js(popup, "String(window.opener !== null)", "true", "the tab keeps its opener")
+    close(popup)
+    until(lambda: tab_state(page)["active"], "closing it shows its page again")
+    close(page)
+
+    page = shop_page()
+    for target, has_opener in (("#opener", "true"), ("#noopener", "false")):
+        popup = popup_of(page, target)
+        until_js(popup, "has.textContent", "opener " + has_opener, "a link: " + target)
+        assert not tab_state(popup)["page"]["panel"], "a link opened a pop-up"
+        close(popup)
+    close(page)
+
+    page = shop_page(url=state["shop"] + "?auto")
+
+    def own():
+        found = [t for t in dump()["tabs"] if re.search("child.(load|popup|timer)$", (t.get("page") or {}).get("url") or "")]
+        return found if len(found) == 3 else None
+
+    for tab in until(own, "windows that a page opens by itself"):
+        assert not tab["shown"] and not tab["page"]["panel"], tab
+        close(str(tab["id"]))
+    assert tab_state(page)["active"], "the view left the page"
+    close(page)
+
+
+def popup_limit():
+    "a page that opens many windows is stopped, and told once in Notifications"
+    page = shop_page()
+    for _ in range(2):
+        _, out = click(page, "#many")
+        assert "popupBlocked: true" in out, out
+    until_js(page, "got.join()", ",".join(["true"] * 5 + ["false"] * 3), "the page gets null after five")
+    panels = [t for t in dump()["tabs"] if (t.get("page") or {}).get("panel")]
+    assert len(panels) == 5, len(panels)
+    told = [a for a in dump()["alerts"] if a["title"].startswith("Too many pop-ups from http://127.0.0.1")]
+    assert len(told) == 1, told
+    close(page)
+    until(lambda: not [t for t in dump()["tabs"] if (t.get("page") or {}).get("panel")], "they close with their page")
+
+
+def popup_addresses():
+    "a page that another one blanked never shows the address it had before"
+    page = shop_page()
+    popup = popup_of(page, "#signin")
+    until_page(popup, "on the other site", url=state["idp"] + "/idp")
+    cli("browser", "eval", 'w.location = "about:blank"; 1', "--tab", page)
+    until_page(popup, "blanked by its page", url="about:blank", header="about:blank")
+    cli("browser", "eval", 'opener.location = "about:blank"; 1', "--tab", popup)
+    until_page(page, "blanked by its pop-up", url="about:blank", address="about:blank")
+    close(page)
+    page = shop_page()
+    cli("browser", "eval", 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); 1',
+        "--tab", page)
+    until(lambda: any((t.get("page") or {}).get("panel") and t["shown"] and t["page"]["header"] == "about:blank"
+                      for t in dump()["tabs"]), "text after about:blank# is no address")
+    close(page)
+
+    # Nor does the address of a page that cannot load stand over what another page wrote before.
+    page = shop_page()
+    popup = popup_of(page, "#blank")
+    until_js(popup, 'document.getElementById("made").textContent', "made here", "a page wrote a blank window")
+    cli("browser", "eval", 'w.location = "http://127.0.0.1:1/bank"; 1', "--tab", page)
+    header = lambda: tab_state(popup)["page"]["header"]
+    for _ in range(8):
+        before = header()
+        is_old = cli("browser", "eval", 'document.getElementById("made") !== null', "--tab", popup).strip() == "true"
+        after = header()
+        assert not is_old or "about:blank" in (before, after), (after, "stands over the text of the page before")
+    say("  the header after the failed load:", after, "| the old text is there:", is_old)
+    close(page)
+
+
+def popup_card():
+    "both pages hide while a request card shows, and only the pop-up comes back"
+    page = shop_page()
+    popup = popup_of(page, "#signin")
+    until_page(popup, "over the page", panel=True, shown=True)
+    shows_only(popup)
+    process = cli("browser", "clear-data", wait=False)
+    try:
+        until(lambda: button("deny"), "a request card")
+        until(lambda: not web_views(), "no page covers it", 30)
+    finally:
+        card("deny", "")
+    process.communicate(timeout=120)
+    until(lambda: not button("deny"), "the card closes")
+    shows_only(popup)
+    close(page)
+
+
+def popup_keyboard():
+    "a click of the user gives the keys to the pop-up, and its page gets them back; an agent's leaves them alone"
+    listen = 'window.keys = ""; addEventListener("keydown", (e) => keys += e.key); 1'
+
+    def middle(tab, target):
+        "The middle of an element of the page, in the app's units."
+        found = cli("browser", "eval", "(() => { const r = document.querySelector('%s').getBoundingClientRect();"
+                    " return `${r.x + r.width / 2} ${r.y + r.height / 2}` })()" % target, "--tab", tab)
+        x, y = map(float, re.search(r"([\d.]+) ([\d.]+)", found).groups())
+        left, top, _, _ = tab_state(tab)["page"]["bounds"]
+        return left + x, top + y
+
+    page = shop_page()
+    shows_only(page)
+    cli("browser", "eval", listen, "--tab", page)
+    at = middle(page, "#near")
+    time.sleep(7)  # until then a window counts as opened by the agent that asked for the place
+    before = {t["id"] for t in dump()["tabs"]}
+    click_at(*at)
+    popup = str(until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before and t["shown"]), None), "the pop-up")["id"])
+    until_page(popup, "over the page", panel=True, shown=True)
+    until_js(popup, listen, "1", "a listener in the pop-up")
+    type_keys("k")
+    until_js(popup, "keys", "k", "the pop-up gets the key without a click")
+    until_js(page, "keys.length", "0", "its page does not")
+    left, top, width, height = tab_state(popup)["page"]["bounds"]
+    click_at(left + width / 2, top + height - 12)
+    type_keys("k")
+    until_js(popup, "keys", "kk", "the pop-up still has the keys")
+    # Another site can come with another process of the engine.
+    allowed("browser", "goto", state["idp"] + "/child?moved", "--tab", popup)
+    until_js(popup, listen, "1", "a listener on the next site")
+    type_keys("j")
+    until_js(popup, "keys", "j", "it still gets the keys there")
+    cli("browser", "eval", "setTimeout(close, 100); 1", "--tab", popup)
+    gone(popup)
+    shows_only(page)
+    type_keys("j")
+    until_js(page, "keys", "j", "its page has the keys back")
+
+    # The menu of a page opens a window for the user too.
+    at = middle(page, "#noopener")
+    before = {t["id"] for t in dump()["tabs"]}
+    time.sleep(7)
+    click_at(*at, right=True)
+    type_keys(ARROW_DOWN + "\n")  # "Open link in new window"
+    made = until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before), None), "a window from the menu")
+    until(lambda: tab_state(str(made["id"]))["active"], "the user sees it")
+    close(str(made["id"]))
+    close(page)
+
+    # Below the terminal the user types in.
+    cli("tab", "select", "0")
+    page = shop_page("--split")
+    left, top, width, _ = tab_state(page)["page"]["bounds"]
+    click_at(left + width / 2, top / 2)
+    until(lambda: tab_state("0")["focused"], "a click gives the terminal the keys")
+    popup = popup_of(page, "#signin")
+    until_page(popup, "over the page below the terminal", panel=True, shown=True)
+    mark = "m" + secrets.token_hex(4)
+    type_keys("echo " + mark + "\n")
+    until(lambda: mark in read("0"), "the terminal keeps the keys", 20)
+    close(page)
+
+
+def popup_reads():
+    "commands that read the page after an agent's action are no clicks: a window it opens later leaves the view alone"
+    page = shop_page()
+    before = {t["id"] for t in dump()["tabs"]}
+    cli("browser", "eval", "setTimeout(() => open(location.origin + '/child?later'), 8500); 1", "--tab", page)
+    # Looks at the page four times a second, long after the time in which a window counts as the agent's.
+    code, out = answered("browser", "wait", "#never", "--timeout", "9500", "--tab", page)
+    assert code, ("the wait ended early", out)
+    made = until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before), None), "the window")
+    assert not made["shown"] and tab_state(page)["active"], ("it took the view", made)
+    close(str(made["id"]))
+    close(page)
+
+
+def popup_sessions():
+    "a pop-up stays in its page's session, and a dialog in it, which stops the page too, is reported with its tab"
+    first = shop_page()
+    until_js(first, 'document.cookie = "who=main; path=/"; 1', "1", "a cookie in the default session")
+    page = shop_page("--session", "popup-check", "--focus")
+    until_js(page, 'document.cookie = "who=apart; path=/"; 1', "1", "a cookie in the named session")
+    popup = popup_of(page, "#late")
+    until_js(popup, "String(/who=apart/.test(cookie.textContent) && !/who=main/.test(cookie.textContent))", "true",
+             "the pop-up sees its session's cookie")
+    shows_only(popup)
+    cli("browser", "eval", 'setTimeout(() => alert("wait"), 0); 1', "--tab", popup)
+    until(lambda: re.search(rf"(?m)^tab: {popup}$", cli("browser", "text", "--tab", page)), "the tab whose dialog stops it")
+    allowed("browser", "dialog", "accept", "--tab", popup)
+    until_js(page, "1 + 1", "2", "it goes on after the answer")
+    # The page that a pop-up covers is still one the user sees: its dialogs wait too.
+    cli("browser", "eval", 'setTimeout(() => { window.said = String(confirm("sure?")) }, 0); 1', "--tab", page)
+    until(lambda: "sure?" in cli("browser", "dialog", "--tab", page), "a dialog of the page under it")
+    allowed("browser", "dialog", "accept", "--tab", page)
+    until_js(page, "said", "true", "its answer")
+    close(page)
+    close(first)
+
+
+def popup_scripts():
+    "a site where an agent ran a script stays closed to saved logins while a linked page can hold its code"
+    page = shop_page(url=state["shop"] + "?framed")
+    popup = popup_of(page, "#signin")
+    until_page(popup, "a login may be filled at first", url=state["idp"] + "/idp", near_script=False, moving=False)
+    until_page(page, "a loaded page does not count as moving", moving=False)
+    until_js(popup, '(() => { try { return opener.frames[0].planted = "code" } catch (e) { return String(e) } })()', "code",
+             "a script in the pop-up reaches a frame in its page")
+    allowed("browser", "reload", "--tab", popup)
+    until_page(popup, "closed after a reload too", near_script=True)
+    until_page(page, "the page's own site is not", near_script=False)
+    close(popup)
+    popup = popup_of(page, "#signin")
+    until_page(popup, "closed for the next pop-up too", url=state["idp"] + "/idp", near_script=True)
+    close(popup)
+    allowed("browser", "reload", "--tab", page)
+    popup = popup_of(page, "#signin")
+    until_page(popup, "open again after the page left was loaded again", url=state["idp"] + "/idp", near_script=False)
+    close(popup)
+    until_js(page, "1 + 1", "2", "a script in the page left")
+    allowed("browser", "goto", state["shop"] + "?next", "--tab", page)
+    until_page(page, "a new document is clean", near_script=False)
+    allowed("browser", "back", "--tab", page)
+    until_page(page, "the old one from the history is not", near_script=True)
+    close(page)
+
+    # Every window counts as linked, also one that has no opener.
+    for target in ("#noopener", "#opener"):
+        page = shop_page()
+        until_js(page, "1 + 1", "2", "a script in the page")
+        popup = popup_of(page, target)
+        until(lambda: "child" in tab_state(popup)["page"]["url"], "a tab on the same site")
+        until_page(popup, "a script is in reach: " + target, near_script=True)
+        close(popup)
+        close(page)
+    page = shop_page()
+    for how in ('open("/child?disown", "k1", "width=300,height=300")',
+                'open("/child?k2", "k2", "width=300,height=300"); w.opener = null',
+                'open("", "k3", "width=300,height=300"); w.opener = null; w.location = "/child?k3"'):
+        cli("browser", "eval", f"w = {how}; 1", "--tab", page)
+
+    def dropped():
+        pages = [t["page"] for t in dump()["tabs"] if re.search("(disown|k2|k3)$", (t.get("page") or {}).get("url") or "")]
+        return len(pages) == 3 and all(p["near_script"] for p in pages)
+
+    until(dropped, "a script stays in reach of windows that dropped their opener")
+    close(page)
+
+    # A page can open its next document while its window is still being made. The record must not go with the old one.
+    # The page waits a moment, so that the agent's script has ended and the record is all that is left of it.
+    for url in (state["shop"] + "?again", state["idp"] + "/child?away"):
+        page = shop_page()
+        go_on = f"location = '{url}'; w = open('', 'meanwhile', 'width=300,height=300')"
+        cli("browser", "eval", "setTimeout(() => { " + go_on + " }, 2000); 1", "--tab", page)
+        window = str(until(lambda: next((t for t in dump()["tabs"] if t["id"] > int(page)), None), "the window")["id"])
+        until_page(page, "the next document of the page", url=url)
+        if tab_state(window).get("page"):
+            until_page(window, "a script is in reach of the window", near_script=True)
+        else:
+            say("  WebView2 gave no page to the window of a page that went on to", url)
+        close(window)
+        close(page)
+
+
+def popup_passkeys():
+    "the first document of a window has cozzle's scripts before the page's own, and a blank one gets no passkey"
+    page = shop_page()
+    popup = popup_of(page, "#blank")
+    until_js(popup, "typeof window.__cozzle", "object", "a blank window gets the scripts too")
+    until_js(popup, 'String(CredentialsContainer.prototype.get).includes("[native code]")', "false", "the passkey gate")
+    cli("browser", "eval", "navigator.credentials.get({publicKey: {challenge: new Uint8Array(16)}})"
+        ".then(() => window.key = 'allowed', (e) => window.key = e.name); 1", "--tab", popup)
+    until_js(popup, '["NotAllowedError", "NotSupportedError", "SecurityError"].includes(window.key)', "true", "no passkey")
+    close(page)
+
+
+def popup_logins():
+    "a saved login is filled into a pop-up, and then no script runs in the pages that could read it"
+    page = opened(allowed("browser", "open", state["site"] + "/shop", "--new", "--focus"))
+    popup = popup_of(page, "#in")
+    until_page(popup, "the sign-in form", panel=True, url=state["site"] + "/robot")
+    out = allowed("browser", "login", "--account", "robot", "--submit", "--tab", popup)
+    assert "needs-2fa" in out, out
+    for tab in (page, popup):
+        code, out = answered("browser", "eval", "1", "--tab", tab)
+        assert code and "login" in out, ("a script ran beside a filled login", out)
+    close(popup)
+    allowed("browser", "reload", "--tab", page)
+    until_js(page, "1 + 1", "2", "scripts run again after the page left was loaded again")
+    popup = popup_of(page, "#in")
+    until_page(popup, "the sign-in form", url=state["site"] + "/robot", near_script=True)
+    code, out = answered("browser", "login", "--account", "robot", "--submit", "--tab", popup)
+    assert code, ("a login was filled where a script can read it", out)
+    close(page)
+
+
+def popup_races():
+    "a window opened while its page closes leaves nothing behind"
+    for wait in (0, 5, 10, 20, 40, 80, 160, 320):
+        page = shop_page()
+        cli("browser", "eval", f"setTimeout(() => open('/child?left', 'left', 'width=300,height=300'), {wait}); 1", "--tab", page)
+        allowed("tab", "close", page)
+    page = shop_page()
+    for _ in range(3):
+        popup = popup_of(page, "#near")
+        cli("browser", "eval", 'open("/child?orphan", "_blank"); close(); 1', "--tab", popup)
+        gone(popup)
+    until_js(page, "1 + 1", "2", "the app goes on")
+    shows_only(page)
+    for tab in [t for t in dump()["tabs"] if re.search("child.(left|orphan)$", (t.get("page") or {}).get("url") or "")]:
+        close(str(tab["id"]))
+    close(page)
+
+
+def popup_answers():
+    "WebView2 took cozzle's scripts in time for every window of the cases before, so the app never stood still for long"
+    late = app_log().count("did not answer in time")
+    assert not late, (late, "windows started without an answer from WebView2")
+
+
+POPUP_CASES = (popup_signin, popup_ways, popup_limit, popup_addresses, popup_card, popup_keyboard, popup_reads,
+               popup_sessions, popup_scripts, popup_passkeys, popup_logins, popup_races, popup_answers)
 
 
 def opened(out):
@@ -1243,7 +1706,8 @@ def main():
     send(f"open-vault {P('master')}")
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
-    for case in (first_contact, password, files, locked_files, second, hidden_tab, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
+    state["shop"], state["idp"] = start_shop()
+    for case in (first_contact, password, files, locked_files, second, hidden_tab, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, *POPUP_CASES, named_session, second_app, restart, restored,
                  korean_folder, forged_extension, blocking_rules, changed_while_closed, session_cookies):
         try:
             case()
@@ -1279,6 +1743,8 @@ def main():
 try:
     main()
 finally:
+    for server in servers:
+        server.kill()
     if app and app.poll() is None:
         run("taskkill", "/t", "/f", "/pid", str(app.pid))
     if fails or sys.exc_info()[0]:

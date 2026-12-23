@@ -123,6 +123,24 @@ fn mouse_on_page(bounds: Bounds<Pixels>, at: Point<Pixels>, page_on_top: bool) -
     page_on_top && bounds.contains(&at)
 }
 
+/// The listener that steps in the history of a page when a side button of the mouse is pressed on it. It ends the event
+/// there: gpui must not count the button as pressed on the page, or the page keeps every later click of the window.
+#[cfg(target_os = "macos")]
+fn step_with_side_button(
+    page: WeakEntity<Browser>,
+    bounds: Bounds<Pixels>,
+    on_page: impl Fn(Bounds<Pixels>, Point<Pixels>) -> bool,
+) -> impl Fn(&MouseDownEvent, DispatchPhase, &mut Window, &mut App) {
+    move |event, phase, _, cx| {
+        let MouseButton::Navigate(direction) = event.button else { return };
+        if phase == DispatchPhase::Capture && on_page(bounds, event.position) {
+            cx.stop_propagation();
+            let back = direction == NavigationDirection::Back;
+            page.update(cx, |page, cx| drop(page.go(back, cx))).ok();
+        }
+    }
+}
+
 /// Whether the native page is the topmost view under the mouse. GPUI cannot tell, as its hit test
 /// stops at native content, so AppKit's own hit test answers.
 #[cfg(target_os = "macos")]
@@ -221,6 +239,9 @@ enum Notice {
     /// (페이지 origin, PNG 바이트)
     Favicon(String, Vec<u8>),
     PageFocused,
+    /// The page no longer gets the keys.
+    #[cfg(target_os = "windows")]
+    KeyboardLost,
     /// The user pressed a key in the page.
     Typed,
     /// The mouse cursor the page asks for where the mouse is.
@@ -233,10 +254,8 @@ enum Notice {
     /// The page opened a new window (pop-up, `target=_blank`).
     Popup(NewWindow),
     /// More new windows than one page may open; this one was refused.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     PopupRefused { is_reported: bool },
     /// A window that a page opened called `window.close()`.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Closed,
     /// (페이지 origin, 로그인 폼이 보이는지)
     LoginForm(String, bool),
@@ -521,16 +540,18 @@ pub struct NewWindow {
     pub size: Option<(f32, f32)>,
     /// The user or an agent acted in the page just before.
     pub by_user: bool,
-    /// The page itself, already linked to its opener. The app takes it out. None where the engine cannot
-    /// link pages: the tab then opens `url` by itself.
+    /// An agent did, as of when the page asked: on Windows it may get its tab a while later.
+    pub by_agent: bool,
+    /// The page itself, already linked to its opener. The app takes it out. None when it could not be
+    /// linked: the tab then opens `url` by itself.
     pub page: std::cell::Cell<Option<LinkedPage>>,
 }
 
 impl NewWindow {
     /// A window the app opens as an unlinked tab.
-    #[cfg_attr(all(target_os = "macos", not(chromium)), allow(dead_code))]
-    fn unlinked(url: String) -> Self {
-        Self { url, size: None, by_user: true, page: Default::default() }
+    #[cfg(any(chromium, target_os = "linux"))]
+    fn unlinked(url: String, by_agent: bool) -> Self {
+        Self { url, size: None, by_user: true, by_agent, page: Default::default() }
     }
 }
 
@@ -1144,8 +1165,15 @@ pub struct Browser {
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
     page: Rc<Page>,
-    #[cfg(target_os = "macos")]
     registered: Option<crate::browser_popup::Registered>,
+    #[cfg(target_os = "windows")]
+    keyboard: Rc<crate::browser_popup::Keyboard>,
+    /// When it last took over the keyboard (`take_keyboard`).
+    #[cfg(target_os = "windows")]
+    took_keyboard: Cell<Option<Instant>>,
+    /// Which script contexts of the page are cozzle's.
+    #[cfg(target_os = "windows")]
+    contexts: Rc<std::cell::RefCell<crate::browser_devtools::Contexts>>,
     /// The page size the opener asked for, when this is a pop-up.
     popup_size: Option<(f32, f32)>,
     /// The pop-up drawn over this page.
@@ -1200,11 +1228,7 @@ impl Links {
 
     /// Adds cozzle's page scripts and callbacks to a new web view.
     fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
-        let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
-        let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
-        let (page, moving) = (self.page.clone(), self.page.clone());
-        #[cfg(not(script_world))]
-        let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
+        let titles = self.notices.clone();
         // The web view's own message channel: everything without script worlds, the page world's
         // passkey notices on Windows (Linux and macOS have a page world handler for those).
         #[cfg(any(not(script_world), target_os = "windows"))]
@@ -1262,52 +1286,20 @@ impl Links {
                 clicks.try_send(notice).ok();
             }
         });
-        // macOS asks `browser_popup::create` instead, which can link the page to its opener.
-        #[cfg(not(target_os = "macos"))]
+        // On Linux `watch_moves` asks.
+        #[cfg(not(target_os = "linux"))]
         let builder = {
-            let (notices, external) = (self.notices.clone(), self.external_links.clone());
-            builder.with_new_window_req_handler(move |url, _| {
-                if let Some(notice) = new_window(url, external.load(Ordering::Relaxed)) {
-                    notices.try_send(notice).ok();
-                }
-                wry::NewWindowResponse::Deny
-            })
-        };
-        builder
-            .with_navigation_handler(move |url| {
-                let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (decide, loaded) = (self.decides(), self.loaded());
+            let decide = move |url: String| {
                 #[cfg(target_os = "macos")]
                 let frame = crate::browser_nav::deciding();
                 #[cfg(not(target_os = "macos"))]
                 let frame = Frame::default();
-                if !may_navigate(&url, root.as_deref(), &frame) {
-                    return false;
-                }
-                #[cfg(not(script_world))]
-                nav_marks.navigating();
-                // A frame that moves and a new window leave the document in place.
-                if frame.main && !frame.is_new_window {
-                    moving.allow_move(frame.is_history);
-                }
-                notices.try_send(Notice::Moved).ok();
-                true
-            })
-            .with_on_page_load_handler(move |event, url| {
-                // `Started` is the main frame's commit.
-                if matches!(event, wry::PageLoadEvent::Started) {
-                    // A new document: counted here, synchronously, so no fill can slip between.
-                    #[cfg(not(script_world))]
-                    load_marks.committed();
-                    page.new_document();
-                    loads.try_send(Notice::Committed).ok();
-                }
-                // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
-                // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
-                if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
-                    *load_root.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                }
-                loads.try_send(Notice::Moved).ok();
-            })
+                decide(&url, &frame)
+            };
+            builder.with_navigation_handler(decide).with_on_page_load_handler(move |event, url| loaded(event, &url))
+        };
+        builder
             .with_document_title_changed_handler(move |title| {
                 titles.try_send(Notice::Title(title)).ok();
             })
@@ -1335,24 +1327,82 @@ impl Links {
                 }
             })
     }
+
+    /// Whether the page may go to an address, for the engine to ask before each move.
+    fn decides(&self) -> impl Fn(&str, &Frame) -> bool + use<> {
+        let (notices, root, page) = (self.notices.clone(), self.file_root.clone(), self.page.clone());
+        #[cfg(not(script_world))]
+        let marks = self.marks.clone();
+        move |url, frame| {
+            let root = root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !may_navigate(url, root.as_deref(), frame) {
+                return false;
+            }
+            #[cfg(not(script_world))]
+            marks.navigating();
+            // A frame that moves and a new window leave the document in place.
+            if frame.main && !frame.is_new_window {
+                page.allow_move(frame.is_history);
+            }
+            notices.try_send(Notice::Moved).ok();
+            true
+        }
+    }
+
+    /// Takes in that the main frame committed a document (`Started`) or finished loading it.
+    fn loaded(&self) -> impl Fn(wry::PageLoadEvent, &str) + use<> {
+        let (notices, root, page) = (self.notices.clone(), self.file_root.clone(), self.page.clone());
+        #[cfg(not(script_world))]
+        let marks = self.marks.clone();
+        move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                // A new document: counted here, synchronously, so no fill can slip between.
+                #[cfg(not(script_world))]
+                marks.committed();
+                page.new_document();
+                notices.try_send(Notice::Committed).ok();
+            }
+            // Once the top document is a web page it may no longer open local files, so no page can move to file://.
+            // The first about:blank of a new tab can come late, while the tab opens a file, so it changes nothing.
+            if is_browsable(url) && !url.eq_ignore_ascii_case("about:blank") {
+                *root.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            notices.try_send(Notice::Moved).ok();
+        }
+    }
 }
 
 /// A page the engine made inside `window.open`, on its way to the app, which makes its tab.
 #[cfg(target_os = "macos")]
 pub type LinkedPage = dispatch2::MainThreadBound<MadePage>;
-/// The other engines cannot link pages yet.
-#[cfg(not(target_os = "macos"))]
-pub type LinkedPage = std::convert::Infallible;
-
+/// The same on Linux, where every page comes this way (`Browser::open`).
+#[cfg(target_os = "linux")]
+pub struct LinkedPage {
+    view: WebView,
+    links: Links,
+    watched: Watched,
+    size: Option<(f32, f32)>,
+    session: Option<String>,
+}
+/// A window that a page asked for. The page waits until the app has made its tab.
+#[cfg(target_os = "windows")]
+pub struct LinkedPage {
+    request: crate::browser_popup::Request,
+    links: Links,
+    opener: Rc<Page>,
+    asked: Instant,
+    session: Option<String>,
+    size: Option<(f32, f32)>,
+}
 /// A new window opens in the default browser or a cozzle tab, as the setting says. A window of the system would be
-/// out of reach of the tab strip and of agent commands. macOS links the page to its opener (`open_window`).
-#[cfg(any(chromium, not(target_os = "macos")))]
-fn new_window(url: String, external_links: bool) -> Option<Notice> {
+/// out of reach of the tab strip and of agent commands. `open_window` links the page to its opener.
+#[cfg(any(chromium, target_os = "linux"))]
+fn new_window(url: String, external_links: bool, by_agent: bool) -> Option<Notice> {
     let is_web = url.starts_with("https://") || url.starts_with("http://");
     if is_web && external_links {
         Some(Notice::External(url))
     } else if is_web || url == "about:blank" || url.is_empty() {
-        Some(Notice::Popup(NewWindow::unlinked(url)))
+        Some(Notice::Popup(NewWindow::unlinked(url, by_agent)))
     } else {
         None
     }
@@ -1374,7 +1424,6 @@ enum MadeView {
 }
 
 /// Whether the window that a page asks for may open here. The app hears why when it may not.
-#[cfg(target_os = "macos")]
 fn admit_window(
     opener: &Page,
     url: &str,
@@ -1402,7 +1451,6 @@ fn admit_window(
 }
 
 /// Engines let pages open windows without a click. Those count like pop-ups.
-#[cfg(target_os = "macos")]
 fn is_counted(is_popup: bool, by_user: bool) -> bool {
     is_popup || !by_user
 }
@@ -1493,11 +1541,131 @@ fn open_window(
         url,
         size,
         by_user: asked.by_user,
+        by_agent: opener.agent_opens_windows(),
         page: Cell::new(Some(dispatch2::MainThreadBound::new(page, mtm))),
     };
     // The opener's tab is gone when this fails, and the page goes with it.
     notices.try_send(Notice::Popup(popup)).ok()?;
     Some(object)
+}
+
+/// Makes the page of a new window, or refuses it with None. Runs inside the page's `window.open`. The app may be in
+/// use further up the stack: then the window opens as a tab of its own, without the link.
+#[cfg(target_os = "linux")]
+fn open_window(
+    opener: &Rc<Page>,
+    asked: crate::browser_popup::NewPage,
+    maker: &PageMaker,
+    external_links: bool,
+    notices: &smol::channel::Sender<Notice>,
+) -> Option<webkit2gtk::WebView> {
+    use wry::WebViewExtUnix as _;
+    let crate::browser_popup::NewPage { opener: webview, url, by_script, by_user } = asked;
+    let by_agent = opener.agent_opens_windows();
+    // What a script opens counts as a pop-up until the engine tells more, below.
+    if !admit_window(opener, &url, &Frame::default(), by_script, by_user, external_links, notices) {
+        return None;
+    }
+    let links = Links::new(external_links, opener.open(is_counted(by_script, by_user), false));
+    let Some(mut page) = maker.make(webview, links) else {
+        if let Some(notice) = new_window(url, external_links, by_agent) {
+            notices.try_send(notice).ok();
+        }
+        return None;
+    };
+    let webview = page.view.raw().webview();
+    let (made, opener, notices) = (webview.clone(), opener.clone(), notices.clone());
+    crate::browser_popup::when_told(&webview, move |told| {
+        let is_web = url.starts_with("https://") || url.starts_with("http://");
+        if is_web && external_links && told.size.is_none() {
+            crate::browser_popup::close_page(&made);
+            notices.try_send(Notice::External(url)).ok();
+            return;
+        }
+        page.size = told.size.map(popup_size);
+        page.links.page.set_counted(is_counted(page.size.is_some(), by_user));
+        if told.keeps_opener {
+            page.links.page.link_to(&opener);
+        }
+        // The opener's tab is gone when this fails, and the page goes with it.
+        let popup = NewWindow { url, size: page.size, by_user, by_agent, page: Cell::new(Some(page)) };
+        notices.try_send(Notice::Popup(popup)).ok();
+    });
+    Some(webview)
+}
+
+/// What it takes to make the page of a new window outside of the app's own turn.
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct PageMaker {
+    window: AnyWindowHandle,
+    app: AsyncApp,
+    session: Option<String>,
+    /// Through which the page that opens the window gets its messages.
+    channel: Option<Rc<world::Channel>>,
+}
+
+#[cfg(target_os = "linux")]
+impl PageMaker {
+    /// The page of a window that `opener` opens. None when it cannot be made now.
+    fn make(&self, opener: webkit2gtk::WebView, links: Links) -> Option<LinkedPage> {
+        use webkit2gtk::glib::object::ObjectExt as _;
+        use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
+        if CONTEXTS.with(|contexts| contexts.try_borrow_mut().is_err()) {
+            return None;
+        }
+        let session = self.session.as_deref();
+        let built = self.app.clone().update_window(self.window, |_, window, cx| {
+            build_view(
+                |builder| {
+                    let builder = crate::extensions::with_extensions(builder, session);
+                    links.attach_to(builder).with_related_view(opener)
+                },
+                session,
+                window,
+                cx,
+            )
+        });
+        // The outer error says that gpui is in use.
+        let view = match built.ok()? {
+            Ok(view) => view,
+            Err(error) => {
+                eprintln!("cozzle: browser: could not make the page of a new window: {error}");
+                return None;
+            }
+        };
+        // The web view library holds scripts back until a page loads, and a blank window never loads one. Only the
+        // library listens so far.
+        view.raw().webview().emit_by_name::<()>("load-changed", &[&webkit2gtk::LoadEvent::Committed]);
+        let watched = watch_page(&view, &links, self.clone());
+        Some(LinkedPage { view, links, watched, size: None, session: self.session.clone() })
+    }
+}
+
+/// Passes a window that a page asks for to the app, or refuses it. Runs inside the event, see `browser_popup_win`.
+#[cfg(target_os = "windows")]
+fn open_window(
+    opener: &Rc<Page>,
+    asked: crate::browser_popup::NewPage,
+    external_links: bool,
+    session: Option<String>,
+    notices: &smol::channel::Sender<Notice>,
+) {
+    let crate::browser_popup::NewPage { url, is_popup, size, by_user, request } = asked;
+    // A form that cozzle submits for an agent is no click to the engine.
+    let by_agent = opener.agent_opens_windows();
+    let by_user = by_user || by_agent;
+    // The navigation that follows does not know the frame that asked either, so it would not get further.
+    let frame = Frame::default();
+    if !admit_window(opener, &url, &frame, is_popup, by_user, external_links, notices) {
+        return;
+    }
+    // Every window counts as linked. WebView2 does not say in time and for sure which ones dropped their opener.
+    let links = Links::new(external_links, opener.open(is_counted(is_popup, by_user), true));
+    let size = is_popup.then(|| popup_size(size));
+    let page = LinkedPage { request, links, opener: opener.clone(), asked: Instant::now(), session, size };
+    // When the opener's tab is gone, the page goes with the notice.
+    notices.try_send(Notice::Popup(NewWindow { url, size, by_user, by_agent, page: Cell::new(Some(page)) })).ok();
 }
 
 /// gpui's view, as the parent wry puts a web view in.
@@ -1522,7 +1690,6 @@ const POPUP_DEFAULT: (f32, f32) = (500., 600.);
 const POPUP_MARGIN: f32 = 24.;
 
 /// The page size of a pop-up that asked for `asked`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn popup_size(asked: (Option<f32>, Option<f32>)) -> (f32, f32) {
     let side = |asked: Option<f32>, least: f32, usual: f32| {
         asked.filter(|side| side.is_finite() && *side > 0.).map_or(usual, |side| side.max(least))
@@ -1557,8 +1724,6 @@ impl Browser {
             return Self::open_chromium(settings, session, window, cx);
         }
         let links = Links::new(settings.external_links, Page::new());
-        #[cfg(not(target_os = "macos"))]
-        let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
         let view = build_view(
             |builder| {
                 links.attach_to(crate::extensions::with_extensions(builder, session).with_url("about:blank"))
@@ -1577,50 +1742,18 @@ impl Browser {
         }
         #[cfg(target_os = "windows")]
         {
-            install_windows_hooks(&view, session, &private_script(WORLD_POST), move |notice| {
-                world_notices.try_send(notice).ok();
-            });
-            let watched = on_page_end_windows(&view, move || {
-                ended.try_send(Notice::PageEnded).ok();
-            });
-            if let Err(error) = watched {
-                eprintln!("cozzle: this tab will not reload by itself if its page process ends: {error}");
-            }
+            let (_, watched) = watch_page(&view, session, &links);
+            let browser = Self::with_view(view, links, settings, window, cx);
+            browser.update(cx, |b, _| b.watch_with(watched, session.map(str::to_owned)));
+            Ok(browser)
         }
         #[cfg(target_os = "linux")]
         {
-            use webkit2gtk::WebViewExt as _;
-            use wry::WebViewExtUnix as _;
-            let webview = view.raw().webview();
-            webview.connect_web_process_terminated(move |_, _| {
-                ended.try_send(Notice::PageEnded).ok();
-            });
-            let js = private_script(WORLD_POST);
-            let worlds = world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
-                if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
-                    world_notices.try_send(notice).ok();
-                }
-            });
-            if !worlds {
-                eprintln!("cozzle: WebKitGTK refused the script world; shortcuts and sign-in capture are off in this tab");
-            }
-            crate::js_dialogs::attach(&webview);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
-            #[cfg(target_os = "windows")]
-            if let Err(error) = watch_loads(&view, &page_loads) {
-                eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
-            }
-            #[cfg(target_os = "linux")]
-            watch_loads(&view, &page_loads);
-            let browser = Self::with_view(view, links, settings, window, cx);
-            browser.update(cx, |b, _| {
-                b.loads = page_loads;
-                b.session = session.map(str::to_owned);
-            });
-            Ok(browser)
+            let session = session.map(str::to_owned);
+            let maker =
+                PageMaker { window: window.window_handle(), app: cx.to_async(), session: session.clone(), channel: None };
+            let watched = watch_page(&view, &links, maker);
+            Self::adopt(LinkedPage { view, links, watched, size: None, session }, settings, window, cx)
         }
     }
 
@@ -1657,19 +1790,77 @@ impl Browser {
         Ok(browser)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    /// Gives a page its tab.
+    #[cfg(target_os = "linux")]
     pub fn adopt(
         page: LinkedPage,
-        _: &BrowserSettings,
-        _: &mut Window,
-        _: &mut App,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
     ) -> wry::Result<Entity<Self>> {
-        match page {}
+        let LinkedPage { view, links, watched, size, session } = page;
+        let browser = Self::with_view(view, links, settings, window, cx);
+        browser.update(cx, |b, _| {
+            b.loads = watched.loads;
+            b.registered = Some(watched.registered);
+            b.session = session;
+            b.popup_size = size;
+            if size.is_some() {
+                b.device = Device::Fit;
+            }
+        });
+        Ok(browser)
+    }
+
+    /// Makes the page of a window that another page asked for, and its tab. That page goes on once it has the window.
+    #[cfg(target_os = "windows")]
+    pub fn adopt(
+        page: LinkedPage,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wry::Result<Entity<Self>> {
+        use wry::{WebViewBuilderExtWindows as _, WebViewExtWindows as _};
+        let LinkedPage { request, links, opener, asked, session, size } = page;
+        // It is linked since its opener asked. When this fails, it never shows a document that others could reach.
+        let ended = links.page.clone();
+        let view = build_view(
+            |builder| {
+                let builder = crate::extensions::with_extensions(builder, session.as_deref());
+                links.attach_to(builder).with_environment(request.environment.clone())
+            },
+            session.as_deref(),
+            window,
+            cx,
+        )
+        .inspect_err(|_| ended.end())?;
+        let (worlds, watched) = watch_page(&view, session.as_deref(), &links);
+        let webview = view.raw().webview();
+        worlds.move_to_window(&webview, || request.hand_over(&webview)).inspect_err(|_| ended.end())?;
+        opener.waited_for_window(asked);
+        let browser = Self::show_new(view, links, size, settings, window, cx);
+        browser.update(cx, |b, _| {
+            b.watch_with(watched, session);
+            if size.is_some() {
+                b.device = Device::Fit;
+            }
+        });
+        Ok(browser)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn watch_with(&mut self, watched: Watched, session: Option<String>) {
+        let Watched { contexts, loads, registered, keyboard } = watched;
+        self.contexts = contexts;
+        self.loads = loads;
+        self.registered = Some(registered);
+        self.keyboard = keyboard;
+        self.session = session;
     }
 
     /// `with_view` for a page that nothing has drawn yet. It starts at 0×0 and gets its real place when first
     /// drawn. A tab opened in the background may never be drawn, so it gets a page size outside the window now.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn show_new(
         view: WebView,
         links: Links,
@@ -1991,6 +2182,8 @@ impl Browser {
                             this.close_page_tools();
                             this.focus.focus(window, cx);
                         }
+                        #[cfg(target_os = "windows")]
+                        Notice::KeyboardLost => this.keep_keyboard(window, cx),
                         Notice::Cursor(cursor) => this.cursor = cursor,
                     }
                     cx.notify();
@@ -2044,8 +2237,13 @@ impl Browser {
             #[cfg(not(script_world))]
             marks: Default::default(),
             page: Page::new(),
-            #[cfg(target_os = "macos")]
             registered: None,
+            #[cfg(target_os = "windows")]
+            keyboard: Rc::default(),
+            #[cfg(target_os = "windows")]
+            took_keyboard: Cell::new(None),
+            #[cfg(target_os = "windows")]
+            contexts: crate::browser_devtools::Contexts::shared(),
             popup_size: None,
             panel: None,
             is_panel: false,
@@ -2154,6 +2352,9 @@ impl Browser {
 
     /// Runs JavaScript in the page without waiting for a result.
     fn run_script(&self, js: &str, cx: &App) {
+        #[cfg(target_os = "windows")]
+        drop(self.eval(js, cx));
+        #[cfg(not(target_os = "windows"))]
         match &self.view {
             PageView::System(view) => view.read(cx).raw().evaluate_script(js).ok(),
             #[cfg(chromium)]
@@ -2164,7 +2365,27 @@ impl Browser {
         };
     }
 
-    /// Runs JavaScript in the page and answers with its result as JSON text.
+    /// `eval` that says whether the script counts as a click of the user. Not `ExecuteScript`, which the wry library
+    /// calls: to WebView2 every script does then, and the page may open windows over what the user looks at.
+    #[cfg(target_os = "windows")]
+    fn eval_as(&self, js: &str, as_user: bool, cx: &App) -> smol::channel::Receiver<String> {
+        use wry::WebViewExtWindows as _;
+        let PageView::System(view) = &self.view;
+        crate::browser_devtools::eval_in_page(&view.read(cx).raw().webview(), js, as_user)
+    }
+
+    /// Runs an agent's action in the page, like `eval`. Its time starts here (`expect_agent_window`), together with the
+    /// click that WebView2 takes it for, so a page cannot use that click once the action no longer counts.
+    pub fn act_in_page(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        self.expect_agent_window();
+        #[cfg(target_os = "windows")]
+        return self.eval_as(js, true, cx);
+        #[cfg(not(target_os = "windows"))]
+        self.eval(js, cx)
+    }
+
+    /// Runs JavaScript in the page and answers with its result as JSON text. Never a click of the user: what only reads
+    /// the page may run many times after an agent's action (`act_in_page`).
     pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
         #[cfg(target_os = "macos")]
         {
@@ -2175,7 +2396,9 @@ impl Browser {
             };
             run_script_in(&webview, js)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        return self.eval_as(js, false, cx);
+        #[cfg(target_os = "linux")]
         {
             let (sender, receiver) = smol::channel::bounded(1);
             let sent = match &self.view {
@@ -2403,7 +2626,7 @@ impl Browser {
 
     /// Runs an agent's script that `start_script` allowed.
     pub fn eval_agent(&self, js: &str, script: linked_pages::Script, cx: &App) -> smol::channel::Receiver<String> {
-        let answer = self.eval(js, cx);
+        let answer = self.act_in_page(js, cx);
         let (sender, receiver) = smol::channel::bounded(1);
         let too_long = cx.background_executor().timer(ANSWER_LIMIT);
         cx.spawn(async move |_| {
@@ -2415,15 +2638,31 @@ impl Browser {
         receiver
     }
 
-    /// Ends a linked page together with its tab (`browser_popup::Registered`).
+    /// The tab closes. Ends a linked page together with it (`browser_popup::Registered`).
     pub fn end_linked_page(&mut self, cx: &App) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.page.is_linked() {
             crate::js_dialogs::forget(self.webview_ptr(cx));
             drop(self.registered.take());
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = cx;
+        #[cfg(target_os = "windows")]
+        {
+            use wry::WebViewExtWindows as _;
+            let PageView::System(view) = &self.view;
+            // A web view that goes while it shows hands the keyboard to the app, and by then another page may have it.
+            view.read(cx).set_visible(false).ok();
+            if self.page.is_linked() {
+                crate::js_dialogs::forget(self.webview_ptr(cx));
+                // The last page of a store still has to tell its session cookies. No page is left that could reach it.
+                let is_last = crate::session_cookies::closing(self.session.as_deref(), view, cx);
+                drop(self.registered.take());
+                // SAFETY: WebView2 public API on the UI thread. The library closes it again when it drops the web view,
+                // which does nothing then.
+                if !is_last && unsafe { view.read(cx).raw().controller().Close() }.is_ok() {
+                    self.page.end();
+                }
+            }
+        }
     }
 
     /// Tells the page its tab id, which errors about linked pages name.
@@ -2586,7 +2825,7 @@ impl Browser {
         let webview = match &self.view {
             PageView::System(view) => view.read(cx).raw().webview(),
         };
-        world::eval_in_world(&webview, js, name)
+        world::eval_in_world(&webview, &self.contexts, js, name)
     }
 
     /// Runs `js` in the top-level document of the named script world.
@@ -2688,11 +2927,6 @@ impl Browser {
     /// An agent is about to act in the page, which can open a window.
     pub fn expect_agent_window(&self) {
         self.page.expect_agent_window();
-    }
-
-    /// Whether a window that opens now is an agent's doing.
-    pub fn agent_opens_windows(&self) -> bool {
-        self.page.agent_opens_windows()
     }
 
     /// Whether the page was refused a new window since `at`.
@@ -3237,6 +3471,11 @@ impl Browser {
                 if let Some(url) = crate::browser_nav::committed_url(&webview(view, cx)) {
                     return url;
                 }
+                // WebKitGTK names the next address early, and a linked page can show what another one wrote until then.
+                #[cfg(target_os = "linux")]
+                if self.page.is_linked() {
+                    return self.page.address();
+                }
                 view.read(cx).raw()
             }
             #[cfg(chromium)]
@@ -3481,6 +3720,8 @@ impl Browser {
             match &self.view {
                 PageView::System(view) => view.read(cx).set_visible(shown).ok(),
             };
+            #[cfg(target_os = "windows")]
+            self.hide_behind_panel(cx);
             if !shown {
                 self.size_hidden_page(false, cx).ok();
             }
@@ -4457,6 +4698,8 @@ impl Browser {
             let page_on_top = true;
             mouse_on_page(bounds, at, page_on_top)
         };
+        #[cfg(target_os = "macos")]
+        let this = cx.weak_entity();
         let frame = frame.child(
             canvas(
                 |_, _, _| {},
@@ -4465,6 +4708,8 @@ impl Browser {
                     if painted_on_page {
                         window.set_window_cursor_style(cursor);
                     }
+                    #[cfg(target_os = "macos")]
+                    window.on_mouse_event(step_with_side_button(this, bounds, on_page.clone()));
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                         if phase == DispatchPhase::Bubble
                             && on_page(bounds, event.position) != painted_on_page
@@ -4475,7 +4720,8 @@ impl Browser {
                 },
             )
             .absolute()
-            .size_full(),
+            // Without a place of its own it would start below the system web view, which takes the whole height.
+            .inset_0(),
         );
         let area = self.area.clone();
         let entity = cx.entity().downgrade();
@@ -4494,6 +4740,7 @@ impl Browser {
         .absolute()
         .size_full();
 
+        let is_behind_panel = cfg!(target_os = "windows") && self.panel.is_some();
         let panel = self.panel.as_ref().and_then(WeakEntity::upgrade).and_then(|panel| {
             let (w, h) = panel_size(panel.read(cx).popup_size?, (area_w, area_h));
             Some(div().absolute().w(px(w)).h(px(h)).child(panel))
@@ -4507,7 +4754,8 @@ impl Browser {
             .justify_center()
             .when(self.device != Device::Fit, |d| d.bg(theme::tab_strip()))
             .child(measure)
-            .child(frame)
+            // Drawing it would show it again (`hide_behind_panel`).
+            .children((!is_behind_panel).then_some(frame))
             .children(panel)
     }
 
@@ -4540,6 +4788,8 @@ impl Browser {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PopupEvent::CloseClicked))),
             );
         let top = div().occlude().flex_shrink_0().bg(theme::background()).child(header).children(self.bars(cx));
+        // On Windows the page would cover it.
+        let border_at = if cfg!(target_os = "windows") { -1. } else { 0. };
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -4548,14 +4798,36 @@ impl Browser {
             .flex_col()
             .child(deferred(top))
             .child(page)
-            .child(deferred(div().absolute().inset_0().border_1().border_color(theme::border())))
+            .child(deferred(div().absolute().inset(px(border_at)).border_1().border_color(theme::border())))
     }
 
     /// The pop-up to draw over this page.
     pub fn set_panel(&mut self, panel: Option<WeakEntity<Browser>>, cx: &mut Context<Self>) {
         if self.panel != panel {
             self.panel = panel;
+            #[cfg(target_os = "windows")]
+            self.hide_behind_panel(cx);
             cx.notify();
+        }
+    }
+
+    /// On Windows a page covers all that cozzle draws, the header of its pop-up too, so its window hides while a pop-up
+    /// shows over it. Only the window: to the page nothing changes, as on macOS, where it shows around the pop-up. The
+    /// next frame without the pop-up shows it again.
+    #[cfg(target_os = "windows")]
+    fn hide_behind_panel(&self, cx: &App) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        use wry::WebViewExtWindows as _;
+        if self.panel.is_none() || !self.shown {
+            return;
+        }
+        let PageView::System(view) = &self.view;
+        let mut window = windows::Win32::Foundation::HWND::default();
+        // SAFETY: the web view's own window, on the UI thread.
+        unsafe {
+            if view.read(cx).raw().controller().ParentWindow(&mut window).is_ok() {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
         }
     }
 
@@ -4581,6 +4853,10 @@ impl Browser {
         {
             return page_of(&responder).is_some_and(|holder| *holder == *page);
         }
+        #[cfg(target_os = "windows")]
+        if self.has_focus(window, cx) {
+            return self.keyboard.is_held();
+        }
         let _ = (window, cx);
         false
     }
@@ -4599,6 +4875,30 @@ impl Browser {
         {
             let _allow = AllowFocus::new();
             window.makeFirstResponder(Some(&page));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.took_keyboard.set(Some(Instant::now()));
+            self.give_page_keyboard(cx);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn give_page_keyboard(&self, cx: &App) {
+        let PageView::System(view) = &self.view;
+        let view = view.read(cx);
+        // A page that a pop-up covered until now is hidden, and a hidden one takes no keyboard.
+        view.set_visible(true).and_then(|()| view.raw().focus()).ok();
+    }
+
+    /// Takes the keyboard back that the page just took over and lost again: a web view that closes gives it to the app a
+    /// moment after its tab went away. When the user has moved on, the app's own focus tells.
+    #[cfg(target_os = "windows")]
+    fn keep_keyboard(&self, window: &Window, cx: &App) {
+        const WEB_VIEW_CLOSES: Duration = Duration::from_secs(1);
+        let took_it_now = self.took_keyboard.get().is_some_and(|at| at.elapsed() < WEB_VIEW_CLOSES);
+        if took_it_now && self.focus.is_focused(window) && window.is_window_active() {
+            self.give_page_keyboard(cx);
         }
     }
 }
@@ -4963,6 +5263,16 @@ unsafe extern "C-unwind" fn send_event(
             0
         };
         let button = 1u64.checked_shl(number).unwrap_or(0);
+        if is_for_history(&route, number, || pressed_on_page(window, native)) {
+            crate::press_watch::note_button(if route == Route::Press { "down on a page" } else { "up" }, number);
+            give_to_app(window, native, kind);
+            return;
+        }
+        // NSEventTypeSwipe.
+        if kind == 31 && pressed_on_page(window, native) {
+            click_for_swipe(window, native);
+            return;
+        }
         match route {
             Route::Press => {
                 let held: usize = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
@@ -4985,7 +5295,7 @@ unsafe extern "C-unwind" fn send_event(
                     send_to_window(this, cmd, event);
                     crate::press_watch::after_press(&target, || {
                         release_page_buttons(window, native, GPUI_BUTTONS);
-                        press_again(window, native, kind);
+                        give_to_app(window, native, kind);
                     });
                     return;
                 }
@@ -5034,9 +5344,17 @@ fn send_to_window(
 #[cfg(target_os = "macos")]
 const GPUI_BUTTONS: u64 = 0b1_1111;
 
-/// Gives gpui's own view a press that it had given to a page. `kind` is the press's NSEventType.
+/// Whether only gpui gets this button event: a side button (AppKit's 3 is back, 4 is forward) pressed on a page, and
+/// its release anywhere. `step_with_side_button` takes the press; the web view would step a second time.
+// ponytail: pages never see the side buttons. Ask the page first if one has a use for them.
+#[cfg(any(target_os = "macos", test))]
+fn is_for_history(route: &Route, number: u32, on_page: impl FnOnce() -> bool) -> bool {
+    matches!(number, 3 | 4) && (*route == Route::Release || *route == Route::Press && on_page())
+}
+
+/// Gives a button event to gpui's own view and not to the one under the pointer. `kind` is its NSEventType.
 #[cfg(target_os = "macos")]
-fn press_again(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyObject, kind: usize) {
+fn give_to_app(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyObject, kind: usize) {
     use objc2::msg_send;
     let Some(view) = gpui_view(window) else {
         return;
@@ -5046,8 +5364,48 @@ fn press_again(window: &objc2::runtime::AnyObject, press: &objc2::runtime::AnyOb
         match kind {
             1 => msg_send![&view, mouseDown: press],
             3 => msg_send![&view, rightMouseDown: press],
+            26 => msg_send![&view, otherMouseUp: press],
             _ => msg_send![&view, otherMouseDown: press],
         }
+    }
+}
+
+/// Some mice, or the programs that come with them, send a swipe for a side button. gpui would take it for a press that
+/// never ends, so it gets a click of that button instead. As in WebKit, only the event that has the direction counts:
+/// the begin of the swipe for some, the end for others.
+#[cfg(target_os = "macos")]
+fn click_for_swipe(window: &objc2::runtime::AnyObject, swipe: &objc2::runtime::AnyObject) {
+    // SAFETY: main thread; a swipe has it.
+    let delta: f64 = unsafe { objc2::msg_send![swipe, deltaX] };
+    let Some(number) = swiped_button(delta) else { return };
+    let Some(click) = side_click(swipe, number) else { return };
+    crate::press_watch::note_button("swipe on a page", number);
+    for (kind, event) in click {
+        give_to_app(window, &event, kind);
+    }
+}
+
+/// The press and the release of a side button at the place of the event `like`, with their NSEventTypes. Both or none:
+/// not every page has a `step_with_side_button` that ends the press, and gpui would count it until its release.
+#[cfg(target_os = "macos")]
+fn side_click(
+    like: &objc2::runtime::AnyObject,
+    number: u32,
+) -> Option<[(usize, objc2::rc::Retained<objc2::runtime::AnyObject>); 2]> {
+    // SAFETY: main thread; an event has it.
+    let at: objc2_foundation::NSPoint = unsafe { objc2::msg_send![like, locationInWindow] };
+    // NSEventTypeOtherMouseDown·OtherMouseUp.
+    let (down, up) = (25, 26);
+    Some([(down, button_event(like, down, number, at)?), (up, button_event(like, up, number, at)?)])
+}
+
+/// The side button for the `deltaX` of a swipe. None for the event without a direction.
+#[cfg(any(target_os = "macos", test))]
+fn swiped_button(delta: f64) -> Option<u32> {
+    match delta {
+        back if back > 0. => Some(3),
+        forward if forward < 0. => Some(4),
+        _ => None,
     }
 }
 
@@ -5070,39 +5428,22 @@ fn release_page_buttons(
     stale: u64,
 ) {
     use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
     let Some(view) = gpui_view(window) else {
         return;
     };
-    // SAFETY: main thread; builds mouse events for that window.
-    unsafe {
-        let window_number: isize = msg_send![press, windowNumber];
-        let time: f64 = msg_send![press, timestamp];
-        let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
-        let none: Option<&AnyObject> = None;
-        for number in (0..64u32).filter(|n| stale & (1 << n) != 0) {
-            // NSEventTypeLeftMouseUp·RightMouseUp·OtherMouseUp.
-            let kind: usize = match number {
-                0 => 2,
-                1 => 4,
-                _ => 26,
-            };
-            let up: Option<Retained<AnyObject>> = msg_send![
-                objc2::class!(NSEvent),
-                mouseEventWithType: kind,
-                location: far,
-                modifierFlags: 0usize,
-                timestamp: time,
-                windowNumber: window_number,
-                context: none,
-                eventNumber: 0isize,
-                clickCount: 1isize,
-                pressure: 0f32
-            ];
-            let Some(up) = up.and_then(|up| with_button(up, number)) else {
-                continue;
-            };
+    let far = objc2_foundation::NSPoint::new(-100_000., -100_000.);
+    for number in (0..64u32).filter(|n| stale & (1 << n) != 0) {
+        // NSEventTypeLeftMouseUp·RightMouseUp·OtherMouseUp.
+        let kind: usize = match number {
+            0 => 2,
+            1 => 4,
+            _ => 26,
+        };
+        let Some(up) = button_event(press, kind, number, far) else {
+            continue;
+        };
+        // SAFETY: main thread; a mouse event for that window.
+        unsafe {
             match number {
                 0 => msg_send![&view, mouseUp: &*up],
                 1 => msg_send![&view, rightMouseUp: &*up],
@@ -5110,6 +5451,36 @@ fn release_page_buttons(
             }
         }
     }
+}
+
+/// A button event for the window of the event `like`. `kind` is its NSEventType, `number` AppKit's number of the button.
+#[cfg(target_os = "macos")]
+fn button_event(
+    like: &objc2::runtime::AnyObject,
+    kind: usize,
+    number: u32,
+    at: objc2_foundation::NSPoint,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::msg_send;
+    let none: Option<&objc2::runtime::AnyObject> = None;
+    // SAFETY: main thread; the class method gets its documented arguments.
+    let event: Option<_> = unsafe {
+        let window: isize = msg_send![like, windowNumber];
+        let time: f64 = msg_send![like, timestamp];
+        msg_send![
+            objc2::class!(NSEvent),
+            mouseEventWithType: kind,
+            location: at,
+            modifierFlags: 0usize,
+            timestamp: time,
+            windowNumber: window,
+            context: none,
+            eventNumber: 0isize,
+            clickCount: 1isize,
+            pressure: 0f32
+        ]
+    };
+    with_button(event?, number)
 }
 
 /// gpui's own view in the window.
@@ -5265,7 +5636,7 @@ fn park(
 }
 
 /// Left of the window, where nobody sees or clicks the page.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn parked_bounds(width: f64, height: f64) -> wry::Rect {
     wry::Rect {
         position: wry::dpi::LogicalPosition::new(-(width + PARK_GAP), 0.).into(),
@@ -5277,7 +5648,7 @@ fn parked_bounds(width: f64, height: f64) -> wry::Rect {
 /// it one. A tab that was never drawn has a 0×0 web view, where a snapshot is empty and every
 /// element "is not visible", so it borrows the last page area, else the window's content size,
 /// else a common desktop size.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn park_size(
     device: Option<(f64, f64)>,
     frame: (f64, f64),
@@ -5297,8 +5668,8 @@ fn drawings_shown_script(shown: bool) -> String {
     format!("window.__cozzle && window.__cozzle.shown({shown})")
 }
 
-/// 치운 웹뷰와 창 왼쪽 끝 사이. 그림자·테두리도 창에 걸치지 않게 띄운다.
-#[cfg(target_os = "macos")]
+/// Between a parked web view and the left edge of the window, so that no shadow or border reaches into it.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const PARK_GAP: f64 = 64.;
 
 /// 웹뷰가 창에서 보이지 않는지: 숨었거나 창 밖에 치워졌다(`park`).
@@ -5473,8 +5844,81 @@ fn keep_visible_when_covered(webview: &objc2::runtime::AnyObject) {
     }
 }
 
-/// Puts cozzle's script and the sign-in capture in their DevTools worlds and hands page dialogs to
-/// `js_dialogs`. A tab where WebView2 refuses keeps working without them, and the log says so.
+/// What `watch_page` hooked up, for the tab of the page.
+#[cfg(target_os = "windows")]
+struct Watched {
+    contexts: Rc<std::cell::RefCell<crate::browser_devtools::Contexts>>,
+    loads: Rc<std::cell::RefCell<loads::Loads>>,
+    registered: crate::browser_popup::Registered,
+    keyboard: Rc<crate::browser_popup::Keyboard>,
+}
+
+/// Hooks up what wry does not offer: page processes that end, loads, cozzle's script worlds, dialogs and new windows.
+/// A tab where WebView2 refuses one of them works without it, and the log says so.
+#[cfg(target_os = "windows")]
+fn watch_page(view: &WebView, session: Option<&str>, links: &Links) -> (world::Worlds, Watched) {
+    use windows::core::{Interface as _, PWSTR};
+    use wry::WebViewExtWindows as _;
+    let (world_notices, ended) = (links.notices.clone(), links.notices.clone());
+    let worlds = install_windows_hooks(view, session, &private_script(WORLD_POST), move |notice| {
+        world_notices.try_send(notice).ok();
+    });
+    let watched = on_page_end_windows(view, move || {
+        ended.try_send(Notice::PageEnded).ok();
+    });
+    if let Err(error) = watched {
+        eprintln!("cozzle: this tab will not reload by itself if its page process ends: {error}");
+    }
+    let loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+    if let Err(error) = watch_loads(view, &loads, &links.page) {
+        eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
+    }
+
+    let webview = view.raw().webview();
+    // WebView2 lets go of its handlers, and so of the page, when the web view closes.
+    let (shown, marked, moving) = (webview.clone(), webview.clone(), loads.clone());
+    let contexts = worlds.contexts.clone();
+    let known = contexts.clone();
+    links.page.attach(linked_pages::Engine {
+        address: Box::new(move || {
+            let mut url = PWSTR::null();
+            // SAFETY: WebView2 public API on the UI thread; the string is taken and freed once.
+            unsafe { shown.Source(&mut url) }.map(|()| webview2_com::take_pwstr(url)).unwrap_or_default()
+        }),
+        is_moving: Box::new(move || moving.borrow().moving(Instant::now())),
+        mark_agent: Box::new(move |script| {
+            drop(crate::browser_devtools::eval_in_page(&marked, &agent_mark_script(script), false));
+            drop(world::eval_in_world(&marked, &known, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
+        }),
+    });
+    let key = webview.as_raw() as usize;
+    // The tab closes the web view itself (`Browser::end_linked_page`).
+    let registered = crate::browser_popup::Registered::new(key, links.page.clone(), |_| false);
+
+    let (page, external, session) = (links.page.clone(), links.external_links.clone(), session.map(str::to_owned));
+    let (popups, closed, lost) = (links.notices.clone(), links.notices.clone(), links.notices.clone());
+    let close = move || {
+        crate::browser_popup::note_closed(key);
+        closed.try_send(Notice::Closed).ok();
+    };
+    let callbacks = crate::browser_popup::Callbacks {
+        open: Box::new(move |asked| {
+            open_window(&page, asked, external.load(Ordering::Relaxed), session.clone(), &popups);
+        }),
+        closed: links.page.is_child().then(|| Box::new(close) as Box<dyn Fn()>),
+        lost_keyboard: Rc::new(move || {
+            lost.try_send(Notice::KeyboardLost).ok();
+        }),
+    };
+    let raw = view.raw();
+    let keyboard = crate::browser_popup::attach(&webview, &raw.controller(), &raw.environment(), callbacks);
+    let keyboard = keyboard.unwrap_or_else(|error| {
+        eprintln!("cozzle: a page of this tab cannot open new windows: {error}");
+        Rc::default()
+    });
+    (worlds, Watched { contexts, loads, registered, keyboard })
+}
+
 /// Calls `ended` when the page's render process exits; WebView2 then shows its own error page.
 #[cfg(target_os = "windows")]
 fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::core::Result<()> {
@@ -5502,20 +5946,25 @@ fn on_page_end_windows(view: &WebView, ended: impl Fn() + 'static) -> windows::c
     unsafe { view.raw().webview().add_ProcessFailed(&handler, &mut token) }
 }
 
-/// Passes WebView2's main frame load events to `loads`.
+/// Passes WebView2's main frame load events to `loads`, and moves through the history to `page`.
 #[cfg(target_os = "windows")]
-fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> windows::core::Result<()> {
+fn watch_loads(
+    view: &WebView,
+    loads: &Rc<std::cell::RefCell<loads::Loads>>,
+    page: &Rc<Page>,
+) -> windows::core::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2, ICoreWebView2ContentLoadingEventArgs,
-        ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-        ICoreWebView2NavigationStartingEventArgs, ICoreWebView2SourceChangedEventArgs,
+        COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_WEB_ERROR_STATUS,
+        ICoreWebView2, ICoreWebView2ContentLoadingEventArgs, ICoreWebView2NavigationCompletedEventArgs,
+        ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2NavigationStartingEventArgs,
+        ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2SourceChangedEventArgs,
     };
     use windows::core::{BOOL, Interface as _, PWSTR};
     use wry::WebViewExtWindows as _;
     let webview = view.raw().webview();
     let mut token = 0i64;
 
-    let state = loads.clone();
+    let (state, page) = (loads.clone(), page.clone());
     let starting = webview2_com::NavigationStartingEventHandler::create(Box::new(
         move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
             let Some(args) = args else { return Ok(()) };
@@ -5532,6 +5981,16 @@ fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> 
             // cozzle's own navigation handler ran before this one.
             if blocked.as_bool() {
                 loads.ended(id, loads::End::Failed("cozzle blocked this address".into()), Instant::now());
+                return Ok(());
+            }
+            let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
+            let kind_known = args
+                .cast::<ICoreWebView2NavigationStartingEventArgs3>()
+                // SAFETY: as above.
+                .and_then(|args| unsafe { args.NavigationKind(&mut kind) });
+            // An older runtime does not tell, so it can be the history.
+            if kind_known.is_err() || kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD {
+                page.allow_move(true);
             }
             Ok(())
         },
@@ -5598,6 +6057,128 @@ fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> 
     unsafe { webview.add_NavigationCompleted(&completed, &mut token) }
 }
 
+/// What `watch_page` hooked up, for the tab of the page.
+#[cfg(target_os = "linux")]
+struct Watched {
+    loads: Rc<std::cell::RefCell<loads::Loads>>,
+    registered: crate::browser_popup::Registered,
+}
+
+/// Hooks up what wry does not offer: page processes that end, cozzle's script worlds, dialogs, loads and new windows.
+/// `maker` makes the pages of those windows; its channel is that of the page that opened this one.
+#[cfg(target_os = "linux")]
+fn watch_page(view: &WebView, links: &Links, mut maker: PageMaker) -> Watched {
+    use webkit2gtk::{SettingsExt as _, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+    let webview = view.raw().webview();
+    let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
+    webview.connect_web_process_terminated(move |_, _| {
+        ended.try_send(Notice::PageEnded).ok();
+    });
+    let deliver = move |m: world::Message| {
+        if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+            world_notices.try_send(notice).ok();
+        }
+    };
+    let (js, login_js) = (private_script(WORLD_POST), include_str!("login_capture.js"));
+    maker.channel = world::install(&webview, maker.channel.as_ref(), &js, login_js, deliver);
+    if maker.channel.is_none() {
+        eprintln!("cozzle: WebKitGTK refused the script world; shortcuts and sign-in capture are off in this tab");
+    }
+    crate::js_dialogs::attach(&webview);
+    let loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+    watch_loads(view, &loads);
+    // After `loads` heard of a new document, because the page asks for its address then.
+    watch_moves(&webview, links);
+    links.page.attach(page_engine(&webview, &loads));
+    // As on macOS. Else a sign-in that asks its server before it opens its window gets none. `admit_window` has the
+    // limits.
+    if let Some(settings) = webview.settings() {
+        settings.set_javascript_can_open_windows_automatically(true);
+    }
+
+    let (page, external) = (links.page.clone(), links.external_links.clone());
+    let (popups, closed) = (links.notices.clone(), links.notices.clone());
+    let close = move || {
+        closed.try_send(Notice::Closed).ok();
+    };
+    let callbacks = crate::browser_popup::Callbacks {
+        open: Box::new(move |asked| open_window(&page, asked, &maker, external.load(Ordering::Relaxed), &popups)),
+        closed: links.page.is_child().then(|| Box::new(close) as Box<dyn Fn()>),
+    };
+    let registered = crate::browser_popup::register(&webview, links.page.clone(), callbacks);
+    Watched { loads, registered }
+}
+
+/// Asks cozzle about every move of the page and tells it about new documents. wry can do both, but it does not say
+/// that a move goes through the history.
+#[cfg(target_os = "linux")]
+fn watch_moves(webview: &webkit2gtk::WebView, links: &Links) {
+    use webkit2gtk::glib::object::Cast as _;
+    use webkit2gtk::{
+        LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt as _, NavigationType, PolicyDecisionExt as _,
+        PolicyDecisionType, URIRequestExt as _, WebViewExt as _,
+    };
+    let decide = links.decides();
+    webview.connect_decide_policy(move |_, decision, kind| {
+        if kind != PolicyDecisionType::NavigationAction {
+            return false;
+        }
+        let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
+        let Some(action) = action else { return false };
+        let Some(url) = action.request().and_then(|request| request.uri()) else { return false };
+        let is_history = action.navigation_type() == NavigationType::BackForward;
+        if decide(&url, &Frame { is_history, ..Default::default() }) {
+            decision.use_();
+        } else {
+            decision.ignore();
+        }
+        true
+    });
+    let loaded = links.loaded();
+    webview.connect_load_changed(move |webview, event| {
+        let event = match event {
+            LoadEvent::Committed => wry::PageLoadEvent::Started,
+            LoadEvent::Finished => wry::PageLoadEvent::Finished,
+            _ => return,
+        };
+        loaded(event, &webview.uri().unwrap_or_default());
+    });
+}
+
+/// What WebKitGTK does for the rules between linked pages.
+#[cfg(target_os = "linux")]
+fn page_engine(webview: &webkit2gtk::WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> linked_pages::Engine {
+    use webkit2gtk::WebViewExt as _;
+    use webkit2gtk::glib::object::ObjectExt as _;
+    const BLANK: &str = "about:blank";
+    let is_opening = {
+        let loads = loads.clone();
+        move |webview: &webkit2gtk::WebView| loads.borrow().is_opening(webview.is_loading())
+    };
+    let is_moving = is_opening.clone();
+    let (shown, moving, marked) = (webview.downgrade(), webview.downgrade(), webview.downgrade());
+    // Of the document that shows. The web view's own address can be that of the next one already.
+    let address = std::cell::RefCell::new(BLANK.to_owned());
+    linked_pages::Engine {
+        address: Box::new(move || {
+            if let Some(webview) = shown.upgrade().filter(|webview| !is_opening(webview)) {
+                let url = webview.uri().filter(|url| !url.is_empty());
+                address.replace(url.map_or_else(|| BLANK.to_owned(), String::from));
+            }
+            address.borrow().clone()
+        }),
+        is_moving: Box::new(move || moving.upgrade().is_some_and(|webview| is_moving(&webview))),
+        mark_agent: Box::new(move |script| {
+            if let Some(webview) = marked.upgrade() {
+                let none = None::<&webkit2gtk::gio::Cancellable>;
+                webview.evaluate_javascript(&agent_mark_script(script), None, None, none, |_| ());
+                drop(world::eval_in_world(&webview, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
+            }
+        }),
+    }
+}
+
 /// Passes WebKitGTK's main frame load events to `loads`. It runs one load at a time, so they all
 /// have the same number.
 #[cfg(target_os = "linux")]
@@ -5638,7 +6219,7 @@ fn install_windows_hooks(
     session: Option<&str>,
     private_js: &str,
     deliver: impl Fn(Notice) + 'static,
-) {
+) -> world::Worlds {
     use windows::core::Interface as _;
     use wry::WebViewExtWindows as _;
     let webview = view.raw().webview();
@@ -5648,7 +6229,7 @@ fn install_windows_hooks(
             deliver(notice);
         }
     });
-    if !worlds {
+    if !worlds.is_complete {
         eprintln!("cozzle: WebView2 refused the script world; shortcuts and sign-in capture are off in this tab");
     }
     crate::extensions::attach(session, &webview);
@@ -5660,6 +6241,7 @@ fn install_windows_hooks(
     if let Err(error) = dialogs {
         eprintln!("cozzle: page dialogs stay with WebView2 in this tab: {error}");
     }
+    worlds
 }
 
 /// Writes a screenshot from the DevTools protocol (base64 PNG) to the shot folder and passes on its
@@ -5825,6 +6407,10 @@ pub(crate) fn build_view(
         // The web view library needs the X11 backend.
         gtk::gdk::set_allowed_backends("x11");
         gtk::init().map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+        // Never popped. When a tab closes, the web view library removes the X window of its page, and gpui the one
+        // around it. They have a connection each, so the X server may see gpui's request first, and the page's window
+        // is gone before the library names it. GDK ends the app for such an error unless a trap is set.
+        gtk::gdk::error_trap_push();
     }
     let view = CONTEXTS.with_borrow_mut(|contexts| {
         let at = match contexts.iter().position(|(s, _)| s.as_deref() == session) {
@@ -5984,24 +6570,12 @@ fn is_browsable(url: &str) -> bool {
 /// A dialog that is open in a page linked to the one of `webview` (`Browser::webview_ptr`), and its tab. Linked
 /// pages share one process, so it stops this one's scripts too.
 pub fn linked_dialog(webview: usize) -> Option<(usize, serde_json::Value)> {
-    #[cfg(target_os = "macos")]
-    return crate::browser_popup::dialog_elsewhere(webview);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = webview;
-        None
-    }
+    crate::browser_popup::dialog_elsewhere(webview)
 }
 
 /// Whether the page of `webview` closed itself, and its tab with it.
 pub fn page_has_closed(webview: usize) -> bool {
-    #[cfg(target_os = "macos")]
-    return crate::browser_popup::has_closed(webview);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = webview;
-        false
-    }
+    crate::browser_popup::has_closed(webview)
 }
 
 /// The address a tab shows: the web view's, or the last one it reported when it reports none.
@@ -6622,6 +7196,58 @@ mod tests {
         // 움직임·바퀴는 건드리지 않는다.
         assert_eq!(drag_route(5, false), Route::Original);
         assert_eq!(drag_route(22, false), Route::Original);
+    }
+
+    #[test]
+    fn side_buttons_on_a_page_go_to_the_app_only() {
+        use super::{Route, is_for_history};
+        let (middle, back, forward) = (2, 3, 4);
+        for side in [back, forward] {
+            assert!(is_for_history(&Route::Press, side, || true));
+            // Outside a page the press goes its normal way. The release never reaches a page.
+            assert!(!is_for_history(&Route::Press, side, || false));
+            assert!(is_for_history(&Route::Release, side, || false));
+            assert!(!is_for_history(&Route::Original, side, || true));
+        }
+        for other in [0, 1, middle, 5] {
+            assert!(!is_for_history(&Route::Press, other, || true));
+            assert!(!is_for_history(&Route::Release, other, || true));
+        }
+        // A swipe that stands for a button has its direction in one of its two events.
+        assert_eq!([1., -1., 0.].map(super::swiped_button), [Some(back), Some(forward), None]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_swipe_gives_the_app_a_press_with_its_release() {
+        use objc2::msg_send;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        let none: Option<&AnyObject> = None;
+        // Any event does for the swipe. NSEventTypeMouseMoved. SAFETY: the class method gets its documented arguments.
+        let swipe: Retained<AnyObject> = unsafe {
+            msg_send![
+                objc2::class!(NSEvent),
+                mouseEventWithType: 5usize,
+                location: objc2_foundation::NSPoint::new(30., 40.),
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: 0isize,
+                context: none,
+                eventNumber: 0isize,
+                clickCount: 0isize,
+                pressure: 0f32
+            ]
+        };
+        for side in [3, 4] {
+            let click = super::side_click(&swipe, side).expect("AppKit makes events without a window");
+            let seen = click.map(|(kind, event)| {
+                // SAFETY: a mouse event has both.
+                let (is, number): (usize, isize) = unsafe { (msg_send![&event, type], msg_send![&event, buttonNumber]) };
+                (kind, is, number)
+            });
+            assert_eq!(seen, [(25, 25, side as isize), (26, 26, side as isize)]);
+        }
     }
 
     #[test]
@@ -7523,5 +8149,7 @@ mod tests {
         assert_eq!(button(&middle), 2);
         let right = super::with_button(up(4), 1).unwrap();
         assert_eq!(button(&right), 1);
+        let back = super::button_event(&left, 25, 3, objc2_foundation::NSPoint::new(0., 0.)).unwrap();
+        assert_eq!(button(&back), 3);
     }
 }

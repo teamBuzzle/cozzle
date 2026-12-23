@@ -106,7 +106,7 @@ impl Shared {
 
     /// The user opens a link in a new tab, or in the system browser when the setting says so.
     fn open_tab(&self, url: String) {
-        if let Some(notice) = new_window(url, self.external_links.load(Ordering::Relaxed)) {
+        if let Some(notice) = new_window(url, self.external_links.load(Ordering::Relaxed), false) {
             self.send(notice);
         }
     }
@@ -152,6 +152,7 @@ struct Asked {
     url: String,
     size: Option<(f32, f32)>,
     by_user: bool,
+    by_agent: bool,
 }
 
 struct State {
@@ -330,7 +331,8 @@ impl CefPage {
     ) -> Option<(WindowInfo, Client)> {
         let State { shared: opener, page, app_view, .. } = &*self.0;
         // An agent's click is no user gesture to the engine.
-        let by_user = by_user || page.agent_opens_windows();
+        let by_agent = page.agent_opens_windows();
+        let by_user = by_user || by_agent;
         let external_links = opener.external_links.load(Ordering::Relaxed);
         // The engine does not say which frame asked.
         let frame = super::Frame::default();
@@ -347,7 +349,7 @@ impl CefPage {
         let shared = Shared::new(&links, opener.session.clone());
         let client = PageClient::new(shared.clone());
         let page = links.page.clone();
-        let window = Asked { id, opener: opener.clone(), links, url, size, by_user };
+        let window = Asked { id, opener: opener.clone(), links, url, size, by_user, by_agent };
         Self::new(shared, page, app_view.clone(), None, Some(window));
         Some((info, client))
     }
@@ -367,7 +369,7 @@ impl CefPage {
 
     /// The app gives the page of a new window its tab.
     fn show_window(&self, is_linked: bool) {
-        let Some(Asked { opener, links, url, size, by_user, .. }) = self.0.window.take() else { return };
+        let Some(Asked { opener, links, url, size, by_user, by_agent, .. }) = self.0.window.take() else { return };
         let Some(mtm) = objc2::MainThreadMarker::new() else { return };
         if let Some(from) = page(opener.id).filter(|_| is_linked) {
             self.0.page.link_to(&from.0.page);
@@ -375,7 +377,7 @@ impl CefPage {
         let page = MadePage { view: MadeView::Chromium(self.clone()), links, registered: self.register(), size };
         let page = Cell::new(Some(dispatch2::MainThreadBound::new(page, mtm)));
         // When the opener's tab is gone, nobody takes the page, and it closes with its registration.
-        opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, page })).ok();
+        opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, by_agent, page })).ok();
     }
 
     /// Puts the page of a new window into its place in the window, still out of sight.
@@ -550,12 +552,7 @@ impl CefPage {
 
     /// Runs `js` in the page and answers with its value as JSON text, empty when it has none.
     pub fn eval(&self, js: &str) -> smol::channel::Receiver<String> {
-        let (sender, receiver) = smol::channel::bounded(1);
-        let params = json!({ "expression": js, "returnByValue": true });
-        self.call("Runtime.evaluate", &params, move |answer| {
-            sender.try_send(page_value(answer)).ok();
-        });
-        receiver
+        crate::browser_devtools::eval_in_page(self, js, false)
     }
 
     /// Runs `js` in the page without waiting for a result.
@@ -564,7 +561,7 @@ impl CefPage {
     }
 
     pub fn eval_in_world(&self, js: &str, world: &'static str) -> smol::channel::Receiver<String> {
-        crate::browser_devtools::eval_in_world(self, Some(&self.0.contexts), js, world)
+        crate::browser_devtools::eval_in_world(self, &self.0.contexts, js, world)
     }
 
     pub fn screenshot(&self, rect: Option<(f64, f64, f64, f64)>) -> Shot {
@@ -880,24 +877,6 @@ fn passkey_script() -> String {
 fn page_world_notice(params: &Value) -> Option<Notice> {
     let body = serde_json::from_str(params["payload"].as_str()?).ok()?;
     route(&body, "", true, Source::Page)
-}
-
-/// The JSON text of a `Runtime.evaluate` answer, as the system engine gives it: empty without a
-/// value or after an exception, null for numbers JSON lacks.
-fn page_value(answer: Result<String, String>) -> String {
-    let Some(answer) = answer.ok().and_then(|a| serde_json::from_str::<Value>(&a).ok()) else {
-        // The engine refuses values that contain themselves.
-        return Value::from("[unserializable]").to_string();
-    };
-    if answer.get("exceptionDetails").is_some() {
-        return String::new();
-    }
-    let result = &answer["result"];
-    match result.get("value") {
-        Some(value) => value.to_string(),
-        None if result.get("unserializableValue").is_some() => "null".into(),
-        None => String::new(),
-    }
 }
 
 /// A `Network.getCookies` answer in the shape of `browser cookies`.
@@ -1739,11 +1718,11 @@ mod tests {
     #[test]
     fn new_windows_become_tabs_or_go_to_the_system_browser() {
         let web = || "https://a.test/".to_owned();
-        assert!(matches!(new_window(web(), false), Some(Notice::Popup(_))));
-        assert!(matches!(new_window(web(), true), Some(Notice::External(_))));
-        assert!(matches!(new_window("about:blank".into(), true), Some(Notice::Popup(_))));
+        assert!(matches!(new_window(web(), false, false), Some(Notice::Popup(_))));
+        assert!(matches!(new_window(web(), true, false), Some(Notice::External(_))));
+        assert!(matches!(new_window("about:blank".into(), true, false), Some(Notice::Popup(_))));
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
-            assert!(new_window(url.into(), false).is_none(), "{url}");
+            assert!(new_window(url.into(), false, false).is_none(), "{url}");
         }
     }
 
@@ -1810,18 +1789,6 @@ mod tests {
         let calls = frame_calls();
         assert!(calls.iter().any(|(_, p)| p["source"] == script));
         assert!(!calls.iter().any(|(method, _)| method.starts_with("Target.")), "frames of other sites are left alone");
-    }
-
-    #[test]
-    fn page_values_read_like_the_system_engine() {
-        let value = |answer: Value| page_value(Ok(answer.to_string()));
-        assert_eq!(value(json!({ "result": { "type": "number", "value": 2 } })), "2");
-        assert_eq!(value(json!({ "result": { "type": "string", "value": "a\"b" } })), r#""a\"b""#);
-        assert_eq!(value(json!({ "result": { "type": "object", "value": null } })), "null");
-        assert_eq!(value(json!({ "result": { "type": "number", "unserializableValue": "NaN" } })), "null");
-        assert_eq!(value(json!({ "result": { "type": "undefined" } })), "");
-        assert_eq!(value(json!({ "result": {}, "exceptionDetails": {} })), "");
-        assert_eq!(page_value(Err("chain is too long".into())), "\"[unserializable]\"");
     }
 
     #[test]
