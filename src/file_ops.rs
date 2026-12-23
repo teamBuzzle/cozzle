@@ -132,6 +132,12 @@ fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
     Ok((SafeDir::open(dir).map_err(|e| e.to_string())?, name))
 }
 
+/// Copies `from` to the free place `to`. Fails when the copy does not hold what the `digest` `allowed` stands for,
+/// and leaves it there then.
+pub fn copy_checked(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
+    if walk(from, Some(to), None)? == allowed { Ok(()) } else { Err(CHANGED.into()) }
+}
+
 /// Copies `from` to `to`, which is free, if the copy holds what the `digest` `allowed` stands for. Both are real
 /// paths (`real_place`), so a link that took the place of a folder since then is not followed. On an error nothing
 /// is left there. Slow for much content, so never call it on the UI thread.
@@ -145,9 +151,7 @@ pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
     let part = OsString::from(format!(".cozzle-copy-{}", crate::ipc::token()));
     let at = to.with_file_name(&part);
     let copy = || {
-        if walk(from, Some(&at), None)? != allowed {
-            return Err(CHANGED.to_owned());
-        }
+        copy_checked(from, &at, allowed)?;
         // The rename would replace it.
         if folder.find(name).map_err(text)?.is_some() {
             return Err(already(to));

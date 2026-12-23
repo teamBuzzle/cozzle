@@ -824,7 +824,7 @@ mod tests {
         let root = path.parent().expect("a folder");
         let flags = [(crate::media_edit::FOR_GOOD.to_owned(), String::new())].into();
         let words = words(&["remove", path.to_str().expect("utf-8"), "location"]);
-        let done = crate::media_edit::command(&words, &flags, root, |_, _| Err("not asked".into()));
+        let done = crate::media_edit::command(&words, &flags, root, |_, _| Err("not asked".into()), None);
         let new = std::fs::read(&path).expect("reads");
         std::fs::remove_file(&path).expect("own file");
         assert!(done.is_ok() && !contains(&new, b"Seou"), "{done:?}");
