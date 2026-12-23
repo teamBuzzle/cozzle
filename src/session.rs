@@ -90,6 +90,9 @@ pub struct SavedWorkspace {
     /// 칸 트리(`pane_tree::Layout::to_json`). 예전 파일에는 없고 `Saved::split`을 옮겨 쓴다.
     pub layout: Option<Value>,
     pub tabs: Vec<SavedTab>,
+    /// Sub-workspaces: name and whether it is unfolded. A version without them skips this and
+    /// `SavedTab::sub`, so every tab stays, directly in the workspace.
+    pub subs: Vec<(String, bool)>,
 }
 
 /// Drawings a tab keeps across a restart; a file with more is cut here.
@@ -103,6 +106,8 @@ pub struct SavedTab {
     pub kind: TabKind,
     pub cwd: PathBuf,
     pub title: Option<String>,
+    /// `Tab::sub`.
+    pub sub: Option<String>,
     /// 브라우저 탭이 보던 주소.
     pub url: Option<String>,
     /// The browser tab's named session (`Tab::browser_session`).
@@ -252,33 +257,39 @@ fn to_json(saved: &Saved) -> Value {
             "remote": ws.remote,
             "open": ws.open,
             "layout": ws.layout,
-            "tabs": ws.tabs.iter().map(|tab| json!({
-                "id": tab.id,
-                "key": tab.key,
-                "kind": kind_name(tab.kind),
-                "cwd": tab.cwd,
-                "title": tab.title,
-                "url": tab.url,
-                "browserSession": tab.browser_session,
-                "drawings": (!tab.drawings.is_empty()).then_some(&tab.drawings),
-                "file": tab.file,
-                "preview": tab.preview,
-                "cursor": tab.cursor.map(|(l, c)| [l, c]),
-                "pty": tab.pty,
-                "size": tab.size.map(|(columns, rows)| [columns, rows]),
-                "spawnedBy": tab.spawned_by,
-                "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
-                "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
-                "ssh": (tab.ssh != SavedSsh::default()).then(|| json!({ "declined": tab.ssh.declined, "sftp": tab.ssh.sftp, "login": tab.ssh.login })),
-                "used": tab.used.made.then(|| json!({
-                    "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
-                })),
-                "repo": tab.repo,
-                "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
-                "continue": tab.cont,
-                "continueId": tab.cont_id,
-            })).collect::<Vec<_>>(),
+            "subs": (!ws.subs.is_empty()).then(|| ws.subs.iter().map(|(name, open)| json!({ "name": name, "open": open })).collect::<Vec<_>>()),
+            "tabs": ws.tabs.iter().map(tab_json).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+    })
+}
+
+fn tab_json(tab: &SavedTab) -> Value {
+    json!({
+        "id": tab.id,
+        "key": tab.key,
+        "kind": kind_name(tab.kind),
+        "cwd": tab.cwd,
+        "title": tab.title,
+        "sub": tab.sub,
+        "url": tab.url,
+        "browserSession": tab.browser_session,
+        "drawings": (!tab.drawings.is_empty()).then_some(&tab.drawings),
+        "file": tab.file,
+        "preview": tab.preview,
+        "cursor": tab.cursor.map(|(l, c)| [l, c]),
+        "pty": tab.pty,
+        "size": tab.size.map(|(columns, rows)| [columns, rows]),
+        "spawnedBy": tab.spawned_by,
+        "grants": (!tab.grants.is_empty()).then_some(&tab.grants),
+        "agents": (!tab.agents.is_empty()).then(|| tab.agents.iter().map(|(id, agent)| json!([id, agent])).collect::<Vec<_>>()),
+        "ssh": (tab.ssh != SavedSsh::default()).then(|| json!({ "declined": tab.ssh.declined, "sftp": tab.ssh.sftp, "login": tab.ssh.login })),
+        "used": tab.used.made.then(|| json!({
+            "user": tab.used.user, "by": tab.used.by, "at": tab.used.at, "held": tab.used.held,
+        })),
+        "repo": tab.repo,
+        "resume": tab.resume.as_ref().map(|(agent, id)| json!({ "agent": agent_name(*agent), "id": id })),
+        "continue": tab.cont,
+        "continueId": tab.cont_id,
     })
 }
 
@@ -304,6 +315,12 @@ fn from_json(value: &Value) -> Option<Saved> {
                 remote: text(&ws["remote"]),
                 open: ws["open"].as_bool().unwrap_or(true),
                 layout: ws.get("layout").filter(|v| v.is_object()).cloned(),
+                subs: ws["subs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|sub| Some((text(&sub["name"])?, sub["open"].as_bool().unwrap_or(true))))
+                    .collect(),
                 tabs: ws["tabs"]
                     .as_array()
                     .into_iter()
@@ -335,6 +352,7 @@ fn from_json(value: &Value) -> Option<Saved> {
                             kind,
                             cwd: PathBuf::from(tab["cwd"].as_str().unwrap_or_default()),
                             title: text(&tab["title"]),
+                            sub: text(&tab["sub"]),
                             url: text(&tab["url"]),
                             // Names saved before capital letters were refused reopen in the
                             // lowercase session, not in the user's default store.
@@ -747,6 +765,7 @@ mod tests {
                 remote: Some("me@h:/srv".into()),
                 open: false,
                 layout: Some(json!({ "root": { "tabs": [0, 1], "active": 1 }, "focused": 0 })),
+                subs: vec![("api".into(), false), ("empty".into(), true)],
                 tabs: vec![
                     SavedTab {
                         id: Some(7),
@@ -754,6 +773,7 @@ mod tests {
                         kind: TabKind::Shell,
                         cwd: "/tmp/a/src".into(),
                         title: Some("dev".into()),
+                        sub: Some("api".into()),
                         url: None,
                         browser_session: None,
                         drawings: Vec::new(),
@@ -779,6 +799,7 @@ mod tests {
                         kind: TabKind::Browser,
                         cwd: "/tmp/a".into(),
                         title: None,
+                        sub: None,
                         url: Some("http://localhost:3000".into()),
                         browser_session: None,
                         drawings: Vec::new(),
@@ -804,6 +825,7 @@ mod tests {
                         kind: TabKind::Editor,
                         cwd: "/tmp/a".into(),
                         title: None,
+                        sub: None,
                         url: None,
                         browser_session: None,
                         drawings: Vec::new(),
@@ -829,6 +851,7 @@ mod tests {
                         kind: TabKind::Graph,
                         cwd: "/tmp/a".into(),
                         title: None,
+                        sub: None,
                         url: None,
                         browser_session: None,
                         drawings: Vec::new(),
@@ -917,6 +940,10 @@ mod tests {
         assert_eq!(tabs[1].url.as_deref(), Some("http://localhost:3000"));
         assert!(!back.workspaces[0].open);
         assert_eq!(back.workspaces[0].layout, saved.workspaces[0].layout);
+        assert_eq!(back.workspaces[0].subs, saved.workspaces[0].subs);
+        assert_eq!((tabs[0].sub.as_deref(), tabs[1].sub.as_deref()), (Some("api"), None));
+        // A file from before sub-workspaces has none, and a workspace without any writes none.
+        assert!(odd.workspaces[0].subs.is_empty() && to_json(&odd)["workspaces"][0]["subs"].is_null());
         assert!(tabs[2].kind == TabKind::Editor && tabs[2].preview && !tabs[0].preview);
         assert_eq!(
             tabs[2].file.as_deref(),
@@ -956,6 +983,7 @@ mod tests {
             kind,
             cwd: "/tmp/a".into(),
             title: None,
+            sub: None,
             url: None,
             browser_session: None,
             drawings: Vec::new(),
@@ -997,6 +1025,7 @@ mod tests {
                 remote: None,
                 open: true,
                 layout: None,
+                subs: Vec::new(),
                 tabs: vec![
                     tab(TabKind::Shell, shell.clone()),
                     tab(TabKind::Browser, Restore::default()),
@@ -1069,12 +1098,14 @@ mod tests {
                 remote: None,
                 open: true,
                 layout: None,
+                subs: Vec::new(),
                 tabs: vec![SavedTab {
                     id: Some(1),
                     key: None,
                     kind: TabKind::Shell,
                     cwd: "/tmp/w".into(),
                     title: None,
+                    sub: None,
                     url: None,
                     browser_session: None,
                     drawings: Vec::new(),

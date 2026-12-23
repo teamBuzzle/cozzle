@@ -72,16 +72,27 @@ impl CozzleApp {
     }
 
     /// 워크스페이스 하나의 칸 트리를 탭 목록(열고 닫고 옮긴 것)과 보는 탭에 맞춘다.
-    fn sync_workspace(&mut self, w: usize) {
+    pub(super) fn sync_workspace(&mut self, w: usize) {
+        self.arrange_workspace(w);
+        let shown = (w == self.active_workspace).then(|| self.active_tab_id()).flatten();
+        if let Some(tab) = shown {
+            self.workspaces[w].note_shown(tab);
+        }
+    }
+
+    fn arrange_workspace(&mut self, w: usize) {
         let viewing = w == self.active_workspace;
         let ws = &mut self.workspaces[w];
-        let order: Vec<usize> = ws.tabs.iter().map(|tab| tab.id).collect();
+        ws.place_new_tabs(self.calling_tab);
         // This runs for every workspace on every frame. When no tab was opened, closed, moved or chosen
         // since the last pass, the pass below would rebuild the same tree, so it is skipped.
+        let order: Vec<usize> = ws.tabs.iter().map(|tab| tab.id).collect();
         let shown = ws.tabs.get(self.active_tab).map(|tab| tab.id);
-        if ws.layout.settled(&order) && (!viewing || ws.layout.focused_tab() == shown) {
+        if ws.layout.settled(&order) && ws.is_grouped() && (!viewing || ws.layout.focused_tab() == shown) {
+            ws.layout.set_groups(ws.groups());
             return;
         }
+        let order = ws.grouped_tabs();
         // 포커스 칸에 보이던 탭이 닫혔으면 다음에 볼 탭은 칸 트리가 고른다(그 칸의 다음 탭, 칸이 비면 앞 칸).
         let gone = ws
             .layout
@@ -91,6 +102,7 @@ impl CozzleApp {
             .then(|| ws.tabs.get(self.active_tab).map(|tab| tab.id))
             .flatten();
         ws.layout.reconcile(&order, active);
+        ws.layout.set_groups(ws.groups());
         self.apply_layout(w);
     }
 
@@ -153,16 +165,30 @@ impl CozzleApp {
             .flatten()
     }
 
-    /// 보고 있는 워크스페이스에서 칸 하나의 탭 자리.
+    /// Where the tabs of a pane's strip are in the tab list of the workspace in view: those of the
+    /// sub-workspace that the pane shows. They are next to each other (`Workspace::is_grouped`).
     pub(super) fn pane_range(&self, pane: usize) -> Range<usize> {
+        let ws = &self.workspaces[self.active_workspace];
         let mut start = 0;
-        for p in self.layout().panes() {
+        for p in ws.layout.panes() {
             if p.id == pane {
-                return start..start + p.tabs.len();
+                let sub = p.active.and_then(|id| self.sub_of(id));
+                let in_strip = |tab: &&crate::workspace::Tab| tab.sub.as_deref() == sub;
+                let tabs = || ws.tabs.iter().skip(start).take(p.tabs.len());
+                let before = tabs().take_while(|tab| !in_strip(tab)).count();
+                let count = tabs().skip(before).take_while(in_strip).count();
+                return start + before..start + before + count;
             }
             start += p.tabs.len();
         }
         0..0
+    }
+
+    /// How many tabs of `id`'s sub-workspace its pane has. A tab that is the only one has nothing to be split from.
+    pub(super) fn mates_in_pane(&self, w: usize, id: usize) -> usize {
+        let layout = &self.workspaces[w].layout;
+        let pane = layout.pane_of(id).and_then(|pane| layout.pane(pane));
+        pane.map_or(0, |p| p.tabs.iter().filter(|&&tab| self.sub_of(tab) == self.sub_of(id)).count())
     }
 
     /// Where the tab is, for the CLI: main in the pane with the keyboard, split in another pane or as a pop-up over
@@ -271,8 +297,7 @@ impl CozzleApp {
         let Some(pane) = layout.pane_of(id) else {
             return;
         };
-        let alone = layout.pane(pane).is_some_and(|p| p.tabs.len() < 2);
-        let tab = if alone {
+        let tab = if self.mates_in_pane(w, id) < 2 {
             let cwd = self.tab_dir(w, t, cx);
             let new = self.push_terminal(w, cwd);
             crate::ssh_auth::clicked(new, None);
@@ -315,9 +340,9 @@ impl CozzleApp {
         }
         let tabs = &self.workspaces[w].tabs;
         let t = self.active_tab;
-        let neighbor = (t + 1 < tabs.len())
-            .then_some(t + 1)
-            .or_else(|| t.checked_sub(1));
+        let mates = self.tabs_in_view();
+        let next = mates.iter().copied().find(|&i| i > t);
+        let neighbor = next.or_else(|| mates.iter().copied().rfind(|&i| i < t));
         let id = match neighbor {
             Some(n) => tabs[n].id,
             None if tabs.is_empty() => return,
@@ -347,6 +372,8 @@ impl CozzleApp {
             return false;
         };
         self.sync_workspace(w);
+        // A tab of a sub-workspace out of view waits in the list instead of showing among the tabs of another.
+        let quiet = quiet || (w == self.active_workspace && self.sub_of(id) != self.current_sub(w));
         let layout = &self.workspaces[w].layout;
         let mut main: Vec<usize> = caller.and_then(|c| layout.pane_of(c)).into_iter().collect();
         main.push(layout.focused);

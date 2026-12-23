@@ -43,6 +43,9 @@ pub struct Layout {
     /// 키보드가 있는 칸.
     pub focused: usize,
     next: usize,
+    /// The sub-workspace of each tab, by its place in the sidebar. Empty without sub-workspaces. A closed
+    /// tab stays here until the next pass (`set_groups`), so a pane can go on within its group.
+    groups: HashMap<usize, usize>,
 }
 
 impl Default for Layout {
@@ -55,6 +58,7 @@ impl Default for Layout {
             }),
             focused: 0,
             next: 1,
+            groups: HashMap::new(),
         }
     }
 }
@@ -344,20 +348,37 @@ impl Layout {
         self.pane(self.focused).and_then(|p| p.active)
     }
 
-    /// 탭을 칸에서 뺀다. 보이던 탭이면 그 칸의 다음 탭(없으면 앞 탭)을 보인다. 빈 칸은 그대로 둔다.
+    /// Takes a tab out of its pane. If the pane showed it, the pane shows the next tab, else the one before,
+    /// and one of the same group first. An empty pane stays.
     fn take_tab(&mut self, tab: usize) -> Option<usize> {
         let id = self.pane_of(tab)?;
-        let pane = self.pane_mut(id)?;
-        let at = pane.tabs.iter().position(|&t| t == tab)?;
-        pane.tabs.remove(at);
-        if pane.active == Some(tab) {
-            pane.active = pane
-                .tabs
-                .get(at)
-                .or_else(|| at.checked_sub(1).and_then(|i| pane.tabs.get(i)))
-                .copied();
+        let groups = std::mem::take(&mut self.groups);
+        if let Some(pane) = self.pane_mut(id)
+            && let Some(at) = pane.tabs.iter().position(|&t| t == tab)
+        {
+            pane.tabs.remove(at);
+            if pane.active == Some(tab) {
+                let next = pane.tabs.get(at).copied();
+                let before = at.checked_sub(1).and_then(|i| pane.tabs.get(i)).copied();
+                let is_mate = |t: &usize| groups.get(t) == groups.get(&tab);
+                pane.active = next.filter(is_mate).or(before.filter(is_mate)).or(next).or(before);
+            }
         }
+        self.groups = groups;
         Some(id)
+    }
+
+    /// Notes which group each open tab is in and forgets closed tabs. Call it after `reconcile`, which still
+    /// needs the group of a tab that just closed.
+    pub fn set_groups(&mut self, groups: HashMap<usize, usize>) {
+        self.groups = groups;
+    }
+
+    /// Shows a tab in its pane without moving the keyboard there.
+    pub fn show(&mut self, tab: usize) {
+        if let Some(pane) = self.pane_of(tab).and_then(|id| self.pane_mut(id)) {
+            pane.active = Some(tab);
+        }
     }
 
     /// 빈 칸·자식 하나 분할·같은 방향 중첩을 정리한다. 모든 칸이 비면 빈 칸 하나를 남긴다.
@@ -790,6 +811,7 @@ impl Layout {
             root,
             focused: 0,
             next,
+            groups: HashMap::new(),
         };
         let panes = layout.panes();
         let at = value["focused"].as_u64().unwrap_or(0) as usize;
@@ -821,6 +843,7 @@ impl Layout {
             },
             focused: active.min(1),
             next: 3,
+            groups: HashMap::new(),
         };
         layout.prune();
         layout
@@ -891,6 +914,17 @@ mod tests {
         assert!(!l.settled(&[1, 2, 3]));
         assert!(!l.settled(&[2, 1, 3, 4]));
         assert!(Layout::default().settled(&[]));
+    }
+
+    #[test]
+    fn a_pane_goes_on_within_the_group_of_the_tab_it_loses() {
+        let mut l = one(4);
+        l.set_groups([(1, 0), (2, 1), (3, 1), (4, 2)].into());
+        l.activate(3);
+        l.reconcile(&[1, 2, 4], None);
+        assert_eq!(l.focused_tab(), Some(2), "the one before is in the same group, the next one is not");
+        l.reconcile(&[1, 4], None);
+        assert_eq!(l.focused_tab(), Some(4), "none is left, so the next tab");
     }
 
     #[test]
@@ -970,6 +1004,7 @@ mod tests {
             },
             focused: 0,
             next: 20,
+            groups: HashMap::new(),
         };
         l.prune();
         let Node::Split { sizes, .. } = &l.root else { panic!() };

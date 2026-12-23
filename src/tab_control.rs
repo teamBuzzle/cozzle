@@ -656,10 +656,10 @@ impl CozzleApp {
         Ok(Value::Null)
     }
 
-    /// `tab move <id> [--pane N] [--index N]`: into pane N (reading order, as `tab list` shows) and/or
-    /// to place N in the workspace's tab list.
+    /// `tab move <id> [--sub <name>|--no-sub] [--pane N] [--index N]`: into a sub-workspace or out of it, to
+    /// place N in the workspace's tab list, into pane N (reading order, as `tab list` shows).
     fn move_any(&mut self, w: usize, t: usize, args: &Args) -> Result<Value, String> {
-        const USAGE: &str = "tab move <id> [--pane N] [--index N]";
+        const USAGE: &str = "tab move <id> [--sub <name>|--no-sub] [--pane N] [--index N]";
         let id = self.workspaces[w].tabs[t].id;
         let number = |flag: &str| -> Result<Option<usize>, String> {
             args.flags
@@ -668,10 +668,20 @@ impl CozzleApp {
                 .transpose()
         };
         let (pane, index) = (number("--pane")?, number("--index")?);
-        if pane.is_none() && index.is_none() {
+        let sub = self.sub_option(args, w)?;
+        if pane.is_none() && index.is_none() && sub.is_none() {
             return Err(USAGE.into());
         }
+        let panes: Vec<usize> = self.workspaces[w].layout.panes().iter().map(|p| p.id).collect();
+        let target = match pane {
+            Some(n) => Some(*panes.get(n - 1).ok_or_else(|| format!("no pane {n}; this workspace has {}", panes.len()))?),
+            None => None,
+        };
+        if let Some(sub) = &sub {
+            self.move_to_sub(id, sub.as_deref());
+        }
         if let Some(n) = index {
+            let t = self.find_tab(id).map_or(t, |(_, t)| t);
             let ws = &mut self.workspaces[w];
             let active = ws.tabs.get(self.active_tab).map(|t| t.id);
             let tab = ws.tabs.remove(t);
@@ -682,11 +692,7 @@ impl CozzleApp {
                 self.active_tab = at;
             }
         }
-        if let Some(n) = pane {
-            let panes: Vec<usize> = self.workspaces[w].layout.panes().iter().map(|p| p.id).collect();
-            let target = *panes
-                .get(n - 1)
-                .ok_or_else(|| format!("no pane {n}; this workspace has {}", panes.len()))?;
+        if let Some(target) = target {
             self.with_layout(w, |l| l.move_tab(id, target, None));
         }
         Ok(Value::Null)

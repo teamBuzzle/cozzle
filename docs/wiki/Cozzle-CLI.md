@@ -73,14 +73,14 @@ cozzle: Works only in a terminal opened in the cozzle app
 - In free text (`tab run`, `tab send`, `tab rename`, `notify`, `search`), `--options` after its first word belong to the text: `cozzle tab run self ls --color auto` runs `ls --color auto`. `--` ends options for any command. `tab send` still takes a trailing `--enter`.
 - `--help`, `-h` or `help` after any command prints the usage of that command and does nothing else. It works outside cozzle too. Before free text only: `cozzle tab run self ls --help` runs `ls --help`.
 - An option the command does not take is refused, and nothing runs.
-- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. Any other `--option` is an on/off switch.[^commands]
+- Options that take a value: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session --sub`. Any other `--option` is an on/off switch.[^commands]
 - Commands that do not name a workspace use the workspace of the terminal that ran them.
 
 ## Tabs
 
 ```
-cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <site>]
-cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus]
+cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <site>] [--sub <name>|--no-sub]
+cozzle tab new [terminal|browser|graph] [--cwd path] [--name name] [--run command] [--split] [--new] [--focus] [--sub <name>|--no-sub]
 cozzle tab new --container claude|codex  # start an agent in an isolated container; asks you first
 cozzle tab split <id>                            # show that tab beside the user's view
 cozzle tab unsplit                               # close the split (tabs stay open)
@@ -94,7 +94,7 @@ cozzle tab cwd <id|self>               # the shell's current folder
 cozzle tab input-log <id|self>         # asks you, then writes when input came, without its text
 cozzle tab save <id>                   # editor: save the buffer
 cozzle tab reload <id>                 # editor: read the file again; browser: reload the page
-cozzle tab move <id> [--pane N] [--index N]  # into pane N and/or to place N in the tab list
+cozzle tab move <id> [--sub <name>|--no-sub] [--pane N] [--index N]  # into or out of a sub-workspace, into pane N, to place N in the tab list
 cozzle tab select <id>                 # also `tab focus`
 cozzle tab close <id>
 cozzle tab rename <id> <name>          # an empty name restores the default
@@ -127,6 +127,7 @@ Before `tab new` and `browser open` open a tab, they look for one an agent left 
 | `named` | The agent gave it a name to come back to it |
 | `policy` | Your organization forbids typing into it |
 | `workspace` | It is in another workspace |
+| `sub-workspace` | It is in another [sub-workspace](#sub-workspaces) |
 
 cozzle never closes these tabs on its own. They stay free for reuse after a restart.
 
@@ -152,6 +153,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - Otherwise it takes over an idle terminal when one is free (see [Reused tabs](#reused-tabs)). It moves to the `--cwd` folder first, and `reused` is `rerun` or `idle`.
 - `reused` is `false` for a new tab.
 - `--new` always creates a new tab.
+- The tab joins the [sub-workspace](#sub-workspaces) of the calling terminal. `--sub <name>` picks another one, and `--no-sub` opens the tab directly in the workspace.
 - `--split` shows the tab beside the user's view. `--focus` switches to the tab. Only `--focus` moves the user's keyboard; a tab an agent opens or loads otherwise never takes it.
 - Result: `{ id, kind, reused, visible, pane }`, and `listed: true` when `--split` found no room and only added the tab to a tab bar.[^commands]
 
@@ -169,7 +171,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null.
+Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null. `sub` is the tab's sub-workspace, or null; it's there only while a workspace has one.
 
 ## Workspaces
 
@@ -179,6 +181,31 @@ cozzle workspace open <path>
 cozzle workspace select <number>   # from 1
 cozzle workspace move <number> --index N  # to position N (from 1); worktrees stay under their repository
 cozzle workspace close <number>    # the last one is never closed
+```
+
+### Sub-workspaces
+
+A [sub-workspace](Workspaces-and-Tabs.md#group-tabs-in-sub-workspaces) is a named group of tabs in a workspace. These commands work in the workspace of the calling terminal.
+
+```
+cozzle workspace sub list                      # sub (name), tabs, agents, active, folded
+cozzle workspace sub new <name>
+cozzle workspace sub rename <name> <new name>
+cozzle workspace sub remove <name>             # its tabs stay open: tabs_moved_out
+cozzle workspace sub select <name>             # shows it to the user
+cozzle workspace sub fold|unfold <name>        # in the sidebar
+```
+
+- A name has 1 to 40 characters on one line and is unique in its workspace. Put a name with spaces in quotes.
+- A tab that `tab new`, `browser open` or `open` creates joins the sub-workspace of the terminal that ran the command.
+- When the user looks at another sub-workspace, `--split` doesn't put the tab in their view. It waits in the tab bar, and the result says `listed: true`.
+- `cozzle agents --sub <name>` lists the agents of one sub-workspace, and `cozzle notifications list --sub <name>` its notifications.
+
+```sh
+cozzle workspace sub new api
+cozzle tab new terminal --sub api --name server --run "pnpm dev:api"
+cozzle tab move 12 --sub api
+cozzle agents --sub api
 ```
 
 ## Worktrees
@@ -410,6 +437,7 @@ Relative paths start from the working folder of the shell that ran the command. 
 
 ```
 cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents --sub <name>  # agents running in the tabs of a sub-workspace: tab, title, agent, state (working, waiting, idle)
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
 cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each
@@ -538,7 +566,7 @@ cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle files new <path> [--folder] | rename <path> <name> | copy|move <path> <folder> | trash <path>  # asks you first
 cozzle files reveal <path>
 cozzle files replace <text> <new> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # asks you first, with the files it would change
-cozzle notifications list | read <id>|--all | clear  # read and clear ask you first
+cozzle notifications list [--sub <name>] | read <id>|--all | clear  # read and clear ask you first
 cozzle language list | untrust [folder] | local off  # language servers
 cozzle language install|retry <id>     # asks you first
 cozzle language trust [folder]         # asks you first

@@ -71,14 +71,14 @@ cozzle: cozzle 앱에서 연 터미널 안에서만 쓸 수 있어요
 - 자유 글(`tab run`, `tab send`, `tab rename`, `notify`, `search`)에서는 첫 낱말 뒤의 `--옵션`도 글에 들어가요: `cozzle tab run self ls --color auto`는 `ls --color auto`를 실행해요. 어느 명령이든 `--` 뒤는 옵션으로 읽지 않아요. `tab send` 끝의 `--enter`는 그대로 옵션이에요.
 - 명령 뒤에 `--help`, `-h`, `help`를 붙이면 그 명령의 사용법만 보여 주고 아무것도 실행하지 않아요. cozzle 밖에서도 돼요. 자유 글 앞에서만 통해요: `cozzle tab run self ls --help`는 `ls --help`를 실행해요.
 - 명령이 받지 않는 옵션은 거절하고 아무것도 실행하지 않아요.
-- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
+- 값을 받는 옵션: `--tab --cwd --name --run --timeout --lines --max --limit --search --color --label --line --direction --repo --url --gone --selector --account --text --site --username --agent --prompt --count --until --pane --index --file --severity --session --sub`. 그 밖의 `--무엇`은 켜고 끄는 옵션이에요.[^commands]
 - 워크스페이스를 정하지 않는 명령은 명령을 부른 터미널의 워크스페이스를 써요.
 
 ## 탭
 
 ```
-cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <사이트>]
-cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus]
+cozzle tab list [--reusable] [--kind terminal|browser|graph] [--url <사이트>] [--sub <이름>|--no-sub]
+cozzle tab new [terminal|browser|graph] [--cwd 경로] [--name 이름] [--run 명령] [--split] [--new] [--focus] [--sub <이름>|--no-sub]
 cozzle tab new --container claude|codex  # 격리된 컨테이너에서 에이전트를 시작. 먼저 사용자에게 물음
 cozzle tab split <id>                            # 그 탭을 사용자 화면 옆 칸에 보입니다
 cozzle tab unsplit                               # 나누기를 닫습니다(탭은 그대로)
@@ -92,7 +92,7 @@ cozzle tab cwd <id|self>                # 셸의 지금 폴더
 cozzle tab input-log <id|self>          # 사용자에게 물은 뒤 언제 입력됐는지 파일로 남깁니다(내용 제외)
 cozzle tab save <id>                    # 편집 탭: 버퍼 저장
 cozzle tab reload <id>                  # 편집 탭: 파일 다시 읽기, 브라우저 탭: 새로고침
-cozzle tab move <id> [--pane N] [--index N]  # N번 칸으로, 그리고/또는 탭 목록 N번째로
+cozzle tab move <id> [--sub <이름>|--no-sub] [--pane N] [--index N]  # 하위 워크스페이스에 넣거나 빼기, N번 칸으로, 탭 목록 N번째로
 cozzle tab select <id>                  # `tab focus`도 같습니다
 cozzle tab close <id>
 cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으로
@@ -125,6 +125,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 | `named` | 에이전트가 다시 오려고 이름을 붙인 탭 |
 | `policy` | 조직 정책이 입력을 막은 탭 |
 | `workspace` | 다른 워크스페이스의 탭 |
+| `sub-workspace` | 다른 [하위 워크스페이스](#하위-워크스페이스)의 탭 |
 
 cozzle이 이 탭을 스스로 닫지는 않아요. 다시 켠 뒤에도 이어서 쓸 수 있어요.
 
@@ -150,6 +151,7 @@ cozzle이 이 탭을 스스로 닫지는 않아요. 다시 켠 뒤에도 이어�
 - 그 밖에는 비어 있는 터미널이 있으면 이어서 써요([다시 쓰는 탭](#다시-쓰는-탭) 참고). `--cwd` 폴더로 먼저 옮기고, `reused`는 `rerun`이나 `idle`이에요.
 - 새 탭이면 `reused`는 `false`예요.
 - `--new`는 언제나 새로 만들어요.
+- 탭은 명령을 부른 터미널의 [하위 워크스페이스](#하위-워크스페이스)에 들어가요. `--sub <이름>`은 다른 하위 워크스페이스에, `--no-sub`는 워크스페이스에 바로 열어요.
 - `--split`은 그 탭을 사용자 화면 옆 칸에 보여요. `--focus`는 그 탭으로 옮겨 가요. 사용자의 키보드 입력 자리는 `--focus`일 때만 옮겨 가고, 에이전트가 열거나 불러온 탭이 가져가지 않아요.
 - 결과: `{ id, kind, reused, visible, pane }`. `--split`이 자리를 못 찾아 탭 줄에만 넣었으면 `listed: true`가 붙어요.[^commands]
 
@@ -167,7 +169,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요. `sub`는 탭의 하위 워크스페이스 이름이고, 없으면 null이에요. 하위 워크스페이스가 하나라도 있을 때만 나와요.
 
 ## 워크스페이스
 
@@ -177,6 +179,31 @@ cozzle workspace open <경로>
 cozzle workspace select <번호>   # 1부터
 cozzle workspace move <번호> --index N  # N번째 자리로(1부터). worktree는 저장소 아래에 남습니다
 cozzle workspace close <번호>    # 마지막 하나는 닫지 않습니다
+```
+
+### 하위 워크스페이스
+
+[하위 워크스페이스](Workspaces-and-Tabs-ko.md#하위-워크스페이스로-탭-묶기)는 워크스페이스 안의 이름 붙은 탭 묶음이에요. 아래 명령은 부른 터미널의 워크스페이스에서 동작해요.
+
+```
+cozzle workspace sub list                      # sub(이름), tabs, agents, active, folded
+cozzle workspace sub new <이름>
+cozzle workspace sub rename <이름> <새 이름>
+cozzle workspace sub remove <이름>             # 탭은 닫지 않습니다: tabs_moved_out
+cozzle workspace sub select <이름>             # 사용자에게 보여 줍니다
+cozzle workspace sub fold|unfold <이름>        # 사이드바에서 접고 폅니다
+```
+
+- 이름은 한 줄에 1~40자이고, 한 워크스페이스 안에서 겹칠 수 없어요. 띄어쓰기가 든 이름은 따옴표로 묶으세요.
+- `tab new`, `browser open`, `open`이 만든 탭은 명령을 부른 터미널의 하위 워크스페이스에 들어가요.
+- 사용자가 다른 하위 워크스페이스를 보고 있으면 `--split`을 줘도 화면에 끼워 넣지 않아요. 탭은 탭 줄에서 기다리고, 결과에 `listed: true`가 붙어요.
+- `cozzle agents --sub <이름>`은 그 하위 워크스페이스의 에이전트를, `cozzle notifications list --sub <이름>`은 그 알림을 보여 줘요.
+
+```sh
+cozzle workspace sub new api
+cozzle tab new terminal --sub api --name server --run "pnpm dev:api"
+cozzle tab move 12 --sub api
+cozzle agents --sub api
 ```
 
 ## worktree
@@ -408,6 +435,7 @@ cozzle open <파일> [--line N] [--focus]
 
 ```
 cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents --sub <이름>  # 하위 워크스페이스의 탭에서 도는 에이전트: tab, title, agent, state(working, waiting, idle)
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령
@@ -536,7 +564,7 @@ cozzle panel <files|scm|search|problems|debug|agent|notifications|settings>
 cozzle files new <경로> [--folder] | rename <경로> <이름> | copy|move <경로> <폴더> | trash <경로>  # 먼저 사용자에게 물음
 cozzle files reveal <경로>
 cozzle files replace <글> <새 글> [--regex] [--case] [--word] [--include <globs>] [--exclude <globs>]  # 바꿀 파일을 보이고 먼저 사용자에게 물음
-cozzle notifications list | read <id>|--all | clear  # read와 clear는 먼저 사용자에게 물음
+cozzle notifications list [--sub <이름>] | read <id>|--all | clear  # read와 clear는 먼저 사용자에게 물음
 cozzle language list | untrust [folder] | local off  # 언어 서버
 cozzle language install|retry <id>     # 먼저 사용자에게 물음
 cozzle language trust [folder]         # 먼저 사용자에게 물음

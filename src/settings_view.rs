@@ -438,7 +438,7 @@ pub(crate) fn toggle_row(
 }
 
 /// 고르기 단추(위아래 화살표). 값이 길면 줄인다.
-fn popup_value(value: impl Into<SharedString>) -> Div {
+pub(super) fn popup_value(value: impl Into<SharedString>) -> Div {
     div()
         .h(px(theme::CONTROL_H))
         .pl(px(8.))

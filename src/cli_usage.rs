@@ -58,6 +58,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--new-username",
     "--note",
     "--container",
+    "--sub",
 ];
 
 /// What `ssh add` and `ssh edit` change of a login. The secret comes on stdin only.
@@ -99,15 +100,20 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("files replace", &["--regex", "--case", "--word", "--include", "--exclude"]),
     ("pr create", &["--title", "--body", "--base", "--draft"]),
     ("debug break", &["--if", "--off"]),
+    ("agents", &["--sub"]),
+    ("notifications list", &["--sub", "--no-sub"]),
     ("notifications read", &["--all"]),
     ("issue list", &["--mine", "--search"]),
-    ("tab list", &["--reusable", "--kind", "--url"]),
-    ("tab new", &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction", "--container"]),
+    ("tab list", &["--reusable", "--kind", "--url", "--sub", "--no-sub"]),
+    (
+        "tab new",
+        &["--cwd", "--name", "--run", "--split", "--new", "--focus", "--direction", "--container", "--sub", "--no-sub"],
+    ),
     ("tab split", &["--direction"]),
     ("tab run", &["--keys"]),
     ("tab send", &["--enter", "--keys"]),
     ("tab read", &["--lines", "--scrollback", "--until", "--timeout"]),
-    ("tab move", &["--pane", "--index"]),
+    ("tab move", &["--pane", "--index", "--sub", "--no-sub"]),
     ("ssh open", &["--sftp", "--remote-workspace", "--focus"]),
     ("ssh get", &["--replace", "--keep-both"]),
     ("ssh put", &["--replace", "--keep-both"]),
@@ -159,6 +165,7 @@ const THIRD_WORD: &[(&str, &[&str])] = &[
     ("browser session", &["delete"]),
     ("browser engine", &["status", "use", "install", "remove"]),
     ("agent rules", &["set", "clear"]),
+    ("workspace sub", &["list", "new", "rename", "remove", "select", "fold", "unfold"]),
 ];
 
 /// Commands that take text which may start with one dash (`browser fill #n -x`).
