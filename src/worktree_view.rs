@@ -2956,6 +2956,57 @@ mod ui_tests {
         }
     }
 
+    /// The job compares the worktree in one step and removes it in a later one. A commit on no branch is only in
+    /// the folder, so it has to stay whenever it comes: this tries every point until the folder is gone.
+    #[gpui_kit::test]
+    fn a_commit_made_at_any_step_of_a_remove_keeps_the_worktree(cx: &mut TestAppContext) {
+        let repo = repo("wt-remove-steps");
+        let bin = repo.work.with_file_name("bin");
+        std::fs::create_dir(&bin).unwrap();
+        crate::file_ops::FAKE_TRASH.set(Some(bin));
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = first_tab(&app, cx);
+        for discards in [false, true] {
+            let mut came_after_the_comparison = false;
+            for steps in 0usize.. {
+                let name = format!("{}-{steps}", if discards { "changed" } else { "clean" });
+                // Not opened, so that no new terminal takes steps of its own.
+                let (dir, _) = crate::worktree::add_in(&repo.work, Some(&name), None).expect("created");
+                let turn = app.act(cx, |a, _, _| a.worktree_jobs.turn(&repo.work));
+                let held = turn.try_lock().expect("no job runs");
+                let rx = if discards {
+                    std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+                    let rx = app.command_later(cx, Some(me), &["worktree", "remove", &name, "--yes"]);
+                    let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq)).expect("a card");
+                    app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+                    rx
+                } else {
+                    app.command_later(cx, Some(me), &["worktree", "remove", &name])
+                };
+                assert!(rx.try_recv().is_err() && dir.exists(), "{name}: it waits for its turn");
+                drop(held);
+                for _ in 0..steps {
+                    cx.executor().tick();
+                }
+                if !dir.exists() {
+                    test_ui::settle(cx, app.window);
+                    rx.try_recv().expect("answered").expect("removed");
+                    break;
+                }
+                let git = |args: &[&str]| repo.git(&[&["-C", dir.to_str().expect("utf-8")][..], args].concat());
+                git(&["switch", "-q", "--detach"]);
+                git(&["commit", "-q", "--allow-empty", "-m", "only here"]);
+                test_ui::settle(cx, app.window);
+                let error = rx.try_recv().expect("answered").expect_err("the commit is on no branch");
+                assert!(dir.join("a.txt").is_file(), "{name}: the folder stays");
+                assert_eq!(git(&["log", "-1", "--format=%s"]), "only here", "{name}");
+                // The comparison itself no longer finds the branch and says so.
+                came_after_the_comparison |= error == super::CHANGED;
+            }
+            assert!(came_after_the_comparison, "a commit came between the comparison and the removal");
+        }
+    }
+
     /// Lets the app run until `file` is there, which a hook makes. The window has not seen the end of that step yet.
     #[cfg(unix)]
     fn until_made(cx: &mut TestAppContext, file: &std::path::Path) {
