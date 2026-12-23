@@ -99,9 +99,26 @@ commands() {
   row passkey-frame eval 'addEventListener("message",e=>{window.pk=e.data;document.body.append(Object.assign(document.createElement("i"),{id:"pk",textContent:"frame"}))}),document.getElementById("other").src+="?again",0'
   row passkey-frame-wait wait '#pk'
   row passkey-frame-result eval 'window.pk'
+  # The page lets the frame ask, so only cozzle's gate refuses, and at once. Without it the engine waits for a key.
+  case $answer in
+    *passkey:NotAllowedError\"* | *passkey:NotAllowedError) ;;
+    *) echo "check-chromium: a passkey request in a frame of another site was not refused at once: $answer" >&2; exit 1 ;;
+  esac
   row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>"allowed",e=>e.name).then(r=>{window.pt=r;document.body.append(Object.assign(document.createElement("i"),{id:"pt",textContent:"top"}))}),0'
   row passkey-top-wait wait '#pt'
   row passkey-top-result eval 'window.pt'
+  for page in passkeys 'passkeys?named' 'passkeys?window'; do
+    row "$page" open "http://localhost:$port/$page"
+    row "$page-wait" wait '#done'
+    row "$page-answers" eval 'window.answers'
+    case $answer in
+      *no\ answer* | *late* | *allowed* | *gated* | *Error*)
+        echo "check-chromium: a passkey request was not refused everywhere: $answer" >&2; exit 1 ;;
+      *refused*) ;;
+      *) echo "check-chromium: no answers from the passkey page: $answer" >&2; exit 1 ;;
+    esac
+  done
+  row passkeys-back open "$site/"
   row popup click '#popup'
   sleep 1
   answer_row 0 tabs tabs

@@ -66,7 +66,7 @@ Press Enter to move focus to the page.
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
 - `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
-- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS tabs with the system engine, see [Pop-ups](#pop-ups).
+- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS, see [Pop-ups](#pop-ups).
 
 ## Buttons and keys
 
@@ -110,9 +110,11 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Pop-ups
 
-> This works in macOS tabs that use the **System web view** engine. It doesn't work yet in [Chromium tabs](#chromium-tabs-optional), on Windows or on Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
+> This works on macOS, in tabs of both engines. It doesn't work yet on Windows or Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
 
 A pop-up such as a sign-in window opens over the page that opened it. It works like in a common browser: it can send its result back to that page and close itself.[^popups]
+
+![A sign-in pop-up over a shop page. Its header shows the address http://localhost:4000, Open as Tab and Close Pop-up](https://raw.githubusercontent.com/teamBuzzle/cozzle/main/assets/screenshots/features/popup.png)
 
 | You want to | Do this |
 |---|---|
@@ -170,7 +172,7 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
 
 ### Passkeys
 
-Passkeys (WebAuthn) work on macOS 13.3 or later only in a build that has Apple's web browser passkey entitlement: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. Apple grants that entitlement only to apps signed with a Developer ID. The current cozzle releases are signed without one, and a build you compile yourself does not have it either. In these builds, a site's passkey request fails at once, and a bar under the address bar says passkeys are not available, with **Open in External Browser** (opens the page in your default browser) and a close button.
+Passkeys (WebAuthn) work on macOS 13.3 or later only in a build that has Apple's web browser passkey entitlement: passkeys in iCloud Keychain and other password managers, a passkey on your phone (scan the QR code) and USB security keys. Apple grants that entitlement only to apps signed with a Developer ID. The current cozzle releases are signed without one, and a build you compile yourself does not have it either. In these builds, a site's passkey request fails at once, and a bar under the address bar says passkeys are not available, with **Open in External Browser** (opens the page in your default browser) and a close button. In a Chromium tab the bar can be missing when the request comes from an embedded frame of another site or from the first page of a window that a site opened. The request still fails.
 
 Only you can start a passkey request. cozzle lets a request through only after you click or type in the page, and blocks it when an agent clicked, typed or ran a script on the page. Agents cannot read passkey responses that a site writes to the console.[^agent-guide]
 

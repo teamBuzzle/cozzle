@@ -208,7 +208,7 @@ To install a server:
 | New tab start page | Blank page | A blank page, or **Use current page**. Only `http` and `https` addresses are accepted |
 | New tab screen size | Fit | Fit, mobile, tablet, PC, TV |
 | Zoom | 100% | 75%, 90%, 100%, 110%, 125%, 150%, 175% |
-| Open new-window links in default browser | Off | When off, a link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. When on, it opens in the operating system's default browser. On macOS with the system engine, [pop-ups](Browser.md#pop-ups) stay in cozzle either way |
+| Open new-window links in default browser | Off | When off, a link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. When on, it opens in the operating system's default browser. On macOS, [pop-ups](Browser.md#pop-ups) stay in cozzle either way |
 | Browser engine | System web view | System web view or Chromium, for tabs opened after the next start. Chromium is the real engine, downloaded when you ask, not a changed user agent; extensions and passkeys don't run in it. Macs with Apple silicon only. With Chromium chosen, **Chromium engine** shows the download size and has **Download**, **Remove** and **Licenses**. Key `browser.engine`. See [Browser](Browser.md#chromium-tabs-optional) |
 | Logins | | Saved logins, with **Add**. On Linux and Windows, first the vault's master password with **Create Vault** or **Unlock**, and **Lock**. See [Browser](Browser.md#saved-logins) |
 | Ask before agents use saved logins | On | ⓘ explains what on and off do |

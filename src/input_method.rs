@@ -551,7 +551,7 @@ pub(crate) mod system {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn focused_terminal() -> Option<EntityId> {
     TERMINAL.get()
 }

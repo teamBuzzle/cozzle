@@ -6,12 +6,16 @@
 //   사용자가 직접 누르거나 친 뒤에만 들여보내고, 에이전트가 스크립트를 돌린 문서는 끝까지 막는다.
 (() => {
   const creds = navigator.credentials;
-  if (!creds || !window.CredentialsContainer || window.__cozzleAgent) return;
+  // An element can have any of these names, and `window.name` finds it. Only an own, fixed function is the gate.
+  const gate = Object.getOwnPropertyDescriptor(window, "__cozzleAgent");
+  if (!creds || (gate && !gate.configurable && typeof gate.value === "function")) return;
   const AVAILABLE = "__COZZLE_PASSKEYS__" === "1";
   // 사용자가 누른 뒤 사이트가 서버에서 요청값을 받아 오는 시간까지 넉넉히 본다.
   const INPUT_WINDOW_MS = 10000;
   // 페이지가 바꿔치기하기 전에 쓸 함수를 붙잡아 둔다.
   const define = Object.defineProperty;
+  const derive = Object.create;
+  const toObject = Object;
   const apply = Reflect.apply;
   const stringify = JSON.stringify;
   const now = performance.now.bind(performance);
@@ -20,10 +24,14 @@
   const resolve = Promise.resolve.bind(Promise);
   // No secret: a page can fake this notice anyway, and it only shows the blocked-passkey bar.
   // macOS has a page world handler that accepts nothing else (browser_world.rs).
-  const handlers = window.webkit && window.webkit.messageHandlers;
-  const handler = handlers && handlers.cozzlePasskey;
-  const ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
-  const proto = CredentialsContainer.prototype;
+  let ipcPost;
+  try {
+    const handlers = window.webkit && window.webkit.messageHandlers;
+    const handler = handlers && handlers.cozzlePasskey;
+    ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
+  } catch (_) {} // An element with that name: refuse without the notice.
+  // Not through `CredentialsContainer`: that name is not there yet when the Chromium helper runs this.
+  const proto = Object.getPrototypeOf(creds);
   const realCreate = proto.create;
   const realGet = proto.get;
 
@@ -32,7 +40,7 @@
   let scripted = false;
   // 페이지 스크립트가 만든 가짜 이벤트(isTrusted가 거짓)는 사용자 입력으로 치지 않는다.
   for (const type of ["pointerdown", "keydown"]) {
-    addEventListener(type, (e) => { if (e.isTrusted) input = now(); }, true);
+    apply(EventTarget.prototype.addEventListener, window, [type, (e) => { if (e.isTrusted) input = now(); }, true]);
   }
   // 앱이 에이전트 명령 직전에 부른다. 지우거나 바꿀 수 없게 고정한다. 부르면 막기만 하므로 페이지가 불러도 해가 없다.
   define(window, "__cozzleAgent", {
@@ -62,10 +70,15 @@
 
   const guard = (real) =>
     function (options) {
-      if (!options || !options.publicKey) return apply(real, this, arguments);
+      if (toObject(options) !== options) return apply(real, this, arguments);
+      // Each option is read once, and the engine gets what was read.
+      const publicKey = options.publicKey;
+      const mediation = options.mediation;
+      const read = derive(options, { publicKey: { value: publicKey }, mediation: { value: mediation } });
+      if (publicKey === undefined) return apply(real, this, [read]);
       // 다른 프레임의 함수를 빌려 이 문지기를 건너뛰지 못하게 한다.
       if (this !== creds) return refuse();
-      const conditional = options.mediation === "conditional";
+      const conditional = mediation === "conditional";
       if (!AVAILABLE) {
         // 자동 완성 요청은 페이지가 열릴 때마다 오므로 알리지 않는다.
         if (!conditional) notify("unsigned");
@@ -77,7 +90,7 @@
       }
       // 자동 완성(conditional)은 사용자가 운영체제 목록에서 직접 골라야 진행되므로 입력을 따지지 않는다.
       if (!conditional && now() - input > INPUT_WINDOW_MS) return refuse();
-      return apply(real, this, arguments);
+      return apply(real, this, [read]);
     };
   define(proto, "create", { value: guard(realCreate), writable: true, configurable: true });
   define(proto, "get", { value: guard(realGet), writable: true, configurable: true });

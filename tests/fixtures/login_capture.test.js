@@ -66,7 +66,7 @@ function page(fields, { agent = false, protocol = "https:", hasForm = true } = {
       querySelectorAll: (s) => (s === "input" ? inputs.filter((i) => i.isConnected) : errors),
     },
   });
-  if (agent) window.__cozzleAgent = true;
+  if (agent) window.__cozzleActed = true;
   vm.runInContext(source, vm.createContext(window));
   const fire = (type, target, more) => listeners[type]?.({ isTrusted: true, target, ...more });
   const self = {
@@ -233,7 +233,7 @@ assert.strictEqual(submitted([text("id", "me"), pw("p"), pw("p", { placeholder: 
 {
   const p = page([text("id", "me"), pw("p"), pw("p")]);
   p.submit();
-  p.window.__cozzleAgent = true;
+  p.window.__cozzleActed = true;
   p.inputs.forEach((i) => (i.isConnected = false));
   p.wait(5);
   assert.strictEqual(p.kinds(), "submitted,unclear");

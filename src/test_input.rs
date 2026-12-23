@@ -15,6 +15,8 @@
 //! - `page-keyboard x y` (macOS) make the page there first responder, the step of a click that AppKit leaves out
 //!   while the app is in the background
 //! - `drop-keyboard` (macOS) leave the keyboard to the window itself, as hiding the view that has it does
+//! - `leave-notice x y` (macOS) from now on, AppKit has a message for the window each time the page there is taken out of
+//!   it (`app_messages_mac`)
 //! - `latin-only on|off` (macOS) limit the app to Latin input sources, as a web engine does for a password field
 //! - `load-html url file` (macOS) show the file in the active browser tab as if `url` had served it
 //! - `wait ms` 쉬기
@@ -387,6 +389,8 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("drop-keyboard") => native::drop_keyboard(),
                     #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("leave-notice") => native::add_leave_notice(at(1)),
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("latin-only") => crate::input_method::system::limit_to_ascii(words.get(1) == Some(&"on")),
                     #[cfg(target_os = "macos")]
                     Some("page-click") => {
@@ -574,21 +578,54 @@ mod native {
 
     #[cfg(debug_assertions)]
     pub fn give_keyboard(position: Point<Pixels>) {
-        let Some(window) = main_window() else {
-            return;
-        };
-        // SAFETY: main thread; reads the view at a point of the window's content and passes it on.
-        unsafe {
+        if let Some((window, page)) = view_at(position) {
+            crate::browser::give_keyboard_in_test(&window, &page);
+        }
+    }
+
+    /// The window and its view at that point.
+    #[cfg(debug_assertions)]
+    fn view_at(position: Point<Pixels>) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+        let window = main_window()?;
+        // SAFETY: main thread; reads the view at a point of the window's content.
+        let view = unsafe {
             let content: Option<Retained<AnyObject>> = msg_send![&window, contentView];
-            let Some(content) = content else {
-                return;
-            };
+            let content = content?;
             let frame: NSRect = msg_send![&content, frame];
             let at = NSPoint::new(f32::from(position.x) as f64, frame.size.height - f32::from(position.y) as f64);
-            let page: Option<Retained<AnyObject>> = msg_send![&content, hitTest: at];
-            if let Some(page) = page {
-                crate::browser::give_keyboard_in_test(&window, &page);
+            let view: Option<Retained<AnyObject>> = msg_send![&content, hitTest: at];
+            view?
+        };
+        Some((window, view))
+    }
+
+    #[cfg(debug_assertions)]
+    objc2::define_class!(
+        // SAFETY: NSView asks nothing of a subclass that this one lacks, and it has no `Drop`.
+        #[unsafe(super(objc2_app_kit::NSView))]
+        #[name = "CozzleLeaveNotice"]
+        struct LeaveNotice;
+
+        impl LeaveNotice {
+            #[unsafe(method(viewWillMoveToWindow:))]
+            fn will_move(&self, _to: Option<&objc2_app_kit::NSWindow>) {
+                if let Some(window) = self.window() {
+                    window.becomeKeyWindow();
+                }
             }
+        }
+    );
+
+    #[cfg(debug_assertions)]
+    pub fn add_leave_notice(position: Point<Pixels>) {
+        let (Some((_, page)), Some(mtm)) = (view_at(position), objc2::MainThreadMarker::new()) else {
+            return;
+        };
+        // SAFETY: NSView's own initializer, then a view added to another on the main thread.
+        unsafe {
+            let notice: Retained<LeaveNotice> =
+                msg_send![<LeaveNotice as objc2::MainThreadOnly>::alloc(mtm), initWithFrame: NSRect::ZERO];
+            let _: () = msg_send![&page, addSubview: &*notice];
         }
     }
 

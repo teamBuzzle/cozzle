@@ -340,7 +340,14 @@ pub fn install<D: DevTools>(
     login_js: &str,
 ) -> bool {
     let (ui, login) = (world_name(WORLD), world_name(LOGIN_WORLD));
-    let calls = [
+    let call = |calls: &[(&str, Value)]| calls.iter().all(|(method, params)| page.call(method, params, |_| {}));
+    let enable = [
+        // Frame events, which give message addresses, arrive only while Page is enabled.
+        ("Page.enable", json!({})),
+        // Bindings reach new contexts and context events arrive only while Runtime is enabled.
+        ("Runtime.enable", json!({})),
+    ];
+    let scripts = [
         ("Runtime.addBinding", json!({ "name": PRIVATE, "executionContextName": ui })),
         ("Runtime.addBinding", json!({ "name": LOGIN, "executionContextName": login })),
         (
@@ -351,12 +358,10 @@ pub fn install<D: DevTools>(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": world_script(LOGIN, login_js), "worldName": login }),
         ),
-        // Frame events, which give message addresses, arrive only while Page is enabled.
-        ("Page.enable", json!({})),
-        // Bindings reach new contexts and context events arrive only while Runtime is enabled.
-        ("Runtime.enable", json!({})),
     ];
-    calls.iter().all(|(method, params)| page.call(method, params, |_| {})) && refresh_top(page, contexts)
+    // In the page of a new window the scripts run at once, so all they need comes first. A message from a document
+    // whose address is not known yet is dropped.
+    call(&enable) && refresh_top(page, contexts) && call(&scripts)
 }
 
 /// Applies one of `EVENTS`. Returns the message of a binding call that passes every check.
@@ -700,6 +705,21 @@ mod tests {
             }
             true
         }
+    }
+
+    /// In the page of a new window a script runs, and may send something, as soon as it is added.
+    #[test]
+    fn a_page_is_ready_for_messages_before_it_gets_a_script() {
+        let page = FakePage::default();
+        assert!(install(&page, &Contexts::shared(), "", ""));
+        let calls = page.0.borrow();
+        let first = |name: &str| calls.iter().position(|(method, _)| method == name).expect(name);
+        let last = |name: &str| calls.iter().rposition(|(method, _)| method == name).expect(name);
+        let script = first("Page.addScriptToEvaluateOnNewDocument");
+        for needed in ["Page.enable", "Runtime.enable", "Page.getFrameTree", "Runtime.addBinding"] {
+            assert!(last(needed) < script, "{needed}");
+        }
+        assert!(first("Runtime.enable") < first("Page.getFrameTree"));
     }
 
     #[test]

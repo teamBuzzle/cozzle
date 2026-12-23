@@ -26,9 +26,13 @@ use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::{Value, json};
 
-use super::{Download, DOWNLOADS, Navigation, Notice, Source, may_navigate, new_window, route, world_notice};
+use super::{
+    Download, DOWNLOADS, Links, MadePage, MadeView, Navigation, NewWindow, Notice, Source, admit_window, is_counted,
+    may_navigate, new_window, popup_size, route, world_notice,
+};
 use crate::browser_devtools::{Contexts, DevTools, Shot, handle_event};
-use crate::{browser_nav, cef_runtime, js_dialogs};
+use crate::linked_pages::{self, Page};
+use crate::{browser_nav, browser_popup, cef_runtime, js_dialogs};
 
 type Answered = Box<dyn FnOnce(Result<String, String>)>;
 
@@ -62,6 +66,15 @@ fn all_pages() -> Vec<CefPage> {
     PAGES.with_borrow(|pages| pages.values().cloned().collect())
 }
 
+/// Drops the pages of windows that the engine was asked for and never made.
+fn forget_windows(is_gone: impl Fn(&Asked) -> bool) {
+    for page in all_pages().into_iter().filter(|page| page.0.window.borrow().as_ref().is_some_and(&is_gone)) {
+        PAGES.with_borrow_mut(|pages| pages.remove(&page.key()));
+        page.0.page.close();
+        page.0.page.end();
+    }
+}
+
 /// What the engine's I/O thread may touch.
 struct Shared {
     id: usize,
@@ -73,6 +86,16 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(links: &Links, session: Option<String>) -> Arc<Self> {
+        Arc::new(Self {
+            id: next_page_id(),
+            session,
+            notices: links.notices.clone(),
+            file_root: links.file_root.clone(),
+            external_links: links.external_links.clone(),
+        })
+    }
+
     fn send(&self, notice: Notice) {
         self.notices.try_send(notice).ok();
     }
@@ -81,9 +104,8 @@ impl Shared {
         self.file_root.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// A page wants a new window: like the system engine, it becomes a tab or goes to the system
-    /// browser, and never a window of its own.
-    fn open_window(&self, url: String) {
+    /// The user opens a link in a new tab, or in the system browser when the setting says so.
+    fn open_tab(&self, url: String) {
         if let Some(notice) = new_window(url, self.external_links.load(Ordering::Relaxed)) {
             self.send(notice);
         }
@@ -121,8 +143,26 @@ fn leaves_folder(url: &str, root: Option<&str>) -> bool {
     }
 }
 
+/// A new window whose page the engine is making.
+struct Asked {
+    /// The engine's number for it.
+    id: i32,
+    opener: Arc<Shared>,
+    links: Links,
+    url: String,
+    size: Option<(f32, f32)>,
+    by_user: bool,
+}
+
 struct State {
     shared: Arc<Shared>,
+    page: Rc<Page>,
+    /// Until the engine has made the page of a new window.
+    window: RefCell<Option<Asked>>,
+    /// What the engine said about the link of a new window to its opener (`window_made`).
+    keeps_opener: Cell<Option<bool>>,
+    /// The top document is on its way to another address.
+    moving: Cell<bool>,
     browser: RefCell<Option<Browser>>,
     observer: RefCell<Option<Registration>>,
     /// The engine's view, inside `surface`'s. Letting go of it is what ends a closing page.
@@ -169,19 +209,11 @@ struct Metrics {
 #[derive(Clone)]
 pub struct CefPage(Rc<State>);
 
-/// What a new page needs from its tab.
-pub struct Options {
-    pub notices: smol::channel::Sender<Notice>,
-    pub file_root: Arc<std::sync::Mutex<Option<String>>>,
-    pub external_links: Arc<std::sync::atomic::AtomicBool>,
-    /// Page size until the tab is first drawn.
-    pub size: (f64, f64),
-}
-
 impl CefPage {
-    /// Makes a page in `session`'s store, parked left of the window.
+    /// Makes a page in `session`'s store, parked left of the window. It has `size` until the tab is first drawn.
     pub fn open(
-        options: Options,
+        links: &Links,
+        (width, height): (f64, f64),
         session: Option<&str>,
         window: &mut Window,
         cx: &mut App,
@@ -190,23 +222,46 @@ impl CefPage {
         let mut context = cef_runtime::context(session)?;
         let app_view = app_view(window)?;
         let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
-        let shared = Arc::new(Shared {
-            id: next_page_id(),
-            session: session.map(str::to_owned),
-            notices: options.notices,
-            file_root: options.file_root,
-            external_links: options.external_links,
-        });
-        let (width, height) = options.size;
+        let shared = Shared::new(links, session.map(str::to_owned));
         let bounds = Rect { x: 0, y: 0, width: width as _, height: height as _ };
         let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
             .set_as_child(surface.parent()?.cast(), &bounds);
+        let page = Self::new(shared.clone(), links.page.clone(), app_view, Some(surface), None);
+        let browser = browser_host_create_browser_sync(
+            Some(&window_info),
+            Some(&mut PageClient::new(shared.clone())),
+            Some(&CefString::from("about:blank")),
+            Some(&BrowserSettings::default()),
+            None,
+            Some(&mut context),
+        );
+        if !browser.is_some_and(|browser| page.attach(browser)) {
+            PAGES.with_borrow_mut(|pages| pages.remove(&shared.id));
+            return Err("the Chromium engine made no page".into());
+        }
+        page.park(width, height);
+        page.set_up();
+        Ok(page)
+    }
+
+    fn new(
+        shared: Arc<Shared>,
+        page: Rc<Page>,
+        app_view: Retained<NSView>,
+        surface: Option<Surface>,
+        window: Option<Asked>,
+    ) -> Self {
+        let id = shared.id;
         let page = Self(Rc::new(State {
-            shared: shared.clone(),
+            shared,
+            page,
+            window: RefCell::new(window),
+            keeps_opener: Cell::new(None),
+            moving: Cell::new(false),
             browser: RefCell::new(None),
             observer: RefCell::new(None),
             view: RefCell::new(None),
-            surface: RefCell::new(Some(surface)),
+            surface: RefCell::new(surface),
             app_view,
             closing: Cell::new(false),
             parked: Cell::new(true),
@@ -225,30 +280,115 @@ impl CefPage {
             #[cfg(debug_assertions)]
             bounds: Cell::default(),
         }));
-        PAGES.with_borrow_mut(|pages| pages.insert(shared.id, page.clone()));
-        let browser = browser_host_create_browser_sync(
-            Some(&window_info),
-            Some(&mut PageClient::new(shared.clone())),
-            Some(&CefString::from("about:blank")),
-            Some(&BrowserSettings::default()),
-            None,
-            Some(&mut context),
-        );
-        let host = browser.as_ref().and_then(|browser| browser.host());
-        let (Some(browser), Some(host)) = (browser, host) else {
-            PAGES.with_borrow_mut(|pages| pages.remove(&shared.id));
-            return Err("the Chromium engine made no page".into());
-        };
+        PAGES.with_borrow_mut(|pages| pages.insert(id, page.clone()));
+        page
+    }
+
+    /// Takes the engine's side of the page.
+    fn attach(&self, browser: Browser) -> bool {
+        let Some(host) = browser.host() else { return false };
         // SAFETY: the engine's NSView of this page, alive while the browser is; retained here.
         let view = unsafe { Retained::retain(host.window_handle().cast::<NSView>()) };
-        *page.0.view.borrow_mut() = view;
-        *page.0.observer.borrow_mut() =
-            host.add_dev_tools_message_observer(Some(&mut DevToolsObserver::new(shared)));
-        *page.0.browser.borrow_mut() = Some(browser);
+        *self.0.view.borrow_mut() = view;
+        *self.0.observer.borrow_mut() =
+            host.add_dev_tools_message_observer(Some(&mut DevToolsObserver::new(self.0.shared.clone())));
+        *self.0.browser.borrow_mut() = Some(browser);
         cef_runtime::keep_pumping();
-        page.park(width, height);
-        page.set_up();
-        Ok(page)
+        true
+    }
+
+    /// Makes the page known to the rules for linked pages. Call once.
+    pub fn register(&self) -> browser_popup::Registered {
+        let id = self.key();
+        self.0.page.attach(linked_pages::Engine {
+            address: Box::new(move || page(id).map(|page| page.url()).unwrap_or_default()),
+            is_moving: Box::new(move || page(id).is_some_and(|page| page.0.moving.get())),
+            mark_agent: Box::new(move |script| {
+                if let Some(page) = page(id) {
+                    page.run(&super::agent_mark_script(script));
+                    drop(page.eval_in_world(super::AGENT_ACTED_SCRIPT, super::world::LOGIN_WORLD));
+                }
+            }),
+        });
+        browser_popup::register_chromium(id, self.0.page.clone(), move || {
+            if let Some(page) = page(id) {
+                page.close();
+            }
+        })
+    }
+
+    /// The page asks for a new window. Answers with where its page goes and who hears from it, or None to refuse it.
+    /// Runs inside the page's `window.open`, where gpui may be in use further up the stack, so the page waits left of
+    /// the window until the app has made its tab (`move_to`).
+    fn open_window(
+        &self,
+        id: i32,
+        url: String,
+        by_user: bool,
+        is_popup: bool,
+        asked: (Option<f32>, Option<f32>),
+    ) -> Option<(WindowInfo, Client)> {
+        let State { shared: opener, page, app_view, .. } = &*self.0;
+        // An agent's click is no user gesture to the engine.
+        let by_user = by_user || page.agent_opens_windows();
+        let external_links = opener.external_links.load(Ordering::Relaxed);
+        // The engine does not say which frame asked.
+        let frame = super::Frame::default();
+        if !admit_window(page, &url, &frame, is_popup, by_user, external_links, &opener.notices) {
+            return None;
+        }
+        // Nor does it say whether the window keeps its opener. `window_made` finds out.
+        let links = Links::new(external_links, page.open(is_counted(is_popup, by_user), false));
+        let size = is_popup.then(|| popup_size(asked));
+        let (width, height) = size.map_or(self.size(), |(w, h)| (w.into(), h.into()));
+        let bounds = Rect { x: -(width + super::PARK_GAP) as i32, y: 0, width: width as _, height: height as _ };
+        let info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
+            .set_as_child(Retained::as_ptr(app_view).cast_mut().cast(), &bounds);
+        let shared = Shared::new(&links, opener.session.clone());
+        let client = PageClient::new(shared.clone());
+        let page = links.page.clone();
+        let window = Asked { id, opener: opener.clone(), links, url, size, by_user };
+        Self::new(shared, page, app_view.clone(), None, Some(window));
+        Some((info, client))
+    }
+
+    /// The engine made the page of a new window. Nothing can use it before the engine told whether it is linked.
+    fn window_made(&self, browser: Browser) {
+        if self.0.window.borrow().is_none() || !self.attach(browser) {
+            return;
+        }
+        // The engine answers inside this call, while the page still waits in `window.open`
+        // (`on_dev_tools_message`). No later answer counts: after `opener = null` it would say no as well, and the
+        // opener can still send the window somewhere else.
+        self.call("Target.getTargetInfo", &json!({}), |_| {});
+        self.show_window(self.0.keeps_opener.get().unwrap_or(true));
+        self.set_up();
+    }
+
+    /// The app gives the page of a new window its tab.
+    fn show_window(&self, is_linked: bool) {
+        let Some(Asked { opener, links, url, size, by_user, .. }) = self.0.window.take() else { return };
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        if let Some(from) = page(opener.id).filter(|_| is_linked) {
+            self.0.page.link_to(&from.0.page);
+        }
+        let page = MadePage { view: MadeView::Chromium(self.clone()), links, registered: self.register(), size };
+        let page = Cell::new(Some(dispatch2::MainThreadBound::new(page, mtm)));
+        // When the opener's tab is gone, nobody takes the page, and it closes with its registration.
+        opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, page })).ok();
+    }
+
+    /// Puts the page of a new window into its place in the window, still out of sight.
+    pub fn move_to(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
+        let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let parent = surface.parent()?.cast::<NSView>();
+        let view = self.view().ok_or("the page closed")?;
+        let (width, height) = self.size();
+        // SAFETY: the surface's own view, alive with it, on the main thread.
+        unsafe { (*parent).addSubview(&view) };
+        *self.0.surface.borrow_mut() = Some(surface);
+        self.park(width, height);
+        Ok(())
     }
 
     /// The key of this page in `js_dialogs`, which the system engine keys by view address.
@@ -358,29 +498,22 @@ impl CefPage {
             self.fail_navigation(waiting.as_deref(), SETUP_FAILED);
             return;
         }
-        // Without an address the blank page is opened again, now with the page scripts.
-        self.load_now(waiting.as_deref().unwrap_or("about:blank"));
-    }
-
-    /// A frame the engine runs in another process (a cross-origin iframe) is a target of its own
-    /// and starts paused: it gets the same page scripts before it runs.
-    fn set_up_frame(&self, session: &str) {
-        for (method, params) in frame_calls() {
-            self.send(method, &params, Some(session), Box::new(|_| {}));
+        match waiting {
+            Some(url) => self.load_now(&url),
+            // A new window goes on with what its opener asked for or wrote.
+            None if self.0.page.is_child() => {}
+            // The blank page is opened again, now with the page scripts.
+            None => self.load_now("about:blank"),
         }
-        self.send("Runtime.runIfWaitingForDebugger", &json!({}), Some(session), Box::new(|_| {}));
     }
 
     /// Sends one DevTools call. Returns false when the engine did not take it; `done` is then
     /// dropped.
-    fn send(&self, method: &str, params: &Value, session: Option<&str>, done: Answered) -> bool {
+    fn send(&self, method: &str, params: &Value, done: Answered) -> bool {
         let Some(host) = self.host() else { return false };
         let id = self.0.last_id.get() + 1;
         self.0.last_id.set(id);
-        let mut message = json!({ "id": id, "method": method, "params": params });
-        if let Some(session) = session {
-            message["sessionId"] = session.into();
-        }
+        let message = json!({ "id": id, "method": method, "params": params });
         // Kept before sending: the engine may answer inside the call.
         self.0.answers.borrow_mut().insert(id, done);
         let sent = host.send_dev_tools_message(Some(message.to_string().as_bytes())) != 0;
@@ -406,15 +539,7 @@ impl CefPage {
         let Some(method) = message["method"].as_str() else { return };
         let params = &message["params"];
         let notice = match method {
-            "Target.attachedToTarget" => {
-                if let Some(session) = params["sessionId"].as_str() {
-                    self.set_up_frame(session);
-                }
-                None
-            }
             "Runtime.bindingCalled" if params["name"] == PAGE_BINDING => page_world_notice(params),
-            // Events of other frames' targets must not mix with the top document's contexts.
-            _ if message.get("sessionId").is_some() => None,
             _ => handle_event(self, &self.0.contexts, method, params)
                 .and_then(|m| world_notice(m.private, m.login, m.body, &m.frame_url, m.main)),
         };
@@ -579,6 +704,14 @@ impl CefPage {
         size.map_or((0., 0.), |size| (size.width, size.height))
     }
 
+    /// Gives the page the keyboard. The engine takes it with a view inside its own, which it changes at times.
+    pub fn focus(&self) {
+        if let Some(host) = self.host() {
+            let _allow = super::AllowFocus::new();
+            host.set_focus(1);
+        }
+    }
+
     /// Gives the keyboard back to the app's view when the page has it.
     pub fn focus_app(&self) {
         let has_focus = self.view().is_some_and(|view| has_keyboard(&view));
@@ -689,12 +822,26 @@ impl DevTools for CefPage {
     const ENGINE: &'static str = "Chromium";
 
     fn call(&self, method: &str, params: &Value, done: impl FnOnce(Result<String, String>) + 'static) -> bool {
-        self.send(method, params, None, Box::new(done))
+        if method == "Page.addScriptToEvaluateOnNewDocument" && self.0.page.is_child() {
+            // Its first document may be there already. It cannot wait for the scripts: while a request is held, the
+            // engine keeps back the calls that would put them in.
+            let mut params = params.clone();
+            params["runImmediately"] = true.into();
+            return self.send(method, &params, Box::new(done));
+        }
+        self.send(method, params, Box::new(done))
     }
 }
 
-/// The calls every frame's target gets: the page scripts for all frames, the passkey notice's
-/// binding, and the same for frames below it.
+/// Whether a new window can reach the page that opened it, from the answer to `Target.getTargetInfo`. The engine
+/// tells, not the page. None for any other message.
+fn keeps_opener(message: &[u8]) -> Option<bool> {
+    serde_json::from_slice::<Value>(message).ok()?["result"]["targetInfo"]["canAccessOpener"].as_bool()
+}
+
+/// The page scripts for the page and the frames that run with it, and the binding for the passkey notice. Frames of
+/// other sites run in processes of their own and DevTools is not attached to them: parts of such frames do not work
+/// then (#200), and their tools are never listed. The helper process puts the passkey gate into them.
 fn frame_calls() -> Vec<(&'static str, Value)> {
     vec![
         ("Runtime.enable", json!({})),
@@ -702,16 +849,6 @@ fn frame_calls() -> Vec<(&'static str, Value)> {
         ("Page.enable", json!({})),
         ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": passkey_script() })),
         ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": include_str!("browser_webmcp.js") })),
-        (
-            "Target.setAutoAttach",
-            json!({
-                "autoAttach": true,
-                "waitForDebuggerOnStart": true,
-                "flatten": true,
-                // Workers have no passkeys; pausing them would only slow pages down.
-                "filter": [{ "type": "iframe" }, { "exclude": true }],
-            }),
-        ),
     ]
 }
 
@@ -903,14 +1040,15 @@ impl Surface {
         self.surface.platform_surface().and_then(|surface| surface.set_visible(false)).ok();
     }
 
-    /// Removes the layer from the window, later: a tab may close while the app is borrowed.
+    /// Removes the layer from the window, later: a tab may close while the app is borrowed. That mounts every other page
+    /// again, and AppKit takes the keyboard from the one that has it without a word.
     fn release(self) {
         self.cx
             .clone()
             .spawn(async move |cx| {
                 self.window
                     .update(cx, |_, window, _| {
-                        window.enable_window_composition()?.remove_surface(self.surface.id())
+                        super::keep_focus(None, || window.enable_window_composition()?.remove_surface(self.surface.id()))
                     })
                     .ok();
             })
@@ -927,6 +1065,25 @@ fn app_view(window: &Window) -> Result<Retained<NSView>, String> {
         }
         _ => Err("the window has no AppKit view".into()),
     }
+}
+
+/// Call when `held` is about to leave the keyboard to nobody. When a page moves to another site, the engine hides the
+/// view inside it, shows another one a moment later, and does not ask for the keyboard. The page keeps it then, unless
+/// somebody took it meanwhile or a terminal has the app's focus.
+pub fn view_lost_keyboard(held: &NSView) {
+    let is_inside = |page: &CefPage| page.view().is_some_and(|view| *view != *held && held.isDescendantOf(&view));
+    let Some(id) = all_pages().iter().find(|page| is_inside(page)).filter(|_| held.isHidden()).map(CefPage::key) else {
+        return;
+    };
+    cef_runtime::on_main(move || {
+        let Some(page) = page(id) else { return };
+        let Some(view) = page.view().filter(|view| !super::out_of_view(view)) else { return };
+        let holder = view.window().and_then(|window| window.firstResponder());
+        let is_free = holder.is_some_and(|holder| holder.downcast_ref::<objc2_app_kit::NSWindow>().is_some());
+        if is_free && crate::input_method::focused_terminal().is_none() {
+            page.focus();
+        }
+    });
 }
 
 /// Whether the window's keyboard focus is in `view`.
@@ -1031,6 +1188,12 @@ wrap_dev_tools_message_observer! {
             // most answers and events lead to another call.
             if let Some(message) = message.map(<[u8]>::to_vec) {
                 let id = self.shared.id;
+                // The one answer that cannot wait (`window_made`).
+                if let Some(page) = page(id).filter(|page| page.0.window.borrow().is_some())
+                    && let Some(keeps) = keeps_opener(&message)
+                {
+                    page.0.keeps_opener.set(Some(keeps));
+                }
                 cef_runtime::on_main(move || {
                     if let Some(page) = page(id) {
                         page.received(&message);
@@ -1077,29 +1240,59 @@ wrap_life_span_handler! {
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _popup_id: ::std::os::raw::c_int,
+            popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            target_disposition: WindowOpenDisposition,
+            user_gesture: ::std::os::raw::c_int,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            self.shared.open_window(text(target_url));
-            1
+            let (Some(page), Some(window_info), Some(client)) = (page(self.shared.id), window_info, client) else {
+                return 1;
+            };
+            let is_popup = target_disposition == WindowOpenDisposition::NEW_POPUP
+                || popup_features.is_some_and(|features| features.is_popup != 0);
+            let size = popup_features.map_or((None, None), |f| {
+                ((f.width_set != 0).then_some(f.width as f32), (f.height_set != 0).then_some(f.height as f32))
+            });
+            let Some((info, handlers)) =
+                page.open_window(popup_id, text(target_url), user_gesture != 0, is_popup, size)
+            else {
+                return 1;
+            };
+            *window_info = info;
+            *client = Some(handlers);
+            0
+        }
+
+        fn on_before_popup_aborted(&self, _browser: Option<&mut Browser>, popup_id: ::std::os::raw::c_int) {
+            forget_windows(|window| window.id == popup_id && window.opener.id == self.shared.id);
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let (Some(page), Some(browser)) = (page(self.shared.id), browser) {
+                page.window_made(browser.clone());
+            }
         }
 
         fn do_close(&self, _browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
             // 0 would make the engine close the window its view is in, which is the app's. Instead
             // the view is taken out of the window, once the engine is done with this call.
             let id = self.shared.id;
+            // `window.close()` gets here too. It closes the tab of a window that a page opened, and no other, as with
+            // the system engine.
+            let closed_itself = page(id).is_some_and(|page| page.0.page.is_child() && !page.0.closing.get());
+            if closed_itself {
+                browser_popup::note_closed(id);
+                self.shared.send(Notice::Closed);
+            }
             cef_runtime::on_main(move || {
                 if let Some(page) = page(id) {
-                    // `window.close()` gets here too: the tab stays, as with the system engine.
                     page.detach_if_closing();
                 }
             });
@@ -1107,8 +1300,12 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            // The engine tells about windows it was still making only when their opener is left.
+            forget_windows(|window| window.opener.id == self.shared.id);
             let page = PAGES.with_borrow_mut(|pages| pages.remove(&self.shared.id));
-            drop(page);
+            if let Some(page) = page {
+                page.0.page.end();
+            }
         }
     }
 }
@@ -1129,6 +1326,9 @@ wrap_load_handler! {
             if let Some(page) = page(self.shared.id) {
                 page.0.loading.set(is_loading != 0);
                 page.0.asked.set(None);
+                if is_loading == 0 {
+                    page.0.moving.set(false);
+                }
             }
         }
 
@@ -1149,6 +1349,8 @@ wrap_load_handler! {
             }
             page.navigated(&url);
             *page.0.url.borrow_mut() = url;
+            page.0.moving.set(false);
+            page.0.page.new_document();
             self.shared.send(Notice::Committed);
             self.shared.send(Notice::Moved);
         }
@@ -1413,6 +1615,11 @@ wrap_request_handler! {
             // A frame's file is checked as a resource too, on the I/O thread.
             let leaves = url.starts_with("file:") && leaves_folder(&url, root.as_deref());
             if may_navigate(&url, root.as_deref(), &target) && !leaves {
+                if let (Some(page), true) = (page(self.shared.id), target.main) {
+                    page.0.moving.set(true);
+                    // Back and forward load a new document too: this engine keeps no old ones (`cef_runtime`).
+                    page.0.page.allow_move(false);
+                }
                 self.shared.send(Notice::Moved);
                 return 0;
             }
@@ -1430,7 +1637,7 @@ wrap_request_handler! {
             _target_disposition: WindowOpenDisposition,
             _user_gesture: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            self.shared.open_window(text(target_url));
+            self.shared.open_tab(text(target_url));
             1
         }
 
@@ -1535,6 +1742,17 @@ mod tests {
     }
 
     #[test]
+    fn a_window_counts_as_linked_unless_the_engine_denies_it() {
+        let says = |info: Value| keeps_opener(json!({ "id": 1, "result": { "targetInfo": info } }).to_string().as_bytes());
+        assert_eq!(says(json!({ "openerId": "A", "canAccessOpener": false })), Some(false));
+        assert_eq!(says(json!({ "openerId": "A", "canAccessOpener": true })), Some(true));
+        // `window_made` takes these as linked.
+        assert_eq!(says(json!({})), None);
+        assert_eq!(keeps_opener(br#"{"id":1,"error":{"code":1}}"#), None);
+        assert_eq!(keeps_opener(b"?"), None);
+    }
+
+    #[test]
     fn a_link_does_not_lead_out_of_the_opened_folder() {
         let dir = crate::cef_runtime::TestFolder::new("cef-links");
         let site = dir.0.join("my site");
@@ -1572,14 +1790,15 @@ mod tests {
     }
 
     #[test]
-    fn every_frame_gets_the_passkey_gate_and_hides_the_binding() {
+    fn the_page_and_its_own_frames_get_the_passkey_gate_and_hide_the_binding() {
         let script = passkey_script();
         assert!(script.contains("\"0\" === \"1\""), "passkeys stay off in this engine");
         assert!(script.contains("delete window.cozzlePage"));
+        let helper = include_str!("bin/cozzle-chromium-helper.rs");
+        assert!(helper.contains(&format!("getOwnPropertyDescriptor(window, \\\"{PAGE_BINDING}\\\")")), "the helper leaves these documents to it");
         let calls = frame_calls();
         assert!(calls.iter().any(|(_, p)| p["source"] == script));
-        let attach = calls.iter().find(|(m, _)| *m == "Target.setAutoAttach").map(|(_, p)| p);
-        assert_eq!(attach.map(|p| p["waitForDebuggerOnStart"].clone()), Some(json!(true)));
+        assert!(!calls.iter().any(|(method, _)| method.starts_with("Target.")), "frames of other sites are left alone");
     }
 
     #[test]
