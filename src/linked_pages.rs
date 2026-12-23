@@ -26,8 +26,9 @@ const REPORT_EVERY: Duration = Duration::from_secs(60);
 /// An engine tells about a move this soon after it was allowed. A link to `#` needs no longer.
 const MOVE_STARTS: Duration = Duration::from_secs(1);
 
-/// A new window this soon after an agent's action in the page counts as opened by the agent.
-const AGENT_WINDOW: Duration = Duration::from_secs(3);
+/// A new window this soon after an agent's action in the page counts as opened by the agent. WebView2 takes that action
+/// for a click of the user, which a page may use for 5 seconds.
+const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 5 } else { 3 });
 /// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
 const MAX_WAITED: Duration = Duration::from_secs(10);
 
@@ -537,7 +538,7 @@ mod tests {
         };
         let ms = Duration::from_millis;
         assert_eq!(counts_for(ms(100), ms(0)), AGENT_WINDOW);
-        assert_eq!(counts_for(ms(1000), ms(500)), AGENT_WINDOW + ms(1500), "the page ran for its 3 seconds");
+        assert_eq!(counts_for(ms(1000), ms(500)), AGENT_WINDOW * 3 / 2, "only the time that the page ran counts");
         assert!(counts_for(ms(1), ms(1000)) <= AGENT_WINDOW + MAX_WAITED + ms(1001), "it hardly runs in between");
 
         // An action while the page waits has its whole time once the page goes on.

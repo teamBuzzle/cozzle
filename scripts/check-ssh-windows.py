@@ -1313,7 +1313,7 @@ def popup_keyboard():
     shows_only(page)
     cli("browser", "eval", listen, "--tab", page)
     at = middle(page, "#near")
-    time.sleep(4)  # until then a window counts as opened by the agent that asked for the place
+    time.sleep(6)  # until then a window counts as opened by the agent that asked for the place
     before = {t["id"] for t in dump()["tabs"]}
     click_at(*at)
     popup = str(until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before and t["shown"]), None), "the pop-up")["id"])
@@ -1340,7 +1340,7 @@ def popup_keyboard():
     # The menu of a page opens a window for the user too.
     at = middle(page, "#noopener")
     before = {t["id"] for t in dump()["tabs"]}
-    time.sleep(4)
+    time.sleep(6)
     click_at(*at, right=True)
     type_keys(ARROW_DOWN + "\n")  # "Open link in new window"
     made = until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before), None), "a window from the menu")

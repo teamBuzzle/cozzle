@@ -265,6 +265,37 @@ fn eval_answer(answer: &str) -> String {
     }
 }
 
+/// Runs `js` among the scripts of the page and answers with its value as JSON text (`page_value`). `as_user` tells the
+/// page that its user acts: for a few seconds it may do what needs a click.
+#[cfg(any(target_os = "windows", chromium, test))]
+pub fn eval_in_page<D: DevTools>(page: &D, js: &str, as_user: bool) -> smol::channel::Receiver<String> {
+    let (sender, receiver) = smol::channel::bounded(1);
+    let params = json!({ "expression": js, "returnByValue": true, "userGesture": as_user });
+    page.call("Runtime.evaluate", &params, move |answer| {
+        sender.try_send(page_value(answer)).ok();
+    });
+    receiver
+}
+
+/// The JSON text of a `Runtime.evaluate` answer, as WebKit gives it: empty without a value or after an exception, null
+/// for numbers JSON lacks.
+#[cfg(any(target_os = "windows", chromium, test))]
+fn page_value(answer: Result<String, String>) -> String {
+    let Some(answer) = answer.ok().and_then(|a| serde_json::from_str::<Value>(&a).ok()) else {
+        // The engine refuses values that contain themselves.
+        return Value::from("[unserializable]").to_string();
+    };
+    if answer.get("exceptionDetails").is_some() {
+        return String::new();
+    }
+    let result = &answer["result"];
+    match result.get("value") {
+        Some(value) => value.to_string(),
+        None if result.get("unserializableValue").is_some() => "null".into(),
+        None => String::new(),
+    }
+}
+
 /// `Page.captureScreenshot` parameters for a PNG of `rect` (CSS pixels from the top-left of the
 /// visible page) or of the visible page. The protocol clips in document coordinates, so the
 /// visible page's scroll offset (`scroll`) is added.
@@ -742,6 +773,27 @@ mod tests {
         let (_, sent) = calls.last().unwrap();
         assert_eq!(sent["uniqueContextId"], "u7");
         assert!(sent.get("contextId").is_none());
+    }
+
+    #[test]
+    fn page_values_read_like_the_system_engine() {
+        let value = |answer: Value| page_value(Ok(answer.to_string()));
+        assert_eq!(value(json!({ "result": { "type": "number", "value": 2 } })), "2");
+        assert_eq!(value(json!({ "result": { "type": "string", "value": "a\"b" } })), r#""a\"b""#);
+        assert_eq!(value(json!({ "result": { "type": "object", "value": null } })), "null");
+        assert_eq!(value(json!({ "result": { "type": "number", "unserializableValue": "NaN" } })), "null");
+        assert_eq!(value(json!({ "result": { "type": "undefined" } })), "");
+        assert_eq!(value(json!({ "result": {}, "exceptionDetails": {} })), "");
+        assert_eq!(page_value(Err("chain is too long".into())), "\"[unserializable]\"");
+    }
+
+    #[test]
+    fn only_a_script_of_an_agent_counts_as_a_click() {
+        let page = FakePage::default();
+        for as_user in [false, true] {
+            assert_eq!(eval_in_page(&page, "1", as_user).try_recv().unwrap(), "\"hi\"");
+            assert_eq!(page.0.borrow().last().unwrap().1["userGesture"], as_user);
+        }
     }
 
     #[test]

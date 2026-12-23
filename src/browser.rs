@@ -2334,6 +2334,9 @@ impl Browser {
 
     /// Runs JavaScript in the page without waiting for a result.
     fn run_script(&self, js: &str, cx: &App) {
+        #[cfg(target_os = "windows")]
+        drop(self.eval_as(js, false, cx));
+        #[cfg(not(target_os = "windows"))]
         match &self.view {
             PageView::System(view) => view.read(cx).raw().evaluate_script(js).ok(),
             #[cfg(chromium)]
@@ -2342,6 +2345,23 @@ impl Browser {
                 Some(())
             }
         };
+    }
+
+    /// `eval` that says whether the script counts as a click of the user. Not `ExecuteScript`, which the wry library
+    /// calls: to WebView2 every script does then, and the page may open windows over what the user looks at.
+    #[cfg(target_os = "windows")]
+    fn eval_as(&self, js: &str, as_user: bool, cx: &App) -> smol::channel::Receiver<String> {
+        use wry::WebViewExtWindows as _;
+        let PageView::System(view) = &self.view;
+        crate::browser_devtools::eval_in_page(&view.read(cx).raw().webview(), js, as_user)
+    }
+
+    /// Runs a script that shows or hides cozzle's drawings in the page.
+    fn draw_in_page(&self, js: &str, cx: &App) {
+        #[cfg(target_os = "windows")]
+        self.run_script(js, cx);
+        #[cfg(not(target_os = "windows"))]
+        drop(self.eval(js, cx));
     }
 
     /// Runs JavaScript in the page and answers with its result as JSON text.
@@ -2355,7 +2375,9 @@ impl Browser {
             };
             run_script_in(&webview, js)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        return self.eval_as(js, self.page.agent_opens_windows(), cx);
+        #[cfg(target_os = "linux")]
         {
             let (sender, receiver) = smol::channel::bounded(1);
             let sent = match &self.view {
@@ -3267,13 +3289,13 @@ impl Browser {
                 let specs = serde_json::Value::Array(self.drawings.clone());
                 // A new document thinks it is shown; a hidden tab tells it first, so it paints nothing yet.
                 let shown = drawings_shown_script(self.shown);
-                drop(self.eval(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx));
+                self.draw_in_page(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx);
             }
             return;
         }
         self.drawings.clear();
         if !new_document {
-            drop(self.eval("window.__cozzle && window.__cozzle.draw({shape:'clear'})", cx));
+            self.draw_in_page("window.__cozzle && window.__cozzle.draw({shape:'clear'})", cx);
         }
     }
 
@@ -3684,7 +3706,7 @@ impl Browser {
             }
             // A hidden tab's drawings could show over the tab in view, so the page keeps them
             // unpainted until its tab is seen again.
-            drop(self.eval(&drawings_shown_script(shown), cx));
+            self.draw_in_page(&drawings_shown_script(shown), cx);
         }
     }
 
@@ -5738,7 +5760,7 @@ struct Watched {
 /// A tab where WebView2 refuses one of them works without it, and the log says so.
 #[cfg(target_os = "windows")]
 fn watch_page(view: &WebView, session: Option<&str>, links: &Links) -> (world::Worlds, Watched) {
-    use windows::core::{HSTRING, Interface as _, PWSTR};
+    use windows::core::{Interface as _, PWSTR};
     use wry::WebViewExtWindows as _;
     let (world_notices, ended) = (links.notices.clone(), links.notices.clone());
     let worlds = install_windows_hooks(view, session, &private_script(WORLD_POST), move |notice| {
@@ -5768,8 +5790,7 @@ fn watch_page(view: &WebView, session: Option<&str>, links: &Links) -> (world::W
         }),
         is_moving: Box::new(move || moving.borrow().moving(Instant::now())),
         mark_agent: Box::new(move |script| {
-            // SAFETY: as above.
-            unsafe { marked.ExecuteScript(&HSTRING::from(agent_mark_script(script)), None) }.ok();
+            drop(crate::browser_devtools::eval_in_page(&marked, &agent_mark_script(script), false));
             drop(world::eval_in_world(&marked, &known, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
         }),
     });

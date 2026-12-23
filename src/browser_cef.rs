@@ -552,12 +552,7 @@ impl CefPage {
 
     /// Runs `js` in the page and answers with its value as JSON text, empty when it has none.
     pub fn eval(&self, js: &str) -> smol::channel::Receiver<String> {
-        let (sender, receiver) = smol::channel::bounded(1);
-        let params = json!({ "expression": js, "returnByValue": true });
-        self.call("Runtime.evaluate", &params, move |answer| {
-            sender.try_send(page_value(answer)).ok();
-        });
-        receiver
+        crate::browser_devtools::eval_in_page(self, js, false)
     }
 
     /// Runs `js` in the page without waiting for a result.
@@ -882,24 +877,6 @@ fn passkey_script() -> String {
 fn page_world_notice(params: &Value) -> Option<Notice> {
     let body = serde_json::from_str(params["payload"].as_str()?).ok()?;
     route(&body, "", true, Source::Page)
-}
-
-/// The JSON text of a `Runtime.evaluate` answer, as the system engine gives it: empty without a
-/// value or after an exception, null for numbers JSON lacks.
-fn page_value(answer: Result<String, String>) -> String {
-    let Some(answer) = answer.ok().and_then(|a| serde_json::from_str::<Value>(&a).ok()) else {
-        // The engine refuses values that contain themselves.
-        return Value::from("[unserializable]").to_string();
-    };
-    if answer.get("exceptionDetails").is_some() {
-        return String::new();
-    }
-    let result = &answer["result"];
-    match result.get("value") {
-        Some(value) => value.to_string(),
-        None if result.get("unserializableValue").is_some() => "null".into(),
-        None => String::new(),
-    }
 }
 
 /// A `Network.getCookies` answer in the shape of `browser cookies`.
@@ -1812,18 +1789,6 @@ mod tests {
         let calls = frame_calls();
         assert!(calls.iter().any(|(_, p)| p["source"] == script));
         assert!(!calls.iter().any(|(method, _)| method.starts_with("Target.")), "frames of other sites are left alone");
-    }
-
-    #[test]
-    fn page_values_read_like_the_system_engine() {
-        let value = |answer: Value| page_value(Ok(answer.to_string()));
-        assert_eq!(value(json!({ "result": { "type": "number", "value": 2 } })), "2");
-        assert_eq!(value(json!({ "result": { "type": "string", "value": "a\"b" } })), r#""a\"b""#);
-        assert_eq!(value(json!({ "result": { "type": "object", "value": null } })), "null");
-        assert_eq!(value(json!({ "result": { "type": "number", "unserializableValue": "NaN" } })), "null");
-        assert_eq!(value(json!({ "result": { "type": "undefined" } })), "");
-        assert_eq!(value(json!({ "result": {}, "exceptionDetails": {} })), "");
-        assert_eq!(page_value(Err("chain is too long".into())), "\"[unserializable]\"");
     }
 
     #[test]
