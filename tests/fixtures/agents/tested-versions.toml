@@ -34,7 +34,7 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1797984065-gc40dae"
+version = "0.0.1797998449-g2bdac0"
 changelog = "https://ampcode.com/news"
 
 [aider]
