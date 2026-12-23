@@ -541,16 +541,39 @@ pub struct Build {
 }
 
 impl Build {
-    /// The real file it builds from and a hash of its content. What the context holds is not covered.
-    pub fn recipe(&self, root: &Path) -> Result<(PathBuf, String), String> {
+    /// The real file it builds from, a hash of its content and that content. What the context holds is not covered.
+    pub fn recipe(&self, root: &Path) -> Result<(PathBuf, String, Vec<u8>), String> {
+        use std::io::Read as _;
         let outside = || crate::i18n::tr("app.files.outside").to_owned();
         let real = dunce::canonicalize(&self.dockerfile).map_err(|e| e.to_string())?;
         let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
         if !real.starts_with(root) || !real.is_file() {
             return Err(outside());
         }
-        let hash = crate::file_ops::digest(&real, Some(MAX_FILE))?;
-        Ok((real, hash.iter().map(|b| format!("{b:02x}")).collect()))
+        let (file, mut text) = (std::fs::File::open(&real).map_err(|e| e.to_string())?, Vec::new());
+        file.take(MAX_FILE + 1).read_to_end(&mut text).map_err(|e| e.to_string())?;
+        if text.len() as u64 > MAX_FILE {
+            return Err(format!("{} is too large", real.display()));
+        }
+        Ok((real, crate::file_ops::content_id(&text), text))
+    }
+
+    /// The same build from a copy of the Dockerfile that holds `text`, in the private folder `dir`. The context stays,
+    /// so that `COPY` finds the files of the repository.
+    pub fn from_copy(&self, text: &[u8], dir: &Path) -> Result<Self, &'static str> {
+        const NAME: &str = "Dockerfile";
+        crate::agent_state::write_private(dir, NAME, text);
+        // What this file alone leaves out of the context stands beside it, and is looked for beside the copy.
+        for kind in [".dockerignore", ".containerignore"] {
+            let mut beside = self.dockerfile.clone().into_os_string();
+            beside.push(kind);
+            if let Ok(list) = std::fs::read(beside) {
+                crate::agent_state::write_private(dir, &format!("{NAME}{kind}"), &list);
+            }
+        }
+        let copy = dir.join(NAME);
+        let is_written = std::fs::read(&copy).is_ok_and(|written| written == text);
+        is_written.then(|| Self { dockerfile: copy, context: self.context.clone() }).ok_or("container.error.path")
     }
 }
 
@@ -715,9 +738,15 @@ mod tests {
         std::fs::write(root.join("real"), "FROM a\n").expect("writes");
         std::os::unix::fs::symlink("real", root.join("Dockerfile")).expect("links");
         let build = super::Build { dockerfile: root.join("Dockerfile"), context: root.clone() };
-        let (real, hash) = build.recipe(&root).expect("reads");
+        let (real, hash, text) = build.recipe(&root).expect("reads");
         assert!(real.ends_with("real"));
         std::fs::write(root.join("real"), "FROM b\n").expect("writes");
+        std::fs::write(root.join("Dockerfile.dockerignore"), "secret\n").expect("writes");
+        let own = root.join("own");
+        let copied = build.from_copy(&text, &own).expect("copies");
+        assert_eq!(copied, super::Build { dockerfile: own.join("Dockerfile"), context: root.clone() });
+        assert_eq!(std::fs::read(own.join("Dockerfile")).expect("reads"), b"FROM a\n");
+        assert_eq!(std::fs::read(own.join("Dockerfile.dockerignore")).expect("reads"), b"secret\n");
         assert_ne!(build.recipe(&root).expect("reads").1, hash);
         std::fs::remove_file(root.join("Dockerfile")).expect("removes");
         std::os::unix::fs::symlink("/etc/hosts", root.join("Dockerfile")).expect("links");

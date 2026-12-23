@@ -12,7 +12,43 @@ const AGENTS: [&str; 2] = [crate::agent_cli::CLAUDE, crate::agent_cli::CODEX];
 /// What the repository's devcontainer file asks to run, which the user confirms first.
 enum RepoImage {
     Image(String),
-    Build(container::Build),
+    /// The real Dockerfile and its text.
+    Build(container::Build, PathBuf, Vec<u8>),
+}
+
+/// That, as the user is asked about it.
+struct Offer {
+    /// The image, or the build command with the repository's own Dockerfile.
+    shown: String,
+    /// Of the Dockerfile: the same command builds something else once the file has changed.
+    hash: String,
+    what: RepoImage,
+}
+
+impl Offer {
+    fn of(found: &container::Found, root: &Path) -> Result<Option<Self>, String> {
+        let dev = container::devcontainer(root).unwrap_or_default();
+        Ok(match (dev.image, dev.build) {
+            (Some(image), _) => Some(Self { shown: image.clone(), hash: String::new(), what: RepoImage::Image(image) }),
+            (None, Some(build)) => {
+                let shown = container::script(&found.program, &[container::build_args(&build, &built_tag(root))]);
+                let (file, hash, text) = build.recipe(root)?;
+                let shown = shown.trim_start_matches("exec ").to_owned();
+                Some(Self { shown, hash, what: RepoImage::Build(build, file, text) })
+            }
+            (None, None) => None,
+        })
+    }
+
+    /// What the user's answer to it is kept under.
+    fn key(&self) -> String {
+        format!("{}\n{}", self.shown, self.hash)
+    }
+}
+
+/// The name of the image that is built for `root`.
+fn built_tag(root: &Path) -> String {
+    format!("cozzle-dev-{}", container::key(&root.to_string_lossy()))
 }
 
 impl CozzleApp {
@@ -74,25 +110,30 @@ impl CozzleApp {
         if !crate::policy::current().containers_allowed() {
             return Answer::Now(Err(tr("policy.off").into()));
         }
+        let Some(found) = container::detect() else {
+            return Answer::Now(Err(tr("container.error.no_runtime").into()));
+        };
         let caller = Caller::now(self.caller_id(me));
         let title = tr_args("app.ask.card_action", &[("agent", &self.asker(caller.tab(), cx))]);
+        // What they said about the repository's image before.
+        let said = self.container_consent.clone();
+        let answers = said.clone();
         let (root, own) = (self.workspaces[w].root.clone(), self.user_settings.container_image.clone());
         let own_image = own.clone();
         // The image it starts from, as `try_container_agent` picks it.
         let look = move || {
-            let dev = container::devcontainer(&root).unwrap_or_default();
             let mut lines = vec![format!("tab new --container {agent}"), root.display().to_string()];
-            let hash = match (dev.image, dev.build) {
-                (Some(image), _) => {
+            let is_refused = |offer: &Offer| said.iter().any(|(at, what, yes)| !yes && *at == root && *what == offer.key());
+            let hash = match Offer::of(&found, &root)?.filter(|offer| !is_refused(offer)) {
+                Some(Offer { what: RepoImage::Image(image), .. }) => {
                     lines.push(image);
                     String::new()
                 }
-                (None, Some(build)) => {
-                    let (file, hash) = build.recipe(&root)?;
+                Some(Offer { what: RepoImage::Build(build, file, _), hash, .. }) => {
                     lines.extend([format!("build {}", file.display()), format!("context {}", build.context.display())]);
                     hash
                 }
-                (None, None) => {
+                None => {
                     lines.push(own_image.clone().ok_or_else(|| tr("container.error.no_image").to_owned())?);
                     String::new()
                 }
@@ -101,7 +142,7 @@ impl CozzleApp {
         };
         let tab = caller.tab();
         self.ask_about("tab new --container".into(), title, caller, reply, window, cx, look, move |this, _, _, window, cx| {
-            if this.user_settings.container_image != own {
+            if this.user_settings.container_image != own || this.container_consent != answers {
                 return Answer::Now(Err("the image changed while the user was asked; try again".into()));
             }
             let Some((w, _)) = tab.and_then(|id| this.find_tab(id)) else {
@@ -145,31 +186,19 @@ impl CozzleApp {
         let repo = origin.clone().unwrap_or_else(|| root.clone());
         // The devcontainer file is repository content: its image or build runs only after the user
         // sees the exact reference or command and agrees. Otherwise the user's own image.
-        let dev = container::devcontainer(&root).unwrap_or_default();
-        let tag = format!("cozzle-dev-{}", container::key(&root.to_string_lossy()));
-        let offer = match (dev.image, dev.build) {
-            (Some(image), _) => Some((image.clone(), String::new(), RepoImage::Image(image))),
-            (None, Some(build)) => {
-                let args = container::build_args(&build, &tag);
-                let shown = container::script(&found.program, std::slice::from_ref(&args));
-                // The same command builds something else once the file has changed, so the answer is for both.
-                let (_, hash) = build.recipe(&root).map_err(|_| "container.error.path")?;
-                Some((shown.trim_start_matches("exec ").to_owned(), hash, RepoImage::Build(build)))
-            }
-            (None, None) => None,
-        };
-        let mut steps = Vec::new();
+        let offer = Offer::of(&found, &root).map_err(|_| "container.error.path")?;
+        let mut build = None;
         let repo_image = match offer {
-            Some((shown, hash, what)) => match self.container_answer(&root, &format!("{shown}\n{hash}")) {
+            Some(offer) => match self.container_answer(&root, &offer.key()) {
                 None => {
-                    self.ask_container_repo(agent, root, shown, hash, matches!(what, RepoImage::Build(_)), window, cx);
+                    self.ask_container_repo(agent, root, offer, window, cx);
                     return Ok(());
                 }
-                Some(true) => Some(match what {
+                Some(true) => Some(match offer.what {
                     RepoImage::Image(image) => image,
-                    RepoImage::Build(build) => {
-                        steps.push(container::build_args(&build, &tag));
-                        tag
+                    RepoImage::Build(plan, _, text) => {
+                        build = Some((plan, text));
+                        built_tag(&root)
                     }
                 }),
                 Some(false) => None,
@@ -250,6 +279,13 @@ impl CozzleApp {
             socket,
         };
         let run = run?;
+        let mut steps = Vec::new();
+        if let Some((plan, text)) = build {
+            // From the text the user agreed to: the terminal starts later, and the file can change until then. The
+            // copy goes with the tab.
+            let dir = running.state.as_deref().ok_or("container.error.path")?;
+            steps.push(container::build_args(&plan.from_copy(&text, dir)?, &image));
+        }
         if found.runtime == Runtime::Docker {
             steps.push(container::chown_args(&volume, &image, uid, gid));
         }
@@ -269,18 +305,15 @@ impl CozzleApp {
     /// The devcontainer image or build comes from the repository, so it waits for the user, who sees the
     /// exact image reference or build command. The answer lasts until the app quits; "No" uses the
     /// image from Settings.
-    #[allow(clippy::too_many_arguments)]
     fn ask_container_repo(
         &mut self,
         agent: &'static str,
         root: PathBuf,
-        shown: String,
-        hash: String,
-        build: bool,
+        offer: Offer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (title, yes) = if build {
+        let (title, yes) = if matches!(offer.what, RepoImage::Build(..)) {
             (tr("container.build_confirm"), tr("container.build"))
         } else {
             (tr("container.image_confirm"), tr("container.use_image"))
@@ -290,7 +323,7 @@ impl CozzleApp {
             PromptButton::new(tr("container.use_settings_image")),
             PromptButton::cancel(tr("common.cancel")),
         ];
-        let answer = window.prompt(PromptLevel::Warning, title, Some(&shown), &answers, cx);
+        let answer = window.prompt(PromptLevel::Warning, title, Some(&offer.shown), &answers, cx);
         cx.spawn_in(window, async move |this, cx| {
             let yes = match answer.await {
                 Ok(0) => true,
@@ -300,7 +333,7 @@ impl CozzleApp {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Workspaces may have moved while the prompt was open.
                 let Some(w) = this.ws_index(&root) else { return };
-                this.container_consent.push((root, format!("{shown}\n{hash}"), yes));
+                this.container_consent.push((root, offer.key(), yes));
                 this.open_container_agent(w, agent, window, cx);
             });
         })
@@ -437,6 +470,14 @@ mod tests {
         // The answer is kept: the next launch asks nothing.
         launch(&app, cx);
         assert!(!cx.has_pending_prompt());
+        // The card of the command shows the image that this answer leads to.
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let rx = app.command_later(cx, Some(tab), &["tab", "new", "--container", crate::agent_cli::CODEX]);
+        let card = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, format!("{:?}", a.ask))));
+        let (seq, card) = card.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+        assert!(card.contains("mine:1") && !card.contains("repo/image:2"), "{card}");
+        app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Deny, cx));
+        test_ui::settle(cx, app.window);
         // A build is shown as its command, and Cancel starts nothing.
         std::fs::write(
             repo.join(".devcontainer/devcontainer.json"),
@@ -456,6 +497,14 @@ mod tests {
         test_ui::settle(cx, app.window);
         let built = script(&app, cx).expect("started with the built image");
         assert!(built.contains("build") && built.contains("cozzle-dev-"), "{built}");
+        // It builds from the text that was shown, whatever the repository's file holds by then, until the tab closes.
+        std::fs::write(repo.join(".devcontainer/Dockerfile"), "FROM other\n").expect("writable");
+        let id = app.read(cx, |a, _| a.workspaces[0].tabs[a.active_tab].id);
+        let copy = container::state_dir(id).expect("a home").join("Dockerfile");
+        assert!(built.contains(&format!("--file={}", copy.display())), "{built}");
+        assert_eq!(std::fs::read_to_string(&copy).expect("reads"), "FROM scratch\n");
+        drop(app.act(cx, |a, _, _| a.workspaces[0].tabs[a.active_tab].container.take()));
+        assert!(!copy.exists());
     }
 
     #[gpui_kit::test]
