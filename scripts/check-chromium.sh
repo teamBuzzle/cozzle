@@ -114,10 +114,11 @@ commands() {
   row passkey-frame eval 'addEventListener("message",e=>{window.pk=e.data;document.body.append(Object.assign(document.createElement("i"),{id:"pk",textContent:"frame"}))}),document.getElementById("other").src+="?again",0'
   row passkey-frame-wait wait '#pk'
   row passkey-frame-result eval 'window.pk'
-  # The page lets the frame ask, so only cozzle's gate refuses, and at once. Without it the engine waits for a key.
+  # The page lets the frame ask. The engine would refuse just like cozzle's gate, so the frame adds "not gated" to its
+  # answer when the gate is missing.
   case $answer in
     *passkey:NotAllowedError\"* | *passkey:NotAllowedError) ;;
-    *) echo "check-chromium: a passkey request in a frame of another site was not refused at once: $answer" >&2; exit 1 ;;
+    *) echo "check-chromium: cozzle's gate did not refuse a passkey request in a frame of another site at once: $answer" >&2; exit 1 ;;
   esac
   row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>"allowed",e=>e.name).then(r=>{window.pt=r;document.body.append(Object.assign(document.createElement("i"),{id:"pt",textContent:"top"}))}),0'
   row passkey-top-wait wait '#pt'

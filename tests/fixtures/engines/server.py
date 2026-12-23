@@ -25,8 +25,9 @@ document.getElementById("text").addEventListener("keydown", e => window.lastKey 
 </script></body></html>"""
 FRAME = """<!doctype html><title>Frame</title><button id="inner">Inner</button>
 <script>const start = performance.now(), late = () => performance.now() - start > 1000 ? " late" : "";
+const gate = navigator.credentials && String(navigator.credentials.get).includes("[native code]") ? " not gated" : "";
 navigator.credentials && navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:5000}})
-.then(()=>parent.postMessage("passkey:allowed","*"), e=>parent.postMessage("passkey:"+e.name+late(),"*"));</script>"""
+.then(()=>parent.postMessage("passkey:allowed","*"), e=>parent.postMessage("passkey:"+e.name+gate+late(),"*"));</script>"""
 
 # Opens windows in every way a site does. `http://localhost:OTHER` is another site than `http://127.0.0.1:PORT`.
 POPUP = """<!doctype html><html><head><meta charset="utf-8"><title>Shop</title>
@@ -66,14 +67,15 @@ has.textContent = "opener " + (window.opener !== null); cookie.textContent = "co
 
 # Passkey requests from every kind of document a site can make. Served as `localhost`, because a passkey needs a name;
 # `127.0.0.1` is then another site. Each answer has to be `refused`: NotAllowedError with the text of a refusal (the
-# engine has others, such as for a page without focus), and at once. With `engine` in the address the page is for an app
-# without cozzle's script: only the engine refuses there, and an address without a name would fail for another reason.
+# engine has others, such as for a page without focus), and at once. The engine and cozzle's script refuse alike, so each
+# document also says whether the script is there. With `engine` in the address the page is for an app without the script:
+# only the engine refuses there, and an address without a name would fail for another reason.
 ASK = """<!doctype html><title>Ask</title><script>
 const param = new URLSearchParams(location.search), at = (host, path) => `http://${host}:${location.port}${path}`;
 const engine = param.has("engine"), isGated = scope => !String(scope.CredentialsContainer.prototype.get).includes("[native code]");
 const refusal = "The operation either timed out or was not allowed.";
 const ask = async (scope, name) => {
-  if (engine && isGated(scope)) return top.postMessage({ name, answer: "still gated" }, "*");
+  if (engine === isGated(scope)) return top.postMessage({ name, answer: engine ? "still gated" : "not gated" }, "*");
   const start = performance.now(), wait = new Promise(done => setTimeout(done, 4000, "no answer"));
   const request = scope.navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:3500}});
   const answer = await Promise.race([request.then(() => "allowed", e => e.message.startsWith(refusal) ? e.name : e + ""), wait]);
