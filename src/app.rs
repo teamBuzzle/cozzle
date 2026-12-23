@@ -531,7 +531,8 @@ pub struct CozzleApp {
     anim: Anim,
     /// 탭 끌기와 탭 자리 움직임.
     motion: tab_motion::Motion,
-    /// The terminal tab whose `cozzle` command runs now. A tab the command opens joins its sub-workspace.
+    /// The terminal tab whose `cozzle` command runs now, also when it had to wait for the user (`run_for`). A tab
+    /// the command opens joins its sub-workspace.
     calling_tab: Option<usize>,
     /// 새 버전 확인과 우측 위 업데이트 카드.
     updater: Entity<crate::update::Updater>,
@@ -3330,6 +3331,12 @@ impl CozzleApp {
         key_badge(label, self.shown_hints()?)
     }
 
+    /// `held_badge` of the number key that goes to tab `t` of the workspace in view.
+    fn number_badge(&self, t: usize) -> Option<Div> {
+        self.shown_hints()?;
+        self.held_badge(&tr_args("shortcuts.select_tab", &[("n", &self.tab_number(t)?)]))
+    }
+
     fn find_tab(&self, id: usize) -> Option<(usize, usize)> {
         self.workspaces
             .iter()
@@ -4455,6 +4462,7 @@ impl CozzleApp {
             return;
         };
         let new = self.push_terminal(w, cwd);
+        self.place_with(new, tab);
         crate::ssh_auth::clicked(new, None);
         self.with_layout(w, |l| l.split_pane(pane, down, new, false));
         self.focus_active(window, cx);
@@ -4517,9 +4525,13 @@ impl CozzleApp {
                     .map_or_else(|| self.workspaces[w].root.clone(), Path::to_path_buf);
                 let media = is_media.then(|| self.make_viewer(&path, window, cx));
                 let editor = text.map(|text| self.make_editor(&path, text, window, cx));
-                let reuse = preview
-                    .then(|| self.workspaces[w].tabs.iter().position(|tab| tab.preview))
-                    .flatten();
+                let previewing = self.workspaces[w].tabs.iter().find(|tab| tab.preview).map(|tab| tab.id);
+                let reuse = previewing.filter(|_| preview).and_then(|id| {
+                    // It may be in a sub-workspace the user left. It comes along to where a new tab would open.
+                    let sub = self.current_sub(w).map(str::to_owned);
+                    self.move_to_sub(id, sub.as_deref());
+                    Some(self.find_tab(id)?.1)
+                });
                 let ws = &mut self.workspaces[w];
                 let t = match reuse {
                     Some(t) => t,
@@ -7590,8 +7602,6 @@ impl CozzleApp {
     fn render_tab_list(&self, index: usize, sub: Option<&str>, cx: &Context<Self>) -> Div {
         let ws = &self.workspaces[index];
         let section = ws.section(sub);
-        // The number keys count the tabs of the sub-workspace in view.
-        let is_numbered = index == self.active_workspace && self.current_sub(index) == sub;
         let name = sub.map(str::to_owned);
         let ids: Vec<usize> = section.iter().map(|&t| ws.tabs[t].id).collect();
         let blocks: Vec<Div> = section
@@ -7655,15 +7665,7 @@ impl CozzleApp {
                         },
                     )
                     .relative()
-                    .when(
-                        self.shown_hints().is_some() && is_numbered && place < 10,
-                        |row| {
-                            row.children(self.held_badge(&tr_args(
-                                "shortcuts.select_tab",
-                                &[("n", &(place + 1))],
-                            )))
-                        },
-                    )
+                    .when(index == self.active_workspace, |row| row.children(self.number_badge(tab_index)))
                     .child(
                         agent_state_mark(
                             tab_id,
@@ -8196,12 +8198,7 @@ impl CozzleApp {
                                     }
                                 },
                             )
-                            .when(self.shown_hints().is_some() && index < 10, |t| {
-                                t.children(self.held_badge(&tr_args(
-                                    "shortcuts.select_tab",
-                                    &[("n", &(index + 1))],
-                                )))
-                            })
+                            .children(self.number_badge(index))
                             .child(div().flex_none().flex().child(self.browser_ask_icon(tab_id, 13.).unwrap_or(visual)))
                             .children(tab.browser_session.as_deref().map(|s| browser_session_badge(tab_id, s, false)))
                             .when(renaming, |t| {

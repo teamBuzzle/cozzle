@@ -70,7 +70,7 @@ When several tasks run in one workspace, give each task its own named group of t
 | See only its notifications | Choose it in the pop-up button at the top of [Notifications](Side-Panels.md#notifications) |
 
 - `⌘1`…`⌘0`, next and previous tab, **Close Other Tabs** and **Close Tabs to the Right** stay within the sub-workspace you're in.
-- A new tab opens in the sub-workspace of the tab you're viewing. **New Tab** in the sidebar opens one directly in the workspace. A tab an agent opens joins the sub-workspace of the agent's terminal.
+- A new tab opens in the sub-workspace of the tab you're viewing. **New Tab** in the sidebar opens one directly in the workspace. A tab an agent opens joins the sub-workspace of the agent's terminal, and so does a subagent you open from the sidebar.
 - A collapsed name shows the agent state that needs you most and the number of unread notifications.
 - Sub-workspaces share the workspace's folder, Git state and panes. When the view is split, each pane lists the tabs of the sub-workspace it shows. To give agents separate files, use a [worktree per agent](#worktree-per-agent).
 - They come back after a restart. A cozzle version that doesn't have sub-workspaces opens the same tabs without the groups.

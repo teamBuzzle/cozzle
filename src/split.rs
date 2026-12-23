@@ -184,11 +184,13 @@ impl CozzleApp {
         0..0
     }
 
-    /// How many tabs of `id`'s sub-workspace its pane has. A tab that is the only one has nothing to be split from.
-    pub(super) fn mates_in_pane(&self, w: usize, id: usize) -> usize {
+    /// Whether its pane shows tab `id` and has no other tab of its sub-workspace. Moving it into a pane of its own
+    /// would then bring a tab of another sub-workspace into view where it was.
+    pub(super) fn is_alone_in_pane(&self, w: usize, id: usize) -> bool {
         let layout = &self.workspaces[w].layout;
         let pane = layout.pane_of(id).and_then(|pane| layout.pane(pane));
-        pane.map_or(0, |p| p.tabs.iter().filter(|&&tab| self.sub_of(tab) == self.sub_of(id)).count())
+        pane.filter(|p| p.active == Some(id))
+            .is_some_and(|p| p.tabs.iter().all(|&tab| tab == id || self.sub_of(tab) != self.sub_of(id)))
     }
 
     /// Where the tab is, for the CLI: main in the pane with the keyboard, split in another pane or as a pop-up over
@@ -284,7 +286,8 @@ impl CozzleApp {
             .unwrap_or_else(|| tab.cwd.clone())
     }
 
-    /// 화면에서 나눌 때(탭 메뉴). 그 칸에 다른 탭이 있으면 그 탭을 새 칸으로, 혼자면 같은 폴더의 새 터미널을 옆에.
+    /// A split from the tab menu: the tab goes into a new pane, or when it is alone in its pane, a new terminal in
+    /// the same folder comes beside it.
     pub(super) fn split_tab(&mut self, id: usize, down: bool, cx: &App) {
         self.sync_split();
         let Some((w, t)) = self.find_tab(id) else {
@@ -297,9 +300,10 @@ impl CozzleApp {
         let Some(pane) = layout.pane_of(id) else {
             return;
         };
-        let tab = if self.mates_in_pane(w, id) < 2 {
+        let tab = if self.is_alone_in_pane(w, id) {
             let cwd = self.tab_dir(w, t, cx);
             let new = self.push_terminal(w, cwd);
+            self.place_with(new, id);
             crate::ssh_auth::clicked(new, None);
             new
         } else {

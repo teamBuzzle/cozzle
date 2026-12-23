@@ -148,12 +148,38 @@ impl CozzleApp {
         self.workspaces[self.active_workspace].section(self.current_sub(self.active_workspace))
     }
 
+    /// The number key that goes to tab `t` of the workspace in view, counted from 1. Ten tabs have one.
+    pub(super) fn tab_number(&self, t: usize) -> Option<usize> {
+        self.tabs_in_view().iter().take(10).position(|&at| at == t).map(|place| place + 1)
+    }
+
     /// The sub-workspace whose tabs the strip of a pane lists, and how many tabs of others the pane has before them.
     pub(super) fn strip_group(&self, pane: usize) -> (usize, Option<String>) {
         let shown = self.layout().pane(pane).and_then(|p| p.active);
         let start: usize = self.layout().panes().iter().take_while(|p| p.id != pane).map(|p| p.tabs.len()).sum();
         let first = self.pane_range(pane).start.saturating_sub(start);
         (first, shown.and_then(|id| self.sub_of(id)).map(str::to_owned))
+    }
+
+    /// Puts the new tab `id` into the sub-workspace of tab `from`, which the user may not be looking at.
+    pub(super) fn place_with(&mut self, id: usize, from: usize) {
+        let Some((w, t)) = self.find_tab(from) else {
+            return;
+        };
+        let sub = self.workspaces[w].tabs[t].sub.clone();
+        if let Some(tab) = self.tab_mut(id) {
+            (tab.sub, tab.placed) = (sub, true);
+        }
+    }
+
+    /// Runs what the command of terminal tab `caller` left for later, such as after the user allowed it. A tab
+    /// that it opens joins the sub-workspace of `caller`, as during the command.
+    pub(super) fn run_for<R>(&mut self, caller: Option<usize>, run: impl FnOnce(&mut Self) -> R) -> R {
+        self.calling_tab = caller;
+        let out = run(self);
+        self.sync_split();
+        self.calling_tab = None;
+        out
     }
 
     /// Opens a tab in a sub-workspace, or directly in the workspace.
@@ -794,6 +820,39 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
+    fn the_number_on_a_tab_is_the_key_that_goes_to_it(cx: &mut TestAppContext) {
+        let repo = Repo::new("sub-numbers");
+        let (app, [top, a1, a2, w1]) = grouped(cx, &repo);
+        let number = |cx: &mut TestAppContext, id: usize| {
+            app.read(cx, |a, _| a.tab_number(a.find_tab(id).expect("open").1))
+        };
+        assert_eq!([top, a1, a2, w1].map(|id| number(cx, id)), [None, Some(1), Some(2), None]);
+        for id in [a1, a2] {
+            let key = number(cx, id).expect("numbered");
+            app.dispatch(cx, SelectTab(key - 1));
+            assert_eq!(active(&app, cx), id);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_previewed_file_opens_in_the_group_in_view(cx: &mut TestAppContext) {
+        let repo = Repo::new("sub-preview");
+        repo.commit("one.txt", "one\n", "first");
+        repo.commit("two.txt", "two\n", "second");
+        let (app, [_, a1, a2, w1]) = grouped(cx, &repo);
+        let preview = |cx: &mut TestAppContext, name: &str| {
+            let file = repo.work.join(name);
+            app.act(cx, move |a, window, cx| a.open_file(&file, None, true, window, cx)).expect("opens")
+        };
+        let tab = preview(cx, "one.txt");
+        assert_eq!(in_sub(&app, cx, Some("api")), [a1, a2, tab]);
+        run(&app, cx, w1, &["workspace", "sub", "select", "web"]);
+        assert_eq!(preview(cx, "two.txt"), tab, "a workspace has one preview tab");
+        assert_eq!((active(&app, cx), strip(&app, cx)), (tab, vec![w1, tab]));
+        assert_eq!(in_sub(&app, cx, Some("api")), [a1, a2]);
+    }
+
+    #[gpui_kit::test]
     fn close_other_tabs_leaves_the_other_groups_alone(cx: &mut TestAppContext) {
         let repo = Repo::new("sub-close");
         let (app, [top, a1, a2, w1]) = grouped(cx, &repo);
@@ -908,6 +967,25 @@ mod ui_tests {
             a.layout().shown().into_iter().map(|id| a.sub_of(id).map(str::to_owned)).collect::<Vec<_>>()
         });
         assert_eq!(subs, vec![Some("api".to_owned()); 3]);
+    }
+
+    #[gpui_kit::test]
+    fn the_only_tab_of_a_group_shows_beside_another_group(cx: &mut TestAppContext) {
+        let repo = Repo::new("sub-split-one");
+        let (app, [_, a1, a2, w1]) = grouped(cx, &repo);
+        app.act(cx, |a, _, cx| a.split_tab(w1, false, cx));
+        let mut shown = app.read(cx, |a, _| a.layout().shown());
+        shown.sort_unstable();
+        assert_eq!((shown, ids(&app, cx).len()), (vec![a2, w1], 4), "no new tab");
+        // Now `w1` is alone in its pane. What opens beside it is in its group, wherever the keyboard is.
+        let api_tab = a2.to_string();
+        let look_at_api = ["tab", "select", &api_tab];
+        run(&app, cx, w1, &look_at_api);
+        app.act(cx, |a, _, cx| a.split_tab(w1, false, cx));
+        run(&app, cx, w1, &look_at_api);
+        let folder = repo.work.clone();
+        app.act(cx, move |a, window, cx| a.split_terminal(w1, folder, true, window, cx));
+        assert_eq!((in_sub(&app, cx, Some("web")).len(), in_sub(&app, cx, Some("api"))), (3, vec![a1, a2]));
     }
 
     #[gpui_kit::test]

@@ -779,8 +779,8 @@ impl CozzleApp {
             let y = f32::from(p.y - b.top()) / f32::from(b.size.height);
             let layout = self.layout();
             let from = layout.pane_of(dragged.id);
-            // 그 칸에 끈 탭 하나뿐이면 나눌 것도 옮길 것도 없다.
-            let alone = from == Some(pane) && self.mates_in_pane(self.active_workspace, dragged.id) < 2;
+            // Alone in this pane, it has nothing to be split from and nowhere to move.
+            let alone = from == Some(pane) && self.is_alone_in_pane(self.active_workspace, dragged.id);
             match zone_at(x, y) {
                 Some(edge) if !alone => Some((pane, Some(edge))),
                 None if from != Some(pane) => Some((pane, None)),
