@@ -29,7 +29,9 @@ For team members. cozzle leans on three things that move fast: the pre-1.0 UI cr
 | Dependency updates | Pull requests from `.github/dependabot.yml` every Monday: `ui-engine` (gpui, ghostty, wry), `patches` (other minor and patch bumps), `actions` | See [Dependency pull requests](#dependency-pull-requests) |
 | New agent CLI or crate releases | The issue "Upstream updates to verify", kept by `.github/workflows/upstream-watch.yml` | See [When an agent CLI changes](#when-an-agent-cli-changes) and [Upgrading gpui-cn and ghostty-vt](#upgrading-gpui-cn-and-ghostty-vt) |
 
-The watch runs every day and compares the registries with `tests/fixtures/agents/tested-versions.toml`. It never installs or runs a CLI. Run it locally with `python3 scripts/upstream-watch.py`; it prints the issue body, or nothing when every version matches.
+The watch runs every day and compares the registries with `tests/fixtures/agents/tested-versions.toml`. It never installs or runs a CLI. Run it locally with `python3 scripts/upstream-watch.py`; it prints the issue body, or nothing when there is nothing to verify.
+
+An entry with `every_days` is left out until its `checked` date is that many days old. Amp has `every_days = 7`, because it publishes several versions a day. Every other program is reported on the day it falls behind.
 
 ## Upgrading the Chromium engine
 
@@ -119,7 +121,7 @@ When a new version is out:
 2. Compare a real record from the new version with the fixture. Look at keys and types only, for example `jq -c 'keys' <file>`; never copy content.
 3. If the format changed, update the fixture first. Use made-up content: paths under `/work/example-app`, made-up ids, no real names, emails, tokens or repository names. Then fix the parser until `cargo test --release contract` passes.
 4. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
-5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit. Close the issue when every row is handled; the next run opens a new one if needed.
+5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit, and set `checked` to today (UTC) if the entry has one. Close the issue when every row is handled; the next run opens a new one if needed.
 
 ## Property tests and fuzzing
 

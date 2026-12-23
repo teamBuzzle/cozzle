@@ -1,5 +1,6 @@
 # Daily check of the agent CLIs, the UI and terminal crates and the Chromium engine cozzle depends on.
 # Daily because of the engine: its security fixes reach people only through a cozzle release.
+# An entry with `every_days` in tested-versions.toml is compared less often, at least once a week.
 # Compares the latest published versions with tests/fixtures/agents/tested-versions.toml and keeps
 # one open issue, "Upstream updates to verify", listing what is newer. It reads public registry
 # metadata only: no agent CLI is installed or run, and no secret other than GITHUB_TOKEN is used.

@@ -2,10 +2,14 @@
 # - claude-code, codex: the fixtures in this folder match what this version writes.
 # - The other agents: the flags and paths in src/agent_cli.rs match this version's docs.
 # - gpui-cn, ghostty-vt: the version in Cargo.lock that passed the 3-OS build and the app check.
-# .github/workflows/upstream-watch.yml compares these daily with the registries and opens one issue.
+# .github/workflows/upstream-watch.yml compares these with the registries and opens one issue: daily,
+# except for an entry with `every_days`.
 # Raise a version only after checking it (docs/MAINTAINING.md). Agents without a registry are not listed.
 #
 # registry: npm | pypi | crates | github (latest release of `package` as owner/repo)
+# every_days, checked: for a program that publishes several versions a day. The watch leaves it out until
+#   `checked`, the UTC day of the last check, is `every_days` old. Set `checked` each time you raise the version.
+#   7 at most: SECURITY.md promises a weekly look at every agent CLI.
 
 [claude-code]
 registry = "npm"
@@ -34,7 +38,9 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1797984065-gc40dae"
+version = "0.0.1797998449-g2bdac0"
+checked = 2026-12-23
+every_days = 7
 changelog = "https://ampcode.com/news"
 
 [aider]

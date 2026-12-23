@@ -69,7 +69,7 @@ main is protected: every change arrives through a pull request that a team membe
 - Dependabot opens grouped update pull requests for Rust crates and GitHub Actions. Each one must pass the 3-system CI before a team member merges it.[^dependabot]
 - Continuous fuzzing: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) runs the `fuzz/` targets (parsers of terminal output, git remotes, language server positions and snippet files) for a few minutes on every pull request, and for an hour every Sunday on `main`. A crash fails the run.[^cflite]
 - [OpenSSF Security Insights](https://github.com/ossf/security-insights): `.github/security-insights.yml` states the project's administrators, security policy, reporting channel, release attestations and security tools in a machine-readable form.[^insights]
-- A watch job compares the agent CLIs, the UI and terminal crates and the optional Chromium engine every day with the versions cozzle was tested with, and keeps one issue listing what is newer.
+- A watch job compares the agent CLIs, the UI and terminal crates and the optional Chromium engine every day with the versions cozzle was tested with, and keeps one issue listing what is newer. Amp publishes several versions a day, so the job compares it again 7 days after its last check.
 
 ## Dependency rules
 

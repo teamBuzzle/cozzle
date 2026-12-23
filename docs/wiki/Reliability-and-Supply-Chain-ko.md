@@ -69,7 +69,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 - 지속적 퍼징: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/)가 `fuzz/`의 대상(터미널 출력, git 원격, 언어 서버 위치, 스니펫 파일 파서)을 모든 풀 리퀘스트에서 몇 분간, 매주 일요일에는 `main`에서 한 시간 돌려요. 크래시가 나면 실행이 실패해요.[^cflite]
 - [OpenSSF Security Insights](https://github.com/ossf/security-insights): `.github/security-insights.yml`에 프로젝트 관리자, 보안 정책, 제보 경로, 릴리스 증명, 보안 도구를 기계가 읽을 수 있게 적어 둬요.[^insights]
 - Dependabot이 Rust 크레이트와 GitHub Actions 업데이트를 묶어 풀 리퀘스트로 열어요. 각 풀 리퀘스트는 3개 시스템 CI를 통과해야 팀원이 합쳐요.[^dependabot]
-- 감시 작업이 날마다 에이전트 CLI, UI·터미널 크레이트, 선택형 Chromium 엔진의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둬요.
+- 감시 작업이 날마다 에이전트 CLI, UI·터미널 크레이트, 선택형 Chromium 엔진의 최신 버전을 cozzle이 시험한 버전과 비교하고, 더 새로운 것을 이슈 하나에 모아 둬요. Amp는 하루에도 여러 번 새 버전을 내서, 마지막으로 확인하고 7일이 지나면 다시 비교해요.
 
 ## 의존성 규칙
 
