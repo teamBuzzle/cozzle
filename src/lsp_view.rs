@@ -811,6 +811,46 @@ mod ui_tests {
         }
     }
 
+    /// The command hands over the files by the paths that the rename looks them up with. With others it changes none.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn an_allowed_rename_finds_its_files_by_the_same_paths(cx: &mut TestAppContext) {
+        use crate::lsp::nav::{Encoding, FileEdits, WorkspaceEdit};
+        use lsp_types::{Position, Range, TextEdit};
+        const OLD: &str = "fn old() {}\n";
+        let repo = test_ui::Repo::new("rename-keys");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        std::fs::create_dir(repo.work.join("real")).expect("temp dir is writable");
+        std::os::unix::fs::symlink("real", repo.work.join("link")).expect("links");
+        let files = ["a.rs", "real/b.rs"].map(|name| repo.work.join(name));
+        for file in &files {
+            std::fs::write(file, OLD).expect("temp dir is writable");
+        }
+        // A server may name a file through a link.
+        let edit = |file: &str| FileEdits {
+            uri: format!("file://{}/{file}", repo.work.display()),
+            edits: vec![TextEdit::new(Range::new(Position::new(0, 3), Position::new(0, 6)), "new".into())],
+        };
+        let rename = || WorkspaceEdit { files: ["a.rs", "link/b.rs"].map(edit).into(), encoding: Encoding::Utf16 };
+        let read = || files.each_ref().map(|file| std::fs::read_to_string(file).expect("reads"));
+        let others = files.each_ref().map(|file| (file.with_extension("other"), crate::file_ops::content_id(OLD.as_bytes())));
+        app.act(cx, |a, window, cx| {
+            a.pending_rename = Some(rename());
+            a.rename_seen = Some(others.into());
+            a.apply_rename(window, cx);
+        });
+        assert_eq!(read(), [OLD, OLD]);
+        app.act(cx, |a, _, _| a.pending_rename = Some(rename()));
+        let rx = app.command_later(cx, Some(tab), &["action", "run", "apply-rename"]);
+        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq));
+        let seq = seq.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+        app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
+        test_ui::settle(cx, app.window);
+        rx.try_recv().expect("answered").expect("it runs");
+        assert_eq!(read(), ["fn new() {}\n"; 2]);
+    }
+
     /// Runs a palette row's or a menu's action the way picking it does.
     fn run(app: &AppWindow, cx: &mut TestAppContext, action: Box<dyn gpui_kit::Action>) {
         cx.update_window(app.window, |_, window, cx| window.dispatch_action(action, cx))
