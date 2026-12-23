@@ -53,6 +53,18 @@ sources:
   - id: session-cookies
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/session_cookies.rs
     title: "src/session_cookies.rs"
+  - id: keychains
+    resource: https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains
+    title: "TN3137: On Mac keychain APIs and implementations"
+  - id: keychain-client
+    resource: https://github.com/apple-oss-distributions/Security/blob/db15acbe6a7f257a859ad9a3bb86097bfe0679d9/securityd/src/clientid.cpp
+    title: "securityd/src/clientid.cpp (Apple)"
+  - id: secure-enclave
+    resource: https://developer.apple.com/documentation/cryptokit/storing-cryptokit-keys-in-the-keychain
+    title: "Storing CryptoKit Keys in the Keychain (Apple)"
+  - id: chromium-store
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/cef_runtime.rs
+    title: "src/cef_runtime.rs"
   - id: license
     resource: https://github.com/teamBuzzle/cozzle/blob/main/LICENSE
     title: "LICENSE"
@@ -246,7 +258,7 @@ macOS에서는 키체인과 코드 서명이 이런 경우를 막아서, macOS�
 
 | 운영체제 | `~/.config/cozzle` 안의 파일 | 암호화 |
 |---|---|---|
-| macOS | `browser-session-cookies.plist`, `browser-sessions/<이름>.plist` | 없음. 권한 600이라 다른 계정은 읽지 못해요 |
+| macOS | `browser-session-cookies.plist`, `browser-sessions/<이름>.plist` | 없음([까닭](#macos의-세션-쿠키)). 권한 600이라 다른 계정은 읽지 못해요 |
 | Windows | `browser-session-cookies.sealed`, `browser-sessions/<이름>.sealed` | 내 계정의 Windows 데이터 보호(DPAPI) |
 | Linux | `browser-session-cookies.sealed`, `browser-sessions/<이름>.sealed` | ChaCha20-Poly1305. 무작위 키는 내 키링(Secret Service)에 둬요 |
 
@@ -261,6 +273,35 @@ Windows와 Linux에서 cozzle이 로그인 데이터에 운영체제 저장소�
 - **Linux에서 cozzle이 켜져 있는 동안**: cozzle은 키를 메모리에 두고, 끌 때 버려요. 그사이 키링을 잠가도 cozzle은 계속 저장해요.
 - **예전 파일**: 백업 등에서 예전 파일을 되돌려 놓으면, 사이트가 아직 받아 주는 한 그때의 로그인이 돌아와요.
 - **여럿이 쓰는 컴퓨터**: cozzle을 끄기 전에 사이트에서 로그아웃하거나 사이트 데이터를 지우세요. 그래야 로그인이 남지 않아요.
+
+### macOS의 세션 쿠키
+
+cozzle은 macOS에서 세션 쿠키 파일을 암호화하지 않아요. 암호화하려면 키가 필요한데, 키를 그냥 파일로 두면 쿠키와 함께 복사돼요. 더 나은 자리도 저마다 걸리는 점이 있어요. cozzle에 Apple Developer ID가 없거나, 얻는 것이 작아서예요.
+
+| 키를 둘 곳 | 생기는 일 |
+|---|---|
+| 로그인 키체인 | 업데이트할 때마다 첫 페이지가 열리기도 전에 macOS가 로그인 키체인 비밀번호를 물어요. Apple이 발급하지 않은 인증서로 서명한 앱이면, macOS는 항목을 저장했거나 내가 허용한 바로 그 빌드에만 묻지 않고 내줘요[^keychain-client] |
+| 데이터 보호 키체인 | cozzle이 쓸 수 없어요. Apple의 프로비저닝 프로파일이 허락한 엔타이틀먼트가 있어야 해요[^keychains] |
+| 이 Mac의 Secure Enclave만 열 수 있는 파일 | macOS가 묻지 않고, 키를 복사해 가도 다른 Mac에서는 쓸 수 없어요[^secure-enclave]. 하지만 cozzle에 Swift 코드를 더해야 하고, Secure Enclave가 없는 Mac에는 암호화하지 않은 파일이 그대로 남아요. 만료 시각이 있는 쿠키는 cozzle이 암호화하지 않는 웹뷰 저장소에 그대로 있어서, 얻는 것도 작아요 |
+
+로그인 키체인에 키를 두고 macOS가 묻지 않게 할 수도 있어요. 그러면 업데이트한 뒤에 파일을 열 수 없어서, 그때마다 이 로그인이 사라져요.
+
+남는 위험:
+
+- 암호화하지 않은 백업 등에서 파일을 복사해 간 사람은 쿠키를 읽을 수 있어요. 사이트가 받아 주는 동안 그 로그인을 쓸 수도 있어요.
+- 내 계정으로 도는 프로그램은 파일을 읽을 수 있어요. Windows와 Linux에서도 암호화로 이 위험을 막지는 못해요.
+
+내가 할 수 있는 일:
+
+- **FileVault 켜기**: 시스템 설정 → 개인정보 보호 및 보안 → **FileVault**에서 켜세요. 그러면 꺼진 Mac이나 디스크를 손에 넣은 사람도 로그인 암호가 있어야 파일을 읽을 수 있어요.
+- **백업 디스크 암호화하기**: 다른 디스크에 있는 사본은 FileVault가 지켜 주지 않아요. Time Machine을 쓴다면 Finder에서 백업 디스크를 Control-클릭하고 **암호화**를 누르세요. 네트워크 디스크는 이때 기존 백업이 지워져요([Apple 안내](https://support.apple.com/ko-kr/guide/mac-help/mh21241/mac)).
+- **동기화하거나 공유하는 곳에서 빼기**: `~/.config` 폴더를 저장소에 올린다면 이 파일들은 빼세요.
+- **사본이 새어 나갔을 때**: 로그인해 둔 사이트에서 로그아웃하세요.
+
+사본이 새어 나가면 로그인도 함께 새는 곳이 두 군데 더 있어요. FileVault와 암호화한 백업은 이곳도 함께 지켜 줘요.
+
+- **웹뷰 저장소**: 만료 시각이 있는 쿠키가 있어요.
+- **`~/Library/Application Support/cozzle/chromium`**: 선택 설치하는 [Chromium 탭](Browser-ko.md#chromium-탭-선택)의 쿠키가 세션 쿠키까지 모두 있어요. 폴더 권한으로만 지키니[^chromium-store], 이 폴더도 동기화하거나 공유하는 곳에서 빼세요.
 
 ### 저장한 SSH 로그인
 
@@ -349,6 +390,10 @@ cozzle은 [MIT 라이선스](https://github.com/teamBuzzle/cozzle/blob/main/LICE
 [^worktree]: [src/worktree.rs](../../src/worktree.rs), [src/worktree_view.rs](../../src/worktree_view.rs)
 [^browser-data]: [src/browser_data.rs](../../src/browser_data.rs)
 [^session-cookies]: [src/session_cookies.rs](../../src/session_cookies.rs), [src/cookie_key.rs](../../src/cookie_key.rs)
+[^keychains]: [TN3137: On Mac keychain APIs and implementations](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+[^keychain-client]: [securityd/src/clientid.cpp](https://github.com/apple-oss-distributions/Security/blob/db15acbe6a7f257a859ad9a3bb86097bfe0679d9/securityd/src/clientid.cpp) (`partitionIdForProcess`)
+[^secure-enclave]: [Storing CryptoKit Keys in the Keychain](https://developer.apple.com/documentation/cryptokit/storing-cryptokit-keys-in-the-keychain)
+[^chromium-store]: [src/cef_runtime.rs](../../src/cef_runtime.rs)
 [^license]: [LICENSE](../../LICENSE)
 [^settings]: [src/settings.rs](../../src/settings.rs)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)

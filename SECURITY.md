@@ -22,8 +22,10 @@ How the code and its dependencies are checked: [Reliability and Supply Chain](ht
 
 - Saved passwords are in the macOS Keychain, or on Windows and Linux in cozzle's own vault behind a master password.
 - Session cookies are the one exception. cozzle saves them so that you stay signed in after a restart: encrypted with DPAPI on Windows and with a key in your keyring on Linux, and in a file with mode 600 and no encryption on macOS. If Windows or your keyring gives no key, cozzle saves nothing.
+- The macOS file stays unencrypted on purpose. Our releases have no Apple Developer ID, so with a key in the Keychain macOS would ask for your password after each update, before the first page opens. With a key that only the Secure Enclave can open, macOS wouldn't ask, but little would be gained: cookies with an expiry time stay in the web view's own store, which cozzle doesn't encrypt ([all reasons](https://github.com/teamBuzzle/cozzle/wiki/Security-and-Privacy#session-cookies-on-macos)).
+- Whoever gets a copy of the macOS file, for example from a backup that isn't encrypted, can use the sign-ins in it. The same goes for the folder of the optional Chromium tabs, `~/Library/Application Support/cozzle/chromium`. Turn on FileVault and encrypt your backups.
 - A sign-out usually reaches the saved copy within 10 seconds. A forced end of cozzle can leave the last seconds out. To leave no sign-in on a shared computer, sign out on the site or clear site data before you quit.
-- A program running as you can read these cookies on every system. That is a known limit, not a vulnerability; a way to read them from another account or from a copied encrypted file is one, so please report it.
+- A program running as you can read these cookies on every system, and so can whoever has a copy of the macOS file or the Chromium folder. Those are known limits, not vulnerabilities; a way to read them from another account or from a copied encrypted file is one, so please report it.
 
 Details: [Security and privacy](https://github.com/teamBuzzle/cozzle/wiki/Security-and-Privacy#session-cookies).
 

@@ -97,10 +97,12 @@ jobs:
           Write-Host "Upgrade with the files in place: exit $LASTEXITCODE"
           $want = [regex]::Escape($tag.TrimStart('v'))
           if ((Installed) -notmatch $want -or -not (Test-Path "$pkg\cozzle-cli.exe")) {
-            # What the app does before it runs the upgrade: rename the running files out of the way.
+            # What the app does before it runs the upgrade: rename the running files out of the way and
+            # leave a copy of the app in place, which winget must accept as the file it installed.
             foreach ($name in 'cozzle.exe', 'cozzle-cli.exe') {
               if (Test-Path "$pkg\$name") { Rename-Item "$pkg\$name" ".$name.old-ci" }
             }
+            if (Test-Path "$pkg\.cozzle.exe.old-ci") { Copy-Item "$pkg\.cozzle.exe.old-ci" "$pkg\cozzle.exe" }
             winget upgrade --manifest out @quiet; Check 'winget upgrade after renaming the running files'
           }
           $now = Installed

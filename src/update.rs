@@ -17,6 +17,7 @@ use crate::i18n::{tr, tr_args};
 use crate::theme;
 
 mod install;
+pub use install::finish_cut_off_update;
 
 actions!(cozzle, [CheckForUpdates]);
 

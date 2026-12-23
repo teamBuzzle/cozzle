@@ -22,14 +22,6 @@
   const Ex = DOMException;
   const reject = Promise.reject.bind(Promise);
   const resolve = Promise.resolve.bind(Promise);
-  // No secret: a page can fake this notice anyway, and it only shows the blocked-passkey bar.
-  // macOS has a page world handler that accepts nothing else (browser_world.rs).
-  let ipcPost;
-  try {
-    const handlers = window.webkit && window.webkit.messageHandlers;
-    const handler = handlers && handlers.cozzlePasskey;
-    ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
-  } catch (_) {} // An element with that name: refuse without the notice.
   // Not through `CredentialsContainer`: that name is not there yet when the Chromium helper runs this.
   const proto = Object.getPrototypeOf(creds);
   const realCreate = proto.create;
@@ -38,19 +30,7 @@
   let input = -Infinity;
   let acted = -Infinity;
   let scripted = false;
-  // 페이지 스크립트가 만든 가짜 이벤트(isTrusted가 거짓)는 사용자 입력으로 치지 않는다.
-  for (const type of ["pointerdown", "keydown"]) {
-    apply(EventTarget.prototype.addEventListener, window, [type, (e) => { if (e.isTrusted) input = now(); }, true]);
-  }
-  // 앱이 에이전트 명령 직전에 부른다. 지우거나 바꿀 수 없게 고정한다. 부르면 막기만 하므로 페이지가 불러도 해가 없다.
-  define(window, "__cozzleAgent", {
-    value: (script) => {
-      acted = now();
-      if (script) scripted = true;
-    },
-  });
-  define(window, "__cozzleAgentBlocked", { value: () => scripted || acted > input });
-
+  let ipcPost;
   const notify = (reason) => {
     try {
       if (ipcPost) ipcPost(stringify({ kind: "passkey", reason }));
@@ -92,8 +72,31 @@
       if (!conditional && now() - input > INPUT_WINDOW_MS) return refuse();
       return apply(real, this, [read]);
     };
+  // Before the notice and the input tracking: when one of those fails, requests are still refused.
   define(proto, "create", { value: guard(realCreate), writable: true, configurable: true });
   define(proto, "get", { value: guard(realGet), writable: true, configurable: true });
+
+  // No secret: a page can fake this notice anyway, and it only shows the blocked-passkey bar.
+  // macOS has a page world handler that accepts nothing else (browser_world.rs).
+  try {
+    const handlers = window.webkit && window.webkit.messageHandlers;
+    const handler = handlers && handlers.cozzlePasskey;
+    ipcPost = handler ? handler.postMessage.bind(handler) : window.ipc && window.ipc.postMessage.bind(window.ipc);
+  } catch (_) {} // An element with that name: refuse without the notice.
+
+  // Events that page scripts make (`isTrusted` is false) do not count as the user's input.
+  for (const type of ["pointerdown", "keydown"]) {
+    apply(EventTarget.prototype.addEventListener, window, [type, (e) => { if (e.isTrusted) input = now(); }, true]);
+  }
+  // The app calls this right before an agent's command. Fixed, so that a page cannot remove or change it. It only
+  // blocks, so a page may call it.
+  define(window, "__cozzleAgent", {
+    value: (script) => {
+      acted = now();
+      if (script) scripted = true;
+    },
+  });
+  define(window, "__cozzleAgentBlocked", { value: () => scripted || acted > input });
 
   // 서명되지 않은 빌드에서는 패스키가 없다고 답해 사이트가 패스키 단추·자동 완성을 내놓지 않게 한다.
   const PKC = window.PublicKeyCredential;

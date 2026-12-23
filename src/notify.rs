@@ -478,7 +478,8 @@ pub mod windows {
         REGISTERED.store(done, Ordering::Relaxed);
     }
 
-    fn set_value(key: &str, name: Option<&str>, value: &str) -> bool {
+    /// Writes a text value for the current user.
+    pub fn set_value(key: &str, name: Option<&str>, value: &str) -> bool {
         use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW,
@@ -500,6 +501,14 @@ pub mod windows {
             RegCloseKey(handle);
             set == ERROR_SUCCESS
         }
+    }
+
+    /// Deletes a value of the current user.
+    pub fn delete_value(key: &str, name: &str) {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+        let [key, name] = [key, name].map(|s| s.encode_utf16().chain([0]).collect::<Vec<u16>>());
+        // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
     }
 
     /// `cozzle.exe --notification <link>`, started by Windows for a toast click: hands the link to the

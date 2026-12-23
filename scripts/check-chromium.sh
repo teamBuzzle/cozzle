@@ -6,6 +6,7 @@
 #   scripts/check-chromium.sh <cozzle.app> [results-folder]
 #     Starts the app twice in the background with a temp HOME, once per engine, on a site served on
 #     127.0.0.1 (tests/fixtures/engines). Fails when a Chromium helper process outlives its app.
+#     Then starts it once more without cozzle's passkey script: the engine must refuse passkeys by itself.
 #     CHECK_HOLD=<seconds> keeps each app open after the commands, to look at it from outside.
 #     Stops only what it started.
 set -eu
@@ -53,6 +54,20 @@ answer_row() { # wanted exit (0 or 1) name command...
 row() { name=$1; shift; answer_row 0 "$name" "$@" --tab "$tab"; }
 refused() { name=$1; shift; answer_row 1 "$name" "$@" --tab "$tab"; }
 
+passkey_pages() { # page...
+  for page in "$@"; do
+    row "$page" open "http://localhost:$port/$page"
+    row "$page-wait" wait '#done'
+    row "$page-answers" eval 'window.answers'
+    case $answer in
+      *no\ answer* | *late* | *allowed* | *gated* | *Error*)
+        echo "check-chromium: a passkey request was not refused everywhere: $answer" >&2; exit 1 ;;
+      *refused*) ;;
+      *) echo "check-chromium: no answers from the passkey page: $answer" >&2; exit 1 ;;
+    esac
+  done
+}
+
 commands() {
   row open open "$site/"
   row info info
@@ -99,25 +114,16 @@ commands() {
   row passkey-frame eval 'addEventListener("message",e=>{window.pk=e.data;document.body.append(Object.assign(document.createElement("i"),{id:"pk",textContent:"frame"}))}),document.getElementById("other").src+="?again",0'
   row passkey-frame-wait wait '#pk'
   row passkey-frame-result eval 'window.pk'
-  # The page lets the frame ask, so only cozzle's gate refuses, and at once. Without it the engine waits for a key.
+  # The page lets the frame ask. The engine would refuse just like cozzle's gate, so the frame adds "not gated" to its
+  # answer when the gate is missing.
   case $answer in
     *passkey:NotAllowedError\"* | *passkey:NotAllowedError) ;;
-    *) echo "check-chromium: a passkey request in a frame of another site was not refused at once: $answer" >&2; exit 1 ;;
+    *) echo "check-chromium: cozzle's gate did not refuse a passkey request in a frame of another site at once: $answer" >&2; exit 1 ;;
   esac
   row passkey-top eval 'navigator.credentials.get({publicKey:{challenge:new Uint8Array(16)}}).then(()=>"allowed",e=>e.name).then(r=>{window.pt=r;document.body.append(Object.assign(document.createElement("i"),{id:"pt",textContent:"top"}))}),0'
   row passkey-top-wait wait '#pt'
   row passkey-top-result eval 'window.pt'
-  for page in passkeys 'passkeys?named' 'passkeys?window'; do
-    row "$page" open "http://localhost:$port/$page"
-    row "$page-wait" wait '#done'
-    row "$page-answers" eval 'window.answers'
-    case $answer in
-      *no\ answer* | *late* | *allowed* | *gated* | *Error*)
-        echo "check-chromium: a passkey request was not refused everywhere: $answer" >&2; exit 1 ;;
-      *refused*) ;;
-      *) echo "check-chromium: no answers from the passkey page: $answer" >&2; exit 1 ;;
-    esac
-  done
+  passkey_pages passkeys 'passkeys?named' 'passkeys?window'
   row passkeys-back open "$site/"
   row popup click '#popup'
   sleep 1
@@ -160,14 +166,16 @@ done
 echo '<title>in</title><img id=a src=i.png><img id=b src=../out/i.png>' > "$tmp/pages/in/page.html"
 echo '<title>out</title>' > "$tmp/pages/out/page.html"
 
-run() { # engine
-  out=$results/$1
+run() { # name commands...
+  engine=$1
+  shift
+  out=$results/$engine
   # A helper shell of the new app would write the last app's address first.
   unset COZZLE_ADDR COZZLE_TOKEN COZZLE_TAB COZZLE_TAB_KEY COZZLE_CLI
   rm -rf "$out" "$tmp/lock" "$tmp/env"
   mkdir -p "$out" "$tmp/run"
   : > "$tmp/input"
-  [ "$1" = chromium ] && chromium=1 || chromium=0
+  [ "$engine" = system ] && chromium=0 || chromium=1
   HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run COZZLE_CHROMIUM=$chromium COZZLE_TEST_INPUT=$tmp/input "$bin/cozzle" "$tmp/ws" > "$out/app.log" 2>&1 &
   pid=$!
   n=0
@@ -179,9 +187,9 @@ run() { # engine
   done
   . "$tmp/env"
   : > "$out/rows.tsv"
-  first=$(b open "$site/second" --new 2>&1) || { echo "check-chromium: no $1 tab: $first" >&2; exit 1; }
+  first=$(b open "$site/second" --new 2>&1) || { echo "check-chromium: no $engine tab: $first" >&2; exit 1; }
   tab=$(printf '%s\n' "$first" | sed -n 's/^tab: //p' | head -1)
-  commands
+  "$@"
   ps -axo pid,ppid,rss,command | awk -v p="$pid" '$1 == p || $2 == p' | cut -c1-200 > "$out/processes.txt"
   [ -z "${CHECK_HOLD:-}" ] || { echo "holding pid $pid"; sleep "$CHECK_HOLD"; }
   # Quits like a user, with pages open: the engine must shut down cleanly.
@@ -189,18 +197,20 @@ run() { # engine
   n=0
   while ps -o stat= -p "$pid" | grep -qv Z; do
     n=$((n + 1))
-    [ $n -le 20 ] || { echo "check-chromium: the $1 app did not quit" >&2; exit 1; }
+    [ $n -le 20 ] || { echo "check-chromium: the $engine app did not quit" >&2; exit 1; }
     sleep 1
   done
   wait "$pid" && code=0 || code=$?
-  [ $code = 0 ] || { echo "check-chromium: the $1 app ended with $code" >&2; tail -20 "$out/app.log" >&2; exit 1; }
-  echo "$1: quit after ${n}s"
+  [ $code = 0 ] || { echo "check-chromium: the $engine app ended with $code" >&2; tail -20 "$out/app.log" >&2; exit 1; }
+  echo "$engine: quit after ${n}s"
   for h in $(host); do kill "$h" 2>/dev/null || true; done
   sleep 1
   ps -axo pid,command | grep -F "$app/Contents/Frameworks" | grep -v grep > "$out/left.txt" || true
 }
-run system
-run chromium
+run system commands
+run chromium commands
+export COZZLE_TEST_NO_PASSKEY_GATE=1
+run chromium-alone passkey_pages 'passkeys?engine' 'passkeys?window&engine'
 
 python3 - "$results" "$tmp" <<'PY'
 import re, sys
@@ -221,4 +231,5 @@ for name, left in system.items():
         print(f"     system   [{left[0]}] {plain(left[1])[:400]}")
         print(f"     chromium [{right[0]}] {plain(right[1])[:400]}")
 PY
-[ ! -s "$results/chromium/left.txt" ] || { echo "check-chromium: helpers left:" >&2; cat "$results/chromium/left.txt" >&2; exit 1; }
+cat "$results/chromium/left.txt" "$results/chromium-alone/left.txt" > "$tmp/left.txt"
+[ ! -s "$tmp/left.txt" ] || { echo "check-chromium: helpers left:" >&2; cat "$tmp/left.txt" >&2; exit 1; }
