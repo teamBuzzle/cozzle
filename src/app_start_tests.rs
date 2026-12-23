@@ -407,7 +407,11 @@ fn a_quit_goes_by_the_last_look_at_the_agents(cx: &mut TestAppContext) {
     app.started(cx, tab);
     test_ui::shell_runs(tab, Some((older.id(), "claude")));
     test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.agent_tabs(cx).is_empty()));
-    let resumed = |cx: &mut TestAppContext| app.read(cx, |a, cx| a.saved_state(cx)).workspaces[0].tabs[0].resume.clone();
+    let resumed = |cx: &mut TestAppContext| {
+        let (saved, programs) = app.read(cx, |a, cx| crate::background::programs_of(|| a.saved_state(cx)));
+        assert!(programs.is_empty(), "{programs:?}");
+        saved.workspaces[0].tabs[0].resume.clone()
+    };
     assert_eq!(resumed(cx).map(|(_, id)| id).as_deref(), Some(ID), "nobody looked yet, and the quit does not");
     assert!(crate::subagents::disowned(older.id()), "a look finds the later one");
     assert_eq!(resumed(cx).map(|(_, id)| id), None, "now the session is known to be the other one's");

@@ -973,6 +973,10 @@ mod ui_tests {
     #[gpui_kit::test]
     fn the_card_names_what_goes_to_the_trash_and_asks_again_for_more(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-unseen");
+        // Nothing is restored here. If it were, it must not reach the user's Trash.
+        let bin = repo.work.with_file_name("bin");
+        std::fs::create_dir(&bin).unwrap();
+        crate::file_ops::FAKE_TRASH.set(Some(bin));
         let (app, tab) = open(cx, &repo);
         let at = |name: &str| repo.work.join(name);
         std::fs::create_dir(at("deep")).unwrap();

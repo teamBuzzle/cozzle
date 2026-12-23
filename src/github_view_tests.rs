@@ -427,7 +427,8 @@ fn drawing_the_issues_asks_git_for_nothing(cx: &mut TestAppContext) {
     std::fs::rename(side.join(".git"), side.join("gone")).expect("renames");
     app.act(cx, |a, _, cx| {
         assert_eq!(a.issues_repo().map(|(origin, _)| origin), Some(repo.work.clone()));
-        assert!(a.render_issues(cx).is_some());
+        let (section, programs) = crate::background::programs_of(|| a.render_issues(cx));
+        assert!(section.is_some() && programs.is_empty(), "{programs:?}");
     });
 }
 

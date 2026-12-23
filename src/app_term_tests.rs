@@ -677,20 +677,20 @@ fn the_window_does_not_wait_for_the_sleep_blocker_to_end(cx: &mut TestAppContext
     let blocker = std::process::Command::new("sleep").arg("60").spawn().expect("starts");
     let pid = blocker.id();
     // Waits until the program ended, but leaves it to whoever started it to collect it. False when that was done.
-    let is_uncollected = || {
+    let is_killed_and_uncollected = || {
         // SAFETY: all zeros is a valid `siginfo_t`, and `waitid` only writes to it.
         unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();
-            libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) == 0
+            libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) == 0 && info.si_code == libc::CLD_KILLED
         }
     };
     app.act(cx, |a, _, cx| {
         a.awake = Some(blocker);
         a.update_awake(cx);
         assert!(a.awake.is_none());
-        assert!(is_uncollected(), "it was killed, and the window did not wait for it");
+        assert!(is_killed_and_uncollected(), "it was killed, and the window did not wait for it");
     });
-    assert!(!is_uncollected(), "no zombie stays");
+    assert!(!is_killed_and_uncollected(), "no zombie stays");
 }
 
 #[gpui_kit::test]

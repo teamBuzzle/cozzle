@@ -352,8 +352,8 @@ impl AppWindow {
         self.send_with_key(cx, tab, tab_key, args)
     }
 
-    /// Like `command`, for one that needs git or another program. Fails when the window waited for the answer:
-    /// background work runs only once the window is done with the request.
+    /// Like `command`, for one that needs git or another program. Fails when the window ran it, or had the answer
+    /// as soon as it was done with the request.
     #[track_caller]
     pub fn command_in_background(
         &self,
@@ -377,7 +377,7 @@ impl AppWindow {
         self.send_with_key(cx, tab, tab_key, args).0
     }
 
-    /// `command_with_key`, and whether the answer was there as soon as the window was done with the request.
+    /// `command_with_key`, and whether the window ran a program or had the answer before background work began.
     fn send_with_key(
         &self,
         cx: &mut TestAppContext,
@@ -394,11 +394,11 @@ impl AppWindow {
             scope: None,
             tab_key,
         };
-        let is_answered = self.act(cx, |a, window, cx| {
-            a.handle_command(request, tx, window, cx);
-            !rx.is_empty()
+        let has_waited = self.act(cx, |a, window, cx| {
+            let ((), programs) = crate::background::programs_of(|| a.handle_command(request, tx, window, cx));
+            !programs.is_empty() || !rx.is_empty()
         });
-        (rx, is_answered)
+        (rx, has_waited)
     }
 }
 

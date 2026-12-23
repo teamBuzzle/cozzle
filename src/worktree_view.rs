@@ -2481,8 +2481,11 @@ mod ui_tests {
                 _ => None,
             });
             let run = run.expect("in the menu");
-            run(a, window, cx);
-            run(a, window, cx);
+            let ((), programs) = crate::background::programs_of(|| {
+                run(a, window, cx);
+                run(a, window, cx);
+            });
+            assert!(programs.is_empty(), "{programs:?}");
             assert_eq!(graphs(a), 0, "git reads in the background");
             a.select_tab(3, 0);
         });
@@ -2538,6 +2541,7 @@ mod ui_tests {
     /// Git looks for the repository and a free name, which can take long on a slow disk.
     #[gpui_kit::test]
     fn the_window_does_not_wait_for_the_forms(cx: &mut TestAppContext) {
+        use gpui_kit::Focusable as _;
         let (repo, other) = (repo("wt-form-wait"), repo("wt-form-other"));
         let app = test_ui::open_app(cx, &[&repo.work, &other.work]);
         let terminal = first_tab(&app, cx);
@@ -2550,12 +2554,15 @@ mod ui_tests {
             });
             app.act(cx, |a, window, cx| {
                 a.worktree_ask = None;
-                for root in [&repo.work, &other.work] {
-                    match form {
-                        "branch" => a.ask_worktree_branch(root.clone(), None, window, cx),
-                        _ => a.ask_fanout(root.clone(), window, cx),
+                let ((), programs) = crate::background::programs_of(|| {
+                    for root in [&repo.work, &other.work] {
+                        match form {
+                            "branch" => a.ask_worktree_branch(root.clone(), None, window, cx),
+                            _ => a.ask_fanout(root.clone(), window, cx),
+                        }
                     }
-                }
+                });
+                assert!(programs.is_empty(), "{form}: {programs:?}");
                 assert!(a.worktree_ask.is_none() && a.fanout_ask.is_none(), "{form}: git reads in the background");
                 let marks = [0, 1].map(|w| a.worktree_progress(w, &a.workspaces[w]).is_some());
                 assert_eq!(marks, [false, true], "{form}: the row of the last click shows it");
@@ -2591,7 +2598,8 @@ mod ui_tests {
         let (_, dirs) = two_tries(&app, cx, me);
         let others = crate::i18n::tr("worktree.menu.merge_others");
         let names_others = |cx: &mut TestAppContext| {
-            let entries = app.act(cx, |a, _, _| a.worktree_entries(1));
+            let (entries, programs) = app.act(cx, |a, _, _| crate::background::programs_of(|| a.worktree_entries(1)));
+            assert!(programs.is_empty(), "{programs:?}");
             entries.iter().any(|e| matches!(e, crate::menu::Entry::Item { label, .. } if *label == others))
         };
         let look = |cx: &mut TestAppContext| app.act(cx, |_, _, cx| super::CozzleApp::watch_worktrees(cx));
@@ -3447,7 +3455,8 @@ mod ui_tests {
         let dir = std::path::PathBuf::from(made["path"].as_str().unwrap());
         std::fs::write(dir.join("a.txt"), "from the worktree\n").unwrap();
         app.act(cx, |a, window, cx| {
-            a.take_file(&dir, "a.txt", window, cx);
+            let ((), programs) = crate::background::programs_of(|| a.take_file(&dir, "a.txt", window, cx));
+            assert!(programs.is_empty(), "{programs:?}");
             let here = std::fs::read_to_string(repo.work.join("a.txt")).unwrap();
             assert_eq!(here, "base\n", "the window does not wait");
         });
@@ -3463,8 +3472,10 @@ mod ui_tests {
         let dir = std::env::temp_dir().join(format!("cozzle-ui-wt-forms-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let app = test_ui::open_app(cx, &[&dir]);
-        app.act(cx, |a, window, cx| a.ask_worktree_branch(dir.clone(), None, window, cx));
-        app.act(cx, |a, window, cx| a.ask_fanout(dir.clone(), window, cx));
+        // The temp folder can sit behind a link.
+        let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+        app.act(cx, |a, window, cx| a.ask_worktree_branch(root.clone(), None, window, cx));
+        app.act(cx, |a, window, cx| a.ask_fanout(root.clone(), window, cx));
         app.act(cx, |a, window, cx| {
             // Enter with no open form does nothing.
             a.commit_worktree_branch(window, cx);
