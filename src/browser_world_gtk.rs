@@ -234,13 +234,15 @@ impl Channel {
     }
 }
 
-/// Which web views a message of the page world may be from: the ones at the address it names, or else all of them.
+/// Which web views a message of the page world may be from: the ones at the address it names. No web view is at the
+/// address of a frame. Then all of them read their tools again, but none shows a notice that may not be its own.
 fn page_senders(raw: &str, addresses: &[String]) -> Vec<usize> {
     let message = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
     let named = message["href"].as_str();
     let is_named = |at: &usize| named == Some(addresses[*at].as_str());
     let found: Vec<usize> = (0..addresses.len()).filter(is_named).collect();
-    if found.is_empty() { (0..addresses.len()).collect() } else { found }
+    let is_for_all = addresses.len() == 1 || message["kind"] == "tools";
+    if found.is_empty() && is_for_all { (0..addresses.len()).collect() } else { found }
 }
 
 /// Finds the web view that a message came from, by the mark of its document.
@@ -416,9 +418,11 @@ mod tests {
         let to = |raw| page_senders(raw, &open);
         assert_eq!(to(r#"{"kind":"passkey","href":"https://shop.test/"}"#), [0]);
         assert_eq!(to(r#"{"kind":"passkey","href":"https://id.test/"}"#), [1, 2]);
-        assert_eq!(to(r#"{"kind":"passkey","href":"https://frame.test/"}"#), [0, 1, 2], "a frame inside one of them");
+        let framed = r#"{"kind":"passkey","href":"https://frame.test/"}"#;
+        assert!(to(framed).is_empty(), "a frame inside one of them: nobody knows which");
+        assert_eq!(page_senders(framed, &open[..1]), [0], "only one page is open");
         assert_eq!(to(r#"{"kind":"tools"}"#), [0, 1, 2]);
-        assert_eq!(to("not json"), [0, 1, 2]);
+        assert!(to("not json").is_empty());
     }
 
     /// Runs the stamp like a web view does. It needs Node.js; CI runners have it, so only a local run without it skips.
