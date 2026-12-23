@@ -125,19 +125,11 @@ fn is_in(dir: &Path, folder: &Path) -> bool {
 }
 
 /// The folder of the real path `path`, reached through no link, and its name there.
-fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
+pub fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(tr("app.files.outside").into());
     };
     Ok((SafeDir::open(dir).map_err(|e| e.to_string())?, name))
-}
-
-/// Copies `from` to the free place `to`, both real paths as for `copy_only`. Fails when the copy does not hold what the
-/// `digest` `allowed` stands for, and leaves it there then.
-pub fn copy_checked(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
-    let (folder, name) = open_parent(to)?;
-    let folder = folder.keep().map_err(|e| e.to_string())?;
-    if walk(from, Some((&folder, name)), None)? == allowed { Ok(()) } else { Err(CHANGED.into()) }
 }
 
 /// Copies `from` to `to`, which is free, if the copy holds what the `digest` `allowed` stands for. Both are real
@@ -361,6 +353,25 @@ pub fn content_id(bytes: &[u8]) -> String {
     hex(&file_digest(&sha2::Sha256::digest(bytes)))
 }
 
+const TOO_MUCH: &str = "too large to check";
+
+/// The SHA-256 of the rest of `file`, which is at `path`. It takes what it reads from `max_bytes`, if that is a limit.
+pub fn hash_rest(file: &mut fs::File, path: &Path, max_bytes: &mut Option<u64>) -> Result<Vec<u8>, String> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let (mut hash, mut buffer) = (sha2::Sha256::new(), vec![0; 64 << 10]);
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| format!("{}: {e}", path.display()))?;
+        if read == 0 {
+            return Ok(hash.finalize().to_vec());
+        }
+        if let Some(bytes) = max_bytes {
+            *bytes = bytes.checked_sub(read as u64).ok_or(TOO_MUCH)?;
+        }
+        hash.update(&buffer[..read]);
+    }
+}
+
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
 /// anything but files and folders. Without, a link counts by its target. Reads all of it, however large, so never call
 /// it on the UI thread.
@@ -373,7 +384,6 @@ pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
 fn walk(path: &Path, to: Option<(&SafeDir, &OsStr)>, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     use sha2::Digest as _;
     const MAX_ENTRIES: usize = 100_000;
-    const TOO_MUCH: &str = "too large to check";
     struct Left(Option<u64>, usize);
     fn add(
         hash: &mut sha2::Sha256,
@@ -381,7 +391,6 @@ fn walk(path: &Path, to: Option<(&SafeDir, &OsStr)>, max_bytes: Option<u64>) -> 
         to: Option<(&SafeDir, &OsStr)>,
         left: &mut Left,
     ) -> Result<(), String> {
-        use std::io::Read as _;
         let text = |e: std::io::Error| format!("{}: {e}", path.display());
         left.1 = left.1.checked_sub(1).ok_or(TOO_MUCH)?;
         let meta = fs::symlink_metadata(path).map_err(text)?;
@@ -415,18 +424,7 @@ fn walk(path: &Path, to: Option<(&SafeDir, &OsStr)>, max_bytes: Option<u64>) -> 
                 None => fs::File::open(path),
             };
             // Hashed apart, so its length does not have to be known first.
-            let (mut file, mut own, mut buffer) = (file.map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
-            loop {
-                let read = file.read(&mut buffer).map_err(text)?;
-                if read == 0 {
-                    break;
-                }
-                if let Some(bytes) = &mut left.0 {
-                    *bytes = bytes.checked_sub(read as u64).ok_or(TOO_MUCH)?;
-                }
-                own.update(&buffer[..read]);
-            }
-            part(b"f", &own.finalize());
+            part(b"f", &hash_rest(&mut file.map_err(text)?, path, &mut left.0)?);
         } else if left.0.is_some() {
             return Err(format!("{} is not a regular file", path.display()));
         } else {

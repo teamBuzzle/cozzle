@@ -49,11 +49,24 @@ impl SafeDir {
 
     /// Opens a plain file to read it.
     pub fn read(&self, name: &OsStr) -> io::Result<File> {
-        let file = self.open_to_read(name)?;
-        match file.metadata()?.is_file() {
-            true => Ok(file),
-            false => Err(io::Error::new(ErrorKind::InvalidInput, "not a plain file")),
-        }
+        plain(self.open_to_read(name)?)
+    }
+
+    /// Opens a plain file to read and change it. Fails if it has a second name, which can be anywhere.
+    pub fn change(&self, name: &OsStr) -> io::Result<File> {
+        let file = plain(self.open_to_change(name)?)?;
+        self.is_only(&file, name).map(|()| file)
+    }
+}
+
+fn linked() -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, "a link is in the way")
+}
+
+fn plain(file: File) -> io::Result<File> {
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(io::Error::new(ErrorKind::InvalidInput, "not a plain file")),
     }
 }
 
@@ -64,7 +77,7 @@ mod imp {
     use std::os::unix::ffi::OsStrExt as _;
 
     use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, RenameFlags};
-    use rustix::fs::{fchmod, mkdirat, openat, renameat, renameat_with, statat, symlinkat, unlinkat};
+    use rustix::fs::{fchmod, fstat, linkat, mkdirat, openat, renameat, renameat_with, statat, symlinkat, unlinkat};
     use rustix::io::Errno;
 
     pub struct SafeDir(OwnedFd);
@@ -141,6 +154,19 @@ mod imp {
             Ok(openat(&self.0, name, flags, Mode::empty())?.into())
         }
 
+        pub(super) fn open_to_change(&self, name: &OsStr) -> io::Result<File> {
+            let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            Ok(openat(&self.0, name, flags, Mode::empty())?.into())
+        }
+
+        /// Fails unless the open `file` has the name `name` here and no other name anywhere.
+        pub fn is_only(&self, file: &File, name: &OsStr) -> io::Result<()> {
+            // Both asked through the name: a second one could go between two questions.
+            let (named, own) = (statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?, fstat(file)?);
+            let is_only = named.st_nlink <= 1 && (named.st_dev, named.st_ino) == (own.st_dev, own.st_ino);
+            if is_only { Ok(()) } else { Err(linked()) }
+        }
+
         /// Windows needs this before anything is made in the folder.
         pub fn keep(self) -> io::Result<Self> {
             Ok(self)
@@ -205,6 +231,11 @@ mod imp {
             Ok(unlinkat(&self.0, name, AtFlags::REMOVEDIR)?)
         }
 
+        /// Gives the file `name` the second name `new`.
+        pub fn name_again(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+            Ok(linkat(&self.0, name, &self.0, new, AtFlags::empty())?)
+        }
+
         /// Makes the link `name`.
         pub fn link(&self, target: &OsStr, name: &OsStr) -> io::Result<()> {
             Ok(symlinkat(target, &self.0, name)?)
@@ -239,7 +270,7 @@ mod imp {
         fn fill(&self, mut source: &File, to: &OsStr) -> io::Result<()> {
             let mut file = self.create_private(to)?;
             io::copy(&mut source, &mut file)?;
-            Ok(fchmod(&file, Mode::from_raw_mode(rustix::fs::fstat(source)?.st_mode as _) & Mode::from_raw_mode(0o777))?)
+            Ok(fchmod(&file, Mode::from_raw_mode(fstat(source)?.st_mode as _) & Mode::from_raw_mode(0o777))?)
         }
     }
 }
@@ -254,10 +285,10 @@ mod imp {
     use std::path::PathBuf;
 
     use windows_sys::Win32::Storage::FileSystem::{
-        CopyFileW, DELETE,
-        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_NAME_NORMALIZED, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
-        GetFinalPathNameByHandleW, MoveFileExW, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, CopyFileW, DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW, MoveFileExW,
+        SetFileInformationByHandle,
     };
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
 
@@ -312,15 +343,13 @@ mod imp {
                 None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
             }
         };
-        match low(&real) == low(path) {
-            true => Ok(()),
-            false => Err(io::Error::new(ErrorKind::InvalidInput, "a link is in the way")),
-        }
+        if low(&real) == low(path) { Ok(()) } else { Err(linked()) }
     }
 
-    fn hold(path: &Path, flags: u32) -> io::Result<File> {
+    fn hold(path: &Path, flags: u32, can_write: bool) -> io::Result<File> {
         OpenOptions::new()
             .read(true)
+            .write(can_write)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(flags | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
@@ -329,7 +358,7 @@ mod imp {
     impl SafeDir {
         /// Opens the folder at the absolute `path`. Fails if any part of it is a link.
         pub fn open(path: &Path) -> io::Result<Self> {
-            let held = hold(path, FILE_FLAG_BACKUP_SEMANTICS)?;
+            let held = hold(path, FILE_FLAG_BACKUP_SEMANTICS, false)?;
             if !held.metadata()?.file_type().is_dir() {
                 return Err(ErrorKind::NotADirectory.into());
             }
@@ -348,6 +377,20 @@ mod imp {
             is_at(&kept, &path)?;
             self.kept = Some(kept);
             Ok(self)
+        }
+
+        /// How many names (hard links) the open file has.
+        pub fn count_names(file: &File) -> Option<u64> {
+            // SAFETY: an all-zero struct is valid, and the handle is open for the call.
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let is_read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
+            is_read.then(|| info.nNumberOfLinks.into())
+        }
+
+        /// Fails unless the open `file` has the name `name` here and no other name anywhere.
+        pub fn is_only(&self, file: &File, name: &OsStr) -> io::Result<()> {
+            is_at(file, &self.path.join(name))?;
+            if Self::count_names(file).is_some_and(|n| n <= 1) { Ok(()) } else { Err(linked()) }
         }
 
         pub(super) fn again(&self) -> io::Result<Self> {
@@ -377,8 +420,16 @@ mod imp {
         }
 
         pub(super) fn open_to_read(&self, name: &OsStr) -> io::Result<File> {
+            self.open_file(name, false)
+        }
+
+        pub(super) fn open_to_change(&self, name: &OsStr) -> io::Result<File> {
+            self.open_file(name, true)
+        }
+
+        fn open_file(&self, name: &OsStr, can_write: bool) -> io::Result<File> {
             let path = self.path.join(name);
-            let file = hold(&path, 0)?;
+            let file = hold(&path, 0, can_write)?;
             is_at(&file, &path)?;
             Ok(file)
         }
@@ -438,6 +489,11 @@ mod imp {
         pub fn remove_all(&self, name: &OsStr) -> io::Result<()> {
             let path = self.path.join(name);
             fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path))
+        }
+
+        /// Gives the file `name` the second name `new`.
+        pub fn name_again(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+            fs::hard_link(self.path.join(name), self.path.join(new))
         }
 
         /// A link cannot be made again as it is here, so it is left out.
@@ -556,6 +612,23 @@ mod tests {
         assert_eq!(io::read_to_string(open.read("a".as_ref()).unwrap()).unwrap(), "mine");
         drop(open.create_new("new".as_ref()).unwrap());
         assert!(!secret.join("new").exists());
+    }
+
+    #[test]
+    fn a_file_with_a_name_elsewhere_is_not_opened_to_change() {
+        let place = Place::new("change");
+        let (sub, secret) = (place.0.join("work/sub"), place.0.join("secret/a"));
+        fs::hard_link(&secret, sub.join("second")).unwrap();
+        let dir = SafeDir::open(&sub).unwrap();
+        let file = dir.change("a".as_ref()).unwrap();
+        assert!(dir.change("second".as_ref()).is_err() && dir.is_only(&file, "second".as_ref()).is_err());
+        #[cfg(unix)]
+        {
+            link(&secret, &sub.join("link"));
+            assert!(dir.change("link".as_ref()).is_err());
+            fs::rename(sub.join("link"), sub.join("a")).unwrap();
+            assert!(dir.is_only(&file, "a".as_ref()).is_err(), "it has lost its name to a link");
+        }
     }
 
     #[test]

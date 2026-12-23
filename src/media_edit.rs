@@ -8,12 +8,15 @@
 //! Removing the place works the other way round, because cameras and programs write it in more forms than
 //! anyone can list: only the parts known to be harmless stay, and the fields above are written anew.
 
+use std::ffi::OsStr;
 use std::io::{Cursor, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 
+use crate::file_ops;
 use crate::media_meta::{self as meta, DC, EXIF_IFD, PHOTOSHOP, RDF, XMP_EXIF, kind_size};
+use crate::safe_dir::SafeDir;
 
 /// Fields a file can be asked to change. A place can only be removed.
 const FIELDS: [&str; 7] = ["title", "description", "author", "copyright", "keywords", "date_taken", "location"];
@@ -255,19 +258,11 @@ fn names(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     return std::fs::metadata(path).ok().map(|m| std::os::unix::fs::MetadataExt::nlink(&m));
     #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle as _;
-        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-        let file = std::fs::File::open(path).ok()?;
-        // SAFETY: an all-zero struct is valid, and the handle is open for the call.
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        let is_read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
-        is_read.then(|| info.nNumberOfLinks.into())
-    }
+    SafeDir::count_names(&std::fs::File::open(path).ok()?)
 }
 
-/// Sends the original to the `trash` under a second name, so that `path` never goes missing.
-fn keep_original(path: &Path, trash: Trash) -> Result<()> {
+/// Sends the original in `folder` to the `trash` under a second name, so that `path` never goes missing.
+fn keep_original(path: &Path, folder: &SafeDir, name: &OsStr, trash: Trash) -> Result<()> {
     let failed = |why: String| {
         format!(
             "the original could not be kept in the Trash ({why}); nothing was changed; only if the user agrees to lose the original \
@@ -279,16 +274,16 @@ fn keep_original(path: &Path, trash: Trash) -> Result<()> {
     let mut number = 1;
     let second = loop {
         let count = if number > 1 { format!(" {number}") } else { String::new() };
-        let second = path.with_file_name(format!("{stem} original{count}.{extension}"));
-        match std::fs::hard_link(path, &second) {
+        let second = format!("{stem} original{count}.{extension}");
+        match folder.name_again(name, second.as_ref()) {
             Ok(()) => break second,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
             Err(e) => return Err(failed(text(e))),
         }
     };
     let before = names(path);
-    if let Err(why) = trash(&second) {
-        let _ = std::fs::remove_file(&second);
+    if let Err(why) = trash(&path.with_file_name(&second)) {
+        let _ = folder.remove(second.as_ref());
         return Err(failed(why));
     }
     // Windows deletes a file for good, without an error, on a drive that has no Recycle Bin.
@@ -302,18 +297,18 @@ pub fn text(error: std::io::Error) -> String {
     error.to_string()
 }
 
-/// Lets `write` change a copy next to the file, then puts the copy in the file's place. `allowed`: only while the
-/// file holds what this `digest` stands for.
+/// Lets `write` change a copy next to the file, then puts the copy in the file's place. `path` is a real path, so no
+/// link leads to another file. `allowed`: only while the file holds what this `digest` stands for.
 fn replace(
     path: &Path,
     trash: Option<Trash>,
     allowed: Option<&[u8]>,
     write: impl FnOnce(&mut std::fs::File) -> Result<()>,
 ) -> Result<()> {
-    struct Temp(std::path::PathBuf);
+    struct Temp(SafeDir, std::ffi::OsString);
     impl Drop for Temp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let _ = self.0.remove(&self.1);
         }
     }
     let state = || std::fs::metadata(path).and_then(|m| Ok((m.len(), m.modified()?)));
@@ -321,26 +316,32 @@ fn replace(
     if std::fs::metadata(path).map_err(text)?.permissions().readonly() {
         return Err("the file is read only".into());
     }
-    let temp = Temp(path.with_file_name(format!(".cozzle-media-{}", crate::ipc::token())));
+    let (folder, name) = file_ops::open_parent(path)?;
+    let temp = Temp(folder.keep().map_err(text)?, format!(".cozzle-media-{}", crate::ipc::token()).into());
     // A copy keeps the permissions and, where the system has them, the extended attributes.
-    match allowed {
-        Some(allowed) => crate::file_ops::copy_checked(path, &temp.0, allowed)?,
-        None => std::fs::copy(path, &temp.0).map(|_| ()).map_err(text)?,
+    temp.0.copy_file(&temp.0, name, &temp.1).map_err(text)?;
+    // From here on this open file counts, whatever has its name.
+    let mut file = temp.0.change(&temp.1).map_err(text)?;
+    if let Some(allowed) = allowed {
+        if file_ops::file_digest(&file_ops::hash_rest(&mut file, path, &mut None)?) != allowed {
+            return Err(file_ops::CHANGED.into());
+        }
+        file.seek(SeekFrom::Start(0)).map_err(text)?;
     }
-    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(&temp.0).map_err(text)?;
     write(&mut file)?;
     file.sync_all().map_err(text)?;
-    drop(file);
     let check = || match state().map_err(text)? == before {
         true => Ok(()),
         false => Err("the file changed meanwhile; nothing was changed".to_owned()),
     };
     check()?;
     if let Some(trash) = trash {
-        keep_original(path, trash)?;
+        keep_original(path, &temp.0, name, trash)?;
         check()?;
     }
-    std::fs::rename(&temp.0, path).map_err(text)
+    temp.0.is_only(&file, &temp.1).map_err(text)?;
+    drop(file);
+    temp.0.rename(&temp.1, name).map_err(text)
 }
 
 fn image(old: &[u8], edit: &Edit) -> Result<Vec<u8>> {
@@ -1601,7 +1602,7 @@ pub mod tests {
         fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("cozzle-edit-{}", crate::ipc::token()));
             std::fs::create_dir(&dir).expect("temp dir is writable");
-            Self(dir)
+            Self(dunce::canonicalize(dir).expect("just made"))
         }
 
         fn put(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -1883,10 +1884,8 @@ pub mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn removing_the_place_drops_what_macos_stores_beside_the_file() {
-        let dir = std::env::temp_dir().join(format!("cozzle-media-{}", crate::ipc::token()));
-        std::fs::create_dir_all(&dir).expect("temp dir is writable");
-        let path = dir.join("a.png");
-        std::fs::write(&path, &samples()[0].1).expect("writes");
+        let dir = Folder::new();
+        let path = dir.put("a.png", &samples()[0].1);
         let attributes = |words: &[&str]| {
             let done = std::process::Command::new("/usr/bin/xattr").args(words).arg(&path).output().expect("runs");
             String::from_utf8_lossy(&done.stdout).into_owned()
@@ -1900,7 +1899,6 @@ pub mod tests {
         apply(&path, &remove(&["location"])).expect("edits");
         let left = attributes(&[]);
         assert!(left.contains("quarantine") && !left.contains("customLocation") && !left.contains("FinderComment"), "{left}");
-        std::fs::remove_dir_all(&dir).expect("own folder");
     }
 
     #[test]
@@ -2114,6 +2112,65 @@ pub mod tests {
         let answer = replace(&seen).expect("edits");
         assert_eq!(answer["original"], "replaced");
         assert!(!answer["note"].as_str().is_some_and(|n| n.contains("Trash")));
+    }
+
+    /// A program that can write in the folder puts a link in the place of the copy that is being changed.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_reaches_no_file_behind_a_link() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dir, outside) = (Folder::new(), Folder::new());
+        // Reading it takes long enough for the other program.
+        let path = dir.put("a.png", &vec![7; 8 << 20]);
+        let old = &samples()[0].1;
+        let (other, link) = (outside.put("b.png", old), outside.0.join("link"));
+        let allowed = file_ops::digest(&path, None).expect("reads");
+        // The edit can be faster than the other program.
+        let swapped = (0..20).filter(|_| {
+            std::fs::remove_file(&link).ok();
+            std::os::unix::fs::symlink(&other, &link).expect("links");
+            let is_done = AtomicBool::new(false);
+            let swap = || {
+                while !is_done.load(Ordering::Relaxed) {
+                    let files = std::fs::read_dir(&dir.0).expect("lists").flatten();
+                    for copy in files.filter(|f| f.file_name().to_string_lossy().starts_with(".cozzle-media-")) {
+                        if std::fs::rename(&link, copy.path()).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                false
+            };
+            let (is_swapped, done) = std::thread::scope(|scope| {
+                let program = scope.spawn(swap);
+                let done = super::apply(&path, &set(&["title=New"]), None, Some(&allowed));
+                is_done.store(true, Ordering::Relaxed);
+                (program.join().expect("runs"), done)
+            });
+            assert!(done.is_err(), "that is no picture");
+            assert!(&std::fs::read(&other).expect("reads") == old, "the other file is as it was");
+            assert_eq!(std::fs::read_dir(&dir.0).expect("lists").count(), 1, "nothing is left");
+            is_swapped
+        });
+        assert!(swapped.count() > 0, "the link never came in time");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_lost_its_name_to_a_link_does_not_become_the_file() {
+        let (dir, outside) = (Folder::new(), Folder::new());
+        let (path, other) = (dir.put("a.png", b"old"), outside.put("b.png", b"mine"));
+        let files = || std::fs::read_dir(&dir.0).expect("lists").flatten().map(|file| file.path()).collect::<Vec<_>>();
+        let done = replace(&path, None, None, |copy| {
+            let temp = files().into_iter().find(|file| *file != path).expect("a copy");
+            std::fs::remove_file(&temp).expect("removes");
+            std::os::unix::fs::symlink(&other, &temp).expect("links");
+            copy.write_all(b"new").map_err(text)
+        });
+        assert!(done.is_err());
+        let read = |path| std::fs::read(path).expect("reads");
+        assert!(read(&path) == b"old" && read(&other) == b"mine");
+        assert_eq!(files(), [path], "nothing is left");
     }
 
     #[cfg(unix)]
