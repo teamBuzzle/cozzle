@@ -29,6 +29,9 @@ const REPORT_EVERY: Duration = Duration::from_secs(60);
 /// An engine tells about a move this soon after it was allowed. A link to `#` needs no longer.
 const MOVE_STARTS: Duration = Duration::from_secs(1);
 
+/// A new window this soon after an agent's action in the page counts as opened by the agent.
+const AGENT_WINDOW: Duration = Duration::from_secs(3);
+
 /// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
 type Site = Option<String>;
 
@@ -65,6 +68,19 @@ struct Linked {
     fills: Cell<usize>,
 }
 
+impl Linked {
+    fn add(&self, page: &Rc<Page>) {
+        add(&self.pages, page);
+        self.running.update(|running| running + 1);
+    }
+}
+
+fn add(pages: &RefCell<Vec<Weak<Page>>>, page: &Rc<Page>) {
+    let mut pages = pages.borrow_mut();
+    pages.retain(|page| page.strong_count() > 0);
+    pages.push(Rc::downgrade(page));
+}
+
 /// The windows that one page led to, linked or not.
 #[derive(Default)]
 struct Family {
@@ -94,7 +110,7 @@ pub struct Page {
     tab: Cell<Option<usize>>,
     engine: OnceCell<Engine>,
     family: Rc<Family>,
-    linked: Rc<Linked>,
+    linked: RefCell<Rc<Linked>>,
     /// It has an opener or opened a page that kept one, so another page can change what it shows.
     is_linked: Cell<bool>,
     /// Another page opened it.
@@ -105,6 +121,8 @@ pub struct Page {
     is_ended: Cell<bool>,
     /// When the engine last allowed a move that has not opened a document yet.
     move_allowed: Cell<Option<Instant>>,
+    /// When an agent last did something here that can open a window.
+    agent_acted: Cell<Option<Instant>>,
     /// The engine allowed a move back or forward since the last document.
     asked_history: Cell<bool>,
 }
@@ -119,13 +137,13 @@ pub struct Script {
 impl Script {
     /// It takes too long to wait for. It can still run, and nobody knows in which document.
     pub fn give_up(self) {
-        self.page.linked.now.borrow_mut().scripted.insert(None);
+        self.page.linked().now.borrow_mut().scripted.insert(None);
     }
 }
 
 impl Drop for Script {
     fn drop(&mut self) {
-        let linked = &self.page.linked;
+        let linked = self.page.linked();
         linked.scripts.update(|scripts| scripts - 1);
         if !self.page.is_closed.get() {
             linked.now.borrow_mut().scripted.insert(self.page.site());
@@ -145,10 +163,11 @@ pub struct Fill {
 impl Fill {
     /// It says that it wrote nothing. Other fills on the site stay on record.
     pub fn undo(self) {
-        if self.round != self.page.linked.round.get() {
+        let linked = self.page.linked();
+        if self.round != linked.round.get() {
             return;
         }
-        let mut now = self.page.linked.now.borrow_mut();
+        let mut now = linked.now.borrow_mut();
         if let Some(fills) = now.filled.get_mut(&self.site) {
             *fills -= 1;
         }
@@ -158,7 +177,7 @@ impl Fill {
 
 impl Drop for Fill {
     fn drop(&mut self) {
-        self.page.linked.fills.update(|fills| fills - 1);
+        self.page.linked().fills.update(|fills| fills - 1);
     }
 }
 
@@ -180,13 +199,13 @@ impl Page {
 
     /// The page of a window that this one opens. `is_counted` counts for `MAX_OPEN`, `has_opener` links the two.
     pub fn open(&self, is_counted: bool, has_opener: bool) -> Rc<Self> {
-        let linked = if has_opener { self.linked.clone() } else { Rc::default() };
+        let linked = if has_opener { self.linked() } else { Rc::default() };
         if has_opener {
             self.is_linked.set(true);
         }
         let page = Self {
             family: self.family.clone(),
-            linked,
+            linked: RefCell::new(linked),
             is_linked: Cell::new(has_opener),
             is_child: true,
             is_counted,
@@ -197,13 +216,23 @@ impl Page {
 
     fn enter(self) -> Rc<Self> {
         let page = Rc::new(self);
-        for pages in [&page.family.pages, &page.linked.pages] {
-            let mut pages = pages.borrow_mut();
-            pages.retain(|page| page.strong_count() > 0);
-            pages.push(Rc::downgrade(&page));
-        }
-        page.linked.running.update(|running| running + 1);
+        add(&page.family.pages, &page);
+        page.linked().add(&page);
         page
+    }
+
+    fn linked(&self) -> Rc<Linked> {
+        self.linked.borrow().clone()
+    }
+
+    /// Links a page that was made without a link: only now its engine told that it kept its opener. Call before
+    /// anything can use the page.
+    #[cfg(any(chromium, test))]
+    pub fn link_to(self: &Rc<Self>, opener: &Page) {
+        self.linked.replace(opener.linked());
+        self.linked().add(self);
+        self.is_linked.set(true);
+        opener.is_linked.set(true);
     }
 
     /// Call once, when the engine has made the page.
@@ -229,7 +258,7 @@ impl Page {
     /// The engine said that its document is gone. Without this the record of the linked pages stays.
     pub fn end(&self) {
         if !self.is_ended.replace(true) {
-            self.linked.running.update(|running| running - 1);
+            self.linked().running.update(|running| running - 1);
         }
     }
 
@@ -239,6 +268,16 @@ impl Page {
 
     pub fn is_linked(&self) -> bool {
         self.is_linked.get()
+    }
+
+    /// An agent is about to act in the page, which can open a window.
+    pub fn expect_agent_window(&self) {
+        self.agent_acted.set(Some(Instant::now()));
+    }
+
+    /// Whether a window that opens now is an agent's doing.
+    pub fn agent_opens_windows(&self) -> bool {
+        self.agent_acted.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
     }
 
     /// Whether the page may lead to one more window now; counts it when it may.
@@ -274,7 +313,7 @@ impl Page {
     }
 
     fn refused(&self) -> Refused {
-        let others = self.others(&self.linked.pages);
+        let others = self.others(&self.linked().pages);
         let tabs: Vec<_> = others.iter().filter_map(|page| page.tab()).map(|tab| tab.to_string()).collect();
         if tabs.is_empty() { Refused::Alone } else { Refused::Linked(tabs.join(", ")) }
     }
@@ -297,13 +336,13 @@ impl Page {
     /// Whether a login was filled into a document that a script here could read.
     fn is_near_login(&self) -> bool {
         let site = self.site();
-        self.is_linked() && self.linked.now.borrow().filled.keys().any(|filled| reaches(filled, &site))
+        self.is_linked() && self.linked().now.borrow().filled.keys().any(|filled| reaches(filled, &site))
     }
 
     /// Whether an agent's code may be left where it reads the document that shows now.
     pub fn is_near_script(&self) -> bool {
         let site = self.site();
-        self.is_linked() && self.linked.now.borrow().scripted.iter().any(|scripted| reaches(scripted, &site))
+        self.is_linked() && self.linked().now.borrow().scripted.iter().any(|scripted| reaches(scripted, &site))
     }
 
     /// Asks to run an agent's script in the document that shows now. From here on no login is filled in reach of it.
@@ -312,12 +351,13 @@ impl Page {
             return Err(self.refused());
         }
         let was_moving = self.is_moving();
-        let has_login = !self.linked.now.borrow().filled.is_empty();
-        if self.is_linked() && has_login && (was_moving || self.linked.fills.get() > 0) {
+        let linked = self.linked();
+        let has_login = !linked.now.borrow().filled.is_empty();
+        if self.is_linked() && has_login && (was_moving || linked.fills.get() > 0) {
             return Err(Refused::Busy);
         }
-        self.linked.now.borrow_mut().scripted.insert(self.site());
-        self.linked.scripts.update(|scripts| scripts + 1);
+        linked.now.borrow_mut().scripted.insert(self.site());
+        linked.scripts.update(|scripts| scripts + 1);
         Ok(Script { page: self.clone(), was_moving })
     }
 
@@ -326,19 +366,20 @@ impl Page {
         if self.is_near_script() {
             return Err(self.refused());
         }
-        if self.is_linked() && self.linked.scripts.get() > 0 {
+        let linked = self.linked();
+        if self.is_linked() && linked.scripts.get() > 0 {
             return Err(Refused::Busy);
         }
         let site = self.site();
-        *self.linked.now.borrow_mut().filled.entry(site.clone()).or_default() += 1;
-        self.linked.fills.update(|fills| fills + 1);
-        Ok(Fill { page: self.clone(), site, round: self.linked.round.get() })
+        *linked.now.borrow_mut().filled.entry(site.clone()).or_default() += 1;
+        linked.fills.update(|fills| fills + 1);
+        Ok(Fill { page: self.clone(), site, round: linked.round.get() })
     }
 
     /// Tells the other linked pages of this site that an agent acted here: it can show there.
     pub fn mark_agent_in_linked(&self, script: bool) {
         let site = self.site();
-        for page in self.others(&self.linked.pages).iter().filter(|page| !page.is_ended.get()) {
+        for page in self.others(&self.linked().pages).iter().filter(|page| !page.is_ended.get()) {
             if let Some(engine) = page.engine.get().filter(|_| reaches(&site, &page.site())) {
                 (engine.mark_agent)(script);
             }
@@ -348,7 +389,8 @@ impl Page {
     /// The main frame committed a document.
     pub fn new_document(&self) {
         self.move_allowed.set(None);
-        let Linked { now, past, round, running, .. } = &*self.linked;
+        let linked = self.linked();
+        let Linked { now, past, round, running, .. } = &*linked;
         if self.asked_history.take() {
             now.borrow_mut().add(&past.borrow());
         } else if running.get() == 1 {
@@ -563,6 +605,22 @@ mod tests {
         nested.go(OTHER);
         assert_eq!(nested.eval(), Ok(()), "another site");
         assert_eq!(shop.eval(), blocked(&[3]), "a frame of that site can still show the login");
+    }
+
+    #[test]
+    fn a_page_can_be_linked_after_it_was_made() {
+        let shop = Tab::new(Page::new(), 1, APP);
+        let tab = Tab::new(shop.0.open(true, false), 2, LOGIN);
+        assert_eq!(shop.eval(), Ok(()));
+        assert_eq!(tab.login(), Ok(()), "a plain new tab reaches nothing");
+        let page = shop.0.open(true, false);
+        page.link_to(&shop.0);
+        let popup = Tab::new(page, 3, LOGIN);
+        assert!(shop.0.is_linked() && popup.0.is_linked() && !tab.0.is_linked());
+        assert_eq!(popup.login(), blocked(&[1]));
+        popup.end();
+        shop.go(APP);
+        assert_eq!(shop.login(), Ok(()), "one page is left again");
     }
 
     #[test]

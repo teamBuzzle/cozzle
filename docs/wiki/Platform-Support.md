@@ -45,7 +45,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |
 | Page dialog cards (`alert`, `confirm`, `prompt`, `browser dialog`) | ✓ | ✓ | ✓ | WKWebView's UI delegate, WebKitGTK's `script-dialog` signal, WebView2's `ScriptDialogOpening` with its own dialogs off. On Linux the leave-page question stays the engine's |
 | Short notices, update card and tooltips over a web page or video | ✓ | ✓ | partly | On Windows the page hides while a notice is up, and the update card lies at the bottom of the left sidebar. A tooltip can be hidden where it lies over the page |
-| Pop-ups over the page, linked to it | ✓ | ✗ | ✗ | macOS makes the pop-up's web view inside the page's own `window.open` call. Elsewhere, and in Chromium tabs, a pop-up is a separate tab that can't report back to its page. See [Browser](Browser.md#pop-ups) |
+| Pop-ups over the page, linked to it | ✓ | ✗ | ✗ | macOS makes the pop-up's page inside the page's own `window.open` call, in tabs of both engines. Elsewhere a pop-up is a separate tab that can't report back to its page. See [Browser](Browser.md#pop-ups) |
 | Save-password bar | ✓ | ✓ | ✓ | It reads the typed password in a separate script world (a WebKitGTK script world on Linux, a DevTools isolated world on Windows), never in the page world that page scripts and agent `eval` share |
 | Design Mode | ✓ | ✓ | ✓ | It runs in the separate script world; in the page world a page could forge its picks |
 | `browser screenshot` | ✓ | ✓ | ✓ | WKWebView's and WebKitGTK's snapshot calls, WebView2's DevTools capture. On Linux `--full` joins captures of the visible page |

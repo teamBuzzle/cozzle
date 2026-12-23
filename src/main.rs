@@ -26,6 +26,10 @@ mod agent_state;
 mod ai_edits;
 mod audit;
 mod app;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod app_borrow;
+#[cfg(target_os = "macos")]
+mod app_messages_mac;
 #[cfg(target_os = "windows")]
 mod app_messages_win;
 mod as_shown;
@@ -299,8 +303,12 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             // Before anything can make a web view.
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            app_borrow::install(cx);
             #[cfg(target_os = "windows")]
-            app_messages_win::install(cx);
+            app_messages_win::install();
+            #[cfg(target_os = "macos")]
+            app_messages_mac::install();
             // 화면 글의 언어. 메뉴 막대·창을 그리기 전에 정한다.
             i18n::set(settings::Settings::load().language);
             gpui_kit::init(cx);

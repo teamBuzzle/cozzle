@@ -42,7 +42,8 @@ const MENU_WAIT: Duration = Duration::from_secs(2);
 /// One web view of a browser tab.
 struct View {
     page: Rc<Page>,
-    callbacks: Callbacks,
+    /// None for a Chromium page, whose engine calls its own handlers.
+    callbacks: Option<Callbacks>,
 }
 
 pub struct Callbacks {
@@ -75,7 +76,15 @@ pub struct NewPage {
 pub struct Registered {
     key: usize,
     page: Rc<Page>,
-    webview: Weak<AnyObject>,
+    held: Held,
+}
+
+/// The engine's side of a registered page.
+enum Held {
+    WebView(Weak<AnyObject>),
+    /// Closes the page of a Chromium tab. That engine says itself when the page ended (`browser_cef`).
+    #[cfg(any(chromium, test))]
+    Chromium(Box<dyn Fn()>),
 }
 
 impl Drop for Registered {
@@ -84,7 +93,14 @@ impl Drop for Registered {
         // Dropped after the borrow ends.
         let _gone = VIEWS.with_borrow_mut(|views| views.remove(&self.key));
         crate::browser_nav::forget(self.key);
-        let is_gone = match self.webview.load() {
+        // Without the Chromium engine there is one kind.
+        #[allow(clippy::infallible_destructuring_match)]
+        let webview = match &self.held {
+            Held::WebView(webview) => webview,
+            #[cfg(any(chromium, test))]
+            Held::Chromium(close) => return close(),
+        };
+        let is_gone = match webview.load() {
             Some(webview) => self.page.is_linked() && close_page(&webview),
             None => true,
         };
@@ -109,7 +125,7 @@ fn close_page(webview: &AnyObject) -> bool {
 pub fn register(webview: &AnyObject, page: Rc<Page>, callbacks: Callbacks) -> Registered {
     let key = webview as *const AnyObject as usize;
     CLOSED.with_borrow_mut(|closed| closed.retain(|other| *other != key));
-    let _older = VIEWS.with_borrow_mut(|views| views.insert(key, Rc::new(View { page: page.clone(), callbacks })));
+    let _older = VIEWS.with_borrow_mut(|views| views.insert(key, Rc::new(View { page: page.clone(), callbacks: Some(callbacks) })));
     // SAFETY: AppKit's signature. A class that has the method already keeps its own, and then a window from its menu
     // counts as the page's own doing.
     unsafe {
@@ -117,7 +133,15 @@ pub fn register(webview: &AnyObject, page: Rc<Page>, callbacks: Callbacks) -> Re
         let opens = std::mem::transmute::<WillOpenMenu, Imp>(will_open_menu);
         objc2::ffi::class_addMethod(class, sel!(willOpenMenu:withEvent:), opens, c"v@:@@".as_ptr());
     }
-    Registered { key, page, webview: Weak::from_retained(&webview.retain()) }
+    Registered { key, page, held: Held::WebView(Weak::from_retained(&webview.retain())) }
+}
+
+/// Like `register`, for a page of the Chromium engine. Its numbers are never used again. `close` runs when the tab
+/// goes, or when the page of a new window never got one.
+#[cfg(any(chromium, test))]
+pub fn register_chromium(key: usize, page: Rc<Page>, close: impl Fn() + 'static) -> Registered {
+    VIEWS.with_borrow_mut(|views| views.insert(key, Rc::new(View { page: page.clone(), callbacks: None })));
+    Registered { key, page, held: Held::Chromium(Box::new(close)) }
 }
 
 type WillOpenMenu = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject);
@@ -226,17 +250,22 @@ pub fn create(
             config: config.retain(),
         }
     };
-    (view.callbacks.open)(asked)
+    (view.callbacks.as_ref()?.open)(asked)
 }
 
 /// A page called `window.close()` (`webViewDidClose:`). WebKit lets ordinary tabs with a short history do it too;
 /// those stay open.
 pub fn closed(webview: &AnyObject) {
     let key = webview as *const AnyObject as usize;
-    if let Some(view) = view(key).filter(|view| view.page.is_child()) {
-        CLOSED.with_borrow_mut(|closed| closed.push(key));
-        (view.callbacks.closed)();
+    if let Some(View { callbacks: Some(callbacks), .. }) = view(key).filter(|view| view.page.is_child()).as_deref() {
+        note_closed(key);
+        (callbacks.closed)();
     }
+}
+
+/// The page of `key` called `window.close()`, and its tab goes away.
+pub fn note_closed(key: usize) {
+    CLOSED.with_borrow_mut(|closed| closed.push(key));
 }
 
 /// SAFETY: `name` is a getter of a BOOL.
@@ -264,6 +293,18 @@ mod tests {
     fn register_page(webview: &AnyObject, page: Rc<Page>, tab: usize) -> Registered {
         page.set_tab(tab);
         register(webview, page, Callbacks { open: Box::new(|_| None), closed: Box::new(|| ()) })
+    }
+
+    #[test]
+    fn a_chromium_page_closes_when_nobody_takes_it() {
+        let closed = Rc::new(Cell::new(0));
+        let count = closed.clone();
+        let made = register_chromium(7, Page::new(), move || count.set(count.get() + 1));
+        assert!(view(7).is_some());
+        assert_eq!(closed.get(), 0);
+        drop(made);
+        assert_eq!(closed.get(), 1, "the engine would run it on, out of sight");
+        assert!(view(7).is_none());
     }
 
     #[test]

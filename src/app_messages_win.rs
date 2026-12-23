@@ -12,13 +12,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
-use gpui_kit::{App, AppContext as _, AsyncApp, Empty, WindowHandle, WindowId};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, FindWindowExW, GWLP_WNDPROC, GetWindowThreadProcessId, KillTimer, SetTimer,
     SetWindowLongPtrW, WM_POWERBROADCAST, WM_TIMER, WM_USER, WNDPROC,
 };
+
+use crate::app_borrow::is_borrowed as app_is_borrowed;
 
 /// gpui-fast-windows 0.1.12, `fast/class_names.rs`.
 const PLATFORM_WINDOW: windows_sys::core::PCWSTR = windows_sys::core::w!("GpuiFast::PlatformWindow");
@@ -33,19 +34,17 @@ const RETRY_TIMER: usize = 0x00C0_221E;
 const RETRY_MS: u32 = 10;
 
 thread_local! {
-    static APP: RefCell<Option<AsyncApp>> = const { RefCell::new(None) };
     static GPUI_PROCEDURE: Cell<WNDPROC> = const { Cell::new(None) };
     static HELD: RefCell<VecDeque<(u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// Call once on the main thread, before the first window opens.
-pub fn install(cx: &App) {
+pub fn install() {
     let Some(window) = platform_window() else {
         // Only after a gpui update that renamed the window; the test below fails then.
         eprintln!("cozzle: gpui's message window was not found; opening a page may end the app");
         return;
     };
-    APP.set(Some(cx.to_async()));
     // SAFETY: a live window of this thread, and `procedure` has the signature of a window procedure.
     // No message arrives between the two lines: this thread would have to take it.
     unsafe {
@@ -69,17 +68,6 @@ fn platform_window() -> Option<HWND> {
             }
         }
     }
-}
-
-fn app_is_borrowed() -> bool {
-    APP.with_borrow_mut(|app| {
-        let Some(app) = app else { return false };
-        // gpui has no question for this. Updating a window reports a borrowed app as an error, and no
-        // window has this id, so nothing is updated.
-        let no_window = WindowHandle::<Empty>::new(WindowId::from(u64::MAX)).into();
-        app.update_window(no_window, |_, _, _| ())
-            .is_err_and(|error| error.is::<std::cell::BorrowMutError>())
-    })
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -152,7 +140,8 @@ mod tests {
         let ran = Rc::new(Cell::new(false));
         let seen = ran.clone();
         gpui_kit::application().run(move |cx| {
-            install(cx);
+            crate::app_borrow::install(cx);
+            install();
             cx.spawn(async move |cx| {
                 cx.update(|cx| {
                     ran.set(true);

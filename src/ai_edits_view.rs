@@ -408,6 +408,15 @@ fn row_text(edit: &Edit, root: &Path) -> RowText {
     }
 }
 
+/// How many pages the Chromium engine holds. One without a tab would run on out of sight.
+#[cfg(debug_assertions)]
+fn engine_pages() -> Option<usize> {
+    #[cfg(chromium)]
+    return Some(crate::browser::chromium_pages(|_| true));
+    #[cfg(not(chromium))]
+    None
+}
+
 /// 앱 창의 운영체제 키 입력 자리(first responder) 클래스 이름. 웹뷰가 키 입력을 가져갔는지 본다.
 #[cfg(debug_assertions)]
 fn first_responder() -> Option<String> {
@@ -562,6 +571,7 @@ impl CozzleApp {
             })).collect::<Vec<_>>(),
             "menu_open": self.menu.is_some(),
             "first_responder": first_responder(),
+            "engine_pages": engine_pages(),
             "input_method": crate::input_method::state(window, false),
             // 나눠 보기 몫과 방향(경계를 끈 결과를 화면을 찍지 않고 본다).
             "split": self.split_dump(),

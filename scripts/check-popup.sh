@@ -1,7 +1,8 @@
 #!/bin/sh
-# Checks pop-up windows of the built-in browser in a debug app (macOS, system engine, no screen capture).
+# Checks pop-up windows of the built-in browser in a debug app (macOS, no screen capture).
 #
 #   scripts/check-popup.sh [image folder]
+#     CHECK_CHROMIUM=<cozzle.app> checks the tabs of the Chromium engine in this app (scripts/chromium-runtime.sh).
 #     Serves tests/fixtures/engines on two ports, so that localhost and 127.0.0.1 are two sites, and starts the
 #     app in the background with a temp HOME. It checks that:
 #     (a) a sign-in pop-up of another site shows over its page, answers it and closes itself
@@ -13,16 +14,24 @@
 #     (g) an agent's pop-up leaves the keyboard in the terminal
 #     (h) a pop-up of a named session does not see the cookies of the default one
 #     (i) a dialog in the pop-up, which stops its page too, is reported with its tab
+#     (k) a plain new tab is told from a window that keeps its opener
+#     (l) cozzle's scripts are in the first document of a window, and a blank one gets no passkey
+#     (o) a pop-up that a person opens gets the keys, also (p) on the next site, and gives them back to its page
+#     (r) the script of cozzle in a pop-up reaches the app
+#     (q) the app does not stop when the system calls it while a tab comes or goes
+#     (n) a window opened while its page closes leaves no page behind
+#     (m) the keys go to the pop-up, its page or the terminal, whichever was clicked last, also after the pop-up closed
 #     (j) a site where an agent ran a script stays closed to saved logins while a linked page can hold its code
 #     With an image folder, the app draws a frame with a pop-up there (web pages stay blank in it).
-#     A window in the background gets no real click, so who has the keyboard after one is left to a person.
+#     A window in the background gets no real click, so (m) hands the keyboard over itself, the step AppKit leaves out.
+#     It composes no Korean either: (m) sends the text an input method would.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 [ "$(uname -s)" = Darwin ] || { echo "check-popup: needs macOS" >&2; exit 1; }
 command -v jq > /dev/null || { echo "check-popup: jq is needed" >&2; exit 1; }
 shots=${1:-}
-cargo build --manifest-path "$root/Cargo.toml" --bins ${shots:+--features shot}
+[ -n "${CHECK_CHROMIUM:-}" ] || cargo build --manifest-path "$root/Cargo.toml" --bins ${shots:+--features shot}
 tmp=$(mktemp -d)
 . "$root/scripts/check-lib.sh"
 mkdir -p "$tmp/demo-app" "$tmp/run" "$tmp/out"
@@ -51,11 +60,12 @@ pid=$!
 fail() { echo "check-popup: $1" >&2; tail -5 "$tmp/app.log" >&2; exit 1; }
 ok() { echo "ok   $1"; }
 send() { printf '%s\n' "$@" >> "$tmp/input"; }
+# `dump` calls it inside loops that count with n.
 wait_file() {
-  n=0
+  waited=0
   until [ -s "$1" ]; do
-    n=$((n + 1))
-    [ $n -le 120 ] || fail "no $1"
+    waited=$((waited + 1))
+    [ $waited -le 120 ] || fail "no $1"
     sleep 0.5
   done
 }
@@ -72,7 +82,10 @@ until_state() {
   n=0
   until dump && jq -e "$defs $1" "$tmp/out/state.json" > /dev/null; do
     n=$((n + 1))
-    [ $n -le 60 ] || fail "$2: $(jq -c "$defs [.tabs[] | {id, shown, active, focused, page: (.page | {url, panel, native, on_top})}]" "$tmp/out/state.json")"
+    if [ $n -gt 60 ]; then
+      tabs=$(jq -c '[.tabs[] | {id, shown, active, focused, page: (.page | {url, panel, native, on_top})}]' "$tmp/out/state.json")
+      fail "$2: $tabs"
+    fi
     sleep 0.5
   done
   ok "$2"
@@ -241,8 +254,189 @@ gone "$popup" "j: one page is left again"
 until_js "$page" '1 + 1' 2 "j: a script in the page left"
 cli browser goto "$shop?next" --tab "$page" > /dev/null
 until_state "page($page).near_script == false" "j: a new document is clean"
-cli browser back --tab "$page" > /dev/null
-until_state "page($page).near_script" "j: the old one from the history is not"
-cli browser reload --tab "$page" > /dev/null
-until_state "page($page).near_script == false" "j: one reload is enough"
+if [ -z "${CHECK_CHROMIUM:-}" ]; then # The Chromium engine keeps no old documents.
+  cli browser back --tab "$page" > /dev/null
+  until_state "page($page).near_script" "j: the old one from the history is not"
+  cli browser reload --tab "$page" > /dev/null
+  until_state "page($page).near_script == false" "j: one reload is enough"
+fi
+
+# (k) What the engine tells about a window decides, not that a page opened it.
+page=$(new_page --focus)
+until_js "$page" '1 + 1' 2 "k: a script in the page"
+popup_of "$page" "#noopener"
+until_state "page($popup).url | test(\"child\")" "k: a plain new tab on the same site"
+until_state "page($popup).near_script == false" "k: it takes a saved login"
+page=$(new_page --focus)
+until_js "$page" '1 + 1' 2 "k: a script in the page"
+popup_of "$page" "#opener"
+until_state "page($popup).near_script" "k: a window with an opener does not"
+# One that drops its opener looks like a plain tab, but its page can still send it anywhere.
+page=$(new_page --focus)
+for how in 'open("/child?disown", "k1", "width=300,height=300")' \
+  'open("/child?k2", "k2", "width=300,height=300"); w.opener = null' \
+  'open("", "k3", "width=300,height=300"); w.opener = null; w.location = "/child?k3"'; do
+  cli browser eval "w = $how; 1" --tab "$page" > /dev/null
+done
+until_state '[.tabs[] | select(.page.url // "" | test("disown$|k2$|k3$"))] | length == 3 and all(.[]; .page.near_script)' "k: nor do windows that dropped it"
+
+# (l) cozzle's scripts are there before those of the page, also in the first document of a window.
+page=$(new_page --focus)
+popup_of "$page" "#near"
+until_js "$popup" 'typeof document.modelContext' object "l: the page finds the tools of cozzle"
+popup_of "$page" "#blank"
+until_js "$popup" 'typeof window.__cozzle' object "l: a blank window gets the scripts too"
+cli browser eval 'navigator.credentials?.get({publicKey: {challenge: new Uint8Array(16)}}).then(() => window.key = "allowed", e => window.key = e.name) ?? (window.key = "none"); 1' --tab "$popup" > /dev/null
+until_js "$popup" '["NotAllowedError", "NotSupportedError", "SecurityError", "none"].includes(window.key)' true "l: it gets no passkey"
+
+# The page loads again while its script opens a window and writes there. The record must not go with the old document.
+page=$(new_page --focus)
+cli browser eval 'location.reload(); const t = Date.now(); while (Date.now() - t < 500); w = open("", "race", "width=300,height=300"); 1' --tab "$page" > /dev/null 2>&1 || true
+until_state "[.tabs[] | select(.id >= $page)] | length == 2 and all(.[]; .page.near_script)" "k: nor after the page loaded again meanwhile"
+
+# (e) again: the address of a page that cannot load never stands over what was written before.
+page=$(new_page --focus)
+popup_of "$page" "#blank"
+until_js "$popup" 'document.getElementById("made").textContent' "made here" "e: a page wrote a blank window"
+cli browser eval 'w.location = "http://127.0.0.1:1/bank"; 1' --tab "$page" > /dev/null
+sleep 2
+dump
+header=$(jq -r "$defs page($popup).header" "$tmp/out/state.json")
+is_old=$(cli browser eval 'document.getElementById("made") !== null' --tab "$popup" 2>&1)
+case "$header $is_old" in
+  "about:blank true" | "http://127.0.0.1:1"*" false") ok "e: a failed address does not stand over it ($header)" ;;
+  *) fail "header $header, text of the page before: $is_old" ;;
+esac
+
+# (n) The tab goes at the moment its page opens a window. Which comes first is up to chance, so it is tried often.
+for wait in 0 5 10 20 40 80 160; do
+  page=$(new_page --focus)
+  cli browser eval "setTimeout(() => open('/child?left', 'left', 'width=300,height=300'), $wait); 1" --tab "$page" > /dev/null
+  cli tab close "$page" > /dev/null
+done
+# The same from a pop-up that opens a window and closes itself.
+page=$(new_page --focus)
+for how in 1 2 3; do
+  popup_of "$page" "#near"
+  cli browser eval 'open("/child?orphan", "_blank"); close(); 1' --tab "$popup" > /dev/null 2>&1 || true
+  gone "$popup" "n: pop-up $how opened a window and closed itself"
+done
+if [ -n "${CHECK_CHROMIUM:-}" ]; then
+  until_state ".engine_pages == ([.tabs[] | select(.page)] | length)" "n: the engine runs no page without a tab"
+fi
+
+# (r) cozzle's own script reaches the app from the first document of a window, here with a press on the page.
+press_in() {
+  until_state "page($1) | .native.hidden == false and .focused == false" "r: $2 is drawn"
+  send "page-click $(jq -r "$defs page($1).native.frame | \"\(.[0] + .[2] - 20 | floor) \(.[1] + .[3] - 20 | floor)\"" "$tmp/out/state.json")"
+  until_state "page($1).focused" "r: a press in $2 reaches the app"
+}
+cli tab select "$term" > /dev/null
+page=$(new_page --split)
+press_in "$page" "a tab"
+for from in "#near" "#blank" "#signin"; do
+  popup_of "$page" "$from"
+  press_in "$popup" "a pop-up from $from"
+  cli tab close "$popup" > /dev/null
+done
+
+# (q) A message from AppKit in the middle of a change to the pages (`app_messages_mac`).
+page=$(new_page --focus)
+until_state "tab($page).shown and page($page).native.hidden == false" "q: a page is drawn"
+send "leave-notice $(jq -r "$defs page($page).native.frame | \"\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)\"" "$tmp/out/state.json")"
+dump
+other=$(new_page)
+[ -n "$other" ] || fail "q: the app stopped when a tab came"
+until_state "page($other) != null" "q: another tab comes meanwhile"
+cli tab close "$other" > /dev/null
+gone "$other" "q: and goes"
+sleep 1
+until_js "$page" '1 + 1' 2 "q: the app goes on"
+
+# (m)
+printf 'stty -icanon -echo\nexec cat > "%s"\n' "$tmp/out/typed.txt" > "$tmp/typing.sh"
+typing=$(cli tab new terminal --name typing --run "sh $tmp/typing.sh" --new --focus | sed -n 's/^tab: //p' | head -1)
+wait_there() { n=0; until [ -e "$1" ]; do n=$((n + 1)); [ $n -le 120 ] || fail "no $1"; sleep 0.5; done; }
+wait_there "$tmp/out/typed.txt"
+# click <tab> <x> <y>: a press at this part of its page, and the keyboard with it.
+click() {
+  dump
+  at=$(jq -r "$defs page($1).native.frame as [\$x, \$y, \$w, \$h] | \"\(\$x + \$w * $2 | floor) \(\$y + \$h * $3 | floor)\"" "$tmp/out/state.json")
+  send "os-down $at" "os-up $at" "page-keyboard $at"
+}
+until_typed() { # <text> <what>
+  n=0
+  until tail -c 200 "$tmp/out/typed.txt" | grep -q "$1\$"; do
+    n=$((n + 1))
+    [ $n -le 60 ] || fail "$2: $(tail -c 200 "$tmp/out/typed.txt")"
+    sleep 0.5
+  done
+  ok "$2"
+}
+listen='window.keys = ""; addEventListener("keydown", e => keys += e.key); 1'
+page=$(new_page --focus)
+send "split-tab $typing right"
+until_state "tab($page).shown and tab($typing).shown" "m: a page beside a terminal"
+popup_of "$page" "#near"
+until_state "page($popup).native.hidden == false" "m: the pop-up is drawn"
+for id in "$page" "$popup"; do cli browser eval "$listen" --tab "$id" > /dev/null; done
+has_page='.first_responder | . != null and test("WebView|RenderWidgetHostView")'
+click "$popup" 0.5 0.9
+until_state "$has_page" "m: a click in the pop-up gives a page the keyboard"
+send "os-key k 40"
+until_js "$popup" keys k "m: the pop-up gets the key"
+until_js "$page" 'keys.length' 0 "m: its page does not"
+click "$page" 0.01 0.99
+until_state "$has_page" "m: a page keeps the keyboard after a click beside the pop-up"
+send "os-key j 38"
+until_js "$page" keys j "m: the page gets the key"
+until_js "$popup" keys k "m: the pop-up does not"
+click "$popup" 0.5 0.9
+send "os-key k 40"
+until_js "$popup" keys kk "m: the pop-up has the keyboard again"
+cli tab close "$popup" > /dev/null
+gone "$popup" "m: it closes with the keyboard"
+cli tab select "$typing" > /dev/null
+until_state "tab($typing).focused" "m: the terminal is chosen"
+send "os-key s 1"
+until_typed s "m: the terminal gets the first key"
+send "ime-commit 한글"
+until_typed 한글 "m: and the text of an input method"
+[ "$(cat "$tmp/out/typed.txt")" = "s한글" ] && ok "m: nothing else, and nothing twice" || fail "typed: $(cat "$tmp/out/typed.txt")"
+
+# (o) A person presses the button: the pop-up takes over the keyboard that its page had.
+page=$(new_page --focus)
+until_state "tab($page).shown and page($page).native.hidden == false" "o: the page is drawn"
+spot=$(cli browser eval '(() => { const r = document.getElementById("near").getBoundingClientRect(); return `${r.x + r.width / 2} ${r.y + r.height / 2}` })()' --tab "$page" | tr -d '"')
+sleep 4 # Until then a window counts as opened by the agent that asked for the spot.
+dump
+at=$(jq -r --arg spot "$spot" "$defs page($page).native.frame as [\$x, \$y] | (\$spot | split(\" \") | map(tonumber)) as [\$dx, \$dy] | \"\(\$x + \$dx | floor) \(\$y + \$dy | floor)\"" "$tmp/out/state.json")
+beside=$(jq -r "$defs page($page).native.frame | \"\(.[0] + .[2] - 9 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json")
+send "os-down $beside" "os-up $beside" "page-keyboard $beside"
+until_state "$has_page" "o: the page has the keyboard"
+send "os-down $at" "os-up $at"
+until_state "[.tabs[] | select(.id > $page and .shown)] | length == 1" "o: the pop-up opens over it"
+popup=$(jq "[.tabs[] | select(.id > $page and .shown)][0].id" "$tmp/out/state.json")
+cli browser eval "$listen" --tab "$popup" > /dev/null
+cli browser eval "$listen" --tab "$page" > /dev/null
+send "os-key k 40"
+until_js "$popup" keys k "o: the pop-up gets the key without a click"
+until_js "$page" 'keys.length' 0 "o: its page does not"
+# (p) Another site can come with another view of the engine.
+cli browser goto "$idp/child?moved" --tab "$popup" > /dev/null
+until_state "page($popup).url | test(\"moved$\")" "p: the pop-up went to another site"
+cli browser eval "$listen" --tab "$popup" > /dev/null
+send "os-key j 38"
+until_js "$popup" keys j "p: it still gets the keys"
+cli browser eval 'setTimeout(close, 100); 1' --tab "$popup" > /dev/null
+gone "$popup" "p: it closes itself"
+send "os-key k 40"
+until_js "$page" keys k "p: its page has the keyboard back"
+other=$(new_page)
+cli tab close "$other" > /dev/null
+gone "$other" "p: another tab closes"
+sleep 1
+cli browser eval 'keys = ""; 1' --tab "$page" > /dev/null
+send "os-key j 38"
+until_js "$page" keys j "p: that takes nothing from the page"
 echo "check-popup: ok"

@@ -21,7 +21,8 @@ check_cleanup() {
         "$real_library/HTTPStorages/$own_name.binarycookies" "$real_library/Preferences/$own_name.plist"
       ;;
   esac
-  rm -rf "$tmp"
+  # The app may still write its last files.
+  rm -rf "$tmp" 2>/dev/null || { sleep 2; rm -rf "$tmp"; } || true
 }
 # Isolation for the app under test. On macOS a terminal normally starts through `/usr/bin/login`, which
 # resets HOME to the real home, so a test terminal would read the real ~/.zshrc and PATH and could start
