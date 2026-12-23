@@ -22,6 +22,7 @@
 #     (l) cozzle's scripts are in the first document of a window, and a blank one gets no passkey
 #     (o) a pop-up that a person opens gets the keys, also (p) on the next site, and gives them back to its page
 #     (s) one that a page opens a moment after a person's click shows over it too
+#     (t) a frame of another site gets nothing from that click
 #     (r) the script of cozzle in a pop-up reaches the app
 #     (q) the app does not stop when the system calls it while a tab comes or goes
 #     (n) a window opened while its page closes leaves no page behind
@@ -548,4 +549,13 @@ at=$(button_spot)
 beside=$(free_corner)
 send "os-down $beside" "os-up $beside" "page-keyboard $beside" "os-down $at" "os-up $at"
 until_state "any(.tabs[]; .id > $page and .shown and .page.panel and (.page.url | endswith(\"later\")))" "s: a pop-up that comes later shows over its page"
+# (t) The frame hears of the click and opens a window by itself. The click is still there for the page.
+page=$(cli browser open "$shop?framed" --new --focus | sed -n 's/^tab: //p' | head -1)
+until_state "tab($page).shown and native($page).hidden == false" "t: the page is drawn"
+cli browser eval 'document.onmousedown = () => { document.querySelector("iframe").contentWindow.postMessage("open", "*"); setTimeout(() => open("/child?own", "own", "width=300,height=300"), 3500); }; 1' --tab "$page" > /dev/null
+at=$(button_spot) # Also waits until the agent's time is over.
+beside=$(free_corner)
+send "os-down $beside" "os-up $beside" "page-keyboard $beside"
+until_state "any(.tabs[]; .id > $page and .page.panel and (.page.url | endswith(\"own\")) and .shown)" "t: the page opens its pop-up over it"
+until_state "any(.tabs[]; .id > $page and (.page.url | endswith(\"advert\")) and (.shown | not))" "t: the window of the frame only got a tab"
 echo "check-popup: ok"

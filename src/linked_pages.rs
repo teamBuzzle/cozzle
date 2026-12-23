@@ -31,7 +31,7 @@ const MOVE_STARTS: Duration = Duration::from_secs(1);
 const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 6 } else { 3 });
 /// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
 const MAX_WAITED: Duration = Duration::from_secs(10);
-/// A window this soon after a click or key of the user in the page counts as asked for by the user, as in Chromium.
+/// A window that the top document opens this soon after a click or key in the page counts as asked for by the user.
 /// WebKit says so only for a window from the click's own handler, but many sign-ins ask their server first.
 #[cfg(any(target_os = "macos", test))]
 const USER_WINDOW: Duration = Duration::from_secs(5);
@@ -325,10 +325,13 @@ impl Page {
         self.user_acted.set(Some(Instant::now()));
     }
 
-    /// Whether a window that opens now is the user's doing. One click stands for one window.
+    /// Whether a window that opens now is the user's doing. `is_asked`: the engine or the menu says so. One click stands
+    /// for one window. A frame may be of another site, so it gets nothing from a click in the page around it.
     #[cfg(any(target_os = "macos", test))]
-    pub fn user_opens_window(&self) -> bool {
-        self.user_acted.take().is_some_and(|at| at.elapsed() < USER_WINDOW)
+    pub fn user_opens_window(&self, is_main_frame: bool, is_asked: bool) -> bool {
+        let uses_click = is_main_frame || is_asked;
+        let is_recent = uses_click && self.user_acted.take().is_some_and(|at| at.elapsed() < USER_WINDOW);
+        is_asked || is_recent
     }
 
     /// Whether the page may lead to one more window now; counts it when it may.
@@ -576,15 +579,27 @@ mod tests {
     #[test]
     fn a_click_stands_for_one_window_of_its_document() {
         let page = Page::new();
-        assert!(!page.user_opens_window(), "nobody touched the page");
+        let opens = || page.user_opens_window(true, false);
+        assert!(!opens(), "nobody touched the page");
         page.note_user();
-        assert!(page.user_opens_window());
-        assert!(!page.user_opens_window(), "the page opens a second one by itself");
+        assert!(opens());
+        assert!(!opens(), "the page opens a second one by itself");
         page.note_user();
         page.new_document();
-        assert!(!page.user_opens_window(), "the click was in the document before");
+        assert!(!opens(), "the click was in the document before");
         page.user_acted.set(Instant::now().checked_sub(USER_WINDOW));
-        assert!(!page.user_opens_window(), "too long ago");
+        assert!(!opens(), "too long ago");
+    }
+
+    #[test]
+    fn a_frame_cannot_use_a_click_in_the_page_around_it() {
+        let page = Page::new();
+        page.note_user();
+        assert!(!page.user_opens_window(false, false), "a frame opens a window by itself");
+        assert!(page.user_opens_window(true, false), "the page still has its click");
+        page.note_user();
+        assert!(page.user_opens_window(false, true), "the user clicks in the frame");
+        assert!(!page.user_opens_window(true, false), "that click had its window");
     }
 
     #[test]
