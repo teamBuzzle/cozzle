@@ -784,6 +784,11 @@ impl CozzleApp {
             Ok(job) => job,
             Err(error) => return Answer::Now(Err(error)),
         };
+        if let Job::Op(op) = &job
+            && let Err(error) = conflicts::check_place(&ws, op)
+        {
+            return Answer::Now(Err(error));
+        }
         let caller = Caller::now(self.caller_id(me));
         let agent = self.asker(caller.tab(), cx);
         // The exact words, as the user would type them.
@@ -1246,6 +1251,37 @@ mod ui_tests {
         let log = git(&app, cx, tab, &["log"], None).expect("reads");
         assert_eq!(log[0]["subject"], "second change");
         assert!(app.read(cx, |a, _| a.alerts.iter().any(|a| a.body.contains("git commit"))));
+    }
+
+    #[gpui_kit::test]
+    fn what_merges_is_refused_on_a_server_before_the_card(cx: &mut TestAppContext) {
+        let (_repo, app, tab) = open(cx, "cli-git-server");
+        let target = crate::remote::Target::parse("me@server.invalid:/srv/app").expect("a target");
+        let root = target.root().expect("a runtime folder");
+        for line in [
+            "git merge side",
+            "git rebase side",
+            "git cherry-pick side",
+            "git revert HEAD",
+            "git stash pop",
+            "git pull --mode merge",
+            "git pull --mode rebase",
+            "worktree merge side",
+        ] {
+            let (tx, rx) = smol::channel::unbounded();
+            let args = line.split(' ').map(str::to_owned).collect();
+            app.act(cx, |a, window, cx| {
+                let tab_key = Some(a.workspaces[0].tabs[0].input_key.clone());
+                let request = crate::ipc::Request { args, tab: Some(tab), term: None, secret: None, scope: None, tab_key };
+                // Only while the command starts: the window would ask the server for its files.
+                let own = std::mem::replace(&mut a.workspaces[0].root, root.clone());
+                let ((), programs) = crate::background::programs_of(|| a.handle_command(request, tx, window, cx));
+                a.workspaces[0].root = own;
+                assert!(programs.is_empty() && a.asks.is_empty(), "{line}: {programs:?}");
+            });
+            let answer = rx.try_recv().unwrap_or_else(|_| panic!("{line} is not answered at once"));
+            assert_eq!(answer, Err(crate::i18n::tr("remote.unsupported").to_owned()), "{line}");
+        }
     }
 
     #[gpui_kit::test]

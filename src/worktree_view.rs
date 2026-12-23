@@ -914,6 +914,10 @@ impl CozzleApp {
         let ids = [caller, me].map(|at| self.caller_id(at));
         let by = Caller::now(ids[1]);
         let (args, here) = (args.clone(), self.workspaces[self.caller_workspace(caller)].root.clone());
+        // As for every merge (`conflicts::check_place`).
+        if args.word(1) == Some("merge") && crate::remote::locate(&here).is_some() {
+            return Answer::Now(Err(tr("remote.unsupported").into()));
+        }
         let (asked, at) = (args.clone(), here.clone());
         let card = cx.background_spawn(async move { worktree_card(&asked, &at) });
         cx.spawn_in(window, async move |this, cx| {

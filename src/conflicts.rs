@@ -259,10 +259,20 @@ fn merges(op: &Op) -> bool {
     )
 }
 
+/// Refuses what merges in a repository on a server: a conflict is read and settled in files on this computer. Runs
+/// nothing, so that it can be asked before anything starts.
+pub fn check_place(root: &Path, op: &Op) -> Result<(), String> {
+    let is_refused = merges(op) && crate::remote::locate(root).is_some();
+    if is_refused { Err(tr("remote.unsupported").into()) } else { Ok(()) }
+}
+
 /// 그래프의 동작을 돌린다. 합치는 동작이면 위 설정을 붙이고, 멈추면 확실한 덩어리를 저절로 푼다.
 pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
     if !merges(op) {
         return (git_ops::run(root, op), After::default());
+    }
+    if let Err(error) = check_place(root, op) {
+        return (Err(error), After::default());
     }
     let mut args = match crate::git_guard::prepare(root, op) {
         Ok(args) => args,
@@ -285,6 +295,9 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
 
 /// `Op::StashApply`, set up like `Op::Pop`.
 pub fn apply(root: &Path, stash: &str) -> (Result<String, String>, After) {
+    if let Err(error) = check_place(root, &Op::Pop) {
+        return (Err(error), After::default());
+    }
     match crate::git_guard::prepare(root, &Op::StashApply(stash.to_owned())) {
         Ok(args) => finish_step(root, &args),
         Err(error) => (Err(error), After::default()),
@@ -1153,6 +1166,31 @@ mod tests {
         result.unwrap();
         assert!(!load(&work).active());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn what_merges_is_refused_on_a_server_and_runs_nothing() {
+        use crate::background::programs_of;
+        let root = crate::remote::Target::parse("me@server.invalid:/srv/app").unwrap().root().expect("a runtime folder");
+        let name = || "side".to_owned();
+        let refused = || Err(tr("remote.unsupported").to_owned());
+        for op in [
+            Op::Merge(name()),
+            Op::MergeCommit { commit: name(), name: name(), message: name() },
+            Op::Rebase(name()),
+            Op::CherryPick { hash: name(), merge: false },
+            Op::Revert { hash: name(), merge: false },
+            Op::Pull(PullMode::Merge),
+            Op::Pull(PullMode::Rebase),
+            Op::Pop,
+        ] {
+            assert_eq!(programs_of(|| run(&root, &op).0), (refused(), Vec::new()), "{op:?}");
+            assert_eq!(check_place(Path::new("/srv/app"), &op), Ok(()), "{op:?} here");
+        }
+        assert_eq!(programs_of(|| apply(&root, "side").0), (refused(), Vec::new()));
+        for op in [Op::Pull(PullMode::FfOnly), Op::Checkout(name()), Op::Stash, Op::StashApply(name()), Op::StashPop(name())] {
+            assert_eq!(check_place(&root, &op), Ok(()), "{op:?} works there");
+        }
     }
 
     #[test]

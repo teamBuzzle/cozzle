@@ -1083,6 +1083,26 @@ mod ui_tests {
         repo.git_may_fail(&["merge", "--abort"]);
     }
 
+    #[gpui_kit::test]
+    fn what_merges_is_refused_on_a_server_with_a_notice(cx: &mut TestAppContext) {
+        use crate::git_ops::{Op, PullMode};
+        let repo = two_commits("graph-server");
+        let w = open_graph(cx, &repo);
+        let target = crate::remote::Target::parse("me@server.invalid:/srv/app").expect("a target");
+        let root = target.root().expect("a runtime folder");
+        for op in [Op::Merge("side".into()), Op::Rebase("side".into()), Op::Pull(PullMode::Merge), Op::Pop] {
+            let root = root.clone();
+            with_view(cx, &w, move |v, _, cx| {
+                // Only while the action starts: the view would ask the server for its commits.
+                let own = std::mem::replace(&mut v.root, root);
+                let ((), programs) = crate::background::programs_of(|| v.run_op(op.clone(), "an action".into(), cx));
+                v.root = own;
+                assert!(programs.is_empty() && v.busy.is_none(), "{op:?}: {programs:?}");
+                assert_eq!(v.notice.take(), Some(Err(tr("remote.unsupported").to_owned())), "{op:?}");
+            });
+        }
+    }
+
     /// Adjacent lines changed on each side: git stops, the app solves it, and undo brings the markers back.
     #[gpui_kit::test]
     fn sure_hunks_are_solved_after_a_merge_and_can_be_undone(cx: &mut TestAppContext) {

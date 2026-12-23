@@ -103,7 +103,7 @@ On Windows, ssh cannot share a connection, so each of these reads signs in by it
 - The panels read the server when you open or switch to them, after a save or a Git action, when the cozzle window comes back to the front, and otherwise every 10 seconds. Open editor tabs check for changes every 10 seconds; a tab with unsaved edits shows the changed-on-disk notice instead of reloading.
 - While the server is read, panels and editor tabs show **Loading…**. When it cannot be reached they show **Can't connect** with **Retry**; the window does not wait for the server.
 - Names from the server are only shown and opened inside the workspace folder: entries with `/`, `..` or control characters are dropped, and every path and argument is quoted for the remote shell.
-- Not on remote folders: rewording, dropping or squashing a commit in the Git graph (it says **Not available on remote folders**), language servers, renaming, deleting and creating files from the Files panel, and moving new files to the Trash when you discard them.
+- Not on remote folders: merging, rebasing, cherry-picking, reverting, **Pop** in the toolbar, pulling with merge or rebase, and rewording, dropping or squashing a commit in the Git graph (it says **Not available on remote folders**; use a terminal there), language servers, renaming, deleting and creating files from the Files panel, and moving new files to the Trash when you discard them.
 
 [^remote]: [src/remote.rs](../../src/remote.rs)
 [^files]: [src/sftp.rs](../../src/sftp.rs), [src/sftp_transfer.rs](../../src/sftp_transfer.rs), [src/sftp_view.rs](../../src/sftp_view.rs)
