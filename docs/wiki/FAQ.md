@@ -115,10 +115,12 @@ Use a new folder, because Windows doesn't let you replace the old files: cozzle 
 
 ### A saved SSH login fails on Windows without showing the server's key
 
-**Test** says "Host key verification failed" or that the server's key isn't accepted yet, and no card with the fingerprint shows, while `ssh` in a Windows terminal connects. This happens in version 0.35.1 and earlier when the path of cozzle's folder has letters other than English ones, for example a Korean user name. Windows' `ssh` can't start cozzle's sign-in helper from such a path.[^ssh-auth]
+**Test** says "Host key verification failed" or that the server's key isn't accepted yet, and no card with the fingerprint shows, while `ssh` in a Windows terminal connects. This happens in older versions when the path of cozzle's folder has letters other than English ones, for example a Korean user name. Windows' `ssh` can't start cozzle's sign-in helper from such a path.[^ssh-auth]
 
-- Update cozzle. Or quit it, unpack the zip file into a folder such as `C:\cozzle`, and start the `cozzle.exe` in it.
-- In later versions, only `cozzle ssh open --sftp` still needs such a folder. Without it, the `sftp` prompt asks for the fingerprint and the password itself. The **SFTP** button in Settings works from every folder.
+1. Update cozzle, and click **Test** again.
+2. If the card still doesn't show, quit cozzle, unpack the zip file into a folder such as `C:\cozzle`, and start the `cozzle.exe` in it.
+
+`cozzle ssh open --sftp` needs such a folder also after the update. From any other, the `sftp` prompt asks for the fingerprint and the password itself. Use the **SFTP** button in Settings instead.
 
 ### macOS asks for permissions or the Keychain again after an update
 

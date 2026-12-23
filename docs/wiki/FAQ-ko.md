@@ -115,10 +115,12 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 ### Windows에서 저장한 SSH 로그인이 서버 키를 보여 주지 않고 실패한다
 
-Windows 터미널의 `ssh`로는 접속되는데, **테스트**를 누르면 지문 카드 없이 "Host key verification failed"나 서버 키를 아직 수락하지 않았다는 글이 나와요. 0.35.1과 그 전 버전에서, cozzle 폴더 경로에 영문이 아닌 글자가 있으면 생겨요. 한글 사용자 이름이 그런 예예요. Windows의 `ssh`는 그런 경로에 있는 cozzle의 로그인 도우미를 시작하지 못해요.[^ssh-auth]
+Windows 터미널의 `ssh`로는 접속되는데, **테스트**를 누르면 지문 카드 없이 "Host key verification failed"나 서버 키를 아직 수락하지 않았다는 글이 나와요. 예전 버전에서, cozzle 폴더 경로에 영문이 아닌 글자가 있으면 생겨요. 한글 사용자 이름이 그런 예예요. Windows의 `ssh`는 그런 경로에 있는 cozzle의 로그인 도우미를 시작하지 못해요.[^ssh-auth]
 
-- cozzle을 업데이트하세요. 또는 cozzle을 끄고, zip을 `C:\cozzle` 같은 폴더에 풀어 그 안의 `cozzle.exe`를 켜세요.
-- 그다음 버전에서도 `cozzle ssh open --sftp`는 그런 폴더가 필요해요. 폴더를 옮기지 않으면 `sftp` 프롬프트가 지문과 비밀번호를 직접 물어요. 설정의 **SFTP** 단추는 어느 폴더에서나 돼요.
+1. cozzle을 업데이트하고 **테스트**를 다시 눌러요.
+2. 그래도 카드가 안 나오면 cozzle을 끄고, zip을 `C:\cozzle` 같은 폴더에 풀어 그 안의 `cozzle.exe`를 켜요.
+
+`cozzle ssh open --sftp`는 업데이트한 뒤에도 그런 폴더가 필요해요. 다른 폴더에서는 `sftp` 프롬프트가 지문과 비밀번호를 직접 물어요. 그럴 때는 설정의 **SFTP** 단추를 쓰세요.
 
 ### 업데이트 뒤 macOS가 권한이나 키체인을 다시 묻는다
 
