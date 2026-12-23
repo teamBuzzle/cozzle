@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::tr_args;
 use crate::workspace::quiet_git;
 
 pub const REF_ROOT: &str = "refs/cozzle/checkpoints";
@@ -62,8 +63,8 @@ pub struct Change {
     pub status: char,
     /// Path from the repository top.
     pub path: String,
-    /// The checkpoint has a submodule there. Checkout leaves its folder alone.
-    was_submodule: bool,
+    /// What a restore sends to the Trash to make room for this file, from the repository top (`unseen`).
+    pub unseen: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -527,11 +528,8 @@ fn diff(repo: &Repo, from: &str, to_tree: &str) -> Result<Vec<Change>, String> {
     // `:<mode before> <mode now> <hash before> <hash now> <status>`, then the path.
     while let (Some(entry), Some(path)) = (fields.next(), fields.next()) {
         if let Some(status) = entry.rsplit(' ').next().and_then(|status| status.chars().next()) {
-            out.push(Change {
-                status,
-                path: path.to_owned(),
-                was_submodule: entry.starts_with(":160000 "),
-            });
+            let unseen = unseen(&repo.top, path, status, entry.starts_with(":160000 "));
+            out.push(Change { status, path: path.to_owned(), unseen });
         }
     }
     Ok(out)
@@ -551,16 +549,36 @@ pub fn restore(
     let checkpoint = find(&repo, id)?;
     // Keep the target even when the extra checkpoint would push it past the limit.
     let before = take_kind(root, tab, "", true, limit.max(2))?.ok_or("not a Git repository")?;
-    let now = tree_of(&repo, &before.commit).ok_or("no snapshot")?;
-    let changed = diff(&repo, &checkpoint.commit, &now)?;
+    // It can stop half way, with files in the Trash already.
+    let undo = |error: String| tr_args("app.checkpoints.failed_undo", &[("error", &error), ("id", &before.id)]);
+    let files = put_back(&repo, &checkpoint, &before, trash).map_err(undo)?;
+    Ok(Restored {
+        files,
+        committed_since: head(&repo) != checkpoint.head,
+        before,
+    })
+}
+
+/// Makes the files those of `checkpoint`, where `before` has the ones of now. Gives how many changed.
+fn put_back(
+    repo: &Repo,
+    checkpoint: &Checkpoint,
+    before: &Checkpoint,
+    trash: impl Fn(&Path) -> Result<(), String>,
+) -> Result<usize, String> {
+    let now = tree_of(repo, &before.commit).ok_or("no snapshot")?;
+    let changed = diff(repo, &checkpoint.commit, &now)?;
     let (new, old): (Vec<_>, Vec<_>) = changed.iter().partition(|change| change.status == 'A');
-    // First, because a new file can be an old one under a name in other letters.
     for change in new {
         trash(&repo.top.join(&change.path))?;
     }
     let mut back = Vec::new();
     for change in old {
-        if let Some(path) = unseen(&repo.top, change) {
+        // Gone by now when it stood in the way of an earlier file too, or was a new file: also one that is an old one
+        // under a name in other letters.
+        if let Some(path) = change.unseen.as_ref().map(|path| repo.top.join(path))
+            && std::fs::symlink_metadata(&path).is_ok()
+        {
             trash(&path)?;
         }
         back.extend_from_slice(change.path.as_bytes());
@@ -581,29 +599,26 @@ pub fn restore(
             Some(&back),
         )?;
     }
-    Ok(Restored {
-        files: changed.len(),
-        committed_since: head(&repo) != checkpoint.head,
-        before,
-    })
+    Ok(changed.len())
 }
 
-/// What is on the disk where checkout would write the file of `change`, although the snapshot of now does not have
-/// it: a file that Git ignores by now or that grew past `MAX_FILE`, or a folder with such files.
-fn unseen(top: &Path, change: &Change) -> Option<PathBuf> {
-    if change.was_submodule || !matches!(change.status, 'D' | 'T') {
+/// What is on the disk where checkout would write `path`, although the snapshot of now does not have it: a file that
+/// Git ignores by now or that grew past `MAX_FILE`, or a folder with such files. Looks at the disk only for a path
+/// that the snapshot lacks or has as another type. `was_submodule`: checkout leaves a folder there alone.
+fn unseen(top: &Path, path: &str, status: char, was_submodule: bool) -> Option<PathBuf> {
+    if !matches!(status, 'D' | 'T') {
         return None;
     }
-    let mut at = top.to_path_buf();
-    for part in Path::new(&change.path).components() {
+    let mut at = PathBuf::new();
+    for part in Path::new(path).components() {
         at.push(part);
-        let is_folder = std::fs::symlink_metadata(&at).ok()?.is_dir();
+        let is_folder = std::fs::symlink_metadata(top.join(&at)).ok()?.is_dir();
         if !is_folder {
             // The snapshot has a file whose type changed.
-            return (change.status == 'D').then_some(at);
+            return (status == 'D').then_some(at);
         }
     }
-    Some(at)
+    (!was_submodule).then_some(at)
 }
 
 #[cfg(test)]
@@ -768,6 +783,58 @@ mod tests {
         assert_eq!(fs::read_to_string(bin.join("box/deep.txt")).unwrap(), "inner\n");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&bin);
+    }
+
+    /// Checkout deletes a file to make the folder of a submodule.
+    #[test]
+    fn a_restore_sends_a_file_in_the_place_of_a_submodule_to_the_trash() {
+        let (library, dir) = (repo_dir("library-file"), repo_dir("submodule-file"));
+        let from = library.to_str().unwrap();
+        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
+        sh(&dir, &["commit", "-qm", "sub"]);
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        sh(&dir, &["rm", "-q", "--cached", "sub"]);
+        fs::remove_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join(".gitignore"), "ignored.txt\nsub\n").unwrap();
+        fs::write(dir.join("sub"), "mine\n").unwrap();
+        let kept = std::cell::RefCell::new(Vec::new());
+        restore(&dir, &c.id, "a1", 50, |path| {
+            kept.borrow_mut().push(fs::read_to_string(path).map_err(|e| e.to_string())?);
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(*kept.borrow(), ["mine\n"]);
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Files are in the Trash by then, and the checkpoint of before is the way back.
+    #[test]
+    fn a_restore_that_stops_half_way_names_the_checkpoint_that_undoes_it() {
+        let dir = repo_dir("half");
+        fs::write(dir.join("notes.txt"), "early\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        fs::write(dir.join(".gitignore"), "ignored.txt\nnotes.txt\n").unwrap();
+        fs::write(dir.join("notes.txt"), "typed later\n").unwrap();
+        fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        for name in ["new1.txt", "new2.txt"] {
+            fs::write(dir.join(name), "new\n").unwrap();
+        }
+        let error = restore(&dir, &c.id, "a1", 50, |path| {
+            if path.ends_with("new2.txt") {
+                return Err("the Trash is full".into());
+            }
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap_err();
+        let before = list(&dir).into_iter().find(|c| c.before_restore).unwrap();
+        assert!(error.contains("the Trash is full") && error.contains(&before.id), "{error}");
+        let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!([text("notes.txt"), text("a.txt"), text("new2.txt")], ["typed later\n", "agent\n", "new\n"]);
+        restore(&dir, &before.id, "a1", 50, |path| Err(format!("{} stays", path.display()))).unwrap();
+        assert_eq!([text("notes.txt"), text("a.txt"), text("new1.txt")], ["typed later\n", "agent\n", "new\n"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Git no longer lists the submodule, but its folder is still there with changes of its own.

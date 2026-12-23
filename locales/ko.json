@@ -136,6 +136,8 @@
   "app.checkpoints.restored_commits": "파일 {n}개를 되돌렸어요. 커밋은 그대로예요",
   "app.checkpoints.no_changes": "변경 없음",
   "app.checkpoints.failed": "파일을 되돌리지 못했어요",
+  "app.checkpoints.failed_undo": "{error} · 원래대로 하려면 체크포인트 {id}(으)로 되돌리세요",
+  "app.checkpoints.to_trash": "되돌리면 휴지통으로 가요: {path}",
   "app.checkpoints.missed": "이번 차례는 체크포인트가 없어요",
   "app.checkpoints.earlier": "이전 세션",
   "app.files.cut": "잘라내기",
