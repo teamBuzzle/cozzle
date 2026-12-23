@@ -5,6 +5,7 @@ use serde_json::json;
 use super::approval::Caller;
 use super::cli_git::{Push, rev};
 use super::commands::{Answer, Args};
+use super::github_view::repo_at;
 use super::*;
 use crate::github::{self as gh, Pr, PrState};
 
@@ -43,16 +44,13 @@ impl CozzleApp {
         if args.words.len() != 2 || (create == title.is_empty()) {
             return Answer::Now(Err(PR.into()));
         }
-        let (root, branch) = match self.caller_repo(me, cx) {
-            Ok(found) => found,
-            Err(error) => return Answer::Now(Err(error)),
-        };
+        let dir = self.caller_dir(me, cx);
         let caller = Caller::now(self.caller_id(me));
         let agent = self.asker(caller.tab(), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let (at, on) = (root.clone(), branch.clone());
             let found = cx
                 .background_spawn(async move {
+                    let (at, on) = repo_at(&dir)?;
                     let (_, slug) = gh::resolve(&at, &on).ok_or_else(|| tr("github.no_repo").to_owned())?;
                     let status = gh::fetch_status(&slug, &on)?;
                     let open = status.pr.filter(|pr| matches!(pr.state, PrState::Open | PrState::Draft));
@@ -78,10 +76,11 @@ impl CozzleApp {
                     }
                     let base = Some(base).filter(|b| !b.is_empty()).or(status.default_branch);
                     let base = base.ok_or("pass --base <branch>")?;
-                    Ok::<_, String>((slug, open, status.merge, base, rev(&at, "HEAD")?, push))
+                    let head = rev(&at, "HEAD")?;
+                    Ok::<_, String>((at, on, slug, open, status.merge, base, head, push))
                 })
                 .await;
-            let (slug, open, method, base, head, push) = match found {
+            let (root, branch, slug, open, method, base, head, push) = match found {
                 Ok(found) => found,
                 Err(error) => {
                     reply.try_send(Err(error)).ok();

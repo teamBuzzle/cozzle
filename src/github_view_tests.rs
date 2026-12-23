@@ -525,6 +525,21 @@ fn cozzle_issue_lists_and_starts_from_gh(cx: &mut TestAppContext) {
     assert!(app.command(cx, None, &["issue", "bogus"]).is_err());
 }
 
+/// Git looks for the repository and its remote first, which can take long on a slow disk.
+#[gpui_kit::test]
+fn the_window_does_not_wait_for_pr_and_issue_commands(cx: &mut TestAppContext) {
+    let repo = repo("gh-cli-wait");
+    let _fake = FakeCli::new("gh-cli-wait", json!({"rules": [rule(&["graphql"], status_text_none())]}));
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let queue = app.command_in_background(cx, None, &["issue", "queue"]);
+    assert_eq!(queue, Ok(json!({ "starting": [], "running": [], "waiting": [], "done": [] })));
+    repo.git(&["checkout", "-q", "--detach"]);
+    for args in [["pr", "status"], ["pr", "merge"], ["issue", "list"]] {
+        let refused = app.command_in_background(cx, None, &args);
+        assert_eq!(refused, Err(tr("github.no_branch").to_owned()), "{args:?}");
+    }
+}
+
 /// The agent starts after the command: once `gh` answered, or once a slot is free.
 #[gpui_kit::test]
 fn the_audit_log_names_who_asked_for_an_issue(cx: &mut TestAppContext) {

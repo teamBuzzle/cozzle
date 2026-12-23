@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use serde_json::{Value, json};
 
 use super::approval::{Caller, record_for};
+use super::commands::Answer;
 use super::scm_view::{DiffView, Group};
 use super::*;
 use crate::github::{self as gh, CheckState, PrState, Refresh};
@@ -1427,51 +1428,43 @@ impl CozzleApp {
 
     // ---------- `cozzle pr` and `cozzle issue` ----------
 
-    pub(super) fn caller_repo(&self, caller: Option<(usize, usize)>, cx: &App) -> Result<(PathBuf, String), String> {
-        let w = caller.map_or(self.active_workspace, |(w, _)| w);
-        let cwd = caller
-            .and_then(|(w, t)| {
-                let tab = self.workspaces[w].tabs.get(t)?;
-                Some(
-                    tab.terminal
-                        .as_ref()
-                        .and_then(|term| term.read(cx).cwd().map(Path::to_path_buf))
-                        .unwrap_or_else(|| tab.cwd.clone()),
-                )
-            })
-            .unwrap_or_else(|| self.workspaces[w].root.clone());
-        let root = ws_git::repo_top(&cwd).ok_or_else(|| tr("worktree.error.no_repo").to_owned())?;
-        match ws_git::head_branch(&root) {
-            Some((branch, false)) => Ok((root, branch)),
-            _ => Err(tr("github.no_branch").into()),
-        }
+    /// The folder a command is about: where the terminal that called is, or the workspace in view.
+    pub(super) fn caller_dir(&self, caller: Option<(usize, usize)>, cx: &App) -> PathBuf {
+        let ws = &self.workspaces[self.caller_workspace(caller)];
+        let tab = caller.and_then(|(_, t)| ws.tabs.get(t));
+        let cwd = tab.map(|tab| {
+            let shell = tab.terminal.as_ref().and_then(|term| term.read(cx).cwd().map(Path::to_path_buf));
+            shell.unwrap_or_else(|| tab.cwd.clone())
+        });
+        cwd.unwrap_or_else(|| ws.root.clone())
     }
 
+    /// `cozzle pr status|checks|comments`. Git and `gh` run in the background.
     pub(super) fn pr_command(
         &mut self,
         args: &commands::Args,
         caller: Option<(usize, usize)>,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
-    ) -> Result<Option<Value>, String> {
-        let (root, branch) = self.caller_repo(caller, cx)?;
+    ) -> Answer {
+        let dir = self.caller_dir(caller, cx);
         // A status the panel read within the poll gap is answered without a request.
-        let cached = self
-            .github
-            .prs
-            .get(&root)
-            .filter(|e| e.branch == branch && !e.stale && e.last.is_some_and(|t| t.elapsed() < gh::POLL_GAP))
-            .and_then(|e| e.status.clone()?.ok());
+        let is_fresh = |e: &Entry| !e.stale && e.last.is_some_and(|t| t.elapsed() < gh::POLL_GAP);
+        let fresh = self.github.prs.iter().filter(|(_, e)| is_fresh(e));
+        let mut known: HashMap<PathBuf, (String, gh::Status)> = fresh
+            .filter_map(|(root, e)| Some((root.clone(), (e.branch.clone(), e.status.clone()?.ok()?))))
+            .collect();
         let what = args.word(1).unwrap_or("status").to_owned();
-        if !matches!(what.as_str(), "status" | "checks" | "comments") {
-            return Err("pr status|checks|comments|create|merge".into());
-        }
         cx.background_spawn(async move {
             let answer: Result<Value, String> = (|| {
+                let (root, branch) = repo_at(&dir)?;
+                if !matches!(what.as_str(), "status" | "checks" | "comments") {
+                    return Err("pr status|checks|comments|create|merge".into());
+                }
                 let (_, slug) = gh::resolve(&root, &branch).ok_or_else(|| tr("github.no_repo").to_owned())?;
-                let status = match cached {
-                    Some(s) => s,
-                    None => gh::fetch_status(&slug, &branch)?,
+                let status = match known.remove(&root) {
+                    Some((on, status)) if on == branch => status,
+                    _ => gh::fetch_status(&slug, &branch)?,
                 };
                 let Some(pr) = status.pr else {
                     return Ok(json!({ "branch": branch, "pr": null }));
@@ -1495,9 +1488,10 @@ impl CozzleApp {
             reply.try_send(answer).ok();
         })
         .detach();
-        Ok(None)
+        Answer::Later
     }
 
+    /// `cozzle issue list|start|queue`. Git and `gh` run in the background.
     pub(super) fn issue_command(
         &mut self,
         args: &commands::Args,
@@ -1505,50 +1499,24 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Option<Value>, String> {
-        let (root, branch) = self.caller_repo(caller, cx)?;
-        let (_, slug) = gh::resolve(&root, &branch).ok_or_else(|| tr("github.no_repo").to_owned())?;
-        let origin = worktree::origin_for(&root).unwrap_or(root);
-        match args.word(1) {
-            Some("list") => {
-                let (mine, search) = (args.has("--mine"), args.flags.get("--search").cloned().unwrap_or_default());
-                cx.background_spawn(async move {
-                    let list = gh::list_issues(&slug, mine, &search).map(|list| {
-                        Value::Array(
-                            list.iter()
-                                .map(|i| json!({ "number": i.number, "title": i.title, "url": i.url }))
-                                .collect(),
-                        )
-                    });
-                    reply.try_send(list).ok();
-                })
-                .detach();
-                Ok(None)
-            }
-            Some("queue") => Ok(Some(json!({
-                "starting": self.github.queue.starting.iter().map(|i| i.number).collect::<Vec<_>>(),
-                "running": self.github.queue.running.iter().map(|r| json!({ "issue": r.issue.number, "tab": r.tab })).collect::<Vec<_>>(),
-                "waiting": self.github.queue.waiting.iter().map(|i| i.number).collect::<Vec<_>>(),
-                "done": self.github.queue.done.iter().map(|(i, _)| i.number).collect::<Vec<_>>(),
-            }))),
-            Some("start") => {
-                let n: u64 = args
-                    .word(2)
-                    .and_then(|w| w.trim_start_matches('#').parse().ok())
-                    .ok_or("issue start <number>")?;
-                let by = Caller::now(self.caller_id(caller));
-                cx.spawn_in(window, async move |this, cx| {
-                    let found = cx.background_spawn(async move { gh::view_issue(&slug, n) }).await;
-                    let asked = match found {
-                        Err(error) => Err(error),
-                        Ok(issue) => this
-                            .update_in(cx, |this, window, cx| {
-                                this.start_issue(gh::Issue { origin, ..issue }, Some(by), window, cx)?;
-                                Ok(this.github.launches.get(&n).cloned())
-                            })
-                            .unwrap_or_else(|_| Err(tr("github.failed").into())),
-                    };
-                    let answer = match asked {
+    ) -> Answer {
+        let (args, dir) = (args.clone(), self.caller_dir(caller, cx));
+        let by = Caller::now(self.caller_id(caller));
+        let found = cx.background_spawn(async move { read_issues(&args, &dir) });
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = |_| tr("github.failed").to_owned();
+            let answer = match found.await {
+                Err(error) => Err(error),
+                Ok(Found::List(list)) => Ok(list),
+                Ok(Found::Queue) => this.update(cx, |this, _| this.queue_json()).map_err(failed),
+                Ok(Found::Start(n, issue)) => {
+                    let asked: Result<_, String> = this
+                        .update_in(cx, |this, window, cx| {
+                            this.start_issue(issue, Some(by), window, cx)?;
+                            Ok(this.github.launches.get(&n).cloned())
+                        })
+                        .unwrap_or_else(|_| Err(tr("github.failed").into()));
+                    match asked {
                         Err(error) => Err(error),
                         Ok(launch) => {
                             // Without one, it waits for a free slot.
@@ -1559,16 +1527,66 @@ impl CozzleApp {
                                 let tab = this.github.queue.running.iter().find(|r| r.issue.number == n).map(|r| r.tab);
                                 json!({ "issue": n, "started": tab.is_some(), "tab": tab })
                             })
-                            .map_err(|_| tr("github.failed").to_owned())
+                            .map_err(failed)
                         }
-                    };
-                    reply.try_send(answer).ok();
-                })
-                .detach();
-                Ok(None)
-            }
-            _ => Err("issue list [--mine] [--search <text>] | start <number> | queue".into()),
+                    }
+                }
+            };
+            reply.try_send(answer).ok();
+        })
+        .detach();
+        Answer::Later
+    }
+
+    fn queue_json(&self) -> Value {
+        let queue = &self.github.queue;
+        json!({
+            "starting": queue.starting.iter().map(|i| i.number).collect::<Vec<_>>(),
+            "running": queue.running.iter().map(|r| json!({ "issue": r.issue.number, "tab": r.tab })).collect::<Vec<_>>(),
+            "waiting": queue.waiting.iter().map(|i| i.number).collect::<Vec<_>>(),
+            "done": queue.done.iter().map(|(i, _)| i.number).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The repository that holds `dir`, and the branch it is on. Runs git.
+pub(super) fn repo_at(dir: &Path) -> Result<(PathBuf, String), String> {
+    let root = ws_git::repo_top(dir).ok_or_else(|| tr("worktree.error.no_repo").to_owned())?;
+    match ws_git::head_branch(&root) {
+        Some((branch, false)) => Ok((root, branch)),
+        _ => Err(tr("github.no_branch").into()),
+    }
+}
+
+/// What git and `gh` told an `issue` command.
+enum Found {
+    List(Value),
+    /// The window knows the queue.
+    Queue,
+    /// The number that was asked for, and the issue to start.
+    Start(u64, gh::Issue),
+}
+
+/// Runs git and `gh` for `issue_command`, called in `dir`.
+fn read_issues(args: &commands::Args, dir: &Path) -> Result<Found, String> {
+    let (root, branch) = repo_at(dir)?;
+    let (_, slug) = gh::resolve(&root, &branch).ok_or_else(|| tr("github.no_repo").to_owned())?;
+    match args.word(1) {
+        Some("list") => {
+            let search = args.flags.get("--search").map_or("", String::as_str);
+            let list = gh::list_issues(&slug, args.has("--mine"), search)?;
+            let entry = |i: &gh::Issue| json!({ "number": i.number, "title": i.title, "url": i.url });
+            Ok(Found::List(list.iter().map(entry).collect()))
         }
+        Some("queue") => Ok(Found::Queue),
+        Some("start") => {
+            let number = args.word(2).and_then(|w| w.trim_start_matches('#').parse::<u64>().ok());
+            let n = number.ok_or("issue start <number>")?;
+            let issue = gh::view_issue(&slug, n)?;
+            let origin = worktree::origin_for(&root).unwrap_or(root);
+            Ok(Found::Start(n, gh::Issue { origin, ..issue }))
+        }
+        _ => Err("issue list [--mine] [--search <text>] | start <number> | queue".into()),
     }
 }
 
