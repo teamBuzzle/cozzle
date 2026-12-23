@@ -251,7 +251,12 @@ cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fa
 until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
 
 # (f) Without the right panel the page reaches the corner where cards show.
-if [ -n "$is_mac" ]; then send "key cmd-alt-b"; else send "key ctrl-alt-b"; fi
+if [ -n "$is_mac" ]; then
+  send "key cmd-alt-b"
+else
+  send "key ctrl-alt-b"
+  cli tab unsplit > /dev/null # In the window in front, a request of a terminal in view shows only there.
+fi
 page=$(new_page --focus)
 cli browser eval 'w = open("/child?big", "big", "width=3000,height=3000"); 1' --tab "$page" > /dev/null
 until_state "any(.tabs[]; .page.panel and .shown)" "f: a pop-up as big as its page"

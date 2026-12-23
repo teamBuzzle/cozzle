@@ -6078,6 +6078,10 @@ pub(crate) fn build_view(
         // The web view library needs the X11 backend.
         gtk::gdk::set_allowed_backends("x11");
         gtk::init().map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+        // Never popped. When a tab closes, the web view library removes the X window of its page, and gpui the one
+        // around it. They have a connection each, so the X server may see gpui's request first, and the page's window
+        // is gone before the library names it. GDK ends the app for such an error unless a trap is set.
+        gtk::gdk::error_trap_push();
     }
     let view = CONTEXTS.with_borrow_mut(|contexts| {
         let at = match contexts.iter().position(|(s, _)| s.as_deref() == session) {
