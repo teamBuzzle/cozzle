@@ -145,6 +145,11 @@ impl GraphView {
         if self.busy.is_some() {
             return;
         }
+        if let Err(error) = conflicts::check_local(&self.root) {
+            self.conflict.confirm_abort = false;
+            self.notice = Some(Err(error));
+            return cx.notify();
+        }
         self.busy = Some(label.clone());
         self.notice = None;
         self.conflict.confirm_abort = false;
@@ -244,7 +249,9 @@ impl GraphView {
             cx,
         );
         // 다시 만들 명령은 알림 대신 한 줄로 남긴다(성공 알림이 덮지 않게 뒤에서 바꾼다).
-        self.conflict.hint = Some(tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+        if self.busy.is_some() {
+            self.conflict.hint = Some(tr_args("conflicts.lockfile.hint", &[("command", &command)]));
+        }
     }
 
     fn step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -1099,6 +1106,22 @@ mod ui_tests {
                 v.root = own;
                 assert!(programs.is_empty() && v.busy.is_none(), "{op:?}: {programs:?}");
                 assert_eq!(v.notice.take(), Some(Err(tr("remote.unsupported").to_owned())), "{op:?}");
+            });
+        }
+        type Press = fn(&mut super::GraphView, &mut gpui_kit::Context<super::GraphView>);
+        let buttons: [(&str, Press); 3] = [
+            ("take a side", |v, cx| v.take("a.txt", Choice::Ours, cx)),
+            ("take the lockfile", |v, cx| v.take_lockfile("Cargo.lock", "cargo update", cx)),
+            ("undo", |v, cx| v.undo_auto("a.txt", cx)),
+        ];
+        for (name, press) in buttons {
+            let root = root.clone();
+            with_view(cx, &w, move |v, _, cx| {
+                let own = std::mem::replace(&mut v.root, root);
+                let ((), programs) = crate::background::programs_of(|| press(v, cx));
+                v.root = own;
+                assert!(programs.is_empty() && v.busy.is_none() && v.conflict.hint.is_none(), "{name}: {programs:?}");
+                assert_eq!(v.notice.take(), Some(Err(tr("remote.unsupported").to_owned())), "{name}");
             });
         }
     }

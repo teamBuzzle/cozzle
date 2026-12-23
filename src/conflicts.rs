@@ -262,8 +262,12 @@ fn merges(op: &Op) -> bool {
 /// Refuses what merges in a repository on a server: a conflict is read and settled in files on this computer. Runs
 /// nothing, so that it can be asked before anything starts.
 pub fn check_place(root: &Path, op: &Op) -> Result<(), String> {
-    let is_refused = merges(op) && crate::remote::locate(root).is_some();
-    if is_refused { Err(tr("remote.unsupported").into()) } else { Ok(()) }
+    if merges(op) { check_local(root) } else { Ok(()) }
+}
+
+/// The same for what goes on with a conflict or settles one.
+pub fn check_local(root: &Path) -> Result<(), String> {
+    if crate::remote::locate(root).is_some() { Err(tr("remote.unsupported").into()) } else { Ok(()) }
 }
 
 /// 그래프의 동작을 돌린다. 합치는 동작이면 위 설정을 붙이고, 멈추면 확실한 덩어리를 저절로 푼다.

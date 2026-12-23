@@ -784,9 +784,12 @@ impl CozzleApp {
             Ok(job) => job,
             Err(error) => return Answer::Now(Err(error)),
         };
-        if let Job::Op(op) = &job
-            && let Err(error) = conflicts::check_place(&ws, op)
-        {
+        let place = match &job {
+            Job::Op(op) => conflicts::check_place(&ws, op),
+            Job::Step(_) | Job::Take(..) | Job::Resolved(_) => conflicts::check_local(&ws),
+            _ => Ok(()),
+        };
+        if let Err(error) = place {
             return Answer::Now(Err(error));
         }
         let caller = Caller::now(self.caller_id(me));
@@ -1254,7 +1257,7 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
-    fn what_merges_is_refused_on_a_server_before_the_card(cx: &mut TestAppContext) {
+    fn what_merges_or_settles_is_refused_on_a_server_before_the_card(cx: &mut TestAppContext) {
         let (_repo, app, tab) = open(cx, "cli-git-server");
         let target = crate::remote::Target::parse("me@server.invalid:/srv/app").expect("a target");
         let root = target.root().expect("a runtime folder");
@@ -1266,6 +1269,11 @@ mod ui_tests {
             "git stash pop",
             "git pull --mode merge",
             "git pull --mode rebase",
+            "git continue",
+            "git skip",
+            "git abort",
+            "git resolve a.txt --with ours",
+            "git resolved a.txt",
             "worktree merge side",
         ] {
             let (tx, rx) = smol::channel::unbounded();
