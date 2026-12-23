@@ -482,6 +482,8 @@ pub struct CozzleApp {
     /// 에이전트가 일하는 동안 잠자기를 막는 프로세스와, 일이 멈춘 때(멈춘 뒤 잠시 더 둔다).
     awake: Option<std::process::Child>,
     awake_idle: Option<std::time::Instant>,
+    /// The organization's policy is being read again.
+    policy_reading: bool,
     /// 끝내는 중. 셸이 끝나도 탭을 닫지 않아 저장 세션에 남는다.
     quitting: bool,
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
@@ -954,6 +956,7 @@ impl CozzleApp {
             ipc_env: Vec::new(),
             awake: None,
             awake_idle: None,
+            policy_reading: false,
             quitting: false,
             close_prompt: None,
             close_asks: 0,
@@ -1166,12 +1169,7 @@ impl CozzleApp {
             this.window_active = window.is_window_active();
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
-                // IT may have pushed a new policy while the app was in the background.
-                let before = crate::policy::current();
-                if crate::policy::reload() != before {
-                    crate::extensions::apply_policy();
-                    this.apply_settings(cx);
-                }
+                this.reread_policy(cx);
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
@@ -1276,6 +1274,28 @@ impl CozzleApp {
                 crate::session::clear_restore();
             }
         });
+    }
+
+    /// IT may have pushed a new policy while the app was in the background. Until it is read, the last known one
+    /// counts.
+    fn reread_policy(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.policy_reading, true) {
+            return;
+        }
+        let before = crate::policy::current();
+        let read = cx.background_spawn(async { crate::policy::reload() });
+        cx.spawn(async move |this, cx| {
+            let policy = read.await;
+            this.update(cx, |this, cx| {
+                this.policy_reading = false;
+                if policy != before {
+                    crate::extensions::apply_policy();
+                    this.apply_settings(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 에이전트 구성을 보고 있는 동안 몇 초마다 다시 읽는다. 워크스페이스를 바꿔도 따라간다.

@@ -214,42 +214,66 @@ pub fn current() -> Arc<Policy> {
     reload()
 }
 
-/// Reads the policy again (at startup and when the app becomes active). Cheap: a few lookups.
+/// Reads the policy again (at startup and when the app becomes active). Windows runs a program for it, so once
+/// the window is open this belongs in the background. When it cannot be read, the last known one stays in force.
 pub fn reload() -> Arc<Policy> {
-    let (policy, dropped) = Policy::from_json(&read());
+    let read = read_store();
+    let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    if let (None, Some(last)) = (&read, current.as_ref()) {
+        return last.clone();
+    }
+    let (policy, dropped) = Policy::from_json(&read.unwrap_or_default());
     if !dropped.is_empty() {
         eprintln!("cozzle: ignored policy keys: {}", dropped.join(", "));
     }
     let policy = Arc::new(policy);
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(policy.clone());
+    *current = Some(policy.clone());
     policy
 }
 
+/// What a test reads instead of this computer's policy. Every test of a process shares it, so only a test with a
+/// process of its own (`test_home::isolated`) sets it.
+#[cfg(test)]
+pub static TEST_STORE: std::sync::Mutex<Option<fn() -> Option<Value>>> = std::sync::Mutex::new(None);
+
+fn read_store() -> Option<Value> {
+    #[cfg(test)]
+    if let Some(read) = *TEST_STORE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return read();
+    }
+    read()
+}
+
+/// What the platform holds, Null without a policy. None: it could not be read.
 #[cfg(target_os = "macos")]
-fn read() -> Value {
-    mac::read()
+fn read() -> Option<Value> {
+    Some(mac::read())
 }
 
 #[cfg(target_os = "linux")]
-fn read() -> Value {
-    linux_read(std::path::Path::new(LINUX_FILE))
+fn read() -> Option<Value> {
+    Some(linux_read(std::path::Path::new(LINUX_FILE)))
 }
 
 #[cfg(windows)]
-fn read() -> Value {
+fn read() -> Option<Value> {
+    /// How `reg` ends when the key is not there.
+    const NO_KEY: i32 = 1;
     let reg = std::env::var_os("SystemRoot")
         .map_or_else(|| PathBuf::from("reg.exe"), |r| PathBuf::from(r).join(r"System32\reg.exe"));
     let mut command = crate::background::command(reg);
     command.args(["query", WINDOWS_KEY]);
-    match command.output() {
-        Ok(out) if out.status.success() => parse_reg(&String::from_utf8_lossy(&out.stdout)),
-        _ => Value::Null,
+    let out = command.output().ok()?;
+    match out.status.code() {
+        Some(0) => Some(parse_reg(&String::from_utf8_lossy(&out.stdout))),
+        Some(NO_KEY) => Some(Value::Null),
+        _ => None,
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn read() -> Value {
-    Value::Null
+fn read() -> Option<Value> {
+    Some(Value::Null)
 }
 
 /// Output of `reg query <key>`: `    name    REG_TYPE    data` lines. Multi-strings show `\0` between items.
@@ -425,6 +449,22 @@ mod tests {
         let (_, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": false }));
         assert_eq!(dropped, ["agentLoginConfirm"]);
         assert_eq!(Policy::default().fan_out_max(4), 4);
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_again_stays_in_force() {
+        let test = concat!(module_path!(), "::a_policy_that_cannot_be_read_again_stays_in_force");
+        if crate::test_home::isolated(test).is_none() {
+            return;
+        }
+        let read_as = |read: fn() -> Option<Value>| *TEST_STORE.lock().expect("no test panicked") = Some(read);
+        read_as(|| Some(json!({ "designMode": false })));
+        assert!(!current().design_mode(), "the first read comes before the first answer");
+        read_as(|| None);
+        assert!(!reload().design_mode() && !current().design_mode());
+        // The organization took it back.
+        read_as(|| Some(Value::Null));
+        assert!(reload().design_mode() && current().design_mode());
     }
 
     #[test]

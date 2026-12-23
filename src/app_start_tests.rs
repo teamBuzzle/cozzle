@@ -333,6 +333,49 @@ fn unsaved_texts_of_two_apps_that_quit_together_all_come_back_until_saved(cx: &m
     assert!(!test_ui::config_dir().join("restore.json").exists());
 }
 
+/// On Windows a program reads the policy each time the window comes back, and it can hang.
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn the_window_does_not_wait_for_the_policy(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gpui_kit::AppContext as _;
+
+    let Some(home) =
+        crate::test_home::isolated(concat!(module_path!(), "::the_window_does_not_wait_for_the_policy"))
+    else {
+        return;
+    };
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let read_as = |read: fn() -> Option<serde_json::Value>| {
+        *crate::policy::TEST_STORE.lock().expect("no test panicked") = Some(read);
+    };
+    read_as(|| Some(serde_json::json!({ "designMode": false })));
+    let app = open_started(cx, &[&folder(&home, "work")]);
+    assert!(!crate::policy::current().design_mode());
+    read_as(|| {
+        READS.fetch_add(1, Ordering::Relaxed);
+        Some(serde_json::json!({ "remoteWorkspaces": false }))
+    });
+    gpui_kit::VisualTestContext::from_window(app.window, cx).deactivate_window();
+    cx.update_window(app.window, |_, window, _| window.activate_window()).expect("window is open");
+    // One step at a time, up to the one that tells the window.
+    let start = std::time::Instant::now();
+    while !app.read(cx, |a, _| a.policy_reading) {
+        assert_eq!(READS.load(Ordering::Relaxed), 0, "the window does not wait for it");
+        assert!(start.elapsed() < test_ui::LIMIT, "the window became active");
+        cx.executor().tick();
+    }
+    assert!(!crate::policy::current().design_mode(), "the last known one counts until then");
+    // Coming back again meanwhile reads it once.
+    cx.update(|cx| app.app.update(cx, |a, cx| a.reread_policy(cx)));
+    test_ui::settle(cx, app.window);
+    let policy = crate::policy::current();
+    assert!(policy.design_mode() && !policy.remote_workspaces());
+    assert_eq!(READS.load(Ordering::Relaxed), 1);
+    assert!(!app.read(cx, |a, _| a.policy_reading));
+}
+
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
 // store and ends a test process; elsewhere that step does nothing.
 #[cfg(target_os = "linux")]
