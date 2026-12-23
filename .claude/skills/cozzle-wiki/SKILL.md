@@ -56,7 +56,8 @@ The Korean page says the same thing as the English page, in natural Korean, not 
 2. Run `python3 .claude/skills/cozzle-wiki/scripts/publish.py docs/wiki <wiki-checkout>`, first with `--dry-run` to see what it writes and deletes. The script:
    - drops the frontmatter, names each Korean page after its `title`, skips `index.md` and `log.md`,
    - rewrites page links and relative links to repository files,
+   - drops footnote markers, lists the footnotes under **Sources** (**출처**) at the page end: GitHub wiki has no footnotes. Keep each footnote on one line,
    - deletes wiki pages that the bundle no longer produces,
    - stops with an error when a link points to a page that is not in the bundle or outside the repository, or when two pages would get the same name.
 3. Commit in the wiki checkout with a short message. Push only when the user has asked for the wiki to be published, because the wiki is public as soon as it is pushed.
-4. After the push, open the wiki in a browser. Check: no frontmatter text, Korean titles on Korean pages, language line and sidebar links work.
+4. After the push, open the wiki in a browser. Check: no frontmatter text, no `[^` in the text, Korean titles on Korean pages, language line and sidebar links work.
