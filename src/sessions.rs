@@ -711,6 +711,16 @@ fn codex_interactive(meta: &Value) -> bool {
     payload["source"] != "exec" && payload["originator"] != "codex_exec"
 }
 
+/// Tells a Codex sub-agent's own lines from the parent's conversation, which Codex copies in front
+/// of them and marks in the first line (`meta`). Without that mark every line is its own.
+pub fn codex_own(meta: &Value) -> impl Fn(&Value) -> bool {
+    let start = meta
+        .pointer("/payload/subagent_history_start_ordinal")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    move |line| line["ordinal"].as_u64().is_none_or(|at| at >= start)
+}
+
 fn meta_cwd(meta: &Value) -> Option<PathBuf> {
     meta.pointer("/payload/cwd")?.as_str().map(PathBuf::from)
 }
@@ -747,7 +757,7 @@ fn read_codex(path: &Path, roots: &[PathBuf], names: &HashMap<String, String>) -
     // Counting messages reads (and decompresses) the whole record, so do it once per file version.
     // ponytail: the cache keeps one entry per record ever listed; prune it if that ever matters.
     static SCANNED: VersionCache<(Option<String>, usize)> = VersionCache::new();
-    let (first, messages) = SCANNED.get(path, &file, || codex_messages(lines));
+    let (first, messages) = SCANNED.get(path, &file, || codex_messages(lines.filter(codex_own(&meta))));
     let title = names.get(&id).cloned().or(first);
     Some(Session {
         agent: crate::agent_cli::CODEX,
@@ -1015,10 +1025,12 @@ mod tests {
             let _ = fs::remove_dir_all(path.parent().unwrap());
         }
         // A Codex sub-agent rollout has a structured `source`; it is still an interactive record.
-        let sub = fixtures::json_lines(
-            "codex/subagent/rollout-2026-11-30T09-02-00-019a0b1d-0000-7000-8000-00000000a001.jsonl",
-        );
+        let sub_agent = "codex/subagent/rollout-2026-11-30T09-02-00-019a0b1d-0000-7000-8000-00000000a001.jsonl";
+        let sub = fixtures::json_lines(sub_agent);
         assert!(codex_interactive(&sub[0]));
+        // The parent's request in it must not list the parent's session a second time.
+        let sub = read_codex(&fixtures::path(sub_agent), &[root.to_path_buf()], &HashMap::new());
+        assert!(sub.is_none());
     }
 
     /// Contract: `<config>/sessions/<pid>.json` gives the session id, folder and start time.
