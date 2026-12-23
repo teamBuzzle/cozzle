@@ -4970,6 +4970,9 @@ impl CozzleApp {
             if remote.is_some() || is_login_terminal {
                 options = options.with_cwd(WorkingDirectory::Home);
             }
+            if let Some(dir) = launch.cwd {
+                options = options.with_cwd(WorkingDirectory::Path(dir));
+            }
         } else if let Some(shell) = shell {
             options = options.with_program(shell, shell_args.split_whitespace());
         }

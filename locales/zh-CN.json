@@ -1559,6 +1559,7 @@
   "ssh.note.key_changed": "服务器密钥或登录已更改。如果这是预期的更改，请编辑登录并忘记主机密钥",
   "ssh.note.no_key": "无法记住服务器密钥，因此不使用已保存的密码",
   "ssh.note.old_ssh": "使用已保存的密码需要 OpenSSH 8.5 或更高版本",
+  "ssh.note.sftp_folder": "cozzle 文件夹的路径中有 Windows 的 SSH 在此无法读取的字符，因此不使用已保存的密码。请改为在设置中用 SFTP 打开服务器",
   "ssh.note.host_key_config": "SSH 配置以其他方式检查此主机的密钥，因此不使用已保存的密码",
   "ssh.note.key_kind": "SSH 配置不允许这种主机密钥",
   "ssh.note.proxy_command": "SSH 配置对此主机使用 ProxyCommand，因此不使用已保存的密码",

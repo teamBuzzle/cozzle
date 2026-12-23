@@ -252,10 +252,10 @@ cozzle tab new --container claude|codex   # agent in isolated container on this 
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
 cozzle tab unsplit                        # merge all panes into one; tabs stay open
 cozzle tab run <id|self> <command>        # type and press Enter; --options after the command's first word (or after --) belong to the command
-cozzle tab send <id|self> <text> [--enter] # type without Enter
+cozzle tab send <id|self> <text> [--enter] # type without Enter; run, send and clear fail when the terminal is not running
 cozzle tab send <id|self> --keys <key>... # enter, tab, esc, backspace, space, up, down, left, right, home, end, pageup, pagedown, delete, ctrl-a..ctrl-z
 cozzle tab clear <id|self>                # Ctrl+L (clears the screen at a shell prompt)
-cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; editor tab: file, dirty, text incl. unsaved edits
+cozzle tab read <id|self> [--lines 40] [--scrollback] [--until <regex> [--timeout 10000]]  # terminal screen text; --scrollback reads above the screen; --until waits for a match ((?m)^ anchors a line) and fails with the screen on timeout; tab out of view: read at its end; tab in view: as the user sees it; editor tab: file, dirty, text incl. unsaved edits
 cozzle tab status <id|self>               # tab list fields plus program, agent, agent_state, input (allowed|ask|blocked), file, dirty, url; macOS terminal: input_method (state of text input, for Korean or other composed text that does not arrive)
 cozzle tab cwd <id|self>                  # the shell's current folder
 cozzle tab input-log <id|self>            # only when user asks (unexpected letters in terminal); asks user, also for your own tab; writes record of tab's last 200 inputs, prints file path; times, source, rough sizes, flags, no text, no key names

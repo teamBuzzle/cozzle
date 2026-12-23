@@ -47,6 +47,7 @@ tmp = tempfile.mkdtemp(prefix="cz", dir=os.path.join(os.environ["LOCALAPPDATA"],
 P = lambda *a: os.path.join(tmp, *a)
 fails, leaks, app, me = [], [], None, ""  # me: which cozzle the functions below talk to
 counter = iter(range(1, 10**6))
+moved = {}  # variables that `korean_folder` gives the app and its CLI another value
 
 
 def hide(text):
@@ -149,6 +150,7 @@ def base_env():
     env.update(HOME=P("home" + me), USERPROFILE=P("home" + me), LOCALAPPDATA=P("local"), APPDATA=P("roaming"),
                XDG_RUNTIME_DIR=P("run" + me), COZZLE_TEST_INPUT=P("input" + me), COZZLE_SSH_CONFIG=P("sshconfig"),
                COZZLE_UPDATE_URL="http://127.0.0.1:1/none", RUST_BACKTRACE="1")
+    env.update(moved)
     return env
 
 
@@ -211,11 +213,17 @@ def pending():
     return {ask["seq"] for ask in dump()["asks"]["pending"]}
 
 
+def card_title():
+    "The title of the approval card in view: of all that wait, the oldest."
+    return next((ask["tool"] for ask in dump()["asks"]["pending"] if ask["card"]), "")
+
+
 def card(choice, expect):
     "Answers the approval card, which must say `expect`."
     until(lambda: button(choice), "card " + expect)
-    text = json.dumps(dump()["asks"], ensure_ascii=False)
-    assert expect in text, (expect, text[:800])
+    # Another card on top would get the click.
+    title = card_title()
+    assert expect in title, (expect, title)
     before = pending()
     at = button(choice)
     x, y = int(at["x"] + at["w"] / 2), int(at["y"] + at["h"] / 2)
@@ -448,7 +456,7 @@ def second():
 
 
 def hidden_tab():
-    "a tab that is not on screen is read as it is now, also above the screen and while waiting for a text"
+    "a tab that is not on screen is read as it is now, also above the screen, while waiting for a text and by reads at once"
     tab = open_login("pass")
     signed_in(tab)
     status = cli("tab", "status", str(tab))
@@ -459,6 +467,14 @@ def hidden_tab():
         assert f"end{turn}" in out, (turn, out[-400:])
         above = cli("tab", "read", str(tab), "--lines", "200", "--scrollback")
         assert f"turn{turn}-line1\n" in above.replace("\r", "") and f"turn{turn}-line120" in above, (turn, above[-400:])
+    # Reads at the same time all move the view. Nothing is typed before the last one: that would move it to the end.
+    typed(tab, "for i in $(seq 1 3000); do echo row$i; done")
+    until(lambda: "row3000" in read(tab), "the long output: " + read(tab)[-600:])
+    reads = [cli("tab", "read", str(tab), "--lines", "2000", "--scrollback", wait=False) for _ in range(3)]
+    for process in reads:
+        rows = [line.strip() for line in process.communicate(timeout=120)[0].splitlines() if line.startswith("row")]
+        assert len(rows) > 1000 and rows[-1] == "row3000", (len(rows), rows[-3:])
+    assert "row3000" in read(tab), read(tab)[-600:]
 
 
 def sftp():
@@ -604,6 +620,64 @@ def restored():
     card("allow", "Sign in with the SSH login pass")
     until(lambda: count("Accepted password") > before, "sign-in: " + read(tab)[-600:])
     signed_in(tab)
+
+
+def korean_folder():
+    "with Korean letters in the paths of cozzle and its data, Test shows a new server's key and a password signs in"
+    global BIN, moved
+    # Another saved login for this address would be the same one.
+    allowed("ssh", "remove", "first-connect")
+    quit_app()
+    first, BIN = BIN, P("\ucf54\uc990 \ud3f4\ub354")
+    os.makedirs(BIN)
+    for name in ("cozzle.exe", "cozzle-cli.exe"):
+        shutil.copy(os.path.join(first, name), BIN)
+    # For the log: ssh here can't start a program by this path. Once it can, `askpass` in src/ssh_auth.rs may go.
+    env = dict(os.environ, SSH_ASKPASS=os.path.join(BIN, "cozzle-cli.exe"), SSH_ASKPASS_REQUIRE="force")
+    say("  by its path:", run(os.path.join(SSH, "ssh-keygen.exe"), "-y", "-f", P("key"), env=env).stderr.strip()[-200:])
+    # As for a user with a Korean name: the sockets and the known-hosts files of the sign-ins are in there. A path
+    # for a socket must stay short.
+    moved = {"LOCALAPPDATA": P("\ud64d\uae38\ub3d9"), "XDG_RUNTIME_DIR": ""}
+    os.makedirs(moved["LOCALAPPDATA"])
+    try:
+        start_app()
+        send(f"open-vault {P('master')}")
+        until(vault_opened, "vault")
+        # The tab of `restored` came back too. It asks before anything else can.
+        before = count("Accepted password")
+        cli("tab", "select", str(state["tab"]))
+        card("allow", "Sign in with the SSH login pass")
+        until(lambda: count("Accepted password") > before, "the restored tab signs in: " + read(state["tab"])[-600:])
+        add("korean", "127.0.0.5", secret=PASSWORD)
+        said = row_test("korean", "allow")
+        assert said == "ok", said
+        before = count("Accepted password")
+        tab = open_login("korean", "--remote-workspace")
+        until(lambda: count("Accepted password") > before, "sign-in: " + read(tab)[-600:])
+        signed_in(tab)
+        # The file list signs in on its own.
+        on_server("cz-korean.txt")
+        cli("tab", "select", str(tab))
+        until(lambda: "cz-korean.txt" in json.dumps(dump("dump-files")), "the remote file in the list", 90)
+        allowed("ssh", "ls", "korean", "~/")
+        assert os.path.isdir(os.path.join(moved["LOCALAPPDATA"], "cozzle", "pty")), os.listdir(moved["LOCALAPPDATA"])
+    except Exception as error:
+        # Said now: the restart below can fail too.
+        say("  in that folder:", repr(error)[:1500])
+        raise
+    finally:
+        # The next start tells its address only with a local terminal in front, also after a failure.
+        try:
+            quit_app()
+        except Exception as error:
+            say("  no local terminal in front:", repr(error)[:300])
+            app.kill()
+            app.wait()
+            run("taskkill", "/f", "/im", "cozzle-cli.exe")
+        BIN, moved = first, {}
+        start_app()
+        send(f"open-vault {P('master')}")
+        until(vault_opened, "vault")
 
 
 def fingerprint(folder):
@@ -1170,7 +1244,7 @@ def main():
     until(vault_opened, "vault")
     state["site"] = start_site(sys.argv[1])
     for case in (first_contact, password, files, locked_files, second, hidden_tab, sftp, files_tab, wrong_password, sftp_only, key, changed_key, browser_login, page_loads, closed_tab, save_bar, named_session, second_app, restart, restored,
-                 forged_extension, blocking_rules, changed_while_closed, session_cookies):
+                 korean_folder, forged_extension, blocking_rules, changed_while_closed, session_cookies):
         try:
             case()
             say("ok  ", case.__name__, "-", case.__doc__)

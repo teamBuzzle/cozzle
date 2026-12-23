@@ -14,6 +14,9 @@ sources:
   - id: usage
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/usage.rs
     title: "src/usage.rs"
+  - id: ssh-auth
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/ssh_auth.rs
+    title: "src/ssh_auth.rs"
 ---
 
 [English](FAQ.md) | 한국어
@@ -110,6 +113,13 @@ rm -r ~/.cache/cozzle/avatars-v2
 
 쓰던 폴더의 파일은 Windows가 바꾸지 못하게 막아서 새 폴더가 필요해요. cozzle을 꺼도 예전 `cozzle-cli.exe`가 뒤에서 터미널을 계속 돌리고 있기 때문이에요. 예전 폴더는 컴퓨터를 다시 켠 뒤에 지우면 돼요.
 
+### Windows에서 저장한 SSH 로그인이 서버 키를 보여 주지 않고 실패한다
+
+Windows 터미널의 `ssh`로는 접속되는데, **테스트**를 누르면 지문 카드 없이 "Host key verification failed"나 서버 키를 아직 수락하지 않았다는 글이 나와요. 0.35.1과 그 전 버전에서, cozzle 폴더 경로에 영문이 아닌 글자가 있으면 생겨요. 한글 사용자 이름이 그런 예예요. Windows의 `ssh`는 그런 경로에 있는 cozzle의 로그인 도우미를 시작하지 못해요.[^ssh-auth]
+
+- cozzle을 업데이트하세요. 또는 cozzle을 끄고, zip을 `C:\cozzle` 같은 폴더에 풀어 그 안의 `cozzle.exe`를 켜세요.
+- 그다음 버전에서도 `cozzle ssh open --sftp`는 그런 폴더가 필요해요. 폴더를 옮기지 않으면 `sftp` 프롬프트가 지문과 비밀번호를 직접 물어요. 설정의 **SFTP** 단추는 어느 폴더에서나 돼요.
+
 ### 업데이트 뒤 macOS가 권한이나 키체인을 다시 묻는다
 
 macOS는 개인정보 권한(파일·폴더, 카메라, 마이크 등)과 키체인 접근을 앱의 코드 서명에 묶어요. Developer ID 서명이 없는 빌드(직접 빌드했거나 애드혹 서명한 릴리스)는 업데이트할 때마다 다른 앱으로 보여요. 그래서:
@@ -165,3 +175,4 @@ macOS는 개인정보 권한(파일·폴더, 카메라, 마이크 등)과 키체
 [^extensions]: [src/extensions.rs](../../src/extensions.rs)
 [^close-prs]: [CONTRIBUTING.md](https://github.com/teamBuzzle/cozzle/blob/main/CONTRIBUTING.md): the Pull requests section lists the requirements and the review steps.
 [^usage]: [src/usage.rs](../../src/usage.rs)
+[^ssh-auth]: [src/ssh_auth.rs](../../src/ssh_auth.rs)

@@ -100,7 +100,8 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 
 터미널 탭:
 - `--keys` 이름: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a`~`ctrl-z`(`ctrl+c`도 돼요). 모르는 이름이면 실패하고 아무것도 보내지 않아요.
-- `tab read`는 화면 끝 `--lines`줄을 찍어요. `--scrollback`은 화면 위 줄까지 읽어요(탭이 위로 굴렀다 돌아와요). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패해요. 한 줄 전체는 `(?m)^…$`로 맞춰요.
+- `tab run`, `tab send`, `tab clear`는 탭의 터미널이 돌고 있지 않으면 실패해요. 이때는 아무것도 입력하지 않아요.
+- `tab read`는 화면 끝 `--lines`줄을 찍어요. `--scrollback`은 화면 위 줄까지 읽어요(탭이 위로 굴렀다 돌아와요). `--until <정규식>`은 화면이 맞을 때까지(0.2초마다, `--timeout` ms까지, 기본 10000, 최대 600000) 기다렸다 찍고, 시간이 지나면 화면을 담아 실패해요. 한 줄 전체는 `(?m)^…$`로 맞춰요. 보이지 않는 탭은 위로 스크롤해 둔 채여도 맨 끝을 읽고, 보이는 탭은 보이는 대로 읽어요.
 - `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, 조직 정책이 막으면 `blocked`, 에이전트가 사용자의 답을 기다리면 `waiting`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요. macOS의 터미널 탭은 `input_method`도 줘요. 키를 받는 뷰, 고른 입력 소스, 입력 소스를 막는 제한이 들어 있어요.
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.

@@ -3,7 +3,9 @@
 //! 터미널 엔진은 화면에 보이는 줄만 내주므로, 찾기를 열 때 맨 위부터 한 화면씩
 //! 넘기며 줄을 모으고 원래 자리로 돌아온다. 찾은 곳은 글자 칸 위에 색을 덮어 보인다.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use gpui_cn::terminal::frame::{TerminalFrame, TerminalRow};
@@ -124,9 +126,34 @@ fn count_label(searching: bool, needle_empty: bool, current: Option<usize>, tota
     }
 }
 
-/// 다음 프레임이 조건에 맞을 때까지 기다린다. 오래 걸리면 지금 프레임을 돌려준다.
+/// The turn to read a terminal. `tail` and `screen` move its view and put it back, so they go one at a time:
+/// a second reader would take the place the first one is at for the user's and leave the view there, and from
+/// then on the tab would read as an old screen.
+fn turn(terminal: &Entity<TerminalState>) -> Arc<smol::lock::Mutex<()>> {
+    type Turns = HashMap<EntityId, Weak<smol::lock::Mutex<()>>>;
+    thread_local! {
+        static TURNS: RefCell<Turns> = RefCell::default();
+    }
+    TURNS.with_borrow_mut(|turns| {
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        let turn = turns.get(&terminal.entity_id()).and_then(Weak::upgrade).unwrap_or_default();
+        turns.insert(terminal.entity_id(), Arc::downgrade(&turn));
+        turn
+    })
+}
+
+/// A terminal keeps an old frame while nothing draws it, as when another window covers cozzle's. This makes it publish
+/// a fresh one.
+fn refresh(state: &mut TerminalState, cx: &mut Context<TerminalState>) {
+    state.set_visible(false, cx);
+    state.set_visible(true, cx);
+}
+
+/// Waits for a frame that is `ready`, or gives the last one when that takes too long. With `nudge` also a terminal
+/// that nothing draws publishes frames meanwhile.
 async fn wait_frame(
     terminal: &Entity<TerminalState>,
+    nudge: bool,
     cx: &mut AsyncApp,
     ready: impl Fn(&TerminalFrame) -> bool,
 ) -> Arc<TerminalFrame> {
@@ -135,6 +162,9 @@ async fn wait_frame(
         if ready(&frame) {
             return frame;
         }
+        if nudge {
+            terminal.update(cx, refresh);
+        }
         cx.background_executor()
             .timer(Duration::from_millis(10))
             .await;
@@ -142,9 +172,9 @@ async fn wait_frame(
     terminal.read_with(cx, |s, _| s.frame().clone())
 }
 
-/// 스크롤백 맨 위부터 한 화면씩 넘기며 줄을 모으고 보던 자리로 돌아온다.
-/// 도중에 새 출력이 오면 터미널이 맨 아래로 가므로 거기까지만 모은다.
-/// `from` 줄부터 모은다(앞은 빈 줄). `nudge`면 그리지 않는(숨은) 탭도 넘길 때마다 화면 한 장을 내게 한다.
+/// Collects the lines from `from` on (the ones before stay empty), one screen after another, and goes back to
+/// where the view was. Only the lines there are at the start: a program that keeps printing would never let it
+/// end. `nudge` as in `wait_frame`.
 async fn scan(
     terminal: &Entity<TerminalState>,
     origin: Origin,
@@ -152,34 +182,28 @@ async fn scan(
     nudge: bool,
     cx: &mut AsyncApp,
 ) -> Vec<Arc<TerminalRow>> {
-    let scroll = |request, cx: &mut AsyncApp| {
-        terminal.update(cx, |s, cx| {
-            s.scroll(request, cx);
-            if nudge {
-                s.set_visible(false, cx);
-                s.set_visible(true, cx);
-            }
-        });
-    };
+    let scroll = |request, cx: &mut AsyncApp| terminal.update(cx, |s, cx| s.scroll(request, cx));
     let total = terminal.read_with(cx, |s, _| s.frame().scroll.total_rows);
     let blank = Arc::new(TerminalRow::default());
     let mut rows = vec![blank; total];
     scroll(ScrollRequest::Top, cx);
-    let mut frame = wait_frame(terminal, cx, |f| f.scroll.offset == 0).await;
+    let mut frame = wait_frame(terminal, nudge, cx, |f| f.scroll.offset == 0).await;
     if from > 0 {
         scroll(ScrollRequest::Lines(from as isize), cx);
-        frame = wait_frame(terminal, cx, |f| {
+        frame = wait_frame(terminal, nudge, cx, |f| {
             f.scroll.offset > 0 || f.scroll.at_bottom()
         })
         .await;
     }
-    loop {
+    // More screens than that are needed only while old lines drop out at the top.
+    let screens = total.saturating_sub(from) / frame.scroll.viewport_rows.max(1) + 2;
+    for _ in 0..screens {
         for (i, row) in frame.rows.iter().enumerate() {
             if let Some(slot) = rows.get_mut(frame.scroll.offset + i) {
                 *slot = row.clone();
             }
         }
-        if frame.scroll.at_bottom() {
+        if frame.scroll.at_bottom() || frame.scroll.offset + frame.scroll.viewport_rows >= total {
             break;
         }
         let before = frame.scroll.offset;
@@ -187,19 +211,25 @@ async fn scan(
             ScrollRequest::Lines(frame.scroll.viewport_rows as isize),
             cx,
         );
-        frame = wait_frame(terminal, cx, |f| f.scroll.offset != before).await;
+        frame = wait_frame(terminal, nudge, cx, |f| f.scroll.offset != before).await;
         if frame.scroll.offset == before {
             break;
         }
     }
+    // The find bar picks the hit nearest to that screen.
+    put_back(terminal, origin, nudge, cx).await;
+    rows
+}
+
+/// Puts the view back to `origin` and waits until it is there. That takes two requests, and the engine can show the
+/// top between them: a read that starts then would take the top for the place where the user left the tab.
+async fn put_back(terminal: &Entity<TerminalState>, origin: Origin, nudge: bool, cx: &mut AsyncApp) {
     terminal.update(cx, |s, cx| origin.restore(s, cx));
-    // 돌아온 화면을 기준으로 고른 곳을 보이게 하려고 기다린다.
-    wait_frame(terminal, cx, |f| match origin {
+    wait_frame(terminal, nudge, cx, |f| match origin {
         Origin::Bottom => f.scroll.at_bottom(),
         Origin::Offset(offset) => f.scroll.offset == offset,
     })
     .await;
-    rows
 }
 
 /// The last `lines` lines of the scrollback, without trailing spaces and the empty rows below the output.
@@ -209,18 +239,38 @@ pub(super) async fn tail(
     lines: usize,
     cx: &mut AsyncApp,
 ) -> Vec<String> {
-    // A tab nobody draws may hold an old frame, so start from a fresh one.
-    let revision = terminal.update(cx, |s, cx| {
-        s.set_visible(false, cx);
-        s.set_visible(true, cx);
-        s.frame().revision
-    });
-    wait_frame(terminal, cx, |f| f.revision != revision).await;
+    let turn = turn(terminal);
+    let _turn = turn.lock().await;
+    // The frame may be an old one, so start from a fresh one.
+    let revision = terminal.read_with(cx, |s, _| s.frame().revision);
+    wait_frame(terminal, true, cx, |f| f.revision != revision).await;
     let (origin, scroll) = terminal.read_with(cx, |s, _| (Origin::of(s), s.frame().scroll));
     // The empty rows under the output lie on the last screen: read one screen more, then drop them.
     let from = scroll.total_rows.saturating_sub(lines + scroll.viewport_rows);
     let rows = scan(terminal, origin, from, true, cx).await;
     last_lines(&rows[from.min(rows.len())..], lines)
+}
+
+/// The text of the screen after `wait`. A tab out of view (`is_hidden`) is read at its end, also when the user
+/// left it scrolled up: nobody sees its view move, and new output comes in only there.
+pub(super) async fn screen(
+    terminal: &Entity<TerminalState>,
+    is_hidden: bool,
+    wait: Duration,
+    cx: &mut AsyncApp,
+) -> String {
+    let turn = turn(terminal);
+    let _turn = turn.lock().await;
+    terminal.update(cx, refresh);
+    cx.background_executor().timer(wait).await;
+    let (origin, text) = terminal.read_with(cx, |s, _| (Origin::of(s), s.frame().text()));
+    if !is_hidden || matches!(origin, Origin::Bottom) {
+        return text;
+    }
+    terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Bottom, cx));
+    let text = wait_frame(terminal, true, cx, |f| f.scroll.at_bottom()).await.text();
+    put_back(terminal, origin, true, cx).await;
+    text
 }
 
 /// The last `lines` of `rows` once trailing spaces and the empty rows at the end are gone.
@@ -640,7 +690,11 @@ mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use gpui_kit::TestAppContext;
+    use std::time::{Duration, Instant};
+
+    use gpui_cn::terminal::input::ScrollRequest;
+    use gpui_cn::terminal::{Engine, EngineOptions, TerminalConfig, TerminalState};
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
     use super::super::test_ui::{self, AppWindow, shell_says, wait_until};
     use crate::shortcuts::{FindInTerminal, FindNext, ToggleFindCase};
@@ -715,5 +769,91 @@ mod ui_tests {
             terminal.read(cx).focus_handle().is_focused(window)
         });
         assert!(focused);
+    }
+
+    const LINES: usize = 300;
+    /// Where the user left the terminals below.
+    const PLACE: usize = 50;
+
+    fn all_lines() -> Vec<String> {
+        (0..LINES).map(|n| format!("line {n}")).collect()
+    }
+
+    /// A terminal that nothing draws, as while another window covers cozzle's. `id` is no tab.
+    fn undrawn(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> Entity<TerminalState> {
+        let engine = Engine::new(test_ui::FakePty(id), EngineOptions::default());
+        let terminal = app.act(cx, |_, window, cx| {
+            cx.new(|cx| TerminalState::new(engine, TerminalConfig::default(), window, cx))
+        });
+        shell_says(id, &(all_lines().join("\r\n") + "\r\n"));
+        for request in [ScrollRequest::Top, ScrollRequest::Lines(PLACE as isize)] {
+            terminal.update(cx, |s, cx| s.scroll(request, cx));
+        }
+        wait_until(cx, app.window, |cx| {
+            terminal.update(cx, super::refresh);
+            terminal.read_with(cx, |s, _| s.frame().scroll.offset) == PLACE
+        });
+        terminal
+    }
+
+    /// The screen and then every line, as `tab read --scrollback` reads a tab out of view.
+    fn read(
+        app: &AppWindow,
+        cx: &mut TestAppContext,
+        terminal: &Entity<TerminalState>,
+    ) -> smol::channel::Receiver<(String, Vec<String>)> {
+        let (tx, rx) = smol::channel::unbounded();
+        let terminal = terminal.clone();
+        app.act(cx, |_, _, cx| {
+            cx.spawn(async move |_, cx| {
+                let screen = super::screen(&terminal, true, Duration::from_millis(50), cx).await;
+                let lines = super::tail(&terminal, LINES, cx).await;
+                tx.try_send((screen, lines)).ok();
+            })
+            .detach();
+        });
+        rx
+    }
+
+    /// Waits for a `read` while the engine is busy: it takes one request a step, and gets those of two reads at once.
+    fn answer(
+        cx: &mut TestAppContext,
+        id: usize,
+        read: &smol::channel::Receiver<(String, Vec<String>)>,
+    ) -> (String, Vec<String>) {
+        let start = Instant::now();
+        loop {
+            test_ui::while_busy(id, || cx.executor().advance_clock(Duration::from_millis(50)));
+            cx.run_until_parked();
+            if let Ok(answer) = read.try_recv() {
+                return answer;
+            }
+            assert!(start.elapsed() < test_ui::LIMIT, "the read ends");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_read_gets_the_end_and_goes_back_to_where_the_user_was(cx: &mut TestAppContext) {
+        const ID: usize = 1_000_001;
+        let repo = test_ui::Repo::new("tfind-place");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let terminal = undrawn(&app, cx, ID);
+        let read = read(&app, cx, &terminal);
+        let (screen, lines) = answer(cx, ID, &read);
+        assert!(screen.trim_end().ends_with("line 299"), "{screen}");
+        assert_eq!(lines, all_lines());
+        assert_eq!(terminal.read_with(cx, |s, _| s.frame().scroll.offset), PLACE);
+    }
+
+    #[gpui_kit::test]
+    fn reads_at_the_same_time_do_not_move_the_view_under_each_other(cx: &mut TestAppContext) {
+        const ID: usize = 1_000_002;
+        let repo = test_ui::Repo::new("tfind-twice");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let terminal = undrawn(&app, cx, ID);
+        let reads = [read(&app, cx, &terminal), read(&app, cx, &terminal)];
+        for read in &reads {
+            assert_eq!(answer(cx, ID, read).1, all_lines());
+        }
     }
 }

@@ -1559,6 +1559,7 @@
   "ssh.note.key_changed": "サーバーの鍵またはログインが変わりました。想定どおりなら、ログインを編集してホスト鍵を忘れてください",
   "ssh.note.no_key": "サーバーの鍵を記憶できないため、保存済みの秘密情報は使いません",
   "ssh.note.old_ssh": "保存済みの秘密情報にはOpenSSH 8.5以降が必要です",
+  "ssh.note.sftp_folder": "cozzleのフォルダーのパスに、ここでWindowsのSSHが読めない文字があるため、保存済みの秘密情報は使いません。設定のSFTPからサーバーを開いてください",
   "ssh.note.host_key_config": "SSH設定がこのホストの鍵を別の方法で確認するため、保存済みの秘密情報は使いません",
   "ssh.note.key_kind": "SSH設定がこの種類のホスト鍵を許可していません",
   "ssh.note.proxy_command": "SSH設定がこのホストにProxyCommandを使うため、保存済みの秘密情報は使いません",

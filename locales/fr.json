@@ -1559,6 +1559,7 @@
   "ssh.note.key_changed": "La clé du serveur ou l'identifiant a changé. Si c'est attendu, modifiez l'identifiant et oubliez la clé de l'hôte",
   "ssh.note.no_key": "La clé du serveur ne peut pas être mémorisée ; le secret enregistré n'est pas utilisé",
   "ssh.note.old_ssh": "Les secrets enregistrés nécessitent OpenSSH 8.5 ou ultérieur",
+  "ssh.note.sftp_folder": "Le chemin du dossier de cozzle contient des lettres que le SSH de Windows ne peut pas lire ici ; le secret enregistré n'est pas utilisé. Ouvrez plutôt le serveur avec SFTP dans les réglages",
   "ssh.note.host_key_config": "Votre configuration SSH vérifie autrement la clé de cet hôte ; le secret enregistré n'est pas utilisé",
   "ssh.note.key_kind": "Votre configuration SSH n'autorise pas ce type de clé d'hôte",
   "ssh.note.proxy_command": "Votre configuration SSH utilise ProxyCommand pour cet hôte ; le secret enregistré n'est pas utilisé",

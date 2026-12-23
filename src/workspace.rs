@@ -744,6 +744,10 @@ pub fn git_at(dir: &Path) -> Command {
         match crate::ssh_auth::ride(&target) {
             Ok(Some(ssh)) => {
                 command.env(crate::remote::RIDE, crate::remote::ride_json(&ssh.program, &ssh.args, &ssh.env));
+                // Its ssh starts where it does. `-C` names the folder on the server.
+                if let Some(dir) = ssh.cwd {
+                    command.current_dir(dir);
+                }
             }
             Ok(None) => {}
             // The CLI shows it as its error instead of connecting.

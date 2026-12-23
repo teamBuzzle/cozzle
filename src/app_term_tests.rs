@@ -277,6 +277,70 @@ fn cli_read_sees_new_output_of_a_hidden_tab(cx: &mut TestAppContext) {
     }
 }
 
+/// A terminal tab that an agent opened out of view, after its program printed `lines` numbered lines.
+fn hidden_tab(app: &AppWindow, cx: &mut TestAppContext, agent: usize, lines: usize) -> usize {
+    let made = app.command(cx, Some(agent), &["tab", "new", "terminal"]).expect("tab new");
+    let tab = made["id"].as_u64().expect("an id") as usize;
+    app.started(cx, tab);
+    shell_says(tab, &(0..lines).map(|n| format!("line {n}\r\n")).collect::<String>());
+    tab
+}
+
+/// The first line of the last frame of tab `id`.
+fn top_line(app: &AppWindow, cx: &mut TestAppContext, id: usize) -> String {
+    app.read(cx, |a, cx| {
+        let terminal = a.tab_ref(id).and_then(|t| t.terminal.as_ref()).expect("started");
+        terminal.read(cx).frame().rows[0].text.trim_end().to_owned()
+    })
+}
+
+/// The user scrolled a tab up and went to another one. The agent gets what the program printed since, and the
+/// user finds the tab where they left it.
+#[gpui_kit::test]
+fn cli_read_of_a_hidden_tab_left_scrolled_up_gives_its_end(cx: &mut TestAppContext) {
+    use gpui_cn::terminal::input::ScrollRequest;
+    let dir = Folder::new("term-read-scrolled");
+    let (app, agent) = open(cx, &dir);
+    let tab = hidden_tab(&app, cx, agent, 200);
+    app.act(cx, |a, _, cx| {
+        let terminal = a.tab_ref(tab).and_then(|t| t.terminal.clone()).expect("started");
+        for request in [ScrollRequest::Top, ScrollRequest::Lines(50)] {
+            terminal.update(cx, |state, cx| state.scroll(request, cx));
+        }
+    });
+    wait_until(cx, app.window, |cx| top_line(&app, cx, tab) == "line 50");
+    for (n, extra) in [&[][..], &["--until", "fresh 1"], &["--scrollback"]].into_iter().enumerate() {
+        shell_says(tab, &format!("fresh {n}\r\n"));
+        let text = read(&app, cx, tab, extra).unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+        assert!(text.ends_with(&format!("fresh {n}")), "{extra:?}: {text}");
+    }
+    // In view it is where the user left it, and it is read as they see it.
+    app.command(cx, Some(agent), &["tab", "select", &tab.to_string()]).expect("tab select");
+    wait_until(cx, app.window, |cx| top_line(&app, cx, tab) == "line 50");
+    let text = read(&app, cx, tab, &["--lines", "200"]).expect("read");
+    assert!(text.starts_with("line 50\n") && !text.contains("fresh"), "{text}");
+}
+
+#[gpui_kit::test]
+fn cli_send_says_when_the_terminal_is_not_running(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-send-broken");
+    let (app, agent) = open(cx, &dir);
+    let tab = hidden_tab(&app, cx, agent, 1);
+    let send = |cx: &mut TestAppContext| app.command(cx, Some(agent), &["tab", "send", &tab.to_string(), "ls", "--enter"]);
+    assert!(send(cx).is_ok());
+    wait_until(cx, app.window, |_| typed(tab).ends_with("ls\r"));
+    test_ui::shell_breaks(tab);
+    assert!(send(cx).is_ok(), "nobody knows yet");
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let terminal = a.tab_ref(tab).and_then(|t| t.terminal.as_ref()).expect("stays open");
+            matches!(terminal.read(cx).status(), gpui_cn::terminal::TerminalStatus::Failed(_))
+        })
+    });
+    let said = send(cx).expect_err("the text would be lost");
+    assert!(said.contains("not running"), "{said}");
+}
+
 #[gpui_kit::test]
 fn a_running_program_makes_closing_ask(cx: &mut TestAppContext) {
     let dir = Folder::new("term-busy");

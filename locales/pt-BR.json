@@ -1559,6 +1559,7 @@
   "ssh.note.key_changed": "A chave do servidor ou o login mudou. Se era esperado, edite o login e esqueça a chave do host",
   "ssh.note.no_key": "A chave do servidor não pode ser lembrada, então o segredo salvo não é usado",
   "ssh.note.old_ssh": "Segredos salvos precisam do OpenSSH 8.5 ou mais recente",
+  "ssh.note.sftp_folder": "O caminho da pasta do cozzle tem letras que o SSH do Windows não consegue ler aqui, então o segredo salvo não é usado. Abra o servidor com SFTP nas Configurações",
   "ssh.note.host_key_config": "Sua configuração SSH verifica a chave deste host de outra forma, então o segredo salvo não é usado",
   "ssh.note.key_kind": "Sua configuração SSH não permite este tipo de chave de host",
   "ssh.note.proxy_command": "Sua configuração SSH usa ProxyCommand para este host, então o segredo salvo não é usado",

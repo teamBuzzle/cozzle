@@ -1559,6 +1559,7 @@
   "ssh.note.key_changed": "Der Serverschlüssel oder die Anmeldung hat sich geändert. Falls erwartet, bearbeite die Anmeldung und vergiss den Host-Schlüssel",
   "ssh.note.no_key": "Der Serverschlüssel kann nicht gemerkt werden, daher wird das gespeicherte Geheimnis nicht verwendet",
   "ssh.note.old_ssh": "Gespeicherte Geheimnisse brauchen OpenSSH 8.5 oder neuer",
+  "ssh.note.sftp_folder": "Der Pfad des cozzle-Ordners enthält Zeichen, die das SSH von Windows hier nicht lesen kann, daher wird das gespeicherte Geheimnis nicht verwendet. Öffne den Server stattdessen in den Einstellungen mit SFTP",
   "ssh.note.host_key_config": "Deine SSH-Konfiguration prüft den Schlüssel dieses Hosts anders, daher wird das gespeicherte Geheimnis nicht verwendet",
   "ssh.note.key_kind": "Deine SSH-Konfiguration erlaubt diese Art von Host-Schlüssel nicht",
   "ssh.note.proxy_command": "Deine SSH-Konfiguration nutzt ProxyCommand für diesen Host, daher wird das gespeicherte Geheimnis nicht verwendet",

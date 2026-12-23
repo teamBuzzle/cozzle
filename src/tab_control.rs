@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_cn::terminal::TerminalStatus;
 use serde_json::{Value, json};
 
 use super::approval::{Approval, Decision};
@@ -77,7 +78,7 @@ fn is_format_char(c: char) -> bool {
 
 /// How long the Copy Tab ID toast stays, and how long any toast may hide the web pages.
 pub(super) const TOAST_FOR: Duration = Duration::from_millis(1600);
-/// `tab read --until`: how often the screen is checked, the default wait and the longest one.
+/// `tab read`: how often `--until` checks the screen, its default wait and the longest one.
 const READ_POLL: Duration = Duration::from_millis(200);
 const READ_TIMEOUT: u64 = 10_000;
 const READ_TIMEOUT_MAX: u64 = 600_000;
@@ -455,6 +456,10 @@ impl CozzleApp {
             .find_tab(target)
             .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
             .ok_or_else(|| format!("tab {target} is closed"))?;
+        // A terminal that ended or never started drops what it gets without a word.
+        if let TerminalStatus::Exited(_) | TerminalStatus::Failed(_) = terminal.read(cx).status() {
+            return Err(format!("the terminal of tab {target} is not running; nothing was typed"));
+        }
         // Only now: a caller that was refused has not used the tab, and may not take it over later.
         self.mark_used(target, caller_id);
         terminal.update(cx, |state, cx| crate::term_activity::send_text(state, text, cx));
@@ -557,26 +562,22 @@ impl CozzleApp {
             None => None,
         };
         let timeout = Duration::from_millis(args.number("--timeout", READ_TIMEOUT).min(READ_TIMEOUT_MAX));
-        let reply = reply.clone();
-        cx.spawn(async move |_, cx| {
+        let (reply, id) = (reply.clone(), tab.id);
+        cx.spawn(async move |this, cx| {
             let start = Instant::now();
-            let matched = loop {
-                // A tab nobody draws keeps an old frame; this makes it publish a fresh one.
-                terminal.update(cx, |s, cx| {
-                    s.set_visible(false, cx);
-                    s.set_visible(true, cx);
-                });
-                cx.background_executor().timer(READ_POLL).await;
-                let text = terminal.read_with(cx, |s, _| s.frame().text());
-                let matched = until.as_ref().is_none_or(|re| re.is_match(&text));
+            let (matched, screen) = loop {
+                let is_shown = |this: &Self, _: &App| this.find_tab(id).is_some_and(|(w, t)| this.is_shown(w, t));
+                let is_hidden = !this.read_with(cx, is_shown).unwrap_or_default();
+                let screen = super::term_find::screen(&terminal, is_hidden, READ_POLL, cx).await;
+                let matched = until.as_ref().is_none_or(|re| re.is_match(&screen));
                 if matched || start.elapsed() >= timeout || reply.is_closed() {
-                    break matched;
+                    break (matched, screen);
                 }
             };
             let text = if scrollback {
                 super::term_find::tail(&terminal, keep, cx).await.join("\n")
             } else {
-                screen_tail(&terminal.read_with(cx, |s, _| s.frame().text()), keep)
+                screen_tail(&screen, keep)
             };
             let result = if matched {
                 Ok(json!(text))
