@@ -2262,7 +2262,7 @@ impl CozzleApp {
                             cx.notify();
                         }
                         this.apply_agent_states(read, cx);
-                        this.update_awake();
+                        this.update_awake(cx);
                     })
                     .is_err()
                 {
@@ -6022,7 +6022,7 @@ impl Render for CozzleApp {
         self.ensure_partner(window, cx);
         self.ensure_subagent_log(cx);
         self.show_active_browser(cx);
-        self.update_awake();
+        self.update_awake(cx);
         if window.focused(cx).is_none() {
             self.picker_focus(cx)
                 .unwrap_or_else(|| self.focus.clone())
@@ -10115,7 +10115,7 @@ impl CozzleApp {
     /// SetThreadExecutionState. Each ends when cozzle dies.
     /// 앱을 끄고 백그라운드에서 계속하면 터미널 호스트가 이어 맡는다(`pty_host`).
     /// Runs on every frame and every agent state reading, because a hidden window draws no frames.
-    fn update_awake(&mut self) {
+    fn update_awake(&mut self, cx: &App) {
         let working = self
             .agent_states
             .values()
@@ -10131,8 +10131,10 @@ impl CozzleApp {
             return;
         }
         if let Some(mut child) = self.awake.take() {
+            // Killed here, so that nothing holds sleep back when cozzle quits right now. Only its end is awaited in
+            // the background, which leaves no zombie.
             let _ = child.kill();
-            let _ = child.wait();
+            cx.background_spawn(async move { child.wait() }).detach();
             return;
         }
         let pid = std::process::id().to_string();

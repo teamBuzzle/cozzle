@@ -668,6 +668,31 @@ fn an_agent_in_front_is_polled_with_its_pid(cx: &mut TestAppContext) {
     assert_eq!((tabs[0].0, tabs[0].1, tabs[0].4), (id, Some(4242), true));
 }
 
+/// What holds back sleep ends at once, also when cozzle quits right then. Only its end is awaited later.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_window_does_not_wait_for_the_sleep_blocker_to_end(cx: &mut TestAppContext) {
+    let dir = Folder::new("awake-end");
+    let (app, _) = open(cx, &dir);
+    let blocker = std::process::Command::new("sleep").arg("60").spawn().expect("starts");
+    let pid = blocker.id();
+    // Waits until the program ended, but leaves it to whoever started it to collect it. False when that was done.
+    let is_uncollected = || {
+        // SAFETY: all zeros is a valid `siginfo_t`, and `waitid` only writes to it.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) == 0
+        }
+    };
+    app.act(cx, |a, _, cx| {
+        a.awake = Some(blocker);
+        a.update_awake(cx);
+        assert!(a.awake.is_none());
+        assert!(is_uncollected(), "it was killed, and the window did not wait for it");
+    });
+    assert!(!is_uncollected(), "no zombie stays");
+}
+
 #[gpui_kit::test]
 fn quitting_with_nothing_to_lose_goes_at_once(cx: &mut TestAppContext) {
     let dir = Folder::new("quit-clean");
