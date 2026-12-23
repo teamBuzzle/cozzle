@@ -7,7 +7,7 @@ use super::approval::{Caller, record_for};
 use super::commands::Answer;
 use super::*;
 use crate::notify::Target;
-use crate::worktree::{self, Merged};
+use crate::worktree::{self, CHANGED, Merged};
 
 /// What Git does to worktrees, in the background and one job at a time for each repository: two at once could
 /// take the same free name or lose a line of its config.
@@ -951,7 +951,7 @@ impl CozzleApp {
         let Some(card) = card else {
             return self.worktree_command(&args, caller, me, &reply, window, cx);
         };
-        let may_write = card.writes.as_deref().map_or(Ok(()), |file| self.check_file(file));
+        let may_write = card.writes.as_ref().map_or(Ok(()), |(file, _)| self.check_file(file));
         if let Err(error) = may_write.and_then(|()| self.check_end_all(me, &card.closing, cx)) {
             return Answer::Now(Err(error));
         }
@@ -979,24 +979,28 @@ impl CozzleApp {
             }
             let (asked, path, closing, seen) = (args.clone(), card.path.clone(), card.closing.clone(), seen.to_vec());
             let (origin, into) = (card.origin.clone(), here.clone());
+            // No content has an empty id, so without one nothing is taken.
+            let allowed = card.writes.clone().map(|(_, content)| content).unwrap_or_default();
             let check = move || {
                 let is_same = worktree_card(&asked, &here)?.as_ref() == Some(&card) && uncommitted_in(&card.dirty)? == seen;
                 is_same.then_some(()).ok_or_else(|| CHANGED.to_owned())
             };
             if args.word(1) == Some("take") {
-                return this.take_by(&args, &origin, into, check, reply, window, cx);
+                return this.take_by(&args, &origin, into, allowed, check, reply, window, cx);
             }
             this.close_worktree_by(&args, &path, closing, again, check, reply, window, cx)
         })
     }
 
-    /// `worktree take` into the checkout that holds `into`. `check` runs in the job too, right before the copy.
+    /// `worktree take` into the checkout that holds `into`, of the content that was `allowed`. `check` runs in the job
+    /// too.
     #[allow(clippy::too_many_arguments)]
     fn take_by(
         &mut self,
         args: &commands::Args,
         origin: &Path,
         into: PathBuf,
+        allowed: String,
         check: impl FnOnce() -> Result<(), String> + Send + 'static,
         reply: &crate::ipc::Reply,
         window: &mut Window,
@@ -1009,7 +1013,7 @@ impl CozzleApp {
         let look = move || {
             check()?;
             let to = ws_git::repo_top(&at).ok_or_else(|| tr("worktree.error.no_repo"))?;
-            worktree::look_to_take(&worktree_on(&repo, &branch)?, &to, &file)
+            Ok(worktree::look_to_take(&worktree_on(&repo, &branch)?, &to, &file)?.only(allowed))
         };
         let done = move |this: &mut Self, taken: Result<PathBuf, String>, _: &mut Window, _: &mut Context<Self>| {
             if taken.is_ok() {
@@ -1370,8 +1374,6 @@ fn read_compared(paths: Vec<PathBuf>) -> Result<Compared, String> {
     Ok(Compared { origin, columns: paths.into_iter().map(column).collect() })
 }
 
-const CHANGED: &str = "the worktree changed meanwhile; try again";
-
 /// What a request card of `worktree take|merge|remove` is about.
 #[derive(Clone, PartialEq)]
 struct Card {
@@ -1379,8 +1381,8 @@ struct Card {
     origin: PathBuf,
     /// The worktree that is merged or removed; the file for `take`.
     path: PathBuf,
-    /// The file that `take` writes.
-    writes: Option<PathBuf>,
+    /// The file that `take` writes, and the `content_id` of what goes there.
+    writes: Option<(PathBuf, String)>,
     /// The worktrees that close.
     closing: Vec<PathBuf>,
     lines: Vec<String>,
@@ -1406,11 +1408,11 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
             return Err("worktree take: that is this worktree".into());
         }
         let file = super::cli_files::inside(&from, rel)?;
-        let content = format!("sha256 {}", super::cli_files::content_id(&file)?);
+        let content = super::cli_files::content_id(&file)?;
         let target = to.join(rel);
         let to = format!("→ {}", target.display());
-        let lines = vec![format!("worktree take {branch}"), file.display().to_string(), to, content];
-        let writes = Some(target);
+        let lines = vec![format!("worktree take {branch}"), file.display().to_string(), to, format!("sha256 {content}")];
+        let writes = Some((target, content));
         return Ok(Some(Card { origin, path: file, writes, closing: Vec::new(), lines, dirty: Vec::new(), asks: true }));
     }
     let path = pick_worktree(here, &origin, Some(branch))?;

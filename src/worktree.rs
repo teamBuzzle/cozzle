@@ -6,12 +6,17 @@
 //! 커밋하지 않은 변경이 있는 worktree는 지우지 않고 휴지통으로 보낸다.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use sha2::Digest as _;
+
 use crate::git_ops::{self, NameKind, Op};
 use crate::i18n::{tr, tr_args};
+use crate::safe_dir::SafeDir;
 use crate::workspace::{self as ws_git};
 
 /// worktree 폴더의 `.git` 파일이 가리키는 곳으로 원래 저장소를 찾는다. git을 돌리지 않는다.
@@ -382,7 +387,7 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
 pub fn look_to_take(from: &Path, to: &Path, rel: &str) -> Result<Taking, String> {
     let source = inside(from, rel)?;
     let target = inside(to, rel)?;
-    if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
+    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_file()) {
         return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
     }
     let seen = stamp(&target);
@@ -396,28 +401,92 @@ pub fn look_to_take(from: &Path, to: &Path, rel: &str) -> Result<Taking, String>
     if !dirty.trim().is_empty() || !unwatched.is_empty() || is_unknown {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
-    Ok(Taking { source, to: to.to_path_buf(), rel: rel.to_owned(), seen })
+    Ok(Taking { from: from.to_path_buf(), to: to.to_path_buf(), rel: rel.to_owned(), seen, allowed: None })
 }
+
+/// The answer when something is no longer what was looked at.
+pub const CHANGED: &str = "the worktree changed meanwhile; try again";
 
 /// A file that `look_to_take` allows to copy.
 pub struct Taking {
-    source: PathBuf,
+    from: PathBuf,
     to: PathBuf,
     rel: String,
     seen: Stamp,
+    /// The `content_id` that the user allowed. None: nobody was asked about one.
+    allowed: Option<String>,
 }
 
 impl Taking {
+    /// Copies only the content that the user allowed.
+    pub fn only(self, allowed: String) -> Self {
+        Self { allowed: Some(allowed), ..self }
+    }
+
     /// The file it writes.
     pub fn target(&self) -> PathBuf {
         self.to.join(&self.rel)
     }
 
-    /// Copies the file and gives the checkout it went into.
+    /// Copies the file and gives the checkout it went into. It is read once and no link is followed. The target is
+    /// replaced only when all of it is there.
     pub fn copy(self) -> Result<PathBuf, String> {
-        copy_over(&self.source, &self.target(), self.seen, &self.rel)?;
-        Ok(self.to)
+        let rel = Path::new(&self.rel);
+        let name = rel.file_name().ok_or_else(|| tr_args("worktree.error.bad_path", &[("path", &self.rel)]))?;
+        let source = open_folder(&self.from, rel, false).and_then(|folder| folder.read(name)).map_err(|e| e.to_string())?;
+        let folder = open_folder(&self.to, rel, true).map_err(|e| e.to_string())?;
+        let part = std::ffi::OsString::from(format!(".cozzle-take-{}", crate::ipc::token()));
+        let written = self.write(source, &folder, &part, name);
+        if written.is_err() {
+            let _ = folder.remove(&part);
+        }
+        written.map(|()| self.to)
     }
+
+    /// Writes `source` to the new file `part` and gives it the `name` of the target.
+    fn write(&self, mut source: fs::File, folder: &SafeDir, part: &OsStr, name: &OsStr) -> Result<(), String> {
+        let text = |e: std::io::Error| e.to_string();
+        let mut file = folder.create_private(part).map_err(text)?;
+        let (mut hash, mut buffer) = (sha2::Sha256::new(), vec![0; 64 << 10]);
+        loop {
+            let read = source.read(&mut buffer).map_err(text)?;
+            if read == 0 {
+                break;
+            }
+            hash.update(&buffer[..read]);
+            file.write_all(&buffer[..read]).map_err(text)?;
+        }
+        let content = hex(&crate::file_ops::file_digest(&hash.finalize()));
+        if self.allowed.as_ref().is_some_and(|allowed| *allowed != content) {
+            return Err(CHANGED.into());
+        }
+        let permissions = source.metadata().map_err(text)?.permissions();
+        file.set_permissions(permissions).map_err(text)?;
+        drop(file);
+        // The window goes on while git looks, and the user can save there.
+        inside(&self.to, &self.rel)?;
+        if stamp(&self.target()) != self.seen {
+            return Err(tr_args("worktree.error.take_dirty", &[("path", &self.rel)]));
+        }
+        folder.rename(part, name).map_err(text)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The folder of the file `rel` below `root`, reached through no link. `makes` the folders that are missing.
+fn open_folder(root: &Path, rel: &Path, makes: bool) -> std::io::Result<SafeDir> {
+    let mut at = SafeDir::open(&dunce::canonicalize(root)?)?;
+    for part in rel.parent().into_iter().flat_map(Path::components) {
+        let name = part.as_os_str();
+        if makes && at.find(name)?.is_none() {
+            at.create_dir(name)?;
+        }
+        at = at.folder(name.to_str().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    }
+    Ok(at)
 }
 
 /// Both halves without the look of the window, for tests that have none.
@@ -432,18 +501,6 @@ type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
 fn stamp(path: &Path) -> Stamp {
     let meta = fs::symlink_metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()))
-}
-
-/// Copies `source` over `target`, unless `target` is no longer what was `seen` before git looked at it: the window
-/// goes on meanwhile, and the user can save there.
-fn copy_over(source: &Path, target: &Path, seen: Stamp, rel: &str) -> Result<(), String> {
-    if stamp(target) != seen {
-        return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::copy(source, target).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// 원래 저장소에 딸린 worktree 하나.
@@ -751,19 +808,79 @@ mod tests {
     #[test]
     fn a_file_saved_while_git_looked_is_not_taken_over() {
         let repo = crate::app::test_ui::Repo::new("wt-saved");
-        let (source, target) = (repo.work.join("theirs.txt"), repo.work.join("folder/a.txt"));
-        fs::write(&source, "theirs\n").expect("writes");
-        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &"a.txt")]));
+        let [from, to] = ["theirs", "ours"].map(|name| repo.work.join(name));
+        for dir in [&from.join("folder"), &to] {
+            fs::create_dir_all(dir).expect("makes");
+        }
+        let target = to.join("folder/a.txt");
+        fs::write(from.join("folder/a.txt"), "theirs\n").expect("writes");
+        let copy = |seen: Stamp| {
+            let (from, to) = (from.clone(), to.clone());
+            Taking { from, to, rel: "folder/a.txt".into(), seen, allowed: None }.copy().map(|_| ())
+        };
+        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &"folder/a.txt")]));
         let missing = stamp(&target);
-        fs::create_dir_all(repo.work.join("folder")).expect("makes");
+        fs::create_dir_all(to.join("folder")).expect("makes");
         fs::write(&target, "new\n").expect("writes");
-        assert_eq!(copy_over(&source, &target, missing, "a.txt"), refused);
+        assert_eq!(copy(missing), refused);
         let seen = stamp(&target);
         fs::write(&target, "saved again\n").expect("writes");
-        assert_eq!(copy_over(&source, &target, seen, "a.txt"), refused);
+        assert_eq!(copy(seen), refused);
         assert_eq!(fs::read_to_string(&target).expect("there"), "saved again\n");
-        copy_over(&source, &target, stamp(&target), "a.txt").expect("nothing changed");
+        copy(stamp(&target)).expect("nothing changed");
         assert_eq!(fs::read_to_string(&target).expect("there"), "theirs\n");
+    }
+
+    #[test]
+    fn take_writes_only_the_content_that_was_allowed() {
+        let repo = crate::app::test_ui::Repo::new("wt-allowed");
+        fs::create_dir(repo.work.join("folder")).expect("makes");
+        repo.commit("folder/a.txt", "base\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        let (rel, source, target) = ("folder/a.txt", dir.join("folder/a.txt"), repo.work.join("folder/a.txt"));
+        fs::write(&source, "allowed\n").expect("writes");
+        let allowed = hex(&crate::file_ops::digest(&source, Some(1 << 20)).expect("reads"));
+        let look = || look_to_take(&dir, &repo.work, rel).expect("clean").only(allowed.clone());
+        let is_untouched = || {
+            let names: Vec<_> = fs::read_dir(repo.work.join("folder")).expect("there").map(|e| e.expect("reads").file_name()).collect();
+            assert_eq!(names, ["a.txt"], "nothing is left over");
+            assert_eq!(fs::read_to_string(&target).expect("there"), "base\n");
+        };
+        let taking = look();
+        fs::write(&source, "another\n").expect("writes");
+        assert_eq!(taking.copy(), Err(CHANGED.to_owned()));
+        is_untouched();
+        #[cfg(unix)]
+        {
+            let taking = look();
+            let elsewhere = dir.join("elsewhere.txt");
+            fs::write(&elsewhere, "allowed\n").expect("writes");
+            fs::remove_file(&source).expect("removes");
+            std::os::unix::fs::symlink(&elsewhere, &source).expect("links");
+            assert!(taking.copy().is_err(), "a link is not what was allowed");
+            is_untouched();
+            fs::remove_file(&source).expect("removes");
+        }
+        fs::write(&source, "allowed\n").expect("writes");
+        look().copy().expect("it is what was allowed");
+        assert_eq!(fs::read_to_string(&target).expect("there"), "allowed\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_program_can_still_be_run() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let repo = crate::app::test_ui::Repo::new("wt-program");
+        repo.commit("a.sh", "base\n", "first");
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        fs::create_dir_all(dir.join("new/folder")).expect("makes");
+        for rel in ["a.sh", "new/folder/b.sh"] {
+            fs::write(dir.join(rel), "echo\n").expect("writes");
+            fs::set_permissions(dir.join(rel), fs::Permissions::from_mode(0o755)).expect("sets");
+            take(&dir, &repo.work, rel).expect("taken");
+            let mode = fs::metadata(repo.work.join(rel)).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o755, "{rel}");
+        }
     }
 
     #[test]
