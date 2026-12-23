@@ -2382,7 +2382,10 @@ mod ui_tests {
             let told = crate::i18n::tr_args("worktree.error.unsaved", &[("name", &shown)]);
             assert_eq!(app.command(cx, Some(me), &take), Err(told.clone()), "{name:?}");
             assert!(app.read(cx, |a, _| a.asks.is_empty()), "{name:?}: nobody is asked");
-            app.act(cx, |a, window, cx| a.take_file(&dir, "a.txt", window, cx));
+            app.act(cx, |a, window, cx| {
+                a.take_file(&dir, "a.txt", window, cx);
+                assert!(a.worktree_jobs.busy.is_empty(), "{name:?}: no job starts");
+            });
             assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), told, "{name:?}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "base\n", "{name:?}");
         }
