@@ -58,9 +58,18 @@ pub fn next_name(taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// 읽기만 하는 git 질문. 실패하면 None.
+/// A git question that only reads. None when git fails.
 fn ask(dir: &Path, args: &[&str]) -> Option<String> {
-    let o = ws_git::quiet_git(dir).args(args).output().ok()?;
+    answer(ws_git::quiet_git(dir).args(args))
+}
+
+/// `ask` about the path `rel` as it is written: a `:` or `*` in a name is no pattern.
+fn ask_about(dir: &Path, args: &[&str], rel: &str) -> Option<String> {
+    answer(ws_git::quiet_git(dir).env("GIT_LITERAL_PATHSPECS", "1").args(args).args(["--", rel]))
+}
+
+fn answer(git: &mut std::process::Command) -> Option<String> {
+    let o = git.output().ok()?;
     o.status
         .success()
         .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -127,7 +136,7 @@ pub fn ignored(dir: &Path) -> Option<Vec<String>> {
 
 /// Files at `rel` that Git was told not to look at, so that a change in one shows nowhere. None when git fails.
 fn unwatched(dir: &Path, rel: &str) -> Option<Vec<String>> {
-    let tracked = ask(dir, &["ls-files", "-v", "-z", "--", rel])?;
+    let tracked = ask_about(dir, &["ls-files", "-v", "-z"], rel)?;
     let is_unwatched = |l: &&str| l.starts_with('S') || l.starts_with(|c: char| c.is_ascii_lowercase());
     let files = tracked.split('\0').filter(is_unwatched).filter_map(|l| l.get(2..));
     Some(files.filter(|f| fs::symlink_metadata(dir.join(f)).is_ok()).map(str::to_owned).collect())
@@ -368,7 +377,7 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
 /// Copies one file as it is in the `from` worktree into `to` (the repository or another worktree).
 /// Refuses when `to` has uncommitted changes to that file, so nothing unsaved is overwritten,
 /// and when the file is missing or not a regular file in `from`. Ignored files count as changes:
-/// a local `.env` there exists only in that folder.
+/// a local `.env` there exists only in that folder. So does an existing file that Git does not know by that name.
 pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     let source = inside(from, rel)?;
     let target = inside(to, rel)?;
@@ -376,13 +385,14 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
         return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
     }
     let seen = stamp(&target);
-    let dirty = ask(
-        to,
-        &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", rel],
-    )
-        .ok_or_else(|| tr("worktree.error.no_repo"))?;
+    let status = ["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty"];
+    let dirty = ask_about(to, &status, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
     let unwatched = unwatched(to, rel).ok_or_else(|| tr("worktree.error.no_repo"))?;
-    if !dirty.trim().is_empty() || !unwatched.is_empty() {
+    // The status is also empty for a name that Git does not know: one that differs only in case, or a file in a
+    // submodule.
+    let is_known = || ask_about(to, &["ls-files", "-z"], rel).is_some_and(|known| !known.is_empty());
+    let is_unknown = seen.is_some() && !is_known();
+    if !dirty.trim().is_empty() || !unwatched.is_empty() || is_unknown {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
     copy_over(&source, &target, seen, rel)
@@ -654,6 +664,59 @@ mod tests {
             }
         }
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Takes `asked` from a new worktree over `changed`, the same file in the repository with text that is not
+    /// committed. It must be refused, and the text must still be there. Gives the worktree.
+    fn refuses_to_take(repo: &crate::app::test_ui::Repo, asked: &str, changed: &str) -> PathBuf {
+        let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
+        let source = dir.join(asked);
+        fs::create_dir_all(source.parent().expect("a folder")).expect("makes");
+        fs::write(&source, "theirs\n").expect("writes");
+        fs::write(repo.work.join(changed), "mine\n").expect("writes");
+        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &asked)]));
+        assert_eq!(take(&dir, &repo.work, asked), refused);
+        assert_eq!(fs::read_to_string(repo.work.join(changed)).expect("there"), "mine\n");
+        dir
+    }
+
+    /// Git knows the file by the other name only, and shows no change for this one.
+    #[test]
+    fn take_refuses_a_changed_file_whose_name_differs_only_in_case() {
+        let repo = crate::app::test_ui::Repo::new("wt-take-case");
+        repo.commit("Readme.md", "base\n", "first");
+        // Elsewhere they are two files.
+        if repo.work.join("README.md").exists() {
+            refuses_to_take(&repo, "README.md", "Readme.md");
+        }
+    }
+
+    /// Git reads such a name as a pattern, unless told otherwise. Windows has no such names.
+    #[cfg(not(windows))]
+    #[test]
+    fn take_reads_a_name_that_starts_with_a_colon_as_it_is() {
+        let repo = crate::app::test_ui::Repo::new("wt-take-colon");
+        fs::write(repo.work.join(":a.txt"), "base\n").expect("writes");
+        repo.git(&["add", "--all"]);
+        repo.git(&["commit", "-q", "-m", "first"]);
+        let dir = refuses_to_take(&repo, ":a.txt", ":a.txt");
+        repo.git(&["checkout", "-q", "--", "."]);
+        fs::write(dir.join(":new.txt"), "theirs\n").expect("writes");
+        for name in [":a.txt", ":new.txt"] {
+            take(&dir, &repo.work, name).expect("unchanged or new");
+            assert_eq!(fs::read_to_string(repo.work.join(name)).expect("there"), "theirs\n");
+        }
+    }
+
+    /// The repository around a submodule shows no change of a file in it.
+    #[test]
+    fn take_refuses_a_changed_file_in_a_submodule() {
+        let [library, repo] = ["wt-take-library", "wt-take-submodule"].map(crate::app::test_ui::Repo::new);
+        library.commit("a.txt", "base\n", "first");
+        let from = library.work.to_str().expect("utf-8");
+        repo.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
+        repo.git(&["commit", "-q", "-m", "first"]);
+        refuses_to_take(&repo, "sub/a.txt", "sub/a.txt");
     }
 
     /// Git takes a moment to look, and the user can save the file in the window meanwhile.
