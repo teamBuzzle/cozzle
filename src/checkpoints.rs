@@ -789,7 +789,8 @@ mod tests {
     #[test]
     fn a_restore_sends_a_file_in_the_place_of_a_submodule_to_the_trash() {
         let (library, dir) = (repo_dir("library-file"), repo_dir("submodule-file"));
-        let from = library.to_str().unwrap();
+        // Git clones from no verbatim (`\\?\`) path.
+        let from = dunce::simplified(&library).to_str().unwrap();
         sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
         sh(&dir, &["commit", "-qm", "sub"]);
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
@@ -841,7 +842,8 @@ mod tests {
     #[test]
     fn a_restore_leaves_the_folder_of_a_submodule_alone() {
         let (library, dir) = (repo_dir("library"), repo_dir("submodule"));
-        let from = library.to_str().unwrap();
+        // Git clones from no verbatim (`\\?\`) path.
+        let from = dunce::simplified(&library).to_str().unwrap();
         sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "sub"]);
         sh(&dir, &["commit", "-qm", "sub"]);
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
