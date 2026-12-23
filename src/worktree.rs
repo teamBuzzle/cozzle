@@ -459,7 +459,10 @@ fn remove_with(
     }
     let parent = worktree.parent().ok_or_else(|| tr("worktree.error.not_worktree"))?;
     trash(parent, worktree)?;
-    user_git(&origin, &["worktree", "prune"]).map(|_| true)
+    // Not `prune`: that also drops the record of a worktree on a disk that is not connected now. The folder is in
+    // the Trash by now, so a record that stays is no failure.
+    user_git(&origin, &["worktree", "remove", &worktree.to_string_lossy()]).ok();
+    Ok(true)
 }
 
 /// 병합 결과.
@@ -685,6 +688,24 @@ mod tests {
         assert_eq!(remove_with(&dir, false, moved), Ok(true));
         assert!(fs::symlink_metadata(bin.join("target")).expect("is there").is_symlink());
         assert!(shared.join("kept").is_file());
+    }
+
+    /// Git no longer sees the folder of a worktree on a disk that was unplugged.
+    #[test]
+    fn removing_one_worktree_keeps_the_record_of_one_that_is_away() {
+        let repo = crate::app::test_ui::Repo::new("wt-away");
+        repo.commit("a.txt", "a\n", "first");
+        let [(away, _), (gone, _)] = ["away", "gone"].map(|name| add_in(&repo.work, Some(name), None).expect("makes"));
+        let base = repo.work.parent().expect("a parent");
+        let (unplugged, bin) = (base.join("unplugged"), base.join("bin"));
+        fs::rename(&away, &unplugged).expect("moves");
+        fs::write(gone.join("a.txt"), "mine\n").expect("writes");
+        let moved = |_: &Path, path: &Path| fs::rename(path, &bin).map_err(|e| e.to_string());
+        assert_eq!(remove_with(&gone, true, moved), Ok(true));
+        let left: Vec<PathBuf> = list(&repo.work).into_iter().map(|e| e.path).collect();
+        assert_eq!(left, std::slice::from_ref(&away));
+        fs::rename(&unplugged, &away).expect("moves back");
+        assert_eq!(changes(&away), Some(0), "it is still a worktree");
     }
 
     #[test]
