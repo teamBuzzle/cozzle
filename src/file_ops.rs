@@ -330,6 +330,12 @@ pub fn file_digest(content: &[u8]) -> Vec<u8> {
     hash.finalize().to_vec()
 }
 
+/// The `digest` of a file that holds `bytes`, as text.
+pub fn content_id(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    hex(&file_digest(&sha2::Sha256::digest(bytes)))
+}
+
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
 /// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
 pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {

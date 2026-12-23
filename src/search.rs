@@ -427,9 +427,8 @@ pub fn replace_file(
     allowed: Option<&str>,
 ) -> Result<usize, String> {
     let check = |bytes: &[u8]| {
-        use sha2::Digest as _;
-        let id = || file_ops::hex(&file_ops::file_digest(&sha2::Sha256::digest(bytes)));
-        if allowed.is_none_or(|allowed| allowed == id()) { Ok(()) } else { Err(file_ops::CHANGED.to_owned()) }
+        let is_allowed = allowed.is_none_or(|allowed| allowed == file_ops::content_id(bytes));
+        if is_allowed { Ok(()) } else { Err(file_ops::CHANGED.to_owned()) }
     };
     if crate::remote::locate(root).is_some() {
         // `locate` refuses `..`; the write resolves links on the server and refuses one that leaves the root.

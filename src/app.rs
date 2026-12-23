@@ -468,6 +468,8 @@ pub struct CozzleApp {
     palette: Option<Palette>,
     /// The rename the palette previews, applied by `ApplyRename`.
     pending_rename: Option<crate::lsp::nav::WorkspaceEdit>,
+    /// The `content_id` of each file of it that the user allowed a command to change. None: they apply it themselves.
+    rename_seen: Option<std::collections::HashMap<PathBuf, String>>,
     /// Places jumped from in editor tabs.
     history: crate::goto::History,
     settings_tab: SettingsTab,
@@ -948,6 +950,7 @@ impl CozzleApp {
             leaving_hints: None,
             palette: None,
             pending_rename: None,
+            rename_seen: None,
             history: Default::default(),
             settings_tab: SettingsTab::General,
             settings_search,
