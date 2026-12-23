@@ -537,11 +537,99 @@ fn the_file_list_marks_changes_and_its_menu_creates_renames_and_copies(cx: &mut 
     let keep = outside.0.join("keep.txt");
     app.act(cx, move |a, _, cx| {
         let root = a.workspaces[0].root.clone();
-        assert!(a.trash_file(&root, &keep, cx).is_err());
+        a.trash_file(&root, &keep, || Ok(()), cx).detach();
     });
     assert!(outside.0.join("keep.txt").is_file());
     let last = app.read(cx, |a, _| a.alerts.first().map(|al| al.title.clone()));
     assert_eq!(last.as_deref(), Some(tr("app.files.failed")));
+}
+
+/// On Linux and Windows a program moves the file, which can take long or never end.
+#[gpui_kit::test]
+fn the_window_does_not_wait_for_the_trash(cx: &mut TestAppContext) {
+    let (dir, bin) = (Folder::new("panel-trash"), Folder::new("panel-trash-bin"));
+    let other = Folder::new("panel-trash-other");
+    let [gone, next, kept] = ["gone.txt", "next.txt", "kept.txt"].map(|name| dir.0.join(name));
+    for file in [&gone, &next, &kept] {
+        std::fs::write(file, "x\n").unwrap();
+    }
+    crate::file_ops::FAKE_TRASH.set(Some(bin.0.clone()));
+    let app = test_ui::open_app(cx, &[&dir.0, &other.0]);
+    app.act(cx, |a, window, cx| a.open_file(&gone, None, false, window, cx).map(|_| ())).expect("opens");
+    pick_file_menu(&app, cx, &gone, false, tr("app.files.delete"));
+    // The answer is about the file that was picked, wherever the user looks by then.
+    app.dispatch(cx, crate::shortcuts::SelectWorkspace(1));
+    cx.simulate_prompt_answer(tr("app.files.delete"));
+    test_ui::settle(cx, app.window);
+    assert!(!gone.exists() && bin.0.join("gone.txt").is_file());
+    assert!(app.read(cx, |a, _| a.workspaces[0].tabs.iter().all(|t| t.file.is_none())), "its editor tab closed");
+
+    app.act(cx, |a, window, cx| {
+        a.trash_file(&dir.0, &next, || Ok(()), cx).detach();
+        assert!(next.is_file() && a.trashing.contains(&next), "it goes in the background");
+        a.confirm_trash(next.clone(), window, cx);
+        a.trash_file(&dir.0, &next, || Ok(()), cx).detach();
+    });
+    assert!(!cx.has_pending_prompt(), "a second click asks nothing");
+    assert!(!next.exists());
+    assert!(app.read(cx, |a, _| a.trashing.is_empty() && a.alerts.is_empty()));
+
+    // What the check refuses stays.
+    app.act(cx, |a, _, cx| a.trash_file(&dir.0, &kept, || Err("changed".into()), cx).detach());
+    assert!(kept.is_file() && app.read(cx, |a, _| a.trashing.is_empty()));
+    assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), "changed");
+}
+
+/// Whatever comes in between, a file is where it was or in the Trash, with what the user wrote.
+#[gpui_kit::test]
+fn nothing_is_lost_while_a_file_goes_to_the_trash(cx: &mut TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let (dir, bin) = (Folder::new("panel-trash-safe"), Folder::new("panel-trash-safe-bin"));
+    let sub = dir.0.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let [inner, loose] = [sub.join("inner.txt"), dir.0.join("loose.txt")];
+    std::fs::write(&inner, "inner\n").unwrap();
+    std::fs::write(&loose, "loose\n").unwrap();
+    crate::file_ops::FAKE_TRASH.set(Some(bin.0.clone()));
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    app.act(cx, |a, window, cx| a.open_file(&inner, None, false, window, cx).map(|_| ())).expect("opens");
+
+    // The Trash takes nothing: all stays, and the user is told.
+    crate::file_ops::FAKE_TRASH.set(Some(bin.0.join("missing")));
+    app.act(cx, |a, _, cx| a.trash_file(&dir.0, &sub, || Ok(()), cx).detach());
+    assert_eq!(std::fs::read_to_string(&inner).unwrap(), "inner\n");
+    let open = |a: &super::CozzleApp| a.workspaces[0].tabs.iter().filter(|t| t.file.as_ref() == Some(&inner)).count();
+    assert_eq!(app.read(cx, |a, _| (open(a), a.trashing.len(), a.alerts[0].failed)), (1, 0, true));
+
+    // Renaming, moving and adding wait for the Trash; text typed meanwhile stays in its tab.
+    crate::file_ops::FAKE_TRASH.set(Some(bin.0.clone()));
+    app.act(cx, |a, window, cx| {
+        a.trash_file(&dir.0, &sub, || Ok(()), cx).detach();
+        a.file_edit = Some(super::FileEdit::Rename(sub.clone()));
+        a.file_input.update(cx, |i, cx| i.set_value("renamed", window, cx));
+        a.commit_file_edit(window, cx);
+        a.file_edit = Some(super::FileEdit::Create { dir: sub.clone(), is_dir: false });
+        a.file_input.update(cx, |i, cx| i.set_value("new.txt", window, cx));
+        a.commit_file_edit(window, cx);
+        a.file_clip = Some((inner.clone(), true));
+        a.paste_file(dir.0.clone(), window, cx);
+        a.file_clip = Some((loose.clone(), true));
+        a.paste_file(sub.clone(), window, cx);
+        assert!(inner.is_file() && loose.is_file() && !dir.0.join("renamed").exists() && !sub.join("new.txt").exists());
+        a.workspaces[0].tabs.iter_mut().find(|t| t.file.is_some()).expect("open").dirty = true;
+    });
+    assert_eq!(std::fs::read_to_string(bin.0.join("sub/inner.txt")).unwrap(), "inner\n");
+    assert!(!sub.exists() && loose.is_file());
+    assert_eq!(app.read(cx, |a, _| open(a)), 1, "a tab with unsaved text stays");
+
+    // Quitting right after the click: the file is still there.
+    cx.update_window(app.window, |_, _, cx| {
+        app.app.update(cx, |a, cx| a.trash_file(&dir.0, &loose, || Ok(()), cx).detach());
+    })
+    .expect("window is open");
+    cx.quit();
+    let places = [loose, bin.0.join("loose.txt")].map(|p| std::fs::read_to_string(p).ok());
+    assert_eq!(places.iter().flatten().collect::<Vec<_>>(), ["loose\n"], "in one place, whole");
 }
 
 #[gpui_kit::test]
@@ -559,6 +647,32 @@ fn opening_a_file_beside_puts_it_in_the_other_pane(cx: &mut TestAppContext) {
     });
     assert!(id > 0);
     assert_eq!(pane, other);
+}
+
+/// Reading the status of every repository in a folder can take seconds.
+#[gpui_kit::test]
+fn the_commit_shortcut_reads_the_repositories_in_the_background(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-shortcut");
+    repo.commit("a.txt", "one\n", "first");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    app.dispatch(cx, crate::shortcuts::ShowSearch);
+    // Without a message a commit only tells so, once for each that ran.
+    let told = |cx: &mut TestAppContext| {
+        app.read(cx, |a, _| a.alerts.iter().filter(|al| al.body == tr("app.git.need_message")).count())
+    };
+    for (user_leaves, expected) in [(false, 1), (true, 1)] {
+        app.act(cx, |a, window, cx| {
+            a.workspaces[0].repos.clear();
+            a.on_target_repo(super::CozzleApp::commit, window, cx);
+            assert!(a.workspaces[0].repos.is_empty() && a.is_finding_repos);
+            a.on_target_repo(super::CozzleApp::commit, window, cx);
+            if user_leaves {
+                a.open_tab_here(crate::workspace::TabKind::Shell, window, cx);
+            }
+        });
+        assert_eq!(app.read(cx, |a, _| (a.workspaces[0].repos.len(), a.is_finding_repos)), (1, false));
+        assert_eq!(told(cx), expected, "a second press, or another tab in view, commits nothing");
+    }
 }
 
 /// Opens the terminal menu of tab `id` and picks the enabled entry `label`.

@@ -49,7 +49,7 @@ When the user asks to try a task several ways, or to compare approaches by diffe
 2. Wait without polling in a loop. Check on an agent with `cozzle tab read <tab>` (from step 1) or `cozzle worktree list` (uncommitted `changes`) when you have a reason to.
 3. Compare: `cozzle worktree diff <branch> --stat`, then `cozzle worktree diff <branch>` for the details (changes since the base branch, uncommitted ones included, untracked files as `?? path`). `cozzle worktree compare [branch...]` shows the user one column per worktree with its changes and its browser page. To check a result in the browser, run each worktree's dev server in a tab of that worktree, open it, and `draw` your findings on each page.
 4. Recommend and wait: tell the user which result you recommend and why, with `cozzle notify`, and wait for their choice. Merge only after the user's go-ahead, because merging and closing the others discards the other attempts' worktrees.
-5. Finish: after the user chooses, `cozzle worktree merge <branch> --close-others` merges that branch and closes the other worktrees of the same fan-out (their branches stay). Others with uncommitted changes stay open and the user is asked; add `--yes` only when the user said to discard them (they go to the Trash). To combine parts, `cozzle worktree take <branch> <path>` copies one file from that worktree into this checkout first.
+5. Finish: after the user chooses, `cozzle worktree merge <branch> --close-others` merges that branch and closes the other worktrees of the same fan-out (their branches stay). Others with uncommitted changes stay open and the user is asked; add `--yes` only when the user said to discard them (they go to the Trash). `left_open` in the answer names every worktree still open, also one where a program started meanwhile: leave it and tell the user. To combine parts, `cozzle worktree take <branch> <path>` copies one file from that worktree into this checkout first.
 Limits, because an agent can be steered by text it read: at most 4 agents per call and 8 fan-out worktrees per repository; close finished ones to start more. The user sees a notification with the count and the start of the task for every fan-out you start. Started agents follow the user's "Run without permission prompts" setting like an agent the user types, so they may ask for permission. The task text is passed as one argument and is never run as a command.
 </parallel_agents>
 
@@ -272,8 +272,8 @@ cozzle worktree list                      # branch, path, changes, workspace (nu
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
 cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here; asks user
-cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out
-cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash)
+cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out; program started or text typed in a worktree meanwhile keeps its folder: named in left_open, without --close-others an error that says the merge is done
+cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash); refused when a program started there meanwhile
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
@@ -301,7 +301,7 @@ cozzle pr comments                        # unresolved review threads: path, lin
 cozzle pr create --title <text> [--body <text>] [--base <branch>] [--draft] | merge  # asks user; create pushes branch
 cozzle issue list [--mine] [--search <text>]  # open issues of this repository: number, title, url
 cozzle issue start <number>               # new worktree and branch issue-<n>-<title>, tab "#<n>", the default agent with the issue; queued past the agent limit
-cozzle issue queue                        # running (issue, tab), waiting and done issue numbers
+cozzle issue queue                        # starting, running (issue, tab), waiting and done issue numbers
 cozzle git status | log [--limit 20] [--repo <rel-path>]  # multi-repo folders: status groups by repo (repo, branch, ahead, behind, changes); log errors with the repo list, pass one via --repo
 # git below: [--repo <rel-path>]; plain `git` in your shell does same; use these when user wants it in app. every change asks user. stop on conflict: done false, conflicts
 cozzle git stage|unstage <path>...|--all

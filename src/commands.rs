@@ -855,7 +855,7 @@ impl CozzleApp {
         self.note_worker(target, caller, cx);
     }
 
-    fn note_worker(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
+    pub(super) fn note_worker(&mut self, target: usize, caller: Option<(usize, usize)>, cx: &App) {
         let Some((me, agent)) = self.caller_agent(caller, cx) else {
             return;
         };

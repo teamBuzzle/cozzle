@@ -376,6 +376,8 @@ pub struct CozzleApp {
     focus_commit: bool,
     /// 지금 단축키가 갈 저장소. 패널을 그릴 때 정한다.
     shortcut_target: Option<PathBuf>,
+    /// A Commit or Push shortcut waits for the repositories of its workspace.
+    is_finding_repos: bool,
     /// 탭 줄 오른쪽 + 메뉴를 펼쳤는지.
     strip_menu: bool,
     /// The control whose menu the current press closed, until that press ends. The click of the same
@@ -427,6 +429,7 @@ pub struct CozzleApp {
     /// 새 worktree의 브랜치 이름을 적는 중인 (워크스페이스 폴더, 원래 저장소, 띄울 에이전트).
     worktree_ask: Option<(PathBuf, PathBuf, Option<&'static str>)>,
     worktree_input: Entity<InputState>,
+    worktree_jobs: worktree_view::Jobs,
     /// Open Remote Folder's address field is open; inside, the locale key of the last error.
     remote_ask: Option<Option<&'static str>>,
     remote_input: Entity<InputState>,
@@ -448,6 +451,8 @@ pub struct CozzleApp {
     agent_input: Entity<InputState>,
     /// 파일 목록에서 잘라내거나 복사해 둔 항목. 참이면 잘라내기다.
     file_clip: Option<(PathBuf, bool)>,
+    /// Files and folders on their way to the Trash. Their rows show it.
+    trashing: std::collections::HashSet<PathBuf>,
     sidebar_hidden: bool,
     inspector_hidden: bool,
     sidebar_width: f32,
@@ -888,6 +893,7 @@ impl CozzleApp {
             last_repo: None,
             focus_commit: false,
             shortcut_target: None,
+            is_finding_repos: false,
             strip_menu: false,
             shut_by_press: None,
             alerts: Vec::new(),
@@ -915,6 +921,7 @@ impl CozzleApp {
             file_edit: None,
             file_input,
             worktree_ask: None,
+            worktree_jobs: Default::default(),
             worktree_input,
             remote_ask: None,
             remote_input,
@@ -928,6 +935,7 @@ impl CozzleApp {
             agent_card: None,
             agent_input,
             file_clip: None,
+            trashing: Default::default(),
             sidebar_hidden: false,
             inspector_hidden: false,
             sidebar_width: SIDEBAR_WIDTH,
@@ -1976,13 +1984,57 @@ impl CozzleApp {
         (ws.repos.len() == 1).then(|| ws.repos[0].path.clone())
     }
 
-    /// 단축키로 커밋·올리기할 저장소. 정하지 못하면 알리고 None.
+    /// Runs `act` on the repository that a Commit or Push shortcut is for. When the workspace's repositories are
+    /// not known yet, they are read in the background first.
+    fn on_target_repo(
+        &mut self,
+        act: fn(&mut Self, PathBuf, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = &mut self.workspaces[self.active_workspace];
+        // A server's list fills on its own.
+        if !ws.repos.is_empty() || ws.remote.is_some() {
+            if let Some(repo) = self.target_repo(window, cx) {
+                act(self, repo, cx);
+            }
+            return;
+        }
+        if std::mem::replace(&mut self.is_finding_repos, true) {
+            return;
+        }
+        (ws.repos_busy, ws.repos_stale) = (true, false);
+        let (root, at) = (ws.root.clone(), ws.root.clone());
+        let viewing = self.active_tab_id();
+        cx.notify();
+        let read = cx.background_spawn(async move { ws_git::repos(&at) });
+        cx.spawn_in(window, async move |this, cx| {
+            let repos = read.await;
+            this.update_in(cx, |this, window, cx| {
+                this.is_finding_repos = false;
+                cx.notify();
+                let Some(w) = this.ws_index(&root) else {
+                    return;
+                };
+                let ws = &mut this.workspaces[w];
+                (ws.repos, ws.repos_busy) = (repos, false);
+                // The tab in view decides which repository it is, so another one by now must not.
+                let is_same_view = w == this.active_workspace && this.active_tab_id() == viewing;
+                if !is_same_view {
+                    return;
+                }
+                if let Some(repo) = this.target_repo(window, cx) {
+                    act(this, repo, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The repository a Commit or Push shortcut goes to. Tells the user when there is none.
     fn target_repo(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<PathBuf> {
         let w = self.active_workspace;
-        // A server is not read on the UI thread; its list fills in the background.
-        if self.workspaces[w].repos.is_empty() && self.workspaces[w].remote.is_none() {
-            self.workspaces[w].refresh_git();
-        }
         let target = self.shortcut_repo(window, cx);
         if target.is_none() {
             let body = if self.workspaces[w].repos.is_empty() {
@@ -2807,7 +2859,7 @@ impl CozzleApp {
     /// chose not to save, which counts only once cozzle really quits.
     fn end_work_and_exit(&mut self, drops_text: bool, window: &mut Window, cx: &mut Context<Self>) {
         let work = self.exit_work(cx);
-        if work.is_empty() {
+        if work.is_empty() && self.exit_worktrees().is_empty() {
             self.finish_exit(false, drops_text, cx);
         } else {
             self.show_quit_prompt(&work, drops_text, window, cx);
@@ -2827,7 +2879,7 @@ impl CozzleApp {
     /// 묻는 창이 2초 안에 뜨지 않으면(화면이 멈춤) 저장할 글이 없을 때만 그냥 끝낸다. 갇히지 않게.
     pub(super) fn confirm_exit(&mut self, cx: &mut Context<Self>) -> bool {
         let dirty = !self.tabs_to_confirm(&CloseThen::Quit).0.is_empty();
-        if !dirty && self.exit_work(cx).is_empty() {
+        if !dirty && self.exit_work(cx).is_empty() && self.exit_worktrees().is_empty() {
             self.quitting = true;
             return true;
         }
@@ -2854,6 +2906,12 @@ impl CozzleApp {
     /// 프로그램 확인을 끈 설정이면 묻지 않는다.
     fn exit_work(&self, cx: &App) -> Vec<usize> {
         if self.settings.confirm_close { self.working_tabs(cx) } else { Vec::new() }
+    }
+
+    /// The names of the worktrees that Git merges or closes now. Quitting asks about them like about `exit_work`:
+    /// it loses nothing, but the rest of the steps would not run.
+    fn exit_worktrees(&self) -> Vec<String> {
+        if self.settings.confirm_close { self.closing_worktrees() } else { Vec::new() }
     }
 
     fn working_tabs(&self, cx: &App) -> Vec<usize> {
@@ -2889,6 +2947,7 @@ impl CozzleApp {
                 let tab = &self.workspaces[w].tabs[t];
                 tab_name(tab).unwrap_or_else(|| tab.kind.label().into())
             })
+            .chain(self.exit_worktrees())
             .collect();
         let background = work
             .iter()
@@ -3727,7 +3786,7 @@ impl CozzleApp {
                     .parent()
                     .map_or_else(|| root.clone(), Path::to_path_buf);
                 let done = crate::file_ops::paste(&root, &from, &parent, false);
-                this.after_file_change(done.map(|_| ()), cx);
+                this.after_file_change(&root, done.map(|_| ()), cx);
             },
         ));
         entries.extend(path_entries(
@@ -3813,6 +3872,14 @@ impl CozzleApp {
             cx.notify();
             return;
         }
+        let target = match &edit {
+            FileEdit::Rename(path) => path.clone(),
+            FileEdit::Create { dir, .. } => dir.join(&name),
+        };
+        if self.is_trashing(&target) {
+            cx.notify();
+            return;
+        }
         let root = self.workspaces[self.active_workspace].root.clone();
         let done = match edit {
             FileEdit::Rename(path) => {
@@ -3834,7 +3901,7 @@ impl CozzleApp {
                     }
                 }),
         };
-        self.after_file_change(done, cx);
+        self.after_file_change(&root, done, cx);
     }
 
     /// 옮기거나 이름을 바꾼 뒤 펼친 폴더·편집 탭·잘라 둔 항목의 경로를 따라 바꾼다.
@@ -3891,6 +3958,10 @@ impl CozzleApp {
             return;
         };
         let root = self.workspaces[self.active_workspace].root.clone();
+        let to = dir.join(from.file_name().unwrap_or_default());
+        if cut && self.is_trashing(&from) || self.is_trashing(&to) {
+            return;
+        }
         let real = dunce::canonicalize(&from).ok();
         let done = crate::file_ops::paste(&root, &from, &dir, cut).map(|to| {
             if cut {
@@ -3901,11 +3972,21 @@ impl CozzleApp {
                 self.workspaces[self.active_workspace].expanded.insert(dir);
             }
         });
-        self.after_file_change(done, cx);
+        self.after_file_change(&root, done, cx);
     }
 
-    /// 휴지통으로 보낼지 묻는다.
+    /// Whether `path`, something in it or a folder it is in is on its way to the Trash. Nothing else may move it
+    /// or put a file there until that is done, or the Trash could take something the user did not mean.
+    fn is_trashing(&self, path: &Path) -> bool {
+        self.trashing.iter().any(|gone| path.starts_with(gone) || gone.starts_with(path))
+    }
+
+    /// Asks before `path` goes to the Trash.
     fn confirm_trash(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_trashing(&path) {
+            return;
+        }
+        let root = self.workspaces[self.active_workspace].root.clone();
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -3919,62 +4000,84 @@ impl CozzleApp {
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| {
-                    let root = this.workspaces[this.active_workspace].root.clone();
-                    // A failure is shown as a notification.
-                    this.trash_file(&root, &path, cx).ok();
-                });
+                // A failure is shown as a notification.
+                let _ = this.update(cx, |this, cx| this.trash_file(&root, &path, || Ok(()), cx).detach());
             }
         })
         .detach();
     }
 
-    /// 휴지통으로 보낸다. 그 안의 파일을 연 편집 탭은 닫는다.
-    /// 저장하지 않은 탭은 글을 잃지 않게 남긴다(저장하면 파일이 다시 생긴다).
-    fn trash_file(&mut self, root: &Path, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
-        let real = dunce::canonicalize(path).ok();
-        let done = crate::file_ops::trash(root, path).map(|()| {
-            for w in 0..self.workspaces.len() {
-                let ws = &mut self.workspaces[w];
-                ws.expanded.retain(|p| !p.starts_with(path));
-                let gone: Vec<usize> = ws
-                    .tabs
-                    .iter()
-                    .filter(|t| !t.dirty)
-                    .filter(|t| {
-                        real.as_ref()
-                            .is_some_and(|r| t.file.as_ref().is_some_and(|f| f.starts_with(r)))
-                    })
-                    .map(|t| t.id)
-                    .collect();
-                if !gone.is_empty() {
-                    self.close_tabs(w, |_, id| gone.contains(&id), cx);
+    /// Sends `path` in the workspace `root` to the Trash in the background, right after `check` passed there.
+    fn trash_file(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        if self.is_trashing(path) {
+            return Task::ready(Err(already_trashing(path)));
+        }
+        self.trashing.insert(path.to_path_buf());
+        cx.notify();
+        let (root, path) = (root.to_path_buf(), path.to_path_buf());
+        cx.spawn(async move |this, cx| {
+            let (at, gone) = (root.clone(), path.clone());
+            let (real, done) = cx
+                .background_spawn(async move {
+                    // Editor tabs hold the real path, which nothing finds afterwards.
+                    let real = dunce::canonicalize(&gone).ok();
+                    (real, check().and_then(|()| crate::file_ops::trash(&at, &gone)))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.trashing.remove(&path);
+                if done.is_ok() {
+                    this.forget_file(&path, real.as_deref(), cx);
                 }
-            }
-            if self
-                .file_clip
-                .as_ref()
-                .is_some_and(|(c, _)| c.starts_with(path))
-            {
-                self.file_clip = None;
-            }
-        });
-        self.after_file_change(done.clone(), cx);
-        done
+                this.after_file_change(&root, done.clone(), cx);
+            })
+            .ok();
+            done
+        })
     }
 
-    /// 파일을 바꾼 뒤: 실패는 알림으로 띄우고, Git 상태를 다시 읽는다. 목록은 그릴 때 다시 읽는다.
-    fn after_file_change(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    /// `path` went to the Trash: closes the editor tabs of the files in it (`real` is where it was). A tab with
+    /// unsaved text stays, so that no text is lost; saving it makes the file again.
+    fn forget_file(&mut self, path: &Path, real: Option<&Path>, cx: &mut Context<Self>) {
+        for w in 0..self.workspaces.len() {
+            let ws = &mut self.workspaces[w];
+            ws.expanded.retain(|p| !p.starts_with(path));
+            let was_in_it = |file: &PathBuf| real.is_some_and(|real| file.starts_with(real));
+            let gone: Vec<usize> = ws
+                .tabs
+                .iter()
+                .filter(|t| !t.dirty && t.file.as_ref().is_some_and(was_in_it))
+                .map(|t| t.id)
+                .collect();
+            if !gone.is_empty() {
+                self.close_tabs(w, |_, id| gone.contains(&id), cx);
+            }
+        }
+        if self.file_clip.as_ref().is_some_and(|(c, _)| c.starts_with(path)) {
+            self.file_clip = None;
+        }
+    }
+
+    /// After a file in the workspace `root` changed: a failure becomes a notification, and the Git status is
+    /// read again. The list itself is read when it is drawn.
+    fn after_file_change(&mut self, root: &Path, done: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = done {
-            let root = self.workspaces[self.active_workspace].root.clone();
             self.alert_at(
-                Some(crate::notify::Target::Workspace(root)),
+                Some(crate::notify::Target::Workspace(root.to_path_buf())),
                 tr("app.files.failed"),
                 error,
                 true,
             );
         }
-        self.workspaces[self.active_workspace].repos_stale = true;
+        if let Some(w) = self.ws_index(root) {
+            self.workspaces[w].repos_stale = true;
+        }
         self.refresh_marks(cx);
         cx.notify();
     }
@@ -6193,6 +6296,11 @@ pub(crate) fn icon(name: &str, size: f32, color: Rgba) -> Svg {
 /// The icon that means "working". Drawn turning by `spinner`.
 const SPINNER: &str = "loader-circle";
 
+/// What a command gets that is about a file on its way to the Trash. In the window its row shows it.
+fn already_trashing(path: &Path) -> String {
+    format!("already on its way to the Trash: {}", path.display())
+}
+
 /// A turning `SPINNER`. Reduced motion draws it still (`with_animation` shows the last frame).
 fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> AnimationElement<Svg> {
     icon(SPINNER, size, color).with_animation(id, crate::motion::spin(), |s, t| {
@@ -6535,16 +6643,8 @@ fn with_actions(root: Div, cx: &Context<CozzleApp>) -> Div {
     .on_action(
         cx.listener(|this: &mut A, _: &CommandPalette, window, cx| this.open_palette(window, cx)),
     )
-    .on_action(cx.listener(|this: &mut A, _: &Commit, window, cx| {
-        if let Some(repo) = this.target_repo(window, cx) {
-            this.commit(repo, cx);
-        }
-    }))
-    .on_action(cx.listener(|this: &mut A, _: &Push, window, cx| {
-        if let Some(repo) = this.target_repo(window, cx) {
-            this.push(repo, cx);
-        }
-    }))
+    .on_action(cx.listener(|this: &mut A, _: &Commit, window, cx| this.on_target_repo(A::commit, window, cx)))
+    .on_action(cx.listener(|this: &mut A, _: &Push, window, cx| this.on_target_repo(A::push, window, cx)))
     .on_action(cx.listener(|this: &mut A, _: &FocusAddress, window, cx| {
         if let Some(browser) = this.active_browser() {
             browser.update(cx, |b, cx| b.focus_address(window, cx));
@@ -7340,6 +7440,7 @@ impl CozzleApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ws.name.clone()),
             )
+            .children(self.worktree_progress(index, ws))
             .children(self.worktree_badge(index, ws))
             // 탭 줄처럼 보고 있는 워크스페이스는 늘, 다른 것은 마우스를 올리면 닫기 단추를 보인다.
             // 하나 남은 워크스페이스는 닫지 않으므로(`remove_workspace`) 흐리게 두고 까닭을 알린다.
@@ -8913,7 +9014,11 @@ impl CozzleApp {
                             theme::text_muted(),
                         ))
                     }))
-                    .child(icon(icon_name, 14., rgb(tint)))
+                    .child(if self.trashing.contains(&row.path) {
+                        spinner(("file-busy", index), 14., theme::text_secondary()).into_any_element()
+                    } else {
+                        icon(icon_name, 14., rgb(tint)).into_any_element()
+                    })
                     .child(if renaming {
                         div()
                             .flex_1()

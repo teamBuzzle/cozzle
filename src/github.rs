@@ -946,10 +946,12 @@ pub struct Running {
     pub seen: bool,
 }
 
-/// Issues waiting for an agent slot, the ones running, and the ones done (offered "Create PR").
+/// Issues waiting for an agent slot, the ones starting and running, and the ones done (offered "Create PR").
 #[derive(Default, Debug)]
 pub struct Queue {
     pub waiting: VecDeque<Issue>,
+    /// Their worktrees are being made. They hold a slot.
+    pub starting: Vec<Issue>,
     pub running: Vec<Running>,
     /// (issue, worktree folder)
     pub done: Vec<(Issue, std::path::PathBuf)>,
@@ -957,10 +959,20 @@ pub struct Queue {
 
 impl Queue {
     fn has(&self, n: u64) -> bool {
-        self.waiting.iter().any(|i| i.number == n) || self.running.iter().any(|r| r.issue.number == n)
+        self.waiting.iter().any(|i| i.number == n) || self.has_started(n)
     }
 
-    /// Adds an issue to the end. False when it is already waiting or running.
+    /// Whether issue `n` starts or runs.
+    pub fn has_started(&self, n: u64) -> bool {
+        self.starting.iter().any(|i| i.number == n) || self.running.iter().any(|r| r.issue.number == n)
+    }
+
+    /// How many slots are taken.
+    pub fn taken(&self) -> usize {
+        self.starting.len() + self.running.len()
+    }
+
+    /// Adds an issue to the end. False when it is already waiting, starting or running.
     pub fn push(&mut self, issue: Issue) -> bool {
         if self.has(issue.number) {
             return false;
@@ -976,13 +988,21 @@ impl Queue {
         before != self.waiting.len()
     }
 
-    /// The next issue to start when fewer than `max` run.
+    /// The next issue to start when fewer than `max` slots are taken. It holds one until `started` or `failed`.
     pub fn next(&mut self, max: usize) -> Option<Issue> {
-        (self.running.len() < max).then(|| self.waiting.pop_front()).flatten()
+        let issue = (self.taken() < max).then(|| self.waiting.pop_front()).flatten()?;
+        self.starting.push(issue.clone());
+        Some(issue)
     }
 
     pub fn started(&mut self, issue: Issue, tab: usize, now: Instant) {
+        self.failed(issue.number);
         self.running.push(Running { issue, tab, started: now, seen: false });
+    }
+
+    /// Issue `n` could not start: its slot is free.
+    pub fn failed(&mut self, n: u64) {
+        self.starting.retain(|i| i.number != n);
     }
 
     /// Ends the run in `tab`, keeping its worktree for "Create PR". Frees its slot.
@@ -1346,6 +1366,11 @@ mod tests {
         assert_eq!(q.finish(10, None), None);
         assert_eq!(q.done.len(), 1);
         assert_eq!(q.next(2).map(|i| i.number), Some(3));
+        assert!(q.has_started(3) && !q.push(issue(3)), "a starting issue is not queued twice");
+        assert!(q.push(issue(6)));
+        assert_eq!(q.next(2), None, "a starting issue holds a slot");
+        q.failed(3);
+        assert_eq!(q.next(2).map(|i| i.number), Some(6));
         assert!(q.push(issue(4)));
         assert!(q.cancel(4));
         assert!(!q.cancel(4));
