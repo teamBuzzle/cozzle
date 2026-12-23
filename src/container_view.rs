@@ -31,7 +31,7 @@ impl Offer {
         Ok(match (dev.image, dev.build) {
             (Some(image), _) => Some(Self { shown: image.clone(), hash: String::new(), what: RepoImage::Image(image) }),
             (None, Some(build)) => {
-                let shown = container::script(&found.program, &[container::build_args(&build, &built_tag(root))]);
+                let shown = container::script(&found.program, &[container::build_args(&build, &built_tag(root), None)]);
                 let (file, hash, text) = build.recipe(root)?;
                 let shown = shown.trim_start_matches("exec ").to_owned();
                 Some(Self { shown, hash, what: RepoImage::Build(build, file, text) })
@@ -265,6 +265,7 @@ impl CozzleApp {
             command: &line,
         };
         let run = container::run_args(&spec);
+        container::sweep_state();
         let state = container::state_dir(tab.id);
         if let Some(dir) = &state {
             let _ = std::fs::remove_dir_all(dir);
@@ -284,7 +285,8 @@ impl CozzleApp {
             // From the text the user agreed to: the terminal starts later, and the file can change until then. The
             // copy goes with the tab.
             let dir = running.state.as_deref().ok_or("container.error.path")?;
-            steps.push(container::build_args(&plan.from_copy(&text, dir)?, &image));
+            let (copy, ignore) = plan.from_copy(&text, dir, &root, found.runtime)?;
+            steps.push(container::build_args(&copy, &image, ignore.as_deref()));
         }
         if found.runtime == Runtime::Docker {
             steps.push(container::chown_args(&volume, &image, uid, gid));
