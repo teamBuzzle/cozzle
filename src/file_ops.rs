@@ -169,7 +169,7 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
 fn move_to_trash(path: &Path) -> Result<(), String> {
     // The shell takes neither a verbatim (`\\?\`) path nor the forward slashes git prints.
     let path = dunce::simplified(path).components().collect::<PathBuf>();
-    let is_moved = !is_too_long(&path) && bin_takes(&path) && recycle(&path);
+    let is_moved = !is_too_long(&path) && bin_takes(&path) && crate::recycle_win::recycle(&path) && !exists(&path);
     is_moved.then_some(()).ok_or_else(|| tr("app.files.trash_unsupported").into())
 }
 
@@ -182,9 +182,9 @@ fn is_too_long(path: &Path) -> bool {
     path.as_os_str().encode_wide().count() >= LIMIT
 }
 
-/// Whether the Recycle Bin keeps `path`. It deletes for good, without a word, what it does not take: too large,
-/// on a drive without a bin, or turned off. The path goes in an environment variable, so it never becomes
-/// script text.
+/// Whether the Recycle Bin keeps `path`. The shell deletes for good what the bin does not take: too large, on a
+/// drive without a bin, or turned off. `recycle` stops that too, by what the shell itself tells. The path goes in
+/// an environment variable, so it never becomes script text.
 #[cfg(windows)]
 fn bin_takes(path: &Path) -> bool {
     let script = concat!(
@@ -206,31 +206,6 @@ fn bin_takes(path: &Path) -> bool {
         .stdin(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
-}
-
-/// Moves `path` to the Recycle Bin without any window. The .NET file API can only do it with error dialogs,
-/// which wait for an answer.
-#[cfg(windows)]
-fn recycle(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-        SHFILEOPSTRUCTW, SHFileOperationW,
-    };
-
-    const NO_WINDOW: u32 = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
-    // A list of paths, which an empty one ends.
-    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
-    let mut delete = SHFILEOPSTRUCTW {
-        wFunc: FO_DELETE,
-        pFrom: from.as_ptr(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NO_CONNECTED_ELEMENTS | NO_WINDOW) as u16,
-        ..Default::default()
-    };
-    // SAFETY: `from` ends with two zeros and lives until the call returns. The other pointers are null, which
-    // the call allows.
-    let code = unsafe { SHFileOperationW(&mut delete) };
-    code == 0 && delete.fAnyOperationsAborted == 0
 }
 
 /// 이름 자체는 있는지. 깨진 바로가기도 있는 것으로 본다.
