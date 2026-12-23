@@ -228,7 +228,9 @@ impl Job {
         }
     }
 
-    fn run(self, root: &Path, changes: &[Change], push: Option<&Push>) -> Result<String, String> {
+    /// `seen`: what the user allowed. A commit is taken from there, not looked up by its name again.
+    fn run(self, root: &Path, changes: &[Change], seen: Option<&Seen>) -> Result<String, String> {
+        let push = seen.and_then(|seen| seen.push.as_ref());
         match self {
             Job::Op(op) => {
                 let new = match &op {
@@ -245,7 +247,18 @@ impl Job {
                 if let Some(push) = push {
                     return push.run(root);
                 }
-                conflicts::run(root, &op).0
+                let Some(allowed) = seen.and_then(|seen| seen.subject.as_deref()) else {
+                    return conflicts::run(root, &op).0;
+                };
+                let made = match &op {
+                    Op::BranchAt { name, .. } => Some(format!("refs/heads/{name}")),
+                    _ => None,
+                };
+                let out = conflicts::run(root, &crate::git_guard::only(root, op, allowed)?).0?;
+                if let Some(made) = made {
+                    put_on(root, &made, allowed)?;
+                }
+                Ok(out)
             }
             Job::Stage(_) => scm::stage(root, changes),
             Job::Unstage(_) => scm::unstage(root, changes),
@@ -281,6 +294,16 @@ impl Job {
             }
         }
     }
+}
+
+/// Puts the branch `made`, which Git made by a name so that it follows what it should, on the `allowed` commit.
+fn put_on(root: &Path, made: &str, allowed: &str) -> Result<(), String> {
+    let (now, commit) = (rev(root, made)?, rev(root, &format!("{allowed}^{{commit}}"))?);
+    if now == commit {
+        return Ok(());
+    }
+    let mut git = crate::workspace::git_at(root);
+    git_ops::finish(git.args(["update-ref", made, &commit, &now]).output()).map(|_| ())
 }
 
 /// The output of a sync that pulled something and has not pushed.
@@ -820,7 +843,7 @@ impl CozzleApp {
         let work = move |root: &Path| {
             let done = (|| {
                 let changes = if job == Job::Init { Vec::new() } else { look_again(root, &job, approved.as_ref())? };
-                job.run(root, &changes, approved.as_ref().and_then(|seen| seen.push.as_ref()))
+                job.run(root, &changes, approved.as_ref())
             })();
             let stopped = conflict_json(root);
             let stopped = Some(stopped).filter(|s| s["files"].as_array().is_some_and(|f| !f.is_empty()));
@@ -939,6 +962,65 @@ mod tests {
         std::fs::write(&todo, "exec make two\n").expect("writes");
         assert!(super::look_again(&repo.work, &step, Some(&seen)).unwrap_err().contains("changed"));
         run(&["rebase", "--abort"]);
+    }
+
+    /// A name can stand for another commit by the time Git reads it.
+    #[test]
+    fn a_command_acts_on_the_commit_that_was_allowed() {
+        let repo = crate::app::test_ui::Repo::new("cli-git-allowed");
+        let run = |args: &[&str]| repo.git_ok(args).unwrap_or_else(|| panic!("{args:?}"));
+        run(&["config", "branch.autoSetupMerge", "true"]);
+        repo.commit("a.txt", "one\n", "first");
+        run(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "allowed\n", "allowed");
+        let allowed = run(&["rev-parse", "HEAD"]);
+        repo.commit("c.txt", "late\n", "late");
+        let late = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "-q", "-c", "here", "main"]);
+        repo.commit("d.txt", "here\n", "here");
+        let here = run(&["rev-parse", "HEAD"]);
+        let move_to = |hash: &str| {
+            for name in ["refs/heads/side", "refs/remotes/origin/side"] {
+                run(&["update-ref", name, hash]);
+            }
+        };
+        for (line, made) in [
+            ("git merge side", "HEAD"),
+            ("git merge origin/side", "HEAD"),
+            ("git rebase side", "HEAD"),
+            ("git cherry-pick side", "HEAD"),
+            ("git reset side --mode hard", "HEAD"),
+            ("git switch side --detach", "HEAD"),
+            ("git tag made --at side", "refs/tags/made"),
+            ("git branch made --at origin/side", "refs/heads/made"),
+        ] {
+            run(&["switch", "-q", "-C", "here", &here]);
+            move_to(&allowed);
+            let job = job(line).expect("parses");
+            let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+            move_to(&late);
+            job.run(&repo.work, &changes, Some(&seen)).expect(line);
+            let files = run(&["ls-tree", "--name-only", made]);
+            assert!(files.contains("b.txt") && !files.contains("c.txt"), "{line}: {files}");
+            let message = match line {
+                "git merge side" => "Merge branch 'side' into here",
+                "git merge origin/side" => "Merge remote-tracking branch 'origin/side' into here",
+                _ => continue,
+            };
+            assert_eq!(run(&["log", "-1", "--format=%s"]), message);
+        }
+        assert_eq!(run(&["for-each-ref", "--format=%(upstream:short)", "refs/heads/made"]), "origin/side");
+        // The newest stash is at the same place as the one before it was.
+        let stash = |text: &str| {
+            std::fs::write(repo.work.join("a.txt"), text).expect("writes");
+            run(&["stash", "-q"]);
+        };
+        stash("allowed\n");
+        let job = job("git stash apply stash@{0}").expect("parses");
+        let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+        stash("late\n");
+        job.run(&repo.work, &changes, Some(&seen)).expect("applies");
+        assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).expect("reads"), "allowed\n");
     }
 
     #[test]

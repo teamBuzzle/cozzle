@@ -119,6 +119,12 @@ pub enum Op {
         hash: String,
     },
     Merge(String),
+    /// A merge of exactly `commit` that shows as the one of `name`. `git_guard::merge_of` makes the `message`.
+    MergeCommit {
+        commit: String,
+        name: String,
+        message: String,
+    },
     Rebase(String),
     Rename {
         from: String,
@@ -248,6 +254,10 @@ impl Op {
                 Opt("--"),
             ]),
             Op::Merge(name) => build(&[Opt("merge"), Opt("--no-edit"), Val(name)]),
+            // The message holds the log already, when the config asks for one.
+            Op::MergeCommit { commit, message, .. } => {
+                build(&[Opt("merge"), Opt("--no-edit"), Opt("--no-log"), Opt("-m"), Val(message), Val(commit)])
+            }
             Op::Rebase(name) => build(&[Opt("rebase"), Val(name)]),
             Op::Rename { from, to } => build(&[Opt("branch"), Opt("-m"), Val(from), Val(to)]),
             Op::DeleteBranch { name, force } => build(&[

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -42,6 +43,55 @@ pub fn prepare(root: &Path, op: &Op) -> Result<Vec<String>, String> {
 
 pub fn check(root: &Path, op: &Op) -> Result<(), String> {
     refuse(root, incoming(root, op)?)
+}
+
+/// `op` with the commit that the user `allowed` in place of the name it was asked with. Left as they are: what Git
+/// does to a branch or tag itself, a new branch, which follows what it is made from, and what takes a stash out of
+/// the list, where it goes by its place.
+pub fn only(root: &Path, op: Op, allowed: &str) -> Result<Op, String> {
+    let hash = allowed.to_owned();
+    Ok(match op {
+        Op::Merge(name) => {
+            let args = ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", &name];
+            let full = git(root, &args).unwrap_or_default();
+            let kinds = [("refs/heads/", "branch"), ("refs/tags/", "tag"), ("refs/remotes/", "remote-tracking branch")];
+            let kind = kinds.into_iter().find(|(place, _)| full.starts_with(place.as_bytes()));
+            let what = kind.map_or_else(|| format!("commit '{name}'"), |(_, kind)| format!("{kind} '{name}' of ."));
+            merge_of(root, &what, name, hash)?
+        }
+        Op::Rebase(_) => Op::Rebase(hash),
+        Op::CheckoutDetached(_) => Op::CheckoutDetached(hash),
+        Op::StashApply(_) => Op::StashApply(hash),
+        Op::CherryPick { merge, .. } => Op::CherryPick { hash, merge },
+        Op::Revert { merge, .. } => Op::Revert { hash, merge },
+        Op::Reset { mode, .. } => Op::Reset { mode, hash },
+        Op::Rewrite { kind, message, .. } => Op::Rewrite { kind, hash, message },
+        Op::TagAt { name, .. } => Op::TagAt { name, hash },
+        Op::AnnotatedTagAt { name, .. } => Op::AnnotatedTagAt { name, hash },
+        other => other,
+    })
+}
+
+/// The merge of the local branch `name` at `commit`.
+pub fn merge_of_branch(root: &Path, name: String, commit: String) -> Result<Op, String> {
+    merge_of(root, &format!("branch '{name}' of ."), name, commit)
+}
+
+/// A merge of `commit` with the message that Git writes for `what`, a line as it notes it after a fetch.
+fn merge_of(root: &Path, what: &str, name: String, commit: String) -> Result<Op, String> {
+    let mut command = ws_git::git_at(root);
+    command.arg("fmt-merge-msg").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    if let Some(mut input) = child.stdin.take() {
+        // When Git does not read it, it ends with an error.
+        writeln!(input, "{commit}\t\t{what}").ok();
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    let message = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    Ok(Op::MergeCommit { commit, name, message })
 }
 
 /// The same for putting back tracked files: something untracked may have taken the place of one.
@@ -124,7 +174,7 @@ fn incoming(root: &Path, op: &Op) -> Result<Incoming, String> {
         Op::Reset { mode: ResetMode::Hard, hash } => tree(root, &rev(root, hash)?, &mut files)?,
         // Puts the files back to the last commit. Before the first one Git refuses.
         Op::Stash => tree(root, &rev(root, "HEAD")?, &mut files)?,
-        Op::Merge(name) => merge(root, &rev(root, name)?, &mut files)?,
+        Op::Merge(name) | Op::MergeCommit { commit: name, .. } => merge(root, &rev(root, name)?, &mut files)?,
         Op::Rebase(name) => replay(root, Some(&rev(root, name)?), &mut files)?,
         Op::Rewrite { hash, .. } => {
             let hash = rev(root, hash)?;

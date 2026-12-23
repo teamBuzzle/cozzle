@@ -250,6 +250,7 @@ fn merges(op: &Op) -> bool {
     matches!(
         op,
         Op::Merge(_)
+            | Op::MergeCommit { .. }
             | Op::Rebase(_)
             | Op::CherryPick { .. }
             | Op::Revert { .. }
@@ -274,7 +275,28 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
             ["-X".to_owned(), "diff-algorithm=histogram".to_owned()],
         );
     }
-    finish_step(root, &args)
+    let (result, after) = finish_step(root, &args);
+    let Op::MergeCommit { commit, name, .. } = op else {
+        return (result, after);
+    };
+    name_theirs(root, commit, name);
+    (result.map_err(|error| error.replace(commit.as_str(), name)), after)
+}
+
+/// Git marks the other side of a conflict with what it was given to merge, which is `commit`. Puts `name` there.
+fn name_theirs(root: &Path, commit: &str, name: &str) {
+    for file in load(root).files.iter().filter(|file| file.kind.textual()) {
+        let Ok(text) = read(root, &file.path) else { continue };
+        let Some(doc) = parse(&text) else { continue };
+        let named = doc.render(|_, h| {
+            let at = h.raw.rfind(commit).filter(|_| h.theirs_label == commit)?;
+            Some(format!("{}{name}{}", &h.raw[..at], &h.raw[at + commit.len()..]))
+        });
+        if named != text {
+            // The conflict is the same without it.
+            write(root, &file.path, &named).ok();
+        }
+    }
 }
 
 /// 멈춘 동작을 이어 가거나 건너뛰거나 그만둔다.
@@ -1117,6 +1139,23 @@ mod tests {
         let (result, _) = step(&work, Operation::Merge, Step::Abort);
         result.unwrap();
         assert!(!load(&work).active());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_merge_of_a_commit_stops_like_one_by_name() {
+        let (base, work) = repo("named");
+        let commit = git(&work, &["rev-parse", "side"]);
+        let by_commit = crate::git_guard::merge_of_branch(&work, "side".into(), commit.clone()).unwrap();
+        let [first, second] = [by_commit, Op::Merge("side".into())].map(|op| {
+            assert!(!run(&work, &op).0.unwrap_err().contains(&commit));
+            let message = std::fs::read_to_string(work.join(".git/MERGE_MSG")).unwrap();
+            let text = read(&work, "f.txt").unwrap();
+            step(&work, Operation::Merge, Step::Abort).0.unwrap();
+            (message, text)
+        });
+        assert_eq!(first, second);
+        assert!(first.1.contains(">>>>>>> side\r\n"), "{}", first.1);
         let _ = std::fs::remove_dir_all(&base);
     }
 
