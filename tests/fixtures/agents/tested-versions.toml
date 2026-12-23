@@ -2,7 +2,7 @@
 # - claude-code, codex: the fixtures in this folder match what this version writes.
 # - The other agents: the flags and paths in src/agent_cli.rs match this version's docs.
 # - gpui-cn, ghostty-vt: the version in Cargo.lock that passed the 3-OS build and the app check.
-# .github/workflows/upstream-watch.yml compares these weekly with the registries and opens one issue.
+# .github/workflows/upstream-watch.yml compares these daily with the registries and opens one issue.
 # Raise a version only after checking it (docs/MAINTAINING.md). Agents without a registry are not listed.
 #
 # registry: npm | pypi | crates | github (latest release of `package` as owner/repo)
@@ -34,7 +34,7 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1797912038-g99059a"
+version = "0.0.1797984065-gc40dae"
 changelog = "https://ampcode.com/news"
 
 [aider]
