@@ -176,14 +176,12 @@ impl CozzleApp {
                 return Answer::Later;
             }
             let real = dunce::canonicalize(&from).ok();
-            let done = match (verb.as_str(), &name, to.as_deref().and_then(Path::parent)) {
-                ("rename", Some(name), _) => {
-                    file_ops::rename(&root, &from, name).inspect(|to| this.follow_move(&from, real, to, window, cx))
-                }
-                (_, _, Some(dir)) => {
-                    file_ops::paste(&root, &from, dir, true).inspect(|to| this.follow_move(&from, real, to, window, cx))
-                }
-                _ => {
+            let done = match to {
+                Some(to) => file_ops::move_only(&from, &to).map(|()| {
+                    this.follow_move(&from, real, &to, window, cx);
+                    to
+                }),
+                None => {
                     let (dir, name) = (from.parent().unwrap_or(&root), from.file_name().unwrap_or_default());
                     file_ops::create(&root, dir, &name.to_string_lossy(), is_folder)
                 }

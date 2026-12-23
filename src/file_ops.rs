@@ -159,6 +159,23 @@ pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Moves `from` to `to` or gives it that name. Both are real paths, as for `copy_only`, and nothing is replaced. It
+/// goes as it is: nothing is read, and nothing is lost when its content changed since then.
+pub fn move_only(from: &Path, to: &Path) -> Result<(), String> {
+    let text = |e: std::io::Error| e.to_string();
+    if from == to {
+        return Ok(());
+    }
+    let ((source, name), (folder, new)) = (open_parent(from)?, open_parent(to)?);
+    if fs::symlink_metadata(from).map_err(text)?.is_dir() && to.parent().is_some_and(|dir| is_in(dir, from)) {
+        return Err(tr("app.files.into_itself").into());
+    }
+    if folder.find(new).map_err(text)?.is_some() && !same(from, to) {
+        return Err(already(to));
+    }
+    source.move_into(name, &folder, new).map_err(text)
+}
+
 /// Sends `path` to the Trash. Slow where a program does it, so never call it on the UI thread.
 pub fn trash(root: &Path, path: &Path) -> Result<(), String> {
     check(root, path)?;
@@ -255,8 +272,19 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Whether both name one file. A link and what it leads to are two.
 fn same(a: &Path, b: &Path) -> bool {
-    matches!((dunce::canonicalize(a), dunce::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let id = |path: &Path| fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()));
+        matches!((id(a), id(b)), (Ok(a), Ok(b)) if a == b)
+    }
+    #[cfg(not(unix))]
+    {
+        let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+        !is_link(a) && !is_link(b) && matches!((dunce::canonicalize(a), dunce::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+    }
 }
 
 fn already(path: &Path) -> String {
@@ -582,6 +610,42 @@ mod tests {
             let allowed = digest(&root.join("a.txt"), None).expect("reads");
             assert!(copy_only(&root.join("a.txt"), &root.join("to/a.txt"), &allowed).is_err());
             assert!(is_empty("other"));
+        }
+        fs::remove_dir_all(root).expect("removes");
+    }
+
+    #[test]
+    fn a_move_goes_only_where_it_was_allowed_and_replaces_nothing() {
+        let root = temp();
+        for dir in ["from/dir", "to"] {
+            fs::create_dir_all(root.join(dir)).expect("makes");
+        }
+        let [from, to] = ["from", "to"].map(|dir| root.join(dir).join("a.txt"));
+        fs::write(&from, "mine").expect("writes");
+        fs::write(&to, "there").expect("writes");
+        assert_eq!(move_only(&from, &to), Err(already(&to)));
+        assert_eq!(fs::read_to_string(&to).expect("reads"), "there");
+        assert_eq!(move_only(&from, &from), Ok(()));
+        move_only(&from, &from.with_file_name("A.txt")).expect("only the case differs");
+        move_only(&root.join("from/A.txt"), &root.join("to/b.txt")).expect("moves");
+        let into_itself = move_only(&root.join("from"), &root.join("from/dir/from"));
+        assert_eq!(into_itself, Err(tr("app.files.into_itself").into()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // A link does not take the place of what it leads to.
+            symlink("a.txt", root.join("to/link")).expect("links");
+            assert_eq!(move_only(&root.join("to/link"), &to), Err(already(&to)));
+            assert!(rename(&root, &root.join("to/link"), "a.txt").is_err());
+            assert_eq!(fs::read_to_string(&to).expect("reads"), "there");
+            // Each folder leads somewhere else by now.
+            fs::create_dir(root.join("other")).expect("makes");
+            fs::write(root.join("other/c.txt"), "other").expect("writes");
+            fs::remove_dir_all(root.join("from")).expect("removes");
+            symlink("other", root.join("from")).expect("links");
+            assert!(move_only(&root.join("from/c.txt"), &root.join("to/c.txt")).is_err());
+            assert!(move_only(&to, &root.join("from/a.txt")).is_err());
+            assert!(root.join("other/c.txt").is_file() && to.is_file());
         }
         fs::remove_dir_all(root).expect("removes");
     }

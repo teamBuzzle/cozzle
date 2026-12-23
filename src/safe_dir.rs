@@ -42,6 +42,11 @@ impl SafeDir {
         Ok(all)
     }
 
+    /// Replaces what has the name `to`, a link itself and not what it leads to.
+    pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        self.move_into(from, self, to)
+    }
+
     /// Opens a plain file to read it.
     pub fn read(&self, name: &OsStr) -> io::Result<File> {
         let file = self.open_to_read(name)?;
@@ -160,9 +165,9 @@ mod imp {
             Ok(mkdirat(&self.0, name, Mode::from_raw_mode(0o777))?)
         }
 
-        /// Replaces what has the name `to`, a link itself and not what it leads to.
-        pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            Ok(renameat(&self.0, from, &self.0, to)?)
+        /// `rename` into another folder.
+        pub fn move_into(&self, from: &OsStr, folder: &Self, to: &OsStr) -> io::Result<()> {
+            Ok(renameat(&self.0, from, &folder.0, to)?)
         }
 
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
@@ -311,9 +316,9 @@ mod imp {
 
         pub fn copy_mode(&self, _name: &OsStr, _file: &File) {}
 
-        /// Replaces what has the name `to`, a link itself and not what it leads to.
-        pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            fs::rename(self.path.join(from), self.path.join(to))
+        /// `rename` into another folder.
+        pub fn move_into(&self, from: &OsStr, folder: &Self, to: &OsStr) -> io::Result<()> {
+            fs::rename(self.path.join(from), folder.path.join(to))
         }
 
         pub fn remove(&self, name: &OsStr) -> io::Result<()> {
