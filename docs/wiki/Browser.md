@@ -130,6 +130,7 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 - Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.
 - A pop-up over its page isn't restored when you start cozzle again. One you opened as a tab is.
 - On Linux, click a new pop-up before you type in it. A window that a site calls a pop-up without giving it a size or a place opens as a tab there. It keeps its link to the page.
+- On Linux with WebKitGTK older than 2.48, a tab that you open from a link counts as linked to the page with the link. The [rule for agent scripts and saved logins](Security-and-Privacy.md#pages-in-browser-tabs) then covers both tabs: after an agent runs a script in one, cozzle fills no login for that site in the other.
 - Some sites refuse sign-in in any embedded browser. Sign in with another method there.
 
 ### Separate sessions
