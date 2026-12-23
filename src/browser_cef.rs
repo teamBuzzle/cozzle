@@ -222,7 +222,7 @@ impl CefPage {
         cef_runtime::start()?;
         let mut context = cef_runtime::context(session)?;
         let app_view = app_view(window)?;
-        let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let surface = Surface::new(false, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
         let shared = Shared::new(links, session.map(str::to_owned));
         let bounds = Rect { x: 0, y: 0, width: width as _, height: height as _ };
         let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
@@ -382,7 +382,7 @@ impl CefPage {
 
     /// Puts the page of a new window into its place in the window, still out of sight.
     pub fn move_to(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
-        let surface = Surface::new(window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let surface = Surface::new(true, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
         let parent = surface.parent()?.cast::<NSView>();
         let view = self.view().ok_or("the page closed")?;
         let (width, height) = self.size();
@@ -434,6 +434,11 @@ impl CefPage {
         if let Some(host) = host {
             host.close_browser(1);
         }
+    }
+
+    /// Whether the engine is still making the page, or has not ended it yet.
+    fn is_coming_or_going(&self) -> bool {
+        self.0.closing.get() || self.0.window.borrow().is_some() || self.0.setup.get() == Setup::Running
     }
 
     /// Lets go of a closing page's view. The engine ends the page when its view goes away.
@@ -978,22 +983,79 @@ fn is_main(frame: &Option<&mut Frame>) -> bool {
 
 // ---- Native place ----
 
+thread_local! {
+    /// Empty layers for the next pages.
+    static SPARE: RefCell<Vec<Surface>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The window layer that holds the engine's view, below the app's overlays.
+///
+/// To add or remove one, gpui takes every layer out of the window and puts it back, which the engine cannot take while
+/// a page comes or goes. So a layer is kept for another page, and new ones are made ahead (`Surface::stock`).
 struct Surface {
     surface: WindowCompositionSurface,
+    /// Counts up. A layer lies above all with a lower number.
+    height: usize,
     scale: Cell<f32>,
     window: AnyWindowHandle,
-    cx: AsyncApp,
 }
 
 impl Surface {
-    fn new(window: &Window, cx: &App) -> anyhow::Result<Self> {
+    /// An empty layer, `on_top` of those in use for a window that shows over its opener.
+    fn new(on_top: bool, window: &Window, cx: &App) -> anyhow::Result<Self> {
+        let handle = window.window_handle();
+        let least = if on_top { Self::top() } else { None };
+        let open = cx.windows();
+        let spare = SPARE.with_borrow_mut(|spare| {
+            spare.retain(|s| open.contains(&s.window));
+            let fits = |s: &Self| s.window == handle && Some(s.height) > least;
+            let at = lowest(spare.iter().map(|s| fits(s).then_some(s.height)))?;
+            Some(spare.swap_remove(at))
+        });
+        Self::stock(handle, cx.to_async());
+        if let Some(spare) = spare {
+            spare.scale.set(window.scale_factor());
+            return Ok(spare);
+        }
+        Self::make(window)
+    }
+
+    fn make(window: &Window) -> anyhow::Result<Self> {
+        thread_local!(static MADE: Cell<usize> = const { Cell::new(0) });
+        MADE.set(MADE.get() + 1);
         Ok(Self {
             surface: window.enable_window_composition()?.create_native_surface()?,
+            height: MADE.get(),
             scale: Cell::new(window.scale_factor()),
             window: window.window_handle(),
-            cx: cx.to_async(),
         })
+    }
+
+    /// The height of the highest layer with a page in it.
+    fn top() -> Option<usize> {
+        all_pages().iter().filter_map(|page| page.0.surface.borrow().as_ref().map(|s| s.height)).max()
+    }
+
+    /// Makes a spare layer above the ones in use as soon as no page comes or goes.
+    fn stock(window: AnyWindowHandle, cx: AsyncApp) {
+        cx.spawn(async move |cx| {
+            for _ in 0..100 {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                if all_pages().iter().any(CefPage::is_coming_or_going) {
+                    continue;
+                }
+                let has_spare = SPARE.with_borrow(|spare| spare.iter().any(|s| s.window == window && Some(s.height) > Self::top()));
+                if !has_spare {
+                    let made = window.update(cx, |_, window, _| super::keep_focus(None, || Self::make(window)));
+                    if let Ok(Ok(made)) = made {
+                        made.hide();
+                        SPARE.with_borrow_mut(|spare| spare.push(made));
+                    }
+                }
+                return;
+            }
+        })
+        .detach();
     }
 
     /// The NSView the engine makes its own view in.
@@ -1025,20 +1087,16 @@ impl Surface {
         self.surface.platform_surface().and_then(|surface| surface.set_visible(false)).ok();
     }
 
-    /// Removes the layer from the window, later: a tab may close while the app is borrowed. That mounts every other page
-    /// again, and AppKit takes the keyboard from the one that has it without a word.
+    /// Keeps the layer, which is empty now, for another page.
     fn release(self) {
-        self.cx
-            .clone()
-            .spawn(async move |cx| {
-                self.window
-                    .update(cx, |_, window, _| {
-                        super::keep_focus(None, || window.enable_window_composition()?.remove_surface(self.surface.id()))
-                    })
-                    .ok();
-            })
-            .detach();
+        self.hide();
+        SPARE.with_borrow_mut(|spare| spare.push(self));
     }
+}
+
+/// The place of the lowest of these heights.
+fn lowest(heights: impl Iterator<Item = Option<usize>>) -> Option<usize> {
+    heights.enumerate().filter_map(|(at, height)| Some((height?, at))).min().map(|(_, at)| at)
 }
 
 fn app_view(window: &Window) -> Result<Retained<NSView>, String> {
@@ -1728,6 +1786,12 @@ mod tests {
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
             assert!(new_window(url.into(), false, false).is_none(), "{url}");
         }
+    }
+
+    #[test]
+    fn the_lowest_layer_that_fits_is_used_first() {
+        assert_eq!(lowest([Some(4), None, Some(2), Some(9)].into_iter()), Some(2));
+        assert_eq!(lowest([None, None].into_iter()), None);
     }
 
     #[test]
