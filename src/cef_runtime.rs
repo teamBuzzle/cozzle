@@ -530,7 +530,14 @@ wrap_completion_callback! {
     }
 }
 
-/// Switches for the engine's main process (name, value).
+/// Makes the engine refuse every passkey request itself, at once and before it looks for a key
+/// (`device/fido/filter.cc` in its source). `%3A` and `%2C` are `:` and `,`, which mean something else in this switch.
+///
+/// The engine ignores a filter it cannot read, and pages do not show it, because cozzle's script refuses first. So
+/// `scripts/check-chromium.sh` asks again without the script.
+const REFUSE_PASSKEYS: &str = r#"WebAuthenticationFilter:json/{"filters"%3A[{"rp_id"%3A"*"%2C"action"%3A"block"}]}"#;
+
+/// Switches for the engine's main process (name, value). A name that comes twice loses its first value.
 const SWITCHES: &[(&str, &str)] = &[
     // No Keychain item: an ad-hoc signed build would ask for it again after every update. Cookies
     // on disk are then protected by folder permissions, as the system web view's are.
@@ -553,8 +560,9 @@ const SWITCHES: &[(&str, &str)] = &[
     // A page that comes back from this cache may have lost its script worlds, and with them the mark
     // that a saved login was filled, which is what refuses `browser eval` there.
     ("disable-back-forward-cache", ""),
-    // Passkeys are refused in the page too (`browser_passkeys.js`).
+    // Passkeys are refused in the page first (`browser_passkeys.js`), which also shows the notice.
     ("disable-blink-features", "WebAuth"),
+    ("enable-features", REFUSE_PASSKEYS),
 ];
 
 wrap_app! {
@@ -755,6 +763,19 @@ mod tests {
         preload();
         assert!(matches!(loaded(), Some(Err(_))), "no engine was downloaded");
         assert!(!is_usable());
+    }
+
+    #[test]
+    fn the_engine_itself_refuses_every_passkey() {
+        let count = |wanted: &str| SWITCHES.iter().filter(|(name, _)| *name == wanted).count();
+        assert!(SWITCHES.iter().all(|(name, _)| count(name) == 1), "the last of two would win");
+        assert!(SWITCHES.contains(&("enable-features", REFUSE_PASSKEYS)));
+        // As the engine reads it: it splits at these signs first and decodes what is left.
+        let filter = REFUSE_PASSKEYS.strip_prefix("WebAuthenticationFilter:json/").unwrap();
+        assert!(!filter.contains([',', ':', '/']), "{filter}");
+        let filter: serde_json::Value =
+            serde_json::from_str(&filter.replace("%3A", ":").replace("%2C", ",")).unwrap();
+        assert_eq!(filter, serde_json::json!({ "filters": [{ "rp_id": "*", "action": "block" }] }));
     }
 
     #[test]

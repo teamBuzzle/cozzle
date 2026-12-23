@@ -34,6 +34,10 @@ mod mac {
     /// itself (`browser_cef.rs`), with its notice. A page cannot fake that: it is an own property of the
     /// window, which only a script can add (an element with that name is not one), and this runs before any script.
     fn frame_gate() -> String {
+        // For the test of the engine's own refusal (`passkey_script` in `browser_cef.rs`).
+        if cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_NO_PASSKEY_GATE").is_some() {
+            return String::new();
+        }
         let gate = include_str!("../browser_passkeys.js").replace("__COZZLE_PASSKEYS__", "0");
         format!("(() => {{ const binding = Object.getOwnPropertyDescriptor(window, \"cozzlePage\");\nif (binding && typeof binding.value === \"function\") return;\n{gate}\n}})()")
     }

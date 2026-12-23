@@ -65,20 +65,25 @@ CHILD = """<!doctype html><title>Child</title><p id="has"></p><p id="cookie"></p
 has.textContent = "opener " + (window.opener !== null); cookie.textContent = "cookie " + document.cookie;</script>"""
 
 # Passkey requests from every kind of document a site can make. Served as `localhost`, because a passkey needs a name;
-# `127.0.0.1` is then another site. Each answer has to be `refused`: NotAllowedError, and at once.
+# `127.0.0.1` is then another site. Each answer has to be `refused`: NotAllowedError with the text of a refusal (the
+# engine has others, such as for a page without focus), and at once. With `engine` in the address the page is for an app
+# without cozzle's script: only the engine refuses there, and an address without a name would fail for another reason.
 ASK = """<!doctype html><title>Ask</title><script>
+const param = new URLSearchParams(location.search), at = (host, path) => `http://${host}:${location.port}${path}`;
+const engine = param.has("engine"), isGated = scope => !String(scope.CredentialsContainer.prototype.get).includes("[native code]");
+const refusal = "The operation either timed out or was not allowed.";
 const ask = async (scope, name) => {
+  if (engine && isGated(scope)) return top.postMessage({ name, answer: "still gated" }, "*");
   const start = performance.now(), wait = new Promise(done => setTimeout(done, 4000, "no answer"));
   const request = scope.navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:3500}});
-  const answer = await Promise.race([request.then(() => "allowed", e => e.name), wait]);
+  const answer = await Promise.race([request.then(() => "allowed", e => e.message.startsWith(refusal) ? e.name : e + ""), wait]);
   const quick = performance.now() - start < 1000;
   top.postMessage({ name, answer: answer === "NotAllowedError" && quick ? "refused" : answer + (quick ? "" : " late") }, "*");
 };
-const param = new URLSearchParams(location.search), at = (host, path) => `http://${host}:${location.port}${path}`;
 const frame = (src, name) => document.body.append(Object.assign(document.createElement("iframe"),
   { src, name: name || "", allow: "publickey-credentials-get *" }));
 </script><body><script>
-if (param.get("inner")) frame(at(param.get("inner"), "/ask?name=" + param.get("name"))); else ask(window, param.get("name"));
+if (param.get("inner")) frame(at(param.get("inner"), "/ask?name=" + param.get("name") + (engine ? "&engine" : ""))); else ask(window, param.get("name"));
 </script></body>"""
 PASSKEYS = ASK.split("</script><body>")[0] + """
 const answers = {}, wanted = param.has("named") || param.has("window") ? 1 : 4;
@@ -88,8 +93,8 @@ addEventListener("message", e => {
   window.answers = Object.keys(answers).sort().map(name => name + "=" + answers[name]).join(" ");
   document.body.append(Object.assign(document.createElement("p"), { id: "done", textContent: "done" }));
 });
-const gated = (scope, name) => postMessage(
-  { name, answer: String(scope.CredentialsContainer.prototype.get).includes("[native code]") ? "not gated" : "refused" });
+const gated = engine ? ask : (scope, name) => postMessage({ name, answer: isGated(scope) ? "refused" : "not gated" });
+const other = engine ? "other.localhost" : "127.0.0.1", mark = engine ? "&engine" : "";
 onload = () => {
   if (param.has("named")) { // A frame with this name hides the page's document from frames of other sites.
     frame("about:blank", "document");
@@ -97,8 +102,8 @@ onload = () => {
   }
   if (param.has("window")) return gated(open("", "made", "width=300,height=200"), "window");
   ask(window, "page");
-  frame(at("127.0.0.1", "/ask?name=other"));
-  frame(at("127.0.0.1", "/ask?name=nested&inner=localhost")); // This site, inside another one.
+  frame(at(other, "/ask?name=other" + mark));
+  frame(at(other, "/ask?name=nested&inner=localhost" + mark)); // This site, inside another one.
   const blank = document.body.appendChild(document.createElement("iframe"));
   gated(blank.contentWindow, "blank");
 };

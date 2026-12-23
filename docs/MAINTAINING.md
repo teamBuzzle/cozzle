@@ -52,6 +52,8 @@ When "Upstream updates to verify" lists `chromium-engine`:
 1. Wait for a `cef` crate of the same version, then raise it in `Cargo.toml` and `Cargo.lock`. `VERSION` in `src/cef_runtime.rs` must match; a test checks it.
 2. Download the new `macosarm64_minimal` archive from the official build server and check it against the SHA-1 in the server's index. Set `ARCHIVE`, `ARCHIVE_SHA256`, `TREE_SHA256`, `DOWNLOAD_BYTES`, `DISK_BYTES` and `PUBLISHED` in `src/cef_store.rs`. The comment of `tree_digest` there has the shell command that gives `TREE_SHA256`; run it in the archive's `Release` folder.
 3. Run `scripts/check-chromium-engine.sh` and `scripts/check-chromium.sh` with a bundle from `COZZLE_BUNDLE_ID=test.cozzle.check scripts/bundle-dev.sh`. The scripts refuse the normal bundle id, because the app would then use the cookies and site data of the installed cozzle.
+   - The last part of `check-chromium.sh` starts the app without cozzle's passkey script. Chromium tabs refuse passkeys twice: in the page (`src/browser_passkeys.js`) and in the engine, with the engine's own filter (`REFUSE_PASSKEYS` in `src/cef_runtime.rs`).
+   - The filter is not part of the engine's documented interface, and the engine ignores one it cannot read. When this part fails, read `device/fido/filter.cc` in the source of the new engine version and set the filter again. If it is gone, passkeys are still refused by the script; open an issue to find another way.
 4. Raise the version in `tested-versions.toml` and release cozzle: within a week when the release notes list a hole that is being exploited, otherwise within 30 days.
 
 ## Dependency pull requests

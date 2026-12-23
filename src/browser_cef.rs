@@ -854,7 +854,13 @@ fn frame_calls() -> Vec<(&'static str, Value)> {
 
 /// The passkey gate. This engine never gets passkeys: without the browser entitlement macOS does
 /// not answer its requests. The gate posts through `window.ipc`, which exists only while it starts.
+///
+/// `COZZLE_TEST_NO_PASSKEY_GATE` leaves it out of debug builds, here and in the helper, to test what the engine
+/// refuses without it (`cef_runtime::REFUSE_PASSKEYS`).
 fn passkey_script() -> String {
+    if cfg!(debug_assertions) && std::env::var_os("COZZLE_TEST_NO_PASSKEY_GATE").is_some() {
+        return String::new();
+    }
     let gate = include_str!("browser_passkeys.js").replace("__COZZLE_PASSKEYS__", "0");
     format!(
         r#"(() => {{
@@ -1794,6 +1800,11 @@ mod tests {
         let script = passkey_script();
         assert!(script.contains("\"0\" === \"1\""), "passkeys stay off in this engine");
         assert!(script.contains("delete window.cozzlePage"));
+        let place = |part: &str| script.find(part).unwrap_or_else(|| panic!("no {part}"));
+        let refuses = place("define(proto, \"create\"").max(place("define(proto, \"get\""));
+        for later in ["window.webkit", "addEventListener", "define(window,"] {
+            assert!(refuses < place(later), "a failure at {later} would leave requests open");
+        }
         let helper = include_str!("bin/cozzle-chromium-helper.rs");
         assert!(helper.contains(&format!("getOwnPropertyDescriptor(window, \\\"{PAGE_BINDING}\\\")")), "the helper leaves these documents to it");
         let calls = frame_calls();
