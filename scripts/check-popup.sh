@@ -1,7 +1,10 @@
 #!/bin/sh
-# Checks pop-up windows of the built-in browser in a debug app (macOS, no screen capture).
+# Checks pop-up windows of the built-in browser in a debug app (macOS and Linux, no screen capture).
 #
 #   scripts/check-popup.sh [image folder]
+#     On Linux it clicks with the real pointer, so give it a display of its own with a window manager:
+#       xvfb-run -a sh -c 'openbox & scripts/check-popup.sh'
+#     CI does that (.github/workflows/popups-linux.yml). It needs xdotool and zsh, and leaves (q), (m) and (p) out.
 #     CHECK_CHROMIUM=<cozzle.app> checks the tabs of the Chromium engine in this app (scripts/chromium-runtime.sh).
 #     Serves tests/fixtures/engines on two ports, so that localhost and 127.0.0.1 are two sites, and starts the
 #     app in the background with a temp HOME. It checks that:
@@ -23,13 +26,27 @@
 #     (m) the keys go to the pop-up, its page or the terminal, whichever was clicked last, also after the pop-up closed
 #     (j) a site where an agent ran a script stays closed to saved logins while a linked page can hold its code
 #     With an image folder, the app draws a frame with a pop-up there (web pages stay blank in it).
-#     A window in the background gets no real click, so (m) hands the keyboard over itself, the step AppKit leaves out.
+#     On macOS a window in the background gets no real click, so (m) hands the keyboard over itself, the step AppKit
+#     leaves out.
 #     It composes no Korean either: (m) sends the text an input method would.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-[ "$(uname -s)" = Darwin ] || { echo "check-popup: needs macOS" >&2; exit 1; }
-command -v jq > /dev/null || { echo "check-popup: jq is needed" >&2; exit 1; }
+tools=jq is_mac=
+case $(uname -s) in
+  Darwin) is_mac=1 ;;
+  Linux)
+    tools="jq xdotool python3"
+    [ -n "${DISPLAY:-}" ] || { echo "check-popup: needs an X display, see the top of this file" >&2; exit 1; }
+    # The web view needs X, and the checks need one pixel per point.
+    unset WAYLAND_DISPLAY
+    export GDK_SCALE=1
+    ;;
+  *) echo "check-popup: needs macOS or Linux" >&2; exit 1 ;;
+esac
+for tool in $tools; do
+  command -v "$tool" > /dev/null || { echo "check-popup: $tool is needed" >&2; exit 1; }
+done
 shots=${1:-}
 [ -n "${CHECK_CHROMIUM:-}" ] || cargo build --manifest-path "$root/Cargo.toml" --bins ${shots:+--features shot}
 tmp=$(mktemp -d)
@@ -57,7 +74,7 @@ RC
 HOME=$tmp/home COZZLE_TEST_INPUT=$tmp/input "$bin/cozzle" "$tmp/demo-app" > "$tmp/app.log" 2>&1 &
 pid=$!
 
-fail() { echo "check-popup: $1" >&2; tail -5 "$tmp/app.log" >&2; exit 1; }
+fail() { echo "check-popup: $1" >&2; tail -20 "$tmp/app.log" >&2; exit 1; }
 ok() { echo "ok   $1"; }
 send() { printf '%s\n' "$@" >> "$tmp/input"; }
 # `dump` calls it inside loops that count with n.
@@ -76,8 +93,14 @@ dump() {
   wait_file "$tmp/out/state.json"
   until jq -e . "$tmp/out/state.json" > /dev/null 2>&1; do sleep 0.1; done
 }
-# until_state '<jq condition>' '<what>': waits up to 60 s. `tab(id)` and `page(id)` name a tab and its page.
+# until_state '<jq condition>' '<what>': waits up to 60 s. `tab(id)` and `page(id)` name a tab and its page, and
+# `native(id)` where its web view is and whether it is out of view. On Linux gpui tells that; `until_on_top` asks X.
 defs='def tab(i): first(.tabs[] | select(.id == i)); def page(i): tab(i).page;'
+if [ -n "$is_mac" ]; then
+  defs="$defs def native(i): page(i).native;"
+else
+  defs="$defs def native(i): page(i) | {frame: .bounds, hidden: (.visible | not)};"
+fi
 until_state() {
   n=0
   until dump && jq -e "$defs $1" "$tmp/out/state.json" > /dev/null; do
@@ -111,23 +134,54 @@ popup_of() {
 }
 new_page() { cli browser open "$shop" --new "$@" | sed -n 's/^tab: //p' | head -1; }
 gone() { until_state "all(.tabs[]; .id != $1)" "$2"; }
+# real_click <x> <y> (Linux): a press and release of the pointer at this point of the window.
+real_click() { xdotool mousemove --window "$window" "$1" "$2" sleep 0.2 click 1; }
+# is_hit <tab or app> <x> <y> (Linux): whether a click there goes to the page of the tab, or to cozzle's own drawing.
+is_hit() {
+  dump
+  hit=$(python3 "$root/scripts/x-page-at.py" "$window" "$2" "$3")
+  [ "$1" != app ] || { [ "$hit" = app ]; return; }
+  [ "$hit" != app ] && jq -e "$defs native($1).frame as [\$x, \$y, \$w, \$h] | $hit as [\$hit_w, \$hit_h]
+    | (\$w - \$hit_w | fabs) <= 1 and (\$h - \$hit_h | fabs) <= 1" "$tmp/out/state.json" > /dev/null
+}
+# until_on_top <tab or app> <x> <y> <what> (Linux)
+until_on_top() {
+  n=0
+  until is_hit "$1" "$2" "$3"; do
+    n=$((n + 1))
+    [ $n -le 60 ] || fail "$4: $hit is there"
+    sleep 0.5
+  done
+  ok "$4"
+}
 
 wait_file "$tmp/env"
 . "$tmp/env"
 unset COZZLE_TERM
 term=$COZZLE_TAB
+if [ -z "$is_mac" ]; then
+  window=$(xdotool search --onlyvisible --name '^cozzle$' | head -1)
+  [ -n "$window" ] || fail "the window is not on the display"
+fi
 until_state "tab($term).focused" "the terminal has the keyboard"
 
 # (g), (a)
 page=$(new_page --split)
-until_state "tab($page).shown and page($page).native != null" "the page shows beside the terminal"
+until_state "tab($page).shown and native($page) != null" "the page shows beside the terminal"
 popup_of "$page" "#signin"
 until_state "tab($popup).shown and page($popup).panel and page($popup).url == \"$idp/idp\"" "a: the pop-up shows its own address over the page"
-until_state "page($page).native.frame as [\$x, \$y, \$w, \$h] | page($popup).native.frame as [\$px, \$py, \$pw, \$ph]
-  | \$px >= \$x and \$py - 32 >= \$y and \$px + \$pw <= \$x + \$w and \$py + \$ph <= \$y + \$h" "a: it lies inside the page"
+until_state "native($page).frame as [\$x, \$y, \$w, \$h] | native($popup).frame as [\$px, \$py, \$pw, \$ph]
+  | \$pw > 0 and \$px >= \$x and \$py - 32 >= \$y and \$px + \$pw <= \$x + \$w and \$py + \$ph <= \$y + \$h" "a: it lies inside the page"
 until_state "tab($page).active or tab($term).active" "a: the view stays"
-until_state "tab($term).focused and .first_responder == \"GPUIView\"" "g: the keyboard stays in the terminal"
-until_state "page($popup).on_top and (page($page).on_top | not)" "f: only the pop-up is on top where it covers the page"
+until_state "tab($term).focused${is_mac:+ and .first_responder == \"GPUIView\"}" "g: the keyboard stays in the terminal"
+if [ -n "$is_mac" ]; then
+  until_state "page($popup).on_top and (page($page).on_top | not)" "f: only the pop-up is on top where it covers the page"
+else
+  until_on_top "$popup" $(jq -r "$defs native($popup).frame | \"\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)\"" "$tmp/out/state.json") \
+    "f: the pop-up is on top where it covers the page"
+  until_on_top "$page" $(jq -r "$defs native($page).frame | \"\(.[0] + 4 | floor) \(.[1] + .[3] - 4 | floor)\"" "$tmp/out/state.json") \
+    "f: beside it the page is"
+fi
 if [ -n "$shots" ]; then
   send draw "shot $shots/popup-frame.png"
   wait_file "$shots/popup-frame.png"
@@ -136,7 +190,7 @@ if [ -n "$shots" ]; then
   cp "$(sed -n 's/^[^\/]*\(\/.*\.png\).*/\1/p' "$tmp/out/page-shot.txt" | head -1)" "$shots/popup-page.png"
   cp "$(sed -n 's/^[^\/]*\(\/.*\.png\).*/\1/p' "$tmp/out/popup-shot.txt" | head -1)" "$shots/popup-popup.png"
   dump
-  jq "$defs {window, page: page($page).native.frame, popup: page($popup).native.frame}" "$tmp/out/state.json" > "$shots/popup-frames.json"
+  jq "$defs {window, page: native($page).frame, popup: native($popup).frame}" "$tmp/out/state.json" > "$shots/popup-frames.json"
 fi
 cli browser fill "#user" ann --tab "$popup" > /dev/null
 cli browser click "#go" --tab "$popup" > "$tmp/out/go.txt" 2>&1 || fail "continue: $(cat "$tmp/out/go.txt")"
@@ -197,7 +251,7 @@ cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fa
 until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
 
 # (f) Without the right panel the page reaches the corner where cards show.
-send "key cmd-alt-b"
+if [ -n "$is_mac" ]; then send "key cmd-alt-b"; else send "key ctrl-alt-b"; fi
 page=$(new_page --focus)
 cli browser eval 'w = open("/child?big", "big", "width=3000,height=3000"); 1' --tab "$page" > /dev/null
 until_state "any(.tabs[]; .page.panel and .shown)" "f: a pop-up as big as its page"
@@ -205,7 +259,14 @@ popup=$(jq -r 'first(.tabs[] | select(.page.panel and .shown)) | .id' "$tmp/out/
 printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"cargo test"}}' > "$tmp/ask.json"
 ( COZZLE_TAB=$term CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/ask.json" > "$tmp/ask.out" 2>&1 ) &
 until_state '[.asks.corner[].name] | index("ask-card") != null' "f: a request card is up"
-until_state "page($popup).under_overlay and page($page).under_overlay" "f: cozzle's cards and menus lie above both pages"
+if [ -n "$is_mac" ]; then
+  until_state "page($popup).under_overlay and page($page).under_overlay" "f: cozzle's cards and menus lie above both pages"
+else
+  card='first(.asks.corner[] | select(.name == "ask-card")) | [.x + .w / 2, .y + .h / 2 | floor]'
+  until_state "($card) as [\$x, \$y] | native($popup).frame | .[0] < \$x and \$x < .[0] + .[2] and .[1] < \$y and \$y < .[1] + .[3]" \
+    "f: the card lies over the pop-up"
+  until_on_top app $(jq -r "$card | \"\(.[0]) \(.[1])\"" "$tmp/out/state.json") "f: a click on the card goes to the card"
+fi
 if [ -n "$shots" ]; then
   send draw "shot $shots/popup-card.png"
   wait_file "$shots/popup-card.png"
@@ -219,7 +280,7 @@ popup_of "$apart" "#late"
 until_js "$popup" 'String(/who=apart/.test(cookie.textContent) && !/who=main/.test(cookie.textContent))' true "h: the pop-up stays in its session"
 
 # (i) A page that was never drawn counts as hidden, and its dialogs get the default answer.
-until_state "page($popup).native.hidden == false" "i: the pop-up is drawn"
+until_state "native($popup).hidden == false" "i: the pop-up is drawn"
 cli browser eval 'setTimeout(() => alert("wait"), 0); 1' --tab "$popup" > /dev/null
 n=0
 until cli browser text --tab "$apart" > "$tmp/out/dialog.txt" 2>&1; grep -q "^tab: $popup" "$tmp/out/dialog.txt"; do
@@ -327,8 +388,9 @@ fi
 
 # (r) cozzle's own script reaches the app from the first document of a window, here with a press on the page.
 press_in() {
-  until_state "page($1) | .native.hidden == false and .focused == false" "r: $2 is drawn"
-  send "page-click $(jq -r "$defs page($1).native.frame | \"\(.[0] + .[2] - 20 | floor) \(.[1] + .[3] - 20 | floor)\"" "$tmp/out/state.json")"
+  until_state "native($1).hidden == false and native($1).frame[2] > 0 and page($1).focused == false" "r: $2 is drawn"
+  at=$(jq -r "$defs native($1).frame | \"\(.[0] + .[2] - 20 | floor) \(.[1] + .[3] - 20 | floor)\"" "$tmp/out/state.json")
+  if [ -n "$is_mac" ]; then send "page-click $at"; else real_click $at; fi
   until_state "page($1).focused" "r: a press in $2 reaches the app"
 }
 cli tab select "$term" > /dev/null
@@ -340,10 +402,33 @@ for from in "#near" "#blank" "#signin"; do
   cli tab close "$popup" > /dev/null
 done
 
+# The button that opens a pop-up, in the page of tab $page, as "x y" in the window.
+button_spot() {
+  spot=$(cli browser eval '(() => { const r = document.getElementById("near").getBoundingClientRect(); return `${r.x + r.width / 2} ${r.y + r.height / 2}` })()' --tab "$page" | tr -d '"')
+  sleep 4 # Until then a window counts as opened by the agent that asked for the spot.
+  dump
+  jq -r --arg spot "$spot" "$defs native($page).frame as [\$x, \$y] | (\$spot | split(\" \") | map(tonumber)) as [\$dx, \$dy] | \"\(\$x + \$dx | floor) \(\$y + \$dy | floor)\"" "$tmp/out/state.json"
+}
+if [ -z "$is_mac" ]; then
+  # (o) without the keys: on Linux they go to a page when it is clicked.
+  page=$(new_page --focus)
+  until_state "tab($page).shown and native($page).frame[2] > 0" "o: the page is drawn"
+  real_click $(button_spot)
+  until_state "[.tabs[] | select(.id > $page and .shown and .page.panel)] | length == 1" "o: a real click opens the pop-up over the page"
+  popup=$(jq "[.tabs[] | select(.id > $page and .shown)][0].id" "$tmp/out/state.json")
+  until_state "native($popup).frame[2] > 0" "o: the pop-up is drawn"
+  real_click $(jq -r "$defs native($popup).frame | \"\(.[0] + .[2] - 20 | floor) \(.[1] + .[3] - 20 | floor)\"" "$tmp/out/state.json")
+  cli browser eval 'window.keys = ""; addEventListener("keydown", e => keys += e.key); 1' --tab "$popup" > /dev/null
+  xdotool key k
+  until_js "$popup" keys k "o: after a click in it the pop-up gets the keys"
+  echo "check-popup: ok"
+  exit 0
+fi
+
 # (q) A message from AppKit in the middle of a change to the pages (`app_messages_mac`).
 page=$(new_page --focus)
-until_state "tab($page).shown and page($page).native.hidden == false" "q: a page is drawn"
-send "leave-notice $(jq -r "$defs page($page).native.frame | \"\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)\"" "$tmp/out/state.json")"
+until_state "tab($page).shown and native($page).hidden == false" "q: a page is drawn"
+send "leave-notice $(jq -r "$defs native($page).frame | \"\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)\"" "$tmp/out/state.json")"
 dump
 other=$(new_page)
 [ -n "$other" ] || fail "q: the app stopped when a tab came"
@@ -361,7 +446,7 @@ wait_there "$tmp/out/typed.txt"
 # click <tab> <x> <y>: a press at this part of its page, and the keyboard with it.
 click() {
   dump
-  at=$(jq -r "$defs page($1).native.frame as [\$x, \$y, \$w, \$h] | \"\(\$x + \$w * $2 | floor) \(\$y + \$h * $3 | floor)\"" "$tmp/out/state.json")
+  at=$(jq -r "$defs native($1).frame as [\$x, \$y, \$w, \$h] | \"\(\$x + \$w * $2 | floor) \(\$y + \$h * $3 | floor)\"" "$tmp/out/state.json")
   send "os-down $at" "os-up $at" "page-keyboard $at"
 }
 until_typed() { # <text> <what>
@@ -378,7 +463,7 @@ page=$(new_page --focus)
 send "split-tab $typing right"
 until_state "tab($page).shown and tab($typing).shown" "m: a page beside a terminal"
 popup_of "$page" "#near"
-until_state "page($popup).native.hidden == false" "m: the pop-up is drawn"
+until_state "native($popup).hidden == false" "m: the pop-up is drawn"
 for id in "$page" "$popup"; do cli browser eval "$listen" --tab "$id" > /dev/null; done
 has_page='.first_responder | . != null and test("WebView|RenderWidgetHostView")'
 click "$popup" 0.5 0.9
@@ -406,12 +491,9 @@ until_typed 한글 "m: and the text of an input method"
 
 # (o) A person presses the button: the pop-up takes over the keyboard that its page had.
 page=$(new_page --focus)
-until_state "tab($page).shown and page($page).native.hidden == false" "o: the page is drawn"
-spot=$(cli browser eval '(() => { const r = document.getElementById("near").getBoundingClientRect(); return `${r.x + r.width / 2} ${r.y + r.height / 2}` })()' --tab "$page" | tr -d '"')
-sleep 4 # Until then a window counts as opened by the agent that asked for the spot.
-dump
-at=$(jq -r --arg spot "$spot" "$defs page($page).native.frame as [\$x, \$y] | (\$spot | split(\" \") | map(tonumber)) as [\$dx, \$dy] | \"\(\$x + \$dx | floor) \(\$y + \$dy | floor)\"" "$tmp/out/state.json")
-beside=$(jq -r "$defs page($page).native.frame | \"\(.[0] + .[2] - 9 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json")
+until_state "tab($page).shown and native($page).hidden == false" "o: the page is drawn"
+at=$(button_spot)
+beside=$(jq -r "$defs native($page).frame | \"\(.[0] + .[2] - 9 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json")
 send "os-down $beside" "os-up $beside" "page-keyboard $beside"
 until_state "$has_page" "o: the page has the keyboard"
 send "os-down $at" "os-up $at"
