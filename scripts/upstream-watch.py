@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Compare tests/fixtures/agents/tested-versions.toml with the latest published versions.
 
-Prints a Markdown issue body listing what is newer, or nothing when everything matches.
+Prints a Markdown issue body listing what is newer, or nothing when there is nothing to verify.
 Only reads public registry metadata: it never installs or runs an agent CLI.
 Usage: scripts/upstream-watch.py [tested-versions.toml]
+       scripts/upstream-watch.py --test    tests this script without the network
 """
 
+import datetime
 import json
 import os
 import re
@@ -52,12 +54,21 @@ def newer(found, tested):
     return found != tested and key(found) >= key(tested)
 
 
-def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures/agents/tested-versions.toml"
-    with open(path, "rb") as file:
-        entries = tomllib.load(file)
+def waits(entry, today):
+    """Whether an entry with `every_days` was checked too recently to report it again."""
+    checked, every_days = entry.get("checked"), entry.get("every_days")
+    # A missing, mistyped or future date must not keep the entry silent.
+    if type(checked) is not datetime.date or type(every_days) is not int:
+        return False
+    return 0 <= (today - checked).days < every_days
+
+
+def report(entries, today, latest=latest):
+    """The issue body, or None when there is nothing to verify."""
     rows = []
     for name, entry in entries.items():
+        if waits(entry, today):
+            continue
         try:
             found = latest(entry["registry"], entry["package"])
             # It goes into an issue, so it must be nothing but a version.
@@ -70,14 +81,51 @@ def main():
             link = f"[changelog]({entry['changelog']})" if entry.get("changelog") else ""
             rows.append(f"| {name} | `{entry['package']}` | {entry['version']} | {found} | {link} |")
     if not rows:
-        return
-    print(
+        return None
+    return (
         "Newer upstream versions than `tests/fixtures/agents/tested-versions.toml` records:\n\n"
         "| Name | Package | Tested | Latest | Changes |\n|---|---|---|---|---|\n"
         + "\n".join(rows)
         + "\n\nCheck each one as `docs/MAINTAINING.md` describes, then raise its version in "
         "`tested-versions.toml`. This issue is rewritten by the daily upstream watch."
     )
+
+
+def test():
+    day = datetime.date.fromisoformat
+    today = day("2027-01-08")
+    entry = {"registry": "npm", "package": "x", "version": "1.0.0"}
+
+    def reported(**fields):
+        return report({"x": entry | fields}, today, lambda registry, package: "1.0.1") is not None
+
+    assert not reported(checked=day("2027-01-08"), every_days=7)
+    assert not reported(checked=day("2027-01-02"), every_days=7)  # 6 days old
+    assert reported(checked=day("2027-01-01"), every_days=7)  # 7 days old
+    assert reported(every_days=7)
+    assert reported(checked=day("2027-01-09"), every_days=7)
+    assert reported(checked="2027-01-08", every_days=7)
+    assert reported(checked=today, every_days="7")
+    # Every other program is reported on the day it falls behind.
+    assert reported()
+    assert reported(checked=today)
+    assert not reported(version="1.0.1")
+    # One that waits neither hides another program nor appears next to it.
+    both = {"slow": entry | {"checked": today, "every_days": 7}, "fast": entry}
+    body = report(both, today, lambda registry, package: "1.0.1")
+    assert "| fast |" in body and "| slow |" not in body
+    print("upstream-watch: tests passed")
+
+
+def main():
+    if sys.argv[1:] == ["--test"]:
+        return test()
+    path = sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures/agents/tested-versions.toml"
+    with open(path, "rb") as file:
+        entries = tomllib.load(file)
+    body = report(entries, datetime.datetime.now(datetime.timezone.utc).date())
+    if body:
+        print(body)
 
 
 if __name__ == "__main__":
