@@ -294,34 +294,34 @@ impl CozzleApp {
                 None
             }
             (Some("restore"), Some(id)) => {
-                let tab = tab?;
-                let Some(found) =
-                    cp::parse_id(id).and_then(|_| cp::list(&root).into_iter().find(|c| c.id == id))
-                else {
-                    return Some(Err(format!("no checkpoint {id}")));
-                };
-                self.ask_restore(root, found, tab, reply.clone(), cx);
+                self.ask_restore(root, id.to_owned(), tab?, reply.clone(), cx);
                 None
             }
             _ => Some(Err(USAGE.into())),
         }
     }
 
-    /// An agent asked to restore: the user answers on the ask card before anything changes. The card names
-    /// every file; when the list is another one by the time of the answer, it asks again.
+    /// An agent asked to restore checkpoint `id`: the user answers on the ask card before anything changes. The
+    /// card names every file; when the list is another one by the time of the answer, it asks again.
     fn ask_restore(
         &mut self,
         root: PathBuf,
-        checkpoint: Checkpoint,
+        id: String,
         tab: usize,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
-        let changes = {
-            let (root, id) = (root.clone(), checkpoint.id.clone());
-            move || cp::changes(&root, &id)
-        };
         cx.spawn(async move |this, cx| {
+            let (at, asked_for) = (root.clone(), id.clone());
+            let find = async move { cp::list(&at).into_iter().find(|c| c.id == asked_for) };
+            let Some(checkpoint) = cx.background_spawn(find).await else {
+                reply.try_send(Err(format!("no checkpoint {id}"))).ok();
+                return;
+            };
+            let changes = {
+                let root = root.clone();
+                move || cp::changes(&root, &id)
+            };
             let mut asked: Option<Vec<Change>> = None;
             let error = loop {
                 let files = match cx.background_spawn({ let changes = changes.clone(); async move { changes() } }).await {
@@ -798,10 +798,13 @@ mod ui_tests {
     }
 
     #[gpui_kit::test]
-    fn restore_of_an_unknown_checkpoint_fails_at_once(cx: &mut TestAppContext) {
+    fn restore_of_an_unknown_checkpoint_fails_and_the_window_does_not_wait(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("cp-unknown");
         let (app, tab) = open(cx, &repo);
-        assert!(app.command(cx, Some(tab), &["checkpoint", "restore", "nope"]).is_err());
+        for id in ["nope", "ab/1"] {
+            let refused = app.command_in_background(cx, Some(tab), &["checkpoint", "restore", id]);
+            assert_eq!(refused, Err(format!("no checkpoint {id}")));
+        }
         assert!(app.command(cx, Some(tab), &["checkpoint", "bogus"]).is_err());
         assert!(app.read(cx, |a, _| a.asks.is_empty()));
     }
