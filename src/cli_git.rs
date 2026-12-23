@@ -251,6 +251,17 @@ impl Job {
                     return conflicts::run(root, &op).0;
                 };
                 let made = match &op {
+                    // A conflict keeps the stash, as in Git.
+                    Op::Pop | Op::StashPop(_) => {
+                        let (done, _) = match &op {
+                            Op::Pop => conflicts::apply(root, allowed),
+                            _ => conflicts::run(root, &Op::StashApply(allowed.to_owned())),
+                        };
+                        let out = done?;
+                        return drop_stash(root, allowed).map(|_| out);
+                    }
+                    Op::StashDrop(_) => return drop_stash(root, allowed),
+                    Op::DeleteBranch { name, force: true } => return delete_branch(root, name, allowed),
                     Op::BranchAt { name, .. } => Some(format!("refs/heads/{name}")),
                     _ => None,
                 };
@@ -305,6 +316,42 @@ fn put_on(root: &Path, made: &str, allowed: &str) -> Result<(), String> {
     let mut git = crate::workspace::git_at(root);
     git_ops::finish(git.args(["update-ref", made, &commit, &now]).output()).map(|_| ())
 }
+
+/// Takes the stash `allowed` out of the list. Git goes by its place there, which can hold another one by then.
+fn drop_stash(root: &Path, allowed: &str) -> Result<String, String> {
+    let place = crate::as_shown::stash(root, allowed)?;
+    let out = git_ops::run(root, &Op::StashDrop(place))?;
+    let message = |gone: &str| git_ops::message(root, gone).and_then(|text| text.lines().next().map(str::to_owned));
+    bring_back(root, &out, allowed, |gone| {
+        ["stash", "store", "-m", &message(gone).unwrap_or_default(), gone].map(str::to_owned).into()
+    })
+}
+
+/// Deletes the branch `name`, merged or not, that is at the commit `allowed`.
+fn delete_branch(root: &Path, name: &str, allowed: &str) -> Result<String, String> {
+    let mut git = crate::workspace::git_at(root);
+    // Git names the commit in full then.
+    git.args(["-c", &format!("core.abbrev={}", allowed.len())]);
+    git.args(Op::DeleteBranch { name: name.to_owned(), force: true }.args()?);
+    let out = git_ops::finish(git.output())?;
+    bring_back(root, &out, allowed, |gone| ["branch", "--no-track", "--", name, gone].map(str::to_owned).into())
+}
+
+/// `out` of a Git that took something away and named its commit. When that is not the `allowed` one, runs Git with what
+/// `restore` gives for it, and fails. In another language only the words around the commit differ.
+fn bring_back(root: &Path, out: &str, allowed: &str, restore: impl Fn(&str) -> Vec<String>) -> Result<String, String> {
+    let is_commit = |word: &&str| word.len() == allowed.len() && word.bytes().all(|b| b.is_ascii_hexdigit());
+    // The last one: a branch can be called like a commit, and its name comes first.
+    let gone = out.split(|c: char| !c.is_ascii_alphanumeric()).rfind(is_commit);
+    let Some(gone) = gone.filter(|gone| *gone != allowed) else {
+        return Ok(out.to_owned());
+    };
+    let back = git_ops::finish(crate::workspace::git_at(root).args(restore(gone)).output());
+    Err(back.map_or_else(|error| format!("{MOVED}; it took {gone}, which could not be put back: {error}"), |_| MOVED.into()))
+}
+
+/// The answer when something is no longer what the card showed.
+const MOVED: &str = "the repository changed while the user was asked; try again";
 
 /// The output of a sync that pulled something and has not pushed.
 const PULLED: &str = "pulled; the push asks the user again";
@@ -865,7 +912,7 @@ impl CozzleApp {
 fn look_again(root: &Path, job: &Job, approved: Option<&Seen>) -> Result<Vec<Change>, String> {
     let (changes, now) = look(root, job)?;
     match approved {
-        Some(seen) if *seen != now => Err("the repository changed while the user was asked; try again".into()),
+        Some(seen) if *seen != now => Err(MOVED.into()),
         _ => Ok(changes),
     }
 }
@@ -1021,6 +1068,52 @@ mod tests {
         stash("late\n");
         job.run(&repo.work, &changes, Some(&seen)).expect("applies");
         assert_eq!(std::fs::read_to_string(repo.work.join("a.txt")).expect("reads"), "allowed\n");
+    }
+
+    /// Git takes a stash by its place and a branch by its name, and says afterwards what it took.
+    #[test]
+    fn what_was_not_allowed_to_go_comes_back() {
+        let repo = crate::app::test_ui::Repo::new("cli-git-back");
+        let run = |args: &[&str]| repo.git_ok(args).unwrap_or_else(|| panic!("{args:?}"));
+        repo.commit("a.txt", "one\n", "first");
+        let stash = |text: &str| {
+            std::fs::write(repo.work.join("a.txt"), text).expect("writes");
+            run(&["stash", "-q"]);
+            run(&["rev-parse", "stash@{0}"])
+        };
+        let list = || run(&["stash", "list", "--format=%H"]);
+        let text = || std::fs::read_to_string(repo.work.join("a.txt")).expect("reads");
+        for (line, after) in [("git stash drop stash@{0}", "one\n"), ("git stash pop stash@{0}", "allowed\n"), ("git stash pop", "allowed\n")] {
+            let allowed = stash("allowed\n");
+            let job = job(line).expect("parses");
+            let (changes, seen) = super::look(&repo.work, &job).expect("reads");
+            assert_eq!(seen.subject.as_ref(), Some(&allowed));
+            let late = stash("late\n");
+            job.run(&repo.work, &changes, Some(&seen)).expect(line);
+            assert_eq!((list(), text().as_str()), (late, after), "{line}");
+            run(&["stash", "clear"]);
+            run(&["checkout", "-q", "--", "a.txt"]);
+        }
+        // Another one took its place at the last moment.
+        let (allowed, late) = (stash("allowed\n"), stash("late\n"));
+        let out = run(&["stash", "drop", "stash@{0}"]);
+        let restore = |gone: &str| ["stash", "store", "-m", "late", gone].map(str::to_owned).into();
+        assert_eq!(super::bring_back(&repo.work, &out, &allowed, restore), Err(super::MOVED.to_owned()));
+        assert_eq!(list(), format!("{late}\n{allowed}"));
+        assert_eq!(super::bring_back(&repo.work, &out, &late, restore), Ok(out.clone()));
+        // A branch that went on after the card.
+        run(&["switch", "-q", "-c", "side"]);
+        repo.commit("b.txt", "allowed\n", "allowed");
+        run(&["switch", "-q", "main"]);
+        let job = || job("git delete-branch side --force").expect("parses");
+        let (changes, seen) = super::look(&repo.work, &job()).expect("reads");
+        let later = run(&["commit-tree", "side^{tree}", "-p", "side", "-m", "late"]);
+        run(&["update-ref", "refs/heads/side", &later]);
+        assert_eq!(job().run(&repo.work, &changes, Some(&seen)), Err(super::MOVED.to_owned()));
+        assert_eq!(run(&["rev-parse", "refs/heads/side"]), later);
+        let (changes, seen) = super::look(&repo.work, &job()).expect("reads");
+        job().run(&repo.work, &changes, Some(&seen)).expect("deletes what was allowed");
+        assert!(repo.git_ok(&["rev-parse", "--verify", "-q", "refs/heads/side"]).is_none());
     }
 
     #[test]

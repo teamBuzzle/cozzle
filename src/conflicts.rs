@@ -283,6 +283,14 @@ pub fn run(root: &Path, op: &Op) -> (Result<String, String>, After) {
     (result.map_err(|error| error.replace(commit.as_str(), name)), after)
 }
 
+/// `Op::StashApply`, set up like `Op::Pop`.
+pub fn apply(root: &Path, stash: &str) -> (Result<String, String>, After) {
+    match crate::git_guard::prepare(root, &Op::StashApply(stash.to_owned())) {
+        Ok(args) => finish_step(root, &args),
+        Err(error) => (Err(error), After::default()),
+    }
+}
+
 /// Git marks the other side of a conflict with what it was given to merge, which is `commit`. Puts `name` there.
 fn name_theirs(root: &Path, commit: &str, name: &str) {
     for file in load(root).files.iter().filter(|file| file.kind.textual()) {

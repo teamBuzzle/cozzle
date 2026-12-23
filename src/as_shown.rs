@@ -80,7 +80,7 @@ fn unmoved(root: &Path, name: &str, shown_as: &str, was: &Option<String>) -> Res
 }
 
 /// The present `stash@{n}` of the stash commit `id`.
-fn stash(root: &Path, id: &str) -> Result<String, String> {
+pub fn stash(root: &Path, id: &str) -> Result<String, String> {
     ask(root, &["stash", "list", "--format=%H"])
         .and_then(|list| list.lines().position(|l| l == id))
         .map(|n| format!("stash@{{{n}}}"))

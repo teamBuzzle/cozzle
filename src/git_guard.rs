@@ -47,7 +47,7 @@ pub fn check(root: &Path, op: &Op) -> Result<(), String> {
 
 /// `op` with the commit that the user `allowed` in place of the name it was asked with. Left as they are: what Git
 /// does to a branch or tag itself, a new branch, which follows what it is made from, and what takes a stash out of
-/// the list, where it goes by its place.
+/// the list, where it goes by its place. `cli_git` looks after some of them.
 pub fn only(root: &Path, op: Op, allowed: &str) -> Result<Op, String> {
     let hash = allowed.to_owned();
     Ok(match op {
