@@ -14,7 +14,7 @@ use crate::linked_pages::Page;
 #[path = "browser_popup_mac.rs"]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{Callbacks, NewPage, closed, create, install_menu_watch, register};
+pub use mac::{Callbacks, NewPage, closed, create, install_menu_watch, note_user, register};
 #[cfg(target_os = "windows")]
 #[path = "browser_popup_win.rs"]
 mod win;

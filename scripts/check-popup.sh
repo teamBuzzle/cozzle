@@ -21,6 +21,7 @@
 #     (k) a plain new tab is told from a window that keeps its opener
 #     (l) cozzle's scripts are in the first document of a window, and a blank one gets no passkey
 #     (o) a pop-up that a person opens gets the keys, also (p) on the next site, and gives them back to its page
+#     (s) one that a page opens a moment after a person's click shows over it too
 #     (r) the script of cozzle in a pop-up reaches the app
 #     (q) the app does not stop when the system calls it while a tab comes or goes
 #     (n) a window opened while its page closes leaves no page behind
@@ -248,8 +249,12 @@ cli browser eval 'opener.location = "about:blank"; 1' --tab "$popup" > /dev/null
 until_state "page($page).url == \"about:blank\" and page($page).address == \"about:blank\"" "e: the page drops its own when the pop-up blanks it"
 
 page=$(new_page --focus)
-cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); 1' --tab "$page" > /dev/null
-until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
+made=$(cli browser eval 'w = open("about:blank#        https://accounts.bank.test", "fake", "width=400,height=300"); w !== null' --tab "$page")
+if [ "$made" = false ]; then # WebKit of macOS 26 writes the # as %23, and cozzle opens no such address.
+  ok "e: no window for text after about:blank#"
+else
+  until_state 'any(.tabs[]; .page.panel and .shown and (.page.url | startswith("about:blank#")) and .page.header == "about:blank")' "e: text after about:blank# is no address"
+fi
 
 # (f) Without the right panel the page reaches the corner where cards show.
 if [ -n "$is_mac" ]; then
@@ -263,7 +268,8 @@ cli browser eval 'w = open("/child?big", "big", "width=3000,height=3000"); 1' --
 until_state "any(.tabs[]; .page.panel and .shown)" "f: a pop-up as big as its page"
 popup=$(jq -r 'first(.tabs[] | select(.page.panel and .shown)) | .id' "$tmp/out/state.json")
 printf '%s' '{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"cargo test"}}' > "$tmp/ask.json"
-( COZZLE_TAB=$term CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/ask.json" > "$tmp/ask.out" 2>&1 ) &
+COZZLE_TAB=$term CLAUDE_CODE_ENTRYPOINT=cli "$app_cli" agent-hook < "$tmp/ask.json" > "$tmp/ask.out" 2>&1 &
+asking=$!
 until_state '[.asks.corner[].name] | index("ask-card") != null' "f: a request card is up"
 if [ -n "$is_mac" ]; then
   until_state "page($popup).under_overlay and page($page).under_overlay" "f: cozzle's cards and menus lie above both pages"
@@ -277,6 +283,9 @@ if [ -n "$shots" ]; then
   send draw "shot $shots/popup-card.png"
   wait_file "$shots/popup-card.png"
 fi
+# On a small screen the card would cover the corner where later checks click.
+kill "$asking"
+until_state '[.asks.corner[].name] | index("ask-card") == null' "f: the card goes with the command that asked"
 
 # (h)
 cli browser eval 'document.cookie = "who=main; path=/"; 1' --tab "$page" > /dev/null
@@ -415,6 +424,10 @@ button_spot() {
   dump
   jq -r --arg spot "$spot" "$defs native($page).frame as [\$x, \$y] | (\$spot | split(\" \") | map(tonumber)) as [\$dx, \$dy] | \"\(\$x + \$dx | floor) \(\$y + \$dy | floor)\"" "$tmp/out/state.json"
 }
+# A free corner of $page, left of the scroll bar, which some Macs always show.
+free_corner() {
+  jq -r "$defs native($page).frame | \"\(.[0] + .[2] - 40 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json"
+}
 if [ -z "$is_mac" ]; then
   # (o) without the keys: on Linux they go to a page when it is clicked.
   page=$(new_page --focus)
@@ -499,7 +512,7 @@ until_typed 한글 "m: and the text of an input method"
 page=$(new_page --focus)
 until_state "tab($page).shown and native($page).hidden == false" "o: the page is drawn"
 at=$(button_spot)
-beside=$(jq -r "$defs native($page).frame | \"\(.[0] + .[2] - 9 | floor) \(.[1] + .[3] - 9 | floor)\"" "$tmp/out/state.json")
+beside=$(free_corner)
 send "os-down $beside" "os-up $beside" "page-keyboard $beside"
 until_state "$has_page" "o: the page has the keyboard"
 send "os-down $at" "os-up $at"
@@ -527,4 +540,12 @@ sleep 1
 cli browser eval 'keys = ""; 1' --tab "$page" > /dev/null
 send "os-key j 38"
 until_js "$page" keys j "p: that takes nothing from the page"
+# (s) Many sign-ins ask their server first. By then the click is over, and the system engine no longer knows of it.
+page=$(new_page --focus)
+until_state "tab($page).shown and native($page).hidden == false" "s: the page is drawn"
+cli browser eval 'document.getElementById("near").onclick = () => setTimeout(() => open("/child?later", "later", "width=300,height=300"), 1500); 1' --tab "$page" > /dev/null
+at=$(button_spot)
+beside=$(free_corner)
+send "os-down $beside" "os-up $beside" "page-keyboard $beside" "os-down $at" "os-up $at"
+until_state "any(.tabs[]; .id > $page and .shown and .page.panel and (.page.url | endswith(\"later\")))" "s: a pop-up that comes later shows over its page"
 echo "check-popup: ok"

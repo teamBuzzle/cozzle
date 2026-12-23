@@ -127,7 +127,7 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 - `⌘R`, `⌘[` and `⌘]` (Windows and Linux: `Ctrl+Shift+R`, `Ctrl+Shift+[` and `Ctrl+Shift+]`) act on the pop-up while you're in it.
 - On Windows the page hides while a pop-up shows over it, and comes back when the pop-up closes. It keeps running meanwhile.
 - The pop-up hides, moves and closes with the page under it. Once you open it as a tab, it stays when that page closes.
-- A window that a page opens by itself, without a click, only gets a tab in the tab bar. It never covers the page or takes your view.
+- A window that a page opens by itself, not within 5 seconds of your click or key press there, only gets a tab in the tab bar. It never covers the page or takes your view.
 - A page can have 5 pop-ups open, windows it opened by itself included, and open 10 new windows in 10 seconds. cozzle refuses more and tells you in Notifications.
 - The pop-up has no key button for saved logins. To fill one yourself, open the pop-up as a tab.
 - Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.

@@ -31,6 +31,10 @@ const MOVE_STARTS: Duration = Duration::from_secs(1);
 const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 6 } else { 3 });
 /// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
 const MAX_WAITED: Duration = Duration::from_secs(10);
+/// A window this soon after a click or key of the user in the page counts as asked for by the user, as in Chromium.
+/// WebKit says so only for a window from the click's own handler, but many sign-ins ask their server first.
+#[cfg(any(target_os = "macos", test))]
+const USER_WINDOW: Duration = Duration::from_secs(5);
 
 /// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
 type Site = Option<String>;
@@ -142,6 +146,8 @@ pub struct Page {
     /// When the engine last allowed a move that has not opened a document yet.
     move_allowed: Cell<Option<Instant>>,
     agent_acted: Cell<Option<AgentAct>>,
+    /// When the user last clicked or typed in the document that shows now.
+    user_acted: Cell<Option<Instant>>,
     /// The engine allowed a move back or forward since the last document.
     asked_history: Cell<bool>,
 }
@@ -313,6 +319,18 @@ impl Page {
         self.agent_acted.get().is_some_and(|act| act.opens_windows(Instant::now()))
     }
 
+    /// The user clicks or types in the page.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn note_user(&self) {
+        self.user_acted.set(Some(Instant::now()));
+    }
+
+    /// Whether a window that opens now is the user's doing. One click stands for one window.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn user_opens_window(&self) -> bool {
+        self.user_acted.take().is_some_and(|at| at.elapsed() < USER_WINDOW)
+    }
+
     /// Whether the page may lead to one more window now; counts it when it may.
     pub fn may_open(&self, is_counted: bool) -> bool {
         let open = alive(&self.family.pages).iter().filter(|page| page.is_counted.get() && !page.is_closed.get()).count();
@@ -423,6 +441,7 @@ impl Page {
     /// The main frame committed a document.
     pub fn new_document(&self) {
         self.move_allowed.set(None);
+        self.user_acted.set(None);
         let linked = self.linked();
         let Linked { now, past, round, running, .. } = &*linked;
         if self.asked_history.take() {
@@ -552,6 +571,20 @@ mod tests {
         assert!(!page.agent_opens_windows(), "no agent acted");
         page.expect_agent_window();
         assert!(page.agent_opens_windows());
+    }
+
+    #[test]
+    fn a_click_stands_for_one_window_of_its_document() {
+        let page = Page::new();
+        assert!(!page.user_opens_window(), "nobody touched the page");
+        page.note_user();
+        assert!(page.user_opens_window());
+        assert!(!page.user_opens_window(), "the page opens a second one by itself");
+        page.note_user();
+        page.new_document();
+        assert!(!page.user_opens_window(), "the click was in the document before");
+        page.user_acted.set(Instant::now().checked_sub(USER_WINDOW));
+        assert!(!page.user_opens_window(), "too long ago");
     }
 
     #[test]

@@ -56,7 +56,7 @@ pub struct NewPage {
     pub is_popup: bool,
     /// CSS pixels, each only when the page named it.
     pub size: (Option<f32>, Option<f32>),
-    /// Right after a click or key press in the page. An agent's script counts too.
+    /// Soon after a click or key press in the page. An agent's script counts too.
     pub by_user: bool,
     pub has_opener: bool,
     /// Carries the opener's store and extensions. The new web view must be made from it.
@@ -120,6 +120,13 @@ fn callbacks(key: usize) -> Option<Rc<Callbacks>> {
     CALLBACKS.with_borrow(|all| all.get(&key).cloned())
 }
 
+/// The user clicks or types in `webview`.
+pub fn note_user(webview: &AnyObject) {
+    if let Some(page) = super::page(webview as *const AnyObject as usize) {
+        page.note_user();
+    }
+}
+
 /// Watches the menus of pages. WebKit does not say that a window from `OPENS_WINDOW` is the user's doing.
 /// Call once at startup.
 pub fn install_menu_watch() {
@@ -158,7 +165,8 @@ pub fn create(
     action: &AnyObject,
     features: &AnyObject,
 ) -> Option<Retained<AnyObject>> {
-    let callbacks = callbacks(webview as *const AnyObject as usize)?;
+    let key = webview as *const AnyObject as usize;
+    let (page, callbacks) = (super::page(key)?, callbacks(key)?);
     // SAFETY: WKNavigationAction, WKFrameInfo and WKWindowFeatures, read on the main thread. Each private
     // property is asked for only after the object says it has it.
     let asked = unsafe {
@@ -173,15 +181,15 @@ pub fn create(
             is_placed || number(sel!(toolbarsVisibility)).is_some_and(|on| !on.boolValue())
         };
         let is_popup = flag(features, sel!(_wantsPopup)).unwrap_or_else(looks_like_popup);
-        let by_menu = !is_popup && is_from_menu(webview as *const AnyObject as usize);
+        let by_menu = !is_popup && is_from_menu(key);
+        let by_click = page.user_opens_window();
         NewPage {
             opener: webview.retain(),
             url: request_url(request.as_deref()).unwrap_or_default(),
             frame: Frame { main: true, source: request_url(source.as_deref()), ..Default::default() },
             is_popup,
             size: (width, height),
-            // Without the private property nothing says that the user asked, so the page does not cover anything.
-            by_user: by_menu || flag(action, sel!(_isUserInitiated)).unwrap_or(false),
+            by_user: by_menu || by_click || flag(action, sel!(_isUserInitiated)).unwrap_or(false),
             has_opener: flag(action, sel!(_hasOpener)).unwrap_or(true),
             config: config.retain(),
         }
