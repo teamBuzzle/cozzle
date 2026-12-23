@@ -876,11 +876,7 @@ pub fn syntax_merge(root: &Path, rel: &str) -> Result<String, String> {
         return Err(tr("conflicts.syntax.failed").into());
     };
     let base = stage(1).unwrap_or_default();
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("cozzle-merge-{}-{nonce}", std::process::id()));
-    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let dir = crate::git_ops::private_temp("merge").map_err(|e| e.to_string())?;
     // 언어는 확장자로 고르므로 같은 확장자로 둔다.
     let ext = Path::new(rel)
         .extension()

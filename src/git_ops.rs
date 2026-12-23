@@ -502,12 +502,12 @@ pub fn plan_rewrite(root: &Path, kind: Rewrite, hash: &str) -> Result<RewritePla
 // git runs the editor value through a shell.
 use crate::sessions::shell_quote;
 
-/// 할 일·메시지를 둘 나만 읽는 임시 폴더(0700). 같은 이름이 이미 있으면 만들지 않는다.
-fn private_temp() -> std::io::Result<std::path::PathBuf> {
+/// A new temporary folder only the user can look into, for `what`. Fails if there is something with its name.
+pub fn private_temp(what: &str) -> std::io::Result<std::path::PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("cozzle-rebase-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cozzle-{what}-{}-{nanos}", std::process::id()));
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -554,7 +554,7 @@ fn rewrite_with(
     let cli = cli.ok_or_else(|| tr("graph.error.no_cli").to_owned())?;
     let cli = shell_quote(&cli.to_string_lossy());
     let failed = |e: std::io::Error| tr_args("graph.error.git_failed", &[("error", &e)]);
-    let dir = private_temp().map_err(failed)?;
+    let dir = private_temp("rebase").map_err(failed)?;
     let result = (|| {
         let (plan_file, message_file) = (dir.join("plan"), dir.join("message"));
         write_private(&plan_file, &format!("{} {}\n", kind.verb(), plan.hash)).map_err(failed)?;
@@ -932,6 +932,15 @@ mod tests {
 
     fn args(op: Op) -> Vec<String> {
         op.args().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_folder_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = super::private_temp("test").unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
