@@ -430,11 +430,18 @@ impl<S: ByteSource> ByteSource for Tap<S> {
 /// terminal leads the foreground group there, so that group's id is the process.
 fn note_ssh_child(tab: usize, handle: &dyn ByteHandle) {
     let until = Instant::now() + std::time::Duration::from_secs(1);
+    let mut named = None;
     while crate::ssh_auth::expects_child(tab) && Instant::now() < until {
-        if let Some(program) = handle.foreground() {
-            crate::ssh_auth::child_started(tab, program.pid());
+        named = handle.foreground().map(|program| program.pid());
+        if let Some(pid) = named {
+            crate::ssh_auth::child_started(tab, pid);
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // ssh asks in the terminal then, and nothing else says why.
+    if crate::ssh_auth::expects_child(tab) {
+        let process = named.and_then(crate::ssh_peer::proc);
+        eprintln!("cozzle: the ssh of tab {tab} was not found, the terminal named {named:?}: {process:?}");
     }
 }
 

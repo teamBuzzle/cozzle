@@ -252,9 +252,26 @@ def open_login(name, *extra, trust=False):
     card("allow", "use the SSH login " + name)
     out = process.communicate(timeout=120)[0]
     assert process.returncode == 0, out
+    tab = int(re.search(r'"?id"?\s*[:=]\s*(\d+)', out).group(1))
     if trust:
-        card("allow", "Trust the key of")
-    return int(re.search(r'"?id"?\s*[:=]\s*(\d+)', out).group(1))
+        try:
+            card("allow", "Trust the key of")
+        except AssertionError:
+            # ssh asks in the terminal when the app does not take the helper for a child of its own ssh.
+            say("  processes:\n" + processes())
+            say("  terminal:", hide(read(tab))[-600:])
+            raise
+    return tab
+
+
+def processes():
+    "Number, parent's number, start and name of every process, oldest first. No command lines: they can hold secrets."
+    query = ("Get-CimInstance Win32_Process | Sort-Object CreationDate | ForEach-Object {"
+             " '{0} {1} {2:MM-dd HH:mm:ss.fff} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name }")
+    # As in `ssh_folder_users`.
+    env = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
+    done = run("powershell", "-NoProfile", "-Command", query, env=env)
+    return done.stdout or done.stderr
 
 
 def allowed(*args, stdin=None):
