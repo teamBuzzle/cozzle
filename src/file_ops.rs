@@ -1,10 +1,15 @@
 //! 파일 목록 우클릭 메뉴의 파일 다루기: 만들기·이름 바꾸기·붙여넣기·휴지통.
 //! 모든 일은 워크스페이스 폴더 안에서만 한다. 바로가기를 따라 밖으로 나가는 것도 막는다.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::i18n::{tr, tr_args};
+use crate::safe_dir::SafeDir;
+
+/// The answer when something is no longer what the user was asked about.
+pub const CHANGED: &str = "it changed while the user was asked; try again";
 
 /// 새 이름을 확인하고 앞뒤 빈칸을 뗀 이름을 돌려준다.
 pub fn validate_name(name: &str) -> Result<&str, String> {
@@ -98,10 +103,7 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
     let is_dir = fs::symlink_metadata(from)
         .map_err(|e| e.to_string())?
         .is_dir();
-    if is_dir
-        && let (Ok(a), Ok(b)) = (dunce::canonicalize(dir), dunce::canonicalize(from))
-        && a.starts_with(&b)
-    {
+    if is_dir && is_in(dir, from) {
         return Err(tr("app.files.into_itself").into());
     }
     let to = free_name(dir, &name.to_string_lossy(), is_dir);
@@ -115,6 +117,46 @@ pub fn paste(root: &Path, from: &Path, dir: &Path, cut: bool) -> Result<PathBuf,
     }
     .map_err(|e| e.to_string())?;
     Ok(to)
+}
+
+/// Whether the folder `dir` is `folder` or somewhere in it.
+fn is_in(dir: &Path, folder: &Path) -> bool {
+    matches!((dunce::canonicalize(dir), dunce::canonicalize(folder)), (Ok(a), Ok(b)) if a.starts_with(&b))
+}
+
+/// The folder of the real path `path`, reached through no link, and its name there.
+fn open_parent(path: &Path) -> Result<(SafeDir, &OsStr), String> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(tr("app.files.outside").into());
+    };
+    Ok((SafeDir::open(dir).map_err(|e| e.to_string())?, name))
+}
+
+/// Copies `from` to `to`, which is free, if the copy holds what the `digest` `allowed` stands for. Both are real
+/// paths (`real_place`), so a link that took the place of a folder since then is not followed. On an error nothing
+/// is left there. Slow for much content, so never call it on the UI thread.
+pub fn copy_only(from: &Path, to: &Path, allowed: &[u8]) -> Result<(), String> {
+    let text = |e: std::io::Error| e.to_string();
+    let (folder, name) = open_parent(to)?;
+    if fs::symlink_metadata(from).map_err(text)?.is_dir() && to.parent().is_some_and(|dir| is_in(dir, from)) {
+        return Err(tr("app.files.into_itself").into());
+    }
+    // It gets its name only once it is known to be the right one.
+    let part = OsString::from(format!(".cozzle-copy-{}", crate::ipc::token()));
+    let at = to.with_file_name(&part);
+    let copy = || {
+        if walk(from, Some(&at), None)? != allowed {
+            return Err(CHANGED.to_owned());
+        }
+        // The rename would replace it.
+        if folder.find(name).map_err(text)?.is_some() {
+            return Err(already(to));
+        }
+        folder.rename(&part, name).map_err(text)
+    };
+    copy().inspect_err(|_| {
+        fs::remove_file(&at).or_else(|_| fs::remove_dir_all(&at)).ok();
+    })
 }
 
 /// Sends `path` to the Trash. Slow where a program does it, so never call it on the UI thread.
@@ -259,16 +301,29 @@ pub fn file_digest(content: &[u8]) -> Vec<u8> {
 /// The SHA-256 over the names and contents at `path`. With `max_bytes` it fails past that size and on
 /// anything but files and folders. Without, a link counts by its target and a huge file by its size and time.
 pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
+    walk(path, None, max_bytes)
+}
+
+/// The `digest` of `path`, or of the copy of it that this makes at `to`, a free place.
+fn walk(path: &Path, to: Option<&Path>, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     use sha2::Digest as _;
     const MAX_ENTRIES: usize = 100_000;
     const HUGE: u64 = 64 << 20;
     const TOO_MUCH: &str = "too large to check";
     struct Left(Option<u64>, usize);
-    fn add(hash: &mut sha2::Sha256, path: &Path, left: &mut Left) -> Result<(), String> {
+    fn add(hash: &mut sha2::Sha256, path: &Path, to: Option<&Path>, left: &mut Left) -> Result<(), String> {
         use std::io::Read as _;
         let text = |e: std::io::Error| format!("{}: {e}", path.display());
         left.1 = left.1.checked_sub(1).ok_or(TOO_MUCH)?;
-        let meta = fs::symlink_metadata(path).map_err(text)?;
+        let (mut counted, mut meta) = (path, fs::symlink_metadata(path).map_err(text)?);
+        if let Some(to) = to {
+            let made = if meta.is_dir() { fs::create_dir(to) } else { copy_all(path, to) };
+            made.map_err(text)?;
+            // What cannot be copied here, a link, counts as it is there.
+            if !meta.is_dir() && exists(to) {
+                (counted, meta) = (to, fs::symlink_metadata(to).map_err(text)?);
+            }
+        }
         let mut part = |kind: &[u8], data: &[u8]| {
             hash.update(kind);
             hash.update((data.len() as u64).to_le_bytes());
@@ -284,15 +339,17 @@ pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
                 let name = entry.file_name();
                 hash.update((name.len() as u64).to_le_bytes());
                 hash.update(name.as_encoded_bytes());
-                add(hash, &entry.path(), left)?;
+                add(hash, &entry.path(), to.map(|to| to.join(&name)).as_deref(), left)?;
             }
         } else if meta.is_file() {
             if left.0.is_none() && meta.len() > HUGE {
-                part(b"h", format!("{} {:?}", meta.len(), meta.modified()).as_bytes());
+                // A copy has a time of its own.
+                let time = fs::symlink_metadata(path).map_err(text)?.modified();
+                part(b"h", format!("{} {time:?}", meta.len()).as_bytes());
                 return Ok(());
             }
             // Hashed apart, so its length does not have to be known first.
-            let (mut file, mut own, mut buffer) = (fs::File::open(path).map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
+            let (mut file, mut own, mut buffer) = (fs::File::open(counted).map_err(text)?, sha2::Sha256::new(), vec![0; 64 << 10]);
             loop {
                 let read = file.read(&mut buffer).map_err(text)?;
                 if read == 0 {
@@ -307,12 +364,12 @@ pub fn digest(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
         } else if left.0.is_some() {
             return Err(format!("{} is not a regular file", path.display()));
         } else {
-            part(b"l", fs::read_link(path).unwrap_or_default().as_os_str().as_encoded_bytes());
+            part(b"l", fs::read_link(counted).unwrap_or_default().as_os_str().as_encoded_bytes());
         }
         Ok(())
     }
     let mut hash = sha2::Sha256::new();
-    add(&mut hash, path, &mut Left(max_bytes, MAX_ENTRIES))?;
+    add(&mut hash, path, to, &mut Left(max_bytes, MAX_ENTRIES))?;
     Ok(hash.finalize().to_vec())
 }
 
@@ -482,6 +539,51 @@ mod tests {
         assert_eq!(moved, root.join("lib copy.rs"));
         assert!(!copy.exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_copy_holds_only_what_was_allowed() {
+        let root = temp();
+        for dir in ["dir/deep", "to"] {
+            fs::create_dir_all(root.join(dir)).expect("makes");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("deep", root.join("dir/link")).expect("links");
+        let is_empty = |dir: &str| fs::read_dir(root.join(dir)).expect("reads").next().is_none();
+        for (name, file) in [("a.txt", "a.txt"), ("dir", "dir/deep/b.txt")] {
+            let (from, to, file) = (root.join(name), root.join("to").join(name), root.join(file));
+            fs::write(&file, "allowed").expect("writes");
+            let allowed = digest(&from, None).expect("reads");
+            fs::write(&file, "another").expect("writes");
+            assert_eq!(copy_only(&from, &to, &allowed), Err(CHANGED.to_owned()), "{name}");
+            assert!(is_empty("to"), "{name}: nothing is left");
+            fs::write(&file, "allowed").expect("writes");
+            copy_only(&from, &to, &allowed).expect(name);
+            assert_eq!(digest(&to, None).expect("reads"), allowed, "{name}");
+            assert_eq!(copy_only(&from, &to, &allowed), Err(already(&to)), "{name} is there");
+            // Away from the next one.
+            fs::rename(&to, root.join(format!("done-{name}"))).expect("moves");
+        }
+        let dir = root.join("dir");
+        let allowed = digest(&dir, None).expect("reads");
+        assert_eq!(copy_only(&dir, &dir.join("deep/dir"), &allowed), Err(tr("app.files.into_itself").into()));
+        // One that counts by its size and time, which is another for the copy.
+        let huge = fs::File::create(root.join("huge")).expect("makes");
+        huge.set_len(65 << 20).expect("grows");
+        huge.set_modified(std::time::UNIX_EPOCH).expect("sets");
+        let allowed = digest(&root.join("huge"), None).expect("reads");
+        copy_only(&root.join("huge"), &root.join("to/huge"), &allowed).expect("copies");
+        fs::remove_file(root.join("to/huge")).expect("removes");
+        // The folder leads somewhere else by now.
+        #[cfg(unix)]
+        {
+            fs::rename(root.join("to"), root.join("other")).expect("moves");
+            std::os::unix::fs::symlink("other", root.join("to")).expect("links");
+            let allowed = digest(&root.join("a.txt"), None).expect("reads");
+            assert!(copy_only(&root.join("a.txt"), &root.join("to/a.txt"), &allowed).is_err());
+            assert!(is_empty("other"));
+        }
+        fs::remove_dir_all(root).expect("removes");
     }
 
     /// Reading a pipe waits for a writer that may never come.

@@ -147,7 +147,7 @@ impl CozzleApp {
                 let is_what_was_shown = move || {
                     are_same()?;
                     let is_same = file_ops::digest(&what, None)? == seen;
-                    is_same.then_some(()).ok_or_else(|| "it changed while the user was asked; try again".to_owned())
+                    is_same.then_some(()).ok_or_else(|| file_ops::CHANGED.to_owned())
                 };
                 let done = this.trash_file(&root, &from, is_what_was_shown, cx);
                 cx.spawn(async move |_, _| {
@@ -162,18 +162,26 @@ impl CozzleApp {
             if let Err(error) = are_same() {
                 return Answer::Now(Err(error));
             }
+            if verb == "copy"
+                && let Some(to) = to
+            {
+                let (at, seen, reply) = (to.clone(), seen.to_vec(), reply.clone());
+                let copied = cx.background_spawn(async move { file_ops::copy_only(&from, &at, &seen) });
+                cx.spawn(async move |this, cx| {
+                    let done = copied.await;
+                    this.update(cx, |this, cx| this.after_file_change(&root, Ok(()), cx)).ok();
+                    reply.try_send(done.map(|()| json!({ "path": to }))).ok();
+                })
+                .detach();
+                return Answer::Later;
+            }
             let real = dunce::canonicalize(&from).ok();
             let done = match (verb.as_str(), &name, to.as_deref().and_then(Path::parent)) {
                 ("rename", Some(name), _) => {
                     file_ops::rename(&root, &from, name).inspect(|to| this.follow_move(&from, real, to, window, cx))
                 }
                 (_, _, Some(dir)) => {
-                    let cut = verb == "move";
-                    file_ops::paste(&root, &from, dir, cut).inspect(|to| {
-                        if cut {
-                            this.follow_move(&from, real, to, window, cx);
-                        }
-                    })
+                    file_ops::paste(&root, &from, dir, true).inspect(|to| this.follow_move(&from, real, to, window, cx))
                 }
                 _ => {
                     let (dir, name) = (from.parent().unwrap_or(&root), from.file_name().unwrap_or_default());
