@@ -18,6 +18,12 @@ pub(super) struct Jobs {
     busy: Vec<PathBuf>,
 }
 
+impl Jobs {
+    fn turn(&mut self, repo: &Path) -> std::sync::Arc<smol::lock::Mutex<()>> {
+        self.turns.entry(repo.to_path_buf()).or_default().clone()
+    }
+}
+
 impl CozzleApp {
     /// Runs `work` in the background once the earlier jobs of `origin` are done, then `done` in the window with
     /// what came out. The workspaces on `shown` show progress until then. None when the window is gone.
@@ -30,13 +36,23 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Option<R>> {
-        let turn = self.worktree_jobs.turns.entry(origin.to_path_buf()).or_default().clone();
+        let (repo, turn) = (origin.to_path_buf(), self.worktree_jobs.turn(origin));
         self.worktree_jobs.busy.extend(shown.iter().cloned());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let turn = turn.lock().await;
+            // A repository opened through a link shares the turn of the real folder. The turn above keeps the order.
+            let real = cx.background_spawn(async move { dunce::canonicalize(&repo).ok().filter(|real| *real != repo) });
+            let shared = match real.await {
+                Some(real) => Some(this.update(cx, |this, _| this.worktree_jobs.turn(&real)).ok()?),
+                None => None,
+            };
+            let shared_turn = match &shared {
+                Some(shared) => Some(shared.lock().await),
+                None => None,
+            };
             let out = cx.background_spawn(async move { work() }).await;
-            drop(turn);
+            drop((shared_turn, turn));
             this.update_in(cx, |this, window, cx| {
                 let busy = &mut this.worktree_jobs.busy;
                 for root in &shown {
@@ -2123,7 +2139,7 @@ mod ui_tests {
         for case in ["commits", "program"] {
             let made = app.command(cx, Some(me), &["worktree", "new", case]).expect("created");
             let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
-            let turn = app.act(cx, |a, _, _| a.worktree_jobs.turns.entry(repo.work.clone()).or_default().clone());
+            let turn = app.act(cx, |a, _, _| a.worktree_jobs.turn(&repo.work));
             let held = turn.try_lock().expect("no job runs");
             let rx = app.command_later(cx, Some(me), &["worktree", "remove", case]);
             assert!(rx.try_recv().is_err() && dir.exists(), "{case}: it waits");
@@ -2167,6 +2183,26 @@ mod ui_tests {
         assert!(!dir.exists());
         assert_eq!(roots(&app, cx).len(), 2, "the text stays");
         assert!(cx.has_pending_prompt());
+    }
+
+    /// A job for the link and one for the folder would run at the same time.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_repository_opened_through_a_link_has_the_same_turn(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let repo = repo("wt-link-turn");
+        let link = repo.work.with_file_name("link");
+        std::os::unix::fs::symlink(&repo.work, &link).unwrap();
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let turn = app.act(cx, |a, _, _| a.worktree_jobs.turn(&repo.work));
+        let held = turn.try_lock().expect("no job runs");
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let work = { let ran = ran.clone(); move || ran.store(true, Ordering::Relaxed) };
+        app.act(cx, |a, window, cx| a.worktree_job(&link, Vec::new(), work, |_, (), _, _| (), window, cx).detach());
+        assert!(!ran.load(Ordering::Relaxed), "it waits");
+        drop(held);
+        test_ui::settle(cx, app.window);
+        assert!(ran.load(Ordering::Relaxed));
     }
 
     /// A worktree on a detached HEAD, open as the second workspace.
