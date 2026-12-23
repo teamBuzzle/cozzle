@@ -211,6 +211,27 @@ fn the_cli_changes_details_and_the_open_viewer_follows(cx: &mut TestAppContext) 
     assert!(refused.try_recv().expect("answered").unwrap_err().contains("outside this workspace"));
 }
 
+/// What the command names can be a link.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_card_names_the_file_that_changes(cx: &mut TestAppContext) {
+    let dir = Folder::new();
+    let file = dir.picture("real.png", 30, 20);
+    let link = dir.0.join("link.png");
+    std::os::unix::fs::symlink(&file, &link).expect("links");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    let set = ["media", "set", link.to_str().expect("utf-8 temp path"), "title=Hill", "--replace-for-good"];
+    let rx = app.command_later(cx, Some(id), &set);
+    let card = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone())));
+    let (seq, detail) = card.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+    assert!(detail.contains(&format!("media set {} title=Hill", file.display())), "{detail}");
+    app.act(cx, |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+    test_ui::settle(cx, app.window);
+    let answer = rx.try_recv().expect("answered").expect("changes the file");
+    assert_eq!(answer["file"].as_str(), file.to_str());
+}
+
 #[gpui_kit::test]
 fn a_tab_that_is_only_named_changes_no_file(cx: &mut TestAppContext) {
     let dir = Folder::new();

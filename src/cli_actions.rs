@@ -266,13 +266,13 @@ impl CozzleApp {
         if let Some(edit) = self.pending_rename.as_ref().filter(|_| name == "apply-rename") {
             content = format!("{edit:?}");
             for file in &edit.files {
-                content.push_str(&self.rename_target(file, cx)?.1);
-            }
-            lines.extend(edit.files.iter().map(|file| {
-                let path = crate::lsp::nav::uri_path(&file.uri).map_or_else(|| file.uri.clone(), |p| p.display().to_string());
+                // The file itself: a server may name it through a link.
+                let (path, holds) = self.rename_target(file, cx)?;
+                content.push_str(&holds);
                 let new: std::collections::BTreeSet<&str> = file.edits.iter().map(|e| e.new_text.as_str()).collect();
-                format!("{path} ({}) → {}", file.edits.len(), new.into_iter().collect::<Vec<_>>().join(", "))
-            }));
+                let new = new.into_iter().collect::<Vec<_>>().join(", ");
+                lines.push(format!("{} ({}) → {new}", path.display(), file.edits.len()));
+            }
         } else if let Some(tab) = ws.and_then(|ws| ws.tabs.get(self.active_tab)) {
             content = tab.editor.as_ref().map(|editor| editor.read(cx).text().to_string()).unwrap_or_default();
             let place = tab.editor.as_ref().map(|editor| {

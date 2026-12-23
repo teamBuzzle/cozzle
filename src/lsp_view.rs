@@ -843,8 +843,11 @@ mod ui_tests {
         assert_eq!(read(), [OLD, OLD]);
         app.act(cx, |a, _, _| a.pending_rename = Some(rename()));
         let rx = app.command_later(cx, Some(tab), &["action", "run", "apply-rename"]);
-        let seq = app.read(cx, |a, _| a.asks.last().map(|a| a.seq));
-        let seq = seq.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+        let card = app.read(cx, |a, _| a.asks.last().map(|a| (a.seq, a.ask.detail.clone())));
+        let (seq, detail) = card.unwrap_or_else(|| panic!("no card: {:?}", rx.try_recv()));
+        for file in &files {
+            assert!(detail.contains(&format!("{} (1)", file.display())), "{} in {detail}", file.display());
+        }
         app.act(cx, |a, _, cx| a.answer_ask(seq, crate::agent_ask::Choice::Allow, cx));
         test_ui::settle(cx, app.window);
         rx.try_recv().expect("answered").expect("it runs");

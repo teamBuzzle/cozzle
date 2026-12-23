@@ -982,7 +982,7 @@ impl CozzleApp {
             let work = move || crate::media_edit::command(&words, &flags, &root, crate::file_ops::trash, None);
             return later(work, reply, cx);
         };
-        // Followed once: the answer is about this file.
+        // Followed once: the card names this file, and the answer is about it.
         let real = match dunce::canonicalize(&*file) {
             Ok(real) => real,
             Err(e) => return Answer::Now(Err(format!("{file}: {e}"))),
@@ -991,7 +991,7 @@ impl CozzleApp {
         let what = format!("media {}", args.word(1).unwrap_or_default());
         let mut options: Vec<&str> = args.flags.keys().map(String::as_str).collect();
         options.sort_unstable();
-        let lines = vec![args.words.join(" "), options.join(" ")];
+        let lines = vec![format!("media {}", words.join(" ")), options.join(" ")];
         let title = tr_args("app.ask.card_media", &[("agent", &self.asker(Some(tab), cx))]);
         let look = move || Ok((lines.clone(), crate::file_ops::digest(&real, None)?));
         let caller = super::approval::Caller::now(Some(tab));
