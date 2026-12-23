@@ -239,8 +239,8 @@ fn replace(
         return Err("the files changed while the user was asked; nothing changed. Try again".into());
     }
     let (mut files, mut failed) = (Vec::new(), Vec::new());
-    for (path, ..) in &seen.files {
-        match search::replace_file(root, path, &regex, with, options.query.regex, Target::All) {
+    for (path, _, content) in &seen.files {
+        match search::replace_file(root, path, &regex, with, options.query.regex, Target::All, Some(content)) {
             Ok(count) => files.push(json!({ "path": path, "replaced": count })),
             Err(error) => failed.push(format!("{path} · {error}")),
         }

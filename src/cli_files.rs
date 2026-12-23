@@ -252,8 +252,7 @@ pub(super) fn content_id(path: &Path) -> Result<String, String> {
     if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return Err(format!("{} is not a regular file", path.display()));
     }
-    let hash = file_ops::digest(path, Some(MAX))?;
-    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+    file_ops::digest(path, Some(MAX)).map(|hash| file_ops::hex(&hash))
 }
 
 #[cfg(test)]

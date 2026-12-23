@@ -392,7 +392,7 @@ impl CozzleApp {
                     targets
                         .iter()
                         .filter_map(|(rel, target)| {
-                            search::replace_file(&root, rel, &regex, &with, expand, *target)
+                            search::replace_file(&root, rel, &regex, &with, expand, *target, None)
                                 .err()
                                 .map(|e| format!("{rel} · {e}"))
                         })

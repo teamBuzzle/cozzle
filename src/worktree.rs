@@ -14,6 +14,7 @@ use std::process::Stdio;
 
 use sha2::Digest as _;
 
+use crate::file_ops;
 use crate::git_ops::{self, NameKind, Op};
 use crate::i18n::{tr, tr_args};
 use crate::safe_dir::SafeDir;
@@ -456,7 +457,7 @@ impl Taking {
             hash.update(&buffer[..read]);
             file.write_all(&buffer[..read]).map_err(text)?;
         }
-        let content = hex(&crate::file_ops::file_digest(&hash.finalize()));
+        let content = file_ops::hex(&file_ops::file_digest(&hash.finalize()));
         if self.allowed.as_ref().is_some_and(|allowed| *allowed != content) {
             return Err(CHANGED.into());
         }
@@ -470,10 +471,6 @@ impl Taking {
         }
         folder.rename(part, name).map_err(text)
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The folder of the file `rel` below `root`, reached through no link. `makes` the folders that are missing.
@@ -568,7 +565,7 @@ pub fn check_closable(worktree: &Path) -> Result<(), String> {
 /// One with ignored files goes to the Trash too: `git worktree remove` would delete them for good. True when
 /// it did. When the Trash does not take it, it stays.
 pub fn remove(worktree: &Path, discard: bool) -> Result<bool, String> {
-    remove_with(worktree, discard, crate::file_ops::trash)
+    remove_with(worktree, discard, file_ops::trash)
 }
 
 fn remove_with(
@@ -840,7 +837,7 @@ mod tests {
         let (dir, _) = add_in(&repo.work, Some("giver"), None).expect("makes");
         let (rel, source, target) = ("folder/a.txt", dir.join("folder/a.txt"), repo.work.join("folder/a.txt"));
         fs::write(&source, "allowed\n").expect("writes");
-        let allowed = hex(&crate::file_ops::digest(&source, Some(1 << 20)).expect("reads"));
+        let allowed = file_ops::hex(&file_ops::digest(&source, Some(1 << 20)).expect("reads"));
         let look = || look_to_take(&dir, &repo.work, rel).expect("clean").only(allowed.clone());
         let is_untouched = || {
             let names: Vec<_> = fs::read_dir(repo.work.join("folder")).expect("there").map(|e| e.expect("reads").file_name()).collect();

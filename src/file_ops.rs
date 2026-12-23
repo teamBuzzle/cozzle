@@ -316,6 +316,10 @@ pub fn real_place(root: &Path, path: &Path) -> Result<PathBuf, String> {
     find().ok_or_else(|| tr("app.files.outside").into())
 }
 
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// What `digest` gives for a file whose content has the SHA-256 `content`.
 pub fn file_digest(content: &[u8]) -> Vec<u8> {
     use sha2::Digest as _;
