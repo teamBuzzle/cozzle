@@ -9542,17 +9542,17 @@ impl CozzleApp {
         let (mut saved, asks) = self.snapshot(cx);
         let stamp = crate::session::stamp();
         cx.background_spawn(async move {
-            fill_resume(&mut saved, asks);
+            fill_resume(&mut saved, asks, &crate::subagents::owns_session);
             crate::session::save_at(&saved, stamp);
         })
         .detach();
     }
 
-    /// The state to restore on the next start, complete. Blocks on the session id lookups, so this is
-    /// for quitting and restarting only.
+    /// The state to restore on the next start, complete. Reads session files, so this is for quitting and
+    /// restarting only. It waits for no program: which process owns a session is what was last seen.
     fn saved_state(&self, cx: &App) -> crate::session::Saved {
         let (mut saved, asks) = self.snapshot(cx);
-        fill_resume(&mut saved, asks);
+        fill_resume(&mut saved, asks, &crate::subagents::owned_when_last_seen);
         saved
     }
 
@@ -10411,13 +10411,13 @@ fn display_model(model: &str) -> String {
 type ResumeAsk = (usize, usize, sessions::Agent, Option<u32>);
 
 /// Looks up the session each agent tab resumes. Reads session files, so not for the UI thread
-/// outside quitting.
-fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>) {
+/// outside quitting. `owns`: whether a process owns a session (`sessions::resume_ids`).
+fn fill_resume(saved: &mut crate::session::Saved, asks: Vec<ResumeAsk>, owns: &dyn Fn(u32, &str) -> bool) {
     let tabs: Vec<(sessions::Agent, Option<u32>, &Path)> = asks
         .iter()
         .map(|(w, t, agent, pid)| (*agent, *pid, saved.workspaces[*w].tabs[*t].cwd.as_path()))
         .collect();
-    let ids = sessions::resume_ids(&tabs, &crate::subagents::owns_session);
+    let ids = sessions::resume_ids(&tabs, owns);
     for ((w, t, agent, _), id) in asks.into_iter().zip(ids) {
         saved.workspaces[w].tabs[t].resume = id.map(|id| (agent, id));
     }

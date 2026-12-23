@@ -376,6 +376,47 @@ fn the_window_does_not_wait_for_the_policy(cx: &mut TestAppContext) {
     assert!(!app.read(cx, |a, _| a.policy_reading));
 }
 
+/// A quit asks no program who owns a session. It goes by what was last seen, and a tab nobody looked at keeps its own.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_quit_goes_by_the_last_look_at_the_agents(cx: &mut TestAppContext) {
+    use std::os::unix::process::CommandExt as _;
+    const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    let Some(home) =
+        crate::test_home::isolated(concat!(module_path!(), "::a_quit_goes_by_the_last_look_at_the_agents"))
+    else {
+        return;
+    };
+    let dir = folder(&home, "work");
+    let claude = crate::sessions::claude_dir(&home);
+    let record = crate::sessions::claude_project_dir(&claude, &dir).join(format!("{ID}.jsonl"));
+    std::fs::create_dir_all(record.parent().expect("a folder")).expect("temp home is writable");
+    std::fs::create_dir_all(claude.join("sessions")).expect("temp home is writable");
+    std::fs::write(&record, "{}\n").expect("temp home is writable");
+    // Two programs under the name of Claude Code on one session, which the later one owns. They end with their input.
+    let [mut older, mut newer] = [1_000_u64, 2_000].map(|started| {
+        let mut command = std::process::Command::new("cat");
+        let program = command.arg0("claude").stdin(std::process::Stdio::piped()).spawn().expect("starts");
+        let info = serde_json::json!({ "sessionId": ID, "cwd": dir, "startedAt": started });
+        std::fs::write(claude.join(format!("sessions/{}.json", program.id())), info.to_string()).expect("temp home is writable");
+        program
+    });
+    // Without the watchers, which look in the background.
+    let app = test_ui::open_app(cx, &[&dir]);
+    let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, tab);
+    test_ui::shell_runs(tab, Some((older.id(), "claude")));
+    test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.agent_tabs(cx).is_empty()));
+    let resumed = |cx: &mut TestAppContext| app.read(cx, |a, cx| a.saved_state(cx)).workspaces[0].tabs[0].resume.clone();
+    assert_eq!(resumed(cx).map(|(_, id)| id).as_deref(), Some(ID), "nobody looked yet, and the quit does not");
+    assert!(crate::subagents::disowned(older.id()), "a look finds the later one");
+    assert_eq!(resumed(cx).map(|(_, id)| id), None, "now the session is known to be the other one's");
+    for program in [&mut older, &mut newer] {
+        program.kill().expect("runs");
+        program.wait().expect("ended");
+    }
+}
+
 // Saving the session also saves the browser's session cookies, which on macOS needs WebKit's data
 // store and ends a test process; elsewhere that step does nothing.
 #[cfg(target_os = "linux")]

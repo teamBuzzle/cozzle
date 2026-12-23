@@ -245,6 +245,15 @@ pub fn owns_session(pid: u32, id: &str) -> bool {
     newest_claim(pid, id, &session_claims())
 }
 
+/// `owns_session` by the last look at the processes, without a new one: at a quit the window must not wait for
+/// `ps`. While Claude Code runs in a tab, `disowned` looks every few seconds. A process that was not there yet
+/// keeps its session.
+pub fn owned_when_last_seen(pid: u32, id: &str) -> bool {
+    let last = CLAIMS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let claims = last.as_ref().map(|(_, claims)| claims.as_slice()).unwrap_or_default();
+    newest_claim(pid, id, claims)
+}
+
 /// Whether a newer live Claude Code process owns the session that `pid` reports, so this one's
 /// tab must take no state, notification, edit or usage from that shared session.
 pub fn disowned(pid: u32) -> bool {
@@ -255,17 +264,22 @@ pub fn disowned(pid: u32) -> bool {
         .is_some_and(|(_, _, id)| !newest_claim(pid, id, &claims))
 }
 
+/// (pid, start, session id) of each live Claude Code process.
+type Claims = Vec<(u32, SystemTime, String)>;
+
+/// The last look of `session_claims`. Never locked while a program runs, so that the window can read it.
+static CLAIMS: std::sync::Mutex<Option<(std::time::Instant, Claims)>> = std::sync::Mutex::new(None);
+
 /// Live Claude Code processes and the session each reports: its pid file (with `startedAt`), else
 /// the cozzle hook record, else `--resume`/`--session-id` in its arguments. One `ps` per
 /// `FRESH`, shared by every tab.
-fn session_claims() -> Vec<(u32, SystemTime, String)> {
+fn session_claims() -> Claims {
     const FRESH: Duration = Duration::from_secs(2);
-    type Snapshot = (std::time::Instant, Vec<(u32, SystemTime, String)>);
-    static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
-    let mut last = LAST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, claims)) = last.as_ref()
+    /// Whoever comes while another one looks waits for what that one finds.
+    static LOOKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let last = || CLAIMS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _looking = LOOKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, claims)) = last().as_ref()
         && at.elapsed() < FRESH
     {
         return claims.clone();
@@ -304,7 +318,7 @@ fn session_claims() -> Vec<(u32, SystemTime, String)> {
             Some((pid, start, id))
         })
         .collect();
-    *last = Some((std::time::Instant::now(), claims.clone()));
+    *last() = Some((std::time::Instant::now(), claims.clone()));
     claims
 }
 
