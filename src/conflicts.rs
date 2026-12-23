@@ -288,15 +288,20 @@ fn name_theirs(root: &Path, commit: &str, name: &str) {
     for file in load(root).files.iter().filter(|file| file.kind.textual()) {
         let Ok(text) = read(root, &file.path) else { continue };
         let Some(doc) = parse(&text) else { continue };
-        let named = doc.render(|_, h| {
-            let at = h.raw.rfind(commit).filter(|_| h.theirs_label == commit)?;
-            Some(format!("{}{name}{}", &h.raw[..at], &h.raw[at + commit.len()..]))
-        });
+        let named = doc.render(|_, h| with_name(h, commit, name));
         if named != text {
             // The conflict is the same without it.
             write(root, &file.path, &named).ok();
         }
     }
+}
+
+/// `h` with `name` for `commit` in the mark of the other side. In a renamed file Git puts `:` and the path after it.
+fn with_name(h: &Hunk, commit: &str, name: &str) -> Option<String> {
+    h.theirs_label.strip_prefix(commit).filter(|rest| rest.is_empty() || rest.starts_with(':'))?;
+    let last = h.raw.trim_end_matches(['\n', '\r']).rfind('\n').map_or(0, |at| at + 1);
+    let at = last + MARKER + 1;
+    Some(format!("{}{name}{}", &h.raw[..at], &h.raw[at + commit.len()..]))
 }
 
 /// 멈춘 동작을 이어 가거나 건너뛰거나 그만둔다.
@@ -1157,6 +1162,40 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.1.contains(">>>>>>> side\r\n"), "{}", first.1);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_conflict_in_a_renamed_file_shows_the_name_too() {
+        let (base, work) = repo("named-renamed");
+        let lines = |fifth: &str| (1..=20).map(|n| if n == 5 { format!("{fifth}\n") } else { format!("line {n}\n") }).collect::<String>();
+        std::fs::write(work.join("old.txt"), lines("base")).unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "long"]);
+        git(&work, &["switch", "-q", "-c", "moved"]);
+        git(&work, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(work.join("new.txt"), lines("theirs")).unwrap();
+        git(&work, &["commit", "-q", "-am", "moved"]);
+        let commit = git(&work, &["rev-parse", "HEAD"]);
+        git(&work, &["switch", "-q", "main"]);
+        std::fs::write(work.join("old.txt"), lines("ours")).unwrap();
+        git(&work, &["commit", "-q", "-am", "ours"]);
+        let op = crate::git_guard::merge_of_branch(&work, "moved".into(), commit).unwrap();
+        assert!(run(&work, &op).0.is_err());
+        let text = read(&work, "new.txt").unwrap();
+        assert!(text.contains(">>>>>>> moved:new.txt\n"), "{text}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_the_label_of_the_mark_gets_the_name() {
+        let named = |label: &str| {
+            let doc = parse(&format!("<<<<<<< HEAD\r\nabc\r\n=======\r\nabc:x\r\n>>>>>>> {label}\r\n")).unwrap();
+            with_name(doc.hunks().next().unwrap(), "abc", "side")
+        };
+        let made = |label: &str| Some(format!("<<<<<<< HEAD\r\nabc\r\n=======\r\nabc:x\r\n>>>>>>> {label}\r\n"));
+        assert_eq!(named("abc"), made("side"));
+        assert_eq!(named("abc:dir/abc.txt"), made("side:dir/abc.txt"));
+        assert_eq!((named("abcd"), named("other:abc")), (None, None));
     }
 
     /// 병합이 쓴 파일의 시각만 바뀌면 맨 `merge --abort`는 거절되고, 앱의 그만두기는 된다.
