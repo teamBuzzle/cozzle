@@ -341,16 +341,7 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
                 moved: false,
             })
         }
-        Method::Winget { exe } => {
-            #[cfg(windows)]
-            at_sign_in::put_back(exe);
-            let installed = upgrade_with_winget(exe, tx);
-            #[cfg(windows)]
-            if exe.exists() {
-                at_sign_in::cancel();
-            }
-            installed
-        }
+        Method::Winget { exe } => upgrade_with_winget(exe, tx),
         Method::Script { app } | Method::App { app } => {
             let installed = replace_app(app, release, tx)?;
             if matches!(method, Method::Script { .. }) {
@@ -367,13 +358,22 @@ pub fn run(method: &Method, release: &Release, tx: &Tx) -> Result<Installed, Str
 
 fn upgrade_with_winget(exe: &Path, tx: &Tx) -> Result<Installed, String> {
     let dir = exe.parent().ok_or(tr("update.error.no_app_folder"))?;
-    let (program, args) = winget_command();
+    let not_moved = |e: std::io::Error| tr_args("update.error.move_old_failed", &[("error", &e)]);
+    let aside = make_room(dir).map_err(not_moved)?;
+    #[cfg(windows)]
+    at_sign_in::put_back(&aside[0].0);
     // winget deletes the installed files before it places the new ones, and Windows cannot
     // delete a running .exe. Renamed aside they are out of its way.
-    let aside = set_aside(dir)?;
-    let upgraded = run_logged(&program, &args, tx);
+    let upgraded = set_aside(&aside).map_err(not_moved).and_then(|()| {
+        let (program, args) = winget_command();
+        run_logged(&program, &args, tx)
+    });
     // Also after a success: winget may have upgraded another copy and placed nothing here.
     put_back(&aside);
+    #[cfg(windows)]
+    if exe.exists() {
+        at_sign_in::cancel();
+    }
     upgraded?;
     // The CLI between commands goes now; the running app goes at the next update.
     for (old, _) in &aside {
@@ -695,15 +695,11 @@ fn unpacked_dir(root: &Path) -> Option<PathBuf> {
 
 /// Puts the binaries from `from` into `dir`. Each new file is first copied next to its target, then
 /// renamed over it, so a running cozzle keeps its old file and nothing is ever half written.
-/// Windows cannot replace a running .exe but can rename it, so `aside` first moves the old file to
-/// `.<name>.old-<pid>` (removed by a later update) and puts it back if the new one cannot be placed.
+/// Windows cannot replace a running .exe but can rename it, so `aside` first moves the old file to its
+/// `aside_path` (removed by a later update) and puts it back if the new one cannot be placed.
 fn swap_binaries(from: &Path, dir: &Path, aside: bool) -> Result<Installed, String> {
-    let pid = std::process::id();
     remove_leftovers(dir);
-    let staged: Vec<PathBuf> = EXES
-        .iter()
-        .map(|name| dir.join(format!(".{name}.new-{pid}")))
-        .collect();
+    let staged = EXES.map(|name| staged_path(&dir.join(name)));
     let clean = || staged.iter().for_each(|p| drop(std::fs::remove_file(p)));
     for (name, stage) in EXES.iter().zip(&staged) {
         if std::fs::copy(from.join(name), stage).is_err() {
@@ -743,13 +739,25 @@ fn swap_binaries(from: &Path, dir: &Path, aside: bool) -> Result<Installed, Stri
     })
 }
 
-/// Where an update by this process moves a program it cannot replace while it runs: `.<name>.old-<pid>`.
+/// A free place for a program that this process cannot replace while it runs: `.<name>.old-<pid>-<number>`.
+/// After a failed update a cozzle can still run from the file of the try before, which then stays there.
 fn aside_path(target: &Path) -> PathBuf {
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    target.with_file_name(format!(".{name}.old-{}", std::process::id()))
+    let place = |number: u32| target.with_file_name(format!(".{name}.old-{}-{number}", std::process::id()));
+    let mut number = 1;
+    while place(number).exists() {
+        number += 1;
+    }
+    place(number)
 }
 
-/// The files in `dir` that updates named `.<name>.<mark>-<pid>`.
+/// Where this process writes a new file for `target` before it takes that name: `.<name>.new-<pid>`.
+fn staged_path(target: &Path) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    target.with_file_name(format!(".{name}.new-{}", std::process::id()))
+}
+
+/// The files in `dir` that updates named `.<name>.<mark>-…` (`aside_path`, `staged_path`).
 fn leftovers(dir: &Path, name: &str, mark: &str) -> Vec<PathBuf> {
     let prefix = format!(".{name}.{mark}-");
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -764,17 +772,21 @@ fn remove_leftovers(dir: &Path) {
     }
 }
 
-/// Moves the running app and CLI in `dir` out of a package manager's way (`aside_path`). A copy of the app
-/// takes its place at once: nothing runs from it, so it can be deleted, and when the update is cut off, cozzle
-/// still starts and brings the CLI back (`finish_cut_off_update`). The CLI gets no copy, because agents run it
-/// all the time and would keep it in use. Returns (where it went, where it was) for `put_back`.
-fn set_aside(dir: &Path) -> Result<[(PathBuf, PathBuf); 2], String> {
+/// Clears what earlier updates left in `dir` and says where its app and CLI can go: (where to, where it is).
+fn make_room(dir: &Path) -> std::io::Result<[(PathBuf, PathBuf); 2]> {
     // The only copy of a program can be a leftover.
-    restore_missing(dir);
+    restore_missing(dir)?;
     remove_leftovers(dir);
-    let files = EXES.map(|name| dir.join(name)).map(|target| (aside_path(&target), target));
-    let [(old_app, app), (old_cli, cli)] = &files;
-    let copy = dir.join(format!(".{}.new-{}", EXES[0], std::process::id()));
+    Ok(EXES.map(|name| dir.join(name)).map(|target| (aside_path(&target), target)))
+}
+
+/// Moves the running app and CLI out of a package manager's way, to the places from `make_room`. A copy of the
+/// app takes its place at once: the running app does not use that file, so it can be deleted, and when the update
+/// is cut off, cozzle still starts and brings the CLI back (`finish_cut_off_update`). The CLI gets no copy,
+/// because agents run it all the time and would keep it in use. `put_back` undoes this, also after an error.
+fn set_aside(files: &[(PathBuf, PathBuf); 2]) -> std::io::Result<()> {
+    let [(old_app, app), (old_cli, cli)] = files;
+    let copy = staged_path(app);
     let moved = (|| {
         copy_to_disk(app, &copy)?;
         if cli.exists() {
@@ -783,12 +795,10 @@ fn set_aside(dir: &Path) -> Result<[(PathBuf, PathBuf); 2], String> {
         std::fs::rename(app, old_app)?;
         std::fs::rename(&copy, app)
     })();
-    if let Err(e) = moved {
+    if moved.is_err() {
         let _ = std::fs::remove_file(&copy);
-        put_back(&files);
-        return Err(tr_args("update.error.move_old_failed", &[("error", &e)]));
     }
-    Ok(files)
+    moved
 }
 
 /// Copies a file and waits until the disk has it, so a power cut cannot leave a broken one under its final name.
@@ -807,18 +817,28 @@ fn put_back(aside: &[(PathBuf, PathBuf)]) {
     }
 }
 
-/// Puts a program that is missing in `dir` back from the newest file an update moved aside.
-fn restore_missing(dir: &Path) {
+/// Puts a program that is missing in `dir` back from the newest file an update moved aside. That file stays:
+/// winget goes on when cozzle ends, so it can still delete what comes back here, and then the next start or
+/// `put_back` needs the file again.
+fn restore_missing(dir: &Path) -> std::io::Result<()> {
     for name in EXES {
         let target = dir.join(name);
         if target.exists() {
             continue;
         }
         let modified = |file: &PathBuf| std::fs::metadata(file).and_then(|m| m.modified()).ok();
-        if let Some(old) = leftovers(dir, name, "old").into_iter().max_by_key(modified) {
-            let _ = std::fs::rename(old, target);
-        }
+        let Some(old) = leftovers(dir, name, "old").into_iter().max_by_key(modified) else {
+            continue;
+        };
+        let copy = staged_path(&target);
+        // The file itself only when there is no room for a copy.
+        let from = if copy_to_disk(&old, &copy).is_ok() { &copy } else { &old };
+        // winget can have placed a new program meanwhile.
+        let placed = if target.exists() { Ok(()) } else { std::fs::rename(from, &target) };
+        let _ = std::fs::remove_file(&copy);
+        placed?;
     }
+    Ok(())
 }
 
 /// Repairs what an update left when it was cut off, for example by a crash or a shutdown: the CLI can be
@@ -828,7 +848,8 @@ pub fn finish_cut_off_update() {
     if let Ok(exe) = exe
         && let Some(dir) = exe.parent()
     {
-        restore_missing(dir);
+        // cozzle starts without the CLI as well, and the next start tries again.
+        let _ = restore_missing(dir);
     }
 }
 
@@ -837,7 +858,7 @@ pub fn finish_cut_off_update() {
 /// once, at the user's next sign-in.
 #[cfg(windows)]
 mod at_sign_in {
-    use super::{EXES, Path, aside_path};
+    use super::{EXES, Path};
     use crate::notify::windows::{delete_value, set_value};
 
     pub const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
@@ -845,12 +866,12 @@ mod at_sign_in {
 
     /// `ren` replaces nothing, so this does no harm when an app is in its place. Windows ignores a command
     /// longer than 260 characters; two full paths would come close.
-    pub fn command(app: &Path) -> String {
-        format!("cmd.exe /c ren \"{}\" {}", aside_path(app).display(), EXES[0])
+    pub fn command(old_app: &Path) -> String {
+        format!("cmd.exe /c ren \"{}\" {}", old_app.display(), EXES[0])
     }
 
-    pub fn put_back(app: &Path) {
-        set_value(KEY, Some(NAME), &command(app));
+    pub fn put_back(old_app: &Path) {
+        set_value(KEY, Some(NAME), &command(old_app));
     }
 
     pub fn cancel() {
@@ -1348,6 +1369,12 @@ mod tests {
         std::fs::read_to_string(file).unwrap_or_else(|e| format!("{}: {e}", file.display()))
     }
 
+    /// What an update does before it runs the package manager.
+    fn set_aside(dir: &Path) -> std::io::Result<[(PathBuf, PathBuf); 2]> {
+        let aside = super::make_room(dir)?;
+        super::set_aside(&aside).map(|()| aside)
+    }
+
     /// The running pair moves out of the package manager's way, and comes back only where no new
     /// file took its place.
     #[test]
@@ -1358,7 +1385,7 @@ mod tests {
         }
         let count = || std::fs::read_dir(&dir).unwrap().count();
 
-        let aside = super::set_aside(&dir).unwrap();
+        let aside = set_aside(&dir).unwrap();
         assert_eq!(count(), 3, "both moved, a copy of the app, no leftovers");
         assert_eq!((text(&aside[0].0), text(&aside[1].0)), ("old app".into(), "old cli".into()));
         assert_eq!(text(&app), "old app", "a copy that starts");
@@ -1369,7 +1396,7 @@ mod tests {
         assert_eq!((text(&app), text(&cli), count()), ("old app".into(), "old cli".into(), 2));
 
         // The upgrade placed a new app and then failed.
-        let aside = super::set_aside(&dir).unwrap();
+        let aside = set_aside(&dir).unwrap();
         std::fs::write(&app, "new app").unwrap();
         super::put_back(&aside);
         assert_eq!((text(&app), text(&cli)), ("new app".into(), "old cli".into()));
@@ -1377,8 +1404,43 @@ mod tests {
         // Without a copy nothing moves.
         std::fs::remove_file(&app).unwrap();
         std::fs::remove_file(&aside[0].0).unwrap();
-        assert!(super::set_aside(&dir).is_err());
+        assert!(set_aside(&dir).is_err());
         assert_eq!((text(&cli), count()), ("old cli".into(), 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows neither deletes nor replaces a program that runs, such as the app after a failed update that
+    /// could not put it back. A folder with its name stands in for it here.
+    #[test]
+    fn a_program_still_in_use_does_not_stop_the_next_try() {
+        let (dir, app, cli) = installed("again");
+        let first = set_aside(&dir).unwrap();
+        super::put_back(&first);
+        for (in_use, _) in &first {
+            std::fs::create_dir(in_use).unwrap();
+        }
+        let second = set_aside(&dir).unwrap();
+        assert_eq!((text(&second[0].0), text(&second[1].0)), ("old app".into(), "old cli".into()));
+        super::put_back(&second);
+        assert_eq!((text(&app), text(&cli)), ("old app".into(), "old cli".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// winget goes on when cozzle ends. It deletes the CLI also after a new start of cozzle brought it back,
+    /// and that must not have been the last one.
+    #[test]
+    fn a_start_while_winget_works_does_not_lose_the_cli() {
+        let (dir, app, cli) = installed("meanwhile");
+        let aside = set_aside(&dir).unwrap();
+        for start in 1..=2 {
+            super::restore_missing(&dir).unwrap();
+            assert_eq!(text(&cli), "old cli", "start {start}");
+            std::fs::remove_file(&cli).unwrap();
+        }
+        // The cozzle that started the update is still there and sees winget fail.
+        super::put_back(&aside);
+        assert_eq!((text(&app), text(&cli)), ("old app".into(), "old cli".into()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1415,7 +1477,7 @@ mod tests {
             assert!(!cli.exists(), "the update had moved it aside");
 
             // On Windows a missing app comes back at the next sign-in (`at_sign_in`), and then starts.
-            super::restore_missing(&dir);
+            super::restore_missing(&dir).unwrap();
             assert_eq!((text(&app), text(&cli)), ("old app".into(), "old cli".into()));
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1434,8 +1496,15 @@ mod tests {
                 std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
             }
         }
-        super::restore_missing(&dir);
+        super::restore_missing(&dir).unwrap();
         assert_eq!((text(&app), text(&cli)), ("old app".into(), "from 8".into()));
+
+        // Without room for a copy, the file moved aside comes back itself.
+        std::fs::remove_file(&cli).unwrap();
+        std::fs::create_dir(super::staged_path(&cli)).unwrap();
+        super::restore_missing(&dir).unwrap();
+        assert_eq!(text(&cli), "from 8");
+        assert!(!dir.join(format!(".{}.old-8", super::EXES[1])).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1454,20 +1523,20 @@ mod tests {
             .stdout(super::Stdio::null())
             .spawn()
             .unwrap();
-        let command = super::at_sign_in::command(&app);
+        let aside = set_aside(&dir).unwrap();
+        let command = super::at_sign_in::command(&aside[0].0);
         assert!(command.len() <= 260, "{command}");
         let sign_in = || {
             let args = command.strip_prefix("cmd.exe ").unwrap();
             crate::background::command("cmd.exe").raw_arg(args).output().unwrap()
         };
 
-        let aside = super::set_aside(&dir).unwrap();
         sign_in();
         assert!(app.exists() && aside[0].0.exists(), "an app in its place is left alone");
-        std::fs::remove_file(&app).expect("nothing runs from the copy");
+        std::fs::remove_file(&app).expect("the running app does not use the copy");
         let out = sign_in();
         assert!(app.exists() && !aside[0].0.exists(), "{}", String::from_utf8_lossy(&out.stderr));
-        super::restore_missing(&dir);
+        super::restore_missing(&dir).unwrap();
         assert_eq!(text(&cli), "old cli");
 
         assert!(running.try_wait().unwrap().is_none(), "the app ran all the time");
