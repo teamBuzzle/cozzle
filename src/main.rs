@@ -280,6 +280,10 @@ fn main() {
             return;
         }
     }
+    // Only on Windows does an update move the running programs aside.
+    if cfg!(windows) {
+        update::finish_cut_off_update();
+    }
     // 스레드가 생기기 전에 지운다. 터미널·다시 켜기·자식 프로세스 모두 여기서 환경을 물려받는다.
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(inherited_agent_var) {
