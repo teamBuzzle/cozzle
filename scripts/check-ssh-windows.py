@@ -1030,11 +1030,13 @@ def second_app():
 
 
 def session_cookies():
-    "session cookies outlive the last tab, a quit and a kill as they were; a sign-out or clearing site data ends them"
+    """sign-ins outlive the last tab, a quit and a kill as they were, in cookies with and without an expiry and in
+    localStorage; a sign-out or clearing site data ends them"""
     token = secrets.token_hex(12)
     # Tells only names: the web view may keep a copy of a page on disk.
     shown = """<!doctype html><title>Cookies</title><body>sent: %s; <script>
         document.body.append("script: " + document.cookie.split("; ").map((c) => c.split("=")[0]).sort().join(" ") + ".")
+        document.body.append(" stored: " + Object.keys(localStorage).join(" ") + ".")
         </script>"""
 
     class Page(http.server.BaseHTTPRequestHandler):
@@ -1043,11 +1045,14 @@ def session_cookies():
             body = shown % " ".join(sorted(sent))
             if self.path == "/jump":
                 body = f"<script>location = '{main}/app/see'</script>"
+            if self.path == "/in":
+                body = "<script>localStorage.draft = 1</script>" + body
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             if self.path == "/in":
                 for cookie in ("host={}; Path=/app; HttpOnly; SameSite=Strict", "plain={}; Path=/",
+                               "lasting={}; Path=/; Max-Age=86400",
                                "shared={}; Path=/; Domain=a.localhost; SameSite=Lax"):
                     self.send_header("Set-Cookie", cookie.format(token))
             if self.path == "/app/out":
@@ -1078,12 +1083,12 @@ def session_cookies():
         assert expect in found, (url, expect, found[-300:])
 
     def all_there(tab):
-        sees(tab, main + "/app/see", "sent: host plain shared; script: plain shared.")
-        sees(tab, main + "/see", "sent: plain shared; script: plain shared.")
+        sees(tab, main + "/app/see", "sent: host lasting plain shared; script: lasting plain shared. stored: draft.")
+        sees(tab, main + "/see", "sent: lasting plain shared; script: lasting plain shared. stored: draft.")
         sees(tab, below + "/app/see", "sent: shared; script: shared.")
         # From another site a Strict cookie stays out.
         allowed("browser", "goto", other + "/jump", "--tab", tab)
-        until(lambda: "sent: plain shared;" in cli("browser", "text", "--tab", tab), "the page after another site")
+        until(lambda: "sent: lasting plain shared;" in cli("browser", "text", "--tab", tab), "the page after another site")
 
     def restart_app():
         quit_app()
@@ -1103,12 +1108,12 @@ def session_cookies():
     until(lambda: not os.path.exists(lock), "the end of the session's browser process")
     # The first page of the new process already gets them.
     tab = opens(main + "/app/see")
-    assert "sent: host plain shared;" in text(tab), ("after the last tab closed", text(tab)[-300:])
+    assert "sent: host lasting plain shared;" in text(tab), ("after the last tab closed", text(tab)[-300:])
     all_there(tab)
 
     restart_app()
     tab = opens(main + "/app/see")
-    assert "sent: host plain shared;" in text(tab), ("after a restart", text(tab)[-300:])
+    assert "sent: host lasting plain shared;" in text(tab), ("after a restart", text(tab)[-300:])
     all_there(tab)
     assert "sent: ; script: ." in text(opens(main + "/app/see", "")), "another session's cookies"
     for base, _, names in os.walk(config):
@@ -1121,7 +1126,7 @@ def session_cookies():
     until(lambda: os.path.getmtime(sealed["keep"]) != before, "the copy after the sign-out")
     restart_app()
     tab = opens(main + "/app/see")
-    assert "sent: plain shared;" in text(tab), ("after a sign-out and a restart", text(tab)[-300:])
+    assert "sent: lasting plain shared;" in text(tab), ("after a sign-out and a restart", text(tab)[-300:])
 
     # A cookie that only the save at a normal quit can have kept: no page loads after it, and the save of every
     # 10 seconds did not come in between, or the file would have changed. Then the next name gets its turn.
@@ -1140,7 +1145,7 @@ def session_cookies():
     start_app()
     found = text(opens(main + "/app/see"))
     sent = re.search(r"sent: ([^;]*);", found).group(1).split()
-    assert {name, "plain", "shared"} <= set(sent) and "host" not in sent, ("after a normal quit", found[-300:])
+    assert {name, "lasting", "plain", "shared"} <= set(sent) and "host" not in sent, ("after a normal quit", found[-300:])
 
     opens(main + "/in", "")
     until(lambda: os.path.exists(sealed[""]), "the saved copy of the default session")
@@ -1149,7 +1154,7 @@ def session_cookies():
     restart_app()
     for session in sealed:
         found = text(opens(main + "/app/see", session))
-        assert "sent: ; script: ." in found, ("after clearing site data", session, found[-300:])
+        assert "sent: ; script: . stored: ." in found, ("after clearing site data", session, found[-300:])
 
 
 state = {}
