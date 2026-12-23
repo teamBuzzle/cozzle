@@ -2353,7 +2353,7 @@ impl Browser {
     /// Runs JavaScript in the page without waiting for a result.
     fn run_script(&self, js: &str, cx: &App) {
         #[cfg(target_os = "windows")]
-        drop(self.eval_as(js, false, cx));
+        drop(self.eval(js, cx));
         #[cfg(not(target_os = "windows"))]
         match &self.view {
             PageView::System(view) => view.read(cx).raw().evaluate_script(js).ok(),
@@ -2374,15 +2374,18 @@ impl Browser {
         crate::browser_devtools::eval_in_page(&view.read(cx).raw().webview(), js, as_user)
     }
 
-    /// Runs a script that shows or hides cozzle's drawings in the page.
-    fn draw_in_page(&self, js: &str, cx: &App) {
+    /// Runs an agent's action in the page, like `eval`. Its time starts here (`expect_agent_window`), together with the
+    /// click that WebView2 takes it for, so a page cannot use that click once the action no longer counts.
+    pub fn act_in_page(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
+        self.expect_agent_window();
         #[cfg(target_os = "windows")]
-        self.run_script(js, cx);
+        return self.eval_as(js, true, cx);
         #[cfg(not(target_os = "windows"))]
-        drop(self.eval(js, cx));
+        self.eval(js, cx)
     }
 
-    /// Runs JavaScript in the page and answers with its result as JSON text.
+    /// Runs JavaScript in the page and answers with its result as JSON text. Never a click of the user: what only reads
+    /// the page may run many times after an agent's action (`act_in_page`).
     pub fn eval(&self, js: &str, cx: &App) -> smol::channel::Receiver<String> {
         #[cfg(target_os = "macos")]
         {
@@ -2394,7 +2397,7 @@ impl Browser {
             run_script_in(&webview, js)
         }
         #[cfg(target_os = "windows")]
-        return self.eval_as(js, self.page.agent_opens_windows(), cx);
+        return self.eval_as(js, false, cx);
         #[cfg(target_os = "linux")]
         {
             let (sender, receiver) = smol::channel::bounded(1);
@@ -2623,7 +2626,7 @@ impl Browser {
 
     /// Runs an agent's script that `start_script` allowed.
     pub fn eval_agent(&self, js: &str, script: linked_pages::Script, cx: &App) -> smol::channel::Receiver<String> {
-        let answer = self.eval(js, cx);
+        let answer = self.act_in_page(js, cx);
         let (sender, receiver) = smol::channel::bounded(1);
         let too_long = cx.background_executor().timer(ANSWER_LIMIT);
         cx.spawn(async move |_| {
@@ -3307,13 +3310,13 @@ impl Browser {
                 let specs = serde_json::Value::Array(self.drawings.clone());
                 // A new document thinks it is shown; a hidden tab tells it first, so it paints nothing yet.
                 let shown = drawings_shown_script(self.shown);
-                self.draw_in_page(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx);
+                drop(self.eval(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx));
             }
             return;
         }
         self.drawings.clear();
         if !new_document {
-            self.draw_in_page("window.__cozzle && window.__cozzle.draw({shape:'clear'})", cx);
+            drop(self.eval("window.__cozzle && window.__cozzle.draw({shape:'clear'})", cx));
         }
     }
 
@@ -3724,7 +3727,7 @@ impl Browser {
             }
             // A hidden tab's drawings could show over the tab in view, so the page keeps them
             // unpainted until its tab is seen again.
-            self.draw_in_page(&drawings_shown_script(shown), cx);
+            drop(self.eval(&drawings_shown_script(shown), cx));
         }
     }
 

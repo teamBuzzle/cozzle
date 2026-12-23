@@ -1753,7 +1753,9 @@ impl CozzleApp {
         let timeout = args.number("--timeout", 15_000);
         let call = |name: &str, values: &[Value]| runtime_call(name, values);
         let eval = |js: String, this: &mut Self, cx: &mut Context<Self>| {
-            this.eval_reply(&browser, js, timeout, reply.clone(), cx);
+            let page = browser.read(cx);
+            let answer = if acts_in_page(op) { page.act_in_page(&js, cx) } else { page.eval(&js, cx) };
+            this.answer_then(&browser, answer, timeout, 0, reply.clone(), cx, |result, _, _| result);
             Answer::Later
         };
         // 페이지가 WebMCP로 내놓은 도구. 로그인 정보를 채운 문서에서는 위에서 막았다.
@@ -1973,7 +1975,8 @@ impl CozzleApp {
                             Ok(files) => {
                                 let js = runtime_call("upload", &[target, files]);
                                 this.update(cx, |this, cx| {
-                                    this.eval_reply(&browser, js, timeout, reply, cx);
+                                    let answer = browser.read(cx).act_in_page(&js, cx);
+                                    this.answer_then(&browser, answer, timeout, 0, reply, cx, |result, _, _| result);
                                 })
                                 .ok();
                             }
@@ -2002,9 +2005,10 @@ impl CozzleApp {
                     // Waits a moment, to name the tab of a window the click opened.
                     let (first_new, clicked) = (crate::workspace::Tab::next_id(), std::time::Instant::now());
                     let opener = browser.clone();
-                    self.eval_then(
+                    let answer = browser.read(cx).act_in_page(&call("click", &[json!(target)]), cx);
+                    self.answer_then(
                         &browser,
-                        call("click", &[json!(target)]),
+                        answer,
                         timeout,
                         600,
                         reply,
@@ -2058,7 +2062,8 @@ impl CozzleApp {
                     // The tab keeps what the page drew, to draw it again after a reload or restart.
                     let js = call("draw", std::slice::from_ref(&spec));
                     let tab = browser.clone();
-                    self.eval_then(&browser, js, timeout, 0, reply.clone(), cx, move |result, _, cx| {
+                    let answer = browser.read(cx).eval(&js, cx);
+                    self.answer_then(&browser, answer, timeout, 0, reply.clone(), cx, move |result, _, cx| {
                         if let Ok(answer) = &result {
                             tab.update(cx, |b, cx| b.note_drawing(&spec, answer, cx));
                         }
@@ -2102,36 +2107,7 @@ impl CozzleApp {
         }
     }
 
-    /// 스크립트를 한 번 돌려 결과를 답한다.
-    fn eval_reply(
-        &self,
-        browser: &Entity<Browser>,
-        js: String,
-        timeout: u64,
-        reply: Reply,
-        cx: &mut Context<Self>,
-    ) {
-        self.eval_then(browser, js, timeout, 0, reply, cx, |result, _, _| result);
-    }
-
-    /// 스크립트를 돌리고 `settle`ms 더 기다린 뒤 `then`으로 결과를 고쳐 답한다.
-    #[allow(clippy::too_many_arguments)]
-    fn eval_then(
-        &self,
-        browser: &Entity<Browser>,
-        js: String,
-        timeout: u64,
-        settle: u64,
-        reply: Reply,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
-        + 'static,
-    ) {
-        let answer = browser.read(cx).eval(&js, cx);
-        self.answer_then(browser, answer, timeout, settle, reply, cx, then);
-    }
-
-    /// 이미 보낸 스크립트의 답을 기다려 `then`으로 고쳐 답한다.
+    /// Waits for the answer of a script that was sent, then `settle` ms more, and replies with what `then` makes of it.
     #[allow(clippy::too_many_arguments)]
     fn answer_then(
         &self,
@@ -3039,7 +3015,7 @@ async fn webmcp_run(
     // 도구 호출도 에이전트가 페이지를 다룬 것이라, 사용자가 직접 누르기 전까지 패스키 요청을 막는다.
     let start = cx.update(|cx| {
         browser.read(cx).mark_agent(false, cx);
-        browser.read(cx).eval(
+        browser.read(cx).act_in_page(
             &runtime_call(
                 "toolStart",
                 &[frame.clone(), json!(name), json!(input.to_string())],

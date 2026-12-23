@@ -1313,7 +1313,7 @@ def popup_keyboard():
     shows_only(page)
     cli("browser", "eval", listen, "--tab", page)
     at = middle(page, "#near")
-    time.sleep(6)  # until then a window counts as opened by the agent that asked for the place
+    time.sleep(7)  # until then a window counts as opened by the agent that asked for the place
     before = {t["id"] for t in dump()["tabs"]}
     click_at(*at)
     popup = str(until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before and t["shown"]), None), "the pop-up")["id"])
@@ -1340,7 +1340,7 @@ def popup_keyboard():
     # The menu of a page opens a window for the user too.
     at = middle(page, "#noopener")
     before = {t["id"] for t in dump()["tabs"]}
-    time.sleep(6)
+    time.sleep(7)
     click_at(*at, right=True)
     type_keys(ARROW_DOWN + "\n")  # "Open link in new window"
     made = until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before), None), "a window from the menu")
@@ -1359,6 +1359,20 @@ def popup_keyboard():
     mark = "m" + secrets.token_hex(4)
     type_keys("echo " + mark + "\n")
     until(lambda: mark in read("0"), "the terminal keeps the keys", 20)
+    close(page)
+
+
+def popup_reads():
+    "commands that read the page after an agent's action are no clicks: a window it opens later leaves the view alone"
+    page = shop_page()
+    before = {t["id"] for t in dump()["tabs"]}
+    cli("browser", "eval", "setTimeout(() => open(location.origin + '/child?later'), 8500); 1", "--tab", page)
+    # Looks at the page four times a second, long after the time in which a window counts as the agent's.
+    code, out = answered("browser", "wait", "#never", "--timeout", "9500", "--tab", page)
+    assert code, ("the wait ended early", out)
+    made = until(lambda: next((t for t in dump()["tabs"] if t["id"] not in before), None), "the window")
+    assert not made["shown"] and tab_state(page)["active"], ("it took the view", made)
+    close(str(made["id"]))
     close(page)
 
 
@@ -1505,8 +1519,8 @@ def popup_answers():
     assert not late, (late, "windows started without an answer from WebView2")
 
 
-POPUP_CASES = (popup_signin, popup_ways, popup_limit, popup_addresses, popup_card, popup_keyboard, popup_sessions,
-               popup_scripts, popup_passkeys, popup_logins, popup_races, popup_answers)
+POPUP_CASES = (popup_signin, popup_ways, popup_limit, popup_addresses, popup_card, popup_keyboard, popup_reads,
+               popup_sessions, popup_scripts, popup_passkeys, popup_logins, popup_races, popup_answers)
 
 
 def opened(out):

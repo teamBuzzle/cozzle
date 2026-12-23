@@ -27,8 +27,8 @@ const REPORT_EVERY: Duration = Duration::from_secs(60);
 const MOVE_STARTS: Duration = Duration::from_secs(1);
 
 /// A new window this soon after an agent's action in the page counts as opened by the agent. WebView2 takes that action
-/// for a click of the user, which a page may use for 5 seconds.
-const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 5 } else { 3 });
+/// for a click of the user, which a page may use for 5 seconds from when the action arrives there; one more for its way.
+const AGENT_WINDOW: Duration = Duration::from_secs(if cfg!(target_os = "windows") { 6 } else { 3 });
 /// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
 const MAX_WAITED: Duration = Duration::from_secs(10);
 
