@@ -1854,6 +1854,18 @@ impl CozzleApp {
                         b.set_device(device, cx);
                         b.viewport_width()
                     });
+                    // Only drawing gives a page in view its size, and a covered window is not drawn. The first frame
+                    // measures the pane, the second fits the page into it.
+                    if !window.is_visible() {
+                        window.defer(cx, |window, cx| {
+                            for _ in 0..2 {
+                                window.refresh();
+                                window.draw(cx).clear(cx);
+                            }
+                            // Nothing showed these frames, so the window draws again when it is uncovered.
+                            window.refresh();
+                        });
+                    }
                     Answer::Now(Ok(json!({ "device": device.name(), "width": width })))
                 }
                 None => Answer::Now(Err("device <fit|mobile|tablet|pc|tv>".into())),

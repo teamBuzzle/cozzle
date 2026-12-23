@@ -8,6 +8,7 @@
 #     (b) 터미널에 치는 도중 CLI가 터미널·브라우저 탭을 뒤에서 만들고 숨은 탭에 click·draw해도
 #         친 글이 그 터미널로 가고 키 입력 자리(gpui·운영체제)가 그대로인지
 #     (c) 보는 탭 앞뒤의 탭을 열고 닫고 숨은 탭에 draw해도 보는 탭과 나눠 보기 칸이 그대로인지
+#     (d) web views made in the background never bring the app to the front
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -104,6 +105,15 @@ cli popa browser click '#pop'
 dump a3
 same "a: 에이전트 click이 연 새 창이 보는 탭을 바꾸지 않는다" '[.tabs[] | select(.active) | .id]' a0 a3
 check "a: 새 창 탭이 생겼다" '[.tabs[] | select(.kind == "browser")] | length == 2' a3
+
+# (d) Each new web view asks for the front. Without the guard about one run in three got it.
+is_front() { lsappinfo info -only pid "$(lsappinfo front)" | grep -q "[^0-9]$pid[^0-9]"; }
+for t in 1 2 3 4 5 6; do
+  cli "front$t" browser open "$page" --new --name "front$t"
+  if is_front; then echo "FAIL d: tab $t brought the app to the front" >&2; fail=1; break; fi
+  cli "back$t" tab close "$(sed -n 's/^tab: //p' "$tmp/out/front$t.txt")"
+done
+[ "$fail" = 1 ] || echo "ok   d: six tabs opened in the background, and the app stayed there"
 
 # (b) 첫 터미널로 돌아가 치는 도중 CLI가 탭을 뒤에서 만든다.
 first=$(jq -r '.tabs[0].id' "$tmp/out/a0.json")
