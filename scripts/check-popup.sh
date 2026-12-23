@@ -26,6 +26,7 @@
 #     (r) the script of cozzle in a pop-up reaches the app
 #     (q) the app does not stop when the system calls it while a tab comes or goes
 #     (n) a window opened while its page closes leaves no page behind
+#     (u) the app goes on when several tabs come at once and go at once
 #     (m) the keys go to the pop-up, its page or the terminal, whichever was clicked last, also after the pop-up closed
 #     (j) a site where an agent ran a script stays closed to saved logins while a linked page can hold its code
 #     With an image folder, the app draws a frame with a pop-up there (web pages stay blank in it).
@@ -401,6 +402,33 @@ done
 if [ -n "${CHECK_CHROMIUM:-}" ]; then
   until_state ".engine_pages == ([.tabs[] | select(.page)] | length)" "n: the engine runs no page without a tab"
 fi
+
+# (u) Nobody waits for the first tab before the next ones.
+no_layer() { grep -c "no layer was ready" "$tmp/app.log" || true; }
+for round in 1 2 3 4 5; do
+  if [ -n "${CHECK_CHROMIUM:-}" ]; then
+    until_state ".engine_spare_layers >= 5" "u: layers wait for the next tabs, round $round"
+    before=$(no_layer)
+  fi
+  opening=
+  for n in 1 2 3; do
+    new_page > "$tmp/out/new-$n" &
+    opening="$opening $!"
+  done
+  wait $opening
+  tabs=$(cat "$tmp/out/new-1" "$tmp/out/new-2" "$tmp/out/new-3")
+  for page in $tabs; do until_js "$page" 'document.title === "Shop"' true "u: tab $page came with others"; done
+  closing=
+  for page in $tabs; do
+    cli tab close "$page" > /dev/null &
+    closing="$closing $!"
+  done
+  wait $closing
+  for page in $tabs; do gone "$page" "u: and went with them"; done
+  if [ -n "${CHECK_CHROMIUM:-}" ]; then
+    [ "$(no_layer)" = "$before" ] && ok "u: each found its layer ready" || fail "u: a layer was made while tabs came"
+  fi
+done
 
 # (r) cozzle's own script reaches the app from the first document of a window, here with a press on the page.
 press_in() {

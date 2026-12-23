@@ -991,7 +991,7 @@ thread_local! {
 /// The window layer that holds the engine's view, below the app's overlays.
 ///
 /// To add or remove one, gpui takes every layer out of the window and puts it back, which the engine cannot take while
-/// a page comes or goes. So a layer is kept for another page, and new ones are made ahead (`Surface::stock`).
+/// a page comes or goes. So a layer is kept for another page, and new ones are made ahead (`Surface::fill`).
 struct Surface {
     surface: WindowCompositionSurface,
     /// Counts up. A layer lies above all with a lower number.
@@ -1000,10 +1000,23 @@ struct Surface {
     window: AnyWindowHandle,
 }
 
+/// Layers that wait above those in use: enough for all pop-ups of a page at once.
+// ponytail: when more pages come before the first ones are ready, a layer is still made between them. Let a page wait
+// for its layer if that ever happens in use.
+const SPARES: usize = linked_pages::MAX_OPEN;
+
+/// How many layers wait for a page.
+#[cfg(debug_assertions)]
+pub fn spare_layers() -> usize {
+    SPARE.with_borrow(Vec::len)
+}
+
 impl Surface {
-    /// An empty layer, `on_top` of those in use for a window that shows over its opener.
+    /// An empty layer, `on_top` of those in use for a window that shows over its opener. Call it in `keep_focus`.
     fn new(on_top: bool, window: &Window, cx: &App) -> anyhow::Result<Self> {
         let handle = window.window_handle();
+        // The first page of a window finds none, and the next may come before it is ready.
+        Self::fill(window);
         let least = if on_top { Self::top() } else { None };
         let open = cx.windows();
         let spare = SPARE.with_borrow_mut(|spare| {
@@ -1017,6 +1030,7 @@ impl Surface {
             spare.scale.set(window.scale_factor());
             return Ok(spare);
         }
+        eprintln!("cozzle: no layer was ready for a Chromium page");
         Self::make(window)
     }
 
@@ -1036,23 +1050,29 @@ impl Surface {
         all_pages().iter().filter_map(|page| page.0.surface.borrow().as_ref().map(|s| s.height)).max()
     }
 
-    /// Makes a spare layer above the ones in use as soon as no page comes or goes.
+    /// Makes the spare layers that are missing. False while a page comes or goes.
+    fn fill(window: &Window) -> bool {
+        if all_pages().iter().any(CefPage::is_coming_or_going) {
+            return false;
+        }
+        let (handle, top) = (window.window_handle(), Self::top());
+        let is_ready = |s: &&Self| s.window == handle && Some(s.height) > top;
+        for _ in SPARE.with_borrow(|spare| spare.iter().filter(is_ready).count())..SPARES {
+            let Ok(made) = Self::make(window) else { break };
+            made.release();
+        }
+        true
+    }
+
+    /// Fills up the spare layers as soon as no page comes or goes.
     fn stock(window: AnyWindowHandle, cx: AsyncApp) {
         cx.spawn(async move |cx| {
             for _ in 0..100 {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
-                if all_pages().iter().any(CefPage::is_coming_or_going) {
-                    continue;
+                // Also over when the window is gone.
+                if window.update(cx, |_, window, _| super::keep_focus(None, || Self::fill(window))).unwrap_or(true) {
+                    return;
                 }
-                let has_spare = SPARE.with_borrow(|spare| spare.iter().any(|s| s.window == window && Some(s.height) > Self::top()));
-                if !has_spare {
-                    let made = window.update(cx, |_, window, _| super::keep_focus(None, || Self::make(window)));
-                    if let Ok(Ok(made)) = made {
-                        made.hide();
-                        SPARE.with_borrow_mut(|spare| spare.push(made));
-                    }
-                }
-                return;
             }
         })
         .detach();

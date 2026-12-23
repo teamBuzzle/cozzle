@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// Pop-ups and windows nobody asked for that a page may lead to at a time. Tabs that the user opens from links do
 /// not count.
-const MAX_OPEN: usize = 5;
+pub const MAX_OPEN: usize = 5;
 /// New windows of any kind within `RECENT`.
 const MAX_RECENT: usize = 10;
 const RECENT: Duration = Duration::from_secs(10);

@@ -27,6 +27,8 @@ use crate::theme;
 mod browser_cef;
 #[cfg(chromium)]
 pub use browser_cef::{close_pages as close_chromium_pages, open_pages as chromium_pages};
+#[cfg(all(chromium, debug_assertions))]
+pub use browser_cef::spare_layers as spare_chromium_layers;
 #[cfg(any(not(target_os = "macos"), test))]
 #[path = "browser_loads.rs"]
 mod loads;
