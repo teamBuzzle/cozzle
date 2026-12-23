@@ -13,7 +13,9 @@ For each page it:
   such as `시작하기#anchor`,
 - rewrites relative links to repository files outside the bundle, such as
   `../../src/app.rs`, to `https://github.com/teamBuzzle/cozzle/blob/main/src/app.rs`,
-  because those files are not in the wiki.
+  because those files are not in the wiki,
+- drops the footnote markers and lists the footnotes at the end of the page,
+  because GitHub wiki shows `[^app]` as plain text or as a broken link.
 
 `index.md` and `log.md` are bundle files, not wiki pages, so they are not copied.
 Markdown files in the wiki checkout that the bundle no longer produces are deleted.
@@ -37,6 +39,9 @@ BAD_NAME = re.compile(r'[\\/:*?"<>|#]')
 REPO_URL = "https://github.com/teamBuzzle/cozzle/blob/main/"
 # A link (not an image) whose target has no URL scheme: link text, target, optional anchor.
 LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()(?![a-z][a-z0-9+.-]*:|#|/)([^)\s#]+)(#[^)\s]*)?\)")
+# A footnote text, on one line as everywhere in the bundle, and a marker that points to one.
+FOOTNOTE = re.compile(r"^\[\^([^\]\s]+)\]:[ \t]*(.+)\n?", re.MULTILINE)
+MARKER = re.compile(r"\[\^([^\]\s]+)\]")
 
 COMMIT_URL = "https://github.com/teamBuzzle/cozzle/commit/"
 # Before this commit every entry was written by hand.
@@ -94,6 +99,18 @@ def rewrite_links(body, names, bundle_path="docs/wiki"):
     return LINK.sub(swap, body)
 
 
+def list_sources(body, heading):
+    """Drop the footnote markers and list each footnote text once under `heading` at the end.
+
+    Only markers that have a text go, so a pattern such as `[^/]` in code stays.
+    """
+    notes = dict(FOOTNOTE.findall(body))
+    if not notes:
+        return body
+    body = MARKER.sub(lambda m: "" if m.group(1) in notes else m.group(0), FOOTNOTE.sub("", body))
+    return f"{body.rstrip()}\n\n## {heading}\n\n" + "".join(f"- {text}\n" for text in dict.fromkeys(notes.values()))
+
+
 def repo_path(bundle):
     """The bundle folder relative to the repository root (the nearest folder with .git)."""
     bundle = bundle.resolve()
@@ -118,7 +135,7 @@ def build(bundle):
     out = {}
     for path, (_, body) in sources.items():
         try:
-            text = rewrite_links(body, names, where)
+            text = list_sources(rewrite_links(body, names, where), "출처" if path.stem.endswith("-ko") else "Sources")
         except SystemExit as error:
             raise SystemExit(f"{path.name}: {error}") from None
         out[names[path.stem] + ".md"] = text.rstrip("\n") + "\n"
@@ -209,6 +226,10 @@ def test():
             pass
         else:
             raise AssertionError(bad)
+    # Footnotes in the middle of a page, two with the same text, and a pattern in code that is no footnote.
+    page = "One.[^a][^b] `[^/]`\n\n[^a]: [x](u)\n[^b]: [x](u)\n\n### Next\n\nTwo.[^c]\n\n[^c]: [y](v), [z](w)\n"
+    assert list_sources(page, "출처") == "One. `[^/]`\n\n\n### Next\n\nTwo.\n\n## 출처\n\n- [x](u)\n- [y](v), [z](w)\n"
+    assert list_sources("No notes `[^/]`\n", "Sources") == "No notes `[^/]`\n"
     test_log()
     print("ok")
 
