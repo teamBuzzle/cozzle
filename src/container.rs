@@ -263,7 +263,7 @@ pub fn chown_args(volume: &str, image: &str, uid: u32, gid: u32) -> Vec<String> 
 }
 
 /// `build` arguments for a devcontainer Dockerfile the user agreed to build. `ignore`: the list of what to leave out
-/// that the program has to be told (`Build::from_copy`).
+/// that the program has to be told (`Build::with_copy`).
 pub fn build_args(build: &Build, tag: &str, ignore: Option<&Path>) -> Vec<String> {
     let mut args =
         vec!["build".to_owned(), format!("--file={}", build.dockerfile.display()), format!("--tag={tag}")];
@@ -570,7 +570,7 @@ impl Build {
 
     /// The same build from a copy of the Dockerfile that holds `text`, in the private folder `dir`. The context stays,
     /// so that `COPY` finds the files of the repository `root`. Also the list of what to leave out for `build_args`.
-    pub fn from_copy(
+    pub fn with_copy(
         &self,
         text: &[u8],
         dir: &Path,
@@ -792,13 +792,13 @@ mod tests {
         assert!(real.ends_with("real"));
         std::fs::write(root.join("real"), "FROM b\n").expect("writes");
         let own = root.join("own");
-        let copied = build.from_copy(&text, &own, &root, super::Runtime::Docker).expect("copies");
+        let copied = build.with_copy(&text, &own, &root, super::Runtime::Docker).expect("copies");
         assert_eq!(copied, (super::Build { dockerfile: own.join("Dockerfile"), context: root.clone() }, None));
         assert_eq!(std::fs::read(own.join("Dockerfile")).expect("reads"), b"FROM a\n");
         // A list that leads out of the repository is there but not read, so nothing is built.
         std::os::unix::fs::symlink("/etc/hosts", root.join("Dockerfile.dockerignore")).expect("links");
         for runtime in [super::Runtime::Docker, super::Runtime::Podman] {
-            assert!(build.from_copy(&text, &own, &root, runtime).is_err(), "{runtime:?}");
+            assert!(build.with_copy(&text, &own, &root, runtime).is_err(), "{runtime:?}");
         }
         assert_ne!(build.recipe(&root).expect("reads").1, hash);
         std::fs::remove_file(root.join("Dockerfile")).expect("removes");
@@ -814,7 +814,7 @@ mod tests {
         let build = Build { dockerfile: root.join("Dockerfile"), context: root.clone() };
         let own = root.join("own");
         let args = |runtime| {
-            let (copy, ignore) = build.from_copy(b"FROM a\n", &own, &root, runtime)?;
+            let (copy, ignore) = build.with_copy(b"FROM a\n", &own, &root, runtime)?;
             Ok::<_, &str>(build_args(&copy, "t", ignore.as_deref()))
         };
         let expected = |list: Option<&str>| {

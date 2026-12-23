@@ -285,7 +285,7 @@ impl CozzleApp {
             // From the text the user agreed to: the terminal starts later, and the file can change until then. The
             // copy goes with the tab.
             let dir = running.state.as_deref().ok_or("container.error.path")?;
-            let (copy, ignore) = plan.from_copy(&text, dir, &root, found.runtime)?;
+            let (copy, ignore) = plan.with_copy(&text, dir, &root, found.runtime)?;
             steps.push(container::build_args(&copy, &image, ignore.as_deref()));
         }
         if found.runtime == Runtime::Docker {
