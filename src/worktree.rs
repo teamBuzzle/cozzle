@@ -420,8 +420,9 @@ impl Taking {
     }
 }
 
+/// Both halves without the look of the window, for tests that have none.
 #[cfg(test)]
-fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     look_to_take(from, to, rel)?.copy().map(|_| ())
 }
 
