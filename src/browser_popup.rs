@@ -1,7 +1,8 @@
 //! The pages of browser tabs that can have linked windows, for every engine that links them. `linked_pages` has the
 //! rules between them.
 //!
-//! `browser_popup_mac` takes the new windows from the system web view, `browser_cef` from the Chromium engine.
+//! `browser_popup_mac` and `browser_popup_gtk` take the new windows from the system web view, `browser_cef` from the
+//! Chromium engine.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,6 +15,11 @@ use crate::linked_pages::Page;
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{Callbacks, NewPage, closed, create, install_menu_watch, register};
+#[cfg(target_os = "linux")]
+#[path = "browser_popup_gtk.rs"]
+mod gtk;
+#[cfg(target_os = "linux")]
+pub use gtk::{Callbacks, NewPage, close_page, register, when_told};
 
 thread_local! {
     /// Open pages by the key of their web view (`Browser::webview_ptr`).

@@ -10,8 +10,8 @@
 //! login is filled while a script runs in a linked page, and with a login on record no script starts in a page that
 //! is opening a document.
 
-// Only an engine on macOS links pages so far.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// WebView2 does not link pages yet.
+#![cfg_attr(target_os = "windows", allow(dead_code))]
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -115,7 +115,8 @@ pub struct Page {
     is_linked: Cell<bool>,
     /// Another page opened it.
     is_child: bool,
-    is_counted: bool,
+    /// Counts for `MAX_OPEN`.
+    is_counted: Cell<bool>,
     /// Its tab closed.
     is_closed: Cell<bool>,
     is_ended: Cell<bool>,
@@ -208,7 +209,7 @@ impl Page {
             linked: RefCell::new(linked),
             is_linked: Cell::new(has_opener),
             is_child: true,
-            is_counted,
+            is_counted: Cell::new(is_counted),
             ..Default::default()
         };
         page.enter()
@@ -225,9 +226,15 @@ impl Page {
         self.linked.borrow().clone()
     }
 
+    /// Only now its engine told whether the window is a pop-up.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn set_counted(&self, is_counted: bool) {
+        self.is_counted.set(is_counted);
+    }
+
     /// Links a page that was made without a link: only now its engine told that it kept its opener. Call before
     /// anything can use the page.
-    #[cfg(any(chromium, test))]
+    #[cfg(any(chromium, target_os = "linux", test))]
     pub fn link_to(self: &Rc<Self>, opener: &Page) {
         self.linked.replace(opener.linked());
         self.linked().add(self);
@@ -282,7 +289,7 @@ impl Page {
 
     /// Whether the page may lead to one more window now; counts it when it may.
     pub fn may_open(&self, is_counted: bool) -> bool {
-        let open = alive(&self.family.pages).iter().filter(|page| page.is_counted && !page.is_closed.get()).count();
+        let open = alive(&self.family.pages).iter().filter(|page| page.is_counted.get() && !page.is_closed.get()).count();
         admit(open, &mut self.family.opened.borrow_mut(), Instant::now(), is_counted)
     }
 
@@ -304,7 +311,8 @@ impl Page {
         alive(pages).into_iter().filter(|page| !std::ptr::eq(Rc::as_ptr(page), self)).collect()
     }
 
-    fn address(&self) -> String {
+    /// The address of the document that shows now, as its engine tells it.
+    pub fn address(&self) -> String {
         self.engine.get().map(|engine| (engine.address)()).unwrap_or_default()
     }
 
@@ -482,6 +490,10 @@ mod tests {
         assert!(!page.may_open(true) && page.may_open(false));
         open[0].close();
         assert!(page.may_open(true));
+        let late = page.open(false, false);
+        assert!(page.may_open(true));
+        late.set_counted(true);
+        assert!(!page.may_open(true), "it turned out to be a pop-up");
     }
 
     #[test]

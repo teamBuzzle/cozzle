@@ -66,7 +66,7 @@ Press Enter to move focus to the page.
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
 - `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
-- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. For macOS, see [Pop-ups](#pop-ups).
+- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. On macOS and Linux, a pop-up opens over its page. See [Pop-ups](#pop-ups).
 
 ## Buttons and keys
 
@@ -110,7 +110,7 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Pop-ups
 
-> This works on macOS, in tabs of both engines. It doesn't work yet on Windows or Linux: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
+> This works on Linux and on macOS, there in tabs of both engines. It doesn't work yet on Windows: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
 
 A pop-up such as a sign-in window opens over the page that opened it. It works like in a common browser: it can send its result back to that page and close itself.[^popups]
 
@@ -129,6 +129,7 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 - The pop-up has no key button for saved logins. To fill one yourself, open the pop-up as a tab.
 - Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.
 - A pop-up over its page isn't restored when you start cozzle again. One you opened as a tab is.
+- On Linux, click a new pop-up before you type in it. A window that a site calls a pop-up without giving it a size or a place opens as a tab there. It keeps its link to the page.
 - Some sites refuse sign-in in any embedded browser. Sign in with another method there.
 
 ### Separate sessions

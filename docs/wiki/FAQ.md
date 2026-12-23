@@ -148,7 +148,7 @@ macOS ties privacy permissions (files and folders, camera, microphone and so on)
 - Tabs can be dragged only within their workspace.
 - Editor tabs cannot be duplicated.
 - The file tree shows at most 2,000 rows at a time.
-- The browser opens `http` and `https` addresses and local files that you or an agent open. A link that opens a new window opens as a new browser tab (a setting can send it to the default browser). Sign-in pop-ups that report back to the page work only on macOS. See [Browser](Browser.md#pop-ups).
+- The browser opens `http` and `https` addresses and local files that you or an agent open. A link that opens a new window opens as a new browser tab (a setting can send it to the default browser). Sign-in pop-ups that report back to the page work on macOS and Linux, but not yet on Windows. See [Browser](Browser.md#pop-ups).
 
 **Git**
 - The Git graph shows the latest 1,000 commits and cuts the graph above 8 lanes.

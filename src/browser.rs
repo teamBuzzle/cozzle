@@ -233,10 +233,10 @@ enum Notice {
     /// The page opened a new window (pop-up, `target=_blank`).
     Popup(NewWindow),
     /// More new windows than one page may open; this one was refused.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     PopupRefused { is_reported: bool },
     /// A window that a page opened called `window.close()`.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     Closed,
     /// (페이지 origin, 로그인 폼이 보이는지)
     LoginForm(String, bool),
@@ -1144,7 +1144,7 @@ pub struct Browser {
     #[cfg(not(script_world))]
     marks: Arc<DocMarks>,
     page: Rc<Page>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     registered: Option<crate::browser_popup::Registered>,
     /// The page size the opener asked for, when this is a pop-up.
     popup_size: Option<(f32, f32)>,
@@ -1200,11 +1200,7 @@ impl Links {
 
     /// Adds cozzle's page scripts and callbacks to a new web view.
     fn attach_to<'a>(&self, builder: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> {
-        let (notices, titles, loads) = (self.notices.clone(), self.notices.clone(), self.notices.clone());
-        let (nav_root, load_root) = (self.file_root.clone(), self.file_root.clone());
-        let (page, moving) = (self.page.clone(), self.page.clone());
-        #[cfg(not(script_world))]
-        let (load_marks, nav_marks) = (self.marks.clone(), self.marks.clone());
+        let titles = self.notices.clone();
         // The web view's own message channel: everything without script worlds, the page world's
         // passkey notices on Windows (Linux and macOS have a page world handler for those).
         #[cfg(any(not(script_world), target_os = "windows"))]
@@ -1262,8 +1258,8 @@ impl Links {
                 clicks.try_send(notice).ok();
             }
         });
-        // macOS asks `browser_popup::create` instead, which can link the page to its opener.
-        #[cfg(not(target_os = "macos"))]
+        // macOS and Linux ask `browser_popup` instead, which can link the page to its opener.
+        #[cfg(target_os = "windows")]
         let builder = {
             let (notices, external) = (self.notices.clone(), self.external_links.clone());
             builder.with_new_window_req_handler(move |url, _| {
@@ -1273,41 +1269,20 @@ impl Links {
                 wry::NewWindowResponse::Deny
             })
         };
-        builder
-            .with_navigation_handler(move |url| {
-                let root = nav_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // On Linux `watch_moves` asks.
+        #[cfg(not(target_os = "linux"))]
+        let builder = {
+            let (decide, loaded) = (self.decides(), self.loaded());
+            let decide = move |url: String| {
                 #[cfg(target_os = "macos")]
                 let frame = crate::browser_nav::deciding();
                 #[cfg(not(target_os = "macos"))]
                 let frame = Frame::default();
-                if !may_navigate(&url, root.as_deref(), &frame) {
-                    return false;
-                }
-                #[cfg(not(script_world))]
-                nav_marks.navigating();
-                // A frame that moves and a new window leave the document in place.
-                if frame.main && !frame.is_new_window {
-                    moving.allow_move(frame.is_history);
-                }
-                notices.try_send(Notice::Moved).ok();
-                true
-            })
-            .with_on_page_load_handler(move |event, url| {
-                // `Started` is the main frame's commit.
-                if matches!(event, wry::PageLoadEvent::Started) {
-                    // A new document: counted here, synchronously, so no fill can slip between.
-                    #[cfg(not(script_world))]
-                    load_marks.committed();
-                    page.new_document();
-                    loads.try_send(Notice::Committed).ok();
-                }
-                // 맨 위 문서가 웹 페이지가 되면 허락을 거둔다. 웹 페이지가 file://로 옮기지 못하게.
-                // 새 탭의 첫 about:blank는 파일을 여는 중에 늦게 닿을 수 있어 거두지 않는다.
-                if is_browsable(&url) && !url.eq_ignore_ascii_case("about:blank") {
-                    *load_root.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                }
-                loads.try_send(Notice::Moved).ok();
-            })
+                decide(&url, &frame)
+            };
+            builder.with_navigation_handler(decide).with_on_page_load_handler(move |event, url| loaded(event, &url))
+        };
+        builder
             .with_document_title_changed_handler(move |title| {
                 titles.try_send(Notice::Title(title)).ok();
             })
@@ -1335,17 +1310,69 @@ impl Links {
                 }
             })
     }
+
+    /// Whether the page may go to an address, for the engine to ask before each move.
+    fn decides(&self) -> impl Fn(&str, &Frame) -> bool + use<> {
+        let (notices, root, page) = (self.notices.clone(), self.file_root.clone(), self.page.clone());
+        #[cfg(not(script_world))]
+        let marks = self.marks.clone();
+        move |url, frame| {
+            let root = root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !may_navigate(url, root.as_deref(), frame) {
+                return false;
+            }
+            #[cfg(not(script_world))]
+            marks.navigating();
+            // A frame that moves and a new window leave the document in place.
+            if frame.main && !frame.is_new_window {
+                page.allow_move(frame.is_history);
+            }
+            notices.try_send(Notice::Moved).ok();
+            true
+        }
+    }
+
+    /// Takes in that the main frame committed a document (`Started`) or finished loading it.
+    fn loaded(&self) -> impl Fn(wry::PageLoadEvent, &str) + use<> {
+        let (notices, root, page) = (self.notices.clone(), self.file_root.clone(), self.page.clone());
+        #[cfg(not(script_world))]
+        let marks = self.marks.clone();
+        move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                // A new document: counted here, synchronously, so no fill can slip between.
+                #[cfg(not(script_world))]
+                marks.committed();
+                page.new_document();
+                notices.try_send(Notice::Committed).ok();
+            }
+            // Once the top document is a web page it may no longer open local files, so no page can move to file://.
+            // The first about:blank of a new tab can come late, while the tab opens a file, so it changes nothing.
+            if is_browsable(url) && !url.eq_ignore_ascii_case("about:blank") {
+                *root.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            notices.try_send(Notice::Moved).ok();
+        }
+    }
 }
 
 /// A page the engine made inside `window.open`, on its way to the app, which makes its tab.
 #[cfg(target_os = "macos")]
 pub type LinkedPage = dispatch2::MainThreadBound<MadePage>;
-/// The other engines cannot link pages yet.
-#[cfg(not(target_os = "macos"))]
+/// The same on Linux, where every page comes this way (`Browser::open`).
+#[cfg(target_os = "linux")]
+pub struct LinkedPage {
+    view: WebView,
+    links: Links,
+    watched: Watched,
+    size: Option<(f32, f32)>,
+    session: Option<String>,
+}
+/// WebView2 cannot link pages yet.
+#[cfg(target_os = "windows")]
 pub type LinkedPage = std::convert::Infallible;
 
 /// A new window opens in the default browser or a cozzle tab, as the setting says. A window of the system would be
-/// out of reach of the tab strip and of agent commands. macOS links the page to its opener (`open_window`).
+/// out of reach of the tab strip and of agent commands. `open_window` links the page to its opener.
 #[cfg(any(chromium, not(target_os = "macos")))]
 fn new_window(url: String, external_links: bool) -> Option<Notice> {
     let is_web = url.starts_with("https://") || url.starts_with("http://");
@@ -1374,7 +1401,7 @@ enum MadeView {
 }
 
 /// Whether the window that a page asks for may open here. The app hears why when it may not.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn admit_window(
     opener: &Page,
     url: &str,
@@ -1402,7 +1429,7 @@ fn admit_window(
 }
 
 /// Engines let pages open windows without a click. Those count like pop-ups.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn is_counted(is_popup: bool, by_user: bool) -> bool {
     is_popup || !by_user
 }
@@ -1500,6 +1527,97 @@ fn open_window(
     Some(object)
 }
 
+/// Makes the page of a new window, or refuses it with None. Runs inside the page's `window.open`. The app may be in
+/// use further up the stack: then the window opens as a tab of its own, without the link.
+#[cfg(target_os = "linux")]
+fn open_window(
+    opener: &Rc<Page>,
+    asked: crate::browser_popup::NewPage,
+    maker: &PageMaker,
+    external_links: bool,
+    notices: &smol::channel::Sender<Notice>,
+) -> Option<webkit2gtk::WebView> {
+    use wry::WebViewExtUnix as _;
+    let crate::browser_popup::NewPage { opener: webview, url, by_script, by_user } = asked;
+    // What a script opens counts as a pop-up until the engine tells more, below.
+    if !admit_window(opener, &url, &Frame::default(), by_script, by_user, external_links, notices) {
+        return None;
+    }
+    let links = Links::new(external_links, opener.open(is_counted(by_script, by_user), false));
+    let Some(mut page) = maker.make(webview, links) else {
+        if let Some(notice) = new_window(url, external_links) {
+            notices.try_send(notice).ok();
+        }
+        return None;
+    };
+    let webview = page.view.raw().webview();
+    let (made, opener, notices) = (webview.clone(), opener.clone(), notices.clone());
+    crate::browser_popup::when_told(&webview, move |told| {
+        let is_web = url.starts_with("https://") || url.starts_with("http://");
+        if is_web && external_links && told.size.is_none() {
+            crate::browser_popup::close_page(&made);
+            notices.try_send(Notice::External(url)).ok();
+            return;
+        }
+        page.size = told.size.map(popup_size);
+        page.links.page.set_counted(is_counted(page.size.is_some(), by_user));
+        if told.keeps_opener {
+            page.links.page.link_to(&opener);
+        }
+        // The opener's tab is gone when this fails, and the page goes with it.
+        notices.try_send(Notice::Popup(NewWindow { url, size: page.size, by_user, page: Cell::new(Some(page)) })).ok();
+    });
+    Some(webview)
+}
+
+/// What it takes to make the page of a new window outside of the app's own turn.
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct PageMaker {
+    window: AnyWindowHandle,
+    app: AsyncApp,
+    session: Option<String>,
+    /// Through which the page that opens the window gets its messages.
+    channel: Option<Rc<world::Channel>>,
+}
+
+#[cfg(target_os = "linux")]
+impl PageMaker {
+    /// The page of a window that `opener` opens. None when it cannot be made now.
+    fn make(&self, opener: webkit2gtk::WebView, links: Links) -> Option<LinkedPage> {
+        use webkit2gtk::glib::object::ObjectExt as _;
+        use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
+        if CONTEXTS.with(|contexts| contexts.try_borrow_mut().is_err()) {
+            return None;
+        }
+        let session = self.session.as_deref();
+        let built = self.app.clone().update_window(self.window, |_, window, cx| {
+            build_view(
+                |builder| {
+                    let builder = crate::extensions::with_extensions(builder, session);
+                    links.attach_to(builder).with_related_view(opener)
+                },
+                session,
+                window,
+                cx,
+            )
+        });
+        // The outer error says that gpui is in use.
+        let view = match built.ok()? {
+            Ok(view) => view,
+            Err(error) => {
+                eprintln!("cozzle: browser: could not make the page of a new window: {error}");
+                return None;
+            }
+        };
+        // The web view library holds scripts back until a page loads, and a blank window never loads one. Only the
+        // library listens so far.
+        view.raw().webview().emit_by_name::<()>("load-changed", &[&webkit2gtk::LoadEvent::Committed]);
+        let watched = watch_page(&view, &links, self.clone());
+        Some(LinkedPage { view, links, watched, size: None, session: self.session.clone() })
+    }
+}
+
 /// gpui's view, as the parent wry puts a web view in.
 #[cfg(target_os = "macos")]
 struct AppView(objc2::rc::Retained<objc2_app_kit::NSView>);
@@ -1522,7 +1640,7 @@ const POPUP_DEFAULT: (f32, f32) = (500., 600.);
 const POPUP_MARGIN: f32 = 24.;
 
 /// The page size of a pop-up that asked for `asked`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn popup_size(asked: (Option<f32>, Option<f32>)) -> (f32, f32) {
     let side = |asked: Option<f32>, least: f32, usual: f32| {
         asked.filter(|side| side.is_finite() && *side > 0.).map_or(usual, |side| side.max(least))
@@ -1557,7 +1675,7 @@ impl Browser {
             return Self::open_chromium(settings, session, window, cx);
         }
         let links = Links::new(settings.external_links, Page::new());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
         let view = build_view(
             |builder| {
@@ -1589,32 +1707,18 @@ impl Browser {
         }
         #[cfg(target_os = "linux")]
         {
-            use webkit2gtk::WebViewExt as _;
-            use wry::WebViewExtUnix as _;
-            let webview = view.raw().webview();
-            webview.connect_web_process_terminated(move |_, _| {
-                ended.try_send(Notice::PageEnded).ok();
-            });
-            let js = private_script(WORLD_POST);
-            let worlds = world::install(&webview, &js, include_str!("login_capture.js"), move |m| {
-                if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
-                    world_notices.try_send(notice).ok();
-                }
-            });
-            if !worlds {
-                eprintln!("cozzle: WebKitGTK refused the script world; shortcuts and sign-in capture are off in this tab");
-            }
-            crate::js_dialogs::attach(&webview);
+            let session = session.map(str::to_owned);
+            let maker =
+                PageMaker { window: window.window_handle(), app: cx.to_async(), session: session.clone(), channel: None };
+            let watched = watch_page(&view, &links, maker);
+            Self::adopt(LinkedPage { view, links, watched, size: None, session }, settings, window, cx)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         {
             let page_loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
-            #[cfg(target_os = "windows")]
             if let Err(error) = watch_loads(&view, &page_loads) {
                 eprintln!("cozzle: browser commands cannot tell when a page of this tab has loaded: {error}");
             }
-            #[cfg(target_os = "linux")]
-            watch_loads(&view, &page_loads);
             let browser = Self::with_view(view, links, settings, window, cx);
             browser.update(cx, |b, _| {
                 b.loads = page_loads;
@@ -1657,7 +1761,29 @@ impl Browser {
         Ok(browser)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    /// Gives a page its tab.
+    #[cfg(target_os = "linux")]
+    pub fn adopt(
+        page: LinkedPage,
+        settings: &BrowserSettings,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wry::Result<Entity<Self>> {
+        let LinkedPage { view, links, watched, size, session } = page;
+        let browser = Self::with_view(view, links, settings, window, cx);
+        browser.update(cx, |b, _| {
+            b.loads = watched.loads;
+            b.registered = Some(watched.registered);
+            b.session = session;
+            b.popup_size = size;
+            if size.is_some() {
+                b.device = Device::Fit;
+            }
+        });
+        Ok(browser)
+    }
+
+    #[cfg(target_os = "windows")]
     pub fn adopt(
         page: LinkedPage,
         _: &BrowserSettings,
@@ -2044,7 +2170,7 @@ impl Browser {
             #[cfg(not(script_world))]
             marks: Default::default(),
             page: Page::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             registered: None,
             popup_size: None,
             panel: None,
@@ -2417,12 +2543,12 @@ impl Browser {
 
     /// Ends a linked page together with its tab (`browser_popup::Registered`).
     pub fn end_linked_page(&mut self, cx: &App) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.page.is_linked() {
             crate::js_dialogs::forget(self.webview_ptr(cx));
             drop(self.registered.take());
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         let _ = cx;
     }
 
@@ -3236,6 +3362,11 @@ impl Browser {
                 #[cfg(target_os = "macos")]
                 if let Some(url) = crate::browser_nav::committed_url(&webview(view, cx)) {
                     return url;
+                }
+                // WebKitGTK names the next address early, and a linked page can show what another one wrote until then.
+                #[cfg(target_os = "linux")]
+                if self.page.is_linked() {
+                    return self.page.address();
                 }
                 view.read(cx).raw()
             }
@@ -5598,6 +5729,128 @@ fn watch_loads(view: &WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> 
     unsafe { webview.add_NavigationCompleted(&completed, &mut token) }
 }
 
+/// What `watch_page` hooked up, for the tab of the page.
+#[cfg(target_os = "linux")]
+struct Watched {
+    loads: Rc<std::cell::RefCell<loads::Loads>>,
+    registered: crate::browser_popup::Registered,
+}
+
+/// Hooks up what wry does not offer: page processes that end, cozzle's script worlds, dialogs, loads and new windows.
+/// `maker` makes the pages of those windows; its channel is that of the page that opened this one.
+#[cfg(target_os = "linux")]
+fn watch_page(view: &WebView, links: &Links, mut maker: PageMaker) -> Watched {
+    use webkit2gtk::{SettingsExt as _, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+    let webview = view.raw().webview();
+    let (ended, world_notices) = (links.notices.clone(), links.notices.clone());
+    webview.connect_web_process_terminated(move |_, _| {
+        ended.try_send(Notice::PageEnded).ok();
+    });
+    let deliver = move |m: world::Message| {
+        if let Some(notice) = world_notice(m.private, m.login, m.body, &m.frame_url, m.main) {
+            world_notices.try_send(notice).ok();
+        }
+    };
+    let (js, login_js) = (private_script(WORLD_POST), include_str!("login_capture.js"));
+    maker.channel = world::install(&webview, maker.channel.as_ref(), &js, login_js, deliver);
+    if maker.channel.is_none() {
+        eprintln!("cozzle: WebKitGTK refused the script world; shortcuts and sign-in capture are off in this tab");
+    }
+    crate::js_dialogs::attach(&webview);
+    let loads = Rc::new(std::cell::RefCell::new(loads::Loads::default()));
+    watch_loads(view, &loads);
+    // After `loads` heard of a new document, because the page asks for its address then.
+    watch_moves(&webview, links);
+    links.page.attach(page_engine(&webview, &loads));
+    // As on macOS. Else a sign-in that asks its server before it opens its window gets none. `admit_window` has the
+    // limits.
+    if let Some(settings) = webview.settings() {
+        settings.set_javascript_can_open_windows_automatically(true);
+    }
+
+    let (page, external) = (links.page.clone(), links.external_links.clone());
+    let (popups, closed) = (links.notices.clone(), links.notices.clone());
+    let close = move || {
+        closed.try_send(Notice::Closed).ok();
+    };
+    let callbacks = crate::browser_popup::Callbacks {
+        open: Box::new(move |asked| open_window(&page, asked, &maker, external.load(Ordering::Relaxed), &popups)),
+        closed: links.page.is_child().then(|| Box::new(close) as Box<dyn Fn()>),
+    };
+    let registered = crate::browser_popup::register(&webview, links.page.clone(), callbacks);
+    Watched { loads, registered }
+}
+
+/// Asks cozzle about every move of the page and tells it about new documents. wry can do both, but it does not say
+/// that a move goes through the history.
+#[cfg(target_os = "linux")]
+fn watch_moves(webview: &webkit2gtk::WebView, links: &Links) {
+    use webkit2gtk::glib::object::Cast as _;
+    use webkit2gtk::{
+        LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt as _, NavigationType, PolicyDecisionExt as _,
+        PolicyDecisionType, URIRequestExt as _, WebViewExt as _,
+    };
+    let decide = links.decides();
+    webview.connect_decide_policy(move |_, decision, kind| {
+        if kind != PolicyDecisionType::NavigationAction {
+            return false;
+        }
+        let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
+        let Some(action) = action else { return false };
+        let Some(url) = action.request().and_then(|request| request.uri()) else { return false };
+        let is_history = action.navigation_type() == NavigationType::BackForward;
+        if decide(&url, &Frame { is_history, ..Default::default() }) {
+            decision.use_();
+        } else {
+            decision.ignore();
+        }
+        true
+    });
+    let loaded = links.loaded();
+    webview.connect_load_changed(move |webview, event| {
+        let event = match event {
+            LoadEvent::Committed => wry::PageLoadEvent::Started,
+            LoadEvent::Finished => wry::PageLoadEvent::Finished,
+            _ => return,
+        };
+        loaded(event, &webview.uri().unwrap_or_default());
+    });
+}
+
+/// What WebKitGTK does for the rules between linked pages.
+#[cfg(target_os = "linux")]
+fn page_engine(webview: &webkit2gtk::WebView, loads: &Rc<std::cell::RefCell<loads::Loads>>) -> linked_pages::Engine {
+    use webkit2gtk::WebViewExt as _;
+    use webkit2gtk::glib::object::ObjectExt as _;
+    const BLANK: &str = "about:blank";
+    let is_opening = {
+        let loads = loads.clone();
+        move |webview: &webkit2gtk::WebView| loads.borrow().is_opening(webview.is_loading())
+    };
+    let is_moving = is_opening.clone();
+    let (shown, moving, marked) = (webview.downgrade(), webview.downgrade(), webview.downgrade());
+    // Of the document that shows. The web view's own address can be that of the next one already.
+    let address = std::cell::RefCell::new(BLANK.to_owned());
+    linked_pages::Engine {
+        address: Box::new(move || {
+            if let Some(webview) = shown.upgrade().filter(|webview| !is_opening(webview)) {
+                let url = webview.uri().filter(|url| !url.is_empty());
+                address.replace(url.map_or_else(|| BLANK.to_owned(), String::from));
+            }
+            address.borrow().clone()
+        }),
+        is_moving: Box::new(move || moving.upgrade().is_some_and(|webview| is_moving(&webview))),
+        mark_agent: Box::new(move |script| {
+            if let Some(webview) = marked.upgrade() {
+                let none = None::<&webkit2gtk::gio::Cancellable>;
+                webview.evaluate_javascript(&agent_mark_script(script), None, None, none, |_| ());
+                drop(world::eval_in_world(&webview, AGENT_ACTED_SCRIPT, world::LOGIN_WORLD));
+            }
+        }),
+    }
+}
+
 /// Passes WebKitGTK's main frame load events to `loads`. It runs one load at a time, so they all
 /// have the same number.
 #[cfg(target_os = "linux")]
@@ -5984,9 +6237,9 @@ fn is_browsable(url: &str) -> bool {
 /// A dialog that is open in a page linked to the one of `webview` (`Browser::webview_ptr`), and its tab. Linked
 /// pages share one process, so it stops this one's scripts too.
 pub fn linked_dialog(webview: usize) -> Option<(usize, serde_json::Value)> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return crate::browser_popup::dialog_elsewhere(webview);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let _ = webview;
         None
@@ -5995,9 +6248,9 @@ pub fn linked_dialog(webview: usize) -> Option<(usize, serde_json::Value)> {
 
 /// Whether the page of `webview` closed itself, and its tab with it.
 pub fn page_has_closed(webview: usize) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return crate::browser_popup::has_closed(webview);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let _ = webview;
         false
