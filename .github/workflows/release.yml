@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       # Runs only the jobs that build and pack, on the branch the run was started on. It gets no signing secret, and
-      # nothing it makes leaves the runner: no tag, no artifact, no provenance, no release.
+      # nothing it makes leaves the runner: no tag, no artifact, no cache, no provenance, no release.
       trial:
         description: "Only build and check the release files; publish nothing"
         type: boolean
@@ -124,6 +124,8 @@ jobs:
       - name: Install Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ !inputs.trial }}
       # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
       - name: Build (Apple silicon and Intel)
         run: |
@@ -318,9 +320,11 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$thin"
             zip_app "$thin" "$PWD/dist/cozzle-$TAG-macos-$arch.zip"
           done
-          scripts/check-release-notices.sh dist/*.zip dist/*.dmg
           ls -l dist
           echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
+      # A step of its own, which does not get the signing secrets.
+      - name: Check the license notices
+        run: scripts/check-release-notices.sh dist/*.zip dist/*.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.trial }}
         with:
@@ -363,9 +367,12 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
+          use-cache: ${{ !inputs.trial }}
       # The arm64 runner image may have no Rust. A pinned action instead of `curl | sh`.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ !inputs.trial }}
       - name: Set the version from the tag
         run: scripts/set-version.sh "$TAG"
       # Reproducible build settings (path remapping, SOURCE_DATE_EPOCH): scripts/build-release.sh.
@@ -422,6 +429,8 @@ jobs:
         run: scripts/set-version.sh "$TAG"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ !inputs.trial }}
       - name: Build
         run: cargo build --release --locked
       - name: Package

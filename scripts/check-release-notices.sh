@@ -22,7 +22,15 @@ open_file() { # <file> <empty folder>
     *.zip) unzip -q "$1" -d "$2" ;;
     *.tar.gz) tar -xzf "$1" -C "$2" ;;
     *.deb) dpkg-deb -x "$1" "$2" ;;
-    *.rpm) rpm2cpio "$1" | (cd "$2" && cpio -idm --quiet) ;;
+    *.rpm)
+      # rpm2archive comes with rpm2cpio and needs no cpio. It writes <file>.tgz next to the file it gets.
+      if command -v rpm2archive > /dev/null; then
+        cp "$1" "$work/package.rpm" && rpm2archive "$work/package.rpm" && tar -xzf "$work/package.rpm.tgz" -C "$2"
+        rm -f "$work/package.rpm" "$work/package.rpm.tgz"
+      else
+        bsdtar -xf "$1" -C "$2"
+      fi
+      ;;
     *.dmg)
       hdiutil attach -quiet -nobrowse -readonly -mountpoint "$2" "$1"
       mounted=$2

@@ -153,11 +153,21 @@ def collect(crates, targets, extra, deny):
     return sorted(rows)
 
 
+def check_engine(crates, extra):
+    """The engine's version is written by hand; a raised crate must not leave the old one in the notices."""
+    crate = next(p["version"] for p in crates.values() if p["name"] == "ghostty-vt-sys")
+    listed = next(part["version"] for part in extra["component"] if part["name"] == "libghostty-vt")
+    if not crate.endswith(f"ghostty-vt.{listed}"):
+        raise SystemExit(f"third-party-notices: extra.toml lists libghostty-vt {listed}, the crate is {crate}")
+
+
 def build(targets):
     crates = {}
     for target in targets:
         crates.update(packages(target, os.path.join(ROOT, "Cargo.toml")))
-    return collect(crates, targets, load("packaging", "notices", "extra.toml"), load("deny.toml"))
+    extra = load("packaging", "notices", "extra.toml")
+    check_engine(crates, extra)
+    return collect(crates, targets, extra, load("deny.toml"))
 
 
 def render(rows):
@@ -235,6 +245,15 @@ def check():
         part = {"name": "engine", "license": "GPL-3.0", "link": "https://example.com", "files": []}
         assert "does not allow GPL-3.0" in run({}, parts=[part]) and "no license text" in run({}, parts=[part])
         assert run({}, parts=[part | {"targets": TARGETS[1:]}]) == []
+
+    engine = {"component": [{"name": "libghostty-vt", "version": "1.0.1"}]}
+    check_engine({"x": {"name": "ghostty-vt-sys", "version": "0.9.0+ghostty-vt.1.0.1"}}, engine)
+    try:
+        check_engine({"x": {"name": "ghostty-vt-sys", "version": "0.10.0+ghostty-vt.1.1.0"}}, engine)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("an outdated engine version passed")
 
     bom = {"components": [{"name": "a", "licenses": [{"license": {"name": "Unknown", "text": {"content": "t"}}}]}]}
     part = {"name": "engine", "version": "1", "license": "MIT", "link": "https://example.com"}

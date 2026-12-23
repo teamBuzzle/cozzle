@@ -58,7 +58,7 @@ contents:
     packager: rpm
     type: license
     file_info: { mode: 0644 }
-  # The app looks in /usr/share/licenses/cozzle on every system.
+  # In the same place as in the .rpm; the copyright file above has only cozzle's own license.
   - src: ./release/licenses/LICENSE
     dst: /usr/share/licenses/cozzle/LICENSE
     packager: deb

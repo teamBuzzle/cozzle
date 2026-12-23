@@ -14,5 +14,6 @@ cozzle: no-manual-page [usr/bin/*]
 # The package is published from the project's own repository, not uploaded to Debian, so its
 # changelog entry closes no Debian bug.
 cozzle: initial-upload-closes-no-bugs [usr/share/doc/cozzle/changelog.Debian.gz:1]
-# The copyright file has cozzle's own license. These hold the texts of everything it contains, and the app opens them.
+# The copyright file has cozzle's own license only. These hold the texts of everything it contains, in the same place
+# as in the .rpm.
 cozzle: extra-license-file [usr/share/licenses/cozzle/*]

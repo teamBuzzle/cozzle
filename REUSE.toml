@@ -24,8 +24,15 @@ precedence = "override"
 SPDX-FileCopyrightText = "Open Knowledge Format contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
+# The list of holders that AccessKit's license texts refer to, copied unchanged for the release notices.
+[[annotations]]
+path = "packaging/notices/accesskit/AUTHORS"
+precedence = "override"
+SPDX-FileCopyrightText = "The AccessKit Authors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
 # License texts of code in the prebuilt terminal library, copied unchanged for the release notices. REUSE skips
-# the other texts in packaging/notices, because their names start with LICENSE.
+# the files in packaging/notices whose names start with LICENSE.
 [[annotations]]
 path = "packaging/notices/ghostty/*"
 precedence = "override"

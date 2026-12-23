@@ -186,12 +186,29 @@ license = "MIT OR Apache-2.0"
 link = "https://github.com/rust-lang/rust"
 files = ["rust/LICENSE-APACHE", "rust/LICENSE-MIT"]
 
+# In the static hook programs for agent containers (scripts/build-container-hook.sh). The macOS app holds them too.
+[[component]]
+name = "musl libc"
+version = "1.2.5"
+license = "MIT"
+link = "https://musl.libc.org"
+files = ["musl/LICENSE"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+# `version` must be the one the ghostty-vt-sys crate names; the script compares them.
 [[component]]
 name = "libghostty-vt"
 version = "1.0.1"
 license = "MIT"
 link = "https://github.com/ghostty-org/ghostty"
 files = ["ghostty/ghostty-LICENSE"]
+
+# libghostty-vt is written in Zig and carries parts of both.
+[[component]]
+name = "Zig standard library and compiler-rt (in libghostty-vt)"
+license = "MIT"
+link = "https://codeberg.org/ziglang/zig"
+files = ["ghostty/zig-LICENSE"]
 
 [[component]]
 name = "Highway (in libghostty-vt)"
