@@ -868,7 +868,7 @@ impl CozzleApp {
     }
 
     /// `note_agent` for every tab the command created (ids from `first_new` on).
-    fn note_agent_on_new_tabs(&mut self, first_new: usize, caller: Option<(usize, usize)>, cx: &App) {
+    pub(super) fn note_agent_on_new_tabs(&mut self, first_new: usize, caller: Option<(usize, usize)>, cx: &App) {
         let Some((me, agent)) = self.caller_agent(caller, cx) else {
             return;
         };

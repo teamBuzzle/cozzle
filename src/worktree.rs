@@ -359,6 +359,7 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
         return Err(tr_args("worktree.error.no_file", &[("path", &rel)]));
     }
+    let seen = stamp(&target);
     let dirty = ask(
         to,
         &["--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", rel],
@@ -368,10 +369,27 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     if !dirty.trim().is_empty() || !unwatched.is_empty() {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
+    copy_over(&source, &target, seen, rel)
+}
+
+/// The size of a file and when it was last written. None: there is no file.
+type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// Copies `source` over `target`, unless `target` is no longer what was `seen` before git looked at it: the window
+/// goes on meanwhile, and the user can save there.
+fn copy_over(source: &Path, target: &Path, seen: Stamp, rel: &str) -> Result<(), String> {
+    if stamp(target) != seen {
+        return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
+    }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::copy(&source, &target).map(|_| ()).map_err(|e| e.to_string())
+    fs::copy(source, target).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// 원래 저장소에 딸린 worktree 하나.
@@ -620,6 +638,25 @@ mod tests {
             }
         }
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Git takes a moment to look, and the user can save the file in the window meanwhile.
+    #[test]
+    fn a_file_saved_while_git_looked_is_not_taken_over() {
+        let repo = crate::app::test_ui::Repo::new("wt-saved");
+        let (source, target) = (repo.work.join("theirs.txt"), repo.work.join("folder/a.txt"));
+        fs::write(&source, "theirs\n").expect("writes");
+        let refused = Err(tr_args("worktree.error.take_dirty", &[("path", &"a.txt")]));
+        let missing = stamp(&target);
+        fs::create_dir_all(repo.work.join("folder")).expect("makes");
+        fs::write(&target, "new\n").expect("writes");
+        assert_eq!(copy_over(&source, &target, missing, "a.txt"), refused);
+        let seen = stamp(&target);
+        fs::write(&target, "saved again\n").expect("writes");
+        assert_eq!(copy_over(&source, &target, seen, "a.txt"), refused);
+        assert_eq!(fs::read_to_string(&target).expect("there"), "saved again\n");
+        copy_over(&source, &target, stamp(&target), "a.txt").expect("nothing changed");
+        assert_eq!(fs::read_to_string(&target).expect("there"), "theirs\n");
     }
 
     #[test]

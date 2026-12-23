@@ -327,6 +327,16 @@ impl AppWindow {
         tab: Option<usize>,
         args: &[&str],
     ) -> smol::channel::Receiver<Result<serde_json::Value, String>> {
+        self.send(cx, tab, args).0
+    }
+
+    /// `send_with_key` with the key of the tab.
+    fn send(
+        &self,
+        cx: &mut TestAppContext,
+        tab: Option<usize>,
+        args: &[&str],
+    ) -> (smol::channel::Receiver<Result<serde_json::Value, String>>, bool) {
         let tab = tab.or_else(|| {
             self.read(cx, |a, _| {
                 let tabs = &a.workspaces[a.active_workspace].tabs;
@@ -339,7 +349,21 @@ impl AppWindow {
                 a.find_tab(id).map(|(w, t)| a.workspaces[w].tabs[t].input_key.clone())
             })
         });
-        self.command_with_key(cx, tab, tab_key, args)
+        self.send_with_key(cx, tab, tab_key, args)
+    }
+
+    /// Like `command`, for one that needs git or another program. Fails when the window waited for the answer:
+    /// background work runs only once the window is done with the request.
+    #[track_caller]
+    pub fn command_in_background(
+        &self,
+        cx: &mut TestAppContext,
+        tab: Option<usize>,
+        args: &[&str],
+    ) -> Result<serde_json::Value, String> {
+        let (rx, has_waited) = self.send(cx, tab, args);
+        assert!(!has_waited, "the window waited for {args:?}");
+        rx.try_recv().expect("the command answered")
     }
 
     /// The request as it arrives: the tab it names, and the key it sends for it.
@@ -350,6 +374,17 @@ impl AppWindow {
         tab_key: Option<String>,
         args: &[&str],
     ) -> smol::channel::Receiver<Result<serde_json::Value, String>> {
+        self.send_with_key(cx, tab, tab_key, args).0
+    }
+
+    /// `command_with_key`, and whether the answer was there as soon as the window was done with the request.
+    fn send_with_key(
+        &self,
+        cx: &mut TestAppContext,
+        tab: Option<usize>,
+        tab_key: Option<String>,
+        args: &[&str],
+    ) -> (smol::channel::Receiver<Result<serde_json::Value, String>>, bool) {
         let (tx, rx) = smol::channel::unbounded();
         let request = crate::ipc::Request {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
@@ -359,8 +394,11 @@ impl AppWindow {
             scope: None,
             tab_key,
         };
-        self.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
-        rx
+        let is_answered = self.act(cx, |a, window, cx| {
+            a.handle_command(request, tx, window, cx);
+            !rx.is_empty()
+        });
+        (rx, is_answered)
     }
 }
 
