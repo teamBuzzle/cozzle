@@ -188,7 +188,7 @@ cozzle worktree new [브랜치] --agent <id> [--prompt <글>|-] [--count N]  # �
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [브랜치] [--stat]  # 기준 브랜치 이후의 변경
 cozzle worktree compare [브랜치...]     # 저장소 워크스페이스에 worktree마다 한 열씩
-cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사. 먼저 사용자에게 물음
+cozzle worktree take <브랜치> <경로>    # 그 worktree의 파일 하나를 이 체크아웃으로 복사. 먼저 사용자에게 물음. 커밋 안 한 변경이나 편집 탭의 저장 안 한 글이 있으면 거절
 cozzle worktree merge <브랜치|self> [--close-others [--yes]]  # 먼저 사용자에게 물음. self: 이 worktree. 저장소의 지금 브랜치로 병합한 뒤 worktree를 떼고 `branch -d`
 cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree를 떼고 브랜치는 남깁니다. --yes로 커밋 안 한 변경까지 버릴 때는 먼저 사용자에게 물음
 ```

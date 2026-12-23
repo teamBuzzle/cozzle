@@ -374,11 +374,12 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(at)
 }
 
-/// Copies one file as it is in the `from` worktree into `to` (the repository or another worktree).
+/// Looks whether one file can be copied as it is in the `from` worktree into `to` (the repository or another
+/// worktree). Runs git. The window has to look too before the copy: git does not see unsaved text in an editor.
 /// Refuses when `to` has uncommitted changes to that file, so nothing unsaved is overwritten,
 /// and when the file is missing or not a regular file in `from`. Ignored files count as changes:
 /// a local `.env` there exists only in that folder. So does an existing file that Git does not know by that name.
-pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+pub fn look_to_take(from: &Path, to: &Path, rel: &str) -> Result<Taking, String> {
     let source = inside(from, rel)?;
     let target = inside(to, rel)?;
     if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
@@ -395,7 +396,33 @@ pub fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
     if !dirty.trim().is_empty() || !unwatched.is_empty() || is_unknown {
         return Err(tr_args("worktree.error.take_dirty", &[("path", &rel)]));
     }
-    copy_over(&source, &target, seen, rel)
+    Ok(Taking { source, to: to.to_path_buf(), rel: rel.to_owned(), seen })
+}
+
+/// A file that `look_to_take` allows to copy.
+pub struct Taking {
+    source: PathBuf,
+    to: PathBuf,
+    rel: String,
+    seen: Stamp,
+}
+
+impl Taking {
+    /// The file it writes.
+    pub fn target(&self) -> PathBuf {
+        self.to.join(&self.rel)
+    }
+
+    /// Copies the file and gives the checkout it went into.
+    pub fn copy(self) -> Result<PathBuf, String> {
+        copy_over(&self.source, &self.target(), self.seen, &self.rel)?;
+        Ok(self.to)
+    }
+}
+
+#[cfg(test)]
+fn take(from: &Path, to: &Path, rel: &str) -> Result<(), String> {
+    look_to_take(from, to, rel)?.copy().map(|_| ())
 }
 
 /// The size of a file and when it was last written. None: there is no file.

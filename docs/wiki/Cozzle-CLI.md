@@ -190,7 +190,7 @@ cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # sta
 cozzle worktree list                    # branch, path, changes, workspace, base, fanout
 cozzle worktree diff [branch] [--stat]  # changes since the base branch
 cozzle worktree compare [branch...]     # one column per worktree in the repository workspace
-cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout; asks you first
+cozzle worktree take <branch> <path>    # copy one file from that worktree into this checkout; asks you first. Refuses over uncommitted changes or unsaved text in an editor tab
 cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks you first; self: this worktree; merge into the repository's current branch, then remove the worktree and `branch -d`
 cozzle worktree remove <branch|self> [--yes] # self: this worktree; remove the worktree, keep the branch; with --yes and uncommitted changes asks you first
 ```

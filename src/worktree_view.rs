@@ -210,7 +210,18 @@ impl CozzleApp {
     fn check_text(&self, root: &Path) -> Result<(), String> {
         let mut tabs = self.workspaces.iter().filter(|ws| ws.root == root).flat_map(|ws| &ws.tabs);
         match tabs.find(|tab| tab.dirty) {
-            Some(tab) => Err(tr_args("worktree.error.unsaved", &[("name", &shown_name(tab))])),
+            Some(tab) => Err(unsaved(tab)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses to write `file` while an editor tab of any workspace has text of it that is not saved.
+    fn check_file(&self, file: &Path) -> Result<(), String> {
+        let file = real_file(file);
+        let is_open_on = |tab: &&crate::workspace::Tab| tab.file.as_deref().is_some_and(|open| real_file(open) == file);
+        let mut tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs).filter(|tab| tab.dirty);
+        match tabs.find(is_open_on) {
+            Some(tab) => Err(unsaved(tab)),
             None => Ok(()),
         }
     }
@@ -940,7 +951,8 @@ impl CozzleApp {
         let Some(card) = card else {
             return self.worktree_command(&args, caller, me, &reply, window, cx);
         };
-        if let Err(error) = self.check_end_all(me, &card.closing, cx) {
+        let may_write = card.writes.as_deref().map_or(Ok(()), |file| self.check_file(file));
+        if let Err(error) = may_write.and_then(|()| self.check_end_all(me, &card.closing, cx)) {
             return Answer::Now(Err(error));
         }
         if !card.asks {
@@ -993,20 +1005,45 @@ impl CozzleApp {
         let word = |i: usize| args.word(i).unwrap_or_default().to_owned();
         let (branch, rel, reply) = (word(2), word(3), reply.clone());
         let (repo, at) = (origin.to_path_buf(), into.clone());
-        let take = move || -> Result<Value, String> {
+        let file = rel.clone();
+        let look = move || {
             check()?;
             let to = ws_git::repo_top(&at).ok_or_else(|| tr("worktree.error.no_repo"))?;
-            worktree::take(&worktree_on(&repo, &branch)?, &to, &rel)?;
-            Ok(json!({ "taken": rel, "into": to.display().to_string() }))
+            worktree::look_to_take(&worktree_on(&repo, &branch)?, &to, &file)
         };
-        let done = move |this: &mut Self, taken: Result<Value, String>, _: &mut Window, _: &mut Context<Self>| {
+        let done = move |this: &mut Self, taken: Result<PathBuf, String>, _: &mut Window, _: &mut Context<Self>| {
             if taken.is_ok() {
                 this.files_taken(&into);
             }
-            reply.try_send(taken).ok();
+            let answer = taken.map(|to| json!({ "taken": rel, "into": to.display().to_string() }));
+            reply.try_send(answer).ok();
         };
-        self.worktree_job(origin, vec![origin.to_path_buf()], take, done, window, cx).detach();
+        self.take_job(origin, look, done, window, cx);
         Answer::Later
+    }
+
+    /// Copies the file that `look` allows, as a job of `origin`. `look` runs git in the background, and the user can
+    /// type meanwhile, so the window looks for unsaved text right before the copy. `done` gets the checkout it went
+    /// into.
+    fn take_job(
+        &mut self,
+        origin: &Path,
+        look: impl FnOnce() -> Result<worktree::Taking, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<PathBuf, String>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let steps = async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
+            let taking = match cx.background_spawn(async move { look() }).await {
+                Ok(taking) => taking,
+                Err(error) => return Some(Err(error)),
+            };
+            if let Err(error) = this.update(cx, |this, _| this.check_file(&taking.target())).ok()? {
+                return Some(Err(error));
+            }
+            Some(cx.background_spawn(async move { taking.copy() }).await)
+        };
+        self.worktree_turn(origin, vec![origin.to_path_buf()], steps, done, window, cx).detach();
     }
 
     /// Reads the changes of the workspace on `root` again: a file was copied into it.
@@ -1342,6 +1379,8 @@ struct Card {
     origin: PathBuf,
     /// The worktree that is merged or removed; the file for `take`.
     path: PathBuf,
+    /// The file that `take` writes.
+    writes: Option<PathBuf>,
     /// The worktrees that close.
     closing: Vec<PathBuf>,
     lines: Vec<String>,
@@ -1368,9 +1407,11 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
         }
         let file = super::cli_files::inside(&from, rel)?;
         let content = format!("sha256 {}", super::cli_files::content_id(&file)?);
-        let to = format!("→ {}", to.join(rel).display());
+        let target = to.join(rel);
+        let to = format!("→ {}", target.display());
         let lines = vec![format!("worktree take {branch}"), file.display().to_string(), to, content];
-        return Ok(Some(Card { origin, path: file, closing: Vec::new(), lines, dirty: Vec::new(), asks: true }));
+        let writes = Some(target);
+        return Ok(Some(Card { origin, path: file, writes, closing: Vec::new(), lines, dirty: Vec::new(), asks: true }));
     }
     let path = pick_worktree(here, &origin, Some(branch))?;
     let closing = if op == "merge" { closed_by_merge(&path, args) } else { vec![path.clone()] };
@@ -1383,7 +1424,7 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
     if op == "remove"
         && if changes(&path)? == 0 { ignored(&path)?.is_empty() && !is_detached } else { !args.has("--yes") }
     {
-        return Ok(Some(Card { origin, path, closing, lines: Vec::new(), dirty: Vec::new(), asks: false }));
+        return Ok(Some(Card { origin, path, writes: None, closing, lines: Vec::new(), dirty: Vec::new(), asks: false }));
     }
     let mut flags: Vec<&str> = args.flags.keys().map(String::as_str).collect();
     flags.sort_unstable();
@@ -1408,7 +1449,7 @@ fn worktree_card(args: &commands::Args, here: &Path) -> Result<Option<Card>, Str
             dirty.push(path.clone());
         }
     }
-    Ok(Some(Card { origin, path, closing, lines, dirty, asks: true }))
+    Ok(Some(Card { origin, path, writes: None, closing, lines, dirty, asks: true }))
 }
 
 /// A hash over the changes in `worktrees`.
@@ -1451,6 +1492,18 @@ fn close_seen(root: &Path, seen: &Seen, keeps_commits: bool) -> Result<Option<Go
     let branch = if keeps_commits { Some(worktree::keep_commits(root)?) } else { None };
     let in_trash = worktree::remove(root, seen.changes > 0)?;
     Ok(Some(Gone { in_trash, branch }))
+}
+
+/// Why nothing may touch what the editor `tab` shows.
+fn unsaved(tab: &crate::workspace::Tab) -> String {
+    tr_args("worktree.error.unsaved", &[("name", &shown_name(tab))])
+}
+
+/// `path` without links, and as it is written on a disk that ignores case, so that one file has one path. A file that
+/// is not there goes by its folder.
+fn real_file(path: &Path) -> PathBuf {
+    let in_folder = || Some(dunce::canonicalize(path.parent()?).ok()?.join(path.file_name()?));
+    dunce::canonicalize(path).ok().or_else(in_folder).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The name of `tab` in a question.
@@ -1871,24 +1924,28 @@ impl CozzleApp {
         })
     }
 
-    /// Take This File: copies a file from a worktree into its repository (`worktree::take`).
+    /// Take This File: copies a file from a worktree into its repository (`worktree::look_to_take`).
     pub(super) fn take_file(&mut self, from: &Path, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(origin) = worktree::origin_of(from) else {
             self.alert(tr("worktree.failed"), tr("worktree.error.not_worktree"), true);
             return cx.notify();
         };
+        if let Err(error) = self.check_file(&origin.join(rel)) {
+            self.alert(tr("worktree.failed"), error, true);
+            return cx.notify();
+        }
         let (from, to, file) = (from.to_path_buf(), origin.clone(), rel.to_owned());
-        let take = move || worktree::take(&from, &to, &file);
-        let (to, rel) = (origin.clone(), rel.to_owned());
-        let done = move |this: &mut Self, taken: Result<(), String>, _: &mut Window, _: &mut Context<Self>| match taken {
-            Ok(()) => {
+        let look = move || worktree::look_to_take(&from, &to, &file);
+        let rel = rel.to_owned();
+        let done = move |this: &mut Self, taken: Result<PathBuf, String>, _: &mut Window, _: &mut Context<Self>| match taken {
+            Ok(to) => {
                 let title = tr_args("worktree.taken", &[("path", &rel)]);
                 this.alert_at(Some(Target::File(to.join(&rel))), title, to.display().to_string(), false);
                 this.files_taken(&to);
             }
             Err(error) => this.alert(tr("worktree.failed"), error, true),
         };
-        self.worktree_job(&origin, vec![origin.clone()], take, done, window, cx).detach();
+        self.take_job(&origin, look, done, window, cx);
     }
 }
 
@@ -2287,6 +2344,56 @@ mod ui_tests {
         assert!(app.command(cx, None, &["worktree", "take", "nobody", "a.txt"]).is_err());
     }
 
+    /// Opens `file` in an editor tab and types `typed` there without saving. Gives the tab.
+    fn type_in(app: &AppWindow, cx: &mut TestAppContext, file: &std::path::Path) -> usize {
+        app.act(cx, |a, window, cx| {
+            a.open_file(file, None, false, window, cx).expect("opens");
+            a.active_editor().expect("an editor").update(cx, |s, cx| s.set_value("typed\n", window, cx));
+            let id = a.active_tab_id().expect("a tab");
+            a.tab_mut(id).expect("open").dirty = true;
+            id
+        })
+    }
+
+    /// Git sees no change, because the text is only in the editor. The file counts under every name it has.
+    #[gpui_kit::test]
+    fn take_refuses_a_file_with_unsaved_text(cx: &mut TestAppContext) {
+        let repo = repo("wt-take-typed");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = first_tab(&app, cx);
+        let made = app.command(cx, Some(me), &["worktree", "new", "giver"]).expect("created");
+        let dir = std::path::PathBuf::from(made["path"].as_str().expect("a path"));
+        std::fs::write(dir.join("a.txt"), "theirs\n").unwrap();
+        let file = repo.work.join("a.txt");
+        let take = ["worktree", "take", "giver", "a.txt"];
+        let tab = type_in(&app, cx, &file);
+        let mut names = vec![file.clone(), repo.work.join("A.TXT")];
+        // Where the file system tells the two apart, the second is another file.
+        names.retain(|name| name.exists());
+        #[cfg(unix)]
+        {
+            let link = repo.work.with_file_name("link");
+            std::os::unix::fs::symlink(&repo.work, &link).unwrap();
+            names.push(link.join("a.txt"));
+        }
+        for name in names {
+            app.act(cx, |a, _, _| a.tab_mut(tab).expect("open").file = Some(name.clone()));
+            let shown = name.file_name().expect("a name").display().to_string();
+            let told = crate::i18n::tr_args("worktree.error.unsaved", &[("name", &shown)]);
+            assert_eq!(app.command(cx, Some(me), &take), Err(told.clone()), "{name:?}");
+            assert!(app.read(cx, |a, _| a.asks.is_empty()), "{name:?}: nobody is asked");
+            app.act(cx, |a, window, cx| a.take_file(&dir, "a.txt", window, cx));
+            assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), told, "{name:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "base\n", "{name:?}");
+        }
+        let text = app.read(cx, |a, cx| a.tab_ref(tab).and_then(|t| t.editor.as_ref()).map(|e| e.read(cx).value().to_string()));
+        assert_eq!(text.as_deref(), Some("typed\n"));
+        // An open file without such text is taken.
+        app.act(cx, |a, _, _| a.tab_mut(tab).expect("open").dirty = false);
+        allowed(&app, cx, me, &take).expect("taken");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+    }
+
     /// A take waits while Git works on the repository. What the user wrote until then stays, and what the card did
     /// not show is not taken.
     #[gpui_kit::test]
@@ -2298,10 +2405,13 @@ mod ui_tests {
         let theirs = std::path::Path::new(made["path"].as_str().expect("a path")).join("a.txt");
         let ours = repo.work.join("a.txt");
         let dirty = crate::i18n::tr_args("worktree.error.take_dirty", &[("path", &"a.txt")]);
+        let unsaved = crate::i18n::tr_args("worktree.error.unsaved", &[("name", &"a.txt")]);
         for (case, refused, left) in [
             ("nothing", None, "better\n"),
             ("ours", Some(dirty), "mine\n"),
             ("theirs", Some(super::CHANGED.to_owned()), "base\n"),
+            // The last one, because the text stays in the editor.
+            ("typed", Some(unsaved), "base\n"),
         ] {
             std::fs::write(&theirs, "better\n").unwrap();
             let turn = app.act(cx, |a, _, _| a.worktree_jobs.turn(&repo.work));
@@ -2315,6 +2425,9 @@ mod ui_tests {
             match case {
                 "ours" => std::fs::write(&ours, "mine\n").unwrap(),
                 "theirs" => std::fs::write(&theirs, "another\n").unwrap(),
+                "typed" => {
+                    type_in(&app, cx, &ours);
+                }
                 _ => {}
             }
             drop(held);

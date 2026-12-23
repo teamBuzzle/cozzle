@@ -135,7 +135,7 @@ To let several agents try the same task and keep the best result:
 3. cozzle creates one worktree per agent from the repository's current branch (`agent-1`, `agent-2`, …), opens each as a workspace under the repository and starts the agent there with the task as its first message. The agents follow your **Run without permission prompts** setting like an agent you start by typing its command.
 4. Wait for the agents' notifications. A worktree row shows its branch and number of uncommitted changes.
 5. Right-click one of the worktrees and choose **Compare Side by Side**. The repository workspace shows one column per worktree: a Git graph tab of that worktree with the changes since the branch it started from selected (**Compare with Working Tree**), and under it a browser tab on the page that worktree's workspace shows, such as its dev server. Panes in the repository workspace are merged first; its own tabs stay in the first column.
-6. To take one file from another attempt, right-click it in a compare file list and choose **Take This File**. cozzle copies the file into the repository. It refuses when the repository has uncommitted changes to that file.
+6. To take one file from another attempt, right-click it in a compare file list and choose **Take This File**. cozzle copies the file into the repository. It refuses when the repository has uncommitted changes to that file, or when an editor tab has unsaved changes to it.
 7. Right-click the worktree you want and choose **Merge This and Close the Others**.
 
 The form lists the installed agents that can [start with a task](AI-Agents.md#agent-support-levels); Amp, Aider and Crush cannot.

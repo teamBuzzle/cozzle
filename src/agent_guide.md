@@ -271,7 +271,7 @@ cozzle worktree new [branch] --agent <id> [--prompt <text>|-] [--count N]  # id:
 cozzle worktree list                      # branch, path, changes, workspace (null when not open), base, fanout (group id)
 cozzle worktree diff [branch] [--stat]    # changes since the base branch, uncommitted included; untracked as ?? path
 cozzle worktree compare [branch...]       # one column per worktree in the repository workspace; no branch: this worktree and its fan-out
-cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here; asks user
+cozzle worktree take <branch> <path>      # copy one file (path from the repository root) from that worktree here; refuses if it has uncommitted changes here or unsaved text in an editor tab; asks user
 cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self: this worktree, refused while you run in it; uncommitted changes refuse; conflicts stop for the user; --close-others closes the rest of its fan-out; program started or text typed in a worktree meanwhile keeps its folder: named in left_open, without --close-others an error that says the merge is done
 cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash); refused when a program started there meanwhile
 Other:
