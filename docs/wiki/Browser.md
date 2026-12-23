@@ -66,7 +66,7 @@ Press Enter to move focus to the page.
 - The address bar shows the address of the page you see. While a new page is still loading, it keeps the old address, and if the load is cancelled or fails, the old address stays.
 
 - `file:` addresses open only when you or an agent opened them. A local page can follow links to files in the same folder (and its subfolders); a file opened alone (directly in `/`, a top-level folder or your home folder) allows only that exact file. A web page cannot move to or open a `file:` address. Besides `file:`, cozzle navigates only to `http`, `https`, `about:blank` and `about:srcdoc`; `data:` loads only inside a frame and `blob:` inside a frame or from a page of the blob's own site. No app links or other schemes.
-- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. On macOS and Linux, a pop-up opens over its page. See [Pop-ups](#pop-ups).
+- A link or script that opens a new window opens it as a new browser tab in the same workspace, in the background. A setting can open such links in the default browser of the operating system instead. A pop-up opens over its page, not as a tab. See [Pop-ups](#pop-ups).
 
 ## Buttons and keys
 
@@ -110,7 +110,7 @@ Agents use the session you signed in with. The agent guide tells them not to ask
 
 ### Pop-ups
 
-> This works on Linux and on macOS, there in tabs of both engines. It doesn't work yet on Windows: there a pop-up opens as a separate tab without a link to its page, so a sign-in that reports back to that page can fail.
+> This works on macOS, Linux and Windows. On macOS it works in tabs of both engines, the system web view and [Chromium](#chromium-tabs-optional).
 
 A pop-up such as a sign-in window opens over the page that opened it. It works like in a common browser: it can send its result back to that page and close itself.[^popups]
 
@@ -120,9 +120,10 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 |---|---|
 | See which site the pop-up shows | Read the address at its top. It is the pop-up's real address, not one the page made up |
 | Give the pop-up a tab of its own | Click **Open as Tab**, or its tab in the tab bar |
-| Close the pop-up | Click **Close Pop-up**, or press `⌘W` while you're in it |
+| Close the pop-up | Click **Close Pop-up**, or press `⌘W` (Windows and Linux: `Ctrl+Shift+W`) while you're in it |
 
-- `⌘R`, `⌘[` and `⌘]` act on the pop-up while you're in it.
+- `⌘R`, `⌘[` and `⌘]` (Windows and Linux: `Ctrl+Shift+R`, `Ctrl+Shift+[` and `Ctrl+Shift+]`) act on the pop-up while you're in it.
+- On Windows the page hides while a pop-up shows over it, and comes back when the pop-up closes. It keeps running meanwhile.
 - The pop-up hides, moves and closes with the page under it. Once you open it as a tab, it stays when that page closes.
 - A window that a page opens by itself, without a click, only gets a tab in the tab bar. It never covers the page or takes your view.
 - A page can have 5 pop-ups open, windows it opened by itself included, and open 10 new windows in 10 seconds. cozzle refuses more and tells you in Notifications.
@@ -130,7 +131,7 @@ A pop-up such as a sign-in window opens over the page that opened it. It works l
 - Pop-ups stay in cozzle also when **Open new-window links in default browser** is on, because a sign-in has to answer the page that asked.
 - A pop-up over its page isn't restored when you start cozzle again. One you opened as a tab is.
 - On Linux, click a new pop-up before you type in it. A window that a site calls a pop-up without giving it a size or a place opens as a tab there. It keeps its link to the page.
-- On Linux with WebKitGTK older than 2.48, a tab that you open from a link counts as linked to the page with the link. The [rule for agent scripts and saved logins](Security-and-Privacy.md#pages-in-browser-tabs) then covers both tabs: after an agent runs a script in one, cozzle fills no login for that site in the other.
+- On Windows, and on Linux with WebKitGTK older than 2.48, a tab that you open from a link counts as linked to the page with the link. The [rule for agent scripts and saved logins](Security-and-Privacy.md#pages-in-browser-tabs) then covers both tabs: after an agent runs a script in one, cozzle fills no login for that site in the other.
 - Some sites refuse sign-in in any embedded browser. Sign in with another method there.
 
 ### Separate sessions

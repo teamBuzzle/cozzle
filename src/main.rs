@@ -43,7 +43,6 @@ mod browser_session;
 mod browser_design;
 #[cfg(target_os = "macos")]
 mod browser_nav;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod browser_popup;
 #[cfg(target_os = "macos")]
 mod browser_world;

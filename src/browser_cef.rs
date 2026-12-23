@@ -106,7 +106,7 @@ impl Shared {
 
     /// The user opens a link in a new tab, or in the system browser when the setting says so.
     fn open_tab(&self, url: String) {
-        if let Some(notice) = new_window(url, self.external_links.load(Ordering::Relaxed)) {
+        if let Some(notice) = new_window(url, self.external_links.load(Ordering::Relaxed), false) {
             self.send(notice);
         }
     }
@@ -152,6 +152,7 @@ struct Asked {
     url: String,
     size: Option<(f32, f32)>,
     by_user: bool,
+    by_agent: bool,
 }
 
 struct State {
@@ -330,7 +331,8 @@ impl CefPage {
     ) -> Option<(WindowInfo, Client)> {
         let State { shared: opener, page, app_view, .. } = &*self.0;
         // An agent's click is no user gesture to the engine.
-        let by_user = by_user || page.agent_opens_windows();
+        let by_agent = page.agent_opens_windows();
+        let by_user = by_user || by_agent;
         let external_links = opener.external_links.load(Ordering::Relaxed);
         // The engine does not say which frame asked.
         let frame = super::Frame::default();
@@ -347,7 +349,7 @@ impl CefPage {
         let shared = Shared::new(&links, opener.session.clone());
         let client = PageClient::new(shared.clone());
         let page = links.page.clone();
-        let window = Asked { id, opener: opener.clone(), links, url, size, by_user };
+        let window = Asked { id, opener: opener.clone(), links, url, size, by_user, by_agent };
         Self::new(shared, page, app_view.clone(), None, Some(window));
         Some((info, client))
     }
@@ -367,7 +369,7 @@ impl CefPage {
 
     /// The app gives the page of a new window its tab.
     fn show_window(&self, is_linked: bool) {
-        let Some(Asked { opener, links, url, size, by_user, .. }) = self.0.window.take() else { return };
+        let Some(Asked { opener, links, url, size, by_user, by_agent, .. }) = self.0.window.take() else { return };
         let Some(mtm) = objc2::MainThreadMarker::new() else { return };
         if let Some(from) = page(opener.id).filter(|_| is_linked) {
             self.0.page.link_to(&from.0.page);
@@ -375,7 +377,7 @@ impl CefPage {
         let page = MadePage { view: MadeView::Chromium(self.clone()), links, registered: self.register(), size };
         let page = Cell::new(Some(dispatch2::MainThreadBound::new(page, mtm)));
         // When the opener's tab is gone, nobody takes the page, and it closes with its registration.
-        opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, page })).ok();
+        opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, by_agent, page })).ok();
     }
 
     /// Puts the page of a new window into its place in the window, still out of sight.
@@ -564,7 +566,7 @@ impl CefPage {
     }
 
     pub fn eval_in_world(&self, js: &str, world: &'static str) -> smol::channel::Receiver<String> {
-        crate::browser_devtools::eval_in_world(self, Some(&self.0.contexts), js, world)
+        crate::browser_devtools::eval_in_world(self, &self.0.contexts, js, world)
     }
 
     pub fn screenshot(&self, rect: Option<(f64, f64, f64, f64)>) -> Shot {
@@ -1739,11 +1741,11 @@ mod tests {
     #[test]
     fn new_windows_become_tabs_or_go_to_the_system_browser() {
         let web = || "https://a.test/".to_owned();
-        assert!(matches!(new_window(web(), false), Some(Notice::Popup(_))));
-        assert!(matches!(new_window(web(), true), Some(Notice::External(_))));
-        assert!(matches!(new_window("about:blank".into(), true), Some(Notice::Popup(_))));
+        assert!(matches!(new_window(web(), false, false), Some(Notice::Popup(_))));
+        assert!(matches!(new_window(web(), true, false), Some(Notice::External(_))));
+        assert!(matches!(new_window("about:blank".into(), true, false), Some(Notice::Popup(_))));
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
-            assert!(new_window(url.into(), false).is_none(), "{url}");
+            assert!(new_window(url.into(), false, false).is_none(), "{url}");
         }
     }
 

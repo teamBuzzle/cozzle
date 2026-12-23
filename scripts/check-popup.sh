@@ -1,5 +1,6 @@
 #!/bin/sh
-# Checks pop-up windows of the built-in browser in a debug app (macOS and Linux, no screen capture).
+# Checks pop-up windows of the built-in browser in a debug app (macOS and Linux, no screen capture). The `popup_*`
+# cases of scripts/check-ssh-windows.py do it on Windows, in CI.
 #
 #   scripts/check-popup.sh [image folder]
 #     On Linux it clicks with the real pointer, so give it a display of its own with a window manager:

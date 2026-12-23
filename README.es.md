@@ -101,7 +101,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
         <li>Solo tú puedes iniciar una solicitud de llave de acceso, nunca un agente. En macOS hace falta una compilación con el permiso de llaves de acceso de Apple, que las versiones actuales no tienen.</li>
         <li>Cuando un agente necesita que inicies sesión, escribas un código o resuelvas un captcha, la pestaña del navegador lo indica en una barra sobre la página, con los botones Ahora no y Ya está, el icono de la pestaña convertido en una mano y una notificación con sonido.</li>
         <li>Un agente que prueba con otra cuenta abre el sitio en una sesión aparte (<code>browser open --session qa</code>), con sus propias cookies y almacenamiento, así que tus inicios de sesión siguen intactos. La pestaña muestra un icono de cookie, y la barra lateral añade <b>Sesión aparte</b> y el nombre de la sesión.</li>
-        <li>En macOS y Linux, una ventana emergente de inicio de sesión se abre sobre la página que la pidió y le devuelve el resultado, como en un navegador común. Arriba siempre se ve la dirección real, y los agentes la manejan como cualquier otra pestaña.</li>
+        <li>Una ventana emergente de inicio de sesión se abre sobre la página que la pidió y le devuelve el resultado, como en un navegador común. Arriba siempre se ve la dirección real, y los agentes la manejan como cualquier otra pestaña.</li>
         <li>La barra de direcciones abre direcciones y archivos locales, y busca con el motor que elijas. Las descargas van a tu carpeta Descargas.</li>
         <li>Extensiones (macOS 15.4 o posterior, Windows) y scripts de usuario que solo instalas tú, inspector web, zoom, página de inicio, impresión en macOS y diálogos de página como tarjeta en su propia pestaña, para que las demás sigan utilizables.</li>
       </ul>
@@ -367,7 +367,7 @@ En macOS, `scripts/bundle-dev.sh release` compila y abre una `cozzle.app` de des
 
 - **macOS** es la plataforma principal; el equipo desarrolla en ella y la usa a diario.
 - **Linux** (x86_64, aarch64) **y Windows** (x86_64) tienen soporte completo: CI los compila y los prueba con cada push a `main`, en los pull requests y cada semana. Las terminales, los agentes, Git, los archivos, el navegador, **Actualizar ahora** (en su sitio, con firma comprobada), mantener despierto, las notificaciones y los inicios de sesión guardados funcionan igual que en macOS.
-- **Solo en macOS y Windows:** las extensiones del navegador. **Solo en macOS y Linux:** las ventanas emergentes que devuelven el resultado a la página que las abrió. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las terminales que sobreviven a un reinicio requieren Windows 10 versión 1803 o posterior.
+- **Solo en macOS y Windows:** las extensiones del navegador. **Solo en macOS:** la barra de menús y abrir la ventana emergente de la barra de herramientas de una extensión. En Windows, las terminales que sobreviven a un reinicio requieren Windows 10 versión 1803 o posterior.
 - La integración con agentes requiere zsh, bash o sh. La interfaz está en inglés, coreano, japonés, chino simplificado, español, portugués de Brasil, alemán y francés; elige uno en Ajustes → General → Idioma.
 
 Tabla completa: [Platform support](docs/wiki/Platform-Support.md).

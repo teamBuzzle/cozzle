@@ -1,7 +1,7 @@
-# Drives the real app and CLI on Windows against a local OpenSSH server and a local HTTPS site: saved SSH
+# Drives the real app and CLI on Windows against a local OpenSSH server and local sites: saved SSH
 # and SFTP logins with a password and with a key, host keys, the remote file list, copying files, a restart, saved
-# browser logins, page loads, which web views are on screen, and session cookies. Runs only when the code that
-# signs in or shows web views changes, and is not a required check.
+# browser logins, page loads, which web views are on screen, pop-ups, and session cookies. Runs only when the code
+# that signs in or shows web views changes, and is not a required check.
 name: Saved logins on Windows
 
 on:
@@ -14,15 +14,20 @@ on:
       - src/safe_dir.rs
       - src/browser.rs
       - src/browser_data.rs
+      - src/browser_devtools.rs
       - src/browser_loads.rs
+      - src/browser_popup*.rs
       - src/browser_session.rs
+      - src/browser_world_win.rs
       - src/cookie_key.rs
+      - src/linked_pages.rs
       - src/session_cookies.rs
       - src/split.rs
       - src/remote.rs
       - src/remote_fs.rs
       - src/pty_proto.rs
       - scripts/check-ssh-windows.py
+      - tests/fixtures/engines/server.py
       - .github/workflows/ssh-windows.yml
   workflow_dispatch:
 

@@ -157,9 +157,18 @@ impl Loads {
     /// Whether a load runs or is about to start.
     #[cfg(any(target_os = "windows", test))]
     pub fn loading(&self, now: Instant) -> bool {
-        !self.running.is_empty()
-            || self.held.is_some()
-            || self.pending.as_ref().is_some_and(|p| now.duration_since(p.at) < START_WAIT)
+        !self.running.is_empty() || self.is_starting(now)
+    }
+
+    /// Whether another document may show soon. Not while only the pictures of this one still load.
+    #[cfg(any(target_os = "windows", test))]
+    pub fn moving(&self, now: Instant) -> bool {
+        self.running.iter().any(|load| !load.shown) || self.is_starting(now)
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    fn is_starting(&self, now: Instant) -> bool {
+        self.held.is_some() || self.pending.as_ref().is_some_and(|p| now.duration_since(p.at) < START_WAIT)
     }
 }
 
@@ -189,6 +198,21 @@ pub fn webview2_end(success: bool, status: i32, http: i32) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_moves_until_its_new_document_shows() {
+        let (mut loads, now) = (Loads::default(), Instant::now());
+        assert!(!loads.moving(now));
+        loads.request(Some("https://a.test/"), now);
+        assert!(loads.moving(now));
+        loads.started(1, "https://a.test/");
+        assert!(loads.moving(now));
+        loads.shown(1);
+        assert!(!loads.moving(now) && loads.loading(now), "only its pictures are missing");
+        // The page goes on by itself.
+        loads.started(2, "https://b.test/");
+        assert!(loads.moving(now));
+    }
 
     #[test]
     fn a_reload_loads_until_the_web_view_says_it_ended() {

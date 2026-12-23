@@ -379,7 +379,8 @@ pub fn handle_event<D: DevTools>(
     message
 }
 
-fn refresh_top<D: DevTools>(page: &D, contexts: &Rc<RefCell<Contexts>>) -> bool {
+/// Asks for the frames and their addresses. Call it too when the page got another top frame without an event.
+pub fn refresh_top<D: DevTools>(page: &D, contexts: &Rc<RefCell<Contexts>>) -> bool {
     let contexts = contexts.clone();
     page.call("Page.getFrameTree", &json!({}), move |answer| {
         if let Ok(answer) = answer {
@@ -393,17 +394,15 @@ fn refresh_top<D: DevTools>(page: &D, contexts: &Rc<RefCell<Contexts>>) -> bool 
 /// `contexts` makes sure of the world. Context ids are used again by other documents, so without it
 /// a script sent while the page moves to another site could run among that site's own scripts, and
 /// `js` may carry a password.
-/// ponytail: WebView2 (`browser_world_win`) passes None; keep its `Contexts` with the tab to close
-/// that gap there too.
 pub fn eval_in_world<D: DevTools>(
     page: &D,
-    contexts: Option<&Rc<RefCell<Contexts>>>,
+    contexts: &Rc<RefCell<Contexts>>,
     js: &str,
     world: &'static str,
 ) -> smol::channel::Receiver<String> {
     let (sender, receiver) = smol::channel::bounded(1);
     let (view, js, answer) = (page.clone(), js.to_owned(), sender.clone());
-    let contexts = contexts.cloned();
+    let contexts = contexts.clone();
     let started = page.call("Page.getFrameTree", &json!({}), move |tree| {
         match tree.ok().as_deref().and_then(top_frame) {
             Some(frame) => eval_in_frame(&view, contexts, &frame, world, js, answer),
@@ -475,7 +474,7 @@ fn reply(answer: &smol::channel::Sender<String>, text: String) {
 
 fn eval_in_frame<D: DevTools>(
     page: &D,
-    contexts: Option<Rc<RefCell<Contexts>>>,
+    contexts: Rc<RefCell<Contexts>>,
     frame: &str,
     world: &str,
     js: String,
@@ -490,12 +489,9 @@ fn eval_in_frame<D: DevTools>(
             return reply(&answer, failure("the script world is not available"));
         };
         let mut params = json!({ "expression": js, "returnByValue": true });
-        match &contexts {
-            None => params["contextId"] = id.into(),
-            Some(contexts) => match contexts.borrow().unique_id(id, world, &frame) {
-                Some(unique) => params["uniqueContextId"] = unique.into(),
-                None => return reply(&answer, failure("the page changed before the script could run")),
-            },
+        match contexts.borrow().unique_id(id, world, &frame) {
+            Some(unique) => params["uniqueContextId"] = unique.into(),
+            None => return reply(&answer, failure("the page changed before the script could run")),
         }
         let failed = answer.clone();
         let started = view.call("Runtime.evaluate", &params, move |result| {
@@ -723,20 +719,10 @@ mod tests {
     }
 
     #[test]
-    fn scripts_run_in_the_top_frame_of_the_named_world() {
-        let page = FakePage::default();
-        assert_eq!(eval_in_world(&page, None, "1", LOGIN_WORLD).try_recv().unwrap(), "hi");
-        let calls = page.0.borrow();
-        assert_eq!(calls[1].1["frameId"], "TOP");
-        assert_eq!(calls[1].1["worldName"], world_name(LOGIN_WORLD));
-        assert_eq!(calls[2].1["contextId"], 7);
-    }
-
-    #[test]
-    fn a_script_for_a_known_world_runs_only_in_that_context() {
+    fn a_script_runs_only_in_the_named_world_of_the_top_frame() {
         let contexts = Contexts::shared();
         let page = FakePage::default();
-        let run = || eval_in_world(&page, Some(&contexts), "secret", LOGIN_WORLD).try_recv().unwrap();
+        let run = || eval_in_world(&page, &contexts, "secret", LOGIN_WORLD).try_recv().unwrap();
         let context = |world: &str, kind: &str, frame: &str| {
             let aux = json!({ "isDefault": kind == "default", "type": kind, "frameId": frame });
             let context = json!({ "id": 7, "uniqueId": "u7", "name": world, "auxData": aux });
@@ -751,6 +737,8 @@ mod tests {
         context(world_name(LOGIN_WORLD), "isolated", "TOP");
         assert_eq!(run(), "hi");
         let calls = page.0.borrow();
+        assert_eq!(calls[1].1["frameId"], "TOP");
+        assert_eq!(calls[1].1["worldName"], world_name(LOGIN_WORLD));
         let (_, sent) = calls.last().unwrap();
         assert_eq!(sent["uniqueContextId"], "u7");
         assert!(sent.get("contextId").is_none());

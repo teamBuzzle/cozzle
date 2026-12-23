@@ -10,9 +10,6 @@
 //! login is filled while a script runs in a linked page, and with a login on record no script starts in a page that
 //! is opening a document.
 
-// WebView2 does not link pages yet.
-#![cfg_attr(target_os = "windows", allow(dead_code))]
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -31,6 +28,8 @@ const MOVE_STARTS: Duration = Duration::from_secs(1);
 
 /// A new window this soon after an agent's action in the page counts as opened by the agent.
 const AGENT_WINDOW: Duration = Duration::from_secs(3);
+/// The most that `AGENT_WINDOW` grows by, however long the page waits for its windows.
+const MAX_WAITED: Duration = Duration::from_secs(10);
 
 /// The host of a site. None when nothing tells it: a blank page has the origin of whoever wrote it.
 type Site = Option<String>;
@@ -103,6 +102,25 @@ pub struct Engine {
     pub mark_agent: Box<dyn Fn(bool)>,
 }
 
+/// What an agent last did in a page that can open a window.
+#[derive(Clone, Copy)]
+struct AgentAct {
+    at: Instant,
+    /// How long the page has stood still since then.
+    waited: Duration,
+}
+
+impl AgentAct {
+    #[cfg(any(target_os = "windows", test))]
+    fn waited(self, from: Instant, to: Instant) -> Self {
+        Self { waited: self.waited + to.saturating_duration_since(from.max(self.at)), ..self }
+    }
+
+    fn opens_windows(self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < AGENT_WINDOW + self.waited.min(MAX_WAITED)
+    }
+}
+
 /// One browser page.
 #[derive(Default)]
 pub struct Page {
@@ -122,8 +140,7 @@ pub struct Page {
     is_ended: Cell<bool>,
     /// When the engine last allowed a move that has not opened a document yet.
     move_allowed: Cell<Option<Instant>>,
-    /// When an agent last did something here that can open a window.
-    agent_acted: Cell<Option<Instant>>,
+    agent_acted: Cell<Option<AgentAct>>,
     /// The engine allowed a move back or forward since the last document.
     asked_history: Cell<bool>,
 }
@@ -279,12 +296,20 @@ impl Page {
 
     /// An agent is about to act in the page, which can open a window.
     pub fn expect_agent_window(&self) {
-        self.agent_acted.set(Some(Instant::now()));
+        self.agent_acted.set(Some(AgentAct { at: Instant::now(), waited: Duration::ZERO }));
+    }
+
+    /// The page stood still since `asked`, when it asked for a window, and goes on now. That time does not count for
+    /// an agent's action before it. The action does not start again either, or a page that opens one window after the
+    /// other would pass for the agent as long as it likes.
+    #[cfg(any(target_os = "windows", test))]
+    pub fn waited_for_window(&self, asked: Instant) {
+        self.agent_acted.set(self.agent_acted.get().map(|act| act.waited(asked, Instant::now())));
     }
 
     /// Whether a window that opens now is an agent's doing.
     pub fn agent_opens_windows(&self) -> bool {
-        self.agent_acted.get().is_some_and(|at| at.elapsed() < AGENT_WINDOW)
+        self.agent_acted.get().is_some_and(|act| act.opens_windows(Instant::now()))
     }
 
     /// Whether the page may lead to one more window now; counts it when it may.
@@ -494,6 +519,38 @@ mod tests {
         assert!(page.may_open(true));
         late.set_counted(true);
         assert!(!page.may_open(true), "it turned out to be a pop-up");
+    }
+
+    #[test]
+    fn windows_in_a_row_do_not_keep_the_time_of_an_agent_going() {
+        // How long the agent's action counts in a page that opens a window every `runs` and waits `waits` for each.
+        let counts_for = |runs: Duration, waits: Duration| {
+            let start = Instant::now();
+            let (mut act, mut now) = (AgentAct { at: start, waited: Duration::ZERO }, start);
+            while act.opens_windows(now) {
+                now += runs;
+                act = act.waited(now, now + waits);
+                now += waits;
+                assert!(now - start < Duration::from_secs(60), "it never ends");
+            }
+            now - start
+        };
+        let ms = Duration::from_millis;
+        assert_eq!(counts_for(ms(100), ms(0)), AGENT_WINDOW);
+        assert_eq!(counts_for(ms(1000), ms(500)), AGENT_WINDOW + ms(1500), "the page ran for its 3 seconds");
+        assert!(counts_for(ms(1), ms(1000)) <= AGENT_WINDOW + MAX_WAITED + ms(1001), "it hardly runs in between");
+
+        // An action while the page waits has its whole time once the page goes on.
+        let start = Instant::now();
+        let act = AgentAct { at: start + ms(400), waited: Duration::ZERO }.waited(start, start + ms(1000));
+        assert!(act.opens_windows(start + ms(1000) + AGENT_WINDOW - ms(1)));
+        assert!(!act.opens_windows(start + ms(1000) + AGENT_WINDOW));
+
+        let page = Page::new();
+        page.waited_for_window(start);
+        assert!(!page.agent_opens_windows(), "no agent acted");
+        page.expect_agent_window();
+        assert!(page.agent_opens_windows());
     }
 
     #[test]

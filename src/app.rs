@@ -5186,8 +5186,6 @@ impl CozzleApp {
             return None;
         }
         let is_linked = page.is_some();
-        // Windows makes no linked pages. Newer compilers see that the first arm never runs there.
-        #[cfg_attr(target_os = "windows", allow(unreachable_code))]
         let made = match page {
             Some(page) => Browser::adopt(page, &settings, window, cx),
             None => Browser::open(&settings, tab.browser_session.as_deref(), window, cx),
