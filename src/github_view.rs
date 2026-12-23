@@ -33,6 +33,8 @@ struct Entry {
     branch: String,
     /// The remote and GitHub repository. None before the first look or when the remote is not GitHub.
     target: Option<(String, gh::Slug)>,
+    /// The repository it belongs to, or itself when it is no worktree. Known together with `target`.
+    origin: Option<PathBuf>,
     status: Option<Result<gh::Status, String>>,
     last: Option<Instant>,
     busy: bool,
@@ -52,6 +54,7 @@ impl Entry {
         Self {
             branch,
             target: None,
+            origin: None,
             status: None,
             last: None,
             busy: false,
@@ -236,7 +239,8 @@ impl CozzleApp {
                 .background_spawn(async move {
                     let (remote, slug) = gh::resolve(&root, &b)?;
                     let status = gh::fetch_status(&slug, &b);
-                    Some((remote, slug, status))
+                    let origin = worktree::origin_for(&root).unwrap_or(root);
+                    Some((remote, slug, origin, status))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -245,12 +249,13 @@ impl CozzleApp {
                 };
                 e.busy = false;
                 match found {
-                    Some((remote, slug, status)) => {
+                    Some((remote, slug, origin, status)) => {
                         e.target = Some((remote, slug));
+                        e.origin = Some(origin);
                         e.etag = None;
                         e.status = Some(status);
                     }
-                    None => (e.target, e.status) = (None, None),
+                    None => (e.target, e.origin, e.status) = (None, None, None),
                 }
                 cx.notify();
             })
@@ -1021,15 +1026,17 @@ impl CozzleApp {
         self.github_tick(cx);
     }
 
-    /// The repository the Issues list is for: the shortcut target or the workspace's first repository.
+    /// The repository the Issues list is for: the shortcut target or the workspace's first repository. Drawing asks
+    /// for it, so it is what the last refresh found (`github_fetch`).
     fn issues_repo(&self) -> Option<(PathBuf, gh::Slug)> {
         let ws = &self.workspaces[self.active_workspace];
         let path = self
             .shortcut_target
             .clone()
             .or_else(|| ws.repos.first().map(|r| r.path.clone()))?;
-        let (_, slug) = self.github.prs.get(&path)?.target.clone()?;
-        Some((worktree::origin_for(&path).unwrap_or(path), slug))
+        let entry = self.github.prs.get(&path)?;
+        let (_, slug) = entry.target.clone()?;
+        Some((entry.origin.clone()?, slug))
     }
 
     fn fetch_issues(&mut self, cx: &mut Context<Self>) {

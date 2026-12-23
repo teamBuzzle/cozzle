@@ -413,6 +413,24 @@ fn the_issues_list_reads_open_issues_and_filters_mine(cx: &mut TestAppContext) {
     assert!(asked[1].contains(&"@me".to_owned()) && asked[1].contains(&"--search=crash".to_owned()), "{asked:?}");
 }
 
+/// The panel is drawn often, so drawing goes by what the last refresh found, here for a worktree.
+#[gpui_kit::test]
+fn drawing_the_issues_asks_git_for_nothing(cx: &mut TestAppContext) {
+    let repo = repo("gh-draw");
+    let side = repo.work.with_file_name("side");
+    repo.git(&["worktree", "add", "-q", "-b", "side", side.to_str().expect("utf-8")]);
+    let _fake = FakeCli::new("gh-draw", json!({"rules": [rule(&["graphql"], status_text_none())]}));
+    let app = test_ui::open_app(cx, &[&side]);
+    app.dispatch(cx, ShowSourceControl);
+    app.act(cx, |a, _, cx| a.github_tick(cx));
+    // Git finds no repository there any more.
+    std::fs::rename(side.join(".git"), side.join("gone")).expect("renames");
+    app.act(cx, |a, _, cx| {
+        assert_eq!(a.issues_repo().map(|(origin, _)| origin), Some(repo.work.clone()));
+        assert!(a.render_issues(cx).is_some());
+    });
+}
+
 #[gpui_kit::test]
 fn an_issue_list_error_is_kept_for_the_panel(cx: &mut TestAppContext) {
     let repo = repo("gh-issues-err");
