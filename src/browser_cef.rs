@@ -1372,6 +1372,13 @@ fn load_error(reason: &str, url: &str) -> String {
     format!("{what} ({reason}, {url})")
 }
 
+/// Whether the engine made up the title of a page that has none: from the address, or for a local file from its name.
+/// A tab has its own way to show that.
+fn is_address(title: &str, address: &str) -> bool {
+    let Some(before) = address.strip_suffix(title) else { return false };
+    matches!(before, "" | "http://") || before.starts_with("file://") && before.ends_with('/')
+}
+
 wrap_display_handler! {
     struct PageDisplay {
         shared: Arc<Shared>,
@@ -1393,10 +1400,7 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = text(title);
             let address = page(self.shared.id).map(|page| page.url()).unwrap_or_default();
-            // For a page without a title the engine gives the address; a tab has its own way to
-            // show that.
-            let is_address = !title.is_empty() && address.ends_with(&title);
-            self.shared.send(Notice::Title(if is_address { String::new() } else { title }));
+            self.shared.send(Notice::Title(if is_address(&title, &address) { String::new() } else { title }));
         }
 
         fn on_console_message(
@@ -1723,6 +1727,21 @@ mod tests {
         assert!(matches!(new_window("about:blank".into(), true, false), Some(Notice::Popup(_))));
         for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "chrome://version"] {
             assert!(new_window(url.into(), false, false).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_not_taken_for_the_address() {
+        for (title, address) in [
+            ("127.0.0.1:3000/menu", "http://127.0.0.1:3000/menu"),
+            ("https://a.test/menu", "https://a.test/menu"),
+            ("page.html", "file:///Users/me/page.html"),
+            ("about:blank", "about:blank"),
+        ] {
+            assert!(is_address(title, address), "{title}");
+        }
+        for (title, address) in [("menu", "http://127.0.0.1:3000/menu"), ("docs", "https://a.test/docs"), ("", "https://a.test/")] {
+            assert!(!is_address(title, address), "{title:?}");
         }
     }
 
