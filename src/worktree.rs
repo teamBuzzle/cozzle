@@ -465,17 +465,17 @@ fn remove_with(
     Ok(true)
 }
 
-/// 병합 결과.
+/// What became of a merge.
 #[derive(Debug, PartialEq)]
 pub enum Merged {
-    /// 병합하고 worktree를 떼어 냈다. 브랜치를 지웠으면 true.
-    Done { branch: String, deleted: bool },
-    /// 충돌로 멈췄다. 원래 저장소에서 풀어야 한다.
-    Conflict { origin: PathBuf },
+    /// `branch` is merged. The worktree is still there: `close_merged` closes it.
+    Done { branch: String },
+    /// It stopped on conflicts, which the user resolves in the repository.
+    Conflict,
 }
 
-/// worktree의 브랜치를 원래 저장소의 지금 브랜치로 병합하고, 되면 worktree를 떼고 브랜치를
-/// `branch -d`(병합된 것만)로 지운다. 커밋하지 않은 변경이 있으면 시작하지 않는다.
+/// Merges the worktree's branch into the branch checked out in its repository. Does not start with uncommitted
+/// changes, and closes nothing.
 pub fn merge(worktree: &Path) -> Result<Merged, String> {
     let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
     let branch = match ws_git::head_branch(worktree) {
@@ -488,7 +488,7 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
     let (result, _) = crate::conflicts::run(&origin, &Op::Merge(branch.clone()));
     if let Err(error) = result {
         return if crate::conflicts::load(&origin).active() {
-            Ok(Merged::Conflict { origin })
+            Ok(Merged::Conflict)
         } else {
             Err(error)
         };
@@ -497,51 +497,35 @@ pub fn merge(worktree: &Path) -> Result<Merged, String> {
     if !git_ops::merged(&origin, &format!("refs/heads/{branch}")) {
         return Err(tr("worktree.error.unfinished").into());
     }
-    remove(worktree, false).map_err(|error| tr_args("worktree.error.kept", &[("error", &error)]))?;
-    let deleted = git_ops::run(
-        &origin,
-        &Op::DeleteBranch {
-            name: branch.clone(),
-            force: false,
-        },
-    )
-    .is_ok();
-    Ok(Merged::Done { branch, deleted })
+    Ok(Merged::Done { branch })
 }
 
-/// What `merge_and_close_others` did with the other worktrees of the fan-out.
-#[derive(Debug, Default, PartialEq)]
-pub struct Others {
-    /// Removed worktrees (their branches stay).
-    pub closed: Vec<PathBuf>,
-    /// Left open because they have uncommitted changes or unsaved commits and `discard` was off.
-    pub dirty: Vec<PathBuf>,
-}
-
-/// Merges `worktree` like `merge`; only when that is done, closes the other worktrees of its fan-out
-/// like Close Worktree: clean ones are removed, ones with uncommitted changes go to the Trash only with
-/// `discard`. Siblings are read before the merge, because deleting the branch drops its fan-out record.
-/// `only`: closes no others than these; the rest count as `dirty`.
-pub fn merge_and_close_others(
-    worktree: &Path,
-    discard: bool,
-    only: Option<&[PathBuf]>,
-) -> Result<(Merged, Others), String> {
-    let others = siblings(worktree);
-    let merged = merge(worktree)?;
-    let mut done = Others::default();
-    if matches!(merged, Merged::Done { .. }) {
-        for other in others {
-            let may_close = only.is_none_or(|only| only.contains(&other.path));
-            let holds_work = changes(&other.path) != Some(0) || unsaved(&other.path) != Some(0);
-            if !may_close || holds_work && !discard {
-                done.dirty.push(other.path);
-            } else if remove(&other.path, discard).is_ok() {
-                done.closed.push(other.path);
-            }
-        }
+/// Closes the worktree whose `branch` was merged, and deletes the branch with `branch -d` (merged ones only). True
+/// when that worked. The merge runs hooks and time passes after it, so a worktree that left the branch or has
+/// commits by now that were not merged stays.
+pub fn close_merged(worktree: &Path, branch: &str) -> Result<bool, String> {
+    let origin = origin_of(worktree).ok_or_else(|| tr("worktree.error.not_worktree"))?;
+    let is_on_branch = ws_git::head_branch(worktree) == Some((branch.to_owned(), false));
+    if !is_on_branch || !git_ops::merged(&origin, &format!("refs/heads/{branch}")) {
+        return Err(tr("worktree.error.changed").into());
     }
-    Ok((merged, done))
+    remove(worktree, false)?;
+    let delete = Op::DeleteBranch { name: branch.to_owned(), force: false };
+    Ok(git_ops::run(&origin, &delete).is_ok())
+}
+
+/// Closes another worktree of a merged one's fan-out like Close Worktree. One with uncommitted changes or unsaved
+/// commits goes to the Trash with `discard`, and stays without. `seen`: the commit HEAD was on before the merge.
+/// Nobody decided about a later one, which can be on no branch, so it stays then in any case.
+pub fn close_other(worktree: &Path, seen: Option<&str>, discard: bool) -> Result<(), String> {
+    if head(worktree).as_deref() != seen {
+        return Err(tr("worktree.error.changed").into());
+    }
+    let holds_work = changes(worktree) != Some(0) || unsaved(worktree) != Some(0);
+    if holds_work && !discard {
+        return Err(tr("worktree.error.dirty").into());
+    }
+    remove(worktree, discard).map(|_| ())
 }
 
 #[cfg(test)]
@@ -708,6 +692,26 @@ mod tests {
         assert_eq!(changes(&away), Some(0), "it is still a worktree");
     }
 
+    /// A program can leave the branch while the hooks of the merge run, or commit right after it.
+    #[test]
+    fn a_merged_worktree_with_new_commits_stays() {
+        let repo = crate::app::test_ui::Repo::new("wt-moved-on");
+        repo.commit("a.txt", "a\n", "first");
+        for leaves in [true, false] {
+            let name = if leaves { "leaves" } else { "goes-on" };
+            let (dir, _) = add_in(&repo.work, Some(name), None).expect("makes");
+            git(&dir, &["commit", "-q", "--allow-empty", "-m", "work"]);
+            assert_eq!(merge(&dir), Ok(Merged::Done { branch: name.into() }));
+            if leaves {
+                git(&dir, &["switch", "-q", "--detach"]);
+            }
+            git(&dir, &["commit", "-q", "--allow-empty", "-m", "late"]);
+            let last = head(&dir);
+            assert_eq!(close_merged(&dir, name), Err(tr("worktree.error.changed").into()), "{name}");
+            assert_eq!(head(&dir), last, "{name}");
+        }
+    }
+
     #[test]
     fn ignored_and_hidden_files_are_not_deleted_for_good() {
         let repo = crate::app::test_ui::Repo::new("wt-ignored");
@@ -734,8 +738,8 @@ mod tests {
         let never = |_: &Path, _: &Path| -> Result<(), String> { panic!("not moved") };
         git(&repo.work, &["worktree", "lock", &dir.to_string_lossy()]);
         assert_eq!(remove_with(&dir, true, never), Err(tr("worktree.error.locked").into()));
-        let kept = merge(&dir).expect_err("stays");
-        assert_eq!(kept, tr_args("worktree.error.kept", &[("error", &tr("worktree.error.locked"))]));
+        assert_eq!(merge(&dir), Ok(Merged::Done { branch: "kept".into() }));
+        assert_eq!(close_merged(&dir, "kept"), Err(tr("worktree.error.locked").into()));
         git(&repo.work, &["worktree", "unlock", &dir.to_string_lossy()]);
         fs::create_dir(git_dir.join("modules")).expect("makes");
         assert_eq!(remove_with(&dir, true, never), Err(tr("worktree.error.submodules").into()));
@@ -788,13 +792,9 @@ mod tests {
         assert!(remove(&dir, false).is_err());
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-q", "-m", "b"]);
-        assert_eq!(
-            merge(&dir).unwrap(),
-            Merged::Done {
-                branch: "agent-1".into(),
-                deleted: true
-            }
-        );
+        assert_eq!(merge(&dir).unwrap(), Merged::Done { branch: "agent-1".into() });
+        assert!(dir.exists(), "merging closes nothing");
+        assert_eq!(close_merged(&dir, "agent-1"), Ok(true), "the branch is deleted too");
         assert!(origin.join("b.txt").is_file());
         assert!(!dir.exists());
 
@@ -810,12 +810,7 @@ mod tests {
         git(&third, &["commit", "-qam", "x"]);
         fs::write(origin.join("a.txt"), "y\n").unwrap();
         git(&origin, &["commit", "-qam", "y"]);
-        assert_eq!(
-            merge(&third).unwrap(),
-            Merged::Conflict {
-                origin: origin.clone()
-            }
-        );
+        assert_eq!(merge(&third).unwrap(), Merged::Conflict);
         assert!(third.exists());
         fs::remove_dir_all(&base).unwrap();
     }
@@ -888,13 +883,13 @@ mod tests {
         assert_eq!(fs::read_to_string(three.join("a.txt")).unwrap(), "one\n");
         git(&three, &["checkout", "-q", "--", "a.txt"]);
 
-        // Merge one; the clean sibling closes, the dirty one stays, the other fan-out is untouched.
+        // Merge one; the clean sibling closes, the dirty one stays.
         git(&one, &["add", "."]);
         git(&one, &["commit", "-qm", "b"]);
-        let (merged, others) = merge_and_close_others(&one, false, None).unwrap();
-        assert!(matches!(merged, Merged::Done { .. }));
-        assert_eq!(others.closed, vec![three.clone()]);
-        assert_eq!(others.dirty, vec![two.clone()]);
+        assert_eq!(merge(&one).unwrap(), Merged::Done { branch: b1.clone() });
+        assert_eq!(close_merged(&one, &b1), Ok(true));
+        assert_eq!(close_other(&three, head(&three).as_deref(), false), Ok(()));
+        assert!(close_other(&two, head(&two).as_deref(), false).is_err(), "it has changes");
         assert!(!one.exists() && !three.exists() && two.exists() && alone.exists());
         assert!(origin.join("b.txt").is_file());
         // A folder git cannot read is unknown, not clean.

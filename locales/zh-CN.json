@@ -1311,6 +1311,8 @@
   "worktree.error.stopped": "变基或 bisect 尚未结束。请先完成或中止。",
   "worktree.error.kept": "已合并，但保留了 worktree：{error}",
   "worktree.error.unfinished": "Git 未完成合并。已保留 worktree。",
+  "worktree.error.changed": "其间检出的分支已改变。请检查后重试。",
+  "worktree.error.unsaved": "“{name}”有未存储的更改。请先存储或关闭。",
   "worktree.error.detached": "worktree 没有检出分支",
   "worktree.error.no_repo": "不是 Git 仓库",
   "worktree.menu.fanout": "用多个智能体尝试…",

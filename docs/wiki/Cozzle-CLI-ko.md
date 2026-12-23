@@ -104,7 +104,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - `tab status`는 탭 항목에 더해 `program`(셸 앞에서 도는 명령, 프롬프트면 null), `agent`(Claude Code, Codex 등 아는 에이전트), `agent_state`(에이전트가 알린 상태: working, blocked, idle…), `input`(`allowed`, `ask`, 조직 정책이 막으면 `blocked`, 에이전트가 사용자의 답을 기다리면 `waiting`)을 줘요. 프로그램이 끝나면 탭이 닫히므로 종료 코드는 없어요. macOS의 터미널 탭은 `input_method`도 줘요. 키를 받는 뷰, 고른 입력 소스, 입력 소스를 막는 제한이 들어 있어요.
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
-- `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. `workspace close`, `worktree merge`(`--close-others` 포함), `worktree remove`가 닫을 탭도 모두 같은 규칙으로 먼저 확인해요. 하나라도 거절되면 아무것도 바뀌지 않아요. `worktree merge`와 `worktree remove`는 닫을 편집 탭에 저장하지 않은 편집이 있으면 `--yes`를 줘도 거절해요. `workspace close`는 대신 저장할지 묻는 창을 띄워요. 에이전트가 띄운 다른 에이전트가 연 탭은 처음 띄운 에이전트가 연 탭으로 쳐요. 프롬프트에서 기다리는 그 탭의 원래 셸만 쉬는 것으로 봐요. 스크립트를 돌리는 셸은 프로그램으로 봐요. Windows에서는 cozzle이 이를 가려내지 못해서, 에이전트가 열지 않은 탭은 늘 프로그램이 도는 것으로 봐요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
+- `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. `workspace close`, `worktree merge`(`--close-others` 포함), `worktree remove`가 닫을 탭도 모두 같은 규칙으로 먼저 확인해요. 하나라도 거절되면 아무것도 바뀌지 않아요. worktree 명령은 폴더를 지우기 바로 전에 다시 확인해요. 그사이 프로그램이 시작됐거나 글을 입력한 폴더는 남겨요. 이때 `worktree remove`는 실패해요. `worktree merge`는 이미 병합한 뒤라서 그 이유를 알리며 실패하고, `--close-others`를 주면 `left_open`에 그 worktree를 적어요. `worktree merge`와 `worktree remove`는 닫을 편집 탭에 저장하지 않은 편집이 있으면 `--yes`를 줘도 거절해요. `workspace close`는 대신 저장할지 묻는 창을 띄워요. 에이전트가 띄운 다른 에이전트가 연 탭은 처음 띄운 에이전트가 연 탭으로 쳐요. 프롬프트에서 기다리는 그 탭의 원래 셸만 쉬는 것으로 봐요. 스크립트를 돌리는 셸은 프로그램으로 봐요. Windows에서는 cozzle이 이를 가려내지 못해서, 에이전트가 열지 않은 탭은 늘 프로그램이 도는 것으로 봐요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
 - 명령을 부른 탭(`self`나 그 id)에 에이전트 같은 프로그램이 돌고 있으면 `tab close`를 거절해요. 에이전트가 실수로 자기 세션을 끝내지 않게 해요. 셸 프롬프트에서는 닫혀요(Windows 제외).
 - `tab new`는 탭 id를 `id:`와 `tab:`으로 출력해요. `browser open`은 `tab:`으로 출력해요.
 
@@ -202,7 +202,7 @@ cozzle worktree remove <브랜치|self> [--yes] # self: 이 worktree. worktree�
 - `diff`는 worktree가 만들어진 브랜치에서 갈라진 뒤(`git merge-base`)의 변경을 커밋한 것과 안 한 것 모두 보이고, 새 파일은 `?? <경로>`로 덧붙여요. `--stat`은 요약만.
 - `compare`는 준 브랜치들의 worktree를 나란히 열어요. 브랜치를 안 주면 부른 worktree와 같은 실행의 다른 worktree들.
 - `take`는 그 worktree의 `<경로>`(저장소 맨 위 기준) 파일을 부른 워크스페이스의 체크아웃으로 복사해요. worktree 밖 경로, `.git`, 심볼릭 링크, 체크아웃에서 커밋 안 한 변경이 있는 파일은 하지 않아요.
-- `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫아요(브랜치는 남아요). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보내요.
+- `merge --close-others`는 `merge`처럼 병합한 뒤 같은 실행의 다른 worktree를 닫아요(브랜치는 남아요). 커밋 안 한 변경이 있는 것은 열어 두고 사용자에게 묻고, `--yes`면 휴지통으로 보내요. 답의 `closed`에는 닫은 것, `left_open`에는 아직 열려 있는 것이 있어요. 병합하는 동안 프로그램이 시작됐거나 글을 입력했거나 커밋이 생긴 worktree, Git이나 휴지통이 받지 않은 worktree도 `left_open`에 들어가요. 병합한 worktree가 들어갈 때도 있어요.
 
 ## GitHub
 
