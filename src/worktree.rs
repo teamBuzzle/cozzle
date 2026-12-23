@@ -5,6 +5,7 @@
 //! 읽기만 하는 질문은 `quiet_git`으로 한다. 강제 옵션(`--force`, `-D`, `reset --hard`)은 쓰지 않는다.
 //! 커밋하지 않은 변경이 있는 worktree는 지우지 않고 휴지통으로 보낸다.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -236,13 +237,28 @@ pub fn group_of(origin: &Path, branch: &str) -> Option<String> {
     config_get(origin, branch, GROUP_KEY)
 }
 
-/// Worktrees of the repository that came from a fan-out, with their group.
+/// Worktrees of the repository that came from a fan-out, with their group. Asked every few seconds while a
+/// worktree is open, so one git process reads the groups of all branches.
 pub fn fanout_list(origin: &Path) -> Vec<(Entry, String)> {
+    let pattern = format!(r"^branch\..*\.{GROUP_KEY}$");
+    let groups = ask(origin, &["config", "-z", "--get-regexp", &pattern]).unwrap_or_default();
+    let groups = parse_groups(&groups);
     list(origin)
         .into_iter()
         .filter_map(|e| {
-            let group = group_of(origin, e.branch.as_deref()?)?;
-            Some((e, group))
+            let group = groups.get(e.branch.as_deref()?).filter(|group| !group.is_empty())?;
+            Some((e, (*group).to_owned()))
+        })
+        .collect()
+}
+
+/// The group of each branch in the output of `git config -z --get-regexp`: `<key>\n<value>\0`. The last one counts.
+fn parse_groups(text: &str) -> HashMap<&str, &str> {
+    text.split('\0')
+        .filter_map(|entry| {
+            let (key, group) = entry.split_once('\n')?;
+            let branch = key.strip_prefix("branch.")?.strip_suffix(GROUP_KEY)?.strip_suffix('.')?;
+            Some((branch, group.trim()))
         })
         .collect()
 }
@@ -657,6 +673,13 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).expect("there"), "saved again\n");
         copy_over(&source, &target, stamp(&target), "a.txt").expect("nothing changed");
         assert_eq!(fs::read_to_string(&target).expect("there"), "theirs\n");
+    }
+
+    #[test]
+    fn reads_the_group_of_each_branch() {
+        let text = "branch.agent-1.cozzlefanout\nf1\0branch.v1.2/Fix.cozzlefanout\nf1\0branch.agent-1.cozzlefanout\nf2\0";
+        assert_eq!(parse_groups(text), HashMap::from([("agent-1", "f2"), ("v1.2/Fix", "f1")]));
+        assert!(parse_groups("").is_empty());
     }
 
     #[test]
