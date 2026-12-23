@@ -407,7 +407,7 @@ fi
 no_layer() { grep -c "no layer was ready" "$tmp/app.log" || true; }
 for round in 1 2 3 4 5; do
   if [ -n "${CHECK_CHROMIUM:-}" ]; then
-    until_state ".engine_spare_layers >= 5" "u: layers wait for the next tabs, round $round"
+    until_state ".engine_spare_layers >= 10" "u: layers wait for the next tabs, round $round"
     before=$(no_layer)
   fi
   opening=
@@ -429,6 +429,20 @@ for round in 1 2 3 4 5; do
     [ "$(no_layer)" = "$before" ] && ok "u: each found its layer ready" || fail "u: a layer was made while tabs came"
   fi
 done
+if [ -n "${CHECK_CHROMIUM:-}" ]; then
+  # Plain windows are not limited like pop-ups, so one click can open more of them, and each needs a layer.
+  page=$(new_page --focus)
+  until_state ".engine_spare_layers >= 10" "u: layers wait for the windows of a page"
+  before=$(no_layer)
+  plain="[.tabs[] | select(.id > $page and ((.page.url // \"\") | contains(\"plain\"))) | .id]"
+  cli browser eval 'for (let i = 0; i < 6; i++) open("/child?plain" + i, "plain" + i); 1' --tab "$page" > /dev/null
+  until_state "$plain | length == 6" "u: a page opens six plain windows at once"
+  [ "$(no_layer)" = "$before" ] && ok "u: each found its layer ready" || fail "u: a layer was made while windows came"
+  for tab in $(jq -r "$plain | .[]" "$tmp/out/state.json"); do cli tab close "$tab" > /dev/null; done
+  until_state "$plain | length == 0" "u: and all six close"
+  cli tab close "$page" > /dev/null
+  gone "$page" "u: so does their page"
+fi
 
 # (r) cozzle's own script reaches the app from the first document of a window, here with a press on the page.
 press_in() {
@@ -580,7 +594,7 @@ until_state "any(.tabs[]; .id > $page and .shown and .page.panel and (.page.url 
 # (t) The frame hears of the click and opens a window by itself. The click is still there for the page.
 page=$(cli browser open "$shop?framed" --new --focus | sed -n 's/^tab: //p' | head -1)
 until_state "tab($page).shown and native($page).hidden == false" "t: the page is drawn"
-cli browser eval 'document.onmousedown = () => { document.querySelector("iframe").contentWindow.postMessage("open", "*"); setTimeout(() => open("/child?own", "own", "width=300,height=300"), 3500); }; 1' --tab "$page" > /dev/null
+cli browser eval 'document.onmousedown = () => { document.querySelector("iframe").contentWindow.postMessage("open", "*"); setTimeout(() => open("/child?own", "own", "width=300,height=300"), 2500); }; 1' --tab "$page" > /dev/null
 at=$(button_spot) # Also waits until the agent's time is over.
 beside=$(free_corner)
 send "os-down $beside" "os-up $beside" "page-keyboard $beside"

@@ -1776,7 +1776,7 @@ impl Browser {
             }
             #[cfg(chromium)]
             MadeView::Chromium(page) => {
-                if let Err(error) = keep_focus(None, || page.move_to(window, cx)) {
+                if let Err(error) = keep_focus(None, || page.move_to(size.is_some(), window, cx)) {
                     page.close();
                     return Err(wry::Error::Io(std::io::Error::other(error)));
                 }

@@ -380,11 +380,12 @@ impl CefPage {
         opener.notices.try_send(Notice::Popup(NewWindow { url, size, by_user, by_agent, page })).ok();
     }
 
-    /// Puts the page of a new window into its place in the window, still out of sight.
-    pub fn move_to(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
-        let surface = Surface::new(true, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
-        let parent = surface.parent()?.cast::<NSView>();
+    /// Puts the page of a new window into its place in the window, still out of sight: `on_top` for a pop-up, which
+    /// shows over its opener.
+    pub fn move_to(&self, on_top: bool, window: &mut Window, cx: &mut App) -> Result<(), String> {
         let view = self.view().ok_or("the page closed")?;
+        let surface = Surface::new(on_top, window, cx).map_err(|e| format!("no place for the page: {e:#}"))?;
+        let parent = surface.parent()?.cast::<NSView>();
         let (width, height) = self.size();
         // SAFETY: the surface's own view, alive with it, on the main thread.
         unsafe { (*parent).addSubview(&view) };
@@ -1000,10 +1001,10 @@ struct Surface {
     window: AnyWindowHandle,
 }
 
-/// Layers that wait above those in use: enough for all pop-ups of a page at once.
+/// Layers that wait above those in use: enough for all windows, plain ones included, that a page may open at once.
 // ponytail: when more pages come before the first ones are ready, a layer is still made between them. Let a page wait
 // for its layer if that ever happens in use.
-const SPARES: usize = linked_pages::MAX_OPEN;
+const SPARES: usize = linked_pages::MAX_RECENT;
 
 /// How many layers wait for a page.
 #[cfg(debug_assertions)]
@@ -1069,6 +1070,9 @@ impl Surface {
         cx.spawn(async move |cx| {
             for _ in 0..100 {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
+                if all_pages().iter().any(CefPage::is_coming_or_going) {
+                    continue;
+                }
                 // Also over when the window is gone.
                 if window.update(cx, |_, window, _| super::keep_focus(None, || Self::fill(window))).unwrap_or(true) {
                     return;
