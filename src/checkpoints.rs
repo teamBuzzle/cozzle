@@ -226,6 +226,8 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
             input.extend_from_slice(path.as_bytes());
             input.push(0);
         }
+        // They are folders, so none of the files adds them. First, so that a file in such a place wins.
+        let has_submodules = seed || add_submodules(repo, &index).is_ok();
         let added = git(
             &repo.top,
             &["update-index", "--add", "--remove", "-z", "--stdin"],
@@ -245,8 +247,6 @@ fn snapshot_tree(repo: &Repo) -> Result<String, String> {
                 Some(&gone),
             )
             .is_ok();
-        // They are folders, so none of the files above adds them.
-        let has_submodules = seed || add_submodules(repo, &index).is_ok();
         if added.is_ok()
             && removed
             && has_submodules
@@ -554,18 +554,21 @@ fn diff(repo: &Repo, from: &str, to_tree: &str) -> Result<Vec<Change>, String> {
     )?;
     let mut out = Vec::new();
     let mut fields = text.split('\0');
+    let mut submodules = Vec::new();
     // `:<mode before> <mode now> <hash before> <hash now> <status>`, then the path.
     while let (Some(entry), Some(path)) = (fields.next(), fields.next()) {
-        // A submodule that the checkpoint lacks is no file created since: older checkpoints lack those that were
-        // there, too. A restore leaves its folder alone.
-        if entry.starts_with(":000000 160000 ") {
-            continue;
-        }
         if let Some(status) = entry.rsplit(' ').next().and_then(|status| status.chars().next()) {
             let unseen = unseen(&repo.top, path, status, entry.starts_with(":160000 "));
+            if entry.starts_with(":000000 160000 ") {
+                submodules.push(path);
+            }
             out.push(Change { status, path: path.to_owned(), unseen });
         }
     }
+    // A submodule that the checkpoint lacks is no file created since: older checkpoints lack those that were there,
+    // too. A restore leaves its folder alone, unless the checkpoint has files in that place.
+    submodules.retain(|at| !out.iter().any(|c| c.path != *at && Path::new(&c.path).starts_with(at)));
+    out.retain(|c| !submodules.contains(&c.path.as_str()));
     Ok(out)
 }
 
@@ -837,10 +840,12 @@ mod tests {
         Err(format!("{} is nothing for the Trash", path.display()))
     }
 
-    /// Git cannot write a tree from an index in which a submodule has a conflict.
-    #[test]
-    fn a_checkpoint_during_a_conflict_in_a_submodule_has_it() {
-        let (library, dir) = with_submodule("conflict");
+    /// `with_submodule`, where a merge stopped on a conflict in `sub`.
+    fn with_conflict(name: &str) -> (PathBuf, PathBuf) {
+        let (library, dir) = with_submodule(name);
+        let from = library.to_str().unwrap();
+        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "other"]);
+        sh(&dir, &["commit", "-qm", "other"]);
         sh(&dir, &["switch", "-q", "-c", "side"]);
         sh(&dir, &["-C", "sub", "checkout", "-q", "HEAD~1"]);
         sh(&dir, &["commit", "-qam", "back"]);
@@ -849,6 +854,13 @@ mod tests {
         sh(&dir, &["commit", "-qam", "on"]);
         let merged = Command::new("git").arg("-C").arg(&dir).args(["merge", "side"]).output().unwrap();
         assert!(!merged.status.success() && !sh(&dir, &["ls-files", "--unmerged"]).is_empty());
+        (library, dir)
+    }
+
+    /// Git cannot write a tree from an index in which a submodule has a conflict.
+    #[test]
+    fn a_checkpoint_during_a_conflict_in_a_submodule_has_it() {
+        let (library, dir) = with_conflict("conflict");
         let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
         let ours = sh(&dir, &["rev-parse", "HEAD:sub"]);
         assert_eq!(sh(&dir, &["rev-parse", &format!("{}:sub", c.commit)]), ours);
@@ -857,6 +869,46 @@ mod tests {
         restore(&dir, &c.id, "a1", 50, no_trash).unwrap();
         assert_eq!(fs::read_to_string(dir.join("sub/a.txt")).unwrap(), "mine\n");
         for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The index still names the submodule there.
+    #[test]
+    fn a_checkpoint_during_a_conflict_has_a_file_in_the_place_of_a_submodule() {
+        let (library, dir) = with_conflict("conflict-file");
+        fs::remove_dir_all(dir.join("other")).unwrap();
+        fs::write(dir.join("other"), "mine\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        assert_eq!(sh(&dir, &["cat-file", "-p", &format!("{}:other", c.commit)]).trim(), "mine");
+        assert!(sh(&dir, &["ls-tree", &c.commit, "sub"]).starts_with("160000 "));
+        for dir in [library, dir] {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The old files belong there, so the submodule makes room for them and the card says so.
+    #[test]
+    fn a_restore_moves_a_submodule_that_took_the_place_of_files() {
+        let (library, dir) = (repo_dir("place-library"), repo_dir("place"));
+        fs::create_dir(dir.join("lib")).unwrap();
+        fs::write(dir.join("lib/old.txt"), "old\n").unwrap();
+        let c = take(&dir, "a1", "turn", 50).unwrap().unwrap();
+        fs::remove_dir_all(dir.join("lib")).unwrap();
+        sh(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.to_str().unwrap(), "lib"]);
+        let listed: Vec<_> = changes(&dir, &c.id).unwrap().into_iter().map(|c| (c.status, c.path)).collect();
+        assert!(listed.contains(&('A', "lib".to_owned())) && listed.contains(&('D', "lib/old.txt".to_owned())), "{listed:?}");
+        let bin = dir.with_extension("bin");
+        let _ = fs::remove_dir_all(&bin);
+        fs::create_dir(&bin).unwrap();
+        restore(&dir, &c.id, "a1", 50, |path| {
+            fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(bin.join("lib/a.txt").is_file());
+        let left: Vec<_> = fs::read_dir(dir.join("lib")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["old.txt"]);
+        for dir in [library, dir, bin] {
             let _ = fs::remove_dir_all(&dir);
         }
     }
