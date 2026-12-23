@@ -177,3 +177,39 @@ fn only_the_shown_and_the_hovered_tab_have_a_close_button(cx: &mut TestAppContex
     click(&app, cx, at[1]);
     assert_eq!(tabs(cx).0, 2);
 }
+
+/// A layer painted after the last listener of `press_watch` could take a press, and the press would look like one that
+/// gpui gave to a page.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn the_press_watch_sees_every_press_also_on_an_open_menu(cx: &mut TestAppContext) {
+    use crate::press_watch::take_seen;
+    let repo = Repo::new("press-watch");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let seen = |cx: &mut TestAppContext, at: Point<Pixels>, button: MouseButton| {
+        take_seen();
+        let mut window = VisualTestContext::from_window(app.window, cx);
+        window.simulate_mouse_down(at, button, Modifiers::default());
+        let seen = take_seen();
+        window.simulate_mouse_up(at, button, Modifiers::default());
+        test_ui::settle(cx, app.window);
+        seen
+    };
+    for at in [point(px(600.), px(18.)), elsewhere(), point(px(60.), px(300.))] {
+        assert_eq!(seen(cx, at, MouseButton::Left), [true; 3], "{at:?}");
+    }
+    // The terminal takes a right press before it gets to the last listener.
+    assert_eq!(seen(cx, elsewhere(), MouseButton::Right), [true, false, false]);
+    app.keys(cx, "escape");
+
+    app.dispatch(cx, ShowSettings);
+    app.act(cx, |a, _, cx| {
+        a.settings_tab = SettingsTab::Terminal;
+        cx.notify();
+    });
+    let choice = control(&app, cx, "settings-value-");
+    click(&app, cx, choice);
+    assert!(app.read(cx, |a, _| is_menu_open(a)));
+    let menu = painted(&app, cx, "menu").into_iter().find(|(name, _)| name == "menu").expect("the menu is painted").1;
+    assert_eq!(seen(cx, menu.center(), MouseButton::Left), [true; 3], "a press that the menu keeps");
+}

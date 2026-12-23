@@ -389,6 +389,8 @@ pub fn start(window: &mut Window, cx: &mut Context<CozzleApp>) {
                     #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("drop-keyboard") => native::drop_keyboard(),
                     #[cfg(all(debug_assertions, target_os = "macos"))]
+                    Some("forget-page-presses") => crate::browser::forget_page_presses(),
+                    #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("leave-notice") => native::add_leave_notice(at(1)),
                     #[cfg(all(debug_assertions, target_os = "macos"))]
                     Some("latin-only") => crate::input_method::system::limit_to_ascii(words.get(1) == Some(&"on")),

@@ -1121,7 +1121,17 @@ impl CozzleApp {
                     .await;
                 // Also the UI thread's heartbeat for the hang watchdog.
                 crate::crash::tick();
-                if this.update(cx, |this, cx| this.tick_asks(cx)).is_err() {
+                #[cfg(target_os = "macos")]
+                let must_draw = crate::press_watch::tick();
+                #[cfg(not(target_os = "macos"))]
+                let must_draw = false;
+                let ticked = this.update(cx, |this, cx| {
+                    if must_draw {
+                        cx.notify();
+                    }
+                    this.tick_asks(cx)
+                });
+                if ticked.is_err() {
                     break;
                 }
             }
@@ -5997,6 +6007,7 @@ const OVERLAYS_ABOVE_PAGE: bool =
 
 impl Render for CozzleApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::press_watch::drawn();
         self.window_state = Some(saved_window(window.window_bounds()));
         self.sync_settings();
         self.sync_split();
@@ -6172,6 +6183,9 @@ impl Render for CozzleApp {
             .text_color(theme::text())
             .font_family(theme::UI_FONT)
             .text_size(px(theme::TEXT))
+            .when(cfg!(target_os = "macos"), |root| {
+                root.child(crate::press_watch::first_listener()).child(crate::press_watch::last_listener())
+            })
             .child(Self::hint_input_watch(cx))
             .child(Self::menu_press_watch(cx))
             .child(

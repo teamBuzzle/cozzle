@@ -83,7 +83,7 @@ fn write_panic(info: &std::panic::PanicHookInfo<'_>) {
 }
 
 /// Writes a report and returns its path. Every error is ignored: this runs inside the panic hook.
-fn write_report(kind: &str, body: &str) -> Option<PathBuf> {
+pub fn write_report(kind: &str, body: &str) -> Option<PathBuf> {
     let dir = dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     let secs = now_secs();
