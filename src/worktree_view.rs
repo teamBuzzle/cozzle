@@ -2960,6 +2960,8 @@ mod ui_tests {
     /// the folder, so it has to stay whenever it comes: this tries every point until the folder is gone.
     #[gpui_kit::test]
     fn a_commit_made_at_any_step_of_a_remove_keeps_the_worktree(cx: &mut TestAppContext) {
+        /// Far more than a remove takes, so that a job that hangs fails the test.
+        const MOST_STEPS: usize = 200;
         let repo = repo("wt-remove-steps");
         let bin = repo.work.with_file_name("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -2967,8 +2969,8 @@ mod ui_tests {
         let app = test_ui::open_app(cx, &[&repo.work]);
         let me = first_tab(&app, cx);
         for discards in [false, true] {
-            let mut came_after_the_comparison = false;
-            for steps in 0usize.. {
+            let (mut came_after_the_comparison, mut is_removed) = (false, false);
+            for steps in 0..MOST_STEPS {
                 let name = format!("{}-{steps}", if discards { "changed" } else { "clean" });
                 // Not opened, so that no new terminal takes steps of its own.
                 let (dir, _) = crate::worktree::add_in(&repo.work, Some(&name), None).expect("created");
@@ -2991,6 +2993,7 @@ mod ui_tests {
                 if !dir.exists() {
                     test_ui::settle(cx, app.window);
                     rx.try_recv().expect("answered").expect("removed");
+                    is_removed = true;
                     break;
                 }
                 let git = |args: &[&str]| repo.git(&[&["-C", dir.to_str().expect("utf-8")][..], args].concat());
@@ -3003,6 +3006,7 @@ mod ui_tests {
                 // The comparison itself no longer finds the branch and says so.
                 came_after_the_comparison |= error == super::CHANGED;
             }
+            assert!(is_removed, "a remove takes fewer than {MOST_STEPS} steps");
             assert!(came_after_the_comparison, "a commit came between the comparison and the removal");
         }
     }
