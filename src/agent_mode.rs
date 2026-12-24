@@ -26,47 +26,56 @@ const STEP: u64 = 1 << 20;
 
 /// Whether `agent` (an `agent_cli` id) running as `pid` currently runs any command without asking.
 pub fn skips_prompts(agent: &str, pid: u32) -> bool {
-    skips(agent, pid, turns_sandbox_on)
+    match agent {
+        crate::agent_cli::CLAUDE => claude_session(pid).is_some_and(|session| session_skips(pid, &session, turns_sandbox_on)),
+        crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
+            .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, CODEX_TAIL))),
+        _ => false,
+    }
 }
 
-/// Whether the tool request `ask` of `agent`, running as `pid`, is allowed without a card. Claude Code asks about some
-/// tools in every mode. While it runs without permission prompts that only adds a click, unless the user has to decide
-/// (`needs_user`) or their settings say to ask.
+/// Whether the tool request `ask`, sent while `agent` ran as `pid` in front of its terminal, is allowed without a card.
+/// Claude Code asks about some tools in every mode. While it runs without permission prompts that only adds a click,
+/// unless the user has to decide (`needs_user`) or their settings say to ask. Any program in the terminal can send a
+/// request, so it has to be of the session of `pid`. Codex sends none.
 pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
-    !needs_user(ask) && skips(agent, pid, |settings| turns_sandbox_on(settings) || has_ask_rule(settings))
+    if agent != crate::agent_cli::CLAUDE || needs_user(ask) {
+        return false;
+    }
+    claude_session(pid).is_some_and(|session| {
+        let is_its_own = session.1.file_stem().is_some_and(|id| id == ask.session_id());
+        is_its_own && session_skips(pid, &session, |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings))
+    })
 }
 
-/// Whether only the user can answer `ask`: they have to choose, an MCP server may not take the hook's answer, some of
-/// the request is missing, or it names a removal. The agent runs an ordinary removal without asking, so one it asks
-/// about may take a whole root, home or working folder.
+/// Whether only the user can answer `ask`: they or their hook want to be asked (`Ask::bypasses`), they have to choose,
+/// an MCP server may not take the hook's answer, some of the request is missing, or it names a removal. The agent runs
+/// an ordinary removal without asking, so one it asks about may take a whole root, home or working folder.
 fn needs_user(ask: &Ask) -> bool {
     /// A question, a plan, and a shell that has other names for a removal.
     const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
     let tool = ask.tool.as_str();
+    let may_its_mode_answer = ask.bypasses && !ask.release;
     let removes = SHELLS.contains(&tool) && names_removal(&ask.detail);
-    ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes
+    !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes
 }
 
 /// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`.
 fn names_removal(command: &str) -> bool {
     let ends_word = |c: char| !(c.is_alphanumeric() || "_-./".contains(c));
-    command.split(ends_word).any(|word| word == "-delete" || matches!(word.rsplit('/').next(), Some("rm" | "rmdir")))
+    let has_it = |text: &str| {
+        text.split(ends_word).any(|word| word == "-delete" || matches!(word.rsplit('/').next(), Some("rm" | "rmdir")))
+    };
+    // A written line break or tab ends a word too, while the `r` of `\rm` belongs to its word.
+    has_it(command) || has_it(&command.replace("\\n", " ").replace("\\t", " ").replace("\\r", " "))
 }
 
-/// `skips_prompts`, where a Claude Code session asks when one of its settings sources says `asks`.
-fn skips(agent: &str, pid: u32, asks: Says) -> bool {
-    match agent {
-        crate::agent_cli::CLAUDE => {
-            let args = crate::sessions::process_args(pid).unwrap_or_default();
-            claude_session(pid).is_some_and(|(cwd, transcript)| {
-                let mode = newest_mode(&transcript, STEP).ok().flatten();
-                claude_skips(&args, mode.as_deref()) && !any_settings(&args, &cwd, asks)
-            })
-        }
-        crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
-            .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, CODEX_TAIL))),
-        _ => false,
-    }
+/// Whether the Claude Code `session` (`claude_session`) of `pid` runs without prompts and none of its settings sources
+/// says `asks`.
+fn session_skips(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), asks: Says) -> bool {
+    let args = crate::sessions::process_args(pid).unwrap_or_default();
+    let mode = newest_mode(transcript, STEP).ok().flatten();
+    claude_skips(&args, mode.as_deref()) && !any_settings(&args, cwd, asks)
 }
 
 /// The folder of the live `pid` and the transcript it writes, or None when that link cannot be shown: the session record Claude Code
@@ -130,8 +139,8 @@ fn line_mode(line: &[u8]) -> io::Result<Option<String>> {
 /// only allows switching to it, does not count) and the newest `mode` in its live transcript is that mode. No
 /// known mode means it asks.
 // Accepted tradeoff: Claude Code logs a mode with each prompt and in a metadata block it appends now and then, not
-// at the moment the user switches (Shift+Tab). So right after leaving the mode, requests can pass at once until
-// the new mode is logged.
+// at the moment the user switches (Shift+Tab). So after leaving the mode, cozzle's own requests can pass at once
+// until the new mode is logged. A request of Claude Code says the mode it is in (`Ask::bypasses`).
 fn claude_skips(args: &[String], mode: Option<&str>) -> bool {
     const BYPASS: &str = "bypassPermissions";
     let started = args.iter().enumerate().any(|(i, arg)| match arg.as_str() {
@@ -154,10 +163,16 @@ fn turns_sandbox_on(settings: &Map<String, Value>) -> bool {
     }
 }
 
-/// Whether the user wants to be asked about some tool in every mode (`permissions.ask`).
-fn has_ask_rule(settings: &Map<String, Value>) -> bool {
-    let asks = |permissions: &Map<String, Value>| permissions.get("ask").is_some_and(|rules| *rules != Value::Array(vec![]));
-    settings.get("permissions").is_some_and(|permissions| permissions.as_object().is_none_or(asks))
+/// Whether a setting makes Claude Code ask in every mode: rules for some tools, shell reads outside the working
+/// folders, or messages to a session on another computer.
+fn asks_in_every_mode(settings: &Map<String, Value>) -> bool {
+    let is_on = |value: Option<&Value>| value.is_some_and(|value| *value != Value::Bool(false));
+    let asks = |permissions: &Map<String, Value>| {
+        let has_rule = permissions.get("ask").is_some_and(|rules| *rules != Value::Array(vec![]));
+        has_rule || is_on(permissions.get("blockReadsOutsideWorkingDirectories"))
+    };
+    is_on(settings.get("isolatePeerMachines"))
+        || settings.get("permissions").is_some_and(|permissions| permissions.as_object().is_none_or(asks))
 }
 
 /// Whether any settings source of a Claude Code session in `cwd` `says` it, or a source cannot be read. A source counts
@@ -261,10 +276,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        bound_to, claude_skips, codex_skips, file_says, has_ask_rule, launch_says, needs_user, newest_mode, project_settings,
-        text_says, turns_sandbox_on,
+        asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says, needs_user, newest_mode,
+        project_settings, text_says, turns_sandbox_on,
     };
-    use crate::agent_ask::summarize;
+    use crate::agent_ask::{Ask, summarize};
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
@@ -381,7 +396,12 @@ mod tests {
 
     #[test]
     fn the_user_answers_questions_mcp_tools_and_removals() {
-        let asks = |tool: &str, input| needs_user(&summarize(&json!({"tool_name": tool, "tool_input": input}), true).unwrap());
+        let request = |tool: &str, input| {
+            let event = json!({"tool_name": tool, "tool_input": input, "permission_mode": "bypassPermissions",
+                "permission_suggestions": []});
+            summarize(&event, true).unwrap()
+        };
+        let asks = |tool: &str, input| needs_user(&request(tool, input));
         for command in [
             "rm -rf build",
             "cd a && /bin/rm x;rmdir y",
@@ -390,6 +410,9 @@ mod tests {
             "echo \"$(rm)\"",
             "git rm x",
             "find . -name '*.pyc' -delete",
+            r"bash -c $'cd build\nrm x'",
+            r"printf 'cd build\r\n\trmdir x' | sh",
+            r"\rm x",
         ] {
             assert!(asks("Bash", json!({"command": command})), "{command}");
             assert!(asks("Monitor", json!({"command": command})), "{command}");
@@ -400,17 +423,26 @@ mod tests {
             "docker run --rm app; cat rm.md src/rm/mod.rs rm-old.sh",
             "rsync --delete a b; git push --delete origin x",
             "npm run confirm; alarm; rmdirs",
+            r"printf 'a\nb\tform\n'",
         ] {
             assert!(!asks("Bash", json!({"command": command})), "{command}");
         }
         assert!(asks("AskUserQuestion", json!({"questions": []})) && asks("ExitPlanMode", json!({"plan": "Do it"})));
         assert!(asks("mcp__shop__buy", json!({"item": "hat"})) && asks("PowerShell", json!({"command": "ls"})));
         assert!(asks("Bash", serde_json::Value::Null), "nobody knows what it runs");
+        let ls = request("Bash", json!({"command": "ls"}));
+        assert!(!needs_user(&ls));
+        // The mode was left, the user's hook asks, or another agent does.
+        assert!(needs_user(&Ask { bypasses: false, ..ls.clone() }) && needs_user(&Ask { release: true, ..ls }));
     }
 
     #[test]
-    fn an_ask_rule_is_found_in_settings() {
+    fn a_setting_that_asks_in_every_mode_is_found() {
         for (text, expected) in [
+            (r#"{"permissions": {"blockReadsOutsideWorkingDirectories": true}}"#, true),
+            (r#"{"permissions": {"blockReadsOutsideWorkingDirectories": false}}"#, false),
+            (r#"{"isolatePeerMachines": true}"#, true),
+            (r#"{"isolatePeerMachines": false}"#, false),
             (r#"{"permissions": {"ask": ["Bash(git push:*)"]}}"#, true),
             (r#"{"permissions": {"ask": "Bash"}}"#, true),
             (r#"{"permissions": []}"#, true),
@@ -419,7 +451,7 @@ mod tests {
             (r#"{"permissions": {"defaultMode": "bypassPermissions"}}"#, false),
             ("{}", false),
         ] {
-            assert_eq!(text_says(text, has_ask_rule), expected, "{text}");
+            assert_eq!(text_says(text, asks_in_every_mode), expected, "{text}");
         }
     }
 

@@ -405,6 +405,7 @@ impl CozzleApp {
     fn waiting_subagents(&self) -> HashSet<String> {
         self.asks
             .iter()
+            .filter(|a| a.is_for_user())
             .filter_map(|a| a.ask.agent_id())
             .map(str::to_owned)
             .collect()

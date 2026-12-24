@@ -147,15 +147,15 @@ fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Ins
 const GONE_FOR: Duration =
     Duration::from_secs(agent_ask::HOLD.as_secs() + agent_ask::REASK.as_secs());
 
-/// Drops requests that are no longer pending and returns their keys. `alive` says whether a tab still
+/// Drops requests that are no longer pending and returns them. `alive` says whether a tab still
 /// exists, `status` gives a tab's OSC 7501 state. A tab leaving `blocked` answers only its oldest request;
-/// the others there must see `blocked` again. A held hook of a dropped request gets "done" so it exits.
+/// the others there must see `blocked` again.
 fn sweep(
     asks: &mut Vec<PendingAsk>,
     now: std::time::Instant,
     alive: impl Fn(usize) -> bool,
     status: impl Fn(usize) -> Option<String>,
-) -> Vec<(u64, String)> {
+) -> Vec<Gone> {
     let mut answered: Vec<usize> = Vec::new();
     let mut gone = Vec::new();
     asks.retain_mut(|a| {
@@ -189,8 +189,7 @@ fn sweep(
         match verdict {
             Tick::Keep => true,
             Tick::Drop => {
-                end_hook(a);
-                gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
+                gone.push(end(a));
                 false
             }
             Tick::Release => {
@@ -205,11 +204,17 @@ fn sweep(
     gone
 }
 
-/// Tells a held hook its request is settled, so it exits without output.
-fn end_hook(a: &mut PendingAsk) {
-    if let Some(reply) = a.reply.take() {
-        reply.try_send(Ok(json!({ "answer": "done" }))).ok();
-    }
+/// A request that ended, with its key when its hook may still ask again.
+type Gone = (u64, Option<String>);
+
+/// Ends a request. A held hook is told that it is settled and exits without output, so only a released one asks
+/// again. The same command after that is a new request.
+fn end(a: &mut PendingAsk) -> Gone {
+    let Some(reply) = a.reply.take() else {
+        return (a.seq, Some(gone_key(a.tab, &a.ask.key)));
+    };
+    reply.try_send(Ok(json!({ "answer": "done" }))).ok();
+    (a.seq, None)
 }
 
 /// Whether a hook event from tab `from` can settle this request. Keys carry only the session id, and
@@ -226,11 +231,14 @@ pub(super) struct Prompt {
     since: std::time::Instant,
     /// The terminal said it waits, after the request came.
     seen: bool,
+    /// The mode of the agent allows it, so it may take the key of another such request.
+    by_mode: bool,
 }
 
 /// The terminal tab whose prompt belongs to this request.
 fn prompt_of(a: &PendingAsk) -> Option<(usize, Prompt)> {
-    a.tab.filter(|_| !a.ask.background).map(|tab| (tab, Prompt { since: a.asked, seen: a.seen_blocked }))
+    let prompt = Prompt { since: a.asked, seen: a.seen_blocked, by_mode: a.is_by_mode() };
+    a.tab.filter(|_| !a.ask.background).map(|tab| (tab, prompt))
 }
 
 /// Whether a prompt is gone from a terminal with this OSC 7501 state: it was up and the terminal waits no
@@ -259,7 +267,7 @@ fn settle_doubts(
             return true;
         }
         if ended.contains(tab) || waiting.iter().any(|(t, since)| t == tab && *since <= prompt.since) {
-            *prompt = Prompt { since: now + SAME_ANSWER, seen: false };
+            *prompt = Prompt { since: now + SAME_ANSWER, seen: false, ..*prompt };
             return true;
         }
         ended.push(*tab);
@@ -360,7 +368,7 @@ fn hook_answer(choice: &Choice, per_tab: bool) -> &'static str {
 /// Inbox rows (tab, kind) in waiting order, one per tab: its oldest request.
 fn inbox_rows(asks: &[PendingAsk]) -> Vec<(usize, &'static str)> {
     let mut rows: Vec<(usize, &'static str)> = Vec::new();
-    for a in asks {
+    for a in asks.iter().filter(|a| a.is_for_user()) {
         let Some(tab) = a.tab.filter(|t| !rows.iter().any(|(r, _)| r == t)) else {
             continue;
         };
@@ -380,6 +388,11 @@ fn live(pending: &PendingAsk) -> bool {
 }
 
 impl PendingAsk {
+    /// Whether it waits for the user, as far as the app knows.
+    pub(super) fn is_for_user(&self) -> bool {
+        self.by_mode == ByMode::No
+    }
+
     fn is_by_mode(&self) -> bool {
         matches!(self.by_mode, ByMode::Yes(_))
     }
@@ -387,7 +400,7 @@ impl PendingAsk {
 
 impl CozzleApp {
     /// Takes a request from a hook. One with the key of a pending request is that one asked again and keeps its card.
-    /// `front` is the agent whose mode may answer instead of the user (`agent_in_front`).
+    /// `front` is the agent whose mode may answer instead of the user (`agent_to_check`).
     pub(super) fn receive_ask(
         &mut self,
         text: Option<&str>,
@@ -411,14 +424,16 @@ impl CozzleApp {
         if self.asks_gone.iter().any(|(key, _)| *key == gone) {
             // Whoever sent it, its prompt may come up without a card.
             if let Some(tab) = tab.filter(|_| !ask.background) {
-                self.doubt_prompts(vec![(tab, Prompt { since: now, seen: false })]);
+                self.doubt_prompts(vec![(tab, Prompt { since: now, seen: false, by_mode: false })]);
             }
             reply.try_send(Ok(json!({ "answer": "done" }))).ok();
             return true;
         }
         // Only the same request from the same tab goes on under its card. Anything else gets a card of its
-        // own, so an answer never reaches a request the user did not see.
-        if let Some(i) = self.asks.iter().position(|a| a.tab == tab && a.ask.key == ask.key) {
+        // own, so an answer never reaches a request the user did not see. Two equal calls have the same key: while
+        // the hook of one without a card is held, the other needs an answer of its own.
+        let is_asked_again = |a: &PendingAsk| a.tab == tab && a.ask.key == ask.key && (a.is_for_user() || !live(a));
+        if let Some(i) = self.asks.iter().position(is_asked_again) {
             if self.asks[i].ask == ask {
                 let pending = &mut self.asks[i];
                 pending.reply = Some(reply);
@@ -485,9 +500,15 @@ impl CozzleApp {
     }
 
     /// Answers one request that the mode of its agent allows: a background request at once, any other when its prompt
-    /// is up in the terminal. One that waits too long goes to the user.
+    /// is up in the terminal. One that waits too long goes to the user, but not while the terminal can show the prompt
+    /// of a request that is the user's: its own comes after that.
     fn answer_by_mode(&mut self, cx: &mut Context<Self>) {
         let now = clock::now();
+        let is_behind = |a: &&PendingAsk| a.is_by_mode() && self.other_on_tab(a);
+        let behind: Vec<u64> = self.asks.iter().filter(is_behind).map(|a| a.seq).collect();
+        for a in self.asks.iter_mut().filter(|a| behind.contains(&a.seq)) {
+            (a.asked, a.by_mode) = (now, ByMode::Yes(now));
+        }
         for a in self.asks.iter_mut().filter(|a| a.is_by_mode() && !a.tab.is_some_and(shows_permission)) {
             a.by_mode = ByMode::Yes(now);
         }
@@ -592,8 +613,7 @@ impl CozzleApp {
             if !may_settle(a, tab) || !settle.covers(&a.ask.key, exact) {
                 return true;
             }
-            end_hook(a);
-            gone.push((a.seq, gone_key(a.tab, &a.ask.key)));
+            gone.push(end(a));
             prompts.extend(prompt_of(a));
             false
         });
@@ -631,9 +651,9 @@ impl CozzleApp {
         }
     }
 
-    /// Requests that went: remember their keys (a running hook may ask again) and drop their
-    /// notifications, which would still say a request is waiting.
-    fn forget_asks(&mut self, gone: Vec<(u64, String)>, cx: &mut Context<Self>) {
+    /// Requests that went: remember the keys that may come again and drop their notifications, which would still
+    /// say a request is waiting.
+    fn forget_asks(&mut self, gone: Vec<Gone>, cx: &mut Context<Self>) {
         if gone.is_empty() {
             return;
         }
@@ -641,7 +661,7 @@ impl CozzleApp {
         self.alerts
             .retain(|alert| !gone.iter().any(|(seq, _)| alert.ask == Some(*seq)));
         self.asks_gone
-            .extend(gone.into_iter().map(|(_, key)| (key, now)));
+            .extend(gone.into_iter().filter_map(|(_, key)| Some((key?, now))));
         cx.notify();
     }
 
@@ -651,9 +671,8 @@ impl CozzleApp {
         let Some(at) = self.asks.iter().position(|a| a.seq == seq && a.ask.release) else {
             return;
         };
-        let mut pending = self.asks.remove(at);
-        end_hook(&mut pending);
-        self.forget_asks(vec![(seq, gone_key(pending.tab, &pending.ask.key))], cx);
+        let gone = end(&mut self.asks.remove(at));
+        self.forget_asks(vec![gone], cx);
     }
 
     /// × on the card: hide it without answering. The request stays pending in its terminal and the inbox,
@@ -694,9 +713,10 @@ impl CozzleApp {
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
     /// would land there. Background requests are answered through the hook and are always ready.
     fn keys_ready(&self, pending: &PendingAsk) -> bool {
-        pending.ask.background
-            || (pending.tab.is_none_or(|tab| !self.ask_doubt.iter().any(|(t, _)| *t == tab))
-                && keys_ready(pending.tab.and_then(tab_status).as_deref()))
+        // The key of an answer by mode does no harm in a prompt that the mode allows too.
+        let is_alike = |prompt: &Prompt| prompt.by_mode && pending.is_by_mode();
+        let is_in_doubt = self.ask_doubt.iter().any(|(tab, prompt)| pending.tab == Some(*tab) && !is_alike(prompt));
+        pending.ask.background || (!is_in_doubt && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
     /// As if the user read the whole card and then answered on it.
@@ -790,7 +810,7 @@ impl CozzleApp {
             // Its hook has the answer, so the same request again is a new one: the key is not remembered.
             return;
         }
-        self.forget_asks(vec![(seq, key)], cx);
+        self.forget_asks(vec![(seq, Some(key))], cx);
     }
 
     /// 인박스에 넣을 앱이 답할 수 있는 요청(오래 기다린 순): (탭, 이름).
@@ -1327,7 +1347,7 @@ impl CozzleApp {
     /// Whether this request gets the card: not closed with ×, the user's to answer, and its terminal is not in view.
     pub(super) fn ask_card_shown(&self, a: &PendingAsk) -> bool {
         !a.hidden
-            && a.by_mode == ByMode::No
+            && a.is_for_user()
             && (a.ask.background
                 || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id))))
     }
@@ -1619,6 +1639,7 @@ mod tests {
             release: false,
             agent: None,
             truncated: false,
+            bypasses: false,
             brief: String::new(),
             rules: String::new(),
         };
@@ -1656,6 +1677,7 @@ mod tests {
             release: false,
             agent: None,
             truncated: false,
+            bypasses: false,
             brief: String::new(),
             rules: String::new(),
         };
@@ -1687,7 +1709,7 @@ mod tests {
         assert!(sweep(&mut asks, now, alive, |_| Some("blocked".into())).is_empty());
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(1, "7/k1".to_owned())]
+            [(1, None)]
         );
         assert!(asks.is_empty());
         assert_eq!(hook.try_recv().unwrap().unwrap()["answer"], "done");
@@ -1703,14 +1725,14 @@ mod tests {
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, alive, |_| None),
-            [(3, "7/k3".to_owned())]
+            [(3, None)]
         );
         // Tab closed.
         let (a, _hook) = pending(4, 7);
         let mut asks = vec![a];
         assert_eq!(
             sweep(&mut asks, now, |id| id != 7, |_| None),
-            [(4, "7/k4".to_owned())]
+            [(4, None)]
         );
         // Two prompts on one tab: leaving `blocked` answers the older; the newer waits for `blocked` again.
         let (a, _h1) = pending(5, 7);
@@ -1719,7 +1741,7 @@ mod tests {
         sweep(&mut asks, now, alive, |_| Some("blocked".into()));
         assert_eq!(
             sweep(&mut asks, now, alive, |_| Some("working".into())),
-            [(5, "7/k5".to_owned())]
+            [(5, None)]
         );
         assert!(sweep(&mut asks, now, alive, |_| Some("working".into())).is_empty());
         assert_eq!(asks[0].seq, 6);
@@ -1745,7 +1767,8 @@ mod tests {
         assert!(asks[0].reply.is_none());
         assert!(sweep(&mut asks, later + Duration::from_secs(1), |_| true, |_| None).is_empty());
         let expired = later + crate::agent_ask::REASK;
-        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, "7/k1".to_owned())]);
+        // Its hook may ask once more, so the key is remembered.
+        assert_eq!(sweep(&mut asks, expired, |_| true, |_| None), [(1, Some("7/k1".to_owned()))]);
     }
 
     #[test]
@@ -1888,7 +1911,8 @@ mod tests {
             (None, true, None, false),
             (None, false, later, true),
         ] {
-            assert_eq!(prompt_gone(status, Prompt { since, seen }, typed), gone, "{status:?} {seen} {typed:?}");
+            let prompt = Prompt { since, seen, by_mode: false };
+            assert_eq!(prompt_gone(status, prompt, typed), gone, "{status:?} {seen} {typed:?}");
         }
     }
 
@@ -1896,7 +1920,7 @@ mod tests {
     fn one_answer_in_the_terminal_ends_one_prompt() {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        let prompt = |s: u64| (7, Prompt { since: at(s), seen: true });
+        let prompt = |s: u64| (7, Prompt { since: at(s), seen: true, by_mode: false });
         let working = |_| Some("working".to_owned());
         let blocked = |_| Some("blocked".to_owned());
         // Two ended requests: the first answer ends the older, the second one's prompt must come and go.
@@ -2139,12 +2163,14 @@ mod ui_tests {
         assert_eq!(answer(&rx), "keys");
     }
 
-    /// The agent ends a request it made up, so that the real one with the same key gets no card.
+    /// The agent ends a request it made up while its hook may ask again, so that the real one with the same key gets
+    /// no card.
     #[gpui_kit::test]
     fn a_prompt_without_a_card_does_not_take_the_answer_of_another(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("asks-no-card");
         let (app, tab) = open(cx, &repo);
         let (_, _made_up) = ask(&app, cx, tab, permission("s:claude:Bash:41"));
+        app.act(cx, |a, _, _| a.release_asks());
         let done = json!({"session": "s", "agent": "claude", "tool": "Bash"}).to_string();
         app.command(cx, Some(tab), &["ask-done", &done]).expect("ended");
         app.act(cx, |a, _, _| a.ask_doubt.clear());
@@ -2495,7 +2521,8 @@ mod ui_tests {
 
         /// What the hook of a background subagent (`background`) or of the agent in the terminal sends.
         fn bash(command: &str, background: bool) -> Value {
-            let event = json!({"session_id": "s", "tool_name": "Bash", "tool_input": {"command": command}});
+            let event = json!({"session_id": "s", "tool_name": "Bash", "tool_input": {"command": command},
+                "permission_mode": BYPASS, "permission_suggestions": []});
             crate::agent_ask::summarize(&event, background).expect("a tool").to_json()
         }
 
@@ -2549,6 +2576,20 @@ mod ui_tests {
             });
             let agent = (json!({"kind": "agent", "agent": "claude"}), json!(tab));
             assert_eq!(test_ui::audited("permission.answer"), [agent.clone(), agent]);
+            // Two equal calls at once. The entry shows every line of a command, and that a tool was allowed.
+            let mut other = bash("cd app\nmake", true);
+            let (text, (reply, hooks)) = (other.to_string(), smol::channel::bounded(2));
+            app.act(cx, move |a, _, cx| {
+                for _ in 0..2 {
+                    assert!(a.receive_outside_ask(Some(&text), Some(tab), reply.clone(), cx));
+                }
+            });
+            test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.asks.is_empty()));
+            assert_eq!((answer(&hooks), answer(&hooks)), (json!("allow"), json!("allow")));
+            assert!(app.read(cx, |a, _| a.alerts[0].body.starts_with("cd app · make\ncd app · make\n")));
+            (other["tool"], other["brief"]) = (json!("SendMessage"), json!(""));
+            assert_eq!(answer(&decided(&app, cx, tab, &other)), "allow");
+            assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), "…");
             assert_waits(&app, cx, tab, &bash("rm -rf build", true), "a removal");
         }
 
@@ -2559,8 +2600,7 @@ mod ui_tests {
             let repo = test_ui::Repo::new("asks-mode-session");
             let (app, tab) = open(cx, &repo);
             // The hook claims the mode in every case.
-            let mut ask = bash("cargo test", true);
-            ask["permission_mode"] = json!(BYPASS);
+            let ask = bash("cargo test", true);
             for (flag, mode) in [("--allow-dangerously-skip-permissions", BYPASS), (SKIPS, "default")] {
                 let _claude = Claude::start(&app, cx, tab, &home, flag, mode);
                 assert_waits(&app, cx, tab, &ask, &format!("{flag}, {mode}"));
@@ -2572,9 +2612,28 @@ mod ui_tests {
                 assert_waits(&app, cx, tab, &ask, text);
             }
             std::fs::write(&settings, "{}").expect("writes");
-            app.act(cx, |a, _, _| a.settings.bypass_auto_allow = false);
-            assert_waits(&app, cx, tab, &ask, "the setting is off");
-            app.act(cx, |a, _, _| a.settings.bypass_auto_allow = true);
+            // The project of the tab turns the setting off, whichever one is in view.
+            let project = repo.work.join(".cozzle/settings.json");
+            std::fs::create_dir_all(repo.work.join(".cozzle")).expect("writes");
+            for (text, is_off) in [(r#"{"bypassAutoAllow": false}"#, true), ("{}", false)] {
+                std::fs::write(&project, text).expect("writes");
+                app.act(cx, |a, _, _| {
+                    a.workspaces[0].settings = crate::settings::Overlay::load(&a.workspaces[0].root);
+                    assert!(a.settings.bypass_auto_allow);
+                });
+                if is_off {
+                    assert_waits(&app, cx, tab, &ask, "the setting is off");
+                }
+            }
+            for (field, value, why) in [
+                ("bypasses", json!(false), "the session left the mode, or the user's hook asks"),
+                ("key", json!("other::Bash:1"), "another session, of an agent behind this one"),
+                ("release", json!(true), "another agent"),
+            ] {
+                let mut other = ask.clone();
+                other[field] = value;
+                assert_waits(&app, cx, tab, &other, why);
+            }
             let contain = |cx: &mut TestAppContext, container| {
                 app.act(cx, move |a, _, _| {
                     let (w, t) = a.find_tab(tab).expect("the tab");
@@ -2609,6 +2668,7 @@ mod ui_tests {
             set_test_prompt(tab);
             tick(&app, cx, Duration::ZERO);
             assert!(one.is_empty() && typed(tab).is_empty(), "it just came up");
+            assert!(app.read(cx, |a, _| a.inbox_asks().is_empty()), "the user has nothing to do");
             for (rx, keys) in [(one, "1"), (two, "11")] {
                 tick(&app, cx, PROMPT_UP);
                 assert_eq!(answer(&rx), "keys");
@@ -2625,6 +2685,65 @@ mod ui_tests {
             let rx = decided(&app, cx, tab, &bash("print 3", false));
             tick(&app, cx, MODE_WAIT);
             assert!(app.read(cx, |a, _| a.ask_card_shown(&a.asks[0])) && rx.is_empty() && typed(tab) == "11");
+        }
+
+        /// The terminal shows one prompt after another, and the user takes their time for the first.
+        #[gpui_kit::test]
+        fn a_command_behind_the_users_prompt_is_answered_after_it(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_command_behind_the_users_prompt_is_answered_after_it");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-behind");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            set_test_prompt(tab);
+            let removal = decided(&app, cx, tab, &bash("rm -rf build", false));
+            let command = decided(&app, cx, tab, &bash("cargo test", false));
+            for _ in 0..2 {
+                tick(&app, cx, MODE_WAIT);
+            }
+            app.read(cx, |a, _| {
+                let cards: Vec<_> = a.asks.iter().map(|p| a.ask_card_shown(p)).collect();
+                assert_eq!(cards, [true, false], "only the removal is the user's");
+            });
+            assert!(command.is_empty() && typed(tab).is_empty());
+            // The user answers in the terminal, and the prompt of the command comes up.
+            drop(removal);
+            set_test_status(tab, "working");
+            tick(&app, cx, Duration::ZERO);
+            set_test_prompt(tab);
+            tick(&app, cx, Duration::ZERO);
+            tick(&app, cx, PROMPT_UP);
+            assert_eq!(answer(&command), "keys");
+            test_ui::wait_until(cx, app.window, |_| typed(tab) == "1");
+        }
+
+        /// The agent was stopped before the prompt came up, or the user answered faster than cozzle.
+        #[gpui_kit::test]
+        fn a_command_after_one_that_ended_is_answered(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_command_after_one_that_ended_is_answered");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-ended");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            for (was_up, keys) in [(false, "1"), (true, "11")] {
+                set_test_status(tab, "working");
+                let ended = ["cargo build", "cargo doc"].map(|command| decided(&app, cx, tab, &bash(command, false)));
+                if was_up {
+                    set_test_prompt(tab);
+                    tick(&app, cx, Duration::ZERO);
+                }
+                drop(ended);
+                set_test_status(tab, "working");
+                tick(&app, cx, Duration::ZERO);
+                assert!(app.read(cx, |a, _| a.asks.is_empty()));
+                // The same command again is a new request.
+                let again = decided(&app, cx, tab, &bash("cargo build", false));
+                set_test_prompt(tab);
+                tick(&app, cx, Duration::ZERO);
+                tick(&app, cx, PROMPT_UP);
+                assert_eq!(answer(&again), "keys", "{was_up}");
+                test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+            }
         }
 
         /// The key would land in the prompt of that request, whoever has to answer it.

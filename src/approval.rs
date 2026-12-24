@@ -139,8 +139,8 @@ impl CozzleApp {
             v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
         });
         // Of an agent in a container the app sees only the client of the runtime, so there the user answers.
-        let may_check = |id: &usize| self.settings.bypass_auto_allow && self.tab_ref(*id).is_some_and(|t| t.container.is_none());
-        let front = tab.filter(may_check).and_then(|id| self.agent_in_front(id, cx));
+        let is_on_host = |id: &usize| self.tab_ref(*id).is_some_and(|t| t.container.is_none());
+        let front = tab.filter(is_on_host).and_then(|id| self.agent_to_check(id, cx));
         !refused && self.receive_ask(text, tab, reply, front, cx)
     }
 
@@ -161,8 +161,8 @@ impl CozzleApp {
         wanted: impl Fn() -> bool + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Decision> {
-        let may_skip = approval.shell && self.settings.bypass_auto_allow;
-        let Some((tab_id, front)) = tab.filter(|_| may_skip).and_then(|id| Some((id, self.agent_in_front(id, cx)?))) else {
+        let to_check = tab.filter(|_| approval.shell).and_then(|id| Some((id, self.agent_to_check(id, cx)?)));
+        let Some((tab_id, front)) = to_check else {
             return self.show_approval(approval, tab, wanted, cx);
         };
         cx.spawn(async move |this, cx| {
@@ -194,15 +194,29 @@ impl CozzleApp {
     /// tool. It shows the newest requests and stays read once the user read it.
     pub(super) fn note_tool_by_mode(&mut self, tab: usize, ask: &crate::agent_ask::Ask, cx: &App) {
         const LINES: usize = 5;
+        /// Characters of one request.
+        const LINE_MAX: usize = 1000;
         let target = Some(crate::notify::Target::Tab(tab));
         let title = tr_args("app.alert.agent_allowed", &[("agent", &self.asker(Some(tab), cx))]);
         let title = format!("{title} · {}", ask.tool);
         let at = self.alerts.iter().position(|a| a.target == target && a.title == title);
         let old = at.map(|at| self.alerts.remove(at));
         let earlier = old.iter().flat_map(|a| a.body.lines());
-        let body = std::iter::once(ask.brief.as_str()).chain(earlier).take(LINES).collect::<Vec<_>>().join("\n");
+        // Nobody saw the request: a shell command is noted with all of its lines, a tool without a summary as "…".
+        let is_shell = crate::agent_ask::SHELLS.contains(&ask.tool.as_str());
+        let lines = if is_shell { &ask.detail } else { &ask.brief }.lines().map(str::trim).filter(|l| !l.is_empty());
+        let what = crate::agent_ask::whole(&lines.collect::<Vec<_>>().join(" · "), LINE_MAX, &mut false);
+        let what = if what.is_empty() { "…".to_owned() } else { what };
+        let body = std::iter::once(what.as_str()).chain(earlier).take(LINES).collect::<Vec<_>>().join("\n");
         self.push_alert(target, title, body, false);
         self.alerts[0].read = old.is_some_and(|a| a.read);
+    }
+
+    /// `agent_in_front` when its mode may answer instead of the user. The project of the tab decides that, whichever
+    /// one is in view.
+    fn agent_to_check(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
+        let (workspace, _) = self.find_tab(tab)?;
+        self.agent_in_front(tab, cx).filter(|_| self.settings_for(workspace).bypass_auto_allow)
     }
 
     /// The agent (`agent_cli` id) and its process in front of the terminal tab `tab`.
