@@ -203,7 +203,7 @@ Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 
 | 질문, 계획 승인, MCP 서버의 도구 | 내가 골라야 하거나, Claude Code가 내 답만 받아요 |
 | 너무 길어서 cozzle에 다 오지 못한 요청 | 전체를 볼 수 없어요 |
 | PowerShell 명령 | PowerShell은 삭제 명령의 이름이 달라요. cozzle은 그 이름을 찾지 않아요 |
-| 삭제(`rm`, `rmdir`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요 | Claude Code는 그 모드에서 보통 삭제를 묻지 않고 실행해요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요 |
+| 삭제(`rm`, `rmdir`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요 | Claude Code는 그 모드에서 보통 삭제를 묻지 않고 실행해요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글에서 이 말만 찾아요. 실수를 막는 장치이고 보안 경계는 아니에요 |
 | `PreToolUse` 훅이 물어보라고 한 모든 도구(`permissionDecision`이 `ask`) | 나나 플러그인, 조직이 내 답을 받으려고 건 훅이에요 |
 | 세션 설정 가운데 하나라도 `permissions.ask` 규칙이 있거나 `permissions.blockReadsOutsideWorkingDirectories`, `isolatePeerMachines`를 켰을 때의 모든 도구 | 이 설정을 쓰면 Claude Code가 어느 모드에서나 물어요 |
 | [컨테이너](Agent-Containers-ko.md) 안 에이전트의 모든 도구 | 컨테이너 밖에서는 모드를 확인할 수 없어요 |

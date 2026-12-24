@@ -203,7 +203,7 @@ Claude Code still asks about some tools in that mode, for example about a Bash c
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
 | A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder |
+| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only for these words in the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |

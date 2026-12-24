@@ -39,6 +39,8 @@ enum ByMode {
     Checked,
     /// Yes. The terminal has shown a permission prompt since then.
     Yes(std::time::Instant),
+    /// Yes, and checked once more since then, right before its key is typed.
+    Again(std::time::Instant),
 }
 
 /// 붙잡은 요청이 놓아줄 때가 되었는지, 놓아준 요청이 거둘 때가 되었는지.
@@ -394,7 +396,7 @@ impl PendingAsk {
     }
 
     fn is_by_mode(&self) -> bool {
-        matches!(self.by_mode, ByMode::Yes(_))
+        matches!(self.by_mode, ByMode::Yes(_) | ByMode::Again(_))
     }
 }
 
@@ -447,7 +449,6 @@ impl CozzleApp {
         }
         self.ask_seq += 1;
         let seq = self.ask_seq;
-        let asked = ask.clone();
         self.asks.push(PendingAsk {
             seq,
             ask,
@@ -462,27 +463,42 @@ impl CozzleApp {
             picked: Vec::new(),
             cursor: None,
         });
-        let Some((agent, pid)) = front else {
-            self.show_ask(seq, cx);
-            return true;
+        match front {
+            Some(front) => self.check_mode(seq, front, cx),
+            None => self.show_ask(seq, cx),
+        }
+        true
+    }
+
+    /// Asks whether the mode of the agent `front` answers request `seq` (`agent_mode::allows`): when it comes, and
+    /// again right before the key, since it can wait for long behind another. Otherwise the user gets it.
+    fn check_mode(&mut self, seq: u64, front: (&'static str, u32), cx: &mut Context<Self>) {
+        let Some(pending) = self.asks.iter().find(|a| a.seq == seq) else {
+            return;
         };
+        let (tab, state, asked) = (pending.tab, pending.by_mode, pending.ask.clone());
+        let is_last = asked.background || state != ByMode::Checked;
         cx.spawn(async move |this, cx| {
-            let allows = cx.background_spawn(async move { crate::agent_mode::allows(agent, pid, &asked) }).await;
+            let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &asked) }).await;
             this.update(cx, |this, cx| {
-                let is_still_in_front = tab.and_then(|id| this.agent_in_front(id, cx)) == front;
-                match this.asks.iter_mut().find(|a| a.seq == seq) {
-                    Some(pending) if allows && is_still_in_front => {
-                        pending.by_mode = ByMode::Yes(clock::now());
-                        this.answer_by_mode(cx);
+                let is_same = tab.and_then(|id| this.agent_to_check(id, cx)) == Some(front);
+                // Unless it ended, its prompt went or the user got it meanwhile.
+                let Some(pending) = this.asks.iter_mut().find(|a| a.seq == seq && a.by_mode == state) else {
+                    return;
+                };
+                if allows && is_same {
+                    pending.by_mode = ByMode::Yes(clock::now());
+                    if is_last {
+                        this.answer(seq, Choice::Allow, Surface::Mode, cx);
                     }
-                    _ => this.show_ask(seq, cx),
+                } else {
+                    this.show_ask(seq, cx);
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        true
     }
 
     /// Tells the user that a request waits for them.
@@ -500,25 +516,36 @@ impl CozzleApp {
     }
 
     /// Answers one request that the mode of its agent allows: a background request at once, any other when its prompt
-    /// is up in the terminal. One that waits too long goes to the user, but not while the terminal can show the prompt
+    /// is up in the terminal, after a last check (`check_mode`). One that waits too long goes to the user, but not while the terminal can show the prompt
     /// of a request that is the user's: its own comes after that.
     fn answer_by_mode(&mut self, cx: &mut Context<Self>) {
         let now = clock::now();
-        let is_behind = |a: &&PendingAsk| a.is_by_mode() && self.other_on_tab(a);
+        let has_prompt = |a: &PendingAsk| a.is_by_mode() && !a.ask.background;
+        let is_behind = |a: &&PendingAsk| has_prompt(a) && self.other_on_tab(a);
         let behind: Vec<u64> = self.asks.iter().filter(is_behind).map(|a| a.seq).collect();
         for a in self.asks.iter_mut().filter(|a| behind.contains(&a.seq)) {
             (a.asked, a.by_mode) = (now, ByMode::Yes(now));
         }
-        for a in self.asks.iter_mut().filter(|a| a.is_by_mode() && !a.tab.is_some_and(shows_permission)) {
+        for a in self.asks.iter_mut().filter(|a| has_prompt(a) && !a.tab.is_some_and(shows_permission)) {
             a.by_mode = ByMode::Yes(now);
         }
         let is_up = |a: &PendingAsk| match a.by_mode {
             ByMode::Yes(up) => a.ask.background || now.duration_since(up) >= PROMPT_UP,
             _ => false,
         };
-        let ready = self.asks.iter().find(|a| is_up(a) && self.answerable(a) && self.keys_ready(a)).map(|a| a.seq);
-        if let Some(seq) = ready {
-            self.answer(seq, Choice::Allow, Surface::Mode, cx);
+        let ready = self.asks.iter().position(|a| is_up(a) && self.answerable(a) && self.keys_ready(a));
+        if let Some(at) = ready {
+            let seq = self.asks[at].seq;
+            match self.asks[at].tab.and_then(|id| self.agent_to_check(id, cx)) {
+                Some(front) => {
+                    self.asks[at].by_mode = ByMode::Again(now);
+                    self.check_mode(seq, front, cx);
+                }
+                None => {
+                    self.show_ask(seq, cx);
+                    cx.notify();
+                }
+            }
         }
         let is_late = |a: &&PendingAsk| a.is_by_mode() && now.duration_since(a.asked) >= MODE_WAIT;
         if let Some(seq) = self.asks.iter().find(is_late).map(|a| a.seq) {
@@ -2504,18 +2531,24 @@ mod ui_tests {
                 let pid = claude.0.id();
                 let cwd = app.read(cx, |a, _| a.workspaces[0].root.clone());
                 let sessions = home.join(".claude/sessions");
-                let project = crate::sessions::claude_project_dir(&home.join(".claude"), &cwd);
                 std::fs::create_dir_all(&sessions).expect("the test home is writable");
-                std::fs::create_dir_all(&project).expect("the test home is writable");
                 let record = json!({"pid": pid, "sessionId": "s", "cwd": cwd, "startedAt": 1});
                 std::fs::write(sessions.join(format!("{pid}.json")), record.to_string()).expect("writes");
-                let line = json!({"type": "user", "permissionMode": mode});
-                std::fs::write(project.join("s.jsonl"), line.to_string()).expect("writes");
+                claude.log_mode(app, cx, home, mode);
                 test_ui::shell_runs(tab, Some((pid, "claude")));
                 test_ui::wait_until(cx, app.window, |cx| {
                     app.read(cx, |a, cx| a.agent_in_front(tab, cx) == Some((crate::agent_cli::CLAUDE, pid)))
                 });
                 claude
+            }
+
+            /// Writes `mode` to the log of the session, as with a prompt after the user switched to it.
+            fn log_mode(&self, app: &AppWindow, cx: &mut TestAppContext, home: &Path, mode: &str) {
+                let cwd = app.read(cx, |a, _| a.workspaces[0].root.clone());
+                let project = crate::sessions::claude_project_dir(&home.join(".claude"), &cwd);
+                std::fs::create_dir_all(&project).expect("the test home is writable");
+                let line = json!({"type": "user", "permissionMode": mode});
+                std::fs::write(project.join("s.jsonl"), line.to_string()).expect("writes");
             }
         }
 
@@ -2576,8 +2609,8 @@ mod ui_tests {
             });
             let agent = (json!({"kind": "agent", "agent": "claude"}), json!(tab));
             assert_eq!(test_ui::audited("permission.answer"), [agent.clone(), agent]);
-            // Two equal calls at once. The entry shows every line of a command, and that a tool was allowed.
-            let mut other = bash("cd app\nmake", true);
+            // Two equal calls at once. The entry shows the first line only: any agent can read it.
+            let mut other = bash("cd app\nTOKEN=secret make", true);
             let (text, (reply, hooks)) = (other.to_string(), smol::channel::bounded(2));
             app.act(cx, move |a, _, cx| {
                 for _ in 0..2 {
@@ -2586,7 +2619,8 @@ mod ui_tests {
             });
             test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.asks.is_empty()));
             assert_eq!((answer(&hooks), answer(&hooks)), (json!("allow"), json!("allow")));
-            assert!(app.read(cx, |a, _| a.alerts[0].body.starts_with("cd app · make\ncd app · make\n")));
+            assert!(app.read(cx, |a, _| a.alerts[0].body.starts_with("cd app…\ncd app…\n")));
+            assert!(app.read(cx, |a, _| a.alerts.iter().all(|alert| !alert.body.contains("secret"))));
             (other["tool"], other["brief"]) = (json!("SendMessage"), json!(""));
             assert_eq!(answer(&decided(&app, cx, tab, &other)), "allow");
             assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), "…");
@@ -2671,8 +2705,8 @@ mod ui_tests {
             assert!(app.read(cx, |a, _| a.inbox_asks().is_empty()), "the user has nothing to do");
             for (rx, keys) in [(one, "1"), (two, "11")] {
                 tick(&app, cx, PROMPT_UP);
-                assert_eq!(answer(&rx), "keys");
                 test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+                assert_eq!(answer(&rx), "keys");
                 // The first prompt goes a little later, then the second one comes up.
                 for status in [set_test_prompt, |tab| set_test_status(tab, "working"), set_test_prompt] {
                     status(tab);
@@ -2713,8 +2747,50 @@ mod ui_tests {
             set_test_prompt(tab);
             tick(&app, cx, Duration::ZERO);
             tick(&app, cx, PROMPT_UP);
-            assert_eq!(answer(&command), "keys");
             test_ui::wait_until(cx, app.window, |_| typed(tab) == "1");
+            assert_eq!(answer(&command), "keys");
+        }
+
+        /// While a command waited behind another prompt, it stopped being one that the mode allows.
+        #[gpui_kit::test]
+        fn a_command_that_waited_is_checked_again_before_its_key(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_command_that_waited_is_checked_again_before_its_key");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-again");
+            let (app, tab) = open(cx, &repo);
+            for change in ["the mode was left", "the setting is off", "another agent is in front"] {
+                let claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+                set_test_prompt(tab);
+                let first = decided(&app, cx, tab, &bash("rm -rf build", false));
+                let command = decided(&app, cx, tab, &bash("cargo test", false));
+                tick(&app, cx, MODE_WAIT);
+                match change {
+                    "the mode was left" => claude.log_mode(&app, cx, &home, "default"),
+                    "the setting is off" => app.act(cx, |a, _, _| a.user_settings.bypass_auto_allow = false),
+                    _ => {
+                        test_ui::shell_runs(tab, Some((claude.0.id(), "codex")));
+                        test_ui::wait_until(cx, app.window, |cx| {
+                            let front = app.read(cx, |a, cx| a.agent_in_front(tab, cx));
+                            front.is_some_and(|(agent, _)| agent == crate::agent_cli::CODEX)
+                        });
+                    }
+                }
+                drop(first);
+                set_test_status(tab, "working");
+                tick(&app, cx, Duration::ZERO);
+                set_test_prompt(tab);
+                tick(&app, cx, Duration::ZERO);
+                tick(&app, cx, PROMPT_UP);
+                test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.asks[0].is_for_user()));
+                app.read(cx, |a, _| {
+                    assert!(a.ask_card_shown(&a.asks[0]) && a.alerts[0].ask == Some(a.asks[0].seq), "{change}");
+                });
+                assert!(command.is_empty() && typed(tab).is_empty(), "{change}");
+                app.act(cx, |a, _, _| {
+                    a.asks.clear();
+                    a.user_settings.bypass_auto_allow = true;
+                });
+            }
         }
 
         /// The agent was stopped before the prompt came up, or the user answered faster than cozzle.
@@ -2741,8 +2817,8 @@ mod ui_tests {
                 set_test_prompt(tab);
                 tick(&app, cx, Duration::ZERO);
                 tick(&app, cx, PROMPT_UP);
-                assert_eq!(answer(&again), "keys", "{was_up}");
                 test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+                assert_eq!(answer(&again), "keys", "{was_up}");
             }
         }
 

@@ -75,7 +75,7 @@ pub enum Choice {
 }
 
 /// The text up to `max` characters; `cut` is set when some of it is left out.
-pub fn whole(text: &str, max: usize, cut: &mut bool) -> String {
+fn whole(text: &str, max: usize, cut: &mut bool) -> String {
     let text = text.trim_end();
     let mut out: String = text.chars().take(max).collect();
     if out.len() < text.len() {
