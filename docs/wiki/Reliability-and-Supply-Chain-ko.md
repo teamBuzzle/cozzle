@@ -53,7 +53,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 | Clippy | 세 시스템 모두에서 `cargo clippy --all-targets -- -D warnings`. 린트 경고가 하나라도 있으면 실패해요. 일부러 끈 스타일 린트 두 개는 이유와 함께 `Cargo.toml`에 있어요. |
 | cargo-deny | 모든 의존성을 RustSec 보안 권고 데이터베이스와 `deny.toml`의 라이선스·금지·출처 규칙에 비춰 검사해요([아래](#의존성-규칙)).[^deny] |
 | 커버리지 | 테스트가 어느 줄과 분기를 실행하는지 재고(macOS에서 cargo-llvm-cov) 결과를 [Codecov](https://codecov.io/gh/teamBuzzle/cozzle)에 올려요. `main`에 푸시할 때마다 돌고 풀 리퀘스트에서는 돌지 않아요. 보고용이며 필수 검사는 아니에요. |
-| REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인해요(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0이에요. |
+| REUSE | 모든 파일에 저작권과 라이선스가 적혀 있는지 확인해요(`REUSE.toml`, 라이선스 원문은 `LICENSES/`). cozzle은 MIT이고, 함께 들어 있는 `gpui-component`와 에이전트 스킬 하나는 Apache-2.0이에요. `packaging/notices`의 원문은 각 프로젝트의 라이선스를 따라요. |
 | CodeQL | Rust 코드 정적 분석. 찾은 문제는 저장소의 코드 스캐닝 알림에 올라가요.[^codeql] |
 | 속성 테스트 | `cargo test`에 포함돼요. 바깥 데이터를 읽는 파서(Git 출력, 언어 서버 응답, 원격 URL, 스니펫, 설정)에 무작위 입력을 넣어 패닉하지 않는지, 읽었다가 다시 쓰면 같은 글이 되는지 확인해요. 가장 노출된 파서의 퍼징 대상은 `fuzz/`에 있고 계속 돌아가요([매주](#매주) 참고). |
 
@@ -78,7 +78,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 - **보안 권고.** RustSec 취약점이 있는 크레이트는 검사에서 실패해요. 관리되지 않거나 건전하지 않은(unsound) 크레이트는 cozzle의 의존성 트리가 닿을 때 실패하고, 회수(yank)된 버전은 경고로 알려요. 권고를 무시하려면 `deny.toml`에 이유와 재검토 날짜를 적어야 하며, 지금은 하나도 없어요.
 - **OSV와 Scorecard.** gpui, 웹 뷰, Linux GTK·D-Bus 스택만 끌어오고 아직 고친 버전이 없는 관리 중단·건전하지 않은 크레이트는 `osv-scanner.toml`에 이유와 함께 적어, 새로 생긴 문제가 묻히지 않게 해요. 실제 취약점은 여전히 cargo-deny가 실패로 막아요.
 - **VEX.** 같은 목록을 OpenVEX 문서 [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json)으로도 공개해, 권고마다 cozzle이 왜 영향을 받지 않는지 밝혀요.
-- **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용해요: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 OFL-1.1을 쓰는 JetBrains Mono 글꼴 크레이트 하나이며, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용해요.
+- **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용해요: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 크레이트 두 개예요. JetBrains Mono 글꼴은 OFL-1.1을 쓰고, OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용해요. bzip2 라이브러리는 제한이 적은 bzip2-1.0.6을 쓰고, 선택형 Chromium 탭의 빌드 스크립트만 쓰며 실행 파일에는 들어가지 않아요.
 - **엔진 보안 권고.** 터미널 엔진(libghostty-vt)은 크레이트가 아니라서, 같은 필수 검사가 고정한 커밋을 엔진과 그 안의 라이브러리에 공개된 보안 권고와도 비교해요. 고친 내용이 빠졌거나 판단할 수 없으면 실패하고, 매일, 그리고 릴리스를 게시하기 전에 한 번 더 돌아요. cozzle과 관계없는 권고는 이유와 함께 `engine-advisories.toml`에 적어요. 선택형 Chromium 엔진이 나온 지 60일이 되어도 이 검사가 실패하고, 2주 전부터 경고해요.
 - **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요. 크레이트가 아닌 라이브러리는 두 개예요. 터미널 엔진은 `ghostty-vt-sys` 크레이트가 `release.files.ghostty.org`에서 받고, SHA-256이 크레이트에 적힌 값과 다르면 빌드를 멈춰요. 그 크레이트는 `Cargo.lock`이 고정해요. 다른 하나는 선택형 Chromium 엔진이에요. 빌드와 앱은 정해 둔 버전 하나를 HTTPS로 받고, SHA-256이 [`src/cef_store.rs`](../../src/cef_store.rs)의 값과 다르면 쓰지 않아요.
 
@@ -87,6 +87,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
 릴리스는 릴리스 워크플로가 태그된 커밋에서 macOS, Linux, Windows용으로 빌드해요.[^release]
 
 - 게시 전에 태그된 소스에서 cargo-deny를 다시 돌려요. 알려진 취약점이 있거나 `deny.toml` 규칙을 벗어난 의존성이 있으면 릴리스를 내지 않아요.
+- 모든 압축 파일, 앱, 패키지에 cozzle의 `LICENSE`와 `THIRD-PARTY-NOTICES.txt`가 들어 있어요. 고지 파일은 그 안에 든 크레이트와 그 밖의 구성 요소를 라이선스 원문, 저작권자와 함께 적어요. `scripts/third-party-notices.py`가 잠긴 의존성으로 만들고, `deny.toml`이 허용하지 않는 라이선스가 있거나 원문이 없으면 실패해요. 빌드는 완성된 파일을 열어 둘 다 있는지 확인해요.
 - `SHA256SUMS.txt`는 팀의 Ed25519 키로 서명되고, **지금 업데이트**와 설치 스크립트는 이와 맞지 않는 파일을 거부해요. [업데이트 서명](Security-and-Privacy-ko.md#업데이트-서명)을 보세요.
 - `SHA256SUMS.txt`에는 키 없는 [Sigstore](https://docs.sigstore.dev) 서명 `SHA256SUMS.txt.sigstore.json`도 있고, 공개 Rekor 투명성 로그에 기록돼요. [cosign](https://github.com/sigstore/cosign)으로 확인한 뒤 파일을 체크섬과 대조하세요.
 
@@ -104,7 +105,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어오고, 위 검
     --provenance-path cozzle-v0.20.0.intoto.jsonl \
     --source-uri github.com/teamBuzzle/cozzle --source-branch main
   ```
-- `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)이에요. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담아요. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패해요.
+- `cozzle-<태그>.cdx.json`은 cozzle 크레이트의 [CycloneDX](https://cyclonedx.org) 1.5 SBOM(소프트웨어 자재 명세서)이에요. 의존성 트리의 모든 Rust 의존성을 버전, 라이선스, 패키지 URL과 함께 담고, 터미널 엔진과 그 안의 라이브러리처럼 크레이트가 아닌 코드도 담아요. 서명된 `SHA256SUMS.txt`에 들어 있어, 바꿔치면 서명 검증이 실패해요.
 
 ### 재현 가능한 빌드
 

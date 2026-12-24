@@ -100,7 +100,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 | Setting | Default | Description |
 |---|---|---|
 | Run without permission prompts | Off | Runs Claude Code and Codex typed in cozzle terminals without permission prompts. Applies from the next start, also in open terminals. See [AI agents](AI-Agents.md#skip-permission-prompts) |
-| Allow agents without permission prompts at once | On | While an agent runs without permission prompts, cozzle allows its file, Git and pull request requests without a card and lists them in Notifications. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
+| Allow agents without permission prompts at once | On | While an agent runs without permission prompts, cozzle allows its file, Git and pull request requests without a card, and most requests Claude Code itself still raises. Notifications lists them. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
 | Codex skill | — | **Install** or **Update** puts the cozzle guide skill in `~/.codex/skills/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#what-cozzle-adds) |
 | Gemini CLI extension | — | **Install**, **Update** or **Remove** the cozzle note in `~/.gemini/extensions/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#other-terminal-agents) |
 | Agents | — | Each agent cozzle recognizes, what it supports for it (Status, Notifications, Resume, cozzle guide, Skip prompts) and whether it is installed. See [AI agents](AI-Agents.md#other-terminal-agents) |

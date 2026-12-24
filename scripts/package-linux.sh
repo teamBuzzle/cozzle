@@ -102,7 +102,7 @@ EOF
 
 # nfpm resolves the paths in the config from the working directory.
 ln -s "$src" "$stage/release"
-cp "$root/LICENSE" "$root/packaging/linux/lintian-overrides" "$stage/"
+cp "$root/packaging/linux/lintian-overrides" "$stage/"
 export COZZLE_PKG_VERSION="$version" COZZLE_PKG_ARCH="$pkg_arch" COZZLE_PKG_HOOK_ARCH="$arch"
 cd "$stage"
 for format in deb rpm; do

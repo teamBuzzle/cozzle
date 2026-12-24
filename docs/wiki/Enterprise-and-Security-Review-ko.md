@@ -103,7 +103,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 |---|---|
 | `updateCheck` | 자동·수동 업데이트 확인을 꺼요. 버전은 자체 도구로 배포해요 |
 | `updateHour` | 자동 업데이트 확인을 하루 중 한 시(`0`~`23`, 현지 시각)로 옮겨요 |
-| `bypassPermissions` | **권한 확인 없이 실행**을 강제로 꺼요 |
+| `bypassPermissions` | **권한 확인 없이 실행**과 **권한 확인 없이 도는 에이전트는 바로 허용**을 강제로 꺼요 |
 | `allowedAgents` | cozzle이 연동할 에이전트를 제한해요 |
 | `extensions`, `userScripts` | 브라우저 확장과 사용자 스크립트를 꺼요 |
 | `savedLogins`, `agentLoginConfirm` | 저장된 로그인을 끄거나, 에이전트가 쓰기 전에 묻도록 강제해요 |
@@ -126,7 +126,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 | Sigstore 서명 | `SHA256SUMS.txt.sigstore.json`: 릴리스 워크플로의 GitHub 신원으로 체크섬에 cosign 키 없는 서명을 하고, 공개 Rekor 투명성 로그에 기록해요 | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
 | GitHub 빌드 증명 | 각 릴리스 파일이 이 저장소의 릴리스 워크플로로 만들어졌다는 서명된 증명 | `gh attestation verify` |
 | SLSA Build Level 3 증명 | 재사용 워크플로인 SLSA generic generator가 만든 `cozzle-<tag>.intoto.jsonl` | `slsa-verifier` |
-| SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5. 모든 Rust 의존성의 버전·라이선스·패키지 URL을 담고, 서명된 체크섬이 덮어요 | 릴리스 파일 |
+| SBOM | `cozzle-<tag>.cdx.json`, CycloneDX 1.5. 모든 Rust 의존성의 버전·라이선스·패키지 URL과 크레이트가 아닌 코드를 담고, 서명된 체크섬이 덮어요 | 릴리스 파일 |
 | 의존성 정책 | push마다, 매주 cargo-deny: RustSec 권고, 라이선스 허용 목록, crates.io만. 크레이트가 아닌 터미널 엔진은 같은 검사에서 공개된 보안 권고와 비교해요. `osv-scanner.toml`은 상위에서 고쳐지지 않은 일부 간접 권고를 이유와 함께 적어요 | [의존성 규칙](Reliability-and-Supply-Chain-ko.md#의존성-규칙)[^deny] |
 | 정적 분석 | Rust 코드에 CodeQL | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
 | OpenSSF Scorecard | 저장소 관행을 매주 점수로 매기고 README 배지로 보여 줘요 | [Scorecard](https://scorecard.dev/viewer/?uri=github.com/teamBuzzle/cozzle) |
@@ -193,7 +193,9 @@ SPDX 문서는 내지 않고, SBOM 형식은 CycloneDX예요.
 
 ## 라이선스
 
-cozzle은 [MIT 라이선스](../../LICENSE)예요. 사내·상업 사용, 수정, 재배포가 가능하고 비용도 카피레프트도 없어요. 조건은 저작권과 라이선스 고지를 유지하는 것뿐이에요. 의존성은 `deny.toml`의 라이선스 허용 목록(MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0)에 맞아야 하고, 예외는 OFL-1.1의 내장 JetBrains Mono 글꼴 하나예요.[^deny] 모든 파일이 [REUSE](https://reuse.software) 규칙에 따라 라이선스를 밝히고 CI가 이를 확인해요. 의존성별 라이선스 목록은 릴리스마다 붙는 SBOM이에요. 오픈소스 라이선스 준수와 보안 보증 방식은 [docs/openchain](../openchain/PROGRAM.md)에 있어요.
+cozzle은 [MIT 라이선스](../../LICENSE)예요. 사내·상업 사용, 수정, 재배포가 가능하고 비용도 카피레프트도 없어요. 조건은 저작권과 라이선스 고지를 유지하는 것뿐이에요. 의존성은 `deny.toml`의 라이선스 허용 목록(MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0)에 맞아야 하고, 예외는 둘이에요. OFL-1.1의 내장 JetBrains Mono 글꼴과, 빌드 스크립트만 쓰고 실행 파일에는 들어가지 않는 bzip2 라이브러리(bzip2-1.0.6)예요.[^deny] 모든 파일이 [REUSE](https://reuse.software) 규칙에 따라 라이선스를 밝히고 CI가 이를 확인해요. 의존성별 라이선스 목록은 릴리스마다 붙는 SBOM이고, 라이선스 원문은 내려받은 파일마다 든 `THIRD-PARTY-NOTICES.txt`에 있어요. 오픈소스 라이선스 준수와 보안 보증 방식은 [docs/openchain](../openchain/PROGRAM.md)에 있어요.
+
+Claude Code, Codex 등 제품 이름은 각 소유자의 상표예요. cozzle은 이들과 제휴 관계가 아니에요.
 
 ## 알려진 한계
 

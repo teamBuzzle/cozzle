@@ -317,7 +317,7 @@ Todos los atajos, con las teclas para Linux y Windows, están en [Keyboard short
 
 **cozzle nunca entrega las contraseñas guardadas a los agentes.** En macOS, las contraseñas se quedan en el Llavero, donde cada elemento pertenece a la app que lo guardó. En Linux y Windows, cualquier programa que se ejecute con el mismo usuario puede leer el almacén de contraseñas del sistema, así que cozzle guarda los inicios de sesión en su propio almacén, cifrado y desbloqueado con una contraseña maestra. Los agentes pueden rellenar un inicio de sesión en el sitio exacto, pero no reciben la contraseña, y solo tú puedes iniciar una solicitud de llave de acceso. Una extensión o un script de usuario que hayas permitido puede leer lo que se rellena en sus páginas, también si fue un agente quien te pidió añadirlo. ([detalles](docs/wiki/Browser.md#saved-logins))
 
-**Tú controlas los permisos de los agentes.** Omitir las confirmaciones de permisos está desactivado por defecto y solo tú puedes activarlo, en Ajustes. Un archivo de ajustes que viene con un proyecto puede desactivarlo, pero nunca activarlo. ([detalles](docs/wiki/AI-Agents.md#skip-permission-prompts)) Mientras un agente funciona así, cozzle no vuelve a preguntar por el trabajo con archivos, Git y pull requests que su propia shell ya podría hacer, y anota cada uno en Notificaciones. Los ajustes, los inicios de sesión guardados y los datos del navegador siguen preguntando. ([detalles](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode))
+**Tú controlas los permisos de los agentes.** Omitir las confirmaciones de permisos está desactivado por defecto y solo tú puedes activarlo, en Ajustes. Un archivo de ajustes que viene con un proyecto puede desactivarlo, pero nunca activarlo. ([detalles](docs/wiki/AI-Agents.md#skip-permission-prompts)) Mientras un agente funciona así, cozzle no vuelve a preguntar por el trabajo con archivos, Git y pull requests que su propia shell ya podría hacer, y anota cada uno en Notificaciones. También permite al instante la mayoría de las solicitudes que Claude Code sigue haciendo en ese modo. Las solicitudes con una pregunta, un plan o un comando que borra archivos esperan tu respuesta. Los ajustes, los inicios de sesión guardados y los datos del navegador siguen preguntando. ([detalles](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode))
 
 **El contenido que leen los agentes se trata como datos.** Las páginas web, los archivos, la salida de la terminal y la de otros agentes pueden contener texto escrito para dirigir a un agente. La guía de cozzle indica a los agentes que acepten instrucciones solo de ti y que pregunten antes de actuar sobre una petición que vino del contenido. ([detalles](docs/wiki/Security-and-Privacy.md#content-that-agents-read))
 
@@ -386,4 +386,6 @@ Documentos del proyecto: [Gobernanza](GOVERNANCE.md), [Código de conducta](CODE
 
 ## Licencia
 
-MIT. Consulta [LICENSE](LICENSE).
+MIT. Consulta [LICENSE](LICENSE). Cada descarga incluye también las licencias del software de código abierto que contiene cozzle (`THIRD-PARTY-NOTICES.txt`).
+
+Claude Code, Codex y otros nombres de productos son marcas de sus propietarios. cozzle no está afiliado a ellos.

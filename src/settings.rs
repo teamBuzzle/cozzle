@@ -1001,6 +1001,7 @@ impl Settings {
         for (key, value) in policy.setting_values() {
             match key {
                 "bypassPermissions" => self.bypass_permissions = value == &Value::Bool(true),
+                "bypassAutoAllow" => self.bypass_auto_allow = value == &Value::Bool(true),
                 "updateCheck" => self.update_check = value == &Value::Bool(true),
                 "updateHour" => self.update_hour = hour(value),
                 "auditLog" => self.audit_log = value == &Value::Bool(true),
@@ -1444,6 +1445,11 @@ mod tests {
         let s = user.with_overlay(&overlay).with_policy(&policy);
         assert!(!s.update_check && s.audit_log && !s.bypass_permissions);
         assert_eq!(s.audit_log_path.as_deref(), Some(log.as_str()));
+        // An agent the user starts without prompts by hand still gets cozzle's cards.
+        let (asks, _) = crate::policy::Policy::from_json(&json!({ "bypassPermissions": false }));
+        assert!(user.bypass_auto_allow && asks.locks("bypassAutoAllow"));
+        let s = user.clone().with_policy(&asks);
+        assert!(!s.bypass_permissions && !s.bypass_auto_allow);
         // Without a policy the user value stays.
         assert!(user.clone().with_policy(&Default::default()).update_check);
         // updateHour: the policy hour replaces the user's; an hour past 23 is no hour.

@@ -316,7 +316,7 @@ All shortcuts, with the keys for Linux and Windows, are in [Keyboard shortcuts](
 
 **cozzle never gives saved passwords to agents.** On macOS, passwords stay in the Keychain, where an item belongs to the app that saved it. On Linux and Windows any program running as the same user can read the system password store, so cozzle keeps logins in its own vault, encrypted and unlocked with a master password. Agents can fill a login on the exact site but get no password back, and only you can start a passkey request. An extension or user script that you allowed can read what is filled on its pages, also one that an agent asked you to add. ([details](docs/wiki/Browser.md#saved-logins))
 
-**You control agent permissions.** Skipping permission prompts is off by default, and only you can turn it on, in Settings. A settings file that comes with a project can turn it off but never on. ([details](docs/wiki/AI-Agents.md#skip-permission-prompts)) While an agent runs that way, cozzle doesn't ask again for the file, Git and pull request work its own shell could already do, and lists each one in Notifications. Settings, saved logins and browser data still ask. ([details](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode))
+**You control agent permissions.** Skipping permission prompts is off by default, and only you can turn it on, in Settings. A settings file that comes with a project can turn it off but never on. ([details](docs/wiki/AI-Agents.md#skip-permission-prompts)) While an agent runs that way, cozzle doesn't ask again for the file, Git and pull request work its own shell could already do, and lists each one in Notifications. It also allows most requests Claude Code still raises in that mode. Requests with a question, a plan or a command that deletes files wait for you. Settings, saved logins and browser data still ask. ([details](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode))
 
 **Content that agents read is treated as data.** Web pages, files, terminal output and other agents' output can contain text written to steer an agent. cozzle's guide tells agents to take instructions only from you and to ask before acting on a request that came from content. ([details](docs/wiki/Security-and-Privacy.md#content-that-agents-read))
 
@@ -385,4 +385,6 @@ Project documents: [Governance](GOVERNANCE.md), [Code of conduct](CODE_OF_CONDUC
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Every download also holds the licenses of the open source software in cozzle (`THIRD-PARTY-NOTICES.txt`).
+
+Claude Code, Codex and other product names are trademarks of their owners. cozzle is not affiliated with them.

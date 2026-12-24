@@ -23,3 +23,30 @@ path = ".claude/skills/okf-generate/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Open Knowledge Format contributors"
 SPDX-License-Identifier = "Apache-2.0"
+
+# The list of holders that AccessKit's license texts refer to, copied unchanged for the release notices.
+[[annotations]]
+path = "packaging/notices/accesskit/AUTHORS"
+precedence = "override"
+SPDX-FileCopyrightText = "The AccessKit Authors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# License texts of code in the prebuilt terminal library, copied unchanged for the release notices. REUSE skips
+# the files in packaging/notices whose names start with LICENSE.
+[[annotations]]
+path = "packaging/notices/ghostty/*"
+precedence = "override"
+SPDX-FileCopyrightText = "The copyright holders named in each file"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["packaging/notices/ghostty/highway-LICENSE-APACHE", "packaging/notices/ghostty/wuffs-LICENSE"]
+precedence = "override"
+SPDX-FileCopyrightText = "The copyright holders named in each file"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "packaging/notices/ghostty/highway-LICENSE-BSD3"
+precedence = "override"
+SPDX-FileCopyrightText = "The copyright holders named in each file"
+SPDX-License-Identifier = "BSD-3-Clause"

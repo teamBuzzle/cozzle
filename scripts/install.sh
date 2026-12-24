@@ -141,6 +141,11 @@ if [ "$os" = Linux ]; then
     mv -f "$stage$bin/.$name.new" "$stage$bin/$name"
   done
   cp "$src/cozzle.png" "$stage$share/icons/hicolor/512x512/apps/cozzle.png"
+  # Releases before the notices have no such folder.
+  if [ -d "$src/licenses" ]; then
+    mkdir -p "$stage$share/licenses/cozzle"
+    cp "$src/licenses/LICENSE" "$src/licenses/THIRD-PARTY-NOTICES.txt" "$stage$share/licenses/cozzle/"
+  fi
   # The desktop session's PATH may lack the bin folder, so the entry names the installed path.
   sed "s|^Exec=cozzle|Exec=$bin/cozzle|" "$src/cozzle.desktop" > "$stage$share/applications/cozzle.desktop"
   echo "Installed: $stage$bin/cozzle"

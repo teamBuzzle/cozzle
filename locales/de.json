@@ -348,7 +348,7 @@
   "policy.off": "Von deiner Organisation deaktiviert",
   "app.settings.bypass_detail": "Nur bei Eingabe im Terminal. Gilt ab dem nächsten Start",
   "app.settings.bypass_auto_allow": "Agenten ohne Rückfragen sofort erlauben",
-  "app.settings.bypass_auto_allow_detail": "Nur Dateien, Git und PRs. Logins, Browser und Schutzfunktionen fragen weiter",
+  "app.settings.bypass_auto_allow_detail": "Dateien, Git, PRs und die meisten Anfragen von Claude Code. Fragen, Löschbefehle, Logins, Browser und Schutzfunktionen fragen weiter",
   "app.settings.keep_awake": "Ruhezustand verhindern, solange Agents arbeiten",
   "app.settings.codex_skill": "Codex-Skill",
   "app.settings.codex_skill_detail": "Legt die cozzle-Anleitung in ~/.codex/skills ab, damit Codex sie bei Bedarf liest",

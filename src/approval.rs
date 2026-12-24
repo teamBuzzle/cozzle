@@ -133,12 +133,13 @@ impl CozzleApp {
         text: Option<&str>,
         tab: Option<usize>,
         reply: crate::ipc::Reply,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> bool {
         let refused = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).is_none_or(|v| {
             v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
         });
-        !refused && self.receive_ask(text, tab, reply, cx)
+        let front = tab.and_then(|id| self.agent_to_check(id, cx));
+        !refused && self.receive_ask(text, tab, reply, front, cx)
     }
 
     /// A key no other request has, so a later command never takes over a card that shows an earlier one.
@@ -158,8 +159,8 @@ impl CozzleApp {
         wanted: impl Fn() -> bool + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Decision> {
-        let may_skip = approval.shell && self.settings.bypass_auto_allow;
-        let Some((tab_id, front)) = tab.filter(|_| may_skip).and_then(|id| Some((id, self.agent_in_front(id, cx)?))) else {
+        let to_check = tab.filter(|_| approval.shell).and_then(|id| Some((id, self.agent_to_check(id, cx)?)));
+        let Some((tab_id, front)) = to_check else {
             return self.show_approval(approval, tab, wanted, cx);
         };
         cx.spawn(async move |this, cx| {
@@ -187,8 +188,33 @@ impl CozzleApp {
         cx.notify();
     }
 
+    /// The same for a tool request the agent in `tab` raised itself. There can be many, so a tab has one entry per
+    /// tool. It shows the newest requests and stays read once the user read it.
+    pub(super) fn note_tool_by_mode(&mut self, tab: usize, ask: &crate::agent_ask::Ask, cx: &App) {
+        const LINES: usize = 5;
+        let target = Some(crate::notify::Target::Tab(tab));
+        let title = tr_args("app.alert.agent_allowed", &[("agent", &self.asker(Some(tab), cx))]);
+        let title = format!("{title} · {}", ask.tool);
+        let at = self.alerts.iter().position(|a| a.target == target && a.title == title);
+        let old = at.map(|at| self.alerts.remove(at));
+        let earlier = old.iter().flat_map(|a| a.body.lines());
+        // Only the short summary, since any agent can list the notifications. A tool without one is noted as "…".
+        let what = ask.brief.lines().next().unwrap_or("…");
+        let body = std::iter::once(what).chain(earlier).take(LINES).collect::<Vec<_>>().join("\n");
+        self.push_alert(target, title, body, false);
+        self.alerts[0].read = old.is_some_and(|a| a.read);
+    }
+
+    /// `agent_in_front` when its mode may answer instead of the user. The project of the tab decides that, whichever
+    /// one is in view. Of an agent in a container the app sees only the client of the runtime, so there the user answers.
+    pub(super) fn agent_to_check(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
+        let (workspace, _) = self.find_tab(tab)?;
+        let is_on_host = self.tab_ref(tab)?.container.is_none();
+        self.agent_in_front(tab, cx).filter(|_| is_on_host && self.settings_for(workspace).bypass_auto_allow)
+    }
+
     /// The agent (`agent_cli` id) and its process in front of the terminal tab `tab`.
-    fn agent_in_front(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
+    pub(super) fn agent_in_front(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
         let tab = self.tab_ref(tab)?;
         let (agent, pid, _) = Self::tab_agent_process(tab, tab.terminal.as_ref()?, cx)?;
         Some((agent, pid))
@@ -215,7 +241,7 @@ impl CozzleApp {
         })
         .to_string();
         let (tx, rx) = smol::channel::unbounded();
-        self.receive_ask(Some(&ask), tab, tx.clone(), cx);
+        self.receive_ask(Some(&ask), tab, tx.clone(), None, cx);
         cx.notify();
         let asked = Instant::now();
         cx.spawn(async move |this, cx| {
@@ -230,7 +256,7 @@ impl CozzleApp {
                     Some("deny") => return Decision::Denied,
                     // The card's hold ended: hold it again.
                     Some("wait") if asked.elapsed() < ASK_FOR => {
-                        let held = this.update(cx, |this, cx| this.receive_ask(Some(&ask), tab, tx.clone(), cx));
+                        let held = this.update(cx, |this, cx| this.receive_ask(Some(&ask), tab, tx.clone(), None, cx));
                         if held.is_err() {
                             return Decision::Unanswered;
                         }

@@ -51,7 +51,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 
 | Key | Type | Effect |
 |---|---|---|
-| `bypassPermissions` | `false` | **Run without permission prompts** is forced off. |
+| `bypassPermissions` | `false` | **Run without permission prompts** and **Allow agents without permission prompts at once** are forced off. |
 | `allowedAgents` | list of agent ids | Only these agents are integrated: cozzle adds its guide, the skip-prompts flag and launch variables only for them. Others still run as typed. Ids: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode` (the `id` column of [src/agent_cli.rs](../../src/agent_cli.rs)). |
 | `extensions` | `false` | Browser extensions are not loaded and cannot be installed. |
 | `userScripts` | `false` | User scripts do not run and cannot be installed. |
@@ -190,7 +190,7 @@ One JSON object per line:
 |---|---|---|
 | `cli` | `args`: the command's words, redacted | Every `cozzle` command sent to the app (permission hooks are logged as `permission.answer` instead) |
 | `browser.navigate` | `url` | An agent opens an address (`cozzle browser open`, or a link a terminal program opens) |
-| `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`), `agent` (subagent type or `null`) | You answer a permission or question card |
+| `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`, `allowed_by_mode`), `agent` (subagent type or `null`) | You answer a permission or question card, or cozzle allows a request at once because its agent runs without permission prompts (`allowed_by_mode`) |
 | `cli.approval` | `what` (the command and the setting or subject), `decision` (`allowed_once`, `denied`, `unanswered`) | A `cozzle` command waited for you on the request card, such as a setting change that weakens a safeguard |
 | `cli.git` | `command` (such as `git push`) | A `cozzle git` command runs after you allowed it |
 | `cli.action` | `action` | A command runs an app action (`cozzle action run`) |

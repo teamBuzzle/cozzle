@@ -57,6 +57,10 @@ pub struct Ask {
     pub agent: Option<String>,
     /// Some of the request did not reach the app, so nobody can approve it from the card.
     pub truncated: bool,
+    /// The hook input says the session is in the bypass mode and that a check of Claude Code asks, not a `PreToolUse`
+    /// hook of the user (measured on 2.1.358: then `permission_suggestions` is missing, else it is there, also empty).
+    /// Anyone can claim it, so false keeps the card and true proves nothing (`agent_mode::allows`).
+    pub bypasses: bool,
 }
 
 /// 사용자의 답.
@@ -93,7 +97,7 @@ fn clip(text: &str) -> String {
 }
 
 /// Shell tools. They ignore the `description` the agent writes next to its command.
-const SHELLS: &[&str] = &["Bash", "run_shell_command", "bash"];
+pub const SHELLS: &[&str] = &["Bash", "Monitor", "run_shell_command", "bash"];
 
 /// The field of a known tool that says most, shown first and without its name. Claude Code names first,
 /// then other agents' tools (Qwen Code's own names, GitHub Copilot CLI's runtime arguments under Claude
@@ -251,10 +255,17 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
             .filter(|_| input["agent_id"].is_string())
             .map(str::to_owned),
         truncated,
+        bypasses: input["permission_mode"] == "bypassPermissions" && input["permission_suggestions"].is_array(),
     })
 }
 
 impl Ask {
+    /// The session that asked (the first part of `key`).
+    #[allow(dead_code)] // Only the app uses it.
+    pub fn session_id(&self) -> &str {
+        self.key.split(':').next().unwrap_or_default()
+    }
+
     /// The subagent that asked (the second part of `key`), when one did.
     #[allow(dead_code)] // Only the app uses it.
     pub fn agent_id(&self) -> Option<&str> {
@@ -278,6 +289,7 @@ impl Ask {
             "release": self.release,
             "agent": self.agent,
             "truncated": self.truncated,
+            "bypasses": self.bypasses,
         })
     }
 
@@ -331,6 +343,7 @@ impl Ask {
             release: v["release"].as_bool().unwrap_or(false),
             agent,
             truncated: v["truncated"].as_bool().unwrap_or(true),
+            bypasses: v["bypasses"] == true,
         };
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");
@@ -512,6 +525,24 @@ mod tests {
         let mut unknown = hooks[4].clone();
         unknown["hook_event_name"] = "FutureEvent".into();
         assert_eq!(settles(&unknown), None);
+    }
+
+    /// Contract: in the bypass mode the input tells a check of Claude Code from a hook of the user that asks.
+    #[test]
+    fn contract_bypass_payloads() {
+        let asks = fixtures::json_lines("claude-code/bypass-asks.jsonl");
+        let bypasses = |input: &Value| {
+            let ask = summarize(input, true).unwrap();
+            assert_eq!(Ask::from_json(&ask.to_json()), Some(ask.clone()));
+            ask.bypasses
+        };
+        // The check, of a background subagent, then the hook.
+        assert_eq!(asks.iter().map(bypasses).collect::<Vec<_>>(), [true, false]);
+        let mut left = asks[0].clone();
+        for mode in [json!("default"), Value::Null] {
+            left["permission_mode"] = mode;
+            assert!(!bypasses(&left), "the session left the mode: {left}");
+        }
     }
 
     fn bash() -> Value {

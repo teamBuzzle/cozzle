@@ -53,7 +53,7 @@ Every push to `main` and every pull request runs these checks. A new push to a p
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It runs on every push to `main`, not on pull requests, and is a report, not a required check. |
-| REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
+| REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0, and the texts in `packaging/notices` keep the license of their project. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
 | Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and run continuously (see [Every week](#every-week)). |
 
@@ -78,7 +78,7 @@ main is protected: every change arrives through a pull request that a team membe
 - **Advisories.** A crate with a RustSec vulnerability fails the check. Unmaintained or unsound crates fail when cozzle's tree reaches them, and yanked versions are reported. An advisory can only be ignored in `deny.toml` with a written reason and a review date; there are none today.
 - **OSV and Scorecard.** `osv-scanner.toml` lists the unmaintained or unsound crates that only gpui, the web view or the Linux GTK and D-Bus stack pull in and that have no fixed version yet, each with a reason, so they do not hide a new finding. cargo-deny still fails on any real vulnerability.
 - **VEX.** The same list is published as an OpenVEX document, [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json), stating for each advisory why cozzle is not affected.
-- **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). The one exception is the JetBrains Mono font crate under OFL-1.1, which allows bundling a font with software.
+- **Licenses.** Only licenses that can ship inside an MIT program are allowed: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0 (file-level, unmodified crates) and CDLA-Permissive-2.0 (the CA certificate list). There are two exceptions, each for one crate: the JetBrains Mono font under OFL-1.1, which allows bundling a font with software, and a bzip2 library under the permissive bzip2-1.0.6, which only the build script of the optional Chromium tabs uses and no program contains.
 - **Engine advisories.** The terminal engine (libghostty-vt) is not a crate, so the same required check also compares its pinned commit with the security advisories published for it and for the libraries inside it. It fails when a fix is missing or an advisory cannot be judged, and it runs daily as well and again before a release is published. Advisories that do not concern cozzle are in `engine-advisories.toml`, each with its reason. The check also fails once the optional Chromium engine is 60 days old, and warns two weeks before.
 - **Sources.** Crates come only from crates.io. A git dependency must be allowed in `deny.toml` on purpose. Two libraries are not crates. The `ghostty-vt-sys` crate downloads the terminal engine from `release.files.ghostty.org` and stops the build unless its SHA-256 is the one in the crate, which `Cargo.lock` pins. The other is the optional Chromium engine: the build and the app download one pinned version over HTTPS and refuse it unless its SHA-256 is the one in [`src/cef_store.rs`](../../src/cef_store.rs).
 
@@ -87,6 +87,7 @@ main is protected: every change arrives through a pull request that a team membe
 Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
 
 - cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
+- Every archive, app bundle and package holds cozzle's `LICENSE` and `THIRD-PARTY-NOTICES.txt`, which lists the crates and other components in it with their license texts and copyright lines. `scripts/third-party-notices.py` writes the file from the locked dependencies and fails on a license `deny.toml` does not allow or a missing text. The build then opens each file it made and checks that both are there.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - `SHA256SUMS.txt` also has a keyless [Sigstore](https://docs.sigstore.dev) signature, `SHA256SUMS.txt.sigstore.json`, recorded in the public Rekor transparency log. Check it with [cosign](https://github.com/sigstore/cosign), then check the files against the checksums:
 
@@ -104,7 +105,7 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
     --provenance-path cozzle-v0.20.0.intoto.jsonl \
     --source-uri github.com/teamBuzzle/cozzle --source-branch main
   ```
-- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
+- `cozzle-<tag>.cdx.json` is a [CycloneDX](https://cyclonedx.org) 1.5 SBOM (software bill of materials) of the cozzle crate: every Rust dependency in its tree with version, license and package URL, and the code that is in no crate, such as the terminal engine and the libraries inside it. It is listed in the signed `SHA256SUMS.txt`, so it cannot be swapped without the signature failing.
 
 ### Reproducible builds
 
