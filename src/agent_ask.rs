@@ -93,10 +93,7 @@ fn clip(text: &str) -> String {
 }
 
 /// Shell tools. They ignore the `description` the agent writes next to its command.
-const SHELLS: &[&str] = &["Bash", "Monitor", "run_shell_command", "bash"];
-/// Tools of Claude Code whose request is the user's own to answer: a question, a plan, and a shell whose commands
-/// cozzle cannot read (`shell_removal`).
-const USERS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
+pub const SHELLS: &[&str] = &["Bash", "Monitor", "run_shell_command", "bash"];
 
 /// The field of a known tool that says most, shown first and without its name. Claude Code names first,
 /// then other agents' tools (Qwen Code's own names, GitHub Copilot CLI's runtime arguments under Claude
@@ -338,19 +335,6 @@ impl Ask {
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");
         Some(ask)
-    }
-
-    /// Whether `detail` starts with a shell command.
-    #[allow(dead_code)] // Only the app uses it.
-    pub fn is_shell(&self) -> bool {
-        SHELLS.contains(&self.tool.as_str())
-    }
-
-    /// Whether only the user can answer, whatever mode the agent runs in: they have to choose, some of the request is
-    /// missing, or it is a tool of an MCP server, which may not take an answer from a hook.
-    #[allow(dead_code)] // Only the app uses it.
-    pub fn needs_user(&self) -> bool {
-        self.truncated || self.is_question() || USERS.contains(&self.tool.as_str()) || self.tool.starts_with("mcp__")
     }
 
     /// 질문(AskUserQuestion)인지. 아니면 허용·거부를 묻는 권한 요청이다.

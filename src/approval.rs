@@ -127,8 +127,7 @@ pub(super) fn record_for(by: Option<&Caller>, root: Option<&Path>, event: &str, 
 }
 
 impl CozzleApp {
-    /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from. One that the
-    /// mode of the asking agent answers (`agent_mode::allows`) gets no card.
+    /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from.
     pub(super) fn receive_outside_ask(
         &mut self,
         text: Option<&str>,
@@ -136,46 +135,13 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(sent) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
-            return false;
-        };
-        let takes_own_key = sent["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS));
-        if takes_own_key || (tab.is_none() && sent["background"] != true) {
-            return false;
-        }
-        let asked = crate::agent_ask::Ask::from_json(&sent).zip(tab);
-        let checked = asked.and_then(|(ask, tab)| Some((self.mode_to_check(&ask, tab, cx)?, ask, tab)));
-        let Some((front, ask, tab_id)) = checked else {
-            return self.receive_ask(text, tab, reply, cx);
-        };
-        let sent = sent.to_string();
-        cx.spawn(async move |this, cx| {
-            let checked = ask.clone();
-            let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &checked) }).await;
-            this.update(cx, |this, cx| {
-                // The same agent is still in front, and its hook still waits.
-                if reply.is_closed() {
-                    return;
-                }
-                if allows && this.agent_in_front(tab_id, cx) == Some(front) {
-                    this.allow_by_mode(ask, tab_id, reply, cx);
-                } else {
-                    this.receive_ask(Some(&sent), tab, reply, cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-        true
-    }
-
-    /// The agent whose mode can answer the hook request `ask` of `tab`, if that is worth a look. A container shows the
-    /// app only the client of its runtime, and its agent's records stay inside, so there the user answers.
-    fn mode_to_check(&self, ask: &crate::agent_ask::Ask, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
-        let is_open = self.settings.bypass_auto_allow && !ask.needs_user() && !self.knows_ask(tab, &ask.key);
-        let is_contained = self.tab_ref(tab)?.container.is_some();
-        self.agent_in_front(tab, cx).filter(|_| is_open && !is_contained)
+        let refused = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).is_none_or(|v| {
+            v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
+        });
+        // Of an agent in a container the app sees only the client of the runtime, so there the user answers.
+        let may_check = |id: &usize| self.settings.bypass_auto_allow && self.tab_ref(*id).is_some_and(|t| t.container.is_none());
+        let front = tab.filter(may_check).and_then(|id| self.agent_in_front(id, cx));
+        !refused && self.receive_ask(text, tab, reply, front, cx)
     }
 
     /// A key no other request has, so a later command never takes over a card that shows an earlier one.
@@ -224,22 +190,19 @@ impl CozzleApp {
         cx.notify();
     }
 
-    /// The same for the tool requests the agent in `tab` raised itself. There can be many, so each tab has one entry
-    /// with the newest of them, and it stays read once the user read it.
-    pub(super) fn note_tool_by_mode(&mut self, tab: usize, line: &str, cx: &App) {
-        /// How many requests the entry shows.
+    /// The same for a tool request the agent in `tab` raised itself. There can be many, so a tab has one entry per
+    /// tool. It shows the newest requests and stays read once the user read it.
+    pub(super) fn note_tool_by_mode(&mut self, tab: usize, ask: &crate::agent_ask::Ask, cx: &App) {
         const LINES: usize = 5;
         let target = Some(crate::notify::Target::Tab(tab));
-        let at = self.alerts.iter().position(|a| a.by_mode && a.target == target);
+        let title = tr_args("app.alert.agent_allowed", &[("agent", &self.asker(Some(tab), cx))]);
+        let title = format!("{title} · {}", ask.tool);
+        let at = self.alerts.iter().position(|a| a.target == target && a.title == title);
         let old = at.map(|at| self.alerts.remove(at));
         let earlier = old.iter().flat_map(|a| a.body.lines());
-        let body = std::iter::once(line).chain(earlier).take(LINES).collect::<Vec<_>>().join("\n");
-        let title = tr_args("app.alert.agent_allowed", &[("agent", &self.asker(Some(tab), cx))]);
+        let body = std::iter::once(ask.brief.as_str()).chain(earlier).take(LINES).collect::<Vec<_>>().join("\n");
         self.push_alert(target, title, body, false);
-        if let Some(alert) = self.alerts.first_mut() {
-            alert.by_mode = true;
-            alert.read = old.is_some_and(|a| a.read);
-        }
+        self.alerts[0].read = old.is_some_and(|a| a.read);
     }
 
     /// The agent (`agent_cli` id) and its process in front of the terminal tab `tab`.
@@ -270,7 +233,7 @@ impl CozzleApp {
         })
         .to_string();
         let (tx, rx) = smol::channel::unbounded();
-        self.receive_ask(Some(&ask), tab, tx.clone(), cx);
+        self.receive_ask(Some(&ask), tab, tx.clone(), None, cx);
         cx.notify();
         let asked = Instant::now();
         cx.spawn(async move |this, cx| {
@@ -285,7 +248,7 @@ impl CozzleApp {
                     Some("deny") => return Decision::Denied,
                     // The card's hold ended: hold it again.
                     Some("wait") if asked.elapsed() < ASK_FOR => {
-                        let held = this.update(cx, |this, cx| this.receive_ask(Some(&ask), tab, tx.clone(), cx));
+                        let held = this.update(cx, |this, cx| this.receive_ask(Some(&ask), tab, tx.clone(), None, cx));
                         if held.is_err() {
                             return Decision::Unanswered;
                         }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::agent_ask::Ask;
+use crate::agent_ask::{Ask, SHELLS};
 
 /// How much of the end of a Codex record to read for its newest `turn_context`.
 // ponytail: a turn that wrote more than this after its context reads as "asks"; read further back if that bites.
@@ -26,35 +26,47 @@ const STEP: u64 = 1 << 20;
 
 /// Whether `agent` (an `agent_cli` id) running as `pid` currently runs any command without asking.
 pub fn skips_prompts(agent: &str, pid: u32) -> bool {
+    skips(agent, pid, turns_sandbox_on)
+}
+
+/// Whether the tool request `ask` of `agent`, running as `pid`, is allowed without a card. Claude Code asks about some
+/// tools in every mode. While it runs without permission prompts that only adds a click, unless the user has to decide
+/// (`needs_user`) or their settings say to ask.
+pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
+    !needs_user(ask) && skips(agent, pid, |settings| turns_sandbox_on(settings) || has_ask_rule(settings))
+}
+
+/// Whether only the user can answer `ask`: they have to choose, an MCP server may not take the hook's answer, some of
+/// the request is missing, or it names a removal. The agent runs an ordinary removal without asking, so one it asks
+/// about may take a whole root, home or working folder.
+fn needs_user(ask: &Ask) -> bool {
+    /// A question, a plan, and a shell that has other names for a removal.
+    const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
+    let tool = ask.tool.as_str();
+    let removes = SHELLS.contains(&tool) && names_removal(&ask.detail);
+    ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes
+}
+
+/// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`.
+fn names_removal(command: &str) -> bool {
+    let ends_word = |c: char| !(c.is_alphanumeric() || "_-./".contains(c));
+    command.split(ends_word).any(|word| word == "-delete" || matches!(word.rsplit('/').next(), Some("rm" | "rmdir")))
+}
+
+/// `skips_prompts`, where a Claude Code session asks when one of its settings sources says `asks`.
+fn skips(agent: &str, pid: u32, asks: Says) -> bool {
     match agent {
         crate::agent_cli::CLAUDE => {
             let args = crate::sessions::process_args(pid).unwrap_or_default();
             claude_session(pid).is_some_and(|(cwd, transcript)| {
                 let mode = newest_mode(&transcript, STEP).ok().flatten();
-                claude_skips(&args, mode.as_deref()) && !any_settings(&args, &cwd, turns_sandbox_on)
+                claude_skips(&args, mode.as_deref()) && !any_settings(&args, &cwd, asks)
             })
         }
         crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
             .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, CODEX_TAIL))),
         _ => false,
     }
-}
-
-/// Whether the tool request `ask` of `agent`, running as `pid`, is answered with "allow" instead of a card. Claude Code
-/// asks about some tools in every mode. While it runs without permission prompts that only adds a click, except where
-/// the user has to decide (`Ask::needs_user`), where their settings say to ask, and before a command that can remove
-/// a whole folder. The other agents ask nothing in such a mode.
-pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
-    if agent != crate::agent_cli::CLAUDE || ask.needs_user() || !skips_prompts(agent, pid) {
-        return false;
-    }
-    let (Some((cwd, _)), Some(args), Some(home)) =
-        (claude_session(pid), crate::sessions::process_args(pid), crate::sessions::home_dir())
-    else {
-        return false;
-    };
-    let removes_whole = ask.is_shell() && crate::shell_removal::may_remove_whole(&ask.detail, &cwd, &home);
-    !removes_whole && !any_settings(&args, &cwd, has_ask_rule)
 }
 
 /// The folder of the live `pid` and the transcript it writes, or None when that link cannot be shown: the session record Claude Code
@@ -144,13 +156,8 @@ fn turns_sandbox_on(settings: &Map<String, Value>) -> bool {
 
 /// Whether the user wants to be asked about some tool in every mode (`permissions.ask`).
 fn has_ask_rule(settings: &Map<String, Value>) -> bool {
-    match settings.get("permissions") {
-        None => false,
-        Some(Value::Object(permissions)) => {
-            permissions.get("ask").is_some_and(|rules| rules.as_array().is_none_or(|rules| !rules.is_empty()))
-        }
-        Some(_) => true,
-    }
+    let asks = |permissions: &Map<String, Value>| permissions.get("ask").is_some_and(|rules| *rules != Value::Array(vec![]));
+    settings.get("permissions").is_some_and(|permissions| permissions.as_object().is_none_or(asks))
 }
 
 /// Whether any settings source of a Claude Code session in `cwd` `says` it, or a source cannot be read. A source counts
@@ -218,8 +225,8 @@ fn launch_says(args: &[String], cwd: &Path, says: Says) -> bool {
     })
 }
 
-/// The policy a device manager sets for Claude Code. The Bash sandbox does not run on Windows itself, so its
-/// registry policy is not read.
+/// The policy a device manager sets for Claude Code. On Windows that is in the registry, which is not read: the Bash
+/// sandbox does not run there, and an ask rule there does not count.
 #[cfg(target_os = "macos")]
 fn device_policy_says(home: &Path, says: Says) -> bool {
     let dir = Path::new("/Library/Managed Preferences");
@@ -254,9 +261,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        bound_to, claude_skips, codex_skips, file_says, has_ask_rule, launch_says, newest_mode, project_settings, text_says,
-        turns_sandbox_on,
+        bound_to, claude_skips, codex_skips, file_says, has_ask_rule, launch_says, needs_user, newest_mode, project_settings,
+        text_says, turns_sandbox_on,
     };
+    use crate::agent_ask::summarize;
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
@@ -369,6 +377,35 @@ mod tests {
             assert!(!launch(line), "{line}");
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_user_answers_questions_mcp_tools_and_removals() {
+        let asks = |tool: &str, input| needs_user(&summarize(&json!({"tool_name": tool, "tool_input": input}), true).unwrap());
+        for command in [
+            "rm -rf build",
+            "cd a && /bin/rm x;rmdir y",
+            "ls | xargs rm",
+            "bash -c 'rm x'",
+            "echo \"$(rm)\"",
+            "git rm x",
+            "find . -name '*.pyc' -delete",
+        ] {
+            assert!(asks("Bash", json!({"command": command})), "{command}");
+            assert!(asks("Monitor", json!({"command": command})), "{command}");
+            assert!(!asks("Edit", json!({"file_path": "a.sh", "new_string": command})), "{command}");
+        }
+        for command in [
+            "for f in ${(f)\"$(git ls-files)\"}; do wc -l $f; done",
+            "docker run --rm app; cat rm.md src/rm/mod.rs rm-old.sh",
+            "rsync --delete a b; git push --delete origin x",
+            "npm run confirm; alarm; rmdirs",
+        ] {
+            assert!(!asks("Bash", json!({"command": command})), "{command}");
+        }
+        assert!(asks("AskUserQuestion", json!({"questions": []})) && asks("ExitPlanMode", json!({"plan": "Do it"})));
+        assert!(asks("mcp__shop__buy", json!({"item": "hat"})) && asks("PowerShell", json!({"command": "ls"})));
+        assert!(asks("Bash", serde_json::Value::Null), "nobody knows what it runs");
     }
 
     #[test]

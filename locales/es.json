@@ -348,7 +348,7 @@
   "policy.off": "Desactivado por tu organización",
   "app.settings.bypass_detail": "Solo al escribirlo en una terminal. Se aplica desde el próximo inicio",
   "app.settings.bypass_auto_allow": "Permitir al instante a agentes sin solicitudes de permiso",
-  "app.settings.bypass_auto_allow_detail": "Archivos, Git, PR y la mayoría de las solicitudes de Claude Code. Preguntas, inicios de sesión, navegador y protecciones siguen preguntando",
+  "app.settings.bypass_auto_allow_detail": "Archivos, Git, PR y la mayoría de las solicitudes de Claude Code. Preguntas, comandos de borrado, inicios de sesión, navegador y protecciones siguen preguntando",
   "app.settings.keep_awake": "Evitar el reposo mientras trabajan los agentes",
   "app.settings.codex_skill": "Skill de Codex",
   "app.settings.codex_skill_detail": "Añade la guía de cozzle a ~/.codex/skills para que Codex la lea cuando la necesite",

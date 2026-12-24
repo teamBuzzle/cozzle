@@ -651,8 +651,6 @@ struct Alert {
     ask: Option<u64>,
     /// A tab's "needs input" notification: dropped when that wait ends.
     wait: bool,
-    /// The entry of a tab for what the mode of its agent allowed (`note_tool_by_mode`).
-    by_mode: bool,
 }
 
 /// 알림을 이만큼만 남긴다.
