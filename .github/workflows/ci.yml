@@ -240,6 +240,7 @@ jobs:
         run: |
           python3 scripts/third-party-notices.py --check
           scripts/check-release-notices.sh --test
+          python3 scripts/upstream-watch.py --test
       # Not about dependencies; it takes seconds and needs only cargo, so it has no runner of its own.
       - name: Worktrees that share a build directory do not take each other's results
         run: scripts/check-build-dir.sh
