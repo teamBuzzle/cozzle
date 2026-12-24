@@ -12,7 +12,7 @@
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// How much of the end of a Codex record to read for its newest `turn_context`.
 // ponytail: a turn that wrote more than this after its context reads as "asks"; read further back if that bites.
@@ -28,7 +28,7 @@ pub fn skips_prompts(agent: &str, pid: u32) -> bool {
             let args = crate::sessions::process_args(pid).unwrap_or_default();
             claude_session(pid).is_some_and(|(cwd, transcript)| {
                 let mode = newest_mode(&transcript, STEP).ok().flatten();
-                claude_skips(&args, mode.as_deref()) && !claude_may_sandbox(&args, &cwd)
+                claude_skips(&args, mode.as_deref()) && !any_settings(&args, &cwd, turns_sandbox_on)
             })
         }
         crate::agent_cli::CODEX => crate::sessions::codex_pid_session(pid)
@@ -110,9 +110,21 @@ fn claude_skips(args: &[String], mode: Option<&str>) -> bool {
     started && mode == Some(BYPASS)
 }
 
-/// Whether Claude Code's Bash sandbox (`sandbox.enabled`) is on in any source of a session in `cwd`, or a source
-/// cannot be read. A source that turns it on counts even where a stronger one turns it off: that only asks more.
-fn claude_may_sandbox(args: &[String], cwd: &Path) -> bool {
+/// What to look for in a settings source.
+type Says = fn(&Map<String, Value>) -> bool;
+
+/// Whether Claude Code's Bash sandbox is on.
+fn turns_sandbox_on(settings: &Map<String, Value>) -> bool {
+    match settings.get("sandbox") {
+        None => false,
+        Some(Value::Object(sandbox)) => sandbox.get("enabled").is_some_and(|on| *on != Value::Bool(false)),
+        Some(_) => true,
+    }
+}
+
+/// Whether any settings source of a Claude Code session in `cwd` `says` it, or a source cannot be read. A source counts
+/// even where a stronger one says otherwise: that only asks more.
+fn any_settings(args: &[String], cwd: &Path, says: Says) -> bool {
     let Some(home) = crate::sessions::home_dir() else {
         return true;
     };
@@ -126,7 +138,7 @@ fn claude_may_sandbox(args: &[String], cwd: &Path) -> bool {
         Err(error) if missing(&error) => {}
         Err(_) => return true,
     }
-    launch_may_sandbox(args, cwd) || files.iter().any(|file| file_may_sandbox(file)) || device_policy_may_sandbox(&home)
+    launch_says(args, cwd, says) || files.iter().any(|file| file_says(file, says)) || device_policy_says(&home, says)
 }
 
 /// The project and local settings files that can apply in `cwd`. Claude Code keeps the local one at the repository
@@ -143,32 +155,23 @@ fn missing(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
-fn file_may_sandbox(path: &Path) -> bool {
+fn file_says(path: &Path, says: Says) -> bool {
     match std::fs::read_to_string(path) {
         // Claude Code skips an empty settings file.
-        Ok(text) => !text.trim().is_empty() && text_may_sandbox(&text),
+        Ok(text) => !text.trim().is_empty() && text_says(&text, says),
         Err(error) => !missing(&error),
     }
 }
 
-/// The first JSON value of `text` turns the sandbox on, or is not settings.
-fn text_may_sandbox(text: &str) -> bool {
-    let Some(Ok(settings)) = serde_json::Deserializer::from_str(text).into_iter::<Value>().next() else {
-        return true;
-    };
-    let Some(settings) = settings.as_object() else {
-        return true;
-    };
-    match settings.get("sandbox") {
-        None => false,
-        Some(Value::Object(sandbox)) => sandbox.get("enabled").is_some_and(|on| *on != Value::Bool(false)),
-        Some(_) => true,
-    }
+/// The first JSON value of `text` `says` it, or is not settings.
+fn text_says(text: &str, says: Says) -> bool {
+    let first = serde_json::Deserializer::from_str(text).into_iter::<Value>().next();
+    first.and_then(Result::ok).is_none_or(|settings| settings.as_object().is_none_or(says))
 }
 
 /// `--settings <file or JSON>`. The arguments come split at spaces, so inline JSON is put together again; a path
 /// with spaces is not found and asks.
-fn launch_may_sandbox(args: &[String], cwd: &Path) -> bool {
+fn launch_says(args: &[String], cwd: &Path, says: Says) -> bool {
     args.iter().enumerate().any(|(i, arg)| {
         let rest = args.get(i + 1..).unwrap_or_default().join(" ");
         let value = match arg.strip_prefix("--settings") {
@@ -177,17 +180,17 @@ fn launch_may_sandbox(args: &[String], cwd: &Path) -> bool {
             _ => return false,
         };
         if value.starts_with('{') {
-            return text_may_sandbox(&value);
+            return text_says(&value, says);
         }
         let file = value.split(' ').next().unwrap_or_default();
-        std::fs::read_to_string(cwd.join(file)).map_or(true, |text| text_may_sandbox(&text))
+        std::fs::read_to_string(cwd.join(file)).map_or(true, |text| text_says(&text, says))
     })
 }
 
 /// The policy a device manager sets for Claude Code. The Bash sandbox does not run on Windows itself, so its
 /// registry policy is not read.
 #[cfg(target_os = "macos")]
-fn device_policy_may_sandbox(home: &Path) -> bool {
+fn device_policy_says(home: &Path, says: Says) -> bool {
     let dir = Path::new("/Library/Managed Preferences");
     let user = home.file_name().map(|name| dir.join(name));
     std::iter::once(dir.to_path_buf()).chain(user).map(|d| d.join("com.anthropic.claudecode.plist")).any(|file| {
@@ -198,12 +201,12 @@ fn device_policy_may_sandbox(home: &Path) -> bool {
             .args(["-convert", "json", "-o", "-", "--"])
             .arg(&file)
             .output()
-            .map_or(true, |out| !out.status.success() || text_may_sandbox(&String::from_utf8_lossy(&out.stdout)))
+            .map_or(true, |out| !out.status.success() || text_says(&String::from_utf8_lossy(&out.stdout), says))
     })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn device_policy_may_sandbox(_: &Path) -> bool {
+fn device_policy_says(_: &Path, _: Says) -> bool {
     false
 }
 
@@ -219,7 +222,9 @@ fn codex_skips(lines: &[Value]) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::{bound_to, claude_skips, codex_skips, file_may_sandbox, launch_may_sandbox, newest_mode, project_settings};
+    use super::{
+        bound_to, claude_skips, codex_skips, file_says, launch_says, newest_mode, project_settings, turns_sandbox_on,
+    };
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
@@ -288,7 +293,7 @@ mod tests {
         // A linked worktree of `main`.
         std::fs::write(tree.join(".git"), format!("gitdir: {}\n", main.join(".git/worktrees/tree").display())).unwrap();
         std::fs::write(main.join(".git/worktrees/tree/commondir"), "../..\n").unwrap();
-        let asks = || project_settings(&cwd).iter().any(|file| file_may_sandbox(file));
+        let asks = || project_settings(&cwd).iter().any(|file| file_says(file, turns_sandbox_on));
         assert!(!asks());
         // The user's file is read the same way as these: project, local, and local at the main checkout.
         for file in [
@@ -315,7 +320,7 @@ mod tests {
         std::fs::create_dir(cwd.join(".claude/settings.json")).unwrap();
         assert!(asks());
 
-        let launch = |line: &str| launch_may_sandbox(&args(line), &root);
+        let launch = |line: &str| launch_says(&args(line), &root, turns_sandbox_on);
         std::fs::write(root.join("on.json"), r#"{"sandbox": {"enabled": true}}"#).unwrap();
         std::fs::write(root.join("off.json"), "{}").unwrap();
         for line in [
