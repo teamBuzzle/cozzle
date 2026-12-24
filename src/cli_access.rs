@@ -337,20 +337,20 @@ impl CozzleApp {
         run: impl FnOnce(&mut Self, &crate::ipc::Reply, &mut Window, &mut Context<Self>) -> Answer + 'static,
     ) -> Answer {
         let root = caller.tab().and_then(|id| self.find_tab(id)).map(|(w, _)| self.workspaces[w].root.clone());
-        let by = caller.clone();
         let shell = shell_can(&what);
         let notice = (shell && !notifies_itself(&what)).then(|| lines.clone());
-        let audit = move |decision: &str| {
+        let audit = move |by: &Caller, decision: &str| {
             by.record(root.as_deref(), "cli.approval", json!({ "what": what, "decision": decision }));
         };
         let asking = reply.clone();
         let approval = Approval { kind: APPROVE_KEY, title, lines, shell };
-        let decision = self.ask_user(approval, caller.tab(), move || !asking.is_closed(), cx);
+        let decision = self.ask_user_for(approval, caller.tab(), caller.sender(), move || !asking.is_closed(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = match decision.await {
                 decision @ (Decision::Allowed | Decision::AllowedForTab | Decision::AllowedByMode) => {
                     let by_mode = decision == Decision::AllowedByMode;
-                    audit(if by_mode { "allowed_by_mode" } else { "allowed_once" });
+                    let caller = if by_mode { caller.by_mode() } else { caller };
+                    audit(&caller, if by_mode { "allowed_by_mode" } else { "allowed_once" });
                     let ran = this.update_in(cx, |this, window, cx| {
                         if let Some(lines) = notice.as_deref().filter(|_| by_mode) {
                             this.note_allowed_by_mode(caller.tab(), lines, cx);
@@ -363,11 +363,11 @@ impl CozzleApp {
                     }
                 }
                 Decision::Denied => {
-                    audit("denied");
+                    audit(&caller, "denied");
                     Err("the user declined; it did not run".into())
                 }
                 Decision::Unanswered => {
-                    audit("unanswered");
+                    audit(&caller, "unanswered");
                     Err("the user did not answer; it did not run".into())
                 }
             };
@@ -534,6 +534,7 @@ mod ui_tests {
                 secret: None,
                 scope: None,
                 tab_key: None,
+                sender: None,
             };
             app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
             rx.try_recv()

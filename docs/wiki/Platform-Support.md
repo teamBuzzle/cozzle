@@ -33,6 +33,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Managed policy and audit log | ✓ | ✓ | ✓ | Configuration profile, `/etc/cozzle/policy.json` (root-owned), `HKLM\Software\Policies\Buzzle\cozzle` |
 | **Update Now** (signed checksum and version check) | ✓ | ✓ | ✓ | Replaces the app, or both binaries.[^install] A folder cozzle cannot write to opens the download instead, and a `.deb` or `.rpm` install opens the release page |
 | Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
+| Allow agents without permission prompts at once | ✓ | ✓ | partly | On Windows for `cozzle` commands of Claude Code, and for its background subagents when their requests reach cozzle. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
 | Prevent sleep while agents work | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | Delete to the Trash | ✓ | ✓ | ✓ | Trash, `gio trash`, Recycle Bin |
 | Video player | ✓ | ✓ | ✓ | The system's web view plays the video, so the formats differ. See [Play a video](File-Editor.md#play-a-video). The player was not checked by hand on Linux and Windows |

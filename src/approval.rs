@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::agent_sender::Sender;
 
 /// Keys of requests cozzle raises itself. Hooks may not use them: a hook that took a card's key first
 /// could show its own text above cozzle's action.
@@ -83,6 +84,19 @@ pub(super) fn card_text(text: &str) -> String {
 pub(super) struct Caller {
     tab: Option<usize>,
     actor: Value,
+    sender: Option<Sender>,
+}
+
+thread_local! {
+    static SENDER: std::cell::Cell<Option<Sender>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs a `cozzle` command that `sender` sent, for `Caller::now`.
+pub(super) fn sent_by<R>(sender: Option<Sender>, f: impl FnOnce() -> R) -> R {
+    let before = SENDER.replace(sender);
+    let out = f();
+    SENDER.set(before);
+    out
 }
 
 impl Caller {
@@ -92,7 +106,19 @@ impl Caller {
         let actor = tab.and_then(|_| crate::audit::command_actor());
         #[cfg(test)]
         assert!(tab.is_none() || actor.is_some(), "too late: take the caller while its command is handled");
-        Self { tab, actor: actor.unwrap_or_else(|| json!({ "kind": "unknown" })) }
+        Self { tab, actor: actor.unwrap_or_else(|| json!({ "kind": "unknown" })), sender: SENDER.get() }
+    }
+
+    /// The agent that sent the command, on Windows.
+    pub(super) fn sender(&self) -> Option<Sender> {
+        self.sender
+    }
+
+    /// This caller once the mode of its agent allowed the command. A tab on Windows does not know its agent, so the
+    /// command came as the user's.
+    pub(super) fn by_mode(self) -> Self {
+        let actor = self.sender.map(|sender| crate::audit::actor(Some(sender.agent.0)));
+        Self { actor: actor.unwrap_or(self.actor), ..self }
     }
 
     pub(super) fn tab(&self) -> Option<usize> {
@@ -127,18 +153,23 @@ pub(super) fn record_for(by: Option<&Caller>, root: Option<&Path>, event: &str, 
 }
 
 impl CozzleApp {
-    /// `receive_ask` for a request from a hook. A request answered by typing needs the tab it came from.
+    /// `receive_ask` for a request from a hook of `sender`. A request answered by typing needs the tab it came from.
     pub(super) fn receive_outside_ask(
         &mut self,
         text: Option<&str>,
         tab: Option<usize>,
+        sender: Option<Sender>,
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) -> bool {
-        let refused = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).is_none_or(|v| {
-            v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && v["background"] != true)
+        let ask = text.and_then(|t| serde_json::from_str::<Value>(t).ok());
+        let is_background = ask.as_ref().is_some_and(|v| v["background"] == true);
+        let refused = ask.is_none_or(|v| {
+            v["key"].as_str().is_some_and(|k| k.starts_with(OWN_KEYS)) || (tab.is_none() && !is_background)
         });
-        let front = tab.and_then(|id| self.agent_to_check(id, cx));
+        // Claude Code on Windows does not report when its prompt is up, so no key can answer it.
+        let sender = sender.filter(|_| is_background);
+        let front = tab.and_then(|id| self.agent_that_asks(id, sender, cx));
         !refused && self.receive_ask(text, tab, reply, front, cx)
     }
 
@@ -159,7 +190,19 @@ impl CozzleApp {
         wanted: impl Fn() -> bool + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Decision> {
-        let to_check = tab.filter(|_| approval.shell).and_then(|id| Some((id, self.agent_to_check(id, cx)?)));
+        self.ask_user_for(approval, tab, None, wanted, cx)
+    }
+
+    /// `ask_user` for a command of `sender` (`Caller::sender`).
+    pub(super) fn ask_user_for(
+        &mut self,
+        approval: Approval,
+        tab: Option<usize>,
+        sender: Option<Sender>,
+        wanted: impl Fn() -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Decision> {
+        let to_check = tab.filter(|_| approval.shell).and_then(|id| Some((id, self.agent_that_asks(id, sender, cx)?)));
         let Some((tab_id, front)) = to_check else {
             return self.show_approval(approval, tab, wanted, cx);
         };
@@ -167,7 +210,7 @@ impl CozzleApp {
             let skips = cx.background_spawn(async move { crate::agent_mode::skips_prompts(front.0, front.1) }).await;
             let asked = this.update(cx, |this, cx| {
                 // The same agent still asks, and it still waits.
-                if skips && wanted() && this.agent_in_front(tab_id, cx) == Some(front) {
+                if skips && wanted() && this.is_still_there(tab_id, front, cx) {
                     return Task::ready(Decision::AllowedByMode);
                 }
                 this.show_approval(approval, tab, wanted, cx)
@@ -205,12 +248,36 @@ impl CozzleApp {
         self.alerts[0].read = old.is_some_and(|a| a.read);
     }
 
-    /// `agent_in_front` when its mode may answer instead of the user. The project of the tab decides that, whichever
+    /// Whether the mode of an agent in tab `tab` may answer instead of the user. The project of the tab decides that, whichever
     /// one is in view. Of an agent in a container the app sees only the client of the runtime, so there the user answers.
+    pub(super) fn may_mode_answer(&self, tab: usize) -> bool {
+        let is_on_host = self.tab_ref(tab).is_some_and(|tab| tab.container.is_none());
+        is_on_host && self.find_tab(tab).is_some_and(|(workspace, _)| self.settings_for(workspace).bypass_auto_allow)
+    }
+
+    /// `agent_in_front` when its mode may answer.
     pub(super) fn agent_to_check(&self, tab: usize, cx: &App) -> Option<(&'static str, u32)> {
-        let (workspace, _) = self.find_tab(tab)?;
-        let is_on_host = self.tab_ref(tab)?.container.is_none();
-        self.agent_in_front(tab, cx).filter(|_| is_on_host && self.settings_for(workspace).bypass_auto_allow)
+        self.agent_in_front(tab, cx).filter(|_| self.may_mode_answer(tab))
+    }
+
+    /// `agent_to_check` for what `sender` sent from tab `tab`. A tab on Windows does not know its agent, so there it is
+    /// the sender.
+    fn agent_that_asks(&self, tab: usize, sender: Option<Sender>, cx: &App) -> Option<(&'static str, u32)> {
+        if cfg!(windows) {
+            return sender.filter(|s| s.tab == tab && self.may_mode_answer(tab)).map(|s| s.agent);
+        }
+        self.agent_to_check(tab, cx)
+    }
+
+    /// Whether `agent` (`agent_that_asks`) is there after its check.
+    #[cfg(not(windows))]
+    pub(super) fn is_still_there(&self, tab: usize, agent: (&'static str, u32), cx: &App) -> bool {
+        self.agent_in_front(tab, cx) == Some(agent)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn is_still_there(&self, _: usize, agent: (&'static str, u32), _: &App) -> bool {
+        crate::agent_sender::runs(agent.1)
     }
 
     /// The agent (`agent_cli` id) and its process in front of the terminal tab `tab`.

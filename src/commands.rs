@@ -458,7 +458,9 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+        let sender = request.sender;
+        let run = || crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+        super::approval::sent_by(sender, run);
         // A tab it opened gets its place while the calling tab is still known.
         self.sync_split();
         self.calling_tab = None;
@@ -684,7 +686,8 @@ impl CozzleApp {
             // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {
                 let tab = self.caller_id(me);
-                if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
+                let ask = request.args.get(1).map(String::as_str);
+                if self.receive_outside_ask(ask, tab, request.sender, reply.clone(), cx) {
                     Answer::Later
                 } else {
                     Answer::Now(Err("ask <json>".into()))
@@ -719,7 +722,7 @@ impl CozzleApp {
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
-                        if self.receive_outside_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                        if self.receive_outside_ask(ask.as_deref(), Some(tab), None, reply.clone(), cx) {
                             Answer::Later
                         } else {
                             Answer::Now(Ok(Value::Null))

@@ -22,6 +22,7 @@ mod agent_hooks;
 mod agent_skill;
 mod cli_usage;
 mod agent_mode;
+mod agent_sender;
 mod agent_state;
 mod ai_edits;
 mod audit;

@@ -134,6 +134,7 @@ fn from_shell(
         secret: None,
         scope: None,
         tab_key: Some(tab_key.to_owned()),
+        sender: None,
     };
     app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
     rx

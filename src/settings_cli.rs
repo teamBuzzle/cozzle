@@ -862,6 +862,7 @@ mod ui_tests {
                 secret: None,
                 scope: None,
                 tab_key: Some("not-this-tab's-key".into()),
+                sender: None,
             };
             app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
             rx

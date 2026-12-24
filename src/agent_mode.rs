@@ -4,9 +4,9 @@
 //! cards for most requests such an agent still raises itself (`allows`).
 //! The answer comes only from what the agent's own process left, never from the `cozzle` command or hook that asks,
 //! and never from cozzle's hook records, which any local process can write:
-//! - Claude Code: it was started in the bypass mode (a child cannot change its launch arguments), and the newest
-//!   mode its session transcript records is still that mode (the user can leave it at any time). No settings
-//!   source turns on its Bash sandbox: a card must not be skipped for what the sandbox would stop.
+//! - Claude Code: it was started in the bypass mode, by the launch arguments the system tells for its process, and
+//!   the newest mode its session transcript records is still that mode (the user can leave it at any time). No
+//!   settings source turns on its Bash sandbox: a card must not be skipped for what the sandbox would stop.
 //! - Codex: the newest `turn_context` of the session record it keeps open says no approvals and no sandbox.
 //!   A sandboxed Codex cannot write its own record.
 
@@ -56,15 +56,24 @@ fn needs_user(ask: &Ask) -> bool {
     const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
     let tool = ask.tool.as_str();
     let may_its_mode_answer = ask.bypasses && !ask.release;
-    let removes = SHELLS.contains(&tool) && names_removal(&ask.detail);
+    let removes = SHELLS.contains(&tool) && names_removal(&ask.detail, cfg!(windows));
     !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes
 }
 
-/// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`.
-fn names_removal(command: &str) -> bool {
+/// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`. On Windows a
+/// program runs under its name in any case and with `.exe`, and the shells that have other names for a removal count too.
+fn names_removal(command: &str, on_windows: bool) -> bool {
+    const OTHER_SHELLS: &[&str] = &["cmd", "powershell", "pwsh"];
     let ends_word = |c: char| !(c.is_alphanumeric() || "_-./".contains(c));
+    let is_it = |word: &str| {
+        let name = word.rsplit('/').next().unwrap_or_default();
+        word == "-delete" || matches!(name, "rm" | "rmdir") || (on_windows && OTHER_SHELLS.contains(&name))
+    };
     let has_it = |text: &str| {
-        text.split(ends_word).any(|word| word == "-delete" || matches!(word.rsplit('/').next(), Some("rm" | "rmdir")))
+        text.split(ends_word).any(|word| {
+            let lower = word.to_lowercase();
+            is_it(if on_windows { lower.strip_suffix(".exe").unwrap_or(&lower) } else { word })
+        })
     };
     // A written line break or tab ends a word too, while the `r` of `\rm` belongs to its word.
     has_it(command) || has_it(&command.replace("\\n", " ").replace("\\t", " ").replace("\\r", " "))
@@ -73,6 +82,9 @@ fn names_removal(command: &str) -> bool {
 /// Whether the Claude Code `session` (`claude_session`) of `pid` runs without prompts and none of its settings sources
 /// says `asks`.
 fn session_skips(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), asks: Says) -> bool {
+    #[cfg(windows)]
+    let args = crate::agent_sender::args(pid).unwrap_or_default();
+    #[cfg(not(windows))]
     let args = crate::sessions::process_args(pid).unwrap_or_default();
     let mode = newest_mode(transcript, STEP).ok().flatten();
     claude_skips(&args, mode.as_deref()) && !any_settings(&args, cwd, asks)
@@ -191,7 +203,7 @@ fn any_settings(args: &[String], cwd: &Path, says: Says) -> bool {
         Err(error) if missing(&error) => {}
         Err(_) => return true,
     }
-    launch_says(args, cwd, says) || files.iter().any(|file| file_says(file, says)) || device_policy_says(&home, says)
+    launch_says(args, cfg!(windows), cwd, says) || files.iter().any(|file| file_says(file, says)) || device_policy_says(&home, says)
 }
 
 /// The project and local settings files that can apply in `cwd`. Claude Code keeps the local one at the repository
@@ -222,26 +234,27 @@ fn text_says(text: &str, says: Says) -> bool {
     first.and_then(Result::ok).is_none_or(|settings| settings.as_object().is_none_or(says))
 }
 
-/// `--settings <file or JSON>`. The arguments come split at spaces, so inline JSON is put together again; a path
-/// with spaces is not found and asks.
-fn launch_says(args: &[String], cwd: &Path, says: Says) -> bool {
+/// `--settings <file or JSON>`. The arguments come split at spaces unless they are `whole`, so inline JSON is put
+/// together again; a path with spaces is not found and asks.
+fn launch_says(args: &[String], whole: bool, cwd: &Path, says: Says) -> bool {
     args.iter().enumerate().any(|(i, arg)| {
-        let rest = args.get(i + 1..).unwrap_or_default().join(" ");
+        let next = args.get(i + 1..).unwrap_or_default();
+        let rest = if whole { next.first().cloned().unwrap_or_default() } else { next.join(" ") };
         let value = match arg.strip_prefix("--settings") {
             Some("") => rest,
+            Some(value) if value.starts_with('=') && whole => value[1..].to_owned(),
             Some(value) if value.starts_with('=') => format!("{} {rest}", &value[1..]),
             _ => return false,
         };
         if value.starts_with('{') {
             return text_says(&value, says);
         }
-        let file = value.split(' ').next().unwrap_or_default();
+        let file = if whole { &value } else { value.split(' ').next().unwrap_or_default() };
         std::fs::read_to_string(cwd.join(file)).map_or(true, |text| text_says(&text, says))
     })
 }
 
-/// The policy a device manager sets for Claude Code. On Windows that is in the registry, which is not read: the Bash
-/// sandbox does not run there, and an ask rule there does not count.
+/// The policy a device manager sets for Claude Code.
 #[cfg(target_os = "macos")]
 fn device_policy_says(home: &Path, says: Says) -> bool {
     let dir = Path::new("/Library/Managed Preferences");
@@ -258,7 +271,41 @@ fn device_policy_says(home: &Path, says: Says) -> bool {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// On Windows it is in the registry. Claude Code takes the user's key only without one for the computer.
+#[cfg(windows)]
+fn device_policy_says(_: &Path, says: Says) -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    const KEY: &str = r"SOFTWARE\Policies\ClaudeCode";
+    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER].into_iter().any(|root| key_says(root, KEY, says))
+}
+
+/// Whether the settings in the text value `Settings` of a registry key say it, or the value is there but is no text
+/// or cannot be read.
+#[cfg(windows)]
+fn key_says(root: windows_sys::Win32::System::Registry::HKEY, key: &str, says: Says) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    let [key, name] = [key, "Settings"].map(|s| s.encode_utf16().chain([0]).collect::<Vec<u16>>());
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let read = |into: *mut u16, size: &mut u32| {
+        // SAFETY: both strings end with a zero, and `into` is null or has room for `size` bytes.
+        unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), kinds, std::ptr::null_mut(), into.cast(), size) }
+    };
+    let mut size = 0;
+    match read(std::ptr::null_mut(), &mut size) {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return false,
+        _ => return true,
+    }
+    let mut text = vec![0u16; size as usize / 2 + 1];
+    // A value that grew since is not read.
+    if read(text.as_mut_ptr(), &mut size) != ERROR_SUCCESS {
+        return true;
+    }
+    text_says(String::from_utf16_lossy(&text).trim_end_matches('\0'), says)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn device_policy_says(_: &Path, _: Says) -> bool {
     false
 }
@@ -276,8 +323,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says, needs_user, newest_mode,
-        project_settings, text_says, turns_sandbox_on,
+        asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says, names_removal, needs_user,
+        newest_mode, project_settings, text_says, turns_sandbox_on,
     };
     use crate::agent_ask::{Ask, summarize};
 
@@ -375,7 +422,7 @@ mod tests {
         std::fs::create_dir(cwd.join(".claude/settings.json")).unwrap();
         assert!(asks());
 
-        let launch = |line: &str| launch_says(&args(line), &root, turns_sandbox_on);
+        let launch = |line: &str| launch_says(&args(line), false, &root, turns_sandbox_on);
         std::fs::write(root.join("on.json"), r#"{"sandbox": {"enabled": true}}"#).unwrap();
         std::fs::write(root.join("off.json"), "{}").unwrap();
         for line in [
@@ -391,6 +438,25 @@ mod tests {
         for line in ["claude", r#"claude --settings {"hooks": {}} fix the sandbox"#, "claude --settings off.json -c"] {
             assert!(!launch(line), "{line}");
         }
+        // Whole arguments, as Windows tells them. `a` alone is another file.
+        std::fs::create_dir(root.join("a b")).unwrap();
+        for (file, text) in [("a b/off.json", "{}"), ("a b/on.json", r#"{"sandbox": {"enabled": true}}"#), ("a", "{}")] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let whole = |words: &[&str]| {
+            let args: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+            launch_says(&args, true, &root, turns_sandbox_on)
+        };
+        for value in [r#"{"hooks": {"Stop": []}}"#, "a b/off.json", "off.json"] {
+            assert!(!whole(&["claude", "--settings", value, "on.json"]), "{value}");
+            assert!(!whole(&["claude", &format!("--settings={value}"), "on.json"]), "{value}");
+        }
+        // The last one is JSON whose quotes the shell took.
+        for value in [r#"{"sandbox": {"enabled": true}}"#, "a b/on.json", "a b/gone.json", "", "{sandbox: {enabled: false}}"] {
+            assert!(whole(&["claude", "--settings", value, "--verbose"]), "{value}");
+            assert!(whole(&["claude", &format!("--settings={value}"), "--verbose"]), "{value}");
+        }
+        assert!(whole(&["claude", "--settings"]));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -427,6 +493,18 @@ mod tests {
         ] {
             assert!(!asks("Bash", json!({"command": command})), "{command}");
         }
+        for (command, only_on_windows) in [
+            (r"/c/Program\ Files/Git/usr/bin/rm.exe -r x", true),
+            (r"C:\\bin\\RM.EXE x", true),
+            ("Rmdir x", true),
+            ("cmd //c del x", true),
+            (r#"powershell.exe -NoProfile -c "ri x""#, true),
+            ("rm x", false),
+        ] {
+            assert!(names_removal(command, true), "{command}");
+            assert_ne!(names_removal(command, false), only_on_windows, "{command}");
+        }
+        assert!(!names_removal("go run ./cmd/app; cargo run -- --cmd x; cat rm.md", true));
         assert!(asks("AskUserQuestion", json!({"questions": []})) && asks("ExitPlanMode", json!({"plan": "Do it"})));
         assert!(asks("mcp__shop__buy", json!({"item": "hat"})) && asks("PowerShell", json!({"command": "ls"})));
         assert!(asks("Bash", serde_json::Value::Null), "nobody knows what it runs");
@@ -453,6 +531,36 @@ mod tests {
         ] {
             assert_eq!(text_says(text, asks_in_every_mode), expected, "{text}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_policy_in_the_registry_is_found() {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_BINARY, RegDeleteKeyW, RegSetKeyValueW};
+        // Not the key of a real policy, which would reach the user's Claude Code.
+        let key = format!(r"Software\cozzle-test-{}", std::process::id());
+        let says = || super::key_says(HKEY_CURRENT_USER, &key, asks_in_every_mode);
+        assert!(!says(), "no key");
+        let set = |text: &str| assert!(crate::notify::windows::set_value(&key, Some("Settings"), text));
+        for (text, expected) in [
+            (r#"{"permissions": {"ask": ["Bash(git push:*)"]}}"#, true),
+            (r#"{"permissions": {"deny": ["Bash(%PATH%)"]}}"#, false),
+            ("", true),
+            ("{", true),
+        ] {
+            set(text);
+            assert_eq!(says(), expected, "{text}");
+        }
+        let [wide, name] = [&key, "Settings"].map(|s| s.encode_utf16().chain([0]).collect::<Vec<u16>>());
+        // SAFETY: both strings end with a zero, and the data is as long as the call is told.
+        unsafe {
+            RegSetKeyValueW(HKEY_CURRENT_USER, wide.as_ptr(), name.as_ptr(), REG_BINARY, [123u8, 125].as_ptr().cast(), 2);
+        }
+        let is_no_text = says();
+        crate::notify::windows::delete_value(&key, "Settings");
+        assert!(is_no_text && !says(), "bytes, then a key without the value");
+        // SAFETY: the string ends with a zero.
+        unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide.as_ptr()) };
     }
 
     #[test]

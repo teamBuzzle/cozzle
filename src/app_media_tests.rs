@@ -251,7 +251,7 @@ fn a_tab_that_is_only_named_changes_no_file(cx: &mut TestAppContext) {
             let (tx, rx) = smol::channel::unbounded();
             let args = std::iter::once("media").chain(change.iter().copied()).map(str::to_owned).collect();
             let tab_key = tab_key.map(str::to_owned);
-            let request = crate::ipc::Request { args, tab, term: None, secret: None, scope: None, tab_key };
+            let request = crate::ipc::Request { args, tab, term: None, secret: None, scope: None, tab_key, sender: None };
             app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
             assert!(rx.try_recv().expect("refused at once").is_err(), "{change:?}");
         }

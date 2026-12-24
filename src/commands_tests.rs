@@ -33,6 +33,7 @@ fn send(
         secret: None,
         scope,
         tab_key,
+        sender: None,
     };
     app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
     rx
@@ -1024,6 +1025,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
             secret: Some(Secret { password: hidden_word().into(), totp: String::new(), seal: String::new() }),
             scope: None,
             tab_key,
+            sender: None,
         };
         app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
