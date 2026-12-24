@@ -213,8 +213,10 @@ cozzle은 명령이나 요청을 보낸 터미널 앞에 있는 에이전트의 
 
 | 에이전트 | 권한 확인 없이 도는 것으로 보는 때 |
 |---|---|
-| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 `bypassPermissions`일 때. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. Claude Code가 직접 보내는 요청에는 모드를 떠났는지(Shift+Tab)가 적혀 있어서, 떠난 직후부터 카드가 떠요. `cozzle` 명령은 Claude Code가 새 방식을 기록할 때까지(예: 다음 프롬프트를 보낼 때) 그대로 지나갈 수 있어요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
+| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 `bypassPermissions`일 때. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. Claude Code가 직접 보내는 요청에는 모드를 떠났는지(Shift+Tab)가 적혀 있어서, 떠난 직후부터 새 요청에는 카드가 떠요. 이미 기다리던 요청과 `cozzle` 명령은 Claude Code가 새 방식을 기록할 때까지(예: 다음 프롬프트를 보낼 때) 그대로 지나갈 수 있어요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
 | Codex | 세션 기록의 마지막 차례가 승인 없음, 샌드박스 없음(`danger-full-access`)일 때 |
+
+Windows에서는 Claude Code를 어떻게 시작했는지 cozzle이 읽지 못해요. 그래서 Claude Code의 명령과 요청에는 늘 카드가 떠요.
 
 그 모드를 벗어나면(예: Claude Code에서 Shift+Tab) 다시 물어요. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있어요. 조직은 **권한 확인 없이 실행**과 함께 이 항목도 꺼요([조직에서 쓰기](For-Organizations-ko.md)).
 

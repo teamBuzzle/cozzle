@@ -213,8 +213,10 @@ cozzle checks the mode of the agent in front of the terminal that sent the comma
 
 | Agent | Counts as running without prompts when |
 |---|---|
-| Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is `bypassPermissions`. When cozzle can't read that log or finds no mode in it, you get the card. Claude Code's own requests say when you left the mode (Shift+Tab), so you get their card right after the switch. `cozzle` commands can still pass until Claude Code writes the new mode to the log, for example with your next prompt. A session started with `--allow-dangerously-skip-permissions` always gets the card. So does a session whose Bash sandbox (`sandbox.enabled`) is on in any of its settings, or whose settings cozzle can't read |
+| Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is `bypassPermissions`. When cozzle can't read that log or finds no mode in it, you get the card. Claude Code's own requests say when you left the mode (Shift+Tab), so you get the card for new ones right after the switch. A request that already waited and `cozzle` commands can still pass until Claude Code writes the new mode to the log, for example with your next prompt. A session started with `--allow-dangerously-skip-permissions` always gets the card. So does a session whose Bash sandbox (`sandbox.enabled`) is on in any of its settings, or whose settings cozzle can't read |
 | Codex | Its latest turn in the session record has no approvals and no sandbox (`danger-full-access`) |
+
+On Windows, cozzle can't read how Claude Code was started. Its commands and requests always get the card there.
 
 After you leave that mode (for example with Shift+Tab in Claude Code), commands and requests ask again. A workspace settings file can only turn this setting off. An organization turns it off together with **Run without permission prompts** ([For organizations](For-Organizations.md)).
 

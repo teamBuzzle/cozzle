@@ -477,7 +477,7 @@ impl CozzleApp {
             return;
         };
         let (tab, state, asked) = (pending.tab, pending.by_mode, pending.ask.clone());
-        let is_last = asked.background || state != ByMode::Checked;
+        let is_background = asked.background;
         cx.spawn(async move |this, cx| {
             let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &asked) }).await;
             this.update(cx, |this, cx| {
@@ -488,7 +488,8 @@ impl CozzleApp {
                 };
                 if allows && is_same {
                     pending.by_mode = ByMode::Yes(clock::now());
-                    if is_last {
+                    // The terminal can show another dialog by now.
+                    if is_background || (state != ByMode::Checked && tab.is_some_and(shows_permission)) {
                         this.answer(seq, Choice::Allow, Surface::Mode, cx);
                     }
                 } else {
@@ -547,7 +548,8 @@ impl CozzleApp {
                 }
             }
         }
-        let is_late = |a: &&PendingAsk| a.is_by_mode() && now.duration_since(a.asked) >= MODE_WAIT;
+        // Also one whose check does not end.
+        let is_late = |a: &&PendingAsk| !a.is_for_user() && now.duration_since(a.asked) >= MODE_WAIT;
         if let Some(seq) = self.asks.iter().find(is_late).map(|a| a.seq) {
             self.show_ask(seq, cx);
             cx.notify();
@@ -827,9 +829,10 @@ impl CozzleApp {
         let agent = tab.filter(|_| by_mode).and_then(|id| self.agent_in_front(id, cx)).map(|(agent, _)| agent);
         crate::audit::record(root.as_deref(), tab, crate::audit::actor(agent), "permission.answer", detail);
         if by_mode && let Some(tab) = tab {
-            // The next prompt comes up after this one.
+            // The next prompt comes up after this one. A background request had none.
             let now = clock::now();
-            for a in self.asks.iter_mut().filter(|a| a.tab == Some(tab) && a.is_by_mode()) {
+            let is_next = |a: &&mut PendingAsk| !gone.ask.background && a.tab == Some(tab) && a.is_by_mode();
+            for a in self.asks.iter_mut().filter(is_next) {
                 (a.asked, a.by_mode) = (now, ByMode::Yes(now));
             }
             self.note_tool_by_mode(tab, &gone.ask, cx);
@@ -2791,6 +2794,40 @@ mod ui_tests {
                     a.user_settings.bypass_auto_allow = true;
                 });
             }
+        }
+
+        /// The checks take a moment.
+        #[gpui_kit::test]
+        fn a_check_hides_no_request_and_answers_no_other_dialog(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_check_hides_no_request_and_answers_no_other_dialog");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-checks");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            set_test_prompt(tab);
+            let command = decided(&app, cx, tab, &bash("cargo test", false));
+            tick(&app, cx, PROMPT_UP / 2);
+            assert_eq!(answer(&decided(&app, cx, tab, &bash("cargo doc", true))), "allow");
+            app.act(cx, move |a, _, cx| {
+                let ByMode::Yes(up) = &mut a.asks[0].by_mode else { panic!("allowed") };
+                *up -= PROMPT_UP / 2;
+                a.tick_asks(cx);
+                assert!(matches!(a.asks[0].by_mode, ByMode::Again(_)), "the background request took no time from it");
+                // The user answers, and another dialog comes up before the check ends.
+                set_test_status(tab, "blocked");
+            });
+            test_ui::settle(cx, app.window);
+            assert!(command.is_empty() && typed(tab).is_empty());
+            app.act(cx, |a, _, _| a.asks.clear());
+            // The first check does not end in time. Its late answer counts for nothing.
+            let (reply, hook) = smol::channel::bounded(1);
+            app.act(cx, move |a, _, cx| {
+                assert!(a.receive_outside_ask(Some(&bash("cargo doc", true).to_string()), Some(tab), reply, cx));
+                a.asks[0].asked -= MODE_WAIT;
+                a.tick_asks(cx);
+            });
+            test_ui::settle(cx, app.window);
+            assert!(hook.is_empty() && app.read(cx, |a, _| a.ask_card_shown(&a.asks[0])));
         }
 
         /// The agent was stopped before the prompt came up, or the user answered faster than cozzle.
