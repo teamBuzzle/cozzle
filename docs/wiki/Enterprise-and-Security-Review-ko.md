@@ -103,7 +103,7 @@ IT가 사용자가 바꿀 수 없는 관리 정책을 정해요. macOS는 도메
 |---|---|
 | `updateCheck` | 자동·수동 업데이트 확인을 꺼요. 버전은 자체 도구로 배포해요 |
 | `updateHour` | 자동 업데이트 확인을 하루 중 한 시(`0`~`23`, 현지 시각)로 옮겨요 |
-| `bypassPermissions` | **권한 확인 없이 실행**을 강제로 꺼요 |
+| `bypassPermissions` | **권한 확인 없이 실행**과 **권한 확인 없이 도는 에이전트는 바로 허용**을 강제로 꺼요 |
 | `allowedAgents` | cozzle이 연동할 에이전트를 제한해요 |
 | `extensions`, `userScripts` | 브라우저 확장과 사용자 스크립트를 꺼요 |
 | `savedLogins`, `agentLoginConfirm` | 저장된 로그인을 끄거나, 에이전트가 쓰기 전에 묻도록 강제해요 |

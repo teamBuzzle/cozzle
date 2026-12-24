@@ -64,6 +64,8 @@ pub const KEYS: &[&str] = &[
 /// Settings rows that a policy key locks: (policy key, settings key).
 const SETTING_KEYS: &[(&str, &str)] = &[
     ("bypassPermissions", "bypassPermissions"),
+    // An agent the user starts that way by hand still gets cozzle's cards.
+    ("bypassPermissions", "bypassAutoAllow"),
     ("updateCheck", "updateCheck"),
     ("updateHour", "updateHour"),
     ("auditLog", "auditLog"),

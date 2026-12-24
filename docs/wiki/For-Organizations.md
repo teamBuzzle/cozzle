@@ -51,7 +51,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 
 | Key | Type | Effect |
 |---|---|---|
-| `bypassPermissions` | `false` | **Run without permission prompts** is forced off. |
+| `bypassPermissions` | `false` | **Run without permission prompts** and **Allow agents without permission prompts at once** are forced off. |
 | `allowedAgents` | list of agent ids | Only these agents are integrated: cozzle adds its guide, the skip-prompts flag and launch variables only for them. Others still run as typed. Ids: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode` (the `id` column of [src/agent_cli.rs](../../src/agent_cli.rs)). |
 | `extensions` | `false` | Browser extensions are not loaded and cannot be installed. |
 | `userScripts` | `false` | User scripts do not run and cannot be installed. |
