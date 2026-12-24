@@ -181,6 +181,7 @@ impl CozzleApp {
                 read: false,
                 ask: None,
                 wait: false,
+                by_mode: false,
             },
         );
         self.alert_seq += 1;
@@ -392,6 +393,7 @@ mod tests {
             read,
             ask: None,
             wait: false,
+            by_mode: false,
         };
         let mut list = vec![alert(0, false), alert(1, true), alert(2, false)];
         assert_eq!(unread(&list), 2);

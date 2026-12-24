@@ -190,7 +190,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 |---|---|---|
 | `cli` | `args`: 명령 낱말(가림 처리) | 앱으로 온 모든 `cozzle` 명령(권한 훅은 대신 `permission.answer`로 남김) |
 | `browser.navigate` | `url` | 에이전트가 주소를 엶(`cozzle browser open`, 터미널 프로그램이 연 링크) |
-| `permission.answer` | `tool`, `answer`(`allow`, `allow_session`, `deny`, `pick`), `agent`(서브 에이전트 종류 또는 `null`) | 권한·질문 카드에 답함 |
+| `permission.answer` | `tool`, `answer`(`allow`, `allow_session`, `deny`, `pick`, `allowed_by_mode`), `agent`(서브 에이전트 종류 또는 `null`) | 권한·질문 카드에 답함. 권한 확인 없이 도는 에이전트의 요청을 cozzle이 바로 허용하면 `allowed_by_mode` |
 | `cli.approval` | `what`(명령과 설정·대상), `decision`(`allowed_once`, `denied`, `unanswered`) | 보호를 약하게 하는 설정 변경처럼 `cozzle` 명령이 요청 카드에서 답을 기다림 |
 | `cli.git` | `command`(예: `git push`) | 허용한 `cozzle git` 명령이 실행됨 |
 | `cli.action` | `action` | 명령이 앱 동작을 실행함(`cozzle action run`) |

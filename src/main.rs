@@ -149,6 +149,7 @@ mod session_db;
 mod sessions;
 mod settings;
 mod shell_front;
+mod shell_removal;
 mod shortcuts;
 mod safe_dir;
 mod sftp;

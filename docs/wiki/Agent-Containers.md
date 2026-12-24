@@ -100,7 +100,7 @@ Claude Code in a container reports its state through hooks, as on your computer:
 - Container tabs are not restored after quitting.
 - The `cozzle` command is not available inside the container.
 - On macOS with the network off, the states and cards are not shown.
-- Skip permission prompts (**Run without permission prompts**) is not applied inside the container.
+- Skip permission prompts (**Run without permission prompts**) is not applied inside the container, and every permission request there gets the card.
 
 ## Policy
 

@@ -348,7 +348,7 @@
   "policy.off": "已被你的组织关闭",
   "app.settings.bypass_detail": "仅限在终端中直接启动。从下次启动起生效",
   "app.settings.bypass_auto_allow": "跳过权限确认的代理直接允许",
-  "app.settings.bypass_auto_allow_detail": "仅限文件、Git 和 PR。登录、浏览器和保护设置仍会询问",
+  "app.settings.bypass_auto_allow_detail": "包括文件、Git、PR 和 Claude Code 的大多数请求。提问、登录、浏览器和保护设置仍会询问",
   "app.settings.keep_awake": "代理工作时防止睡眠",
   "app.settings.codex_skill": "Codex 技能",
   "app.settings.codex_skill_detail": "把 cozzle 指南放进 ~/.codex/skills,让 Codex 需要时读取",

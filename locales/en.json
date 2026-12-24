@@ -348,7 +348,7 @@
   "policy.off": "Turned off by your organization",
   "app.settings.bypass_detail": "Only when typed in a terminal. Applies from the next start",
   "app.settings.bypass_auto_allow": "Allow agents without permission prompts at once",
-  "app.settings.bypass_auto_allow_detail": "Files, Git and pull requests only. Logins, the browser and safeguards still ask",
+  "app.settings.bypass_auto_allow_detail": "Files, Git, pull requests and most Claude Code requests. Questions, logins, the browser and safeguards still ask",
   "app.settings.keep_awake": "Prevent sleep while agents work",
   "app.settings.codex_skill": "Codex skill",
   "app.settings.codex_skill_detail": "Adds the cozzle guide to ~/.codex/skills so Codex reads it when needed",

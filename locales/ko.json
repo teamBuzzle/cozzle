@@ -348,7 +348,7 @@
   "policy.off": "조직에서 끈 기능이에요",
   "app.settings.bypass_detail": "터미널에서 직접 연 실행만. 다음 실행부터 적용",
   "app.settings.bypass_auto_allow": "권한 확인 없이 도는 에이전트는 바로 허용",
-  "app.settings.bypass_auto_allow_detail": "파일·Git·PR만 해당해요. 로그인·브라우저·보호 설정은 계속 물어요",
+  "app.settings.bypass_auto_allow_detail": "파일·Git·PR과 Claude Code 요청 대부분이 해당해요. 질문·로그인·브라우저·보호 설정은 계속 물어요",
   "app.settings.keep_awake": "작업 중 잠자기 막기",
   "app.settings.codex_skill": "Codex 스킬",
   "app.settings.codex_skill_detail": "~/.codex/skills에 cozzle 안내를 넣어 Codex가 필요할 때 읽게 해요",

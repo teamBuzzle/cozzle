@@ -102,7 +102,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요
 | 감사 기록 | 꺼짐 | 에이전트 동작을 이 컴퓨터의 `~/.config/cozzle/audit.jsonl`에 남겨요(한 줄에 JSON 이벤트 하나). 키 `auditLog`, 파일 `auditLogPath`. [조직에서 쓰기](For-Organizations-ko.md#감사-기록) |
 | 에이전트 규칙 | 비어 있음 | cozzle이 시작하는 모든 에이전트에 넣는 규칙: **모든 워크스페이스**, 그 뒤에 **이 워크스페이스**. 바꾸면 다음에 시작하는 에이전트부터 받아요. 사용자 파일에만 저장돼요. 키 `agentRules`, `workspaceAgentRules`. [AI 에이전트](AI-Agents-ko.md#모든-에이전트에-규칙-주기) |
 | 권한 확인 없이 실행 | 꺼짐 | cozzle 터미널에서 직접 입력한 Claude Code·Codex를 권한 확인 없이 돌려요. 열린 터미널에서도 다음 실행부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
-| 권한 확인 없이 도는 에이전트는 바로 허용 | 켜짐 | 에이전트가 권한 확인 없이 도는 동안 파일·Git·PR 요청을 카드 없이 허용하고 알림에 남겨요. [AI 에이전트](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기) |
+| 권한 확인 없이 도는 에이전트는 바로 허용 | 켜짐 | 에이전트가 권한 확인 없이 도는 동안 파일·Git·PR 요청과, 그래도 Claude Code가 묻는 요청 대부분을 카드 없이 허용하고 알림에 남겨요. [AI 에이전트](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기) |
 | Codex 스킬 | — | **설치**·**업데이트**를 누르면 cozzle 안내 스킬을 `~/.codex/skills/cozzle`에 넣어요. cozzle이 만든 폴더만 고쳐요. [AI 에이전트](AI-Agents-ko.md#자동으로-붙는-것) |
 | Gemini CLI 확장 | — | **설치**·**업데이트**·**제거**로 `~/.gemini/extensions/cozzle`의 cozzle 안내를 다뤄요. cozzle이 만든 폴더만 고쳐요. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |
 | 에이전트 | — | cozzle이 알아보는 에이전트마다 지원하는 것(상태, 알림, 이어 열기, cozzle 안내, 확인 생략)과 설치 여부. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |

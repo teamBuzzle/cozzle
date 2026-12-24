@@ -59,6 +59,12 @@ pub fn set_test_status(tab: usize, state: &str) {
     set_status(tab, Some(&serde_json::json!({ "state": state })));
 }
 
+/// The same while it shows a permission prompt. Only the tests that run a program need it.
+#[cfg(all(test, unix))]
+pub fn set_test_prompt(tab: usize) {
+    set_status(tab, Some(&serde_json::json!({ "state": "blocked", "kind": "permission" })));
+}
+
 fn set_status(tab: usize, v: Option<&Value>) {
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);

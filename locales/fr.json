@@ -348,7 +348,7 @@
   "policy.off": "Désactivé par votre organisation",
   "app.settings.bypass_detail": "Seulement depuis un terminal. S’applique au prochain lancement",
   "app.settings.bypass_auto_allow": "Autoriser directement les agents sans demandes d'autorisation",
-  "app.settings.bypass_auto_allow_detail": "Fichiers, Git et PR seulement. Connexions, navigateur et protections demandent toujours",
+  "app.settings.bypass_auto_allow_detail": "Fichiers, Git, PR et la plupart des demandes de Claude Code. Questions, connexions, navigateur et protections demandent toujours",
   "app.settings.keep_awake": "Empêcher la suspension pendant le travail des agents",
   "app.settings.codex_skill": "Skill Codex",
   "app.settings.codex_skill_detail": "Ajoute le guide cozzle à ~/.codex/skills pour que Codex le lise au besoin",

@@ -1,8 +1,9 @@
 //! Whether the agent in front of a terminal runs every command without asking its user.
 //!
-//! Then cozzle's own request cards for what its shell could do anyway only add clicks (`approval`).
-//! The answer comes only from what the agent's own process left, never from the `cozzle` command that asks, and
-//! never from cozzle's hook records, which any local process can write:
+//! Then cozzle's own request cards for what its shell could do anyway only add clicks (`approval`), and so do the
+//! cards for most requests such an agent still raises itself (`allows`).
+//! The answer comes only from what the agent's own process left, never from the `cozzle` command or hook that asks,
+//! and never from cozzle's hook records, which any local process can write:
 //! - Claude Code: it was started in the bypass mode (a child cannot change its launch arguments), and the newest
 //!   mode its session transcript records is still that mode (the user can leave it at any time). No settings
 //!   source turns on its Bash sandbox: a card must not be skipped for what the sandbox would stop.
@@ -13,6 +14,8 @@ use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+
+use crate::agent_ask::Ask;
 
 /// How much of the end of a Codex record to read for its newest `turn_context`.
 // ponytail: a turn that wrote more than this after its context reads as "asks"; read further back if that bites.
@@ -35,6 +38,23 @@ pub fn skips_prompts(agent: &str, pid: u32) -> bool {
             .is_some_and(|record| codex_skips(&crate::subagents::tail_lines(&record, CODEX_TAIL))),
         _ => false,
     }
+}
+
+/// Whether the tool request `ask` of `agent`, running as `pid`, is answered with "allow" instead of a card. Claude Code
+/// asks about some tools in every mode. While it runs without permission prompts that only adds a click, except where
+/// the user has to decide (`Ask::needs_user`), where their settings say to ask, and before a command that can remove
+/// a whole folder. The other agents ask nothing in such a mode.
+pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
+    if agent != crate::agent_cli::CLAUDE || ask.needs_user() || !skips_prompts(agent, pid) {
+        return false;
+    }
+    let (Some((cwd, _)), Some(args), Some(home)) =
+        (claude_session(pid), crate::sessions::process_args(pid), crate::sessions::home_dir())
+    else {
+        return false;
+    };
+    let removes_whole = ask.is_shell() && crate::shell_removal::may_remove_whole(&ask.detail, &cwd, &home);
+    !removes_whole && !any_settings(&args, &cwd, has_ask_rule)
 }
 
 /// The folder of the live `pid` and the transcript it writes, or None when that link cannot be shown: the session record Claude Code
@@ -118,6 +138,17 @@ fn turns_sandbox_on(settings: &Map<String, Value>) -> bool {
     match settings.get("sandbox") {
         None => false,
         Some(Value::Object(sandbox)) => sandbox.get("enabled").is_some_and(|on| *on != Value::Bool(false)),
+        Some(_) => true,
+    }
+}
+
+/// Whether the user wants to be asked about some tool in every mode (`permissions.ask`).
+fn has_ask_rule(settings: &Map<String, Value>) -> bool {
+    match settings.get("permissions") {
+        None => false,
+        Some(Value::Object(permissions)) => {
+            permissions.get("ask").is_some_and(|rules| rules.as_array().is_none_or(|rules| !rules.is_empty()))
+        }
         Some(_) => true,
     }
 }
@@ -223,7 +254,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        bound_to, claude_skips, codex_skips, file_says, launch_says, newest_mode, project_settings, turns_sandbox_on,
+        bound_to, claude_skips, codex_skips, file_says, has_ask_rule, launch_says, newest_mode, project_settings, text_says,
+        turns_sandbox_on,
     };
 
     fn args(line: &str) -> Vec<String> {
@@ -337,6 +369,21 @@ mod tests {
             assert!(!launch(line), "{line}");
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_ask_rule_is_found_in_settings() {
+        for (text, expected) in [
+            (r#"{"permissions": {"ask": ["Bash(git push:*)"]}}"#, true),
+            (r#"{"permissions": {"ask": "Bash"}}"#, true),
+            (r#"{"permissions": []}"#, true),
+            (r#"{"permissions": {"ask""#, true),
+            (r#"{"permissions": {"ask": [], "allow": ["Bash"]}}"#, false),
+            (r#"{"permissions": {"defaultMode": "bypassPermissions"}}"#, false),
+            ("{}", false),
+        ] {
+            assert_eq!(text_says(text, has_ask_rule), expected, "{text}");
+        }
     }
 
     #[test]
