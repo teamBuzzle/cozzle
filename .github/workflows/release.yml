@@ -196,7 +196,8 @@ jobs:
           # Developer ID가 아니면 묶음마다(유니버설·아키텍처별) 다시 서명한다. 공증이 없으니 풀릴 것도 없다.
           resign=false
           keychain="$RUNNER_TEMP/cozzle-sign.keychain-db"
-          trap 'security delete-keychain "$keychain" 2>/dev/null; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem" "$RUNNER_TEMP/notary.p8"' EXIT
+          # Without a certificate there is no keychain to delete, and a failure here would fail the step.
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/cert.pem" "$RUNNER_TEMP/notary.p8"' EXIT
           # .p12(base64, 비밀번호)를 이 작업만의 키체인에 넣는다.
           import_p12() {
             keychain_password=$(openssl rand -hex 24)

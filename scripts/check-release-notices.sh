@@ -19,14 +19,14 @@ fail() { echo "check-release-notices: $1" >&2; exit 1; }
 
 open_file() { # <file> <empty folder>
   case $1 in
-    *.zip) unzip -q "$1" -d "$2" ;;
+    # The Windows runner has no unzip.
+    *.zip) if command -v unzip > /dev/null; then unzip -q "$1" -d "$2"; else python -m zipfile -e "$1" "$2"; fi ;;
     *.tar.gz) tar -xzf "$1" -C "$2" ;;
     *.deb) dpkg-deb -x "$1" "$2" ;;
     *.rpm)
-      # rpm2archive comes with rpm2cpio and needs no cpio. It writes <file>.tgz next to the file it gets.
+      # rpm2archive comes with rpm2cpio and needs no cpio. With `-` it reads and writes the standard streams.
       if command -v rpm2archive > /dev/null; then
-        cp "$1" "$work/package.rpm" && rpm2archive "$work/package.rpm" && tar -xzf "$work/package.rpm.tgz" -C "$2"
-        rm -f "$work/package.rpm" "$work/package.rpm.tgz"
+        rpm2archive - < "$1" | tar -xzf - -C "$2"
       else
         bsdtar -xf "$1" -C "$2"
       fi
