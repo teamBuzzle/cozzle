@@ -195,6 +195,14 @@ link = "https://musl.libc.org"
 files = ["musl/LICENSE"]
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
+# In the same programs: Rust links its copy of LLVM's unwinder into static musl programs.
+[[component]]
+name = "LLVM libunwind (in the static hook programs)"
+license = "Apache-2.0 WITH LLVM-exception"
+link = "https://github.com/rust-lang/llvm-project"
+files = ["llvm/LICENSE.TXT"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
 # `version` must be the one the ghostty-vt-sys crate names; the script compares them.
 [[component]]
 name = "libghostty-vt"

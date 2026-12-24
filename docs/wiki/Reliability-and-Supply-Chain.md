@@ -53,7 +53,7 @@ Every push to `main` and every pull request runs these checks. A new push to a p
 | Clippy | `cargo clippy --all-targets -- -D warnings` on all three systems: any lint warning fails the run. Two style lints are off on purpose, with the reason, in `Cargo.toml`. |
 | cargo-deny | Checks every dependency against the RustSec advisory database and the license, ban and source rules in `deny.toml` ([below](#dependency-rules)).[^deny] |
 | Coverage | Measures which lines and branches the tests run (cargo-llvm-cov on macOS) and publishes the result to [Codecov](https://codecov.io/gh/teamBuzzle/cozzle). It runs on every push to `main`, not on pull requests, and is a report, not a required check. |
-| REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0. |
+| REUSE | Checks that every file states its copyright and license (`REUSE.toml`, license texts in `LICENSES/`): cozzle is MIT, the vendored `gpui-component` and one vendored agent skill are Apache-2.0, and the texts in `packaging/notices` keep the license of their project. |
 | CodeQL | Static analysis of the Rust code. Findings go to the repository's code scanning alerts.[^codeql] |
 | Property tests | Part of `cargo test`: random input for the parsers that read outside data (Git output, language server responses, remote URLs, snippets, settings) checks that they never panic and that reading and writing back gives the same text. Fuzz targets for the most exposed parsers live in `fuzz/` and run continuously (see [Every week](#every-week)). |
 
@@ -87,7 +87,7 @@ main is protected: every change arrives through a pull request that a team membe
 Each release is built by the release workflow from a tagged commit on macOS, Linux and Windows.[^release]
 
 - cargo-deny runs again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published.
-- Every archive, app bundle and package holds cozzle's `LICENSE` and `THIRD-PARTY-NOTICES.txt`, with the license texts and copyright lines of everything in it. `scripts/third-party-notices.py` writes the file from the locked dependencies and fails on a license `deny.toml` does not allow or a missing text. The build then opens each file it made and checks that both are there.
+- Every archive, app bundle and package holds cozzle's `LICENSE` and `THIRD-PARTY-NOTICES.txt`, which lists the crates and other components in it with their license texts and copyright lines. `scripts/third-party-notices.py` writes the file from the locked dependencies and fails on a license `deny.toml` does not allow or a missing text. The build then opens each file it made and checks that both are there.
 - `SHA256SUMS.txt` is signed with the team's Ed25519 key, and **Update Now** and the install script refuse files that do not match it. See [Update signatures](Security-and-Privacy.md#update-signatures).
 - `SHA256SUMS.txt` also has a keyless [Sigstore](https://docs.sigstore.dev) signature, `SHA256SUMS.txt.sigstore.json`, recorded in the public Rekor transparency log. Check it with [cosign](https://github.com/sigstore/cosign), then check the files against the checksums:
 

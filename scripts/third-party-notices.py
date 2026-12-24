@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the license notices of everything a release file contains besides cozzle's own code.
+"""Writes the license notices of the crates and other components in a release file.
 
     scripts/third-party-notices.py <output file> <target> [<target>...]
     scripts/third-party-notices.py --sbom <CycloneDX file>    completes the bill of materials with the same data

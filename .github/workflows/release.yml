@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       # Runs only the jobs that build and pack, on the branch the run was started on. It gets no signing secret, and
-      # nothing it makes leaves the runner: no tag, no artifact, no cache, no provenance, no release.
+      # nothing it makes leaves the runner: no tag, no artifact, no build cache, no provenance, no release.
       trial:
         description: "Only build and check the release files; publish nothing"
         type: boolean
