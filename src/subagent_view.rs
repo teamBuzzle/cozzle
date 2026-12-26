@@ -513,7 +513,8 @@ impl CozzleApp {
         match self.agent_states.get(&tab).map(|t| &t.state) {
             Some(Turn::Waiting { .. }) => State::Waiting,
             Some(Turn::Busy) => State::Running,
-            None if self.runs_subagents(tab) || turn.waits_on_background() => State::Running,
+            None if self.runs_subagents(tab) || turn.is_working() => State::Running,
+            None if turn.has_failed() => State::Failed,
             None if turn.is_finished() => State::Done,
             None => State::Unknown,
         }
@@ -529,8 +530,8 @@ impl CozzleApp {
 
     /// Closes the teammate tabs of `lead` that have finished, without the prompt about running programs: their
     /// agent still runs, but only waits. The states on screen are up to one poll old, so each one is read again
-    /// first, and a teammate that got new instructions meanwhile stays. The hooks tell of those only with its
-    /// first tool call, so without a report by OSC 7501 one whose terminal still prints stays too. `by`: the command that asked, with the
+    /// first, and a teammate that got new instructions meanwhile stays. Without a report by OSC 7501 one whose
+    /// terminal still prints stays too. `by`: the command that asked, with the
     /// tab it proved to come from.
     pub(super) fn close_finished_teammates(
         &mut self,
@@ -555,7 +556,7 @@ impl CozzleApp {
         agents.retain(|(tab, ..)| finished.contains(tab));
         let turns = self.team_turns.clone();
         cx.spawn_in(window, async move |this, cx| {
-            // Tab id → whether its agent itself said so.
+            // Tab id → whether its agent itself said so (OSC 7501).
             let resting: HashMap<usize, bool> = cx
                 .background_spawn(async move {
                     let rests = |(tab, pid, .., status): (usize, Option<u32>, _, _, _, bool)| {
@@ -570,7 +571,8 @@ impl CozzleApp {
             let closed = this.update_in(cx, |this, window, cx| {
                 let mut closing = this.finished_teammates(lead);
                 closing.retain(|id| {
-                    let prints = this.agent_streams.get(id).is_some_and(|stream| stream.is_flowing());
+                    let output = crate::term_activity::times(*id).output;
+                    let prints = crate::agent_state::is_printing(output, std::time::Instant::now());
                     let rests = resting.get(id).is_some_and(|exact| *exact || !prints);
                     finished.contains(id) && (rests || this.at_shell(*id, cx))
                 });
@@ -761,6 +763,7 @@ impl CozzleApp {
         let finished = self.finished_teammates(tab_id).len();
         // Folded, the row of the tab in view is hidden, so the header carries the selection.
         let hides_current = folded && agents.iter().any(|(a, _)| viewing.as_ref() == Some(&view_key(a)));
+        let (hides_wait, unread) = if folded { self.folded_team(&agents, &waiting) } else { (false, 0) };
         let header = div()
             .id(("subagents", tab_id))
             .h(px(SUB_ROW_HEIGHT))
@@ -790,7 +793,17 @@ impl CozzleApp {
                 10.,
                 theme::text_muted(),
             ))
+            .when(hides_wait, |h| {
+                h.child(
+                    div()
+                        .id(("subagents-wait", tab_id))
+                        .flex_none()
+                        .tooltip(tip(tr("agent.subagent.tip.waiting")))
+                        .child(icon("hand", 11., theme::modified())),
+                )
+            })
             .child(div().flex_1().min_w(px(0.)).truncate().child(header_text(&agents)))
+            .children((unread > 0).then(|| unread_badge(unread)))
             .when(finished > 0, |h| {
                 let label = tr_args("agent.subagent.close_finished", &[("n", &finished)]);
                 h.child(
@@ -899,6 +912,14 @@ impl CozzleApp {
             );
         }
         rows
+    }
+
+    /// What a folded list hides that the user has to know, as for a folded sub-workspace (`folded_state`): whether
+    /// a row waits for the user, and the unread notifications of the teammates.
+    fn folded_team(&self, agents: &[(Cow<'_, Subagent>, usize)], waiting: &HashSet<String>) -> (bool, usize) {
+        let waits = agents.iter().any(|(a, _)| a.state.shown(&a.id, waiting) == State::Waiting);
+        let tabs = agents.iter().filter_map(|(a, _)| a.pane.as_ref()?.tab());
+        (waits, tabs.map(|id| self.tab_unread(id)).sum())
     }
 
     /// What the row of a teammate has as the row of a tab: it drags into a pane, and shows its number key, its
@@ -1547,7 +1568,7 @@ mod tests {
 
     use super::super::test_ui::AppWindow;
     use super::Pane;
-    use crate::agent_state::{Report, State as Turn};
+    use crate::agent_state::{Report, Session, State as Turn};
 
     /// The app with a lead, `N` teammates it started and a terminal of the user after them.
     fn open_team<const N: usize>(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize, [usize; N], usize) {
@@ -1574,7 +1595,17 @@ mod tests {
 
     /// One poll that finds each teammate in a state: `Some(None)` rests, `None` tells nothing.
     fn poll(app: &AppWindow, cx: &mut TestAppContext, states: &[(usize, Option<Option<Turn>>)]) {
-        let report = |state: &Option<Option<Turn>>| Report { state: state.clone(), hooked: true, ..Report::default() };
+        let session = |state: &Option<Option<Turn>>| match state {
+            Some(None) => Some(Session::Idle),
+            Some(Some(_)) => Some(Session::Works),
+            None => None,
+        };
+        let report = |state: &Option<Option<Turn>>| Report {
+            state: state.clone(),
+            hooked: true,
+            session: session(state),
+            ..Report::default()
+        };
         let read = states.iter().map(|(tab, state)| (*tab, report(state), true, true, false)).collect();
         app.act(cx, move |a, _, cx| a.apply_agent_states(read, cx));
     }
@@ -1691,6 +1722,24 @@ mod tests {
             assert_eq!(state(&app, cx), wanted);
         }
         assert!(app.read(cx, |a, _| a.agent_done.is_empty()), "its row says so; it is no news for the user");
+        // It stopped on an error.
+        let error = Report { state: Some(None), exact: true, failed: true, ..Report::default() };
+        app.act(cx, move |a, _, cx| a.apply_agent_states(vec![(mate, error, true, true, false)], cx));
+        assert_eq!(state(&app, cx), State::Failed);
+        assert!(app.read(cx, |a, _| a.finished_teammates(lead).is_empty()));
+        // A folded list still tells that a teammate waits, and of its notifications.
+        let folded = |app: &AppWindow, cx: &mut TestAppContext| {
+            app.read(cx, |a, cx| a.folded_team(&a.sidebar_agents(lead, cx), &HashSet::new()))
+        };
+        assert_eq!(folded(&app, cx), (false, 0));
+        poll(&app, cx, &[(mate, Some(Some(Turn::Waiting { what: None, asks: true })))]);
+        // In one step: the next frame marks it read, because a pane shows the teammate.
+        let (waits, unread) = app.act(cx, move |a, _, cx| {
+            a.push_alert(Some(crate::notify::Target::Tab(mate)), "asks".into(), "a".into(), false);
+            a.folded_team(&a.sidebar_agents(lead, cx), &HashSet::new())
+        });
+        assert!(waits && unread > 0);
+        poll(&app, cx, &[(mate, Some(None))]);
         // Its own subagent still works.
         app.act(cx, move |a, _, _| {
             a.sub.lists.insert(mate, (Default::default(), vec![agent("deep", None, State::Running)]))
@@ -1707,56 +1756,64 @@ mod tests {
             return;
         };
         let repo = test_ui::Repo::new("sub-team-close");
-        let (app, lead, [done, called, busy, new], other) = open_team(cx, &repo);
+        let (app, lead, [done, called, shell, new], other) = open_team(cx, &repo);
         let dir = crate::sessions::statusline_dir().expect("a home");
-        let hook = |tab: usize, state: &str| {
+        let sessions = crate::sessions::claude_dir(&crate::sessions::home_dir().expect("a home")).join("sessions");
+        // What Claude Code (`file`) and its hooks (`state`) say when they are read again.
+        let say = |tab: usize, state: &str, file: Option<&str>| {
             let record = serde_json::json!({"state": state, "pids": [9000 + tab], "at": 1});
             crate::agent_state::write_private(&dir, &format!("s{tab}.state"), record.to_string().as_bytes());
+            let info = serde_json::json!({"pid": 9000 + tab, "status": file});
+            crate::agent_state::write_private(&sessions, &format!("{}.json", 9000 + tab), info.to_string().as_bytes());
         };
-        for tab in [done, called, busy, new] {
+        for tab in [done, called, shell, new] {
             test_ui::shell_runs(tab, Some((9000 + tab as u32, "claude")));
             test_ui::wait_until(cx, app.window, |cx| {
                 app.read(cx, |a, cx| a.agent_tabs(cx).iter().any(|agent| agent.0 == tab))
             });
             app.act(cx, move |a, _, _| a.tab_mut(tab).expect("open").busy = true);
         }
-        let working = || Some(Some(Turn::Busy));
-        poll(&app, cx, &[(done, working()), (called, working()), (busy, working()), (new, Some(None))]);
-        poll(&app, cx, &[(done, Some(None)), (called, Some(None)), (busy, working()), (new, Some(None))]);
-        assert_eq!(app.read(cx, |a, _| a.finished_teammates(lead)), [done, called]);
-        // `called` got new instructions after that poll.
-        for (tab, state) in [(done, "idle"), (called, "busy"), (busy, "busy"), (new, "idle")] {
-            hook(tab, state);
-        }
+        let (busy, idle) = (|| Some(Some(Turn::Busy)), || Some(None));
+        poll(&app, cx, &[(done, busy()), (called, busy()), (shell, busy()), (new, idle())]);
+        poll(&app, cx, &[(done, idle()), (called, idle()), (shell, idle()), (new, idle())]);
+        let mut finished = app.read(cx, |a, _| a.finished_teammates(lead));
+        finished.sort_unstable();
+        assert_eq!(finished, [done, called, shell]);
+        // Since that poll `called` got new instructions, which its hooks do not tell yet, and the turn of `shell`
+        // was stopped with Esc while its background shell runs on.
+        say(done, "idle", Some("idle"));
+        say(called, "idle", Some("busy"));
+        say(shell, "idle", Some("shell"));
+        say(new, "idle", Some("idle"));
         let left = |app: &AppWindow, cx: &mut TestAppContext| {
             let mut ids = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
             ids.sort_unstable();
             ids
         };
-        // A terminal that still prints: it may think about new instructions, which no hook tells.
-        let print = |app: &AppWindow, cx: &mut TestAppContext, tab: usize| {
-            app.act(cx, move |a, _, _| {
-                let now = std::time::Instant::now();
-                a.agent_streams.clear();
-                a.agent_streams.insert(tab, crate::agent_state::stream_step(Default::default(), Some(now), None, now));
-            })
+        let close = |cx: &mut TestAppContext| {
+            let rx = app.command_later(cx, Some(lead), &["tab", "close-finished", "self"]);
+            test_ui::settle(cx, app.window);
+            rx.try_recv().expect("answered").expect("ran")["closed"].clone()
         };
-        print(&app, cx, done);
-        let rx = app.command_later(cx, Some(lead), &["tab", "close-finished", "self"]);
-        test_ui::settle(cx, app.window);
-        assert_eq!(rx.try_recv().expect("answered").expect("ran")["closed"], serde_json::json!([]));
-        print(&app, cx, lead);
+        let prints = |tabs: &[usize], output| tabs.iter().for_each(|tab| crate::term_activity::set_output(*tab, output));
+        // Nothing vouches for `done`, or its terminal still prints.
+        prints(&[done, called, shell, new], None);
+        say(done, "idle", None);
+        assert_eq!(close(cx), serde_json::json!([]));
+        say(done, "idle", Some("idle"));
+        // Later than now, so that a slow machine does not make it old.
+        prints(&[done], Some(std::time::Instant::now() + std::time::Duration::from_secs(600)));
+        assert_eq!(close(cx), serde_json::json!([]));
+        prints(&[done], None);
         let target = lead.to_string();
         let refused = app.command(cx, Some(other), &["tab", "close-finished", &target]);
         assert!(refused.is_err(), "another agent's teammates: {refused:?}");
-        let rx = app.command_later(cx, Some(lead), &["tab", "close-finished", "self"]);
-        test_ui::settle(cx, app.window);
-        assert_eq!(rx.try_recv().expect("answered").expect("closed")["closed"], serde_json::json!([done]));
-        let mut wanted = vec![lead, called, busy, new, other];
+        assert_eq!(close(cx), serde_json::json!([done]));
+        let mut wanted = vec![lead, called, shell, new, other];
         wanted.sort_unstable();
         assert_eq!(left(&app, cx), wanted);
         // The button of the list does the same, and asks nothing though Claude Code still runs.
-        hook(called, "idle");
+        say(called, "idle", Some("idle"));
         app.act(cx, move |a, window, cx| {
             a.close_finished_teammates(lead, None, window, cx);
         });
@@ -1764,6 +1821,38 @@ mod tests {
         wanted.retain(|id| *id != called);
         assert_eq!(left(&app, cx), wanted);
         assert!(app.read(cx, |a, _| a.close_prompt.is_none()));
+    }
+
+    /// The tab list goes by panes, so the teammate above the user's tab in the sidebar comes after it there.
+    #[gpui_kit::test]
+    fn close_to_the_right_goes_by_the_order_on_screen(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-team-right");
+        let (app, lead, [one, two], other) = open_team(cx, &repo);
+        let labels = |app: &AppWindow, cx: &mut TestAppContext, id: usize, place| {
+            app.read(cx, move |a, cx| {
+                let (w, t) = a.find_tab(id).expect("open");
+                let entries = a.tab_menu(w, t, place, cx).into_iter();
+                let labels = entries.filter_map(|e| match e {
+                    crate::menu::Entry::Item { label, .. } => Some(label.to_string()),
+                    crate::menu::Entry::Separator => None,
+                });
+                labels.collect::<Vec<_>>()
+            })
+        };
+        let close_right = crate::i18n::tr("app.tab.close_right").to_owned();
+        assert!(!labels(&app, cx, other, super::RenamePlace::Sidebar).contains(&close_right), "the last row");
+        app.act(cx, move |a, window, cx| {
+            let (w, t) = a.find_tab(one).expect("open");
+            let entries = a.tab_menu(w, t, super::RenamePlace::Sidebar, cx);
+            let run = entries.into_iter().find_map(|e| match e {
+                crate::menu::Entry::Item { label, run, .. } if label == close_right => Some(run),
+                _ => None,
+            });
+            run.expect("the entry")(a, window, cx);
+        });
+        test_ui::settle(cx, app.window);
+        let left = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
+        assert_eq!(left, [lead, one], "the rows below it, {two} and {other}");
     }
 
     #[gpui_kit::test]

@@ -279,7 +279,7 @@ cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self:
 cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash); refused when a program started there meanwhile
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
-cozzle tab close-finished <id|self>       # close teammate tabs of that tab's agent whose work is done; working, waiting and unknown ones stay; answers {closed: [ids]}
+cozzle tab close-finished <id|self>       # close teammate tabs of that tab's agent whose work is done; working, waiting, failed and unknown ones stay; answers {closed: [ids]}
 cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent; teammate in a cozzle tab: tab instead of elapsed, parent)
 cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|idle)
 cozzle agent list                         # agents found on this computer or in the project

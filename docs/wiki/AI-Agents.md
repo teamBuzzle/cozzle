@@ -128,20 +128,21 @@ The mark in front of the name shows the state:
 
 | State | Mark | When |
 |---|---|---|
-| **Working** | blue spinning ring | It works, or one of its subagents or background shells still does |
+| **Working** | blue spinning ring | It works, or one of its subagents or background commands still does |
 | **Needs Input** | yellow raised hand | It waits for your answer |
 | **Done** | gray check | It has worked and now waits for new instructions, or its Claude Code has quit |
-| **Unknown** | gray question mark | It has only just started, or its Claude Code doesn't report a state |
+| **Failed** | red circled cross | It stopped on an error, such as a rate limit |
+| **Unknown** | gray question mark | It has only just started, or cozzle can't tell whether it still works |
 
 | To do this | Do this |
 |---|---|
 | Show a teammate's terminal | Click its row, or go through the tabs with the next and previous tab shortcuts. They follow the order of the sidebar |
 | Move it to another pane | Drag its row onto the pane |
 | Rename it, close it, copy its tab ID | Right-click its row. It has the menu of a tab |
-| Hide the rows | Click the list header. The teammates keep running |
+| Hide the rows | Click the list header. The teammates keep running, and the header still shows a raised hand when one waits for you and the number of unread notifications |
 | Close every finished teammate | Click the list button at the right end of the list header. It shows only while a teammate is **Done** |
 
-The list button doesn't ask first, because finished teammates have no work running. cozzle reads each state again right before it closes the tab, so a teammate that has just got new instructions stays open. Agents do the same with `cozzle tab close-finished <lead's tab ID>`.
+The list button doesn't ask first, because finished teammates have no work running. cozzle reads each state again right before it closes the tab, so a teammate that has just got new instructions stays open. One that failed stays open too. Agents do the same with `cozzle tab close-finished <lead's tab ID>`.
 
 ### Pictures in Claude Code
 

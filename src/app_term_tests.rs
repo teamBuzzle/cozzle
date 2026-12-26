@@ -608,7 +608,7 @@ fn a_drop_follows_only_the_shell_in_front(cx: &mut TestAppContext) {
 
 /// What the two-second agent poll read for one tab.
 fn report(state: Option<Option<State>>, hooked: bool, finished: Option<Finished>) -> Report {
-    Report { state, hooked, exact: false, finished }
+    Report { state, hooked, finished, ..Report::default() }
 }
 
 use crate::agent_state::{Finished, Report, State};

@@ -3613,7 +3613,7 @@ impl CozzleApp {
         let id = tab.id;
         let cwd = tab.cwd.clone();
         // "Others" and "to the right" are the tabs the user sees next to it: those of its sub-workspace.
-        let mates = self.workspaces[workspace].section(tab.sub.as_deref());
+        let mates = self.workspaces[workspace].order_in(place, tab.sub.as_deref());
         let place_among = mates.iter().position(|&t| t == index).unwrap_or(0);
         let mut entries = self.tab_agent_entries(workspace, index, cx);
         entries.extend([
@@ -3663,8 +3663,10 @@ impl CozzleApp {
                 tr("app.tab.close_right"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, t)) = this.find_tab(id) {
-                        let mates = this.workspaces[w].section(this.workspaces[w].tabs[t].sub.as_deref());
-                        this.close_tabs(w, |i, _| i > t && mates.contains(&i), cx);
+                        let mut mates = this.workspaces[w].order_in(place, this.workspaces[w].tabs[t].sub.as_deref());
+                        let after = mates.iter().position(|&i| i == t).map_or(mates.len(), |at| at + 1);
+                        mates.drain(..after);
+                        this.close_tabs(w, |i, _| mates.contains(&i), cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -6401,9 +6403,10 @@ fn agent_report(tab: usize, pid: Option<u32>, status: bool) -> crate::agent_stat
     }
     // A state the agent reported with OSC 7501 comes before hooks and session files.
     if status
-        && let Some(state) = crate::pty_client::program_status(tab)
-            .and_then(|(s, k)| crate::agent_state::from_program_status(&s, k.as_deref()))
+        && let Some((word, kind)) = crate::pty_client::program_status(tab)
+        && let Some(state) = crate::agent_state::from_program_status(&word, kind.as_deref())
     {
+        report.failed = word == "error";
         report.state = Some(state);
         report.exact = true;
     }

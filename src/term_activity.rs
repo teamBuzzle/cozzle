@@ -48,6 +48,11 @@ pub fn times(tab: usize) -> Times {
     times
 }
 
+#[cfg(test)]
+pub fn set_output(tab: usize, output: Option<Instant>) {
+    with(tab, |t| t.output = output);
+}
+
 /// Forgets the tabs `keep` rejects (closed tabs).
 pub fn retain(keep: impl Fn(usize) -> bool) {
     let mut map = TIMES

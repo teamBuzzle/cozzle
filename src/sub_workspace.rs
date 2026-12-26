@@ -48,6 +48,17 @@ impl Workspace {
         self.section(sub).into_iter().filter(|&t| self.team_lead(&self.tabs[t]).is_none()).collect()
     }
 
+    /// The `section` tabs in the order of the sidebar: teammates come right after their lead, whichever pane they
+    /// are in.
+    pub fn sidebar_order(&self, sub: Option<&str>) -> Vec<usize> {
+        self.rows(sub).into_iter().flat_map(|t| std::iter::once(t).chain(self.team(self.tabs[t].id))).collect()
+    }
+
+    /// The `section` tabs in the order the user sees them in `place`. The strips follow the tab list.
+    pub(super) fn order_in(&self, place: RenamePlace, sub: Option<&str>) -> Vec<usize> {
+        if place == RenamePlace::Sidebar { self.sidebar_order(sub) } else { self.section(sub) }
+    }
+
     /// Where the tab's group is in the sidebar. The tabs directly in the workspace come first.
     fn sub_rank(&self, tab: &Tab) -> usize {
         let name = tab.sub.as_deref();
@@ -162,12 +173,9 @@ impl CozzleApp {
         }
     }
 
-    /// Positions of the tabs that the number keys and next/previous tab go through, in the order of the sidebar:
-    /// teammates come right after their lead, whichever pane they are in.
+    /// Positions of the tabs that the number keys and next/previous tab go through.
     pub(super) fn tabs_in_view(&self) -> Vec<usize> {
-        let ws = &self.workspaces[self.active_workspace];
-        let rows = ws.rows(self.current_sub(self.active_workspace));
-        rows.into_iter().flat_map(|t| std::iter::once(t).chain(ws.team(ws.tabs[t].id))).collect()
+        self.workspaces[self.active_workspace].sidebar_order(self.current_sub(self.active_workspace))
     }
 
     /// The number key that goes to tab `t` of the workspace in view, counted from 1. Ten tabs have one.
