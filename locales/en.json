@@ -1,4 +1,9 @@
 {
+  "agent.background.menu.stop": "Stop Session",
+  "agent.background.stop_ask": "Stop “{name}”?",
+  "agent.background.stop_detail": "Its work ends. The conversation is kept.",
+  "agent.background.stop_failed": "Couldn’t stop the session",
+  "agent.background.tip": "Background session · {state}",
   "agent.config.commands": "Commands",
   "agent.config.empty": "No configuration",
   "agent.config.hooks_settings": "Hooks & Settings",
@@ -1487,6 +1492,7 @@
   "app.ask.session_rules": "Allow for Session also covers: {rules}",
   "app.ask.card_setting": "{agent} wants to change a setting",
   "app.ask.card_action": "{agent} wants to use a command",
+  "app.ask.card_background": "{agent} wants to stop a background session",
   "app.ask.card_media": "{agent} wants to change a file without keeping the original",
   "app.ask.new_value": "New: {value}",
   "app.ask.old_value": "Now: {value}",

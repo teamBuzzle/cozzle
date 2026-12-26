@@ -1,4 +1,9 @@
 {
+  "agent.background.menu.stop": "세션 멈추기",
+  "agent.background.stop_ask": "“{name}” 세션을 멈출까요?",
+  "agent.background.stop_detail": "하던 일은 끝나고 대화는 남아요.",
+  "agent.background.stop_failed": "세션을 멈추지 못했어요",
+  "agent.background.tip": "백그라운드 세션 · {state}",
   "agent.config.commands": "명령",
   "agent.config.empty": "구성 없음",
   "agent.config.hooks_settings": "훅·설정",
@@ -1487,6 +1492,7 @@
   "app.ask.session_rules": "세션 동안 허용은 이것도 포함해요: {rules}",
   "app.ask.card_setting": "{agent}가 설정을 바꾸려 해요",
   "app.ask.card_action": "{agent}가 명령을 실행하려 해요",
+  "app.ask.card_background": "{agent}가 백그라운드 세션을 멈추려 해요",
   "app.ask.card_media": "{agent}가 원본을 남기지 않고 파일을 바꾸려 해요",
   "app.ask.new_value": "새 값: {value}",
   "app.ask.old_value": "지금 값: {value}",

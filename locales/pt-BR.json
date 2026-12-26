@@ -1,4 +1,9 @@
 {
+  "agent.background.menu.stop": "Parar sessão",
+  "agent.background.stop_ask": "Parar “{name}”?",
+  "agent.background.stop_detail": "O trabalho termina. A conversa é mantida.",
+  "agent.background.stop_failed": "Não foi possível parar a sessão",
+  "agent.background.tip": "Sessão em segundo plano · {state}",
   "agent.config.commands": "Comandos",
   "agent.config.empty": "Nenhuma configuração",
   "agent.config.hooks_settings": "Hooks e configurações",
@@ -1487,6 +1492,7 @@
   "app.ask.session_rules": "Permitir na sessão também inclui: {rules}",
   "app.ask.card_setting": "{agent} quer alterar um ajuste",
   "app.ask.card_action": "{agent} quer executar um comando",
+  "app.ask.card_background": "{agent} quer parar uma sessão em segundo plano",
   "app.ask.card_media": "{agent} quer alterar um arquivo sem manter o original",
   "app.ask.new_value": "Novo: {value}",
   "app.ask.old_value": "Agora: {value}",

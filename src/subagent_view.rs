@@ -1372,7 +1372,7 @@ fn header_text(agents: &[(impl std::ops::Deref<Target = Subagent>, usize)]) -> S
 
 /// Icon color of a state, the same colors as the agent tab's icon:
 /// working blue, needs input yellow, failed red, the rest (done included) muted.
-fn state_color(state: State) -> Rgba {
+pub(super) fn state_color(state: State) -> Rgba {
     match state {
         State::Running => theme::accent(),
         State::Waiting => theme::modified(),
@@ -1383,7 +1383,7 @@ fn state_color(state: State) -> Rgba {
 
 /// The icon a row starts with, the only place it shows its state (the tooltip says it in words).
 /// `SPINNER` is drawn turning.
-fn state_icon(state: State) -> &'static str {
+pub(super) fn state_icon(state: State) -> &'static str {
     match state {
         State::Running => SPINNER,
         State::Waiting => "hand",

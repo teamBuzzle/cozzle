@@ -186,6 +186,29 @@ For Codex, cozzle finds the tab's session log from the file the Codex process ke
 
 Agents read the same list with `cozzle agents`.
 
+## See background sessions
+
+When you send a Claude Code session to the background with `/background`, `←` or `claude --bg`, its row appears in the sidebar, below the tabs of the workspace that contains its folder. You see whether it works or needs you without opening anything.
+
+| Icon | State | How long the row stays |
+|---|---|---|
+| Spinner | Working | Until it ends |
+| Hand | Needs Input | Until you answer |
+| Check | Done | While Claude Code keeps its process, about an hour after the last turn |
+| Error | Failed | Until you open or stop it, or 48 hours after it started once its process is gone |
+
+- Click the row to open the session in a terminal tab that runs `claude attach`. When a tab already shows the session, a click never makes a second one. While a tab shows it, that tab stands for the row.
+- Close the tab and the session keeps running. Its row comes back.
+- Right-click the row and choose **Stop Session** to end its work. cozzle asks once. The conversation stays, and `claude attach <id>` continues it.
+- You get a notification when a session starts to need you, finishes or fails while no tab shows it. The switches under **Settings** for tab notifications apply.
+- Answer its permission requests and questions in that tab. cozzle shows no card for them.
+
+Sessions survive a restart of cozzle, because Claude Code runs them itself. When the computer shuts down, Claude Code stops them and marks them as failed. Open one to continue it.
+
+cozzle reads the list with `claude agents --json --all`, the way Claude Code supports. One call takes about 0.05 seconds. cozzle calls it only when the files of a session changed, at most every 10 seconds while its window is in front and every 30 seconds while it isn't. When nothing changed, it checks a running session every 5 minutes, only while the window is in front. If you never used background sessions, it never calls Claude Code.
+
+Sessions whose folder isn't in an open workspace have no row. `cozzle background` lists them too. Claude Code versions without `claude agents --json --all`, and settings that turn off agent view, show no rows.
+
 ## View the agent configuration
 
 The [Agent section](Side-Panels.md#agent) of the right panel shows, for each agent found on your computer or in the project, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. For Claude Code, that includes the `AGENTS.md` files [it reads](Side-Panels.md#configuration). Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]

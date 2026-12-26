@@ -1,4 +1,9 @@
 {
+  "agent.background.menu.stop": "セッションを停止",
+  "agent.background.stop_ask": "「{name}」を停止しますか？",
+  "agent.background.stop_detail": "作業は終了します。会話は残ります。",
+  "agent.background.stop_failed": "セッションを停止できませんでした",
+  "agent.background.tip": "バックグラウンドセッション · {state}",
   "agent.config.commands": "コマンド",
   "agent.config.empty": "構成なし",
   "agent.config.hooks_settings": "フック・設定",
@@ -1487,6 +1492,7 @@
   "app.ask.session_rules": "「セッション中は許可」の対象: {rules}",
   "app.ask.card_setting": "{agent} が設定を変更しようとしています",
   "app.ask.card_action": "{agent} がコマンドを実行しようとしています",
+  "app.ask.card_background": "{agent} がバックグラウンドセッションを停止しようとしています",
   "app.ask.card_media": "{agent} が元のファイルを残さずに変更しようとしています",
   "app.ask.new_value": "新しい値: {value}",
   "app.ask.old_value": "現在の値: {value}",

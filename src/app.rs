@@ -151,6 +151,8 @@ mod ssh_view;
 mod worktree_view;
 #[path = "workspace_order.rs"]
 mod workspace_order;
+#[path = "background_sessions.rs"]
+mod background_sessions;
 #[path = "sub_workspace.rs"]
 mod sub_workspace;
 use workspace_order::DraggedWorkspace;
@@ -526,6 +528,7 @@ pub struct CozzleApp {
     container_consent: Vec<(PathBuf, String, bool)>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
+    background: background_sessions::Background,
     /// 파일 패널 아래 "AI 편집 중" 목록.
     ai: ai_edits_view::AiEdits,
     checkpoints: checkpoints_view::Checkpoints,
@@ -885,6 +888,7 @@ impl CozzleApp {
             agent_states: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
+            background: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
             attention: Default::default(),
@@ -1288,6 +1292,7 @@ impl CozzleApp {
         })
         .detach();
         Self::watch_subagents(cx);
+        Self::watch_background_sessions(cx);
         Self::watch_ai_edits(cx);
         Self::watch_agent_config(cx);
         // 업데이트로 다시 켰으면 다시 돌릴 명령·이어 열 세션이 있는 터미널을 보지 않아도 바로 띄운다.
@@ -5620,7 +5625,9 @@ impl CozzleApp {
             TerminalEvent::ForegroundChanged => {
                 self.image_program_changed(&terminal, cx);
                 let tab = &mut self.workspaces[workspace].tabs[index];
-                tab.busy = terminal.read(cx).needs_confirm_close();
+                let front = terminal.read(cx);
+                let is_attached = front.foreground().is_some_and(|p| background_sessions::is_attach(p.argv()));
+                tab.busy = front.needs_confirm_close() && !is_attached;
                 crate::lsp::install_progress(tab.id, tab.busy);
             }
             // 탭 이름이 프로그램이 정한 제목을 따른다.
@@ -7638,7 +7645,8 @@ impl CozzleApp {
                 if self.new_tab_menu == Some(index) {
                     rows += TabKind::ALL.len();
                 }
-                let subs = shown().map(|t| self.subagent_row_count(t.id, cx)).sum();
+                let subs: usize = shown().map(|t| self.subagent_row_count(t.id, cx)).sum();
+                let subs = subs + self.background_row_count(index, cx);
                 d.max_h(px(ROW_HEIGHT + fold_height(rows, subs) * amount))
                     .overflow_hidden()
             })
@@ -7651,6 +7659,7 @@ impl CozzleApp {
             .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
                 list.child(self.render_tab_list(index, None, cx))
+                    .children(self.background_rows(index, cx))
                     .child(self.render_new_tab(index, cx))
                     .children(ws.subs.iter().map(|sub| self.render_sub(index, sub, cx)))
             })
@@ -9796,7 +9805,11 @@ impl CozzleApp {
                             && let Some(agent) = Self::terminal_agent(terminal, cx)
                         {
                             let pid = terminal.read(cx).foreground().map(|p| p.pid());
-                            asks.push((w, t, agent, pid));
+                            // Its session lives elsewhere; resuming here would make a second copy.
+                            let front = terminal.read(cx).foreground();
+                            if !front.is_some_and(|p| background_sessions::is_attach(p.argv())) {
+                                asks.push((w, t, agent, pid));
+                            }
                         }
                         let cont = tab
                             .terminal

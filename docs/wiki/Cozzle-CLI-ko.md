@@ -438,6 +438,9 @@ cozzle open <파일> [--line N] [--focus]
 ```
 cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent. cozzle 탭에서 도는 팀원은 elapsed와 parent 대신 tab이 나와요
 cozzle agents --sub <이름>  # 하위 워크스페이스의 탭에서 도는 에이전트: tab, title, agent, state(working, waiting, idle)
+cozzle background           # 모든 폴더의 Claude Code 백그라운드 세션: id, name, folder, state(running, waiting, done, failed, cancelled, unknown), waiting_for, tab(보여 주는 탭이 없으면 null)
+cozzle background open <id>  # 터미널 탭으로 열기. 이미 보여 주는 탭이 있으면 그 탭을 답해요
+cozzle background stop <id>  # 카드에서 허용하면 멈춰요. 대화는 남아요
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만
 cozzle agent sessions [에이전트] # 이 워크스페이스의 지난 세션과 이어 여는 명령

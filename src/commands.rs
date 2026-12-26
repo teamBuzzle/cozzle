@@ -607,6 +607,7 @@ impl CozzleApp {
                 }
                 Err(error) => Answer::Now(Err(error)),
             },
+            Some("background") => self.background_command(&args, me, &reply, window, cx),
             Some("search") => match args.rest(1) {
                 query if query.is_empty() => Answer::Now(Err("search <검색어>".into())),
                 query => {

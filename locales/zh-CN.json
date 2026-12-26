@@ -1,4 +1,9 @@
 {
+  "agent.background.menu.stop": "停止会话",
+  "agent.background.stop_ask": "要停止“{name}”吗？",
+  "agent.background.stop_detail": "它的工作会结束，对话会保留。",
+  "agent.background.stop_failed": "无法停止会话",
+  "agent.background.tip": "后台会话 · {state}",
   "agent.config.commands": "命令",
   "agent.config.empty": "无配置",
   "agent.config.hooks_settings": "钩子与设置",
@@ -1487,6 +1492,7 @@
   "app.ask.session_rules": "“本次会话允许”还包括：{rules}",
   "app.ask.card_setting": "{agent} 想更改设置",
   "app.ask.card_action": "{agent} 想执行命令",
+  "app.ask.card_background": "{agent} 想停止一个后台会话",
   "app.ask.card_media": "{agent} 想更改文件且不保留原件",
   "app.ask.new_value": "新值：{value}",
   "app.ask.old_value": "当前值：{value}",
