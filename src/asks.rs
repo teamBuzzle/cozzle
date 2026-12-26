@@ -1635,9 +1635,9 @@ impl CozzleApp {
         sidebar_takes_card(OVERLAYS_ABOVE_PAGE, self.sidebar_hidden, self.sidebar_width)
     }
 
-    /// Debug builds: records where a bottom-right element was drawn, for the state dump.
+    /// Debug builds and tests: records where a bottom-right element was drawn, for the state dump. CI tests a release build.
     fn corner_probe(&self, name: &'static str) -> Option<AnyElement> {
-        if !cfg!(debug_assertions) {
+        if !cfg!(any(debug_assertions, test)) {
             return None;
         }
         let probes = self.corner_probes.clone();
