@@ -51,6 +51,18 @@ pub(super) struct Subagents {
     logs: HashMap<usize, Log>,
 }
 
+impl Subagents {
+    /// Drops the last list of a tab whose agent is gone once the session runs in another tab, as after `/background`
+    /// and `claude attach`: its subagents would be listed twice. Whether there was one.
+    fn drop_moved(&mut self) -> bool {
+        let before = self.lists.len();
+        let runs: HashSet<PathBuf> =
+            self.lists.iter().filter(|(tab, _)| self.leaders.contains_key(tab)).map(|(_, (session, _))| session.clone()).collect();
+        self.lists.retain(|tab, (session, _)| self.leaders.contains_key(tab) || !runs.contains(session));
+        self.lists.len() != before
+    }
+}
+
 pub(super) struct Log {
     entries: Vec<Entry>,
     scroll: ScrollHandle,
@@ -346,6 +358,7 @@ impl CozzleApp {
         self.sub.leaders.retain(|tab, _| open.contains(tab));
         self.sub.logs.retain(|tab, _| open.contains(tab));
         self.sub.folded.retain(|tab| open.contains(tab));
+        changed |= self.sub.drop_moved();
         if changed {
             cx.notify();
         }
@@ -1849,6 +1862,21 @@ mod tests {
             a.sub.lists.insert(mate, (Default::default(), vec![agent("deep", None, State::Running)]))
         });
         assert_eq!(state(&app, cx), State::Running);
+    }
+
+    /// The session went to the background from tab 1 and is attached in tab 2.
+    #[test]
+    fn a_session_that_moved_to_another_tab_is_listed_once() {
+        let mut sub = super::Subagents::default();
+        for (tab, session) in [(1, "/s/one.jsonl"), (2, "/s/one.jsonl"), (3, "/s/ended.jsonl")] {
+            sub.lists.insert(tab, (session.into(), vec![agent("a", None, State::Running)]));
+        }
+        assert!(!sub.drop_moved(), "nobody runs it now");
+        sub.leaders.insert(2, SystemTime::now());
+        assert!(sub.drop_moved() && !sub.drop_moved());
+        let mut left: Vec<_> = sub.lists.into_keys().collect();
+        left.sort_unstable();
+        assert_eq!(left, [2, 3]);
     }
 
     /// A teammate inside the lead's process goes on after the lead's turn; quitting would end it.
