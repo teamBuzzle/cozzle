@@ -7,7 +7,7 @@
 
 use super::*;
 use super::term_find::End;
-use crate::agent_ask::{self, Ask, Choice};
+use crate::agent_ask::{self, Ask, Choice, PlanKeys};
 use serde_json::{Value, json};
 
 pub(super) struct PendingAsk {
@@ -28,6 +28,8 @@ pub(super) struct PendingAsk {
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
     draft: Draft,
+    /// The options of a plan approval, from the same read.
+    plan: PlanKeys,
     is_reading: bool,
     /// Checked options of a multiple choice, and the row focused with the arrow keys.
     picked: Vec<usize>,
@@ -43,6 +45,16 @@ enum Draft {
     Unsent,
     /// The user scrolled the terminal in view up, so its end cannot be read.
     ScrolledUp,
+}
+
+/// What the end of the terminal says about a request.
+type Read = (Draft, PlanKeys);
+
+fn read_of(screen: &str) -> Read {
+    if agent_ask::held_by_draft(screen) {
+        return (Draft::Unsent, PlanKeys::default());
+    }
+    (Draft::None, agent_ask::plan_keys(screen))
 }
 
 /// Whether the mode of its agent answers a request (`agent_mode::allows`), so that the user does not see it.
@@ -475,6 +487,7 @@ impl CozzleApp {
             by_mode: ByMode::Checked,
             seen_blocked: false,
             draft: Draft::Unread,
+            plan: PlanKeys::default(),
             is_reading: false,
             picked: Vec::new(),
             cursor: None,
@@ -645,7 +658,7 @@ impl CozzleApp {
         for (seq, tab) in waiting {
             // The prompt is not up. What the screen says now is not about it.
             if !keys_ready(tab_status(tab).as_deref()) {
-                self.set_draft(seq, Draft::Unread, cx);
+                self.set_read(seq, (Draft::Unread, PlanKeys::default()), cx);
                 continue;
             }
             let Some((w, t)) = self.find_tab(tab) else { continue };
@@ -655,17 +668,16 @@ impl CozzleApp {
                 a.is_reading = true;
             }
             cx.spawn(async move |this, cx| {
-                let draft = match super::term_find::end_screen(&terminal, is_hidden, cx).await {
-                    End::Text(screen) if agent_ask::held_by_draft(&screen) => Draft::Unsent,
-                    End::Text(_) => Draft::None,
-                    End::ScrolledUp => Draft::ScrolledUp,
-                    End::Unknown => Draft::Unread,
+                let read = match super::term_find::end_screen(&terminal, is_hidden, cx).await {
+                    End::Text(screen) => read_of(&screen),
+                    End::ScrolledUp => (Draft::ScrolledUp, PlanKeys::default()),
+                    End::Unknown => (Draft::Unread, PlanKeys::default()),
                 };
                 this.update(cx, |this, cx| {
                     if let Some(a) = this.asks.iter_mut().find(|a| a.seq == seq) {
                         a.is_reading = false;
                     }
-                    this.set_draft(seq, draft, cx);
+                    this.set_read(seq, read, cx);
                 })
                 .ok();
             })
@@ -675,20 +687,19 @@ impl CozzleApp {
 
     /// What the frame drawn last says. That of a tab in view, the only one the user can type in, is up to date. One
     /// out of view that is scrolled up shows other lines, so its last read counts.
-    fn draft_on_frame(&self, pending: &PendingAsk, terminal: &Entity<TerminalState>, cx: &App) -> Draft {
+    fn read_frame(&self, pending: &PendingAsk, terminal: &Entity<TerminalState>, cx: &App) -> Read {
         let frame = terminal.read(cx).frame();
         let is_in_view = pending.tab.and_then(|id| self.find_tab(id)).is_some_and(|(w, t)| self.is_shown(w, t));
         match () {
-            () if !frame.scroll.at_bottom() && is_in_view => Draft::ScrolledUp,
-            () if !frame.scroll.at_bottom() => pending.draft,
-            () if agent_ask::held_by_draft(&frame.text()) => Draft::Unsent,
-            () => Draft::None,
+            () if frame.scroll.at_bottom() => read_of(&frame.text()),
+            () if is_in_view => (Draft::ScrolledUp, PlanKeys::default()),
+            () => (pending.draft, pending.plan),
         }
     }
 
-    fn set_draft(&mut self, seq: u64, draft: Draft, cx: &mut Context<Self>) {
-        if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq && a.draft != draft) {
-            a.draft = draft;
+    fn set_read(&mut self, seq: u64, read: Read, cx: &mut Context<Self>) {
+        if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq && (a.draft, a.plan) != read) {
+            (a.draft, a.plan) = read;
             cx.notify();
         }
     }
@@ -845,6 +856,7 @@ impl CozzleApp {
         let answer = match &choice {
             _ if by_mode => "allowed_by_mode",
             Choice::Allow => "allow",
+            Choice::AllowConfirm => "allow_confirm_edits",
             Choice::AllowSession => "allow_session",
             Choice::Deny => "deny",
             Choice::Pick(_) => "pick",
@@ -867,9 +879,6 @@ impl CozzleApp {
             };
             reply.try_send(Ok(json!({ "answer": answer }))).ok();
         } else {
-            let Some(keys) = agent_ask::keys(&pending.ask, &choice) else {
-                return;
-            };
             let status = pending
                 .tab
                 .and_then(crate::pty_client::program_status)
@@ -887,10 +896,14 @@ impl CozzleApp {
                 return;
             };
             // The user may have typed or scrolled there since the last read.
-            let now = self.draft_on_frame(pending, &terminal, cx);
-            if now != Draft::None {
-                return self.set_draft(seq, now, cx);
-            }
+            let (draft, plan) = self.read_frame(pending, &terminal, cx);
+            let keys = match plan.of(&choice) {
+                Some(key) if pending.ask.is_plan() => Some(vec![key]),
+                _ => agent_ask::keys(&pending.ask, &choice),
+            };
+            let Some(keys) = keys.filter(|_| draft == Draft::None) else {
+                return self.set_read(seq, (draft, plan), cx);
+            };
             if let Some(reply) = &pending.reply {
                 reply.try_send(Ok(json!({ "answer": "keys" }))).ok();
             }
@@ -1102,7 +1115,8 @@ impl CozzleApp {
         }
         // A new card is read within a moment. It takes no approval until then anyway (`settled`).
         let is_first_read = pending.draft == Draft::Unread && !settled(self.ask_top.get(), seq, clock::now());
-        if cut || (stale && !is_first_read) {
+        let is_unknown_plan = can && ask.is_plan() && plan_choices(pending, true).is_empty();
+        if cut || (stale && !is_first_read) || is_unknown_plan {
             let key = match (cut, pending.draft) {
                 (true, _) => "app.ask.too_long",
                 (_, Draft::Unsent) => "app.ask.unsent_message",
@@ -1147,7 +1161,7 @@ impl CozzleApp {
                 }))
                 .into_any_element(),
             );
-            if !cut && ((ask.rule && !ask.background) || per_tab(ask)) {
+            if !cut && ((ask.rule && !ask.background && !ask.is_plan()) || per_tab(ask)) {
                 let label = if per_tab(ask) { "app.ask.allow_tab" } else { "app.ask.allow_session" };
                 actions.push(
                     button(("ask-session", seq as usize).into(), tr(label).into(), false)
@@ -1160,7 +1174,7 @@ impl CozzleApp {
                         .into_any_element(),
                 );
             }
-            if !cut {
+            if !cut && !ask.is_plan() {
                 actions.push(
                     button(("ask-allow", seq as usize).into(), tr("app.ask.allow").into(), true)
                         .relative()
@@ -1172,6 +1186,22 @@ impl CozzleApp {
                         .into_any_element(),
                 );
             }
+        }
+        // A plan has two ways to allow it, each on a line of its own, so that their names fit in every language.
+        let mut approvals: Vec<AnyElement> = Vec::new();
+        for (i, choice) in plan_choices(pending, can && !cut).into_iter().enumerate() {
+            let (name, label) = match choice {
+                Choice::AllowConfirm => ("ask-allow-confirm", "app.ask.allow_confirm"),
+                _ => ("ask-allow-auto", "app.ask.allow_auto"),
+            };
+            let approval = button((name, seq as usize).into(), tr(label).into(), i == 0)
+                .relative()
+                .w_full()
+                .justify_center()
+                .children(self.corner_probe(name))
+                .when(unseen, |d| d.opacity(0.4))
+                .on_click(cx.listener(move |this, _, window, cx| answer(this, choice.clone(), window, cx)));
+            approvals.push(approval.into_any_element());
         }
         let go = pending.tab.map(|id| {
             div()
@@ -1314,7 +1344,8 @@ impl CozzleApp {
         .size_0();
         // A low window must not cut the card's top off, also with a toast below it.
         let room = f32::from(self.split_ui.bounds.get().size.height) - 24. - TOAST_H;
-        let tallest = if room > 0. { CARD_MAX_H.min(room.max(CARD_MIN_H)) } else { CARD_MAX_H };
+        let least = if approvals.is_empty() { CARD_MIN_H } else { CARD_MIN_H + APPROVALS_H };
+        let tallest = if room > 0. { CARD_MAX_H.min(room.max(least)) } else { CARD_MAX_H };
         let card = div()
             .id(("ask-card", seq as usize))
             .track_focus(&self.ask_focus)
@@ -1354,6 +1385,10 @@ impl CozzleApp {
                         .child(icon("chevron-down", 14., theme::modified()))
                         .child(tr("app.ask.scroll_to_allow")),
                 )
+            })
+            .when(!approvals.is_empty(), |d| {
+                let column = div().flex().flex_none().flex_col().gap(px(6.));
+                d.child(column.when(stale, |d| d.opacity(0.4)).children(approvals))
             })
             .child(footer)
             .children(self.corner_probe("ask-card"));
@@ -1485,7 +1520,9 @@ impl CozzleApp {
         let height = f32::from(self.split_ui.bounds.get().size.height);
         let body = f32::from(self.ask_scroll.bounds().size.height);
         // Not drawn yet: as tall as it can be.
-        let card = if body > 0. { (body + CARD_FRAME).min(CARD_MAX_H) } else { CARD_MAX_H };
+        let is_plan = |seq| self.asks.iter().any(|a| a.seq == seq && a.ask.is_plan());
+        let frame = CARD_FRAME + if self.ask_top.get().is_some_and(|(seq, _)| is_plan(seq)) { APPROVALS_H } else { 0. };
+        let card = if body > 0. { (body + frame).min(CARD_MAX_H) } else { CARD_MAX_H };
         let aside = self.update_in_sidebar();
         let room = aside || ask.is_none() || height >= card + UPDATE_ROOM;
         let update = (room && self.updater.read(cx).shown()).then(|| {
@@ -1576,7 +1613,19 @@ const TOAST_H: f32 = 48.;
 const UPDATE_ROOM: f32 = 400.;
 /// Height of a request card around its text.
 const CARD_FRAME: f32 = 150.;
+/// Two buttons to allow a plan, with the gaps around them.
+const APPROVALS_H: f32 = 70.;
 const DETAIL_LINE_H: f32 = 18.;
+
+/// The ways to allow a plan that the card offers, the primary one first: those whose option was found on the
+/// terminal's screen. While that is not read the buttons are off anyway, so both hold their place.
+fn plan_choices(pending: &PendingAsk, can: bool) -> Vec<Choice> {
+    let is_offered = |choice: &Choice| pending.draft != Draft::None || pending.plan.of(choice).is_some();
+    if !can || !pending.ask.is_plan() {
+        return Vec::new();
+    }
+    [Choice::Allow, Choice::AllowConfirm].into_iter().filter(is_offered).collect()
+}
 
 /// Whether the card lists the options as rows to pick: one question with numbered options that the app
 /// can answer. Several questions or unnumbered options are answered in the terminal.
@@ -1814,6 +1863,7 @@ mod tests {
             by_mode: ByMode::No,
             seen_blocked: false,
             draft: super::Draft::Unread,
+            plan: Default::default(),
             is_reading: false,
             picked: Vec::new(),
             cursor: None,
@@ -2538,6 +2588,91 @@ mod ui_tests {
             });
         }
         assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+    }
+
+    /// The card of a plan offers what the options on the screen say, and types their numbers.
+    #[gpui_kit::test]
+    fn a_plan_is_allowed_by_the_number_of_its_option(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-plan");
+        let (app, tab) = open(cx, &repo);
+        let buttons = |cx: &mut TestAppContext| {
+            // Drawn with what was read last.
+            app.act(cx, |_, _, cx| cx.notify());
+            test_ui::settle(cx, app.window);
+            app.read(cx, |a, _| {
+                let probes = a.corner_probes.borrow();
+                let names = probes.iter().map(|(name, _)| name.clone());
+                names.filter(|name| name.starts_with("ask-allow") || name == "ask-deny" || name == "ask-go").collect::<Vec<_>>()
+            })
+        };
+        let (auto, confirm, rest) = ("ask-allow-auto", "ask-allow-confirm", ["ask-deny", "ask-go"]);
+        let mut keys = String::new();
+        for (n, (screen, offered, choice, key)) in [
+            ("plan", vec![auto, confirm], Choice::Allow, "1"),
+            ("plan", vec![auto, confirm], Choice::AllowConfirm, "2"),
+            ("plan-clear-context", vec![auto, confirm], Choice::Allow, "2"),
+            ("plan-clear-context", vec![auto, confirm], Choice::AllowConfirm, "3"),
+            ("plan-bypass", vec![confirm], Choice::AllowConfirm, "2"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let plan = json!({"key": format!("s:claude:ExitPlanMode:{n}"), "tool": "ExitPlanMode", "detail": "Do it", "brief": "",
+                "questions": [], "rule": false, "rules": "", "background": false, "truncated": false});
+            let (seq, rx) = ask(&app, cx, tab, plan);
+            let says = |name: &str| {
+                let text = crate::sessions::fixtures::text(&format!("claude-code/prompts/{name}.txt"));
+                test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", text.trim_end().replace('\n', "\r\n")));
+            };
+            // Half a feedback on the last option: a number would be written into it.
+            says("plan-feedback");
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.act(cx, |a, _, cx| a.read_drafts(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(10));
+                app.read(cx, |a, cx| {
+                    let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("started");
+                    terminal.read(cx).frame().text().contains("3. hey")
+                })
+            });
+            for choice in [Choice::Allow, Choice::AllowConfirm] {
+                app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+            }
+            assert!(rx.try_recv().is_err() && typed(tab) == keys);
+            assert!(buttons(cx).iter().all(|name| rest.contains(&name.as_str())));
+            says(screen);
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.act(cx, |a, _, cx| a.read_drafts(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(10));
+                app.read(cx, |a, _| a.asks[0].plan.confirm.is_some())
+            });
+            let shown = buttons(cx);
+            assert!(rest.iter().all(|name| shown.iter().any(|s| s == name)), "{shown:?}");
+            assert_eq!(shown.iter().filter(|s| s.starts_with("ask-allow")).collect::<Vec<_>>(), offered, "{screen}");
+            if screen == "plan-bypass" {
+                app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+                assert!(rx.try_recv().is_err(), "nobody was told that it skips every prompt");
+            }
+            app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+            keys.push_str(key);
+            test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+            assert_eq!(answer(&rx), "keys");
+        }
+    }
+
+    /// The buttons that allow a plan do not wrap or clip their text.
+    #[test]
+    fn plan_buttons_fit_the_card_in_every_language() {
+        // The card without its padding and that of the button, by a wide letter of the small text.
+        const COLUMNS: usize = 372 / 8;
+        for (code, _) in crate::i18n::LOCALES {
+            let path = format!("{}/locales/{code}.json", env!("CARGO_MANIFEST_DIR"));
+            let table: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("reads")).expect("JSON");
+            for key in ["app.ask.allow_auto", "app.ask.allow_confirm"] {
+                let label = table[key].as_str().expect("translated");
+                let columns: usize = label.chars().map(|c| if c < '\u{1100}' { 1 } else { 2 }).sum();
+                assert!(columns <= COLUMNS, "{code}: {label}");
+            }
+        }
     }
 
     #[gpui_kit::test]

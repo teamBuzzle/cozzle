@@ -66,7 +66,11 @@ pub struct Ask {
 /// 사용자의 답.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
+    /// For a plan: go on in auto mode.
     Allow,
+    /// Allow a plan and ask for each edit.
+    #[allow(dead_code)] // Only the app uses it.
+    AllowConfirm,
     /// 세션 동안 허용(제안한 규칙이 있을 때).
     AllowSession,
     Deny,
@@ -355,11 +359,18 @@ impl Ask {
         !self.questions.is_empty()
     }
 
+    /// Whether it is Claude Code's plan approval in the terminal, which has more than one way to allow.
+    pub fn is_plan(&self) -> bool {
+        self.tool == "ExitPlanMode" && !self.background
+    }
+
     /// 앱에서 답할 수 있는지. 번호 없는 선택지(10개 이상)는 터미널에서만 고른다.
     pub fn answerable(&self) -> bool {
         self.questions.iter().all(|q| (1..=9).contains(&q.options.len()))
     }
 }
+
+const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Turns an answer into terminal keys, typed one at a time `KEY_GAP` apart (measured on Claude Code 2.1.295, 2.1.307,
 /// 2.1.339 and 2.1.358 with `scripts/check-claude-keys.py`).
@@ -369,12 +380,13 @@ impl Ask {
 ///   choice alone has no review screen, Tab goes to its Submit row, and `1` there toggles the first option.
 ///
 /// None for an answer that cannot be given: for the session without a rule, an option without a number, picks for
-/// another count of questions.
+/// another count of questions. Also for approving a plan: its keys come from the screen (`plan_keys`).
 pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
-    const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     match choice {
         Choice::Deny => Some(vec!["\x1b"]),
         _ if ask.is_question() && !matches!(choice, Choice::Pick(_)) => None,
+        _ if ask.is_plan() => None,
+        Choice::AllowConfirm => None,
         Choice::Allow => Some(vec!["1"]),
         Choice::AllowSession => ask.rule.then(|| vec!["2"]),
         Choice::Pick(picks) => {
@@ -414,6 +426,68 @@ pub fn held_by_draft(screen: &str) -> bool {
     ["Send or clear your message", "It shows once you send or clear"]
         .iter()
         .any(|hint| screen.contains(hint))
+}
+
+/// The keys of the plan approval that cozzle knows the meaning of, as its options stand on the screen. Their number
+/// and wording depend on the version, the mode before plan mode and the settings: the first can also accept edits,
+/// skip every permission prompt or clear the context, and then it gets no key here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlanKeys {
+    /// Approves the plan and goes on in auto mode.
+    pub auto: Option<&'static str>,
+    /// Approves the plan and asks for each edit.
+    pub confirm: Option<&'static str>,
+}
+
+impl PlanKeys {
+    #[allow(dead_code)] // Only the app uses it.
+    pub fn of(self, choice: &Choice) -> Option<&'static str> {
+        match choice {
+            Choice::Allow => self.auto,
+            Choice::AllowConfirm => self.confirm,
+            _ => None,
+        }
+    }
+}
+
+/// Reads the options of the plan approval at the end of the screen (measured on Claude Code 2.1.307 and 2.1.358 with
+/// `scripts/check-claude-keys.py`). No keys unless the whole list is there and takes numbers: while the cursor is on
+/// the last option, a number is written into the user's feedback.
+#[allow(dead_code)] // Only the app uses it.
+pub fn plan_keys(screen: &str) -> PlanKeys {
+    let lines: Vec<&str> = screen.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let numbered = |line: &str| {
+        let (number, text) = line.trim_start_matches(['❯', ' ']).split_once(". ")?;
+        Some((number.parse::<usize>().ok()?, text.to_owned()))
+    };
+    let is_first = |line: &&str| numbered(line).is_some_and(|(number, _)| number == 1);
+    let Some(start) = lines.iter().rposition(is_first) else {
+        return PlanKeys::default();
+    };
+    if start == 0 || !lines[start - 1].ends_with("proceed?") {
+        return PlanKeys::default();
+    }
+    let mut options: Vec<String> = Vec::new();
+    let mut cursor = None;
+    for line in &lines[start..] {
+        match numbered(line) {
+            Some((number, text)) if number == options.len() + 1 => {
+                if line.starts_with('❯') {
+                    cursor = Some(options.len());
+                }
+                options.push(text);
+            }
+            // A narrow terminal wraps an option. What stands below the last one ends up there too.
+            _ => options.last_mut().expect("starts with an option").push_str(&format!(" {line}")),
+        }
+    }
+    let is_whole = options.last().is_some_and(|last| last.starts_with("Tell Claude what to change"));
+    let takes_numbers = cursor.is_some_and(|at| at + 1 < options.len());
+    if !is_whole || !takes_numbers {
+        return PlanKeys::default();
+    }
+    let key = |text: &str| options.iter().position(|o| o == text).and_then(|i| DIGITS.get(i).copied());
+    PlanKeys { auto: key("Yes, and use auto mode"), confirm: key("Yes, manually approve edits") }
 }
 
 /// Requests that a hook event shows are no longer pending: the tool call finished, the turn or subagent
@@ -739,6 +813,39 @@ mod tests {
         for allow in ["permission", "plan"] {
             assert!(screen(allow).contains("❯ 1. Yes"), "{allow}: 1 allows");
         }
+    }
+
+    /// Contract: only an option whose words say what the button says gets its number.
+    #[test]
+    fn contract_plan_options() {
+        let screen = |name: &str| fixtures::text(&format!("claude-code/prompts/{name}.txt"));
+        for (name, auto, confirm) in [
+            ("plan", Some("1"), Some("2")),
+            ("plan-narrow", Some("1"), Some("2")),
+            ("plan-clear-context", Some("2"), Some("3")),
+            ("plan-bypass", None, Some("2")),
+            ("plan-accept-edits", None, Some("2")),
+            ("plan-feedback", None, None),
+            ("plan-draft", None, None),
+            ("permission", None, None),
+        ] {
+            assert_eq!(plan_keys(&screen(name)), PlanKeys { auto, confirm }, "{name}");
+        }
+        let plan = screen("plan");
+        let none = PlanKeys::default();
+        let on_last = plan.replace("❯ 1.", "  1.").replace("  3. Tell", "❯ 3. Tell");
+        assert_ne!(on_last, plan);
+        assert_eq!(plan_keys(&on_last), none, "a number is feedback there");
+        let cut = plan.split("     3. Tell").next().unwrap();
+        assert_eq!(plan_keys(cut), none, "the end of the list is out of view");
+        // The list a plan holds itself is not the one of the prompt.
+        let fake = "Would you like to proceed?\n❯ 1. Yes, manually approve edits\n2. Yes, and use auto mode\n3. Tell Claude what to change\n";
+        assert_eq!(plan_keys(&format!("{fake}{plan}")), PlanKeys { auto: Some("1"), confirm: Some("2") });
+        let mut ask = summarize(&json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "Do it"}}), false).unwrap();
+        assert_eq!((keys(&ask, &Choice::Allow), keys(&ask, &Choice::AllowConfirm)), (None, None));
+        assert_eq!(keys(&ask, &Choice::Deny), Some(vec!["\x1b"]));
+        ask.background = true;
+        assert!(!ask.is_plan(), "its hook takes the answer");
     }
 
     #[test]

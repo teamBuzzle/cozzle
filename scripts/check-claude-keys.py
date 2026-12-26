@@ -5,8 +5,8 @@
 
 Runs it in a pseudo-terminal with an empty home and settings folder in a temporary folder. A stand-in for the
 API on localhost makes it ask; there is no sign-in and no call to a model. macOS and Linux. Raise the version
-in tests/fixtures/agents/tested-versions.toml only when every line says ok. The keys mirror `keys` and the hints
-mirror `held_by_draft` in src/agent_ask.rs.
+in tests/fixtures/agents/tested-versions.toml only when every line says ok. The keys mirror `keys`, the
+hints `held_by_draft` and the plan options `plan_keys` in src/agent_ask.rs.
 """
 
 import fcntl
@@ -50,12 +50,26 @@ CASES = [
     ("allow", BASH, ["1"], "no output"),
     ("allow for session", BASH, ["2"], "no output"),
     ("deny", BASH, ["\x1b"], None),
-    ("plan: allow", PLAN, ["1"], "approved your plan"),
     ("plan: deny", PLAN, ["\x1b"], None),
     ("question", ask(COLOR), ["2"], '"Which color?"="Green"'),
     ("question: deny", ask(COLOR), ["\x1b"], None),
     ("multiple choice", ask(FRUIT), ["1", "3", "\t", "\r"], '"Which fruits?"="Apple, Cherry"'),
     ("two questions", ask(COLOR, FRUIT), ["3", "2", "\t", "\r"], '"Which color?"="Blue", "Which fruits?"="Banana"'),
+]
+
+
+# Settings, the mode before plan mode, key, its option in the words of `plan_keys`, the mode after it.
+AUTO, CONFIRM = "Yes, and use auto mode", "Yes, manually approve edits"
+CLEAR = {"showClearContextOnPlanAccept": True}
+NO_AUTO = {"permissions": {"disableAutoMode": "disable"}}
+PLANS = [
+    *(({}, mode, "1", AUTO, "auto mode on") for mode in ("default", "acceptEdits", "plan")),
+    # Not offered on the card: its button would not say what these do.
+    ({}, "bypassPermissions", "1", "Yes, and switch to BYPASS PERMISSIONS", "bypass permissions on"),
+    (NO_AUTO, "default", "1", "Yes, auto-accept edits", "accept edits on"),
+    *(({}, mode, "2", CONFIRM, "manual mode on") for mode in ("default", "acceptEdits", "plan", "bypassPermissions")),
+    (CLEAR, "default", "2", AUTO, "auto mode on"),
+    (CLEAR, "default", "3", CONFIRM, "manual mode on"),
 ]
 
 
@@ -120,7 +134,7 @@ class Api(http.server.BaseHTTPRequestHandler):
 
 
 class Run:
-    def __init__(self, claude, call, think=0.2):
+    def __init__(self, claude, call, think=0.2, mode=None, settings=None):
         self.calls = [("Write", {}), call] if call == PLAN else [call]
         self.tool, self.think, self.results, self.out, self.state = call[0], think, {}, b"", ""
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="cozzle-claude-keys-"))
@@ -130,6 +144,8 @@ class Run:
         trusted = {work: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}
         with open(os.path.join(config, ".claude.json"), "w") as f:
             json.dump({"hasCompletedOnboarding": True, "theme": "dark", "projects": trusted}, f)
+        with open(os.path.join(config, "settings.json"), "w") as f:
+            json.dump({"skipDangerousModePermissionPrompt": True, **(settings or {})}, f)
         self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
         self.api.daemon_threads, self.api.run = True, self
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
@@ -143,7 +159,7 @@ class Run:
         if self.pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 110, 0, 0))
             os.chdir(work)
-            os.execve(claude, [claude, "--permission-mode", "plan" if call == PLAN else "default"], env)
+            os.execve(claude, [claude, "--permission-mode", mode or ("plan" if call == PLAN else "default")], env)
 
     def wait(self, seconds, until=lambda: False):
         end = time.monotonic() + seconds
@@ -166,18 +182,24 @@ class Run:
             os.write(self.fd, key.encode())
             self.wait(KEY_GAP)
 
-    def ask(self):
+    def ask(self, in_plan_mode=False):
         if not self.wait(30, lambda: self.state == "idle"):
             return False
         self.wait(1)
+        for _ in range(6):  # Shift+Tab goes through the modes.
+            if not in_plan_mode or self.shows("plan mode on"):
+                break
+            self.press("\x1b[Z")
+            self.wait(0.5)
         self.press("go")
         self.wait(0.3)
         self.press("\r")
         return True
 
-    def shows(self, text):
-        """Whether the output since the start holds the text, whatever moves the cursor between its words."""
-        plain = re.sub(rb"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;:<=>?]*[ -/]*[@-~]", b"", self.out).decode(errors="replace")
+    def shows(self, text, since=0):
+        """Whether the output from byte `since` on holds the text, whatever moves the cursor between its words."""
+        out = self.out[since:]
+        plain = re.sub(rb"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;:<=>?]*[ -/]*[@-~]", b"", out).decode(errors="replace")
         return "".join(text.split()) in "".join(plain.split())
 
     def close(self):
@@ -211,6 +233,25 @@ def check(claude, call, keys, expected):
         run.close()
 
 
+def check_plan(claude, settings, mode, key, option, after):
+    """The option of the plan approval has this number and these words, and leads to this mode."""
+    run = Run(claude, PLAN, mode=mode, settings=settings)
+    try:
+        if not run.ask(in_plan_mode=True) or not run.wait(20, lambda: run.state == "blocked"):
+            return "no prompt came up"
+        run.wait(SETTLED)
+        if not run.shows("proceed? ❯ 1.") or not run.shows(f"{key}. {option}"):
+            return f"no option '{key}. {option}'"
+        pressed = len(run.out)
+        run.press(key)
+        run.wait(5, lambda: run.state in ("done", "idle") and run.shows(after, pressed))
+        if "approved your plan" not in run.results.get("toolu_ExitPlanMode", ""):
+            return f"not approved: {run.state} {run.results.get('toolu_ExitPlanMode')}"
+        return None if run.shows(after, pressed) else f"not in '{after}' after it"
+    finally:
+        run.close()
+
+
 def check_draft(claude, call):
     """A prompt behind an unsent message must say so in the words cozzle knows."""
     run = Run(claude, call, think=2)
@@ -233,6 +274,9 @@ def main():
         sys.exit("No claude found. Give its path.")
     claude = os.path.realpath(claude)
     checks = [(name, lambda c=call, k=keys, e=expected: check(claude, c, k, e)) for name, call, keys, expected in CASES]
+    for settings, mode, key, option, after in PLANS:
+        name = f"plan from {mode}{' with ' + ' '.join(settings) if settings else ''}: {key}. {option}"
+        checks.append((name, lambda p=(settings, mode, key, option, after): check_plan(claude, *p)))
     checks += [(f"unsent message: {call[0]}", lambda c=call: check_draft(claude, c)) for call in (BASH, PLAN, ask(COLOR))]
     failed = 0
     for name, run in checks:

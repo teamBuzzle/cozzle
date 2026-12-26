@@ -1358,6 +1358,8 @@
   "app.ask.permission": "Permissão",
   "app.ask.question": "Pergunta",
   "app.ask.allow": "Permitir",
+  "app.ask.allow_auto": "Permitir no modo automático",
+  "app.ask.allow_confirm": "Permitir e confirmar cada edição",
   "app.ask.allow_session": "Permitir na sessão",
   "app.ask.deny": "Negar",
   "app.ask.more": "+{n} outros",
