@@ -1894,6 +1894,7 @@ mod tests {
             truncated: false,
             bypasses: false,
             cwd: None,
+            command: None,
             brief: String::new(),
             rules: String::new(),
         };
@@ -1933,6 +1934,7 @@ mod tests {
             truncated: false,
             bypasses: false,
             cwd: None,
+            command: None,
             brief: String::new(),
             rules: String::new(),
         };
@@ -3112,7 +3114,15 @@ mod ui_tests {
             assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), "…");
             assert_waits(&app, cx, tab, &bash("rm -rf build", true), "a removal, and nobody knows where");
             let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
-            for (command, is_inside) in [("rm -rf build", true), ("rm -rf ../build", false), ("rm -rf .", false)] {
+            for (command, is_inside) in [
+                ("rm -rf build", true),
+                ("rm -rf ../build", false),
+                ("rm -rf .", false),
+                // The card writes these characters out, so the text it shows is another command.
+                ("rm -rf 'build\u{200b}x'", false),
+                ("rm -rf 'build\u{a0}x'", false),
+                ("rm -rf 'build    x'", false),
+            ] {
                 let mut removal = bash(command, true);
                 removal["cwd"] = json!(root);
                 if is_inside && cfg!(unix) {

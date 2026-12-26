@@ -64,6 +64,8 @@ pub struct Ask {
     /// The folder the agent's shell is in, from the hook input. It follows a `cd` of an earlier command (measured on
     /// 2.1.295 and 2.1.358).
     pub cwd: Option<String>,
+    /// The command of a shell tool as the shell gets it. `detail` is a text to show: the app writes out some characters.
+    pub command: Option<String>,
 }
 
 /// 사용자의 답.
@@ -247,6 +249,8 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let rules = whole(&rules(&input["permission_suggestions"]), max, &mut truncated);
     // Without its input nobody knows what the tool would do.
     truncated |= tool_input.is_null();
+    let command = tool_input["command"].as_str().filter(|_| SHELLS.contains(&tool.as_str()));
+    let command = command.filter(|text| text.len() <= TEXT_MAX).map(str::to_owned);
     Some(Ask {
         key,
         detail,
@@ -264,6 +268,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
         truncated,
         bypasses: input["permission_mode"] == "bypassPermissions" && input["permission_suggestions"].is_array(),
         cwd: input["cwd"].as_str().map(str::to_owned),
+        command,
     })
 }
 
@@ -299,6 +304,7 @@ impl Ask {
             "truncated": self.truncated,
             "bypasses": self.bypasses,
             "cwd": self.cwd,
+            "command": self.command,
         })
     }
 
@@ -354,6 +360,7 @@ impl Ask {
             truncated: v["truncated"].as_bool().unwrap_or(true),
             bypasses: v["bypasses"] == true,
             cwd: v["cwd"].as_str().map(str::to_owned),
+            command: v["command"].as_str().map(str::to_owned),
         };
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");

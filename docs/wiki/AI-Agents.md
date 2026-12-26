@@ -318,7 +318,7 @@ On macOS and Linux, cozzle allows a removal at once when it can read every path 
 
 - the folder the session works in
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
-- the session's own scratchpad folder, when its path has the session's ID
+- the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
 | Command | What happens |
 |---|---|

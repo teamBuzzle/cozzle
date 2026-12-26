@@ -329,7 +329,7 @@ macOS와 Linux에서는 작업 폴더 안의 삭제를 바로 허용해요. cozz
 
 - 세션이 일하는 폴더
 - `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
-- 세션의 스크래치패드 폴더. 경로에 세션 ID가 있을 때만 해당해요
+- 세션의 스크래치패드 폴더. 경로에 세션 ID가 있어야 해요. 나만 쓸 수 있는 폴더여야 해요
 
 | 명령 | 결과 |
 |---|---|

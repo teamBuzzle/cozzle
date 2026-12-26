@@ -210,8 +210,9 @@ enum Next {
 /// The simple commands of a shell command and what is between them. None when it has anything that is not known here,
 /// in bash or zsh.
 fn parse(command: &str, home: &str) -> Option<Vec<(Vec<Word>, Next)>> {
-    // The card shows a run of spaces with `␣`, and `Ask::detail` is that text.
-    if command.chars().any(|c| c == '\u{2423}' || (c != '\n' && c != ' ' && (c.is_control() || c.is_whitespace()))) {
+    // What the card writes out, and how it does: a path with one of these may not be what the user sees.
+    let is_unclear = |c: char| c == '\u{2423}' || (c != '\n' && c != ' ' && (c.is_control() || c.is_whitespace()));
+    if command.contains("\\u{") || command.chars().any(is_unclear) {
         return None;
     }
     let mut parser = Parser::default();
@@ -492,6 +493,9 @@ mod tests {
             "rm -rf dist &",
             "rm -rf a\u{2423}\u{2423}\u{2423}..",
             "rm -rf dist\t..",
+            "rm -rf 'dist\u{a0}x'",
+            r"rm -rf 'dist\u{a0}x'",
+            r#"rm -rf "dist\u{202e}x""#,
             "rm -rf dist # comment",
             "rm -rf dist <<EOF\nx\nEOF",
             // Options that are not known.

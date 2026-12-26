@@ -103,7 +103,17 @@ fn needs_user(ask: &Ask) -> bool {
 /// Whether `ask` names a removal. The agent runs an ordinary one without asking, so one it asks about may take a whole
 /// root, home or working folder.
 fn removes(ask: &Ask) -> bool {
-    SHELLS.contains(&ask.tool.as_str()) && names_removal(&ask.detail, cfg!(windows))
+    let texts = [Some(&ask.detail), ask.command.as_ref()];
+    SHELLS.contains(&ask.tool.as_str()) && texts.into_iter().flatten().any(|text| names_removal(text, cfg!(windows)))
+}
+
+/// The command of `ask` as the shell gets it, when the card shows exactly that. Otherwise it has characters that the
+/// app writes out, and it is not judged.
+fn command_as_shown(ask: &Ask) -> Option<&str> {
+    let command = ask.command.as_deref()?;
+    // The other fields of the request follow in lines of their own.
+    let rest = ask.detail.strip_prefix(command.trim_end())?;
+    (rest.is_empty() || rest.starts_with('\n')).then_some(command)
 }
 
 /// Whether all that `ask` removes is for sure inside the folders of its session. Never on Windows, whose shells write
@@ -112,12 +122,15 @@ fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &A
     let Some((home, at)) = crate::sessions::home_dir().zip(ask.cwd.as_deref()).filter(|_| cfg!(not(windows))) else {
         return false;
     };
+    let Some(command) = command_as_shown(ask) else {
+        return false;
+    };
     let mut folders = vec![cwd.clone()];
     folders.extend(added_folders(&launch_args(pid), cwd));
     folders.extend(settings_folders(&crate::sessions::claude_dir(&home).join("settings.json"), &home));
     folders.extend(scratchpad(transcript));
     let places = crate::removal::Places::new(Path::new(at), &folders, &home);
-    places.is_some_and(|places| crate::removal::stays_inside(&ask.detail, &places, |text| names_removal(text, false)))
+    places.is_some_and(|places| crate::removal::stays_inside(command, &places, |text| names_removal(text, false)))
 }
 
 /// The folder after each `--add-dir`. The arguments come split at spaces, so a value counts only when no more words
@@ -147,9 +160,22 @@ fn settings_folders(file: &Path, home: &Path) -> Vec<PathBuf> {
 fn scratchpad(transcript: &Path) -> Option<PathBuf> {
     // SAFETY: it always succeeds.
     let user = unsafe { libc::getuid() };
-    let project = transcript.parent()?.file_name()?;
-    let base = PathBuf::from(format!("/tmp/claude-{user}"));
-    Some(base.join(project).join(transcript.file_stem()?).join("scratchpad"))
+    let own = format!("claude-{user}");
+    let parts = [own.as_ref(), transcript.parent()?.file_name()?, transcript.file_stem()?, "scratchpad".as_ref()];
+    own_folder(Path::new("/tmp"), &parts, user)
+}
+
+/// The folder `parts` below `base`, where any user can write, when nobody else can have put it there: each part is a
+/// folder of `user`, not a link, and only they can write in it.
+#[cfg(unix)]
+fn own_folder(base: &Path, parts: &[&std::ffi::OsStr], user: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    const WRITABLE_BY_OTHERS: u32 = 0o022;
+    parts.iter().try_fold(base.canonicalize().ok()?, |folder, part| {
+        let folder = folder.join(part);
+        let info = std::fs::symlink_metadata(&folder).ok()?;
+        (info.is_dir() && info.uid() == user && info.mode() & WRITABLE_BY_OTHERS == 0).then_some(folder)
+    })
 }
 
 #[cfg(windows)]
@@ -495,8 +521,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        Seen, added_folders, asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says,
-        left_mode_by, mode_line, names_removal, needs_user, newest_mode, project_settings, removes, settings_folders,
+        Seen, added_folders, asks_in_every_mode, bound_to, claude_skips, codex_skips, command_as_shown, file_says,
+        launch_says, left_mode_by, mode_line, names_removal, needs_user, newest_mode, project_settings, removes, settings_folders,
         text_says, turns_sandbox_on,
     };
     use crate::agent_ask::{Ask, summarize};
@@ -788,6 +814,68 @@ mod tests {
         assert_eq!(listed, [PathBuf::from("/a"), PathBuf::from("/home/me/b")]);
         assert!(read(r#"{"permissions": {"additionalDirectories": "/a"}}"#).is_empty() && read("{").is_empty());
         std::fs::remove_file(&file).expect("the test wrote it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scratchpad_that_somebody_else_can_change_does_not_count() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let root = std::env::temp_dir().join(format!("cozzle-scratchpad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let parts = ["claude-1", "project", "session", "scratchpad"];
+        let last = root.join(parts.join("/"));
+        std::fs::create_dir_all(&last).expect("the temp folder is writable");
+        let root = root.canonicalize().expect("it is there");
+        let folders: Vec<_> = (1..=parts.len()).map(|n| root.join(parts[..n].join("/"))).collect();
+        let allow = |folder: &Path, mode| {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).expect("it is the test's");
+        };
+        folders.iter().for_each(|folder| allow(folder, 0o755));
+        let user = std::fs::metadata(&root).expect("it is there").uid();
+        let found = |user| super::own_folder(&root, &parts.map(std::ffi::OsStr::new), user);
+        assert_eq!(found(user), Some(folders[3].clone()));
+        assert_eq!(found(user + 1), None, "it belongs to somebody else");
+        for folder in &folders {
+            for mode in [0o775, 0o757] {
+                allow(folder, mode);
+                assert_eq!(found(user), None, "{mode:o} {}", folder.display());
+            }
+            allow(folder, 0o755);
+            // A link in its place, also to the same folder.
+            let moved = root.join("moved");
+            std::fs::rename(folder, &moved).expect("moves");
+            symlink(&moved, folder).expect("links");
+            assert_eq!(found(user), None, "a link: {}", folder.display());
+            std::fs::remove_file(folder).expect("the test's link");
+            assert_eq!(found(user), None, "nothing there");
+            std::fs::write(folder, "").expect("writes");
+            assert_eq!(found(user), None, "a file");
+            std::fs::remove_file(folder).expect("the test's file");
+            std::fs::rename(&moved, folder).expect("moves back");
+        }
+        assert!(found(user).is_some());
+        std::fs::remove_dir_all(&root).expect("the test wrote it");
+    }
+
+    #[test]
+    fn a_command_is_judged_only_as_the_shell_gets_it() {
+        let ask = |command: &str, shown: &str| {
+            let event = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            Ask { detail: shown.to_owned(), ..summarize(&event, true).expect("a tool") }
+        };
+        for (command, shown) in [("rm a", "rm a"), ("rm a\n", "rm a"), ("rm a", "rm a\ntimeout: 5"), ("ls\nrm a", "ls\nrm a")] {
+            assert_eq!(command_as_shown(&ask(command, shown)), Some(command), "{command:?}");
+        }
+        for (command, shown) in [
+            ("rm 'a\u{a0}b'", r"rm 'a\u{a0}b'"),
+            ("rm 'a   b'", "rm 'a\u{2423}\u{2423}\u{2423}b'"),
+            ("rm -rf /", "rm a"),
+            ("rm a", "rm a b"),
+        ] {
+            assert_eq!(command_as_shown(&ask(command, shown)), None, "{command:?}");
+        }
+        assert_eq!(command_as_shown(&Ask { command: None, ..ask("rm a", "rm a") }), None, "an older hook");
+        assert!(removes(&ask("rm a", "ls")) && removes(&ask("ls", "rm a")));
     }
 
     #[test]
