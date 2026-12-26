@@ -6,6 +6,7 @@
 //! closes (`sweep`).
 
 use super::*;
+use super::term_find::End;
 use crate::agent_ask::{self, Ask, Choice};
 use serde_json::{Value, json};
 
@@ -26,12 +27,22 @@ pub(super) struct PendingAsk {
     by_mode: ByMode,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
-    /// An unsent message in the terminal holds back the prompt (`read_drafts`).
-    has_draft: bool,
+    draft: Draft,
     is_reading: bool,
     /// Checked options of a multiple choice, and the row focused with the arrow keys.
     picked: Vec<usize>,
     cursor: Option<usize>,
+}
+
+/// Whether an unsent message in the terminal holds back the prompt (`read_drafts`). Keys go out only on `None`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Draft {
+    /// Not known yet.
+    Unread,
+    None,
+    Unsent,
+    /// The user scrolled the terminal in view up, so its end cannot be read.
+    ScrolledUp,
 }
 
 /// Whether the mode of its agent answers a request (`agent_mode::allows`), so that the user does not see it.
@@ -142,9 +153,6 @@ const TOP_FOR: Duration = Duration::from_millis(700);
 const PROMPT_UP: Duration = Duration::from_millis(700);
 /// How long an answer by mode waits for its prompt before the user is asked.
 const MODE_WAIT: Duration = Duration::from_secs(5);
-
-/// How long a terminal gets to draw its last output before it is read for an unsent message.
-const DRAFT_READ: Duration = Duration::from_millis(50);
 
 /// `top` is the card on top and since when.
 fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Instant) -> bool {
@@ -466,7 +474,7 @@ impl CozzleApp {
             hidden: false,
             by_mode: ByMode::Checked,
             seen_blocked: false,
-            has_draft: false,
+            draft: Draft::Unread,
             is_reading: false,
             picked: Vec::new(),
             cursor: None,
@@ -475,6 +483,7 @@ impl CozzleApp {
             Some(front) => self.check_mode(seq, front, cx),
             None => self.show_ask(seq, cx),
         }
+        self.read_drafts(cx);
         true
     }
 
@@ -627,14 +636,16 @@ impl CozzleApp {
         self.answer_by_mode(cx);
     }
 
-    /// Reads the terminals whose prompt cozzle may answer now for a message the user has not sent
-    /// (`agent_ask::held_by_draft`): the answer would be typed into it.
+    /// Reads the terminals of the requests answered with keys for a message the user has not sent
+    /// (`agent_ask::held_by_draft`): the answer would be typed into it. Also without a card, since a notification
+    /// can still deny.
     fn read_drafts(&mut self, cx: &mut Context<Self>) {
-        let is_asked = |a: &PendingAsk| !a.ask.background && !a.is_reading && (a.is_by_mode() || self.ask_card_shown(a));
-        let waiting: Vec<(u64, usize)> =
-            self.asks.iter().filter(|a| is_asked(a)).filter_map(|a| Some((a.seq, a.tab?))).collect();
+        let with_prompt = self.asks.iter().filter(|a| !a.ask.background && !a.is_reading);
+        let waiting: Vec<(u64, usize)> = with_prompt.filter_map(|a| Some((a.seq, a.tab?))).collect();
         for (seq, tab) in waiting {
-            if tab_status(tab).as_deref() != Some("blocked") {
+            // The prompt is not up. What the screen says now is not about it.
+            if !keys_ready(tab_status(tab).as_deref()) {
+                self.set_draft(seq, Draft::Unread, cx);
                 continue;
             }
             let Some((w, t)) = self.find_tab(tab) else { continue };
@@ -644,20 +655,41 @@ impl CozzleApp {
                 a.is_reading = true;
             }
             cx.spawn(async move |this, cx| {
-                let screen = super::term_find::screen(&terminal, is_hidden, DRAFT_READ, cx).await;
-                let has_draft = agent_ask::held_by_draft(&screen);
+                let draft = match super::term_find::end_screen(&terminal, is_hidden, cx).await {
+                    End::Text(screen) if agent_ask::held_by_draft(&screen) => Draft::Unsent,
+                    End::Text(_) => Draft::None,
+                    End::ScrolledUp => Draft::ScrolledUp,
+                    End::Unknown => Draft::Unread,
+                };
                 this.update(cx, |this, cx| {
-                    let Some(a) = this.asks.iter_mut().find(|a| a.seq == seq) else {
-                        return;
-                    };
-                    a.is_reading = false;
-                    if std::mem::replace(&mut a.has_draft, has_draft) != has_draft {
-                        cx.notify();
+                    if let Some(a) = this.asks.iter_mut().find(|a| a.seq == seq) {
+                        a.is_reading = false;
                     }
+                    this.set_draft(seq, draft, cx);
                 })
                 .ok();
             })
             .detach();
+        }
+    }
+
+    /// What the frame drawn last says. That of a tab in view, the only one the user can type in, is up to date. One
+    /// out of view that is scrolled up shows other lines, so its last read counts.
+    fn draft_on_frame(&self, pending: &PendingAsk, terminal: &Entity<TerminalState>, cx: &App) -> Draft {
+        let frame = terminal.read(cx).frame();
+        let is_in_view = pending.tab.and_then(|id| self.find_tab(id)).is_some_and(|(w, t)| self.is_shown(w, t));
+        match () {
+            () if !frame.scroll.at_bottom() && is_in_view => Draft::ScrolledUp,
+            () if !frame.scroll.at_bottom() => pending.draft,
+            () if agent_ask::held_by_draft(&frame.text()) => Draft::Unsent,
+            () => Draft::None,
+        }
+    }
+
+    fn set_draft(&mut self, seq: u64, draft: Draft, cx: &mut Context<Self>) {
+        if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq && a.draft != draft) {
+            a.draft = draft;
+            cx.notify();
         }
     }
 
@@ -789,7 +821,7 @@ impl CozzleApp {
         let is_alike = |prompt: &Prompt| prompt.by_mode && pending.is_by_mode();
         let is_in_doubt = self.ask_doubt.iter().any(|(tab, prompt)| pending.tab == Some(*tab) && !is_alike(prompt));
         pending.ask.background
-            || (!is_in_doubt && !pending.has_draft && keys_ready(pending.tab.and_then(tab_status).as_deref()))
+            || (!is_in_doubt && pending.draft == Draft::None && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
     /// As if the user read the whole card and then answered on it.
@@ -854,6 +886,11 @@ impl CozzleApp {
             else {
                 return;
             };
+            // The user may have typed or scrolled there since the last read.
+            let now = self.draft_on_frame(pending, &terminal, cx);
+            if now != Draft::None {
+                return self.set_draft(seq, now, cx);
+            }
             if let Some(reply) = &pending.reply {
                 reply.try_send(Ok(json!({ "answer": "keys" }))).ok();
             }
@@ -1063,10 +1100,13 @@ impl CozzleApp {
                     .children(rows_el),
             );
         }
-        if stale || cut {
-            let key = match (cut, pending.has_draft) {
+        // A new card is read within a moment. It takes no approval until then anyway (`settled`).
+        let is_first_read = pending.draft == Draft::Unread && !settled(self.ask_top.get(), seq, clock::now());
+        if cut || (stale && !is_first_read) {
+            let key = match (cut, pending.draft) {
                 (true, _) => "app.ask.too_long",
-                (_, true) => "app.ask.unsent_message",
+                (_, Draft::Unsent) => "app.ask.unsent_message",
+                (_, Draft::ScrolledUp) => "app.ask.scrolled_up",
                 _ => "app.ask.answer_in_terminal",
             };
             body = body.child(
@@ -1773,7 +1813,7 @@ mod tests {
             hidden: false,
             by_mode: ByMode::No,
             seen_blocked: false,
-            has_draft: false,
+            draft: super::Draft::Unread,
             is_reading: false,
             picked: Vec::new(),
             cursor: None,
@@ -2059,7 +2099,9 @@ mod ui_tests {
     use serde_json::{Value, json};
 
     use super::super::test_ui::{self, AppWindow, typed};
+    use super::Draft;
     use crate::agent_ask::Choice;
+    use gpui_cn::terminal::input::ScrollRequest;
 
     type Answer = smol::channel::Receiver<Result<Value, String>>;
 
@@ -2082,6 +2124,8 @@ mod ui_tests {
     fn ask(app: &AppWindow, cx: &mut TestAppContext, tab: usize, ask: Value) -> (u64, Answer) {
         let rx = app.command_later(cx, Some(tab), &["ask", &ask.to_string()]);
         assert!(rx.try_recv().is_err(), "held until answered");
+        // As if the terminal was read: no unsent message there (`read_until` reads it).
+        app.act(cx, |a, _, _| a.asks.last_mut().expect("held").draft = Draft::None);
         let seq = app.read(cx, |a, _| a.asks.last().expect("held").seq);
         (seq, rx)
     }
@@ -2403,31 +2447,97 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.asks.is_empty() && a.alerts.iter().all(|al| al.ask != Some(seq))));
     }
 
+    /// Reads the terminal of the only request until that gives `draft`.
+    fn read_until(app: &AppWindow, cx: &mut TestAppContext, draft: Draft) {
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.act(cx, |a, _, cx| a.read_drafts(cx));
+            cx.executor().advance_clock(std::time::Duration::from_millis(10));
+            app.read(cx, |a, _| a.asks[0].draft == draft)
+        });
+    }
+
+    fn says_draft(tab: usize) {
+        let screen = crate::sessions::fixtures::text("claude-code/prompts/permission-draft.txt");
+        test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", screen.trim_end().replace('\n', "\r\n")));
+    }
+
     /// The prompt waits behind a message the user has not sent: nothing is typed into it, and once it is gone from
-    /// the screen the card answers again.
+    /// the screen the card answers again. Also in a terminal that reports no state.
     #[gpui_kit::test]
     fn an_unsent_message_in_the_terminal_gets_no_key(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("asks-draft");
         let (app, tab) = open(cx, &repo);
-        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:61"));
-        crate::pty_client::set_test_status(tab, "blocked");
-        app.act(cx, |a, _, _| a.window_active = false);
-        let wait_for = |cx: &mut TestAppContext, has_draft: bool| {
-            test_ui::wait_until(cx, app.window, |cx| {
-                app.act(cx, |a, _, cx| a.read_drafts(cx));
-                cx.executor().advance_clock(super::DRAFT_READ);
-                app.read(cx, |a, _| a.asks[0].has_draft == has_draft)
+        for (n, status) in [None, Some("blocked")].into_iter().enumerate() {
+            if let Some(status) = status {
+                crate::pty_client::set_test_status(tab, status);
+            }
+            assert_eq!(super::tab_status(tab).as_deref(), status);
+            let before = typed(tab);
+            let (seq, rx) = ask(&app, cx, tab, permission(&format!("s:claude:Bash:6{n}")));
+            says_draft(tab);
+            read_until(&app, cx, Draft::Unsent);
+            app.act(cx, move |a, _, cx| {
+                a.answer_ask(seq, Choice::Allow, cx);
+                a.deny_from_notification(seq, cx);
+                // Typed since the last read: the screen is looked at once more right before the key.
+                a.asks[0].draft = Draft::None;
+                a.answer_ask(seq, Choice::Allow, cx);
+                assert_eq!(a.asks[0].draft, Draft::Unsent);
             });
-        };
-        let screen = crate::sessions::fixtures::text("claude-code/prompts/permission-draft.txt");
-        test_ui::shell_says(tab, &screen.replace('\n', "\r\n"));
-        wait_for(cx, true);
-        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
-        assert!(rx.try_recv().is_err() && !typed(tab).contains('1'), "the request still waits");
+            assert!(rx.try_recv().is_err() && typed(tab) == before, "the request still waits: {status:?}");
+            test_ui::shell_says(tab, "\x1b[H\x1b[2J");
+            read_until(&app, cx, Draft::None);
+            app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+            test_ui::wait_until(cx, app.window, |_| typed(tab).len() > before.len());
+        }
+    }
+
+    /// Until the terminal was read, not even "Deny" goes out. A closed card is read too: its notification can deny.
+    #[gpui_kit::test]
+    fn no_key_goes_out_before_the_terminal_was_read(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-unread");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:71"));
+        app.act(cx, move |a, window, cx| {
+            a.asks[0].draft = Draft::Unread;
+            a.deny_from_notification(seq, cx);
+            a.answer_on_card(seq, Choice::Deny, window, cx);
+            a.dismiss_ask(seq, window, cx);
+        });
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+        says_draft(tab);
+        read_until(&app, cx, Draft::Unsent);
         test_ui::shell_says(tab, "\x1b[H\x1b[2J");
-        wait_for(cx, false);
-        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
-        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('1'));
+        read_until(&app, cx, Draft::None);
+        app.act(cx, move |a, _, cx| a.deny_from_notification(seq, cx));
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('\x1b'));
+    }
+
+    /// The end of a terminal in view that is scrolled up is not read, so nothing is typed. Out of view it is read.
+    #[gpui_kit::test]
+    fn a_terminal_scrolled_up_gets_no_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-scrolled");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:81"));
+        test_ui::shell_says(tab, &"old line\r\n".repeat(300));
+        read_until(&app, cx, Draft::None);
+        let terminal = app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.clone().expect("started"));
+        app.act(cx, move |_, _, cx| terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Top, cx)));
+        says_draft(tab);
+        read_until(&app, cx, Draft::Unsent);
+        app.act(cx, move |a, window, cx| {
+            a.go_to(&crate::notify::Target::Tab(tab), window, cx);
+            a.window_active = false;
+        });
+        read_until(&app, cx, Draft::ScrolledUp);
+        for draft in [Draft::ScrolledUp, Draft::None] {
+            app.act(cx, move |a, _, cx| {
+                a.asks[0].draft = draft;
+                a.answer_ask(seq, Choice::Allow, cx);
+                assert_eq!(a.asks[0].draft, Draft::ScrolledUp);
+            });
+        }
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
     }
 
     #[gpui_kit::test]
@@ -2662,11 +2772,14 @@ mod ui_tests {
             app.act(cx, |a, _, _| a.asks.clear());
         }
 
-        /// One tick, `after` that long.
+        /// One tick, `after` that long. The terminal, if it may show a prompt, was read and has no unsent message.
         #[cfg(unix)]
         fn tick(app: &AppWindow, cx: &mut TestAppContext, after: Duration) {
             app.act(cx, move |a, _, cx| {
                 for ask in &mut a.asks {
+                    if super::super::keys_ready(ask.tab.and_then(super::super::tab_status).as_deref()) {
+                        ask.draft = super::super::Draft::None;
+                    }
                     ask.asked -= after;
                     if let ByMode::Yes(up) = &mut ask.by_mode {
                         *up -= after;

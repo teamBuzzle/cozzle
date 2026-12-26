@@ -273,6 +273,37 @@ pub(super) async fn screen(
     text
 }
 
+/// What the end of a terminal says (`end_screen`).
+pub(super) enum End {
+    Text(String),
+    /// The user looks at older lines there, and reading the end would move their view.
+    ScrolledUp,
+    /// The terminal gave no new frame in time, so nobody knows what is on it now.
+    Unknown,
+}
+
+/// The last screen of a terminal as it is now. Unlike `screen`, never an old frame or a place the user scrolled to.
+pub(super) async fn end_screen(terminal: &Entity<TerminalState>, is_hidden: bool, cx: &mut AsyncApp) -> End {
+    let turn = turn(terminal);
+    let _turn = turn.lock().await;
+    let revision = terminal.read_with(cx, |s, _| s.frame().revision);
+    let frame = wait_frame(terminal, true, cx, |f| f.revision != revision).await;
+    if frame.revision == revision {
+        return End::Unknown;
+    }
+    if frame.scroll.at_bottom() {
+        return End::Text(frame.text());
+    }
+    if !is_hidden {
+        return End::ScrolledUp;
+    }
+    let origin = Origin::Offset(frame.scroll.offset);
+    terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Bottom, cx));
+    let frame = wait_frame(terminal, true, cx, |f| f.scroll.at_bottom()).await;
+    put_back(terminal, origin, true, cx).await;
+    if frame.scroll.at_bottom() { End::Text(frame.text()) } else { End::Unknown }
+}
+
 /// The last `lines` of `rows` once trailing spaces and the empty rows at the end are gone.
 fn last_lines(rows: &[Arc<TerminalRow>], lines: usize) -> Vec<String> {
     let mut text: Vec<String> = rows.iter().map(|row| row.text.trim_end().to_owned()).collect();
