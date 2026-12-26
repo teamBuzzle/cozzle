@@ -311,6 +311,10 @@ pub struct CozzleApp {
     cache_ends: std::collections::HashMap<usize, u64>,
     /// 탭에서 도는 에이전트(Claude Code·Codex)의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
+    /// Tab id → the background work of its agent.
+    agent_tasks: std::collections::HashMap<usize, Vec<crate::agent_state::Task>>,
+    /// Tabs at rest whose agent still says "working" (a teammate is in its team).
+    held_working: std::collections::HashSet<usize>,
     /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
     agent_streams: std::collections::HashMap<usize, crate::agent_state::Streaming>,
     /// 보지 않는 사이 일을 마친 에이전트 탭. 그 탭을 보면 지운다.
@@ -886,6 +890,8 @@ impl CozzleApp {
             usage: Usage::default(),
             cache_ends: std::collections::HashMap::new(),
             agent_states: Default::default(),
+            agent_tasks: Default::default(),
+            held_working: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
             background: Default::default(),
@@ -2367,6 +2373,7 @@ impl CozzleApp {
         let mut next = std::collections::HashMap::new();
         let mut streams = std::collections::HashMap::new();
         let mut alerts = Vec::new();
+        let mut tasks = std::collections::HashMap::new();
         let before = self.agent_done.clone();
         // 본 탭과 없어진 탭의 마침 표시는 지운다.
         let tabs: std::collections::HashSet<usize> = self
@@ -2380,6 +2387,7 @@ impl CozzleApp {
         self.agent_done = done;
         let mut finished = Vec::new();
         self.hooked_tabs.clear();
+        self.held_working.clear();
         let others: std::collections::HashSet<usize> =
             read.iter().filter(|r| !r.3).map(|r| r.0).collect();
         self.attention.retain(|tab, _| others.contains(tab));
@@ -2401,6 +2409,9 @@ impl CozzleApp {
                 self.agent_done.remove(&tab);
                 continue;
             }
+            if !report.tasks.is_empty() {
+                tasks.insert(tab, report.tasks.clone());
+            }
             let times = crate::term_activity::times(tab);
             // Other agents report nothing; they wait only while their own notification or bell
             // stands unanswered. Typing in the tab answers it.
@@ -2410,6 +2421,7 @@ impl CozzleApp {
             {
                 self.attention.remove(&tab);
             }
+            let is_certain = report.is_certain();
             let reported = if deep || report.exact {
                 report.state
             } else if report.hooked {
@@ -2436,16 +2448,23 @@ impl CozzleApp {
                     finished.push((tab, done));
                 }
             }
-            let stream = crate::agent_state::stream_step(
-                self.agent_streams.get(&tab).copied().unwrap_or_default(),
-                times.output,
-                times.input,
-                now,
-            );
+            let stream = if is_certain {
+                Default::default()
+            } else {
+                crate::agent_state::stream_step(
+                    self.agent_streams.get(&tab).copied().unwrap_or_default(),
+                    times.output,
+                    times.input,
+                    now,
+                )
+            };
             streams.insert(tab, stream);
             let busy_reported = matches!(reported, Some(Some(crate::agent_state::State::Busy)));
             let unreported = reported.is_none();
             let state = crate::agent_state::decide(reported, &stream, now);
+            if state.is_none() && crate::pty_client::program_status(tab).is_some_and(|(word, _)| word == "working") {
+                self.held_working.insert(tab);
+            }
             // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
             // Busy that only the output heuristic saw (a redraw, a status line tick) is not work done.
             if state.is_some() {
@@ -2461,7 +2480,8 @@ impl CozzleApp {
             }
             if busy_reported {
                 self.busy_reported.insert(tab);
-            } else if state.is_none() {
+            } else if state.is_none() || self.tab_shown(tab) {
+                // In view, the end of the turn was seen, also while background work is left.
                 self.busy_reported.remove(&tab);
             }
             // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
@@ -2472,7 +2492,7 @@ impl CozzleApp {
                 && !teammate
                 // The user has typed in this app run; output alone never makes a turn.
                 && times.typed.is_some()
-                && state.is_none()
+                && !state.as_ref().is_some_and(crate::agent_state::State::in_turn)
                 && self.agent_states.get(&tab).is_some_and(|t| {
                     t.state == crate::agent_state::State::Busy
                         && now.duration_since(t.since()) >= crate::agent_state::POLL_TURN_MIN
@@ -2502,6 +2522,7 @@ impl CozzleApp {
             }
         }
         let changed = before != self.agent_done
+            || tasks != self.agent_tasks
             || turns_before != self.team_turns
             || next.len() != self.agent_states.len()
             || next
@@ -2513,14 +2534,15 @@ impl CozzleApp {
         let started: Vec<usize> = next
             .iter()
             .filter(|(tab, t)| {
-                busy(t) && !self.agent_states.contains_key(*tab) && !self.hooked_tabs.contains(*tab)
+                let was_in_turn = self.agent_states.get(*tab).is_some_and(|t| t.state.in_turn());
+                busy(t) && !was_in_turn && !self.hooked_tabs.contains(*tab)
             })
             .map(|(tab, _)| *tab)
             .collect();
         let ended: Vec<usize> = self
             .agent_states
             .iter()
-            .filter(|(tab, t)| busy(t) && !next.contains_key(*tab))
+            .filter(|(tab, t)| busy(t) && !next.get(*tab).is_some_and(|t| t.state.in_turn()))
             .map(|(tab, _)| *tab)
             .collect();
         for tab in started {
@@ -2530,6 +2552,7 @@ impl CozzleApp {
             self.checkpoint_turn_ended(tab, cx);
         }
         self.agent_states = next;
+        self.agent_tasks = tasks;
         self.agent_streams = streams;
         // A "needs input" notification is no longer true once that wait ends: drop it.
         let states = &self.agent_states;
@@ -2545,7 +2568,7 @@ impl CozzleApp {
             }
             let what = match &state {
                 crate::agent_state::State::Waiting { what, .. } => what.as_deref(),
-                crate::agent_state::State::Busy => None,
+                crate::agent_state::State::Busy | crate::agent_state::State::Background => None,
             };
             let body = crate::agent_state::waiting_body(what);
             let title = tr_args(
@@ -6432,15 +6455,9 @@ fn agent_report(tab: usize, pid: Option<u32>, status: bool) -> crate::agent_stat
         report = contained;
     }
     // A state the agent reported with OSC 7501 comes before hooks and session files.
-    if status
-        && let Some((word, kind)) = crate::pty_client::program_status(tab)
-        && let Some(state) = crate::agent_state::from_program_status(&word, kind.as_deref())
-    {
-        report.failed = word == "error";
-        report.state = Some(state);
-        report.exact = true;
-    }
-    report
+    let told = status.then(|| crate::pty_client::program_status(tab)).flatten();
+    let live = if told.is_some() { crate::pty_client::program_tasks(tab) } else { Vec::new() };
+    report.settle(told.as_ref().map(|(word, kind)| (word.as_str(), kind.as_deref())), &live)
 }
 
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
@@ -6467,6 +6484,7 @@ fn agent_state_icon(state: Option<&crate::agent_state::State>, done: bool) -> Op
     use crate::agent_state::State;
     match state {
         Some(State::Busy) => Some(SPINNER),
+        Some(State::Background) => Some("clock"),
         Some(State::Waiting { .. }) => Some("hand"),
         None if done => Some("check"),
         None => None,
@@ -6477,6 +6495,7 @@ fn agent_state_icon(state: Option<&crate::agent_state::State>, done: bool) -> Op
 fn agent_state_mark(
     tab: usize,
     state: Option<&crate::agent_state::State>,
+    tasks: &[crate::agent_state::Task],
     done: bool,
     size: f32,
 ) -> Option<AnyElement> {
@@ -6499,6 +6518,11 @@ fn agent_state_mark(
             };
             base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
                 .child(icon(name, size, theme::modified()))
+        }
+        Some(State::Background) => {
+            let tip = subagent_view::tasks_tip(tasks);
+            base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                .child(icon(name, size, theme::text_muted()))
         }
         Some(State::Busy) => base
             .tooltip(tip(tr("agent.state.busy_tip")))
@@ -7739,6 +7763,7 @@ impl CozzleApp {
                         agent_state_mark(
                             tab_id,
                             self.agent_states.get(&tab_id).map(|t| &t.state),
+                            self.tasks_of(tab_id),
                             self.agent_done.contains(&tab_id) && !current,
                             14.,
                         )
@@ -10266,7 +10291,9 @@ impl CozzleApp {
         let working = self
             .agent_states
             .values()
-            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)));
+            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)))
+            // A teammate inside the lead's process has no state of its own.
+            || self.agent_tabs(cx).iter().any(|(tab, ..)| self.runs_subagents(*tab));
         let on = self.awake.is_some();
         let (need, idle) = if self.settings.keep_awake {
             crate::agent_state::awake_step(on, working, self.awake_idle, std::time::Instant::now())

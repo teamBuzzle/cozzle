@@ -426,7 +426,7 @@ pub fn settles(input: &Value) -> Option<Settle> {
             input["tool_name"].as_str().map(str::to_owned),
             summarize(input, false).map(|a| a.key),
         ),
-        "Stop" | "UserPromptSubmit" if agent.is_empty() => (Some(agent), None, None),
+        "Stop" | "Interrupt" | "UserPromptSubmit" if agent.is_empty() => (Some(agent), None, None),
         "SubagentStop" if !agent.is_empty() => (Some(agent), None, None),
         "SessionEnd" => (None, None, None),
         _ => return None,

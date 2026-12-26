@@ -606,7 +606,13 @@ impl CozzleApp {
             value["program"] = json!(program);
             value["agent"] = json!(Self::terminal_cli(terminal, cx).map(|c| c.id));
             value["agent_state"] =
-                json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
+                match self.agent_states.get(&tab.id).map(|t| &t.state) {
+                    // The agent itself says "working" also after its turn.
+                    Some(crate::agent_state::State::Background) => json!("background"),
+                    // The report may say "working" for a teammate that is in the team.
+                    None if self.held_working.contains(&tab.id) => json!("idle"),
+                    _ => json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state)),
+                };
             value["input"] = json!(match self.input_gate(me, w, t, cx) {
                 _ if self.awaits_user(tab.id, cx) => "waiting",
                 Gate::Own | Gate::Spawned | Gate::Granted => "allowed",

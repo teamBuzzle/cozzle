@@ -473,6 +473,7 @@ impl CozzleApp {
                             "agent": tab.terminal.as_ref().and_then(|t| Self::terminal_cli(t, cx)).map(|c| c.id),
                             "agent_state": self.agent_states.get(&tab.id).map(|t| match &t.state {
                                 crate::agent_state::State::Busy => serde_json::json!("busy"),
+                                crate::agent_state::State::Background => serde_json::json!("background"),
                                 crate::agent_state::State::Waiting { what, .. } => serde_json::json!({ "waiting": what }),
                             }),
                             "unread": self.tab_unread(tab.id),

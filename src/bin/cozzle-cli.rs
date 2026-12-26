@@ -945,7 +945,7 @@ fn agent_args(args: &[String]) -> String {
         .flatten()
         .filter(|dir| {
             std::env::current_exe().is_ok_and(|exe| {
-                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy())))
+                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
             })
         });
     let mut out = vec![program];
@@ -1333,6 +1333,9 @@ const HOOK_EVENTS: &[&str] = &[
     "SessionEnd",
     "SubagentStop",
 ];
+/// Hook events that only newer versions know (`Interrupt`: 2.1.335). An older one skips them in a plugin (checked
+/// with 2.1.295 and 2.1.307), but in `--settings` it opens a dialog at start.
+const PLUGIN_HOOK_EVENTS: &[&str] = &["Interrupt"];
 /// 훅 하나가 끝나기를 Claude Code가 기다리는 최대 시간(초).
 const HOOK_TIMEOUT: u64 = 5;
 /// 권한·질문 훅은 사용자가 앱에서 답할 때까지 기다린다. 터미널에서 답하면 Claude Code가 훅을 끝낸다.
@@ -1340,7 +1343,7 @@ const ASK_TIMEOUT: u64 = 24 * 3600;
 
 /// 탭 상태 훅. 이벤트마다 `cozzle agent-hook`을 하나씩 건다. 보통은 플러그인(`hooks/hooks.json`)에,
 /// 플러그인을 못 쓰면 `--settings`에 싣는다. 어느 쪽이든 사용자 훅과 합쳐져 함께 돈다.
-fn hook_handlers(exe: &str) -> Value {
+fn hook_handlers(exe: &str, newer: &[&str]) -> Value {
     // `$PPID`는 훅을 돌리는 셸의 부모, 곧 Claude Code다. 앱이 탭 프로세스와 맞춰 본다.
     let handler = json!([{ "hooks": [{
         "type": "command",
@@ -1349,6 +1352,7 @@ fn hook_handlers(exe: &str) -> Value {
     }] }]);
     let mut hooks: serde_json::Map<String, Value> = HOOK_EVENTS
         .iter()
+        .chain(newer)
         .map(|event| ((*event).to_owned(), handler.clone()))
         .collect();
     let mut ask = handler;
@@ -1367,7 +1371,7 @@ fn claude_settings(hooks: bool) -> Option<String> {
     line["command"] = format!("{exe} statusline").into();
     let mut settings = json!({ "statusLine": line });
     if hooks {
-        settings["hooks"] = hook_handlers(&exe);
+        settings["hooks"] = hook_handlers(&exe, &[]);
     }
     Some(settings.to_string())
 }

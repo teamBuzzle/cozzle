@@ -12,6 +12,7 @@ use gpui_cn::terminal::{
     ByteHandle, ByteSink, ByteSource, ExitStatus, ForegroundProcess, LocalTerminalOptions,
     ShellIntegration, Viewport, WorkingDirectory,
 };
+use crate::agent_state::Task;
 use serde_json::{Value, json};
 
 use crate::pty_proto::{self, Frame, UnixStream, VERSION, read_frame, write_frame};
@@ -48,6 +49,23 @@ pub fn tab_of(term: u64) -> Option<usize> {
 /// 탭 id → Claude Code가 OSC 7501로 알린 (상태, 종류). 터미널 호스트가 찾아 넘긴다(`program_status`).
 static STATUS: Mutex<Option<HashMap<usize, (String, Option<String>)>>> = Mutex::new(None);
 
+/// Tab id → the background work its agent lists by OSC 7501. Only the host's own words, still as untrusted as output.
+static TASKS: Mutex<Option<HashMap<usize, Vec<Task>>>> = Mutex::new(None);
+
+pub fn program_tasks(tab: usize) -> Vec<Task> {
+    lock(&TASKS).as_ref().and_then(|all| all.get(&tab).cloned()).unwrap_or_default()
+}
+
+fn task_of(v: &Value) -> Option<Task> {
+    let title = crate::browser::base64_decode(v["title"].as_str()?).unwrap_or_default();
+    Some(Task {
+        id: v["id"].as_str()?.to_owned(),
+        title: crate::agent_state::clip(&String::from_utf8_lossy(&title)),
+        since: v["since"].as_u64()?,
+        ..Task::default()
+    })
+}
+
 /// 그 탭의 Claude Code가 OSC 7501로 마지막으로 알린 (상태, 종류). `clear`면 없앤다.
 pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
@@ -66,6 +84,8 @@ pub fn set_test_prompt(tab: usize) {
 }
 
 fn set_status(tab: usize, v: Option<&Value>) {
+    let listed = v.and_then(|v| v["tasks"].as_array()).into_iter().flatten();
+    lock(&TASKS).get_or_insert_with(HashMap::new).insert(tab, listed.filter_map(task_of).collect());
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
     match v.and_then(|v| v["state"].as_str()).filter(|s| *s != "clear") {
@@ -1027,7 +1047,12 @@ mod tests {
         let tab = 88_001;
         set_status(tab, Some(&json!({"state": "busy", "kind": "tool"})));
         assert_eq!(program_status(tab), Some(("busy".into(), Some("tool".into()))));
+        assert!(program_tasks(tab).is_empty(), "an older host sends no list");
+        set_status(tab, Some(&json!({"state": "working", "tasks": [{"id": "b1", "title": "TG9uZyB3YWl0", "since": 5}, {"id": "b2"}]})));
+        let listed: Vec<_> = program_tasks(tab).into_iter().map(|t| (t.id, t.title, t.since)).collect();
+        assert_eq!(listed, [("b1".to_owned(), "Long wait".to_owned(), 5)]);
         set_status(tab, Some(&json!({"state": "idle"})));
+        assert!(program_tasks(tab).is_empty());
         assert_eq!(program_status(tab), Some(("idle".into(), None)));
         set_status(tab, Some(&json!({"state": "clear"})));
         assert_eq!(program_status(tab), None);

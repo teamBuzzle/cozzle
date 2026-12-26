@@ -14,6 +14,7 @@ use gpui_kit::base::{SelectableText, TextSelectionHandle};
 
 use super::*;
 use crate::i18n::{tr, tr_args};
+use crate::agent_state::Task;
 use crate::subagents::{self, Entry, Pane, State, Subagent};
 
 /// 보이는 진행 탭을 다시 읽는 간격. 기록이 바뀌었을 때만 다시 푼다.
@@ -279,7 +280,22 @@ impl CozzleApp {
 
     /// The tab's agent is in a turn: working or waiting on the user.
     fn turn_active(&self, tab: usize) -> bool {
-        self.agent_states.contains_key(&tab)
+        self.agent_states.get(&tab).is_some_and(|t| t.state.in_turn())
+    }
+
+    fn rests_with_work(&self, tab: usize) -> bool {
+        self.agent_states.get(&tab).is_some_and(|t| !t.state.in_turn())
+    }
+
+    pub(super) fn tasks_of(&self, tab: usize) -> &[Task] {
+        self.agent_tasks.get(&tab).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The commands, monitors and other work without a record, which get rows of their own.
+    fn command_tasks(&self, tab: usize) -> Vec<&Task> {
+        let agents = self.sub.lists.get(&tab).map(|(_, agents)| agents.as_slice()).unwrap_or_default();
+        let has_row = |task: &Task| task.is_subagent() || agents.iter().any(|a| a.id == task.id);
+        self.tasks_of(tab).iter().filter(|task| !has_row(task)).collect()
     }
 
     fn apply_subagents(&mut self, lists: Option<Lists>, reads: Reads, cx: &mut Context<Self>) {
@@ -420,7 +436,14 @@ impl CozzleApp {
         let waiting = self.waiting_subagents();
         let turn = self.turn_active(tab.id);
         let team = self.team(tab.id, cx);
-        move || subagents_value(process, known, turn, &waiting, team)
+        let tasks: Vec<_> = self.command_tasks(tab.id).into_iter().map(task_json).collect();
+        move || {
+            let mut value = subagents_value(process, known, turn, &waiting, team);
+            if let Some(list) = value.as_array_mut() {
+                list.extend(tasks);
+            }
+            value
+        }
     }
 
     /// Ids of subagents whose permission request or question waits for the user.
@@ -432,6 +455,18 @@ impl CozzleApp {
             .map(str::to_owned)
             .collect()
     }
+}
+
+/// A command or monitor in the list of `cozzle agents`.
+fn task_json(task: &Task) -> serde_json::Value {
+    serde_json::json!({
+        "id": task.id,
+        "name": task_name(task),
+        "kind": task.kind.as_deref().unwrap_or("task"),
+        "state": State::Running.label(),
+        "elapsed": subagents::elapsed_label(task_time(task)),
+        "command": task.command,
+    })
 }
 
 fn subagents_value(
@@ -512,7 +547,7 @@ impl CozzleApp {
         let turn = self.team_turns.get(&tab).copied().unwrap_or_default();
         match self.agent_states.get(&tab).map(|t| &t.state) {
             Some(Turn::Waiting { .. }) => State::Waiting,
-            Some(Turn::Busy) => State::Running,
+            Some(Turn::Busy | Turn::Background) => State::Running,
             None if self.runs_subagents(tab) || turn.is_working() => State::Running,
             None if turn.has_failed() => State::Failed,
             None if turn.is_finished() => State::Done,
@@ -739,9 +774,9 @@ impl CozzleApp {
     /// How many rows `subagent_rows` draws under a tab, without building them.
     pub(super) fn subagent_row_count(&self, tab_id: usize, cx: &App) -> usize {
         match self.sidebar_agents(tab_id, cx).len() {
-            0 => 0,
+            0 => self.command_tasks(tab_id).len(),
             _ if self.sub.folded.contains(&tab_id) => 1,
-            agents => agents + 1,
+            agents => agents + 1 + self.command_tasks(tab_id).len(),
         }
     }
 
@@ -755,7 +790,7 @@ impl CozzleApp {
         let viewing = self.viewing_key();
         let agents = self.sidebar_agents(tab_id, cx);
         if agents.is_empty() {
-            return Vec::new();
+            return self.task_rows(tab_id, cx);
         }
         let folded = self.sub.folded.contains(&tab_id);
         let waiting = self.waiting_subagents();
@@ -831,6 +866,10 @@ impl CozzleApp {
                 // cozzle does not know the state of a teammate in a real tmux.
                 (_, Some(pane)) if pane.tab().is_none() => {
                     icon("terminal", 11., theme::accent()).into_any_element()
+                }
+                // Its turn is over, like the agent tab's own icon.
+                _ if mate.is_some_and(|(w, t)| self.rests_with_work(self.workspaces[w].tabs[t].id)) => {
+                    icon("clock", 11., theme::text_muted()).into_any_element()
                 }
                 // Turns while it works, like the agent tab's own icon.
                 (SPINNER, _) => spinner(
@@ -911,7 +950,36 @@ impl CozzleApp {
                 .into_any_element(),
             );
         }
+        rows.extend(self.task_rows(tab_id, cx));
         rows
+    }
+
+    /// One row per command or monitor of the agent. Claude Code shows and stops them itself (`/tasks`), and typing
+    /// that for the user could land in text they have not sent, so the row goes to the terminal and its tooltip says how.
+    fn task_rows(&self, tab_id: usize, cx: &Context<Self>) -> Vec<AnyElement> {
+        let row = |task: &Task| {
+            let tip = format!("{}\n{}", task_line(task), tr("agent.task.manage"));
+            div()
+                .id(SharedString::from(format!("task-{tab_id}-{}", task.id)))
+                .h(px(SUB_ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(40.))
+                .pr(px(6.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .relative()
+                .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.go_to(&crate::notify::Target::Tab(tab_id), window, cx);
+                }))
+                .child(icon("terminal", 11., theme::text_muted()))
+                .child(div().flex_1().min_w(px(0.)).truncate().text_color(theme::text_secondary()).child(task_name(task)))
+                .into_any_element()
+        };
+        self.command_tasks(tab_id).into_iter().map(row).collect()
     }
 
     /// What a folded list hides that the user has to know, as for a folded sub-workspace (`folded_state`): whether
@@ -1125,6 +1193,31 @@ impl CozzleApp {
         }
         view.into_any_element()
     }
+}
+
+/// Lines of the tooltip that names what is left. More of them would not fit.
+const TIP_TASKS: usize = 6;
+
+fn task_name(task: &Task) -> String {
+    [&task.title, task.command.as_ref().unwrap_or(&task.id), &task.id].into_iter().find(|t| !t.is_empty()).cloned().unwrap_or_default()
+}
+
+fn task_time(task: &Task) -> Duration {
+    Duration::from_millis(crate::agent_state::now_ms().saturating_sub(task.since))
+}
+
+/// What it is and for how long it has run.
+fn task_line(task: &Task) -> String {
+    format!("{} · {}", task_name(task), subagents::elapsed_text(task_time(task)))
+}
+
+/// The tooltip of a tab whose turn is over while background work goes on: what is left and since when.
+pub(super) fn tasks_tip(tasks: &[Task]) -> String {
+    let more = tasks.len().saturating_sub(TIP_TASKS);
+    let head = tr("agent.state.background_tip").to_owned();
+    let named = tasks.iter().take(TIP_TASKS).map(task_line);
+    let rest = (more > 0).then(|| format!("+{more}"));
+    std::iter::once(head).chain(named).chain(rest).collect::<Vec<_>>().join("\n")
 }
 
 /// 진행 보기에 그릴 것. 화면과 디버그 상태 덤프가 같이 쓴다.
