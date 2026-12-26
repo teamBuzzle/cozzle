@@ -161,7 +161,14 @@ Settings → Browser → **Logins** keeps a username and password per site. On m
 
 [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows) explains why cozzle does not use the system password store there.
 
-- An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and cozzle never gives the agent the password. An extension or user script you allowed can read what is filled on its pages, also one an agent asked you to add. After a fill, only `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and they take only refs or `text:` targets, not CSS selectors. Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot`, is refused. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
+- An agent fills a saved login with `cozzle browser login --submit`. cozzle fills it only when the tab's site (scheme, host, port) is exactly the saved site, and cozzle never gives the agent the password. An extension or user script you allowed can read what is filled on its pages, also one an agent asked you to add. On forms that ask for the username first, cozzle fills the username, goes to the next screen and fills the password in the same call.
+  - After a fill, only some commands run on that page until it navigates away. They take refs or `text:` targets, not CSS selectors.
+
+    | After a fill | Commands |
+    |---|---|
+    | Run | `snapshot` (field values hidden), `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill`, `perf` |
+    | Refused | Everything else, including `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot` |
+
 - When you give an agent a site, username and password and ask it to sign in or save them, it saves them with `cozzle browser login save`. It can also change or delete a login with `cozzle browser login edit` and `login delete`, and asks you each time. It can never read a saved password.
 - Each fill and each save appears in Notifications. A save shows "An agent saved a login: <site> · <username>"; click it to open the Logins list.
 - With **Ask before agents use saved logins** on (the default), cozzle asks you in the browser tab before an agent fills or saves an account, once per account until cozzle quits. The card sits above the page on every system; only a mouse click on **Allow** approves, so a page cannot approve it with forged key presses. The buttons answer only the request the card shows, and **Allow** is ignored for half a second after a new request takes the card. The same request while one is already waiting is refused.
