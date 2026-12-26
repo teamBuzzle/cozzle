@@ -329,6 +329,19 @@ pub fn copilot_allows_itself(args: &[String]) -> bool {
     })
 }
 
+/// Whether one of `pids` is a Qwen Code with its terminal UI, which can ask there itself. That UI lists
+/// itself in `<Qwen folder>/sessions/<pid>.json` (packages/core/src/services/session-registry.ts, no
+/// `kind` means `tui`); a one-shot run (`qwen -p`, a pipe) has no entry. Since 0.32.0 such a run asks
+/// the permission hook too (QwenLM/qwen-code#22109), and a held request would stop it for minutes.
+pub fn qwen_has_terminal_ui(qwen_dir: &Path, pids: &[u32]) -> bool {
+    pids.iter().any(|pid| {
+        std::fs::read(qwen_dir.join(format!("sessions/{pid}.json")))
+            .ok()
+            .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+            .is_some_and(|entry| entry.is_object() && entry["kind"].as_str().is_none_or(|kind| kind == "tui"))
+    })
+}
+
 fn safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -800,6 +813,22 @@ mod tests {
         assert_eq!(state("Notification").unwrap()["session_id"], "lead");
         let ask = permission_request("copilot", &event("PermissionRequest")).unwrap();
         assert_eq!((&ask["session_id"], &ask["agent_id"]), (&json!("lead"), &json!("child")));
+    }
+
+    #[test]
+    fn only_a_qwen_with_its_terminal_ui_gets_cards() {
+        let dir = std::env::temp_dir().join(format!("cozzle-qwen-ui-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        let entry = |pid: u32, text: &str| std::fs::write(dir.join(format!("sessions/{pid}.json")), text).unwrap();
+        entry(1, r#"{"schemaVersion":1,"pid":1,"sessionId":"s","kind":"tui"}"#);
+        entry(2, r#"{"schemaVersion":1,"pid":2,"sessionId":"s"}"#);
+        entry(3, r#"{"schemaVersion":1,"pid":3,"sessionId":"s","kind":"headless"}"#);
+        entry(4, "{");
+        let ui = |pids: &[u32]| qwen_has_terminal_ui(&dir, pids);
+        assert!(ui(&[1]) && ui(&[2]) && ui(&[9, 1]));
+        // A one-shot run has no entry.
+        assert!(!ui(&[9]) && !ui(&[3]) && !ui(&[4]) && !ui(&[]));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

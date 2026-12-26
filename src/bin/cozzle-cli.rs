@@ -1257,6 +1257,13 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
         return;
     };
     let pids = hook_callers(ppid);
+    // Nobody waits at a one-shot Qwen Code: with no answer it declines the call and goes on.
+    if agent == "qwen"
+        && value["hook_event_name"] == "PermissionRequest"
+        && !qwen_dir().is_some_and(|dir| agent_hooks::qwen_has_terminal_ui(&dir, &pids))
+    {
+        return;
+    }
     if let Some(event) = agent_hooks::normalize(agent, &value, agent_hooks::tail)
         && let Some(dir) = sessions::statusline_dir()
     {
@@ -1288,6 +1295,17 @@ fn other_agent_hook(agent: &str, ppid: Option<&str>) {
     ask.release = true;
     if let Some(out) = other_agent_answer(agent, hold_in_app(&ask, agent_hooks::ASK_DEADLINE_SECS)) {
         println!("{out}");
+    }
+}
+
+/// Qwen Code's own folder: `QWEN_HOME` (with a leading `~/`), else `~/.qwen`.
+fn qwen_dir() -> Option<std::path::PathBuf> {
+    match std::env::var("QWEN_HOME").ok().filter(|dir| !dir.is_empty()) {
+        Some(dir) => match dir.strip_prefix("~/") {
+            Some(rest) => Some(sessions::home_dir()?.join(rest)),
+            None => Some(dir.into()),
+        },
+        None => Some(sessions::home_dir()?.join(".qwen")),
     }
 }
 
