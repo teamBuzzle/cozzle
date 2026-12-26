@@ -3,7 +3,10 @@
 # file must carry the version of the release's tag. Then installs small stand-in archives on Linux paths in a
 # temporary folder, with and without the license notices. Then compares the install page for agents
 # (docs/AGENT_INSTALL.md) and the prompt that points to it with the files they name. Downloads nothing.
+#   check-install.sh [--real]    --real: also install the latest Linux release, downloaded from GitHub, in the
+#   temporary folder, with the signature check
 set -eu
+real=${1:-}
 install=$(cd "$(dirname "$0")" && pwd)/install.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -108,4 +111,28 @@ done
 # shellcheck disable=SC2016 # literal text of both files
 { grep -qF 'cozzle-$tag-windows-x86_64.zip' "$page" && grep -qF 'cozzle-$TAG-windows-x86_64.zip' .github/workflows/release.yml; } \
   || wrong "the Windows zip has another name in $page than in release.yml"
+
+if [ "$real" = --real ]; then
+  # Only the API call gets a token, when there is one: runners share the small number of requests GitHub
+  # allows without it. The library check is about the user's desktop, so ldconfig stays a stand-in.
+  mkdir "$tmp/real"
+  cp "$tmp/uname" "$tmp/ldconfig" "$tmp/real/"
+  cat > "$tmp/real/curl" <<EOF
+#!/bin/sh
+case "\$*" in
+  *api.github.com*) [ -z "\${GITHUB_TOKEN:-}" ] || set -- -H "Authorization: Bearer \$GITHUB_TOKEN" "\$@" ;;
+esac
+exec "$(command -v curl)" --retry 3 "\$@"
+EOF
+  chmod +x "$tmp/real/curl"
+  if ! SYSTEM=Linux MACHINE=x86_64 PREFIX=/usr DESTDIR="$tmp/latest" PATH="$tmp/real:$PATH" sh "$install" > "$tmp/log" 2>&1 \
+    || ! grep -q "^Signature verified$" "$tmp/log"; then
+    cat "$tmp/log" >&2
+    wrong "the latest release was not installed with a verified signature"
+  fi
+  for file in bin/cozzle bin/cozzle-cli bin/cozzle-hook-linux-x86_64 share/applications/cozzle.desktop; do
+    [ -s "$tmp/latest/usr/$file" ] || wrong "the latest release has no $file"
+  done
+  grep -o "Downloading .*" "$tmp/log"
+fi
 echo "check-install: passed"

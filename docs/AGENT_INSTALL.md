@@ -84,23 +84,26 @@ Read the output:
 
 ## 4. Install on Windows
 
-There is no install script for Windows. Run this in PowerShell. It downloads the latest zip, compares it with `SHA256SUMS.txt` and unpacks it into a new folder. It stops if the folder exists or the checksum differs.
+There is no install script for Windows. Run this in PowerShell, whole and unchanged: the outer `& { }` makes an error stop all of it. It downloads the latest zip, compares it with `SHA256SUMS.txt` and unpacks it into a new folder. It stops if the folder exists or the checksum differs.
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$target = Join-Path $env:LOCALAPPDATA 'Programs\cozzle'
-if (Test-Path $target) { throw "$target exists already" }
-$tag = (Invoke-RestMethod 'https://api.github.com/repos/teamBuzzle/cozzle/releases/latest').tag_name
-$zip = "cozzle-$tag-windows-x86_64.zip"
-$dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
-New-Item -ItemType Directory $dir | Out-Null
-foreach ($name in $zip, 'SHA256SUMS.txt') {
-  Invoke-WebRequest -UseBasicParsing "https://github.com/teamBuzzle/cozzle/releases/download/$tag/$name" -OutFile (Join-Path $dir $name)
+& {
+  $ErrorActionPreference = 'Stop'
+  $ProgressPreference = 'SilentlyContinue'  # the progress bar slows the download down many times
+  $target = Join-Path $env:LOCALAPPDATA 'Programs\cozzle'
+  if (Test-Path $target) { throw "$target exists already" }
+  $tag = (Invoke-RestMethod 'https://api.github.com/repos/teamBuzzle/cozzle/releases/latest').tag_name
+  $zip = "cozzle-$tag-windows-x86_64.zip"
+  $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
+  New-Item -ItemType Directory $dir | Out-Null
+  foreach ($name in $zip, 'SHA256SUMS.txt') {
+    Invoke-WebRequest -UseBasicParsing "https://github.com/teamBuzzle/cozzle/releases/download/$tag/$name" -OutFile (Join-Path $dir $name)
+  }
+  $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dir $zip)).Hash.ToLower()
+  if ((Get-Content (Join-Path $dir 'SHA256SUMS.txt')) -cnotcontains "$hash  $zip") { throw 'checksum mismatch' }
+  Expand-Archive (Join-Path $dir $zip) $target
+  "Installed: $target\cozzle.exe ($tag)"
 }
-$hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dir $zip)).Hash.ToLower()
-if ((Get-Content (Join-Path $dir 'SHA256SUMS.txt')) -cnotcontains "$hash  $zip") { throw 'checksum mismatch' }
-Expand-Archive (Join-Path $dir $zip) $target
-"Installed: $target\cozzle.exe ($tag)"
 ```
 
 Keep `cozzle-cli.exe` next to `cozzle.exe`. The programs are not code-signed, so SmartScreen may warn at the first start. Tell the user that. Whether to go on is their decision, so do not click it away or unblock the files for them.

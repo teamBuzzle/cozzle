@@ -79,6 +79,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: cargo clippy --release --locked --all-targets -- -D warnings
+      # Not a lint, but too short for a runner of its own. Both PowerShells, because
+      # agents use either. The real download runs in 5.1, the one every Windows has.
+      - name: The install steps for agents work in PowerShell
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          pwsh -NoProfile -File scripts/check-install.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-install.ps1 -Real
 
   # Every test of the archive, split round-robin over the shard jobs. Each test runs in its own
   # process; the log shows every test's time.
