@@ -48,7 +48,7 @@ gh attestation verify cozzle-v0.20.0-macos-universal.zip -R teamBuzzle/cozzle
 `main`에 올라오는 모든 푸시와 모든 풀 리퀘스트에서 아래 검사가 돌아가요. `ci` 검사 하나가 나머지 결과를 모아요. 병합에는 이 검사가 필요해요.[^ci]
 
 - **취소:** 풀 리퀘스트에 새 푸시가 오면 이전 실행은 취소돼요. `main`의 커밋은 저마다 취소되지 않는 실행을 하나씩 가져요.
-- **순서:** 호스팅 macOS 러너가 적어서 macOS는 Linux와 cargo-deny가 통과한 뒤에 시작해요.
+- **순서:** macOS는 Linux와 cargo-deny가 통과한 뒤에 시작해요. 호스팅 macOS 러너가 적기 때문이에요.
 - **다시 시작:** 러너를 받지 못한 작업은 자동으로 다시 시작해요.
 
 | 검사 | 하는 일 |
@@ -81,7 +81,7 @@ main은 보호돼요. 모든 변경은 풀 리퀘스트로 들어와요. 위 검
 
 - **보안 권고.** RustSec 취약점이 있는 크레이트는 검사에서 실패해요. 관리되지 않거나 건전하지 않은(unsound) 크레이트는 cozzle의 의존성 트리가 닿을 때 실패해요. 회수(yank)된 버전은 경고로 알려요. 권고를 무시하려면 `deny.toml`에 이유와 재검토 날짜를 적어야 해요. 지금은 무시한 권고가 하나도 없어요.
 - **OSV와 Scorecard.** 관리가 중단됐거나 건전하지 않은 크레이트 가운데 일부는 `osv-scanner.toml`에 이유와 함께 적어요. gpui, 웹 뷰, Linux GTK·D-Bus 스택만 끌어오는 것 중 아직 고친 버전이 없는 크레이트예요. 이렇게 하면 새로 생긴 문제가 묻히지 않아요. 실제 취약점은 여전히 cargo-deny가 실패로 막아요.
-- **VEX.** 같은 목록을 OpenVEX 문서 [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json)으로도 공개해, 권고마다 cozzle이 왜 영향을 받지 않는지 밝혀요.
+- **VEX.** 같은 목록을 OpenVEX 문서 [`docs/vex.openvex.json`](https://github.com/teamBuzzle/cozzle/blob/main/docs/vex.openvex.json)으로도 공개해요. 거기에 권고마다 cozzle이 왜 영향을 받지 않는지 밝혀요.
 - **라이선스.** MIT 프로그램에 함께 담을 수 있는 라이선스만 허용해요: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0(파일 단위, 수정하지 않은 크레이트), CDLA-Permissive-2.0(CA 인증서 목록). 예외는 크레이트 두 개예요. JetBrains Mono 글꼴은 OFL-1.1을 써요. OFL은 글꼴을 소프트웨어에 함께 담는 것을 허용해요. bzip2 라이브러리는 제한이 적은 bzip2-1.0.6을 써요. 선택형 Chromium 탭의 빌드 스크립트만 이 라이브러리를 써요. 실행 파일에는 들어가지 않아요.
 - **엔진 보안 권고.** 터미널 엔진(libghostty-vt)은 크레이트가 아니에요. 그래서 같은 필수 검사가 고정한 커밋을 엔진과 그 안의 라이브러리에 공개된 보안 권고와도 비교해요. 고친 내용이 빠졌거나 판단할 수 없으면 실패해요. 이 검사는 매일, 그리고 릴리스를 게시하기 전에 한 번 더 돌아요. cozzle과 관계없는 권고는 이유와 함께 `engine-advisories.toml`에 적어요. 선택형 Chromium 엔진이 나온 지 60일이 되어도 이 검사가 실패해요. 2주 전부터 경고해요.
 - **출처.** 크레이트는 crates.io에서만 받아요. git 의존성은 `deny.toml`에서 일부러 허용해야 해요. 크레이트가 아닌 라이브러리는 두 개예요.

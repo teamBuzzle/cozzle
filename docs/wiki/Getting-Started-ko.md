@@ -78,7 +78,7 @@ shasum -a 256 cozzle-*-macos-universal.dmg
 
 ### Releases에서 받기 (Linux)
 
-릴리스에 `cozzle-v<버전>-linux-x86_64.tar.gz`와 `cozzle-v<버전>-linux-aarch64.tar.gz`가 있어요. Ubuntu 24.04에서 빌드해서 glibc 2.39 이상이 필요해요. 브라우저 탭에는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`)이 필요해요.[^release]
+릴리스에 `cozzle-v<버전>-linux-x86_64.tar.gz`와 `cozzle-v<버전>-linux-aarch64.tar.gz`가 있어요. Ubuntu 24.04에서 빌드해요. 그래서 glibc 2.39 이상이 필요해요. 브라우저 탭에는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`)이 필요해요.[^release]
 
 설치 스크립트가 CPU에 맞는 파일을 골라요. `SHA256SUMS.txt`의 서명을 확인하고(OpenSSL 3처럼 `openssl`이 Ed25519를 지원할 때) 그 파일로 받은 파일을 확인한 뒤, `cozzle`·`cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요.[^install]
 
@@ -165,7 +165,7 @@ Answer in my language.
 | `cozzle install: only x86_64 and aarch64 are supported on Linux` | 릴리스에 이 CPU용 파일이 없어요 | [직접 빌드](#직접-빌드하기)해요 |
 | `cozzle install: only macOS and Linux are supported (on Windows, download the zip from the releases page)` | 스크립트는 이 운영체제에 설치하지 않아요 | Windows라면 [Releases에서 받기 (Windows)](#releases에서-받기-windows)를 따라 해요 |
 | `cozzle install: could not find the latest release` | `api.github.com`에 닿지 못했거나 GitHub가 요청을 거절했어요 | 네트워크나 프록시를 확인한 뒤 다시 해 보세요. 안 되면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 파일을 직접 받아요 |
-| `cozzle install: signature check failed` 또는 `cozzle install: checksum mismatch` | 받은 파일이 릴리스의 서명된 `SHA256SUMS.txt`와 달라요. 아무것도 설치하지 않았어요 | 명령을 다시 실행해요. 또 실패하면 그 파일을 설치하지 말고 [이슈를 남겨](Feedback-and-Issues-ko.md) 주세요 |
+| `cozzle install: signature check failed` 또는 `cozzle install: checksum mismatch` | 받은 파일이 릴리스의 서명된 `SHA256SUMS.txt`와 달라요. 아무것도 설치하지 않았어요 | 명령을 다시 실행해요. 또 실패하면 그 파일을 설치하지 마세요. [이슈를 남겨](Feedback-and-Issues-ko.md) 주세요 |
 | `No openssl with Ed25519 support; checking the SHA-256 checksum only` | 오류가 아니에요. 이 컴퓨터의 `openssl`이 Ed25519 서명을 확인하지 못해(macOS에 들어 있는 것이 그래요) 체크섬만 확인해요 | 할 일이 없어요. 설치는 계속돼요 |
 | `cozzle`을 켤 때 ``version `GLIBC_2.43' not found`` | x86_64 Linux: v0.24.0부터 v0.29.0까지의 빌드는 Ubuntu 24.04와 Debian 13에 있는 것보다 새로운 glibc가 필요해요 | v0.29.0 다음 릴리스를 설치하세요. 앱이 켜지지 않아도 설치 명령을 다시 실행하면 돼요 |
 | 앱이 `/Applications`가 아니라 `~/Applications`에 들어갔어요 | macOS: `/Applications`에 쓸 수 없어 내 응용 프로그램 폴더를 썼어요 | 그대로 쓰거나, `PREFIX`로 폴더를 정해요 |
@@ -180,7 +180,7 @@ Answer in my language.
 
 준비물:
 
-- Rust 툴체인. 에디션 2024를 쓰므로 Rust 1.85 이상이 필요해요.
+- Rust 툴체인. Rust 1.85 이상이 필요해요. 에디션 2024를 쓰기 때문이에요.
 - `git`. Git 그래프, 변경 사항, 검색, 파일 목록 색이 모두 `git`을 불러요.
 - `curl`. 커밋 작성자 프로필 이미지를 받을 때와 업데이트를 확인할 때 써요. 없어도 앱은 돌아가요.
 
@@ -270,7 +270,7 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 
 1. **지금 업데이트**를 눌러요. cozzle은 이 Mac의 아키텍처용 파일(`-macos-arm64.zip` 또는 `-macos-x86_64.zip`, 유니버설 zip의 절반쯤. 이 파일이 없는 릴리스는 유니버설 zip)을 받아 `SHA256SUMS.txt`와 서명으로 확인해요. 계속 쓰는 동안 앱을 그 자리에서 바꿔 넣어요.
 2. 카드가 **업데이트 준비됨 · 다시 시작**으로 바뀌어요. 지금 **다시 시작**하거나, **끌 때 적용**을 눌러 다음에 켤 때 새 버전으로 열어요.
-3. 다시 켜면 새 버전이 하던 자리에서 열려요. [세션 복원](#세션-복원)의 모든 것에 더해, 저장하지 않은 편집 글과 커서, 우측 패널과 설정 탭, 터미널마다 마지막 1,000줄(새 프롬프트 위에 흐리게)을 되살려요.
+3. 다시 켜면 새 버전이 하던 자리에서 열려요. [세션 복원](#세션-복원)의 모든 것이 돌아와요. 저장하지 않은 편집 글과 커서, 우측 패널과 설정 탭, 터미널마다 마지막 1,000줄(새 프롬프트 위에 흐리게)도 되살려요.
 
 터미널은 다시 시작하는 동안에도 계속 돌아가요. 셸, 개발 서버, Claude Code·Codex 세션이 터미널 호스트에서 살아 있어요. 새 버전이 그대로 다시 붙어요. [터미널 → 다시 켜도 살아 있는 터미널](Terminal-ko.md#다시-켜도-살아-있는-터미널)을 보세요.
 
