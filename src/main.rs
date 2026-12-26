@@ -140,6 +140,7 @@ mod rebase_todo;
 mod recycle_win;
 mod remote;
 mod remote_fs;
+mod removal;
 mod scm;
 mod search;
 mod session;

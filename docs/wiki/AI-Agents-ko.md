@@ -287,14 +287,14 @@ Windows에서는 쓸 수 없어요. cozzle은 Windows에서 터미널 앞에 어
 |---|---|
 | `cozzle git`, `pr`, `files`, `media`, `worktree take/merge/remove`, `checkpoint restore`, `language install/retry` | 설정, 브라우저 데이터·세션, 저장된 로그인·패스키, 확장 프로그램, 브라우저 엔진, 알림, 업데이트, 다른 탭에 입력, `debug eval/watch/break`, 컨테이너 탭, `language trust/local` |
 
-Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 읽지 못한 Bash 명령이 그 예예요. cozzle은 이런 요청에 바로 **허용**으로 답해요. 카드도 운영체제 알림도 뜨지 않아요. 알림에는 탭과 도구마다 항목 하나만 둬요. 그 항목에 최근 요청 다섯 개가 보여요. [감사 기록](For-Organizations-ko.md#감사-기록)에는 하나하나 남아요. 아래 요청은 계속 내 답을 기다려요. 카드에는 **파일을 지울 수 있는 명령이라 물어봐요**처럼 까닭이 한 줄로 나와요. 질문과 계획에는 이 줄이 없어요.
+Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 읽지 못한 Bash 명령이 그 예예요. cozzle은 이런 요청에 바로 **허용**으로 답해요. 카드도 운영체제 알림도 뜨지 않아요. 알림에는 탭과 도구마다 항목 하나만 둬요. 그 항목에 최근 요청 다섯 개가 보여요. [감사 기록](For-Organizations-ko.md#감사-기록)에는 하나하나 남아요. 아래 요청은 계속 내 답을 기다려요. 카드에는 **작업 폴더 밖의 파일을 지울 수 있어 물어봐요**처럼 까닭이 한 줄로 나와요. 질문과 계획에는 이 줄이 없어요.
 
 | 요청 | 이유 |
 |---|---|
 | 질문, 계획 승인, MCP 서버의 도구 | 내가 골라야 하거나, Claude Code가 내 답만 받아요 |
 | 너무 길어서 cozzle에 다 오지 못한 요청 | 전체를 볼 수 없어요 |
 | PowerShell 명령 | PowerShell은 삭제 명령의 이름이 달라요. cozzle은 그 이름을 찾지 않아요 |
-| 삭제(`rm`, `rmdir`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. Windows에서는 `cmd`, `powershell`, `pwsh`가 적힌 명령도 해당해요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글에서 이 말만 찾아요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
+| 삭제(`rm`, `rmdir`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안에서만 지우는 명령](#작업-폴더-안-삭제)은 빼요. Windows에서는 그런 명령도 물어요. `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
 | `PreToolUse` 훅이 물어보라고 한 모든 도구(`permissionDecision`이 `ask`) | 나나 플러그인, 조직이 내 답을 받으려고 건 훅이에요 |
 | 세션 설정 가운데 하나라도 `permissions.ask` 규칙이 있거나 `permissions.blockReadsOutsideWorkingDirectories`, `isolatePeerMachines`를 켰을 때의 모든 도구 | 이 설정을 쓰면 Claude Code가 어느 모드에서나 물어요 |
 | [컨테이너](Agent-Containers-ko.md) 안 에이전트의 모든 도구 | 컨테이너 밖에서는 모드를 확인할 수 없어요 |
@@ -322,6 +322,25 @@ Windows에서는 어떤 프로그램이 터미널 앞에 있는지 cozzle이 알
 | `persistentTerminals`를 껐을 때의 모든 에이전트 | cozzle이 그 터미널의 셸을 알지 못해요 |
 
 그 모드를 벗어나면(예: Claude Code에서 Shift+Tab) 다시 물어요. 워크스페이스 설정 파일은 이 항목을 끄기만 할 수 있어요. 조직은 **권한 확인 없이 실행**과 함께 이 항목도 꺼요([조직에서 쓰기](For-Organizations-ko.md)).
+
+### 작업 폴더 안 삭제
+
+macOS와 Linux에서는 작업 폴더 안의 삭제를 바로 허용해요. cozzle이 모든 경로를 확실히 읽을 수 있어야 해요. 그 경로가 모두 아래 폴더 안에 있어야 해요.
+
+- 세션이 일하는 폴더
+- `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
+- 세션의 스크래치패드 폴더. 경로에 세션 ID가 있을 때만 해당해요
+
+| 명령 | 결과 |
+|---|---|
+| `rm -rf dist && npm run build` | 바로 허용해요 |
+| `cd app && rm -rf .next` | 바로 허용해요. 폴더를 그대로 적은 `cd`는 cozzle이 따라가요 |
+| `find build -name '*.map' -delete` | 바로 허용해요 |
+| `rm -rf .`, 작업 폴더에서 `rm -rf *`, `find . -delete` | 카드가 떠요. 작업 폴더 전체를 지워요 |
+| `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드가 떠요 |
+| `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드가 떠요 |
+| `rm -rf "$DIR"`, `$(…)`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드가 떠요. 무엇을 지우는지 cozzle이 알 수 없어요 |
+| `ln`, `mv`, 스크립트 같은 명령 뒤에 오는 삭제 | 카드가 떠요. 앞 명령 때문에 경로가 다른 곳으로 이어질 수 있어요 |
 
 ## 작업 중 잠자기 막기
 

@@ -1893,6 +1893,7 @@ mod tests {
             agent: None,
             truncated: false,
             bypasses: false,
+            cwd: None,
             brief: String::new(),
             rules: String::new(),
         };
@@ -1931,6 +1932,7 @@ mod tests {
             agent: None,
             truncated: false,
             bypasses: false,
+            cwd: None,
             brief: String::new(),
             rules: String::new(),
         };
@@ -3108,7 +3110,17 @@ mod ui_tests {
             (other["tool"], other["brief"]) = (json!("SendMessage"), json!(""));
             assert_eq!(answer(&decided(&app, cx, tab, &other)), "allow");
             assert_eq!(app.read(cx, |a, _| a.alerts[0].body.clone()), "…");
-            assert_waits(&app, cx, tab, &bash("rm -rf build", true), "a removal");
+            assert_waits(&app, cx, tab, &bash("rm -rf build", true), "a removal, and nobody knows where");
+            let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+            for (command, is_inside) in [("rm -rf build", true), ("rm -rf ../build", false), ("rm -rf .", false)] {
+                let mut removal = bash(command, true);
+                removal["cwd"] = json!(root);
+                if is_inside && cfg!(unix) {
+                    assert_eq!(answer(&decided(&app, cx, tab, &removal)), "allow", "{command}");
+                } else {
+                    assert_waits(&app, cx, tab, &removal, command);
+                }
+            }
         }
 
         /// The key that switches the mode of Claude Code, sent to its terminal.

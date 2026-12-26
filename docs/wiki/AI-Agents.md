@@ -276,14 +276,14 @@ An agent that runs without permission prompts can already run `git push` or dele
 |---|---|
 | `cozzle git`, `pr`, `files`, `media`, `worktree take/merge/remove`, `checkpoint restore`, `language install/retry` | Settings, browser data and sessions, saved logins and passkeys, extensions, the browser engine, Notifications, updates, typing into other tabs, `debug eval/watch/break`, container tabs, `language trust/local` |
 
-Claude Code still asks about some tools in that mode, for example about a Bash command it can't read for sure. cozzle answers those requests with **Allow** at once: you get no card and no system notification. Notifications keeps one entry per tab and tool with the five newest requests, and the [audit log](For-Organizations.md#audit-log) records each one. The requests below still wait for you. A line on the card says why, such as **This command can delete files, so cozzle asks you first**. Questions and plans have no such line.
+Claude Code still asks about some tools in that mode, for example about a Bash command it can't read for sure. cozzle answers those requests with **Allow** at once: you get no card and no system notification. Notifications keeps one entry per tab and tool with the five newest requests, and the [audit log](For-Organizations.md#audit-log) records each one. The requests below still wait for you. A line on the card says why, such as **This command may delete files outside the working folder**. Questions and plans have no such line.
 
 | Request | Why |
 |---|---|
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
 | A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes. On Windows also one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only for these words in the text of the command: this guards against accidents and is no security boundary |
+| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes, unless [all of it stays in the working folder](#removals-in-the-working-folder). On Windows every such command, and one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |
@@ -311,6 +311,25 @@ These always get the card on Windows:
 | Any agent with `persistentTerminals` off | cozzle doesn't know the terminal's shell |
 
 After you leave that mode (for example with Shift+Tab in Claude Code), commands and requests ask again. A workspace settings file can only turn this setting off. An organization turns it off together with **Run without permission prompts** ([For organizations](For-Organizations.md)).
+
+### Removals in the working folder
+
+On macOS and Linux, cozzle allows a removal at once when it can read every path for sure and all of them are inside one of these folders:
+
+- the folder the session works in
+- a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
+- the session's own scratchpad folder, when its path has the session's ID
+
+| Command | What happens |
+|---|---|
+| `rm -rf dist && npm run build` | Allowed |
+| `cd app && rm -rf .next` | Allowed. cozzle follows a `cd` to a written-out folder |
+| `find build -name '*.map' -delete` | Allowed |
+| `rm -rf .`, `rm -rf *` in the working folder, `find . -delete` | You get the card. It's the whole working folder |
+| `rm -rf .git`, or a folder with its own `.git` | You get the card |
+| `rm -rf ../other`, or a path that leads outside through a link | You get the card |
+| `rm -rf "$DIR"`, `$(…)`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | You get the card. cozzle can't tell what goes |
+| A removal after a command such as `ln`, `mv` or a script | You get the card. The command can change where a path leads |
 
 ## Prevent sleep while working
 

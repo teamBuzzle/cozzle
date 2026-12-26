@@ -78,7 +78,9 @@ pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
     }
     claude_session(pid).is_some_and(|session| {
         let asks: Says = |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings);
-        is_of(&session, ask) && session_skips(pid, &session, asks)
+        is_of(&session, ask)
+            && (!removes(ask) || removes_only_inside(pid, &session, ask))
+            && session_skips(pid, &session, asks)
     })
 }
 
@@ -89,23 +91,76 @@ pub fn is_still_on(agent: &str, pid: u32, seen: Seen) -> bool {
 }
 
 /// Whether only the user can answer `ask`: they or their hook want to be asked (`Ask::bypasses`), they have to choose,
-/// an MCP server may not take the hook's answer, some of the request is missing, or it names a removal. The agent runs
-/// an ordinary removal without asking, so one it asks about may take a whole root, home or working folder.
+/// an MCP server may not take the hook's answer, or some of the request is missing.
 fn needs_user(ask: &Ask) -> bool {
     /// A question, a plan, and a shell that has other names for a removal.
     const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
     let tool = ask.tool.as_str();
     let may_its_mode_answer = ask.bypasses && !ask.release;
-    !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes(ask)
+    !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__")
 }
 
+/// Whether `ask` names a removal. The agent runs an ordinary one without asking, so one it asks about may take a whole
+/// root, home or working folder.
 fn removes(ask: &Ask) -> bool {
     SHELLS.contains(&ask.tool.as_str()) && names_removal(&ask.detail, cfg!(windows))
+}
+
+/// Whether all that `ask` removes is for sure inside the folders of its session. Never on Windows, whose shells write
+/// paths in several ways.
+fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &Ask) -> bool {
+    let Some((home, at)) = crate::sessions::home_dir().zip(ask.cwd.as_deref()).filter(|_| cfg!(not(windows))) else {
+        return false;
+    };
+    let mut folders = vec![cwd.clone()];
+    folders.extend(added_folders(&launch_args(pid), cwd));
+    folders.extend(settings_folders(&crate::sessions::claude_dir(&home).join("settings.json"), &home));
+    folders.extend(scratchpad(transcript));
+    let places = crate::removal::Places::new(Path::new(at), &folders, &home);
+    places.is_some_and(|places| crate::removal::stays_inside(&ask.detail, &places, |text| names_removal(text, false)))
+}
+
+/// The folder after each `--add-dir`. The arguments come split at spaces, so a value counts only when no more words
+/// follow that could belong to it.
+fn added_folders(args: &[String], cwd: &Path) -> Vec<PathBuf> {
+    let is_end = |at: usize| args.get(at).is_none_or(|next| next.starts_with('-'));
+    let value = |(i, arg): (usize, &String)| match arg.strip_prefix("--add-dir")? {
+        "" => args.get(i + 1).filter(|value| !value.starts_with('-') && is_end(i + 2)).cloned(),
+        value => value.strip_prefix('=').filter(|_| is_end(i + 1)).map(str::to_owned),
+    };
+    args.iter().enumerate().filter_map(value).map(|folder| cwd.join(folder)).collect()
+}
+
+/// `permissions.additionalDirectories` with a whole path. Only of the user's own settings: a repository can bring
+/// project settings along.
+fn settings_folders(file: &Path, home: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let settings: Value = serde_json::from_str(&text).unwrap_or_default();
+    let listed = settings["permissions"]["additionalDirectories"].as_array().into_iter().flatten();
+    let resolve = |folder: &str| folder.strip_prefix("~/").map_or_else(|| PathBuf::from(folder), |rest| home.join(rest));
+    listed.filter_map(Value::as_str).map(resolve).filter(|folder| folder.is_absolute()).collect()
+}
+
+/// The scratchpad of the session: `/tmp/claude-<user id>/<project>/<session id>/scratchpad`. Newer versions can use a
+/// folder that does not name the session. That one does not count.
+#[cfg(unix)]
+fn scratchpad(transcript: &Path) -> Option<PathBuf> {
+    // SAFETY: it always succeeds.
+    let user = unsafe { libc::getuid() };
+    let project = transcript.parent()?.file_name()?;
+    let base = PathBuf::from(format!("/tmp/claude-{user}"));
+    Some(base.join(project).join(transcript.file_stem()?).join("scratchpad"))
+}
+
+#[cfg(windows)]
+fn scratchpad(_: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// Why the user gets a request although its agent runs without permission prompts. The card says it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
+    /// It can remove something outside the folders of the session (`removes_only_inside`).
     Removal,
     /// The transcript names that mode, but something says that the session left it (`left_mode`).
     Switched,
@@ -121,7 +176,8 @@ pub fn why_it_asks(agent: &str, pid: u32, ask: &Ask) -> Option<Why> {
         return None;
     }
     let session = claude_session(pid).filter(|session| is_of(session, ask))?;
-    let why = if removes(ask) { Why::Removal } else { Why::Other };
+    let is_removal = removes(ask) && !removes_only_inside(pid, &session, ask);
+    let why = if is_removal { Why::Removal } else { Why::Other };
     if session_skips(pid, &session, turns_sandbox_on) { Some(why) } else { why_it_stopped(agent, pid) }
 }
 
@@ -139,7 +195,7 @@ fn is_of((_, transcript): &(PathBuf, PathBuf), ask: &Ask) -> bool {
 
 /// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`. On Windows a
 /// program runs under its name in any case and with `.exe`, and the shells that have other names for a removal count too.
-fn names_removal(command: &str, on_windows: bool) -> bool {
+pub(crate) fn names_removal(command: &str, on_windows: bool) -> bool {
     const OTHER_SHELLS: &[&str] = &["cmd", "powershell", "pwsh"];
     let ends_word = |c: char| !(c.is_alphanumeric() || "_-./".contains(c));
     let is_it = |word: &str| {
@@ -434,11 +490,14 @@ fn codex_skips(lines: &[Value]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use serde_json::json;
 
     use super::{
-        Seen, asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says, left_mode_by, mode_line,
-        names_removal, needs_user, newest_mode, project_settings, text_says, turns_sandbox_on,
+        Seen, added_folders, asks_in_every_mode, bound_to, claude_skips, codex_skips, file_says, launch_says,
+        left_mode_by, mode_line, names_removal, needs_user, newest_mode, project_settings, removes, settings_folders,
+        text_says, turns_sandbox_on,
     };
     use crate::agent_ask::{Ask, summarize};
 
@@ -653,7 +712,10 @@ mod tests {
                 "permission_suggestions": []});
             summarize(&event, true).unwrap()
         };
-        let asks = |tool: &str, input| needs_user(&request(tool, input));
+        let asks = |tool: &str, input| {
+            let ask = request(tool, input);
+            needs_user(&ask) || removes(&ask)
+        };
         for command in [
             "rm -rf build",
             "cd a && /bin/rm x;rmdir y",
@@ -698,6 +760,34 @@ mod tests {
         assert!(!needs_user(&ls));
         // The mode was left, the user's hook asks, or another agent does.
         assert!(needs_user(&Ask { bypasses: false, ..ls.clone() }) && needs_user(&Ask { release: true, ..ls }));
+    }
+
+    #[test]
+    fn only_folders_the_user_added_count() {
+        let cwd = Path::new("/w");
+        for (line, folders) in [
+            ("claude --add-dir /a --add-dir ../b -c", &["/a", "/w/../b"][..]),
+            ("claude --add-dir=/a", &["/a"]),
+            ("claude --add-dir /a", &["/a"]),
+            // A path with a space, more than one folder, or a prompt: nobody knows where the value ends.
+            ("claude --add-dir /a b", &[]),
+            ("claude --add-dir=/a /", &[]),
+            ("claude --add-dir --verbose", &[]),
+            ("claude --add-dir", &[]),
+            ("claude --add-dirs /a", &[]),
+        ] {
+            let expected: Vec<_> = folders.iter().map(PathBuf::from).collect();
+            assert_eq!(added_folders(&args(line), cwd), expected, "{line}");
+        }
+        let file = std::env::temp_dir().join(format!("cozzle-folders-{}.json", std::process::id()));
+        let read = |text: &str| {
+            std::fs::write(&file, text).expect("the temp folder is writable");
+            settings_folders(&file, Path::new("/home/me"))
+        };
+        let listed = read(r#"{"permissions": {"additionalDirectories": ["/a", "~/b", "../c", 1]}}"#);
+        assert_eq!(listed, [PathBuf::from("/a"), PathBuf::from("/home/me/b")]);
+        assert!(read(r#"{"permissions": {"additionalDirectories": "/a"}}"#).is_empty() && read("{").is_empty());
+        std::fs::remove_file(&file).expect("the test wrote it");
     }
 
     #[test]

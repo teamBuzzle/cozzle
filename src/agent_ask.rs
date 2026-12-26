@@ -61,6 +61,9 @@ pub struct Ask {
     /// hook of the user (measured on 2.1.358: then `permission_suggestions` is missing, else it is there, also empty).
     /// Anyone can claim it, so false keeps the card and true proves nothing (`agent_mode::allows`).
     pub bypasses: bool,
+    /// The folder the agent's shell is in, from the hook input. It follows a `cd` of an earlier command (measured on
+    /// 2.1.295 and 2.1.358).
+    pub cwd: Option<String>,
 }
 
 /// 사용자의 답.
@@ -260,6 +263,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
             .map(str::to_owned),
         truncated,
         bypasses: input["permission_mode"] == "bypassPermissions" && input["permission_suggestions"].is_array(),
+        cwd: input["cwd"].as_str().map(str::to_owned),
     })
 }
 
@@ -294,6 +298,7 @@ impl Ask {
             "agent": self.agent,
             "truncated": self.truncated,
             "bypasses": self.bypasses,
+            "cwd": self.cwd,
         })
     }
 
@@ -348,6 +353,7 @@ impl Ask {
             agent,
             truncated: v["truncated"].as_bool().unwrap_or(true),
             bypasses: v["bypasses"] == true,
+            cwd: v["cwd"].as_str().map(str::to_owned),
         };
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");

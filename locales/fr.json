@@ -1502,7 +1502,7 @@
   "app.ask.scrolled_up": "Le terminal est remonté. Faites défiler jusqu’en bas pour répondre",
   "app.ask.too_long": "Trop long pour être affiché en entier. Répondez dans le terminal",
   "app.ask.unsent_message": "Le terminal contient un message non envoyé. Envoyez-le, effacez-le ou appuyez-y sur Ctrl+S pour répondre",
-  "app.ask.why_removal": "Cette commande peut supprimer des fichiers, cozzle vous demande donc d’abord",
+  "app.ask.why_removal": "Cette commande peut supprimer des fichiers hors du dossier de travail",
   "app.ask.why_switched": "Le mode d’autorisation a peut-être changé, cozzle vous demande donc",
   "app.ask.why_user": "Vous devez répondre vous-même à cette demande",
   "app.ask.session_rules": "« Autoriser pour la session » couvre aussi : {rules}",
