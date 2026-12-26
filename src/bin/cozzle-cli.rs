@@ -1333,9 +1333,9 @@ const HOOK_EVENTS: &[&str] = &[
     "SessionEnd",
     "SubagentStop",
 ];
-/// Hook events that only newer versions know (`Interrupt`: 2.1.335). An older one skips them in a plugin (checked
-/// with 2.1.295 and 2.1.307), but in `--settings` it opens a dialog at start.
-const PLUGIN_HOOK_EVENTS: &[&str] = &["Interrupt"];
+/// Hook events that not every version knows (`Interrupt`: 2.1.335). An older one skips them in a plugin (checked
+/// with 2.1.295 and 2.1.307, which know `StopFailure`), but in `--settings` it opens a dialog at start.
+const PLUGIN_HOOK_EVENTS: &[&str] = &["Interrupt", "StopFailure"];
 /// 훅 하나가 끝나기를 Claude Code가 기다리는 최대 시간(초).
 const HOOK_TIMEOUT: u64 = 5;
 /// 권한·질문 훅은 사용자가 앱에서 답할 때까지 기다린다. 터미널에서 답하면 Claude Code가 훅을 끝낸다.

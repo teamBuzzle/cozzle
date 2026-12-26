@@ -3016,11 +3016,11 @@ impl CozzleApp {
             .flat_map(|ws| &ws.tabs)
             .filter(|tab| {
                 tab.terminal.as_ref().is_some_and(|terminal| {
-                    crate::agent_state::holds_work(
-                        Self::terminal_agent(terminal, cx).is_some(),
-                        self.agent_states.get(&tab.id).map(|t| &t.state),
-                        tab.busy,
-                    )
+                    let is_agent = Self::terminal_agent(terminal, cx).is_some();
+                    let state = self.agent_states.get(&tab.id).map(|t| &t.state);
+                    // A teammate inside the lead's process has no state of its own.
+                    let has_agents = is_agent && self.runs_subagents(tab.id);
+                    has_agents || crate::agent_state::holds_work(is_agent, state, tab.busy)
                 })
             })
             .map(|tab| tab.id)
@@ -6456,8 +6456,8 @@ fn agent_report(tab: usize, pid: Option<u32>, status: bool) -> crate::agent_stat
     }
     // A state the agent reported with OSC 7501 comes before hooks and session files.
     let told = status.then(|| crate::pty_client::program_status(tab)).flatten();
-    let live = if told.is_some() { crate::pty_client::program_tasks(tab) } else { Vec::new() };
-    report.settle(told.as_ref().map(|(word, kind)| (word.as_str(), kind.as_deref())), &live)
+    let live = told.as_ref().and_then(|_| crate::pty_client::program_tasks(tab));
+    report.settle(told.as_ref().map(|(word, kind)| (word.as_str(), kind.as_deref())), live.as_deref())
 }
 
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.

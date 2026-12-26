@@ -54,7 +54,21 @@ impl Task {
     /// Claude Code lists a teammate for as long as it is in the team, also when it only waits. The teammate has
     /// a row, or a tab, of its own that tells its state.
     fn is_teammate(&self) -> bool {
-        self.kind.as_deref() == Some("teammate")
+        self.is_kind(&["teammate"], 't')
+    }
+
+    /// A command or monitor. Those alone never keep the session file `busy`.
+    fn is_command(&self) -> bool {
+        self.is_kind(&["shell", "monitor"], 'b')
+    }
+
+    /// Until the first `Stop` hook names its kind, only the id tells it: a letter and 8 more characters (measured
+    /// with 2.1.358: `b` command or monitor, `t` teammate, `w` workflow; a subagent has `a` and 16).
+    fn is_kind(&self, kinds: &[&str], letter: char) -> bool {
+        match self.kind.as_deref() {
+            Some(kind) => kinds.contains(&kind),
+            None => self.id.len() == 9 && self.id.starts_with(letter),
+        }
     }
 
     /// Subagents have rows of their own, from their records.
@@ -87,13 +101,14 @@ pub struct Report {
 }
 
 impl Report {
-    /// Takes in what the terminal knows by OSC 7501 (`word`: state and kind, `live`: the work it lists) and settles
+    /// Takes in what the terminal knows by OSC 7501 (`word`: state and kind, `live`: the work it lists, None when
+    /// it never listed any) and settles
     /// the state. A session that has background work reports `working`, and `busy` in its file, after the turn too
     /// (measured with 2.1.358): only the hooks tell the end of the turn then.
-    pub fn settle(mut self, word: Option<(&str, Option<&str>)>, live: &[Task]) -> Self {
+    pub fn settle(mut self, word: Option<(&str, Option<&str>)>, live: Option<&[Task]>) -> Self {
         let told = word.and_then(|(word, kind)| from_program_status(word, kind));
         let mut known = std::mem::take(&mut self.tasks);
-        if !live.is_empty() {
+        if let Some(live) = live {
             let named = |task: &Task| {
                 let hook = known.iter().find(|k| k.id == task.id).cloned().unwrap_or_default();
                 Task { kind: hook.kind, command: hook.command, ..task.clone() }
@@ -104,13 +119,15 @@ impl Report {
             known.clear();
         }
         let is_listed = !known.is_empty();
+        // `busy` with nothing but commands left: a hook of the user makes the agent go on after its `Stop`, or it compacts.
+        let goes_on = is_listed && self.session == Some(Session::Works) && known.iter().all(Task::is_command);
         self.tasks = known.into_iter().filter(|task| !task.is_teammate()).collect();
         let is_shell = self.session == Some(Session::Shell);
         let rest = (is_shell || !self.tasks.is_empty()).then_some(State::Background);
-        // Nothing listed and not at rest: a hook makes the agent go on after its `Stop`, or it compacts.
-        let is_over = is_shell || (self.over && (is_listed || self.session == Some(Session::Idle)));
+        // Nothing listed and not at rest: the same, or a teammate's message leads a turn.
+        let is_over = is_shell || (self.over && !goes_on && (is_listed || self.session == Some(Session::Idle)));
         self.exact = told.is_some();
-        self.failed = word.is_some_and(|(word, _)| word == "error");
+        self.failed |= word.is_some_and(|(word, _)| word == "error");
         self.state = match told.or(self.state.take()) {
             Some(Some(State::Busy)) if is_over => Some(rest),
             Some(None) => Some(rest),
@@ -132,8 +149,10 @@ pub enum Session {
     Idle,
     /// Only background commands are left.
     Shell,
-    /// A turn is active. Also a status this version does not know.
+    /// `busy`: a turn is active, or a subagent or teammate is left.
     Works,
+    /// It shows a dialog, or a status this version does not know.
+    Other,
 }
 
 impl Session {
@@ -141,7 +160,8 @@ impl Session {
         match status {
             "idle" => Self::Idle,
             "shell" => Self::Shell,
-            _ => Self::Works,
+            "busy" => Self::Works,
+            _ => Self::Other,
         }
     }
 }
@@ -182,21 +202,26 @@ pub fn read(pid: u32) -> Report {
     let record = dir.as_ref().and_then(|dir| hook_record(dir, pid));
     let file = info.as_ref().map(parse);
     let tasks = record.as_ref().zip(dir.as_ref()).map(|(record, dir)| tasks_left(dir, record));
+    let turn = record.as_ref().map(|record| turn_of(record, || transcript_tail(record)));
     Report {
-        state: merge(record.as_ref().map(record_state), file),
+        state: merge(turn.as_ref().map(|(state, _)| state.clone()), file),
         hooked: record.is_some(),
         exact: false,
         finished: record.as_ref().and_then(finished),
         session: info.as_ref().and_then(|info| info["status"].as_str()).map(Session::of),
-        failed: false,
-        over: record.as_ref().is_some_and(is_over),
+        failed: record.as_ref().is_some_and(has_failed),
+        over: turn.is_some_and(|(_, over)| over),
         tasks: tasks.unwrap_or_default(),
     }
 }
 
 /// Whether the hooks told the end of the turn. A later request of a background subagent does not change that.
 fn is_over(record: &Value) -> bool {
-    record["over"].as_bool().unwrap_or(record["state"] == "idle") || is_interrupted(record)
+    record["over"].as_bool().unwrap_or(record["state"] == "idle")
+}
+
+fn has_failed(record: &Value) -> bool {
+    record["event"] == "StopFailure"
 }
 
 /// The work the last `Stop` hook listed, without the subagents that ended since.
@@ -628,8 +653,10 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         "at": at,
         "prompt": prompt,
         "over": state == "idle" || (is_notice && is_over(&old)),
+        "ended": if is_notice && is_over(&old) { old["ended"].as_u64().unwrap_or(at) } else { at },
         "done": turn_end(input, at).or_else(|| is_notice.then(|| old["done"].clone())),
-        "tasks": listed_tasks(input, &old, at).or_else(|| Some(old["tasks"].clone())),
+        // A process that starts has nothing left from the one before.
+        "tasks": listed_tasks(input, &old, at).or_else(|| (input["hook_event_name"] != "SessionStart").then(|| old["tasks"].clone())),
         "usage": usage,
     });
     write_private(dir, &name, record.to_string().as_bytes());
@@ -821,7 +848,8 @@ fn hook_event(input: &Value) -> Option<(&'static str, Option<String>)> {
         // 대화 압축 뒤의 SessionStart는 차례 한가운데서 온다. 쉬는 것으로 바꾸지 않는다.
         "SessionStart" if input["source"] == "compact" => None,
         // `Interrupt`: Claude Code 2.1.335 and later.
-        "Stop" | "Interrupt" | "SessionStart" => Some(("idle", None)),
+        // `StopFailure`: an API error ended the turn, and no `Stop` comes.
+        "Stop" | "StopFailure" | "Interrupt" | "SessionStart" => Some(("idle", None)),
         "SessionEnd" => Some(("end", None)),
         "Notification" => {
             let message = input["message"]
@@ -873,12 +901,14 @@ pub fn read_only_records(dir: &Path) -> Option<Report> {
     let record = hook_records(dir)
         .max_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
         .map(|(_, r)| r)?;
+    let (state, over) = turn_of(&record, || transcript_tail(&record));
     Some(Report {
-        state: Some(record_state(&record)),
+        state: Some(state),
         hooked: true,
         exact: false,
         finished: finished(&record),
-        over: is_over(&record),
+        failed: has_failed(&record),
+        over,
         tasks: tasks_left(dir, &record),
         ..Report::default()
     })
@@ -898,15 +928,40 @@ fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
     hook_record(dir, pid).as_ref().map(record_state)
 }
 
-fn is_interrupted(record: &Value) -> bool {
-    record["state"] == "busy" && record["transcript"].as_str().is_some_and(|t| interrupted(Path::new(t)))
+/// The state of a hook record and whether its turn is over. Two things show only at the end of the transcript (`tail`,
+/// read at most once): Esc in a version without the `Interrupt` hook, and a turn that the message of a teammate leads.
+/// No hook starts that turn, and neither OSC 7501 nor the session file changes (measured with 2.1.358).
+fn turn_of(record: &Value, tail: impl FnOnce() -> Option<String>) -> (Option<State>, bool) {
+    let (state, over) = (record_state(record), is_over(record));
+    if state == Some(State::Busy) {
+        let is_stopped = tail().is_some_and(|text| last_turn_interrupted(&text));
+        return if is_stopped { (None, true) } else { (state, over) };
+    }
+    let is_mate = |task: &Value| task["type"] == "teammate";
+    let has_mates = record["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(is_mate));
+    let ended = record["ended"].as_u64().unwrap_or(u64::MAX);
+    if over && has_mates && state.is_none() && tail().is_some_and(|text| leads_a_turn(&text, ended)) {
+        return (Some(State::Busy), false);
+    }
+    (state, over)
+}
+
+/// Whether a teammate's message came into the conversation after `ended` (ms) and nobody stopped that turn.
+fn leads_a_turn(text: &str, ended: u64) -> bool {
+    let is_later = |line: &Value| {
+        let at = line["timestamp"].as_str().and_then(sessions::parse_time);
+        at.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_millis() as u64 > ended)
+    };
+    let mut lines = text.lines().rev().filter(|line| line.contains("<teammate-message"));
+    lines
+        .find_map(|line| serde_json::from_str::<Value>(line).ok().filter(|v| v["type"] == "user"))
+        .is_some_and(|line| is_later(&line))
+        && !last_turn_interrupted(text)
 }
 
 /// 훅 기록 하나가 뜻하는 상태.
 fn record_state(record: &Value) -> Option<State> {
     match record["state"].as_str().unwrap_or_default() {
-        // Esc로 멈추면 훅이 오지 않는다. 기록 끝의 중단 표시로 안다.
-        "busy" if is_interrupted(record) => None,
         "busy" => Some(State::Busy),
         // `asking`은 알림 종류가 권한·질문이라고 알린 기다림, `waiting`은 종류를 모르는 기다림이다.
         "asking" => waiting(record["message"].as_str().map(str::to_owned), Some(true)),
@@ -1061,8 +1116,9 @@ pub fn awake_step(
     }
 }
 
-/// 기록의 마지막 대화 줄이 사용자의 중단 표시인지. Claude Code 설정 폴더 안의 `.jsonl`만 읽는다.
-fn interrupted(transcript: &Path) -> bool {
+/// The end of the transcript a hook record names. Reads only a `.jsonl` in the config folder of Claude Code.
+fn transcript_tail(record: &Value) -> Option<String> {
+    let transcript = Path::new(record["transcript"].as_str()?);
     let inside = sessions::home_dir()
         .map(|home| sessions::claude_dir(&home).join("projects"))
         .is_some_and(|projects| transcript.starts_with(projects));
@@ -1073,9 +1129,9 @@ fn interrupted(transcript: &Path) -> bool {
         )
     });
     if !inside || !plain || transcript.extension().is_none_or(|e| e != "jsonl") {
-        return false;
+        return None;
     }
-    tail(transcript).is_some_and(|text| last_turn_interrupted(&text))
+    tail(transcript)
 }
 
 fn tail(path: &Path) -> Option<String> {
@@ -1176,7 +1232,7 @@ impl TeamTurn {
         }
         self.quit = false;
         let is_left = report.state == Some(Some(State::Background));
-        self.works = !is_left && (matches!(report.state, Some(Some(_))) || report.session == Some(Session::Works));
+        self.works = !is_left && (matches!(report.state, Some(Some(_))) || matches!(report.session, Some(Session::Works | Session::Other)));
         self.idle = !self.works && (is_left || matches!(report.state, Some(None)));
         self.worked |= self.works || report.finished.is_some();
         self.file_idle = report.session == Some(Session::Idle);
@@ -1603,6 +1659,7 @@ mod tests {
             input["notification_type"] = "permission_prompt".into();
             input
         };
+        let transcript = std::cell::RefCell::new(String::new());
         let settled = |hooks: &[Value], file: Session, word: Option<&str>, live: &[&str]| {
             let _ = std::fs::remove_dir_all(&dir);
             hooks.iter().for_each(|hook| apply_hook(&dir, hook, &[81]));
@@ -1612,14 +1669,16 @@ mod tests {
                 _ => None,
             };
             let live: Vec<Task> = live.iter().map(|id| Task { id: (*id).into(), title: "Long wait".into(), since: 5, ..Task::default() }).collect();
+            let live = word.map(|_| live.as_slice());
+            let (state, over) = turn_of(&record, || Some(transcript.borrow().clone()));
             let read = Report {
-                state: merge(Some(record_state(&record)), Some(status)),
+                state: merge(Some(state), Some(status)),
                 session: Some(file),
-                over: is_over(&record),
+                over,
                 tasks: tasks_left(&dir, &record),
                 ..Report::default()
             };
-            let report = read.settle(word.map(|w| (w, None)), &live);
+            let report = read.settle(word.map(|w| (w, None)), live);
             (report.state.unwrap(), report.tasks.len())
         };
         let (prompt, tool) = (event("UserPromptSubmit"), event("PostToolUse"));
@@ -1655,9 +1714,29 @@ mod tests {
         hooks.push(by_subagent("SubagentStop"));
         assert_eq!(settled(&hooks, Works, None, &[]), (rests.clone(), 0), "its result wakes the agent");
         // A teammate in a tab of its own is listed as long as it is in the team; nothing changes after later turns.
-        for live in [&["t1"][..], &[]] {
-            assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, works, live), (rests.clone(), 0));
+        assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, works, &["t1"]), (rests.clone(), 0));
+        assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, None, &[]), (rests.clone(), 0));
+        // One inside the lead's process is listed only while it works. After that, `working` is a turn its message leads.
+        assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, works, &[]), (busy.clone(), 0));
+        // For one in a tab of its own only the transcript tells such a turn. The next `Stop` ends it.
+        let message = |time: &str| format!("{{\"type\":\"user\",\"timestamp\":\"{time}\",\"message\":{{\"role\":\"user\",\"content\":\"Another Claude session sent a message:\\n<teammate-message teammate_id=\\\"tester\\\">\\ndone\"}}}}\n");
+        transcript.replace(message("2099-01-01T00:00:00.000Z"));
+        for word in [works, None] {
+            assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, word, &["t1"]), (busy.clone(), 0));
         }
+        transcript.borrow_mut().push_str("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]}}\n");
+        assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, works, &["t1"]), (rests.clone(), 0));
+        transcript.replace(message("2020-01-01T00:00:00.000Z"));
+        assert_eq!(settled(&turn(stop(&[("t1", "teammate")])), Works, works, &["t1"]), (rests.clone(), 0));
+        // Esc in the very turn that starts it, so that no `Stop` has named it yet.
+        let started = [prompt.clone(), tool.clone(), event("Interrupt")];
+        assert_eq!(settled(&started, Works, works, &["t7k0fh0d1"]), (rests.clone(), 0));
+        assert_eq!(settled(&started[..2], Works, works, &["t7k0fh0d1"]), (busy.clone(), 0), "no second row for it");
+        // An API error ends the turn, and the rest stays as it was.
+        let failed = [stop(&[("t1", "teammate")]), prompt.clone(), event("StopFailure")];
+        assert_eq!(settled(&failed, Works, works, &["t1"]), (rests.clone(), 0));
+        let failed = [stop(&[("a1", "subagent")]), prompt.clone(), event("StopFailure")];
+        assert_eq!(settled(&failed, Works, works, &["a1"]), (left.clone(), 1));
         assert_eq!(settled(&turn(stop(&[("t1", "teammate"), ("b1", "shell")])), Works, works, &["t1", "b1"]), (left.clone(), 1));
         // Esc while a subagent runs: neither the file nor OSC 7501 says anything.
         let mut hooks = turn(stop(&[("a1", "subagent")]));
@@ -1669,8 +1748,16 @@ mod tests {
         // A lost `Stop`.
         assert_eq!(settled(&[prompt.clone(), tool.clone()], Shell, works, &["b1"]), (left.clone(), 1));
         assert_eq!(settled(&[prompt.clone(), tool.clone()], Idle, None, &[]), (rests.clone(), 0));
-        // After the turn it compacts, or a hook of the user makes it go on.
-        assert_eq!(settled(&turn(stop(&[])), Works, works, &[]), (busy, 0));
+        // After the turn it compacts, or a hook of the user makes it go on, also while a command is left.
+        assert_eq!(settled(&turn(stop(&[])), Works, works, &[]), (busy.clone(), 0));
+        assert_eq!(settled(&turn(stop(&[("b1", "shell")])), Works, works, &["b1"]), (busy, 1));
+        // A dialog is no turn.
+        assert_eq!(settled(&turn(stop(&[("b1", "shell")])), Session::Other, works, &["b1"]), (left.clone(), 1));
+        // The process that resumes the session has none of the commands of the one before.
+        let mut hooks = turn(stop(&[("b1", "shell")]));
+        hooks.push(event("SessionStart"));
+        assert_eq!(settled(&hooks, Idle, None, &[]), (rests.clone(), 0));
+        assert_eq!(tasks_left(&dir, &hook_record(&dir, 81).unwrap()), []);
         // An idle reminder does not forget the command.
         let mut hooks = turn(stop(&[("b1", "shell")]));
         let mut reminder = event("Notification");
@@ -2063,7 +2150,7 @@ mod tests {
         );
         assert!(!last_turn_interrupted(&answered));
         // 설정 폴더 밖의 파일은 읽지 않는다.
-        assert!(!interrupted(Path::new("/etc/passwd")));
+        assert_eq!(transcript_tail(&serde_json::json!({"transcript": "/etc/passwd"})), None);
     }
 
     #[test]

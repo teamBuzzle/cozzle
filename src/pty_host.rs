@@ -580,7 +580,7 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
                 // An agent asks once, at its start. One that was killed before it left its state and its list here.
                 let old = lock(&s.status).take();
                 if old.is_some() {
-                    tell_status(s, json!({"t": "status", "state": "clear", "kind": null, "tasks": []}));
+                    tell_status(s, json!({"t": "status", "state": "clear", "kind": null, "tasks": null}));
                 }
                 let mut writer = lock(&s.writer);
                 let _ = writer.write_all(program_status::REPLY);
@@ -589,7 +589,7 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
             program_status::Event::Status { state, kind } => {
                 let mut status = lock(&s.status);
                 // The work goes on after a report about the session, but not after the agent.
-                let tasks = status.as_ref().filter(|_| !clear).map_or_else(|| json!([]), |old| old["tasks"].clone());
+                let tasks = status.as_ref().filter(|_| !clear).map_or(Value::Null, |old| old["tasks"].clone());
                 let message = json!({"t": "status", "state": state, "kind": kind, "tasks": tasks});
                 *status = Some(message.clone());
                 drop(status);
@@ -618,8 +618,12 @@ fn tell_status(s: &Session, message: Value) {
     }
 }
 
-/// Adds or removes one piece of background work in the list of a status message. False: nothing changed.
+/// Adds or removes one piece of background work in the list of a status message. False: nothing changed. The list is
+/// null until the first piece: an agent that lists none (Claude Code before 2.1.326) says nothing about its work.
 fn change_task(tasks: &mut Value, id: String, title: String, is_live: bool) -> bool {
+    if tasks.is_null() {
+        *tasks = json!([]);
+    }
     let Some(tasks) = tasks.as_array_mut() else {
         return false;
     };
@@ -832,7 +836,7 @@ fn working(s: &Session, now: Instant) -> bool {
             agent.deep == Some(crate::sessions::Agent::Claude)
                 || agent.hooks != crate::agent_cli::Hooks::None
         })
-        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).settle(None, &[]).state);
+        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).settle(None, None).state);
     let reported = if agent.deep.is_none() {
         agent_state::settle_stale(reported, seen.output, now)
     } else {
@@ -1118,7 +1122,7 @@ mod tests {
         assert!(lock(&s.status).is_none());
         program_status_events(&s, vec![status("clear")]);
         let (_, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "status"));
-        let want = json!({"t": "status", "state": "clear", "kind": null, "tasks": []});
+        let want = json!({"t": "status", "state": "clear", "kind": null, "tasks": null});
         assert_eq!(lock(&s.status).as_ref(), Some(&want));
         assert!(messages.contains(&want));
         assert!(!working(&s, Instant::now()), "a shell is no agent at work");
@@ -1127,7 +1131,7 @@ mod tests {
 
     #[test]
     fn the_list_of_background_work_has_each_once_and_an_end() {
-        let mut tasks = json!([]);
+        let mut tasks = Value::Null;
         let mut change = |id: &str, is_live| change_task(&mut tasks, id.to_owned(), "TG9uZw==".to_owned(), is_live);
         assert!(change("b1", true) && !change("b1", true), "its progress is no news");
         assert!(!change("b2", false) && change("b2", true));

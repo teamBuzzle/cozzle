@@ -1840,6 +1840,27 @@ mod tests {
         assert_eq!(state(&app, cx), State::Running);
     }
 
+    /// A teammate inside the lead's process goes on after the lead's turn; quitting would end it.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn quitting_asks_while_a_subagent_works_after_the_turn(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-quit");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, tab);
+        test_ui::shell_runs(tab, Some((std::process::id(), "claude")));
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, cx| !a.agent_tabs(cx).is_empty()));
+        let set = |app: &AppWindow, cx: &mut TestAppContext, state| {
+            app.act(cx, move |a, _, _| {
+                a.agent_states.clear();
+                a.sub.lists.insert(tab, (Default::default(), vec![agent("mate", None, state)]));
+            });
+            app.read(cx, |a, cx| a.exit_work(cx))
+        };
+        assert_eq!(set(&app, cx, State::Running), [tab]);
+        assert!(set(&app, cx, State::Done).is_empty());
+    }
+
     #[gpui_kit::test]
     fn close_finished_closes_no_teammate_that_works(cx: &mut TestAppContext) {
         let Some(_home) = crate::test_home::isolated(concat!(

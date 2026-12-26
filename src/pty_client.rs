@@ -52,8 +52,9 @@ static STATUS: Mutex<Option<HashMap<usize, (String, Option<String>)>>> = Mutex::
 /// Tab id → the background work its agent lists by OSC 7501. Only the host's own words, still as untrusted as output.
 static TASKS: Mutex<Option<HashMap<usize, Vec<Task>>>> = Mutex::new(None);
 
-pub fn program_tasks(tab: usize) -> Vec<Task> {
-    lock(&TASKS).as_ref().and_then(|all| all.get(&tab).cloned()).unwrap_or_default()
+/// None: the agent has listed nothing yet, or the host is older. Empty: all it listed has ended.
+pub fn program_tasks(tab: usize) -> Option<Vec<Task>> {
+    lock(&TASKS).as_ref()?.get(&tab).cloned()
 }
 
 fn task_of(v: &Value) -> Option<Task> {
@@ -84,8 +85,13 @@ pub fn set_test_prompt(tab: usize) {
 }
 
 fn set_status(tab: usize, v: Option<&Value>) {
-    let listed = v.and_then(|v| v["tasks"].as_array()).into_iter().flatten();
-    lock(&TASKS).get_or_insert_with(HashMap::new).insert(tab, listed.filter_map(task_of).collect());
+    let listed = v.and_then(|v| v["tasks"].as_array()).map(|all| all.iter().filter_map(task_of).collect());
+    let mut tasks = lock(&TASKS);
+    let tasks = tasks.get_or_insert_with(HashMap::new);
+    match listed {
+        Some(listed) => _ = tasks.insert(tab, listed),
+        None => _ = tasks.remove(&tab),
+    }
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
     match v.and_then(|v| v["state"].as_str()).filter(|s| *s != "clear") {
@@ -1047,12 +1053,14 @@ mod tests {
         let tab = 88_001;
         set_status(tab, Some(&json!({"state": "busy", "kind": "tool"})));
         assert_eq!(program_status(tab), Some(("busy".into(), Some("tool".into()))));
-        assert!(program_tasks(tab).is_empty(), "an older host sends no list");
+        assert_eq!(program_tasks(tab), None, "an older host sends no list");
+        set_status(tab, Some(&json!({"state": "working", "tasks": []})));
+        assert_eq!(program_tasks(tab), Some(Vec::new()), "all of it has ended");
         set_status(tab, Some(&json!({"state": "working", "tasks": [{"id": "b1", "title": "TG9uZyB3YWl0", "since": 5}, {"id": "b2"}]})));
-        let listed: Vec<_> = program_tasks(tab).into_iter().map(|t| (t.id, t.title, t.since)).collect();
+        let listed: Vec<_> = program_tasks(tab).unwrap().into_iter().map(|t| (t.id, t.title, t.since)).collect();
         assert_eq!(listed, [("b1".to_owned(), "Long wait".to_owned(), 5)]);
         set_status(tab, Some(&json!({"state": "idle"})));
-        assert!(program_tasks(tab).is_empty());
+        assert_eq!(program_tasks(tab), None);
         assert_eq!(program_status(tab), Some(("idle".into(), None)));
         set_status(tab, Some(&json!({"state": "clear"})));
         assert_eq!(program_status(tab), None);
