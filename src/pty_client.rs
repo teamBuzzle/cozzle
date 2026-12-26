@@ -555,10 +555,20 @@ fn taken_notice() -> String {
     format!("\x1b[?1049l\x1b[0m\x1b[999;1H\r\n{}", crate::i18n::tr("app.terminal.taken"))
 }
 
-/// Output for the engine. The first after `attached` is always the replay, even an empty one, and an older
-/// host leaves queries in it that the engine would answer again.
-fn shown(replay: &mut bool, output: Vec<u8>) -> Vec<u8> {
-    if std::mem::take(replay) { pty_proto::replayable(&output, false) } else { output }
+/// Output for the engine. The first `replay` frames after `attached` are the replay, and an older host
+/// leaves queries in it that the engine would answer again.
+fn shown(replay: &mut u64, output: Vec<u8>) -> Vec<u8> {
+    if *replay == 0 {
+        return output;
+    }
+    *replay -= 1;
+    pty_proto::replayable(&output, false)
+}
+
+/// How many frames of replay follow `attached`: the kept pictures, which older hosts do not have, and
+/// always one with the output, even an empty one.
+fn replay_frames(attached: &Value) -> u64 {
+    attached["pictures"].as_u64().unwrap_or(0) + 1
 }
 
 impl ByteSource for HostPty {
@@ -591,7 +601,8 @@ impl ByteSource for HostPty {
         };
         write_frame(&mut stream, &Frame::Json(first))?;
         let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
-        let mut attached = false;
+        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
+        let mut replay = 0;
         let id = loop {
             match read_frame(&mut stream)? {
                 Some(Frame::Json(v)) => match v["t"].as_str() {
@@ -601,7 +612,7 @@ impl ByteSource for HostPty {
                         }
                         shell_attached(self.tab, v["key"].as_str());
                         set_root(self.tab, &v);
-                        attached = true;
+                        replay = replay_frames(&v);
                         break self.attach;
                     }
                     Some("spawned") => {
@@ -625,8 +636,6 @@ impl ByteSource for HostPty {
             }
         };
         set_session(self.tab, id);
-        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
-        let mut replay = attached;
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
@@ -1139,9 +1148,15 @@ mod tests {
     #[test]
     fn only_the_replay_of_an_older_host_loses_its_queries() {
         let asks = b"hi\x1b[c".to_vec();
-        let mut replay = true;
+        let mut replay = replay_frames(&json!({"t": "attached"}));
         assert_eq!(shown(&mut replay, asks.clone()), b"hi");
         assert_eq!(shown(&mut replay, asks.clone()), asks, "live output is answered");
+        // Two frames of pictures come before the output.
+        let mut replay = replay_frames(&json!({"t": "attached", "pictures": 2}));
+        for _ in 0..3 {
+            assert_eq!(shown(&mut replay, asks.clone()), b"hi");
+        }
+        assert_eq!(shown(&mut replay, asks.clone()), asks);
     }
 
     #[test]

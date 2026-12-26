@@ -150,8 +150,8 @@ Claude Code draws small pictures in its fullscreen conversation, and cozzle term
 
 | What Claude Code has | What you see |
 |---|---|
-| An image you attached | A small picture (2.1.346 and later) |
-| An image file it read | A small picture (2.1.346 and later). At most three when it reads many at once |
+| An image you attached | A small picture (2.1.353 and later) |
+| An image file it read | A small picture (2.1.353 and later). At most three when it reads many at once |
 | An `Image` from a mod, a plugin that adds to Claude Code's own screen | The picture |
 | An image or a path in its answer | The path as text. [Rest the pointer on it](Terminal.md#see-an-image-by-its-path) to see the image |
 

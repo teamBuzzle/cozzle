@@ -43,6 +43,12 @@ impl Picture {
         self.size += command.len();
     }
 
+    fn unplace(&mut self, placement: &[u8]) {
+        if let Some(at) = self.placements.iter().position(|(id, _)| id == placement) {
+            self.size -= self.placements.remove(at).1.len();
+        }
+    }
+
     fn commands(&self) -> impl Iterator<Item = &Vec<u8>> {
         self.parts.iter().chain(self.placements.iter().map(|(_, command)| command))
     }
@@ -106,19 +112,28 @@ impl KeptPictures {
                 self.coming = Some(Picture::new(id.to_vec(), command));
                 self.finish(is_last);
             }
-            (None, _) => {
+            (None, id) if self.coming.as_ref().is_some_and(|coming| id.is_none_or(|id| coming.id == id)) => {
                 if let Some(coming) = &mut self.coming {
                     coming.add_part(command);
-                    self.finish(is_last);
                 }
+                self.finish(is_last);
+            }
+            // The same id with other data, not placed with characters. Without `a` it is `t`.
+            (None | Some(b"t" | b"T"), id) => {
+                self.coming = None;
+                self.whole.retain(|kept| Some(kept.id.as_slice()) != id);
             }
             (Some(b"p"), Some(id)) => {
                 if let Some(kept) = self.whole.iter_mut().find(|kept| kept.id == id) {
                     kept.place(value(b"p").unwrap_or_default(), command);
                 }
             }
-            (Some(b"d"), Some(id)) => self.whole.retain(|kept| kept.id != id),
-            (Some(b"d"), None) => self.whole.clear(),
+            // Other deletes choose what is drawn on the screen, never pictures placed with characters.
+            (Some(b"d"), Some(id)) if matches!(value(b"d"), Some(b"i" | b"I")) => match value(b"p") {
+                Some(placement) => self.whole.iter_mut().filter(|kept| kept.id == id).for_each(|k| k.unplace(placement)),
+                None => self.whole.retain(|kept| kept.id != id),
+            },
+            (Some(b"d"), _) => {}
             _ => self.coming = None,
         }
         self.drop_oldest();
@@ -184,7 +199,18 @@ mod tests {
             kept(b"\x1b_Ga=T,U=1,i=1;A\x1b\\\x1b_Ga=d,d=I,i=1,q=2\x1b\\"),
             ""
         );
-        assert_eq!(kept(b"\x1b_Ga=T,U=1,i=1;A\x1b\\\x1b_Ga=d\x1b\\"), "");
+        // A delete of what is drawn on the screen leaves pictures placed with characters, as the engine does.
+        for screen in ["a=d", "a=d,d=A", "a=d,d=a,i=1", "a=d,d=Z,z=1"] {
+            assert_eq!(kept(format!("\x1b_Ga=T,U=1,i=1;A\x1b\\\x1b_G{screen}\x1b\\").as_bytes()), "^_Ga=T,U=1,i=1;A^\\");
+        }
+        let placed = "\x1b_Ga=T,U=1,i=1;A\x1b\\\x1b_Ga=p,U=1,i=1,p=1\x1b\\\x1b_Ga=p,U=1,i=1,p=2\x1b\\";
+        let left = kept(format!("{placed}\x1b_Ga=d,d=i,i=1,p=1\x1b\\").as_bytes());
+        assert_eq!(left, "^_Ga=T,U=1,i=1;A^\\^_Ga=p,U=1,i=1,p=2^\\");
+        // The id with another picture that is not placed with characters.
+        for again in ["a=t,i=1", "a=T,i=1", "i=1"] {
+            assert_eq!(kept(format!("{placed}\x1b_G{again};B\x1b\\").as_bytes()), "", "{again}");
+        }
+        assert_ne!(kept(format!("{placed}\x1b_Ga=q,i=1;B\x1b\\").as_bytes()), "", "only a question");
         // Drawn where the cursor is: again at another time, it would show in the wrong place.
         assert_eq!(kept(b"\x1b_Ga=T,i=1,m=1;A\x1b\\\x1b_Gm=0;B\x1b\\"), "");
     }

@@ -570,6 +570,7 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
 /// its own variables say that images work here: one for mods, one for the conversation.
 /// Every agent in `agent_cli` gets a wrapper, as far as `shell`, the one this tab runs, takes the name.
+/// The variables are a line of their own: macOS drops what a typed line has over 1024 bytes, its end too.
 fn agent_functions(shell: &str) -> String {
     let Some(wrappers) = crate::agent_cli::shell_functions(shell) else {
         return String::new();
@@ -577,8 +578,16 @@ fn agent_functions(shell: &str) -> String {
     format!(
         "{}{}{wrappers} clear\n",
         " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" CLAUDE_CODE_IMAGE_THUMBNAILS=\"${CLAUDE_CODE_IMAGE_THUMBNAILS:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" CLAUDE_CODE_IMAGE_THUMBNAILS=\"${CLAUDE_CODE_IMAGE_THUMBNAILS:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1\n",
     )
+}
+
+/// `functions` that show the old screen in `file` after their `clear`, and delete the file. The path is
+/// typed once, in a variable the wrappers use anyway, to keep the line short.
+fn with_old_screen(functions: &str, file: &str) -> String {
+    let quoted = file.replace('\'', r"'\''");
+    let functions = functions.trim_end_matches(" clear\n");
+    format!("{functions} __cz='{quoted}'; clear; cat -- \"$__cz\"; rm -f -- \"$__cz\"\n")
 }
 
 /// 터미널에서 도는 에이전트의 앞 프로세스 번호와 작업 폴더.
@@ -2229,7 +2238,10 @@ impl CozzleApp {
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
-                        this.cache_ends = cache_ends;
+                        if this.cache_ends != cache_ends {
+                            this.cache_ends = cache_ends;
+                            cx.notify();
+                        }
                         usage::keep_known_limits(&this.usage, &mut loaded, unix_now());
                         if this.usage != loaded {
                             this.usage = loaded;
@@ -5058,9 +5070,7 @@ impl CozzleApp {
                 // 함수 정의를 지우는 clear 뒤에 옛 화면을 보이고 파일은 바로 지운다.
                 Some(file) => {
                     replay_file = Some(PathBuf::from(&file));
-                    let quoted = format!("'{}'", file.replace('\'', r"'\''"));
-                    input.push_str(functions.trim_end_matches(" clear\n"));
-                    input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
+                    input.push_str(&with_old_screen(&functions, &file));
                 }
                 None => input.push_str(&functions),
             }
@@ -11089,6 +11099,24 @@ mod tests {
             super::workspace_close_detail(3, 1),
             "탭 3개가 닫혀요. 그중 1개에서 도는 프로그램도 멈춰요."
         );
+    }
+
+    /// macOS keeps 1024 bytes of a typed line and drops the rest, so a longer one never runs.
+    #[test]
+    fn no_line_typed_into_a_new_shell_is_too_long() {
+        const LIMIT: usize = 1024 - 100;
+        let file = format!("/Users/{}/Library/Caches/cozzle/{}.txt", "long-name".repeat(14), "f".repeat(40));
+        for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "/bin/dash"] {
+            let functions = super::agent_functions(shell);
+            let restored = super::with_old_screen(&functions, &file);
+            assert!(restored.ends_with("; rm -f -- \"$__cz\"\n") && functions.ends_with(" clear\n"), "{shell}");
+            for line in functions.lines().chain(restored.lines()) {
+                assert!(line.len() < LIMIT, "{shell}: {} bytes: {line}", line.len());
+                // Shells that leave such lines out of their history leave out each of them.
+                assert!(line.starts_with(' '), "{line}");
+            }
+        }
+        assert!(super::with_old_screen(" clear\n", "/it's").contains(r"__cz='/it'\''s';"));
     }
 
     #[test]

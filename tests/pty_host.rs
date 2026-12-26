@@ -552,9 +552,14 @@ fn a_picture_outlives_the_output_it_came_with() {
     let mut b = connect(&dir, &token);
     json_reply(&mut b, "welcome");
     write_frame(&mut b, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80}))).unwrap();
+    let pictures = json_reply(&mut b, "attached")["pictures"].as_u64().unwrap();
+    assert!(pictures > 1, "they do not fit one frame");
     let replay = output_until(&mut b, "a=T,U=1");
     assert!(replay.starts_with("\x1b_Ga=T,U=1,i=7,"), "{:?}", replay.get(..80));
-    output_until(&mut b, "xxxx");
+    for _ in 1..pictures {
+        assert!(output_until(&mut b, "\x1b_G").starts_with("\x1b_G"));
+    }
+    assert!(!output_until(&mut b, "xxxx").contains("\x1b_Ga="), "the output comes right after them");
     write_frame(&mut b, &Frame::Json(json!({"t": "kill"}))).unwrap();
     json_reply(&mut b, "exit");
     let _ = std::fs::remove_dir_all(&root);

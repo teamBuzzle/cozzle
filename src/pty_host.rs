@@ -517,10 +517,6 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                         .and_then(|id| lock(&host.sessions).get(&id).cloned());
                     match found {
                         Some(s) => {
-                            send(
-                                &conn,
-                                &Frame::Json(json!({"t": "attached", "pid": s.pid, "key": s.tab_key})),
-                            );
                             let turn = attach(&s, &conn, &m, true);
                             session = Some((s, turn));
                         }
@@ -608,10 +604,12 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
         all.extend_from_slice(b);
         if replay {
             let is_cut = all.len() == RING;
-            if is_cut {
-                for piece in out.pictures.replay() {
-                    send(conn, &Frame::Data(replayable(&piece, false)));
-                }
+            let pictures = if is_cut { out.pictures.replay() } else { Vec::new() };
+            // The app filters the replay again, so it has to know how many frames that is.
+            let attached = json!({"t": "attached", "pid": s.pid, "key": s.tab_key, "pictures": pictures.len()});
+            send(conn, &Frame::Json(attached));
+            for piece in pictures {
+                send(conn, &Frame::Data(replayable(&piece, false)));
             }
             send(conn, &Frame::Data(replayable(&all, is_cut)));
             if let Some(fg) = lock(&s.fg).as_ref() {

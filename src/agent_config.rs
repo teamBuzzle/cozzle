@@ -303,17 +303,17 @@ enum AgentsMd {
 /// the user's settings only; a project can only turn the plugin off.
 fn agents_md(root: &Path, dirs: Option<&UserDirs>) -> AgentsMd {
     let Some(dirs) = dirs else { return AgentsMd::Instead };
-    let own: Vec<Value> =
-        dirs.managed.iter().chain([&dirs.claude.join("settings.json")]).filter_map(|path| read_json(path)).collect();
-    let project = ["settings.json", "settings.local.json"].map(|name| read_json(&root.join(".claude").join(name)));
-    let is_off = own
-        .iter()
-        .chain(project.iter().flatten())
-        .any(|settings| AGENTS_MD_PLUGINS.iter().any(|id| settings["enabledPlugins"][id] == Value::Bool(false)));
-    if dirs.is_claude_old || is_off {
+    // The first that says something counts. Of the administrator's files that is the last.
+    let managed: Vec<Value> = dirs.managed.iter().rev().filter_map(|path| read_json(path)).collect();
+    let project = ["settings.local.json", "settings.json"].map(|name| read_json(&root.join(".claude").join(name)));
+    let user = read_json(&dirs.claude.join("settings.json"));
+    let is_on = managed.iter().chain(project.iter().flatten()).chain(&user).find_map(|settings| {
+        AGENTS_MD_PLUGINS.iter().find_map(|id| settings["enabledPlugins"][id].as_bool())
+    });
+    if dirs.is_claude_old || is_on == Some(false) {
         return AgentsMd::Never;
     }
-    let choice = own.iter().find_map(|settings| {
+    let choice = managed.iter().chain(&user).find_map(|settings| {
         AGENTS_MD_PLUGINS
             .iter()
             .find_map(|id| settings["pluginConfigs"][id]["options"]["instructionFiles"].as_str())
@@ -1538,6 +1538,11 @@ mod tests {
         assert_eq!(read(&plain).len(), 5, "api/AGENTS.md too");
         write(root.join(".claude/settings.json"), r#"{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}"#);
         assert!(read(&plain).is_empty());
+        // The administrator's files come before the project's, and the last of them first.
+        let managed = ["managed-settings.json", "managed-settings.d/20.json"].map(|name| base.join(name));
+        write(managed[0].clone(), r#"{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}"#);
+        write(managed[1].clone(), r#"{"enabledPlugins":{"cc-plugin-agents-md@builtin":true}}"#);
+        assert_eq!(read(&UserDirs { managed: managed.to_vec(), ..UserDirs::plain(&home) }).len(), 5);
         fs::remove_file(root.join(".claude/settings.json")).unwrap();
         fs::remove_file(&settings).unwrap();
 
