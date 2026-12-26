@@ -51,7 +51,7 @@ pub(super) struct Subagents {
     /// 보기 탭 id → 진행.
     logs: HashMap<usize, Log>,
     /// Tabs where a subagent is being opened in the terminal (`subagent_panel`).
-    pub(super) opening: HashSet<usize>,
+    pub(super) opening: HashMap<usize, super::subagent_panel::Opening>,
 }
 
 impl Subagents {
@@ -291,7 +291,7 @@ impl CozzleApp {
     }
 
     /// The agent process of the tab that started the subagent with this record.
-    fn leader_of(&self, path: &Path) -> Option<subagents::Leader> {
+    pub(super) fn leader_of(&self, path: &Path) -> Option<subagents::Leader> {
         let (tab, _) = self
             .sub
             .lists
@@ -365,6 +365,12 @@ impl CozzleApp {
         if changed {
             cx.notify();
         }
+    }
+
+    /// The list of tab `tab` as the watcher gives it.
+    #[cfg(test)]
+    pub(super) fn show_list(&mut self, tab: usize, session: PathBuf, agents: Vec<Subagent>, leader: SystemTime, cx: &mut Context<Self>) {
+        self.apply_subagents(Some(vec![(tab, Some((session, agents)), Some(leader))]), Vec::new(), cx);
     }
 
     fn log_for(&mut self, tab: usize, cx: &mut App) -> &mut Log {
@@ -678,7 +684,7 @@ impl CozzleApp {
     /// Shows a subagent in a tab of its own, open or new. A new tab joins the sub-workspace of its leader and
     /// shows in the pane beside it (`show_beside`). A teammate in a tmux window gets a terminal tab attached to
     /// that window, the others a progress tab.
-    fn open_agent_tab(
+    pub(super) fn open_agent_tab(
         &mut self,
         workspace: usize,
         agent: &Subagent,

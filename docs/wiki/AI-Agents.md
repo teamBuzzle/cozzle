@@ -100,7 +100,7 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 - A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
 - Click the list header to collapse or expand the list. The header shows the count and how many are working.
-- Click a running Claude Code subagent to open it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
+- Click a running Claude Code subagent to go to it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
 - Click any other row to show its log or its tmux pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
 
@@ -108,22 +108,28 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 While a Claude Code subagent works, you can open its conversation in the terminal of the agent that started it and send it messages.
 
-1. Click the subagent's row in the sidebar. cozzle goes to the agent's terminal and opens the subagent there. Its name appears above the message box.
-2. Type your message and press Enter. It goes to this subagent.
-3. To go back, press ↑ or ↓ until **main** is selected in the list below the message box, then press Enter.
+1. Click the subagent's row in the sidebar. cozzle goes to the agent's terminal and selects the subagent in the list below the message box.
+2. Press Enter to open it. Its name appears above the message box.
+3. Type your message and press Enter. It goes to this subagent.
+4. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
 
-cozzle opens it with Claude Code's own keys (↓ and Enter). It reads the screen before each key and stops when it isn't sure. Then it only shows the terminal, with one line that says what to do:
+In a session that runs without permission prompts, cozzle presses the first Enter for you. It knows such a session the same way as for [allowing requests at once](#skip-cozzles-cards-in-that-mode), and it leaves Enter to you when your settings ask about some tools in every mode. In every other session a permission request could appear at that moment, and a late Enter would approve it.
+
+cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
 
 | Line | Why | What to do |
 |---|---|---|
+| **Press Enter to open it** | The subagent is selected. For one that another subagent started, its parent is | Press Enter. After opening a parent, click the row again |
 | **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
 | **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
-| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle never picks one | Check the selected line, then answer |
-| **Pick it with ↓ below the message box, then press Enter** | cozzle can't find the row, two subagents have the same name, or you typed meanwhile | Press ↓ until the subagent is selected, then press Enter |
+| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle moves it back when it can | Check the selected line, then answer |
+| **Something came up as cozzle pressed Enter. Check what just ran** | The screen changed at the same moment as cozzle's Enter, so something else may have got it | Look at the last lines in the terminal |
+| **Pick it with ↓ below the message box, then press Enter** | Two subagents have the same name, the list changed, or you pressed a key meanwhile | Press ↓ until the subagent is selected, then press Enter |
 
 - In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.
-- A subagent that another one started opens through its parent.
-- A finished subagent, and one of Codex or another agent, shows its [log](#subagent-view) instead.
+- Click another row while cozzle is still on its way, and it goes to that one instead.
+- For about a second, `cozzle tab send` can't type into that terminal.
+- A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead. So does one that Claude Code doesn't list.
 - Checked with Claude Code 2.1.295 to 2.1.358.[^subagents]
 
 ### Subagent view

@@ -264,7 +264,15 @@ impl CozzleApp {
     /// say whether it does.
     pub(super) fn no_team_keys(&self, tab: usize, cx: &App) -> Option<String> {
         let unknown = self.agent_in(tab, cx).is_some() && !self.agent_state_known(tab);
-        (unknown || self.awaits_user(tab, cx)).then(|| waits(tab))
+        unknown.then(|| waits(tab)).or_else(|| self.no_input(tab, cx))
+    }
+
+    /// Why no command may type into tab `tab` now: it waits for the user, or cozzle itself presses keys there.
+    fn no_input(&self, tab: usize, cx: &App) -> Option<String> {
+        if self.sub.opening.contains_key(&tab) {
+            return Some(format!("cozzle is opening a subagent in tab {tab}; nothing was typed, try again in a few seconds"));
+        }
+        self.awaits_user(tab, cx).then(|| waits(tab))
     }
 
     /// The agent running in tab `tab`, by id.
@@ -410,8 +418,8 @@ impl CozzleApp {
                 kind_name(tab.kind)
             )));
         }
-        if self.awaits_user(target, cx) {
-            return Answer::Now(Err(waits(target)));
+        if let Some(error) = self.no_input(target, cx) {
+            return Answer::Now(Err(error));
         }
         // Grants, the card's agent name and the audit tab come only from a verified caller.
         let caller_id = self.caller_id(me);
@@ -449,8 +457,8 @@ impl CozzleApp {
         caller_id: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        if self.awaits_user(target, cx) {
-            return Err(waits(target));
+        if let Some(error) = self.no_input(target, cx) {
+            return Err(error);
         }
         let terminal = self
             .find_tab(target)

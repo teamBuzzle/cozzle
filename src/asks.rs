@@ -879,6 +879,10 @@ impl CozzleApp {
         if !self.answerable(asked) || (choice != Choice::Deny && !may_approve(&asked.ask, on)) {
             return;
         }
+        // Its key would mix with the ones of `subagent_panel`, which stops within a second.
+        if !asked.ask.background && asked.tab.is_some_and(|tab| self.sub.opening.contains_key(&tab)) {
+            return;
+        }
         let pending = &self.asks[at];
         let by_mode = matches!(on, Surface::Mode);
         let answer = match &choice {
@@ -2191,7 +2195,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod ui_tests {
+pub(in crate::app) mod ui_tests {
     use gpui_kit::TestAppContext;
     use serde_json::{Value, json};
 
@@ -2893,7 +2897,7 @@ mod ui_tests {
     }
 
     /// Requests that the mode of the agent answers (`ByMode`).
-    mod by_mode {
+    pub(in crate::app) mod by_mode {
         use std::path::Path;
 
         use super::super::ByMode;
@@ -2907,7 +2911,7 @@ mod ui_tests {
         const BYPASS: &str = "bypassPermissions";
 
         /// A program that runs as the Claude Code in front of a tab, with the records of a session. It ends with the test.
-        struct Claude(std::process::Child);
+        pub(in crate::app) struct Claude(std::process::Child);
 
         impl Drop for Claude {
             fn drop(&mut self) {
@@ -2918,7 +2922,14 @@ mod ui_tests {
 
         impl Claude {
             /// Started with `flag`, in `mode` since. `home` is the test's own (`test_home`).
-            fn start(app: &AppWindow, cx: &mut TestAppContext, tab: usize, home: &Path, flag: &str, mode: &str) -> Self {
+            pub(in crate::app) fn start(
+                app: &AppWindow,
+                cx: &mut TestAppContext,
+                tab: usize,
+                home: &Path,
+                flag: &str,
+                mode: &str,
+            ) -> Self {
                 let words: &[&str] = if cfg!(windows) { &["cmd", "/d", "/k", "rem"] } else { &["sh", "-c", "read line"] };
                 let mut command = std::process::Command::new(words[0]);
                 command.args(&words[1..]).args(["claude", flag]).stdin(std::process::Stdio::piped());

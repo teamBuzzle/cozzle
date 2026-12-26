@@ -34,6 +34,12 @@ pub fn skips_prompts(agent: &str, pid: u32) -> bool {
     }
 }
 
+/// Whether `agent` running as `pid` does not even ask what Claude Code asks in every mode (`asks_in_every_mode`).
+pub fn never_asks(agent: &str, pid: u32) -> bool {
+    let asks: Says = |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings);
+    agent == crate::agent_cli::CLAUDE && claude_session(pid).is_some_and(|session| session_skips(pid, &session, asks))
+}
+
 /// Whether the tool request `ask`, sent while `agent` ran as `pid` in front of its terminal, is allowed without a card.
 /// Claude Code asks about some tools in every mode. While it runs without permission prompts that only adds a click,
 /// unless the user has to decide (`needs_user`) or their settings say to ask. Any program in the terminal can send a

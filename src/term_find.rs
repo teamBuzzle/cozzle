@@ -304,7 +304,8 @@ pub(super) async fn end_screen(terminal: &Entity<TerminalState>, is_hidden: bool
     if frame.scroll.at_bottom() { End::Text(frame.text()) } else { End::Unknown }
 }
 
-/// The end of a terminal the user looks at, once a frame newer than this call is `ready`. None: none was in time.
+/// The end of a terminal the user looks at, in a frame newer than this call: the first one that is `ready`, or the
+/// last one when none is in time. None: no new frame at all.
 pub(super) async fn end_frame(
     terminal: &Entity<TerminalState>,
     cx: &mut AsyncApp,
@@ -314,9 +315,9 @@ pub(super) async fn end_frame(
     let _turn = turn.lock().await;
     let revision = terminal.read_with(cx, |s, _| s.frame().revision);
     terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Bottom, cx));
-    let is_ready = |f: &TerminalFrame| f.revision != revision && f.scroll.at_bottom() && ready(f);
-    let frame = wait_frame(terminal, true, cx, is_ready).await;
-    is_ready(&frame).then_some(frame)
+    let is_new = |f: &TerminalFrame| f.revision != revision && f.scroll.at_bottom();
+    let frame = wait_frame(terminal, true, cx, |f| is_new(f) && ready(f)).await;
+    is_new(&frame).then_some(frame)
 }
 
 /// The last `lines` of `rows` once trailing spaces and the empty rows at the end are gone.

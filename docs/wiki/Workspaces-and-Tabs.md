@@ -184,7 +184,7 @@ A repository can hold at most 8 worktrees from these runs at once; close finishe
 | Browser | `⇧⌘B`, new tab menu | The operating system's web view. See [Browser](Browser.md) |
 | Git graph | `⇧⌘H`, new tab menu | Commit graph and details. See [Git graph](Git-Graph.md) |
 | Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
-| Subagent view | Right-click a row in a tab's subagent list in the sidebar → **View Log**. A click opens it too, except for a running Claude Code subagent, which opens in its agent's terminal | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
+| Subagent view | Right-click a row in a tab's subagent list in the sidebar → **View Log**. A click opens it too, except for a running Claude Code subagent, which takes you to its agent's terminal | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
 
 To open a new tab, click **New tab** in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
 
