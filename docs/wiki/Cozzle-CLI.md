@@ -173,7 +173,20 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null. `sub` is the tab's sub-workspace, or null; it's there only while a workspace has one. `lead` is the tab of the agent whose agent team the tab is a teammate in, or null; it's there only while a teammate tab is open. `cache` is `cold` when the [prompt cache](AI-Agents.md#usage-and-context-display) of the tab's Claude Code expired, so that its next message uses more, or null; it's there only while a tab has one that expired.
+Tab fields in `tab list` and `status`:
+
+| Field | Value | There |
+|---|---|---|
+| `id` | Tab id | Always |
+| `workspace` | Workspace number, from 1 | Always |
+| `kind` | `terminal`, `browser`, `graph`, `editor`, `subagent` | Always |
+| `title`, `cwd`, `active` | Title, working folder, whether it is the active tab | Always |
+| `visible` | `main`: shown in the pane the user types in<br>`split`: shown in another pane<br>`hidden`: not shown | Always |
+| `pane` | Pane number in reading order, from 1. Null when the view isn't split | Always |
+| `owner` | Id of the agent terminal tab that last opened or used the tab through `cozzle`, or null | Always |
+| `sub` | The tab's sub-workspace, or null | While a workspace has a sub-workspace |
+| `lead` | Tab of the agent whose agent team the tab is a teammate in, or null | While a teammate tab is open |
+| `cache` | `cold`: the [prompt cache](AI-Agents.md#usage-and-context-display) of the tab's Claude Code expired, so its next message uses more. Otherwise null | While a tab has one that expired |
 
 ## Workspaces
 
