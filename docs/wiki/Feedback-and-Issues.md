@@ -97,7 +97,14 @@ cozzle keeps the last 200 inputs of each tab in memory only, and writes the file
 
 ## Korean does not appear in a terminal (macOS)
 
-If Korean vanishes as you type it in a terminal while English letters arrive, attach `input-method.txt` from the folder above to your bug report. cozzle adds a line to that file when several letters in a row don't reach the terminal, when it takes the keyboard back from a web page or because nothing in the window has it, or when the input source changes while you are in a terminal. It adds at most one line of each kind a minute. The line holds the time, what happened, which view gets the keys, and the selected input source. It never holds the letters or any text. `cozzle tab status <id>` shows the same state at that moment.
+If Korean vanishes as you type it in a terminal while English letters arrive, attach `input-method.txt` from the folder above to your bug report. cozzle adds a line to that file, at most one of each kind a minute, when:
+
+- several letters in a row don't reach the terminal
+- it takes the keyboard back from a web page
+- it takes the keyboard back because nothing in the window had it
+- the input source changes while you're in a terminal
+
+The line holds the time, what happened, which view gets the keys, and the selected input source. It never holds the letters or any text. `cozzle tab status <id>` shows the same state at that moment.
 
 ## Security problems
 

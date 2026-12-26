@@ -109,7 +109,21 @@ Each release is built by the release workflow from a tagged commit on macOS, Lin
 
 ### Reproducible builds
 
-A release can be rebuilt from its tagged source to the same bytes. The release workflow builds with [`scripts/build-release.sh`](../../scripts/build-release.sh), which rewrites the absolute paths that would otherwise end up in the binaries (the checkout, the cargo home and the target directory become `/cozzle`, `/cargo` and `/target`, both for Rust and for the C code that build scripts compile), writes the version of the release tag on the checked-out commit into `Cargo.toml` and `Cargo.lock` ([`scripts/set-version.sh`](../../scripts/set-version.sh); main keeps an older placeholder version), sets `SOURCE_DATE_EPOCH` to the commit time and, on macOS, links without debug notes so the binary's UUID does not depend on where the libraries were built. It also fixes the seed (`CONST_RANDOM_SEED`) that `const-random` uses for the hash keys ahash draws at compile time on Linux, and on Linux it runs Zig, which builds the Ghostty terminal library there, on one CPU ([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)): Zig numbers anonymous constants in the order its threads create them, so with several CPUs the symbol names changed from build to build. The release profile has no debug information, and the archives are packed the same way every time: the Linux `.tar.gz` with sorted entries, owner 0, the commit time and no gzip name or time; the macOS `.zip` files with sorted entries, no extra fields and every file dated at the commit time.[^release]
+A release can be rebuilt from its tagged source to the same bytes. The release workflow builds with [`scripts/build-release.sh`](../../scripts/build-release.sh). The script:[^release]
+
+1. Replaces the absolute paths that would otherwise end up in the binaries: the checkout, the cargo home and the target directory become `/cozzle`, `/cargo` and `/target`. This covers Rust and the C code that build scripts compile.
+2. Writes the version of the release tag on the checked-out commit into `Cargo.toml` and `Cargo.lock` ([`scripts/set-version.sh`](../../scripts/set-version.sh)). main keeps an older placeholder version.
+3. Sets `SOURCE_DATE_EPOCH` to the commit time.
+4. On macOS, links without debug notes, so the binary's UUID doesn't depend on where the libraries were built.
+5. On Linux, fixes the seed (`CONST_RANDOM_SEED`) that `const-random` uses for the hash keys ahash draws at compile time.
+6. On Linux, runs Zig, which builds the Ghostty terminal library there, on one CPU ([`scripts/zig-one-cpu.sh`](../../scripts/zig-one-cpu.sh)). Zig numbers anonymous constants in the order its threads create them, so with several CPUs the symbol names changed from build to build.
+
+The release profile has no debug information, and the archives are packed the same way every time.
+
+| Archive | How it is packed |
+|---|---|
+| Linux `.tar.gz` | Sorted entries, owner 0, the commit time, no gzip name or time |
+| macOS `.zip` | Sorted entries, no extra fields, every file dated at the commit time |
 
 CI checks it: the reproducible job builds `cozzle`, `cozzle-cli` and the container hook twice from a clean target directory and fails if any SHA-256 differs. On macOS the two builds run from copies of the checkout in two different directories with separate cargo homes. On Linux the two builds use the same checkout path and cargo home, which is how the release builds; a local check from another checkout path gave the same bytes too. Two cold release builds take long, so the job runs on every push to `main`, weekly and by hand, not on every pull request.[^ci]
 
