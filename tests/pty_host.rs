@@ -525,7 +525,7 @@ fn cli_path() -> PathBuf {
 }
 
 /// Claude Code sends a picture once. An app that reattaches gets it, also when more output came since
-/// than the host keeps.
+/// than the host keeps, and when the pictures are larger than one frame.
 #[cfg(unix)]
 #[test]
 fn a_picture_outlives_the_output_it_came_with() {
@@ -535,7 +535,7 @@ fn a_picture_outlives_the_output_it_came_with() {
     json_reply(&mut a, "welcome");
     // The end of the output is seen by a file: an app that reads slower than the shell writes is let go.
     let done = root.join("done");
-    let script = r#"printf '\033_Ga=T,U=1,q=2,i=7,c=2,r=1,f=24,s=1,v=1;AAAA\033\\'; head -c 2200000 /dev/zero | tr '\0' x; : > "$DONE"; read line"#;
+    let script = r#"printf '\033_Ga=T,U=1,q=2,i=7,c=2,r=1,f=24,s=1,v=1;AAAA\033\\'; part=$(head -c 4096 /dev/zero | tr '\0' A); printf '\033_Ga=T,U=1,i=8,m=1;\033\\'; i=0; while [ $i -lt 1200 ]; do printf '\033_Gm=1;%s\033\\' $part; i=$((i+1)); done; printf '\033_Gm=0;\033\\'; head -c 2200000 /dev/zero | tr '\0' x; : > "$DONE"; read line"#;
     let mut spawn = echo_shell();
     spawn["t"] = "spawn".into();
     spawn["program"] = "/bin/sh".into();
@@ -554,6 +554,7 @@ fn a_picture_outlives_the_output_it_came_with() {
     write_frame(&mut b, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80}))).unwrap();
     let replay = output_until(&mut b, "a=T,U=1");
     assert!(replay.starts_with("\x1b_Ga=T,U=1,i=7,"), "{:?}", replay.get(..80));
+    output_until(&mut b, "xxxx");
     write_frame(&mut b, &Frame::Json(json!({"t": "kill"}))).unwrap();
     json_reply(&mut b, "exit");
     let _ = std::fs::remove_dir_all(&root);

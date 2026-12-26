@@ -609,7 +609,9 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
         if replay {
             let is_cut = all.len() == RING;
             if is_cut {
-                send(conn, &Frame::Data(replayable(&out.pictures.replay(), false)));
+                for piece in out.pictures.replay() {
+                    send(conn, &Frame::Data(replayable(&piece, false)));
+                }
             }
             send(conn, &Frame::Data(replayable(&all, is_cut)));
             if let Some(fg) = lock(&s.fg).as_ref() {

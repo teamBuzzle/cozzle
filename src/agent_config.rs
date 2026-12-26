@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
@@ -329,7 +329,23 @@ fn agents_md(root: &Path, dirs: Option<&UserDirs>) -> AgentsMd {
 // ponytail: an import inside a code block counts too, which Claude Code skips; imports of imports do not.
 fn imports(from: &Path, to: &Path) -> bool {
     let (Some(text), Some(folder)) = (read_text(from), from.parent()) else { return false };
-    text.split_whitespace().filter_map(|word| word.strip_prefix('@')).any(|path| is_same_file(&folder.join(path), to))
+    text.split_whitespace().filter_map(|word| word.strip_prefix('@')).any(|path| tidy(&folder.join(path)) == to)
+}
+
+/// `path` without `.` and `..`, from its text alone: a repository can name any path, also one on another
+/// computer, and looking at it would connect there.
+fn tidy(path: &Path) -> PathBuf {
+    let mut tidy = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                tidy.pop();
+            }
+            other => tidy.push(other),
+        }
+    }
+    tidy
 }
 
 fn is_same_file(a: &Path, b: &Path) -> bool {
@@ -1530,6 +1546,27 @@ mod tests {
         assert!(read(&plain).is_empty());
         write(root.join("CLAUDE.md"), "See `@web/AGENTS.md`.\n@AGENTS.md\n");
         assert_eq!(read(&plain), ["AGENTS.md"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// The target does not exist, and one path reaches it only through a link: neither is looked up.
+    #[test]
+    fn an_import_is_told_from_its_text() {
+        let base = temp("import");
+        let from = base.join("shop/.claude/CLAUDE.md");
+        let imports = |text: &str| {
+            write(from.clone(), text);
+            super::imports(&from, &base.join("shop/AGENTS.md"))
+        };
+        assert!(imports("Rules: @../AGENTS.md"));
+        assert!(imports("@.././web/../AGENTS.md"));
+        assert!(imports(&format!("@{}", base.join("shop/AGENTS.md").display())));
+        write(base.join("shop/AGENTS.md"), "# Rules");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("shop"), base.join("link")).unwrap();
+        for other in ["@../../link/AGENTS.md", r"@\\host\share\AGENTS.md", "@//host/share/AGENTS.md", "../AGENTS.md"] {
+            assert!(!imports(other), "{other}");
+        }
         let _ = fs::remove_dir_all(base);
     }
 

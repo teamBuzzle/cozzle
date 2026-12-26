@@ -10,13 +10,50 @@ const END: &[u8] = b"\x1b\\";
 const MAX_COMMAND: usize = 8 * 1024;
 /// Commands kept for one terminal. The oldest pictures go first.
 const MAX_KEPT: usize = 8 * 1024 * 1024;
+const MAX_PICTURES: usize = 256;
+const MAX_PLACEMENTS: usize = 16;
+/// Well below `pty_proto::MAX_FRAME`: `replayable` can make short commands almost twice as long.
+const PIECE: usize = 1024 * 1024;
+
+struct Picture {
+    id: Vec<u8>,
+    /// The commands with its data.
+    parts: Vec<Vec<u8>>,
+    /// The latest command for each placement id, the oldest first.
+    placements: Vec<(Vec<u8>, Vec<u8>)>,
+    size: usize,
+}
+
+impl Picture {
+    fn new(id: Vec<u8>, command: &[u8]) -> Self {
+        Self { id, parts: vec![command.to_vec()], placements: Vec::new(), size: command.len() }
+    }
+
+    fn add_part(&mut self, command: &[u8]) {
+        self.parts.push(command.to_vec());
+        self.size += command.len();
+    }
+
+    fn place(&mut self, placement: &[u8], command: &[u8]) {
+        let old = self.placements.iter().position(|(id, _)| id == placement);
+        if let Some(at) = old.or((self.placements.len() >= MAX_PLACEMENTS).then_some(0)) {
+            self.size -= self.placements.remove(at).1.len();
+        }
+        self.placements.push((placement.to_vec(), command.to_vec()));
+        self.size += command.len();
+    }
+
+    fn commands(&self) -> impl Iterator<Item = &Vec<u8>> {
+        self.parts.iter().chain(self.placements.iter().map(|(_, command)| command))
+    }
+}
 
 #[derive(Default)]
 pub struct KeptPictures {
-    /// Whole pictures by their id, the oldest first.
-    whole: VecDeque<(Vec<u8>, Vec<u8>)>,
+    /// Whole pictures, the oldest first.
+    whole: VecDeque<Picture>,
     /// The picture whose parts still come.
-    coming: Option<(Vec<u8>, Vec<u8>)>,
+    coming: Option<Picture>,
     /// The start of a command, or of what may become one.
     open: Vec<u8>,
 }
@@ -41,70 +78,63 @@ impl KeptPictures {
             self.command(&rest[..len]);
             rest = &rest[len..];
         }
-        let cut = (1..START.len())
-            .rev()
-            .find(|n| rest.ends_with(&START[..*n]))
-            .unwrap_or(0);
+        let cut = (1..START.len()).rev().find(|n| rest.ends_with(&START[..*n])).unwrap_or(0);
         self.open = rest[rest.len() - cut..].to_vec();
     }
 
-    /// The commands that bring the pictures back.
-    pub fn replay(&self) -> Vec<u8> {
-        self.whole
-            .iter()
-            .flat_map(|(_, commands)| commands)
-            .copied()
-            .collect()
+    /// The commands that bring the pictures back, in pieces that each fit a frame. A piece holds whole
+    /// commands: the app looks at the first one on its own.
+    pub fn replay(&self) -> Vec<Vec<u8>> {
+        let mut pieces: Vec<Vec<u8>> = Vec::new();
+        for command in self.whole.iter().flat_map(Picture::commands) {
+            match pieces.last_mut() {
+                Some(piece) if piece.len() + command.len() <= PIECE => piece.extend_from_slice(command),
+                _ => pieces.push(command.clone()),
+            }
+        }
+        pieces
     }
 
     fn command(&mut self, command: &[u8]) {
         let body = &command[START.len()..command.len() - END.len()];
         let keys = body.split(|b| *b == b';').next().unwrap_or_default();
-        let value = |key: &[u8]| {
-            keys.split(|b| *b == b',')
-                .find_map(|k| k.strip_prefix(key)?.strip_prefix(b"="))
-        };
+        let value = |key: &[u8]| keys.split(|b| *b == b',').find_map(|k| k.strip_prefix(key)?.strip_prefix(b"="));
         let is_last = value(b"m") != Some(b"1");
-        let id = value(b"i").map(<[u8]>::to_vec);
-        match (value(b"a"), id) {
+        match (value(b"a"), value(b"i")) {
             (Some(b"T"), Some(id)) if value(b"U") == Some(b"1") => {
-                self.whole.retain(|(kept, _)| *kept != id);
-                self.coming = Some((id, command.to_vec()));
+                self.whole.retain(|kept| kept.id != id);
+                self.coming = Some(Picture::new(id.to_vec(), command));
+                self.finish(is_last);
+            }
+            (None, _) => {
+                if let Some(coming) = &mut self.coming {
+                    coming.add_part(command);
+                    self.finish(is_last);
+                }
             }
             (Some(b"p"), Some(id)) => {
-                if let Some((_, kept)) = self.whole.iter_mut().find(|(kept, _)| *kept == id)
-                    && !kept.ends_with(command)
-                {
-                    kept.extend_from_slice(command);
+                if let Some(kept) = self.whole.iter_mut().find(|kept| kept.id == id) {
+                    kept.place(value(b"p").unwrap_or_default(), command);
                 }
-                return;
             }
-            (Some(b"d"), Some(id)) => return self.whole.retain(|(kept, _)| *kept != id),
-            (Some(b"d"), None) => return self.whole.clear(),
-            (None, _) => match &mut self.coming {
-                Some((_, coming)) => coming.extend_from_slice(command),
-                None => return,
-            },
-            _ => {
-                self.coming = None;
-                return;
-            }
+            (Some(b"d"), Some(id)) => self.whole.retain(|kept| kept.id != id),
+            (Some(b"d"), None) => self.whole.clear(),
+            _ => self.coming = None,
         }
+        self.drop_oldest();
+    }
+
+    fn finish(&mut self, is_last: bool) {
         if is_last {
             self.whole.extend(self.coming.take());
         }
-        let size =
-            |kept: &VecDeque<(Vec<u8>, Vec<u8>)>| kept.iter().map(|(_, c)| c.len()).sum::<usize>();
-        while size(&self.whole) > MAX_KEPT {
+    }
+
+    fn drop_oldest(&mut self) {
+        while self.whole.len() > MAX_PICTURES || self.whole.iter().map(|kept| kept.size).sum::<usize>() > MAX_KEPT {
             self.whole.pop_front();
         }
-        if self
-            .coming
-            .as_ref()
-            .is_some_and(|(_, coming)| coming.len() > MAX_KEPT)
-        {
-            self.coming = None;
-        }
+        self.coming.take_if(|coming| coming.size > MAX_KEPT);
     }
 }
 
@@ -119,7 +149,7 @@ mod tests {
     fn kept(output: &[u8]) -> String {
         let mut pictures = KeptPictures::default();
         pictures.feed(output);
-        String::from_utf8(pictures.replay())
+        String::from_utf8(pictures.replay().concat())
             .expect("ASCII")
             .replace('\x1b', "^")
     }
@@ -137,7 +167,7 @@ mod tests {
             pictures.feed(&output[..cut]);
             pictures.feed(&output[cut..]);
             assert_eq!(
-                pictures.replay(),
+                pictures.replay().concat(),
                 whole.replace('^', "\x1b").as_bytes(),
                 "cut at {cut}"
             );
@@ -170,7 +200,10 @@ mod tests {
             }
             pictures.feed(b"\x1b_Gm=0;\x1b\\");
         }
-        let replay = pictures.replay();
+        let pieces = pictures.replay();
+        assert!(pieces.len() > 1 && pieces.iter().all(|piece| piece.len() <= PIECE));
+        assert!(pieces.iter().all(|piece| piece.starts_with(START) && piece.ends_with(END)));
+        let replay = pieces.concat();
         assert!(replay.len() <= MAX_KEPT);
         assert!(
             replay.starts_with(b"\x1b_Ga=T,U=1,i=1,"),
@@ -181,5 +214,25 @@ mod tests {
         pictures.feed(b"\x1b_Ga=T,U=1,i=9;");
         pictures.feed(&vec![b'A'; 2 * MAX_COMMAND]);
         assert!(pictures.open.is_empty());
+    }
+
+    #[test]
+    fn a_program_that_keeps_placing_does_not_grow_it() {
+        let mut pictures = KeptPictures::default();
+        pictures.feed(b"\x1b_Ga=T,U=1,i=1;A\x1b\\");
+        for columns in 0..1000 {
+            pictures.feed(format!("\x1b_Ga=p,U=1,i=1,p=1,c={columns}\x1b\\").as_bytes());
+        }
+        let replay = pictures.replay().concat();
+        assert_eq!(replay, b"\x1b_Ga=T,U=1,i=1;A\x1b\\\x1b_Ga=p,U=1,i=1,p=1,c=999\x1b\\", "the latest one");
+        for placement in 0..1000 {
+            pictures.feed(format!("\x1b_Ga=p,U=1,i=1,p={placement}\x1b\\").as_bytes());
+        }
+        assert_eq!(pictures.whole[0].placements.len(), MAX_PLACEMENTS);
+        assert_eq!(pictures.whole[0].size, pictures.replay().concat().len());
+        for id in 0..1000 {
+            pictures.feed(format!("\x1b_Ga=T,U=1,i={id};A\x1b\\").as_bytes());
+        }
+        assert_eq!(pictures.whole.len(), MAX_PICTURES);
     }
 }
