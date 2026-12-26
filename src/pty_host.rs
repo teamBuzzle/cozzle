@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
+use crate::kept_pictures::KeptPictures;
 use crate::program_status;
 use crate::pty_proto::{self, Frame, UnixListener, UnixStream, VERSION, read_frame, replayable, write_frame};
 
@@ -34,6 +35,7 @@ type Conn = Arc<Mutex<UnixStream>>;
 
 struct Out {
     ring: VecDeque<u8>,
+    pictures: KeptPictures,
     client: Option<Conn>,
     /// Goes up with each attach. A connection that holds an older number handed the terminal over.
     turn: u64,
@@ -605,7 +607,11 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
         let mut all = a.to_vec();
         all.extend_from_slice(b);
         if replay {
-            send(conn, &Frame::Data(replayable(&all, all.len() == RING)));
+            let is_cut = all.len() == RING;
+            if is_cut {
+                send(conn, &Frame::Data(replayable(&out.pictures.replay(), false)));
+            }
+            send(conn, &Frame::Data(replayable(&all, is_cut)));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
@@ -712,6 +718,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         child: Mutex::new(child),
         out: Mutex::new(Out {
             ring: VecDeque::new(),
+            pictures: KeptPictures::default(),
             client: None,
             turn: 0,
         }),
@@ -746,6 +753,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
             let client = {
                 let mut out = lock(&s.out);
                 out.ring.extend(&data);
+                out.pictures.feed(&data);
                 let over = out.ring.len().saturating_sub(RING);
                 out.ring.drain(..over);
                 out.client.clone()

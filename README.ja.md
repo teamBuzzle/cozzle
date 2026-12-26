@@ -152,7 +152,7 @@ Claude Code、Codex などのターミナルエージェントと一緒に使え
       <ul>
         <li>ターミナルに出た画像のパスにポインタを置くと、横に画像が表示されます。⌘クリックするとビューアで開きます。</li>
         <li>SVG は画像とテキストを切り替えられます。</li>
-        <li>Claude Code の mod が描く画像も、ターミナルに表示されます。</li>
+        <li>Claude Code に添付した画像、Claude Code が読んだ画像、mod が描く画像も、ターミナルに表示されます。</li>
         <li>動画（MP4、MOV、WebM）も同じビューアで再生でき、長さ、コーデック、フレームレート、ビットレートを表示します。タイトル、作成者、キーワード、撮影日の変更や位置情報の削除は <code>cozzle media</code> で行えます。</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">詳しく →</a></p>

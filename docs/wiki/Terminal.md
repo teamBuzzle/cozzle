@@ -242,7 +242,7 @@ A program can show a picture in the terminal with the Kitty graphics protocol. I
 
 - Only pixels that the program sends in its output are drawn. A command that names a file or shared memory on your computer is refused, so output from a remote host or a container cannot read or delete your files.
 - Each terminal keeps up to 128 MB of picture data, counted as 4 bytes for each pixel. A larger picture does not show: its place stays empty.
-- After an app restart, a picture in the shell comes back when it is in the last 2 MB of output that the terminal host keeps. A full-screen program, such as Claude Code, has to draw its picture again.
+- After an app restart, a picture in the shell comes back when it is in the last 2 MB of output that the terminal host keeps. A picture that a full-screen program places with characters, as Claude Code does, comes back too: the terminal host keeps up to 8 MB of these for each terminal and drops the oldest first. Other pictures of a full-screen program have to be drawn again.
 
 ## Terminals survive restarts
 
@@ -269,7 +269,7 @@ Only cozzle terminals get:
 - `TERM=xterm-256color`, a terminal type that servers know, so a shell you reach with `ssh` redraws its prompt cleanly when the terminal changes size. A terminal that was already open keeps its old `TERM` until you open it again.
   - Curly and colored underlines do not show, and Codex shows no pictures inside a real tmux. For `Option` mappings in vim, see [Option mappings in vim do nothing](#option-mappings-in-vim-do-nothing).
   - A `TERM` you set in your shell startup files stays. `export TERM=xterm-ghostty` brings these back, and over `ssh` also the repeated prompts on servers that do not know it.
-- Outside a real tmux, `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`, so that Claude Code shows pictures. See [AI agents](AI-Agents.md#pictures-in-claude-code).
+- Outside a real tmux, `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` and `CLAUDE_CODE_IMAGE_THUMBNAILS`, so that Claude Code shows pictures. See [AI agents](AI-Agents.md#pictures-in-claude-code).
 - Outside a real tmux, in persistent terminals, `TMUX`, `TMUX_PANE` and `CLAUDE_CODE_TMUX_TRUECOLOR`, and a `tmux` command that opens agent team teammates as tabs. See [AI agents](AI-Agents.md#teammates-in-cozzle-tabs). Because they are set after your startup files, a startup file that starts tmux when `TMUX` is empty still does.
 
 When the shell starts, cozzle types these lines and function definitions and clears the screen with `clear`. Each definition line starts with a space so that it stays out of the shell history.

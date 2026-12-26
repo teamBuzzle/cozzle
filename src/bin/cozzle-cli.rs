@@ -46,6 +46,9 @@ mod agent_bin;
 #[allow(dead_code)]
 mod pty_proto;
 
+#[path = "../kept_pictures.rs"]
+mod kept_pictures;
+
 #[path = "../pty_host.rs"]
 mod pty_host;
 
@@ -526,7 +529,7 @@ fn real_tmux(args: &[String], ours: bool) -> ExitCode {
         command.env_remove("TMUX").env_remove("TMUX_PANE");
     }
     // A real tmux may drop images, so Claude Code inside it has to check for itself.
-    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
+    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES").env_remove("CLAUDE_CODE_IMAGE_THUMBNAILS");
     let error = command.exec();
     eprintln!("cozzle: tmux: {error}");
     ExitCode::FAILURE

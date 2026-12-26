@@ -151,7 +151,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <ul>
         <li>Rest the pointer on an image path in the terminal to see the picture beside it, and ⌘-click to open it in the viewer.</li>
         <li>An SVG switches between picture and text.</li>
-        <li>Pictures that Claude Code mods draw show up in the terminal too.</li>
+        <li>Pictures you attach to Claude Code, and those it reads or its mods draw, show up in the terminal too.</li>
         <li>Videos (MP4, MOV, WebM) play in the same viewer, with duration, codec, frame rate and bit rate. Agents and scripts change titles, authors, keywords and dates, or remove the location, with <code>cozzle media</code>.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">More →</a></p>

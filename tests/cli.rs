@@ -603,6 +603,7 @@ fn tmux_in_cozzle(root: &Path, args: &[&str], app: Option<&str>, path: &str) -> 
         ("TMUX", "cozzle,1,0"),
         ("TMUX_PANE", "%3"),
         ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
+        ("CLAUDE_CODE_IMAGE_THUMBNAILS", "1"),
         ("PATH", path),
     ];
     run_as(&link, root, args, app, &env, "")
@@ -660,7 +661,7 @@ fn tmux_outside_a_cozzle_pane_runs_the_real_tmux_without_the_mark() {
     let bin = root.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let real = bin.join("tmux");
-    std::fs::write(&real, "#!/bin/sh\necho \"real $* TMUX=${TMUX:-unset} images=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-unset}\"\n").unwrap();
+    std::fs::write(&real, "#!/bin/sh\necho \"real $* TMUX=${TMUX:-unset} images=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-unset}${CLAUDE_CODE_IMAGE_THUMBNAILS:-}\"\n").unwrap();
     std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin.display());
     // Not a team command: passed on, with cozzle's mark removed.

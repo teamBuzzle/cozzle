@@ -146,16 +146,20 @@ The list button doesn't ask first, because finished teammates have no work runni
 
 ### Pictures in Claude Code
 
-Claude Code (checked with 2.1.347) draws a picture in the terminal in one case: a mod, a plugin that adds to Claude Code's own screen, shows an `Image`. cozzle terminals show it, together with teammates in tabs.
+Claude Code draws small pictures in its fullscreen conversation, and cozzle terminals show them (checked with 2.1.358).
 
 | What Claude Code has | What you see |
 |---|---|
-| An `Image` from a mod | The picture |
-| An image file it read | `Read 1 file` |
-| An image or a path in its answer | The path as text |
+| An image you attached | A small picture (2.1.346 and later) |
+| An image file it read | A small picture (2.1.346 and later). At most three when it reads many at once |
+| An `Image` from a mod, a plugin that adds to Claude Code's own screen | The picture |
+| An image or a path in its answer | The path as text. [Rest the pointer on it](Terminal.md#see-an-image-by-its-path) to see the image |
 
-- Claude Code draws only in terminals it knows by name, so cozzle sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`. A value you set in your shell startup files stays. cozzle removes the variable when you start the real tmux from a cozzle terminal. Unset it before you start Claude Code inside GNU screen.
-- A mod's picture has thin lines between its rows.
+Click a small picture to enlarge it, and click it again to make it small. To turn the small pictures off, put `export CLAUDE_CODE_IMAGE_THUMBNAILS=0` in your shell startup file and start Claude Code in a new terminal.
+
+- Claude Code doesn't draw pictures with every account and terminal by itself, so cozzle sets `CLAUDE_CODE_IMAGE_THUMBNAILS=1` for the conversation and `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` for mods. A value you set in your shell startup files stays. cozzle removes both variables when you start the real tmux from a cozzle terminal. Unset them before you start Claude Code inside GNU screen.
+- A picture can have thin lines between its rows.
+- The pictures come back after an app restart. If one stays empty, press `Ctrl+L` in Claude Code to draw the screen again.
 
 ### Teammates in tmux panes
 

@@ -566,7 +566,7 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// rc를 읽은 뒤에 주므로 "tmux 밖이면 tmux를 켠다" 같은 rc 설정은 그대로 돈다.
 /// Programs that see the mark wrap OSC in tmux passthrough, and the terminal host unwraps it (pty_host).
 /// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
-/// its own variable says that images work here.
+/// its own variables say that images work here: one for mods, one for the conversation.
 /// Every agent in `agent_cli` gets a wrapper, as far as `shell`, the one this tab runs, takes the name.
 fn agent_functions(shell: &str) -> String {
     let Some(wrappers) = crate::agent_cli::shell_functions(shell) else {
@@ -575,7 +575,7 @@ fn agent_functions(shell: &str) -> String {
     format!(
         "{}{}{wrappers} clear\n",
         " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" CLAUDE_CODE_IMAGE_THUMBNAILS=\"${CLAUDE_CODE_IMAGE_THUMBNAILS:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
     )
 }
 

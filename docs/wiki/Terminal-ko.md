@@ -242,7 +242,7 @@ cozzle은 Ghostty와 같은 순서로 `$XDG_CONFIG_HOME/ghostty/`(기본 `~/.con
 
 - 프로그램이 출력에 직접 담아 보낸 픽셀만 그려요. 내 컴퓨터의 파일이나 공유 메모리를 가리키는 명령은 거절해요. 그래서 원격 호스트나 컨테이너의 출력이 내 파일을 읽거나 지울 수 없어요.
 - 터미널마다 그림 데이터를 128MB까지 보관해요. 픽셀 하나를 4바이트로 세요. 이보다 큰 그림은 나오지 않고 자리만 비어 있어요.
-- 앱을 다시 켜면, 터미널 호스트가 보관한 마지막 출력 2MB 안에 있는 셸의 그림이 돌아와요. Claude Code처럼 화면 전체를 쓰는 프로그램은 그림을 다시 그려야 해요.
+- 앱을 다시 켜면, 터미널 호스트가 보관한 마지막 출력 2MB 안에 있는 셸의 그림이 돌아와요. Claude Code처럼 글자로 자리를 잡아 그리는 그림도 돌아와요. 터미널 호스트가 이런 그림을 터미널마다 8MB까지 보관하고, 넘으면 오래된 것부터 버려요. 화면 전체를 쓰는 프로그램의 다른 그림은 다시 그려야 해요.
 
 ## 다시 켜도 살아 있는 터미널
 
@@ -269,7 +269,7 @@ cozzle 터미널 안에서만 아래가 준비돼요.
 - 서버가 아는 터미널 종류인 `TERM=xterm-256color`. 그래서 `ssh`로 들어간 셸도 터미널 크기가 바뀔 때 프롬프트를 깨끗하게 다시 그려요. 이미 열려 있던 터미널은 다시 열 때까지 옛 `TERM`을 써요.
   - 물결 밑줄과 색 밑줄은 보이지 않고, 진짜 tmux 안의 Codex는 그림을 보이지 않아요. vim의 `Option` 매핑은 [vim의 Option 매핑이 동작하지 않을 때](#vim의-option-매핑이-동작하지-않을-때)를 보세요.
   - 셸 시작 파일에서 직접 정한 `TERM`은 그대로 둬요. `export TERM=xterm-ghostty`를 넣으면 위 기능이 돌아와요. 대신 이 종류를 모르는 서버에서는 `ssh` 프롬프트가 다시 겹쳐 보여요.
-- 진짜 tmux 밖이면 Claude Code가 그림을 보이게 하는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`. [AI 에이전트](AI-Agents-ko.md#claude-code의-그림)를 보세요.
+- 진짜 tmux 밖이면 Claude Code가 그림을 보이게 하는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`와 `CLAUDE_CODE_IMAGE_THUMBNAILS`. [AI 에이전트](AI-Agents-ko.md#claude-code의-그림)를 보세요.
 - 이어지는 터미널이 진짜 tmux 밖이면 `TMUX`, `TMUX_PANE`, `CLAUDE_CODE_TMUX_TRUECOLOR`와, 에이전트 팀 팀원을 탭으로 여는 `tmux` 명령. [AI 에이전트](AI-Agents-ko.md#cozzle-탭의-팀원)를 보세요. 시작 파일 뒤에 넣으므로 `TMUX`가 비었을 때 tmux를 켜는 시작 파일도 그대로 돌아가요.
 
 셸이 시작할 때 cozzle이 이 줄과 함수 정의를 입력하고 `clear`로 화면을 지워요. 정의 줄은 앞에 공백을 붙여 셸 기록에 남지 않게 해요.

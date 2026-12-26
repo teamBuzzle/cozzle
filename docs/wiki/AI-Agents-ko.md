@@ -146,16 +146,20 @@ Claude Code가 Agent(Task) 도구로 띄운 서브에이전트, Codex가 `spawn_
 
 ### Claude Code의 그림
 
-Claude Code(2.1.347에서 확인)가 터미널에 그림을 그리는 경우는 하나예요. 모드(Claude Code 화면에 기능을 더하는 플러그인)가 `Image`를 보일 때예요. cozzle 터미널은 이 그림을 보여 주고, 팀원을 탭으로 여는 기능도 함께 동작해요.
+Claude Code는 전체 화면 대화에 작은 그림을 그리고, cozzle 터미널은 그 그림을 보여 줘요(2.1.358에서 확인).
 
 | Claude Code가 가진 것 | 화면에 보이는 것 |
 |---|---|
-| 모드의 `Image` | 그림 |
-| 읽은 그림 파일 | `Read 1 file` |
-| 답변 속 그림이나 경로 | 경로 글자 |
+| 내가 붙인 그림 | 작은 그림(2.1.346부터) |
+| 읽은 그림 파일 | 작은 그림(2.1.346부터). 한 번에 여러 장을 읽으면 세 장까지 |
+| 모드(Claude Code 화면에 기능을 더하는 플러그인)의 `Image` | 그림 |
+| 답변 속 그림이나 경로 | 경로 글자. [마우스를 올려 두면](Terminal-ko.md#경로로-이미지-미리-보기) 그림이 보여요 |
 
-- Claude Code는 이름을 아는 터미널에서만 그림을 그려요. 그래서 cozzle이 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`을 넣어요. 셸 시작 파일에서 직접 정한 값은 그대로 둬요. cozzle 터미널에서 진짜 tmux를 켜면 이 변수를 지워요. GNU screen 안에서는 Claude Code를 켜기 전에 이 변수를 지우세요.
-- 모드의 그림에는 줄 사이에 가는 선이 보여요.
+작은 그림을 누르면 커지고, 다시 누르면 작아져요. 작은 그림을 끄려면 셸 시작 파일에 `export CLAUDE_CODE_IMAGE_THUMBNAILS=0`을 넣고 새 터미널에서 Claude Code를 켜세요.
+
+- Claude Code는 계정과 터미널에 따라 그림을 그리지 않기도 해요. 그래서 cozzle이 대화용으로 `CLAUDE_CODE_IMAGE_THUMBNAILS=1`, 모드용으로 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`을 넣어요. 셸 시작 파일에서 직접 정한 값은 그대로 둬요. cozzle 터미널에서 진짜 tmux를 켜면 두 변수를 지워요. GNU screen 안에서는 Claude Code를 켜기 전에 두 변수를 지우세요.
+- 그림의 줄 사이에 가는 선이 보일 수 있어요.
+- 앱을 다시 켜도 그림이 돌아와요. 빈 그림이 있으면 Claude Code에서 `Ctrl+L`을 눌러 화면을 다시 그리세요.
 
 ### tmux 창의 팀원
 
