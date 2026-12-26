@@ -120,7 +120,7 @@ impl CozzleApp {
                     cwd: state
                         .cwd()
                         .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),
-                    pid: state.foreground().map(|p| p.pid()),
+                    pid: self.recording_pid(terminal, cx),
                     tab: tab.id,
                 })
             })

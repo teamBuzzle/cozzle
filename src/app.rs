@@ -2340,7 +2340,7 @@ impl CozzleApp {
                 let fg = state.foreground();
                 let hooked = agent == Some(sessions::Agent::Claude)
                     || cli.hooks != crate::agent_cli::Hooks::None;
-                let pid = hooked.then(|| fg.map(|p| p.pid())).flatten();
+                let pid = hooked.then(|| self.recording_pid(terminal, cx)).flatten();
                 let teammate = fg.is_some_and(|p| crate::agent_state::is_teammate(p.argv()));
                 Some((
                     tab.id,
@@ -2442,7 +2442,8 @@ impl CozzleApp {
                 let seen = self
                     .turns_seen
                     .insert(tab, done.at)
-                    .unwrap_or(self.started_ms);
+                    .unwrap_or(self.started_ms)
+                    .max(self.attached_since(tab).unwrap_or(0));
                 // Only a turn some prompt of this app run led to: a resumed or woken session replays old work.
                 if crate::agent_state::turn_is_news(&done, seen, teammate, self.started_ms) {
                     finished.push((tab, done));
@@ -2529,13 +2530,15 @@ impl CozzleApp {
                 .iter()
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
         // Turn starts and ends. Hooked tabs get their checkpoint from the `UserPromptSubmit` hook, which
-        // runs before the agent does anything; the others from here, up to one poll late.
+        // runs before the agent does anything; the others from here, up to one poll late. The hook of a
+        // background session takes none, since it does not know the tab that shows it.
         let busy = |t: &crate::agent_state::Tracked| t.state == crate::agent_state::State::Busy;
         let started: Vec<usize> = next
             .iter()
             .filter(|(tab, t)| {
                 let was_in_turn = self.agent_states.get(*tab).is_some_and(|t| t.state.in_turn());
-                busy(t) && !was_in_turn && !self.hooked_tabs.contains(*tab)
+                let hook_does_it = self.hooked_tabs.contains(*tab) && !self.shows_background(**tab);
+                busy(t) && !was_in_turn && !hook_does_it
             })
             .map(|(tab, _)| *tab)
             .collect();
@@ -2735,8 +2738,7 @@ impl CozzleApp {
                 .collect(),
         };
         // Closing the tab of a background session ends nothing.
-        let only_tabs = matches!(then, CloseThen::Tabs { .. });
-        let is_busy = |t: &crate::workspace::Tab| t.busy && !(only_tabs && self.shows_background(t.id));
+        let is_busy = |t: &crate::workspace::Tab| t.busy && !self.shows_background(t.id);
         let flags: Vec<(usize, bool, bool)> = tabs.iter().map(|t| (t.id, t.dirty, is_busy(t))).collect();
         split_confirm(&flags, confirm_busy)
     }
@@ -3014,6 +3016,7 @@ impl CozzleApp {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
+            .filter(|tab| !self.shows_background(tab.id))
             .filter(|tab| {
                 tab.terminal.as_ref().is_some_and(|terminal| {
                     let is_agent = Self::terminal_agent(terminal, cx).is_some();
@@ -3594,7 +3597,7 @@ impl CozzleApp {
         };
         let message = tr_args("app.workspace.close_confirm", &[("name", &ws.name)]);
         let detail =
-            workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy).count());
+            workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy && !self.shows_background(t.id)).count());
         let (root, ids) = (ws.root.clone(), ws.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let answers = [
             PromptButton::ok(tr("app.workspace.close")),
@@ -10349,7 +10352,7 @@ impl CozzleApp {
             if slot.is_none() {
                 let state = terminal.read(cx);
                 *slot = Some((
-                    state.foreground().map(|p| p.pid()),
+                    self.recording_pid(terminal, cx),
                     state
                         .cwd()
                         .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),

@@ -1042,7 +1042,7 @@ impl CozzleApp {
                 self.check_end(me, w, t, cx)?;
             }
         }
-        Ok(())
+        self.check_no_session_in(roots)
     }
 
     fn tab_command(

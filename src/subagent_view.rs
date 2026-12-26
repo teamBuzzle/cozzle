@@ -195,7 +195,7 @@ impl CozzleApp {
             let Some(terminal) = &tab.terminal else {
                 continue;
             };
-            let process = Self::tab_agent_process(tab, terminal, cx);
+            let process = self.tab_recording_process(tab, terminal, cx);
             let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
             if process.is_some() || known.is_some() {
                 targets.push((tab.id, process, known, self.turn_active(tab.id)));
@@ -262,6 +262,17 @@ impl CozzleApp {
             .cwd()
             .map_or_else(|| tab.cwd.clone(), Path::to_path_buf);
         Some((agent, pid, cwd))
+    }
+
+    /// `tab_agent_process`, but the process whose records tell about the agent (`recording_pid`).
+    fn tab_recording_process(
+        &self,
+        tab: &crate::workspace::Tab,
+        terminal: &Entity<TerminalState>,
+        cx: &App,
+    ) -> Option<(&'static str, u32, PathBuf)> {
+        let (agent, _, cwd) = Self::tab_agent_process(tab, terminal, cx)?;
+        Some((agent, self.recording_pid(terminal, cx)?, cwd))
     }
 
     /// The agent process of the tab that started the subagent with this record.
@@ -431,7 +442,7 @@ impl CozzleApp {
         let process = tab
             .terminal
             .as_ref()
-            .and_then(|terminal| Self::tab_agent_process(tab, terminal, cx));
+            .and_then(|terminal| self.tab_recording_process(tab, terminal, cx));
         let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
         let waiting = self.waiting_subagents();
         let turn = self.turn_active(tab.id);

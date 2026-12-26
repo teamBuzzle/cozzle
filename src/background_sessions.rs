@@ -55,8 +55,8 @@ pub(super) struct Background {
     asked: Option<Asked>,
     /// Session id → the tab opened for it, and when.
     opened: HashMap<String, (usize, Instant)>,
-    /// Tabs with `claude attach` in front. Closing one ends no work.
-    attached: HashSet<usize>,
+    /// Tabs with `claude attach` in front, and since when (unix ms). Closing one ends no work.
+    attached: HashMap<usize, u64>,
     /// Failed sessions that were stopped or opened. Claude Code keeps calling them failed.
     dismissed: HashSet<String>,
 }
@@ -321,7 +321,7 @@ impl CozzleApp {
     /// The program in front of tab `tab` changed. `argv`: the new one.
     pub(super) fn note_attached(&mut self, tab: usize, argv: Option<&[String]>) {
         if argv.is_some_and(is_attach) {
-            self.background.attached.insert(tab);
+            self.background.attached.entry(tab).or_insert_with(crate::agent_state::now_ms);
         } else {
             self.background.attached.remove(&tab);
         }
@@ -329,7 +329,35 @@ impl CozzleApp {
 
     /// Whether tab `tab` shows a background session, which goes on without the tab.
     pub(super) fn shows_background(&self, tab: usize) -> bool {
-        self.background.attached.contains(&tab)
+        self.background.attached.contains_key(&tab)
+    }
+
+    /// Since when (unix ms) tab `tab` shows a background session. What ended before, the session's row told.
+    pub(super) fn attached_since(&self, tab: usize) -> Option<u64> {
+        self.background.attached.get(&tab).copied()
+    }
+
+    /// The session that the `claude attach` in front of `terminal` shows.
+    fn session_in(&self, terminal: &Entity<TerminalState>, cx: &App) -> Option<&BgSession> {
+        let argv = terminal.read(cx).foreground().map(|p| p.argv()).filter(|argv| is_attach(argv))?;
+        attached_to(argv, self.background.list.as_deref().unwrap_or_default())
+    }
+
+    /// The process whose hooks and session file tell about the agent in front of `terminal`. A `claude attach` has
+    /// neither and only passes the terminal output of its session on (measured with 2.1.358), so it is the
+    /// session's process then, or None while cozzle does not know it. Not for the question who sent a command.
+    pub(super) fn recording_pid(&self, terminal: &Entity<TerminalState>, cx: &App) -> Option<u32> {
+        let front = terminal.read(cx).foreground()?;
+        if is_attach(front.argv()) { self.session_in(terminal, cx)?.pid } else { Some(front.pid()) }
+    }
+
+    /// Refuses to remove the folders `roots` while a background session works or waits in one.
+    pub(super) fn check_no_session_in(&self, roots: &[PathBuf]) -> Result<(), String> {
+        let is_there = |s: &&BgSession| s.state.active() && roots.iter().any(|root| s.cwd.starts_with(root));
+        match self.background.list.iter().flatten().find(is_there) {
+            Some(s) => Err(format!("background session {} works in {}; ask the user to stop it first", s.id, s.cwd.display())),
+            None => Ok(()),
+        }
     }
 
     fn apply_background(&mut self, list: Vec<BgSession>, cx: &mut Context<Self>) {
@@ -362,12 +390,10 @@ impl CozzleApp {
         let opening = self.background.opened.get(&session.id);
         let opening = opening.filter(|(tab, at)| at.elapsed() < OPENING && self.find_tab(*tab).is_some());
         opening.map(|(tab, _)| *tab).or_else(|| {
-            let all = self.background.list.as_deref().unwrap_or_default();
             let tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
             let shows = |tab: &&crate::workspace::Tab| {
-                let front = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
-                let argv = front.map(|p| p.argv()).filter(|argv| is_attach(argv));
-                argv.and_then(|argv| attached_to(argv, all)).is_some_and(|s| s.id == session.id)
+                let shown = tab.terminal.as_ref().and_then(|terminal| self.session_in(terminal, cx));
+                shown.is_some_and(|s| s.id == session.id)
             };
             tabs.into_iter().find(shows).map(|tab| tab.id)
         })
@@ -883,9 +909,60 @@ mod tests {
             assert!(a.needs_confirm(&close));
             a.note_attached(id, Some(&["claude", "attach", "6dec9e14"].map(str::to_owned)));
             assert!(!a.needs_confirm(&close));
-            assert!(a.needs_confirm(&super::CloseThen::Quit), "only the tab's own question goes");
+            assert!(!a.needs_confirm(&super::CloseThen::Quit), "nor does quitting end it");
             a.note_attached(id, None);
             assert!(a.needs_confirm(&close));
+        });
+    }
+
+    /// `claude attach` passes on `working` for as long as a command is left, and has no session file of its own
+    /// (measured with 2.1.358), so the tab goes by the process of the session.
+    #[cfg(not(windows))]
+    #[gpui_kit::test]
+    fn an_attached_tab_goes_by_the_process_of_its_session(cx: &mut TestAppContext) {
+        use crate::agent_state::{self, Finished, Report, State as Turn, Task};
+        let name = concat!(module_path!(), "::an_attached_tab_goes_by_the_process_of_its_session");
+        let Some(_home) = crate::test_home::isolated(name) else {
+            return;
+        };
+        let repo = test_ui::Repo::new("background-attached");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let tab = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.started(cx, tab);
+        test_ui::shell_runs_words(tab, 9, &["claude", "attach", "6dec9e14"]);
+        let pid = |cx: &mut TestAppContext| app.read(cx, |a, cx| a.agent_tabs(cx).first().map(|t| t.1));
+        test_ui::wait_until(cx, app.window, |cx| pid(cx) == Some(None));
+        let list = parse(&output(&repo.work, "working")).expect("a list");
+        app.act(cx, move |a, _, cx| a.apply_background(list, cx));
+        assert_eq!(pid(cx), Some(Some(8)));
+
+        let sessions = crate::sessions::claude_dir(&crate::sessions::home_dir().expect("a home")).join("sessions");
+        agent_state::write_private(&sessions, "8.json", json!({"pid": 8, "status": "shell"}).to_string().as_bytes());
+        let left = [Task { id: "bmw4jnpy8".into(), ..Task::default() }];
+        let state = |pid| agent_state::read(pid).settle(Some(("working", None)), Some(&left)).state;
+        assert_eq!((state(9), state(8)), (Some(Some(Turn::Busy)), Some(Some(Turn::Background))));
+
+        // Its row told of the turn that ended before the tab showed it.
+        let since = app.read(cx, |a, _| a.attached_since(tab)).expect("attached");
+        let ends = |cx: &mut TestAppContext, at| {
+            let done = Finished { at, message: None, background: 0, waits: false, prompt: 1 };
+            let report = Report { state: Some(None), hooked: true, finished: Some(done), ..Report::default() };
+            app.act(cx, move |a, _, cx| {
+                a.started_ms = 0;
+                a.apply_agent_states(vec![(tab, report, false, true, false)], cx);
+            });
+            app.read(cx, |a, _| a.alerts.len())
+        };
+        assert_eq!((ends(cx, since - 1), ends(cx, since + 1)), (0, 1));
+
+        // Quitting ends nothing, but removing the folder would.
+        app.act(cx, move |a, _, cx| {
+            let (tracked, _) = agent_state::step(None, Some(Turn::Busy), None, Instant::now());
+            a.agent_states.insert(tab, tracked.expect("a state"));
+            assert!(a.exit_work(cx).is_empty());
+            let root = [a.workspaces[0].root.clone()];
+            assert!(a.check_no_session_in(&root).is_err());
+            assert!(a.check_no_session_in(&["/elsewhere".into()]).is_ok());
         });
     }
 
