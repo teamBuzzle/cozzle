@@ -304,7 +304,7 @@ cozzle은 명령이나 요청을 보낸 터미널 앞에 있는 에이전트의 
 
 | 에이전트 | 권한 확인 없이 도는 것으로 보는 때 |
 |---|---|
-| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 `bypassPermissions`일 때. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. Claude Code가 직접 보내는 요청에는 모드를 떠났는지(Shift+Tab)가 적혀 있어요. 그래서 떠난 직후부터 새 요청에는 카드가 떠요. 이미 기다리던 요청과 `cozzle` 명령은 Claude Code가 새 방식을 기록할 때까지(예: 다음 프롬프트를 보낼 때) 그대로 지나갈 수 있어요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
+| Claude Code | `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작했고, 세션 기록의 마지막 권한 방식이 `bypassPermissions`일 때. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. 메시지 입력칸 아래 줄이나 Claude Code의 훅이 다른 방식을 알리면 그때부터 카드가 떠요. Shift+Tab을 누른 뒤에도 카드가 떠요. 그 줄이나 다음 프롬프트로 모드가 그대로인 것을 확인하면 다시 바로 허용해요. 이미 기다리던 요청도 마찬가지예요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
 | Codex | 세션 기록의 마지막 차례가 승인 없음, 샌드박스 없음(`danger-full-access`)일 때 |
 
 Windows에서는 Claude Code의 `cozzle` 명령과, cozzle에 온 백그라운드 서브에이전트의 요청을 바로 허용해요. Claude Code 자신의 요청은 서브에이전트의 것도 [`claude` 셸 함수](#자동으로-붙는-것)로 시작했을 때만 cozzle에 와요. 명령 프롬프트, PowerShell, `bash.exe`로 정한 셸에는 그 함수가 없어요. 이때는 Claude Code가 터미널에서 물어요.

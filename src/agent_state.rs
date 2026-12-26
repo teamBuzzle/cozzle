@@ -586,6 +586,45 @@ pub fn clip(text: &str) -> String {
 /// 중단 표시를 찾으려고 기록 끝에서 읽는 양.
 const TAIL_BYTES: u64 = 256 * 1024;
 
+/// Extension of the mark that an agent of a session, the main one or a subagent, asks its user (`note_mode`).
+const ASKS_EXT: &str = "asks";
+
+/// Claude Code tells its current permission mode with most hook events, also right before each tool. Leaves a mark
+/// for each agent of session `id` that does not run without permission prompts. Teammates have a mode of their own.
+#[allow(dead_code)] // Only cozzle-cli takes hooks.
+fn note_mode(dir: &Path, id: &str, input: &Value) {
+    let agent = input["agent_id"].as_str().filter(|agent| sessions::safe_id(agent));
+    // A stopped subagent leaves its mark. One that goes on marks itself again before its next tool.
+    if input["hook_event_name"] == "UserPromptSubmit" && agent.is_none() {
+        for mark in asks_marks(dir, id) {
+            let _ = std::fs::remove_file(mark);
+        }
+    }
+    let name = format!("{id}.{}.{ASKS_EXT}", agent.unwrap_or("main"));
+    let is_over = matches!(input["hook_event_name"].as_str(), Some("SubagentStop" | "SessionEnd"));
+    match input["permission_mode"].as_str() {
+        Some("bypassPermissions") => _ = std::fs::remove_file(dir.join(name)),
+        _ if is_over => _ = std::fs::remove_file(dir.join(name)),
+        Some(_) if !dir.join(&name).exists() => write_private(dir, &name, b""),
+        _ => {}
+    }
+}
+
+fn asks_marks(dir: &Path, id: &str) -> Vec<std::path::PathBuf> {
+    let is_mark = |name: &str| {
+        name.strip_prefix(id).is_some_and(|rest| rest.starts_with('.') && rest.ends_with(&format!(".{ASKS_EXT}")))
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter(|e| e.file_name().to_str().is_some_and(is_mark)).map(|e| e.path()).collect()
+}
+
+/// Whether the hooks last said that an agent of session `id` asks its user. Any local process can write the marks, so
+/// "no" proves nothing.
+#[allow(dead_code)] // Only the app asks.
+pub fn asks_user(dir: &Path, id: &str) -> bool {
+    !asks_marks(dir, id).is_empty()
+}
+
 /// 훅 입력(JSON) 하나를 상태 파일에 반영한다. 모르는 이벤트·알림은 건드리지 않는다.
 /// `pids`는 훅을 부른 Claude Code 프로세스 후보(셸의 부모, 우리의 부모)다.
 #[allow(dead_code)]
@@ -596,6 +635,7 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
     else {
         return;
     };
+    note_mode(dir, id, input);
     let name = format!("{id}.{STATE_EXT}");
     // 서브 에이전트가 끝났다는 표시. 서브 에이전트 목록이 기록 끝을 어림하지 않고 바로 끝으로 본다.
     if input["hook_event_name"] == "SubagentStop" {

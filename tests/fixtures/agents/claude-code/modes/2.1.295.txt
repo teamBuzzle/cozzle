@@ -1,0 +1,201 @@
+== 2.1.295 bypassPermissions plain 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+== 2.1.295 bypassPermissions plain 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab
+== 2.1.295 bypassPermissions plain 26
+──────────────────────────
+❯
+──────────────────────────
+  ⏵⏵ bypass permissions
+== 2.1.295 auto plain 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== 2.1.295 auto plain 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+== 2.1.295 auto plain 26
+──────────────────────────
+❯
+──────────────────────────
+  ⏵⏵ auto mode on      ·
+== 2.1.295 default plain 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== 2.1.295 default plain 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts …
+== 2.1.295 default plain 26
+──────────────────────────
+❯
+──────────────────────────
+  ⏸ manual mode on · ? …
+== 2.1.295 acceptEdits plain 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle) · ← for agents
+== 2.1.295 acceptEdits plain 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to  ·
+== 2.1.295 acceptEdits plain 26
+──────────────────────────
+❯
+──────────────────────────
+  ⏵⏵ accept edits on   ·
+== 2.1.295 plan plain 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle) · ← for agents
+== 2.1.295 plan plain 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)
+== 2.1.295 plan plain 26
+──────────────────────────
+❯
+──────────────────────────
+  ⏸ plan mode on       ·
+== 2.1.295 bypassPermissions status line 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+== 2.1.295 bypassPermissions status line 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ bypass permissions on (shift+tab
+== 2.1.295 bypassPermissions status line 26
+──────────────────────────
+❯
+──────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ bypass permissions
+== 2.1.295 auto status line 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== 2.1.295 auto status line 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ auto mode on (shift+tab to cycle)
+== 2.1.295 auto status line 26
+──────────────────────────
+❯
+──────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ auto mode on      ·
+== 2.1.295 default status line 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏸ manual mode on · ← for agents
+== 2.1.295 default status line 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏸ manual mode on · ← for agents
+== 2.1.295 default status line 26
+──────────────────────────
+❯
+──────────────────────────
+  main
+  bypass permissions on
+  ⏸ manual mode on · ← …
+== 2.1.295 acceptEdits status line 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ accept edits on (shift+tab to cycle) · ← for agents
+== 2.1.295 acceptEdits status line 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ accept edits on (shift+tab to  ·
+== 2.1.295 acceptEdits status line 26
+──────────────────────────
+❯
+──────────────────────────
+  main
+  bypass permissions on
+  ⏵⏵ accept edits on   ·
+== 2.1.295 plan status line 80
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏸ plan mode on (shift+tab to cycle) · ← for agents
+== 2.1.295 plan status line 40
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  main
+  bypass permissions on
+  ⏸ plan mode on (shift+tab to cycle)
+== 2.1.295 plan status line 26
+──────────────────────────
+❯
+──────────────────────────
+  main
+  bypass permissions on
+  ⏸ plan mode on       ·
+== 2.1.295 bypassPermissions subagent
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents · ↓ to manage
+  ⏺ main
+  ◯ general-purpose  Alpha task                               2s · ↓ 15 tokens
+== 2.1.295 auto subagent
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents · ↓ to manage
+  ⏺ main
+  ◯ general-purpose  Alpha task                               3s · ↓ 15 tokens
+== 2.1.295 none selected
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ to select
+❯ ⏺ main
+  ◯ general-purpose  Alpha task                               4s · ↓ 15 tokens

@@ -31,6 +31,9 @@ pub struct Times {
     pub answered: Option<Instant>,
     /// Last key, text or paste of the user, arrow keys too.
     pub pressed: Option<Instant>,
+    /// Last key that switches the mode of an agent (`switches_mode`), whoever sent it, until the screen showed the
+    /// mode after it (`mode_was_shown`).
+    pub switched: Option<SystemTime>,
     /// Columns and rows the window last gave the terminal.
     pub size: Option<(u16, u16)>,
 }
@@ -48,6 +51,14 @@ pub fn times(tab: usize) -> Times {
     let mut times = Times::default();
     with(tab, |t| times = *t);
     times
+}
+
+/// How long an agent gets to draw its new mode after the key. Sooner, the screen can still show the old one.
+const MODE_DRAWN: Duration = Duration::from_secs(1);
+
+/// The screen, read at `at` or later, shows the mode of the agent in `tab`.
+pub fn mode_was_shown(tab: usize, at: SystemTime) {
+    with(tab, |t| t.switched = t.switched.filter(|key| at.duration_since(*key).unwrap_or_default() < MODE_DRAWN));
 }
 
 #[cfg(test)]
@@ -237,6 +248,19 @@ fn answers(input: &TerminalInput) -> bool {
     }
 }
 
+/// Whether Claude Code takes this input as its key for the next permission mode: Shift+Tab, or Alt+M on Windows. The
+/// app and commands send it as text.
+fn switches_mode(input: &TerminalInput) -> bool {
+    const AS_TEXT: [&str; 2] = ["\x1b[Z", "\x1b[9;2u"];
+    match input {
+        TerminalInput::Key(k) if k.action != KeyAction::Release => {
+            (k.key == "tab" && k.modifiers.shift) || (cfg!(windows) && k.key == "m" && k.modifiers.alt)
+        }
+        TerminalInput::Text(text) => AS_TEXT.iter().any(|key| text.contains(key)),
+        _ => false,
+    }
+}
+
 /// A terminal's engine that notes when the user answers. All input passes here on its way to the program, and
 /// keys that a shortcut took do not arrive.
 pub struct Typing<S> {
@@ -368,6 +392,10 @@ impl FrameHandle for TypingHandle {
         let answered = !BY_APP.get() && answers(&input);
         let record = Input::new(&input);
         let is_pressed = record.as_ref().is_some_and(|input| !input.is_by_app && is_typed(input.source));
+        // Before it is sent: a request that comes right after it must find it.
+        if switches_mode(&input) {
+            with(self.tab, |t| t.switched = Some(SystemTime::now()));
+        }
         self.send(input)?;
         if is_pressed {
             with(self.tab, |t| t.pressed = Some(Instant::now()));
@@ -716,6 +744,33 @@ mod tests {
             handle.input(input.clone()).unwrap();
             assert_eq!(times(tab).answered.is_some(), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn a_key_that_switches_the_mode_counts_until_the_screen_showed_the_mode_after_it() {
+        use gpui_cn::terminal::input::{KeyInput, Modifiers};
+        let tab = 66_601;
+        let handle = TypingHandle::new(tab, Box::new(Sunk), None);
+        let mut shift = Modifiers::default();
+        shift.shift = true;
+        let shift_tab = TerminalInput::Key(KeyInput::new("tab").with_modifiers(shift));
+        for other in [TerminalInput::Key(KeyInput::new("tab")), TerminalInput::Text("[Z".into()), TerminalInput::Focus(true)] {
+            handle.input(other).unwrap();
+        }
+        assert_eq!(times(tab).switched, None);
+        // A command can press it too.
+        by_app(|| handle.input(TerminalInput::Text("\x1b[Z".into()))).unwrap();
+        assert!(times(tab).switched.is_some());
+        with(tab, |t| t.switched = None);
+        handle.input(shift_tab).unwrap();
+        let key = times(tab).switched.expect("noted");
+        for too_soon in [key - MODE_DRAWN, key, key + MODE_DRAWN / 2] {
+            mode_was_shown(tab, too_soon);
+            assert_eq!(times(tab).switched, Some(key));
+        }
+        mode_was_shown(tab, key + MODE_DRAWN);
+        assert_eq!(times(tab).switched, None);
+        retain(|t| t != tab);
     }
 
     #[test]

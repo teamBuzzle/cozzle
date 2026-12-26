@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::term_find::{End, end_screen};
 use super::*;
+use crate::agent_mode::{Seen, Why};
 use crate::agent_sender::Sender;
 
 /// Keys of requests cozzle raises itself. Hooks may not use them: a hook that took a card's key first
@@ -152,6 +154,24 @@ pub(super) fn record_for(by: Option<&Caller>, root: Option<&Path>, event: &str, 
     }
 }
 
+/// What the terminal of `tab` says about the mode of `front`, whose records say that it runs without permission prompts.
+/// None: the terminal says something else (`agent_mode::is_still_on`).
+pub(super) async fn confirm_mode(
+    this: &WeakEntity<CozzleApp>,
+    tab: usize,
+    front: (&'static str, u32),
+    cx: &mut AsyncApp,
+) -> Option<Seen> {
+    let seen = this.update(cx, |this, cx| this.see_mode(tab, front.0, cx)).ok()?.await;
+    let is_on = cx.background_spawn(async move { crate::agent_mode::is_still_on(front.0, front.1, seen) }).await;
+    is_on.then_some(seen)
+}
+
+/// Whether a key that switches the mode went to `tab` after `seen` was read.
+pub(super) fn switched_since(tab: usize, seen: Seen) -> bool {
+    crate::term_activity::times(tab).switched.is_some_and(|at| seen.switched != Some(at))
+}
+
 impl CozzleApp {
     /// `receive_ask` for a request from a hook of `sender`. A request answered by typing needs the tab it came from.
     pub(super) fn receive_outside_ask(
@@ -207,13 +227,26 @@ impl CozzleApp {
             return self.show_approval(approval, tab, wanted, cx);
         };
         cx.spawn(async move |this, cx| {
-            let skips = cx.background_spawn(async move { crate::agent_mode::skips_prompts(front.0, front.1) }).await;
+            let check = async move {
+                let skips = crate::agent_mode::skips_prompts(front.0, front.1);
+                (skips, if skips { None } else { crate::agent_mode::why_it_stopped(front.0, front.1) })
+            };
+            let (skips, mut why) = cx.background_spawn(check).await;
+            let seen = if skips { confirm_mode(&this, tab_id, front, cx).await } else { None };
             let asked = this.update(cx, |this, cx| {
+                let is_on = seen.is_some_and(|seen| !switched_since(tab_id, seen));
                 // The same agent still asks, and it still waits.
-                if skips && wanted() && this.is_still_there(tab_id, front, cx) {
+                if is_on && wanted() && this.is_still_there(tab_id, front, cx) {
                     return Task::ready(Decision::AllowedByMode);
                 }
-                this.show_approval(approval, tab, wanted, cx)
+                if skips && !is_on {
+                    why = Some(Why::Switched);
+                }
+                let decision = this.show_approval(approval, tab, wanted, cx);
+                if let Some(card) = this.asks.last_mut() {
+                    card.why = why;
+                }
+                decision
             });
             match asked {
                 Ok(decision) => decision.await,
@@ -267,6 +300,26 @@ impl CozzleApp {
             return sender.filter(|s| s.tab == tab && self.may_mode_answer(tab)).map(|s| s.agent);
         }
         self.agent_to_check(tab, cx)
+    }
+
+    /// Reads what the terminal of `tab` says about the mode of `agent` now. Only Claude Code shows it.
+    pub(super) fn see_mode(&self, tab: usize, agent: &str, cx: &Context<Self>) -> Task<Seen> {
+        let at = self.find_tab(tab).filter(|_| agent == crate::agent_cli::CLAUDE);
+        let terminal = at.and_then(|(w, t)| Some((self.workspaces[w].tabs[t].terminal.clone()?, !self.is_shown(w, t))));
+        cx.spawn(async move |_, cx| {
+            let Some((terminal, is_hidden)) = terminal else {
+                return Seen::default();
+            };
+            let read_from = std::time::SystemTime::now();
+            let line = match end_screen(&terminal, is_hidden, cx).await {
+                End::Text(screen) => crate::agent_mode::mode_line(&screen),
+                End::ScrolledUp | End::Unknown => None,
+            };
+            if line == Some(true) {
+                crate::term_activity::mode_was_shown(tab, read_from);
+            }
+            Seen { line, switched: crate::term_activity::times(tab).switched }
+        })
     }
 
     /// Whether `agent` (`agent_that_asks`) is there after its check.
