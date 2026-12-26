@@ -43,6 +43,17 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **Windows**（x86_64）。从 [Releases](https://github.com/teamBuzzle/cozzle/releases) 下载 `cozzle-v<version>-windows-x86_64.zip`，解压后运行 `cozzle.exe`。程序没有代码签名，首次启动时 SmartScreen 可能会发出警告（更多信息 → 仍要运行）。
 
+**用提示词安装**（macOS、Linux 和 Windows）。如果你已经在用 Claude Code、Codex 或 Gemini CLI 等编程代理，把下面这段提示词粘贴给它。内容是请它安装 cozzle，并用你的语言回答：
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+代理会按照[面向代理的安装步骤](docs/AGENT_INSTALL.md)操作。它用 `SHA256SUMS.txt` 校验下载的文件，替换已安装的 cozzle 之前会先问你。完成后，它会告诉你版本、安装位置和卸载方法。安装的文件与上面的方式相同，所以上面关于没有签名的说明在这里同样适用。
+
 详细步骤和问题排查见 [Getting started](docs/wiki/Getting-Started.md#1-install)。
 
 它支持 Claude Code、Codex 和其他终端代理。ADE 指代理开发环境（Agentic Development Environment）。cozzle 由 Buzzle 团队用 Rust 和 [gpui](https://www.gpui.rs/) 开发，团队每天都用它来开发 Buzzle。

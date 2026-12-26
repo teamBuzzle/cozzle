@@ -14,6 +14,9 @@ sources:
   - id: install
     resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
     title: "scripts/install.sh"
+  - id: agent
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/docs/AGENT_INSTALL.md
+    title: "docs/AGENT_INSTALL.md"
   - id: update
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
     title: "src/update.rs"
@@ -128,6 +131,30 @@ Ubuntu 22.04나 Debian 12 같은 옛 버전은 glibc가 cozzle에 필요한 것�
 CI가 macOS·Linux·Windows에서 cozzle을 빌드한 뒤 테스트해요. `main`에 올라오는 커밋과 풀 리퀘스트마다, 그리고 매주 한 번 돌아요. 매일 쓰는 곳은 macOS예요. macOS에서만 되는 기능이 있어요. [지원 플랫폼](Platform-Support-ko.md)을 보세요.
 
 Linux에서는 브라우저 탭용 WebKitGTK 4.1이 없으면 앱이 켜지지 않아요. 설치 스크립트가 먼저 확인한 뒤 설치할 패키지를 알려 줘요(예: Debian·Ubuntu는 `sudo apt install libwebkit2gtk-4.1-0`). 라이브러리가 있어도 브라우저 탭을 띄우지 못하면 그 탭에 **브라우저에는 WebKitGTK 4.1이 필요해요**와 **다시 시도**가 보여요. 터미널·파일·Git은 그대로 써요.
+
+### 프롬프트로 설치하기
+
+Claude Code, Codex, Gemini CLI 같은 코딩 에이전트를 이미 쓴다면 설치를 맡길 수 있어요. macOS·Linux·Windows에서 돼요.
+
+1. cozzle을 설치할 컴퓨터의 터미널에서 에이전트를 켜요.
+2. 이 프롬프트를 붙여 넣어요. cozzle을 설치해 달라는 내용이에요. 답은 내 언어로 해요.
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+3. 에이전트가 묻는 것에 답해요. 명령을 실행하기 전에 허락을 구할 수도 있어요.
+
+에이전트는 [에이전트용 설치 안내](../AGENT_INSTALL.md)를 따라요.[^agent]
+
+- 위 방법들과 같은 릴리스 파일을 설치해요. `SHA256SUMS.txt`와 다르면 멈춰요.
+- 이미 설치한 cozzle을 바꾸기 전에 먼저 물어요. 설정과 데이터는 그대로 남아요.
+- cozzle이 켜져 있으면 설치하지 않아요. 대신 **지금 업데이트**를 누르라고 알려 줘요.
+- Gatekeeper나 SmartScreen을 끄지 않아요. cozzle에는 Apple Developer ID 서명과 Windows 코드 서명이 없어요. 그래서 위의 서명 안내가 여기에도 적용돼요.
+- 끝나면 버전, 설치 위치, 여는 방법, 지우는 방법을 알려 줘요.
 
 ### 설치 문제 해결하기
 
@@ -260,5 +287,6 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^readme]: [README.md](../../README.md)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
+[^agent]: [docs/AGENT_INSTALL.md](../AGENT_INSTALL.md)
 [^session]: [src/session.rs](../../src/session.rs)
 [^update]: [src/update.rs](../../src/update.rs)

@@ -43,6 +43,17 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
+**프롬프트로 설치하기**(macOS·Linux·Windows). Claude Code, Codex, Gemini CLI 같은 코딩 에이전트를 이미 쓴다면 이 프롬프트를 붙여 넣으세요. cozzle을 설치해 달라는 내용이에요. 답은 내 언어로 해요.
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+에이전트가 [에이전트용 설치 안내](docs/AGENT_INSTALL.md)를 따라 설치해요. 받은 파일은 `SHA256SUMS.txt`로 확인해요. 이미 설치한 cozzle을 바꾸기 전에는 먼저 물어요. 끝나면 버전, 설치 위치, 지우는 방법을 알려 줘요. 설치하는 파일은 위와 같아요. 그래서 서명이 없다는 위 안내도 똑같이 적용돼요.
+
 자세한 설치 방법과 문제 해결은 [시작하기](docs/wiki/Getting-Started-ko.md#1-설치하기)에 있어요.
 
 Claude Code, Codex 같은 터미널 에이전트와 함께 써요. ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. 버즐 팀이 Rust와 [gpui](https://www.gpui.rs/)로 만들어요. 버즐을 만드는 데 매일 써요.

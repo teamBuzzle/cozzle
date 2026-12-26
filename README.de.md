@@ -43,6 +43,17 @@ Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/
 
 **Windows** (x86_64). Lade `cozzle-v<version>-windows-x86_64.zip` von [Releases](https://github.com/teamBuzzle/cozzle/releases) herunter, entpacke es und starte `cozzle.exe`. Die Programme sind nicht codesigniert, daher kann SmartScreen beim ersten Start warnen (Weitere Informationen → Trotzdem ausführen).
 
+**Mit einem Prompt** (macOS, Linux und Windows). Wenn du schon einen Coding-Agenten wie Claude Code, Codex oder Gemini CLI nutzt, füge dort diesen Text ein. Er bittet den Agenten, cozzle zu installieren und in deiner Sprache zu antworten:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+Der Agent folgt den [Installationsschritten für Agenten](docs/AGENT_INSTALL.md). Er prüft den Download mit `SHA256SUMS.txt` und fragt, bevor er ein installiertes cozzle ersetzt. Am Ende nennt er dir die Version, den Speicherort und wie du cozzle wieder entfernst. Du bekommst dieselben Dateien wie oben, deshalb gelten die Hinweise zur fehlenden Signatur auch hier.
+
 Details und Fehlerbehebung: [Getting started](docs/wiki/Getting-Started.md#1-install).
 
 Es funktioniert mit Claude Code, Codex und anderen Terminal-Agenten. ADE steht für agentische Entwicklungsumgebung (Agentic Development Environment). Das Buzzle-Team baut cozzle in Rust mit [gpui](https://www.gpui.rs/) und nutzt es jeden Tag, um Buzzle zu entwickeln.

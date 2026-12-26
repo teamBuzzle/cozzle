@@ -43,6 +43,17 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **Windows**（x86_64）。[Releases](https://github.com/teamBuzzle/cozzle/releases) から `cozzle-v<version>-windows-x86_64.zip` をダウンロードして展開し、`cozzle.exe` を実行します。バイナリにコード署名がないため、初回起動時に SmartScreen が警告することがあります（詳細情報 → 実行）。
 
+**プロンプトでインストール**（macOS、Linux、Windows）。Claude Code、Codex、Gemini CLI などのコーディングエージェントをすでに使っているなら、次のプロンプトを貼り付けます。cozzle のインストールを頼む内容で、返答は自分の言語で返ってきます。
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+エージェントは[エージェント向けのインストール手順](docs/AGENT_INSTALL.md)に従います。ダウンロードを `SHA256SUMS.txt` と照合し、インストール済みの cozzle を置き換える前に確認を求めます。最後にバージョン、場所、削除方法を伝えます。入るファイルは上の方法と同じなので、署名がないことについての説明もそのまま当てはまります。
+
 詳しい手順とトラブルシューティングは [Getting started](docs/wiki/Getting-Started.md#1-install) にあります。
 
 Claude Code、Codex などのターミナルエージェントと一緒に使えます。ADE はエージェント開発環境（Agentic Development Environment）のことです。チーム Buzzle が Rust と [gpui](https://www.gpui.rs/) で作っていて、Buzzle の開発に毎日使っています。

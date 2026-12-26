@@ -7,7 +7,7 @@ Landing paths are the Korean page paths. "Home" is the landing home page; `/설�
 | Wiki page (EN) | Wiki page (KO) | Landing page(s) |
 |---|---|---|
 | `Home.md` | `Home-ko.md` | Home, `/문서/시작하기/10분-만에-첫-에이전트-띄우기`, `/문서/개념/ADE란`, `/문서/개념/화면-구성-알아보기` |
-| `Getting-Started.md` | `Getting-Started-ko.md` | `/설치`, `/문서/시작하기/10분-만에-첫-에이전트-띄우기`, `/문서/시작하기/cozzle-설치하고-업데이트하기` |
+| `Getting-Started.md` | `Getting-Started-ko.md` | Home (install section), `/설치`, `/문서/시작하기/10분-만에-첫-에이전트-띄우기`, `/문서/시작하기/cozzle-설치하고-업데이트하기` |
 | `Platform-Support.md` | `Platform-Support-ko.md` | `/설치`, `/문서/시작하기/cozzle-설치하고-업데이트하기`, `/문서/참조/지원-플랫폼` |
 | `Workspaces-and-Tabs.md` | `Workspaces-and-Tabs-ko.md` | `/문서/개념/화면-구성-알아보기`, `/문서/사용-방법/워크스페이스와-탭-다루기` |
 | `Side-Panels.md` | `Side-Panels-ko.md` | `/문서/개념/화면-구성-알아보기`, `/문서/사용-방법/바뀐-파일-되돌리기` |

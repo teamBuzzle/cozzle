@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests which release file scripts/install.sh takes, per system, with stand-ins for curl and uname: the
 # file must carry the version of the release's tag. Then installs small stand-in archives on Linux paths in a
-# temporary folder, with and without the license notices. Downloads nothing.
+# temporary folder, with and without the license notices. Then compares the install page for agents
+# (docs/AGENT_INSTALL.md) and the prompt that points to it with the files they name. Downloads nothing.
 set -eu
 install=$(cd "$(dirname "$0")" && pwd)/install.sh
 tmp=$(mktemp -d)
@@ -78,4 +79,33 @@ for file in LICENSE THIRD-PARTY-NOTICES.txt; do
   cmp "$tmp/release/$name/licenses/$file" "$tmp/new/usr/share/licenses/cozzle/$file" \
     || { echo "check-install: $file was not installed" >&2; exit 1; }
 done
+
+cd "$(dirname "$install")/.."
+page=docs/AGENT_INSTALL.md
+wrong() { echo "check-install: $1" >&2; exit 1; }
+prompt() { sed -n '/^Install cozzle (https/,/^```$/p' "$1"; }
+prompt README.md > "$tmp/prompt"
+grep -q "/cozzle/main/$page " "$tmp/prompt" || wrong "the prompt in README.md does not name $page"
+for file in README.*.md docs/wiki/Getting-Started.md docs/wiki/Getting-Started-ko.md; do
+  prompt "$file" | cmp -s - "$tmp/prompt" || wrong "the install prompt in $file differs from README.md"
+done
+# Every file of this repository that the page links to, with its heading.
+# shellcheck disable=SC2013 # links have no spaces
+for link in $(grep -oE 'cozzle/(blob/)?main/[^) ]+|\]\(wiki/[^)]+' "$page" | sed -E 's#^cozzle/(blob/)?main/##; s#^\]\(#docs/#'); do
+  file=${link%%#*}
+  [ -f "$file" ] || wrong "$page links to $file, which does not exist"
+  case $link in *#*) ;; *) continue ;; esac
+  sed -n 's/^##* //p' "$file" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g; s/ /-/g' | grep -qx -- "${link#*#}" \
+    || wrong "$page links to $link, a heading that does not exist"
+done
+# What the page tells the agent to look for in the script's output, and where the script installs.
+for text in "Installed: " "Signature verified" "checking the SHA-256 checksum only" "checksum mismatch" \
+  "signature check failed" "cozzle needs WebKitGTK 4.1" "cozzle install:" "Downloading " "cozzle-hook-linux-" \
+  "applications/cozzle.desktop" "icons/hicolor/512x512/apps/cozzle.png" "licenses/cozzle"; do
+  grep -qF -- "$text" "$page" || wrong "$page does not mention \"$text\""
+  grep -qF -- "$text" "$install" || wrong "install.sh no longer has \"$text\", which $page names"
+done
+# shellcheck disable=SC2016 # literal text of both files
+{ grep -qF 'cozzle-$tag-windows-x86_64.zip' "$page" && grep -qF 'cozzle-$TAG-windows-x86_64.zip' .github/workflows/release.yml; } \
+  || wrong "the Windows zip has another name in $page than in release.yml"
 echo "check-install: passed"

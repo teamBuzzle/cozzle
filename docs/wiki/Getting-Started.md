@@ -14,6 +14,9 @@ sources:
   - id: install
     resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
     title: "scripts/install.sh"
+  - id: agent
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/docs/AGENT_INSTALL.md
+    title: "docs/AGENT_INSTALL.md"
   - id: update
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
     title: "src/update.rs"
@@ -119,6 +122,30 @@ Download `cozzle-v<version>-windows-x86_64.zip` (for example `cozzle-v0.29.0-win
 Every push to `main`, every pull request and a weekly run build and test cozzle on macOS, Linux and Windows. cozzle is used daily on macOS, and some features are macOS-only; see [Platform support](Platform-Support.md).
 
 On Linux the app links WebKitGTK 4.1 for browser tabs and does not start without it. The install script checks for it first and prints the package to install, for example `sudo apt install libwebkit2gtk-4.1-0` on Debian or Ubuntu. If the library is there but a browser tab cannot start, that tab shows **Browser needs WebKitGTK 4.1** with **Retry**, and terminals, files and Git keep working.
+
+### Install with a prompt
+
+If you already use a coding agent such as Claude Code, Codex or Gemini CLI, it can install cozzle for you on macOS, Linux and Windows.
+
+1. Start your agent in a terminal on the computer you want cozzle on.
+2. Paste this prompt:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+3. Answer its questions. Your agent may also ask before it runs a command.
+
+The agent follows the [install steps for agents](../AGENT_INSTALL.md):[^agent]
+
+- It installs the same release files as the sections above and checks them against `SHA256SUMS.txt`. On a mismatch it stops.
+- It asks before it replaces an installed cozzle. Your settings and data stay.
+- If cozzle is running, it installs nothing and points you to **Update Now**.
+- It never turns off Gatekeeper or SmartScreen. cozzle has no Apple Developer ID signature and no Windows code signature, so the notes above apply here too.
+- At the end it tells you the version, where cozzle is, how to open it and how to remove it.
 
 ### Troubleshoot the install
 
@@ -248,5 +275,6 @@ Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^readme]: [README.md](../../README.md)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
+[^agent]: [docs/AGENT_INSTALL.md](../AGENT_INSTALL.md)
 [^session]: [src/session.rs](../../src/session.rs)
 [^update]: [src/update.rs](../../src/update.rs)
