@@ -2199,7 +2199,7 @@ mod tests {
 }
 
 #[cfg(test)]
-pub(in crate::app) mod ui_tests {
+mod ui_tests {
     use gpui_kit::TestAppContext;
     use serde_json::{Value, json};
 
@@ -2938,7 +2938,7 @@ pub(in crate::app) mod ui_tests {
     }
 
     /// Requests that the mode of the agent answers (`ByMode`).
-    pub(in crate::app) mod by_mode {
+    mod by_mode {
         use std::path::Path;
 
         use super::super::ByMode;
@@ -2952,7 +2952,7 @@ pub(in crate::app) mod ui_tests {
         const BYPASS: &str = "bypassPermissions";
 
         /// A program that runs as the Claude Code in front of a tab, with the records of a session. It ends with the test.
-        pub(in crate::app) struct Claude(std::process::Child);
+        struct Claude(std::process::Child);
 
         impl Drop for Claude {
             fn drop(&mut self) {
@@ -2963,14 +2963,7 @@ pub(in crate::app) mod ui_tests {
 
         impl Claude {
             /// Started with `flag`, in `mode` since. `home` is the test's own (`test_home`).
-            pub(in crate::app) fn start(
-                app: &AppWindow,
-                cx: &mut TestAppContext,
-                tab: usize,
-                home: &Path,
-                flag: &str,
-                mode: &str,
-            ) -> Self {
+            fn start(app: &AppWindow, cx: &mut TestAppContext, tab: usize, home: &Path, flag: &str, mode: &str) -> Self {
                 let words: &[&str] = if cfg!(windows) { &["cmd", "/d", "/k", "rem"] } else { &["sh", "-c", "read line"] };
                 let mut command = std::process::Command::new(words[0]);
                 command.args(&words[1..]).args(["claude", flag]).stdin(std::process::Stdio::piped());

@@ -52,7 +52,6 @@
   "agent.subagent.open_asked": "Répondez d’abord à la demande, puis cliquez à nouveau",
   "agent.subagent.open_by_hand": "Choisissez-le avec ↓ sous la zone de saisie, puis appuyez sur Entrée",
   "agent.subagent.open_check_answer": "Une demande vient d’apparaître. Vérifiez la réponse sélectionnée avant d’appuyer sur Entrée",
-  "agent.subagent.open_check_enter": "L’écran a changé quand cozzle a appuyé sur Entrée. Vérifiez ce qui vient de s’exécuter",
   "agent.subagent.open_draft": "Envoyez ou effacez votre message, puis cliquez à nouveau",
   "agent.subagent.open_press_enter": "Appuyez sur Entrée pour l’ouvrir",
   "agent.subagent.read_only": "Lecture seule",

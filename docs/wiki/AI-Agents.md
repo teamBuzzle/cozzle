@@ -113,7 +113,7 @@ While a Claude Code subagent works, you can open its conversation in the termina
 3. Type your message and press Enter. It goes to this subagent.
 4. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
 
-In a session that runs without permission prompts, cozzle presses the first Enter for you. It knows such a session the same way as for [allowing requests at once](#skip-cozzles-cards-in-that-mode), and it leaves Enter to you when your settings ask about some tools in every mode. In every other session a permission request could appear at that moment, and a late Enter would approve it.
+cozzle presses only the arrow keys. It leaves Enter to you in every session: a permission request or a question could appear at that moment, and a late Enter would answer it.
 
 cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
 
@@ -123,7 +123,6 @@ cozzle reads the screen before each key and stops when it isn't sure. One line t
 | **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
 | **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
 | **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle moves it back when it can | Check the selected line, then answer |
-| **Something came up as cozzle pressed Enter. Check what just ran** | The screen changed at the same moment as cozzle's Enter, so something else may have got it | Look at the last lines in the terminal |
 | **Pick it with ↓ below the message box, then press Enter** | Two subagents have the same name, the list changed, or you pressed a key meanwhile | Press ↓ until the subagent is selected, then press Enter |
 
 - In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.

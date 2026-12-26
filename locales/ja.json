@@ -52,7 +52,6 @@
   "agent.subagent.open_asked": "先にリクエストに答えてから、もう一度クリックしてください",
   "agent.subagent.open_by_hand": "入力欄で ↓ を押して選び、Enter を押してください",
   "agent.subagent.open_check_answer": "リクエストが表示されました。Enter を押す前に、選択中の答えを確認してください",
-  "agent.subagent.open_check_enter": "cozzle が Enter を押したときに画面が変わりました。今実行された内容を確認してください",
   "agent.subagent.open_draft": "入力中のメッセージを送信か消去してから、もう一度クリックしてください",
   "agent.subagent.open_press_enter": "Enter を押すと開きます",
   "agent.subagent.read_only": "読み出し専用",

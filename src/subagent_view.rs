@@ -291,7 +291,7 @@ impl CozzleApp {
     }
 
     /// The agent process of the tab that started the subagent with this record.
-    pub(super) fn leader_of(&self, path: &Path) -> Option<subagents::Leader> {
+    fn leader_of(&self, path: &Path) -> Option<subagents::Leader> {
         let (tab, _) = self
             .sub
             .lists
@@ -365,12 +365,6 @@ impl CozzleApp {
         if changed {
             cx.notify();
         }
-    }
-
-    /// The list of tab `tab` as the watcher gives it.
-    #[cfg(test)]
-    pub(super) fn show_list(&mut self, tab: usize, session: PathBuf, agents: Vec<Subagent>, leader: SystemTime, cx: &mut Context<Self>) {
-        self.apply_subagents(Some(vec![(tab, Some((session, agents)), Some(leader))]), Vec::new(), cx);
     }
 
     fn log_for(&mut self, tab: usize, cx: &mut App) -> &mut Log {

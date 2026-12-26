@@ -52,7 +52,6 @@
   "agent.subagent.open_asked": "Answer the request first, then click again",
   "agent.subagent.open_by_hand": "Pick it with ↓ below the message box, then press Enter",
   "agent.subagent.open_check_answer": "A request just came up. Check the selected answer before you press Enter",
-  "agent.subagent.open_check_enter": "Something came up as cozzle pressed Enter. Check what just ran",
   "agent.subagent.open_draft": "Send or clear your message, then click again",
   "agent.subagent.open_press_enter": "Press Enter to open it",
   "agent.subagent.read_only": "Read-only",

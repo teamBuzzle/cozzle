@@ -52,7 +52,6 @@
   "agent.subagent.open_asked": "Responda primeiro ao pedido e clique de novo",
   "agent.subagent.open_by_hand": "Escolha com ↓ abaixo da caixa de mensagem e pressione Enter",
   "agent.subagent.open_check_answer": "Um pedido acabou de aparecer. Confira a resposta selecionada antes de pressionar Enter",
-  "agent.subagent.open_check_enter": "A tela mudou quando o cozzle pressionou Enter. Confira o que acabou de ser executado",
   "agent.subagent.open_draft": "Envie ou apague sua mensagem e clique de novo",
   "agent.subagent.open_press_enter": "Pressione Enter para abrir",
   "agent.subagent.read_only": "Somente leitura",

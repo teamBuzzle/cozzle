@@ -52,7 +52,6 @@
   "agent.subagent.open_asked": "Responde primero a la solicitud y vuelve a hacer clic",
   "agent.subagent.open_by_hand": "Elígelo con ↓ debajo del cuadro de mensaje y pulsa Intro",
   "agent.subagent.open_check_answer": "Acaba de llegar una solicitud. Comprueba la respuesta seleccionada antes de pulsar Intro",
-  "agent.subagent.open_check_enter": "La pantalla cambió cuando cozzle pulsó Intro. Comprueba qué se acaba de ejecutar",
   "agent.subagent.open_draft": "Envía o borra tu mensaje y vuelve a hacer clic",
   "agent.subagent.open_press_enter": "Pulsa Intro para abrirlo",
   "agent.subagent.read_only": "Solo lectura",
