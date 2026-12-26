@@ -208,7 +208,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 **代理与提醒**（[详情](docs/wiki/AI-Agents.md)）
 - 照常在 cozzle 终端里运行 `claude` 或 `codex`。cozzle 会告诉代理如何使用浏览器、终端和编辑器，无需任何设置。
 - 每个代理的标签页显示分支，以及 **工作中**、**等待输入** 或 **已完成** 徽标。标签页显示未读通知数，**待处理** 把所有未回答的请求汇总在通知顶部。
-- 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。卡片显示请求的全部内容；在 macOS、Linux 和 Windows 上，系统通知里有 **拒绝** 按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
+- 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。批准计划时，你可以选择让 Claude Code 自行继续，或在每次编辑前询问你；按钮上会写明以哪种模式继续。卡片显示请求的全部内容；在 macOS、Linux 和 Windows 上，系统通知里有 **拒绝** 按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
 - 代理的提示尚未出现在终端时，卡片上的按钮不可用，并显示 **请在终端中回答**。提示出现后按钮恢复可用。
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。在 macOS 上，通知可按工作区、按标签页分组，或全部归为一组。
 - 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。一轮结束后 Claude Code 仍在运行的命令和监视器也会列在这里。代理团队的成员以标签页形式在负责人旁边打开，并列在负责人的标签页下方，点击一次即可关闭所有已完成的成员。

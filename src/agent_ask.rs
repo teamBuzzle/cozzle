@@ -66,7 +66,7 @@ pub struct Ask {
 /// 사용자의 답.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
-    /// For a plan: go on in auto mode.
+    /// For a plan: go on as `GoOn` says.
     Allow,
     /// Allow a plan and ask for each edit.
     #[allow(dead_code)] // Only the app uses it.
@@ -423,18 +423,36 @@ pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
 pub fn held_by_draft(screen: &str) -> bool {
     // A narrow terminal wraps the line or cuts its end.
     let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-    ["Send or clear your message", "It shows once you send or clear"]
+    // The last one stays for 0.7 s after the message is gone. Until then a key still lands in the input box.
+    ["Send or clear your message", "It shows once you send or clear", "You can answer in a moment"]
         .iter()
         .any(|hint| screen.contains(hint))
 }
 
+/// How Claude Code goes on after a plan that is allowed without asking for each edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GoOn {
+    Auto,
+    /// No permission prompt at all. The session was started that way.
+    Bypass,
+    /// Edits pass; commands still ask.
+    AcceptEdits,
+}
+
+/// The option for each, word for word.
+const GO_ON: [(&str, GoOn); 3] = [
+    ("Yes, and use auto mode", GoOn::Auto),
+    ("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session", GoOn::Bypass),
+    ("Yes, auto-accept edits", GoOn::AcceptEdits),
+];
+
 /// The keys of the plan approval that cozzle knows the meaning of, as its options stand on the screen. Their number
-/// and wording depend on the version, the mode before plan mode and the settings: the first can also accept edits,
-/// skip every permission prompt or clear the context, and then it gets no key here.
+/// and wording depend on the version, the mode before plan mode and the settings. An option with other words, such
+/// as one that clears the context, gets no key.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlanKeys {
-    /// Approves the plan and goes on in auto mode.
-    pub auto: Option<&'static str>,
+    /// Approves the plan and goes on without asking for each edit.
+    pub go_on: Option<(GoOn, &'static str)>,
     /// Approves the plan and asks for each edit.
     pub confirm: Option<&'static str>,
 }
@@ -443,7 +461,7 @@ impl PlanKeys {
     #[allow(dead_code)] // Only the app uses it.
     pub fn of(self, choice: &Choice) -> Option<&'static str> {
         match choice {
-            Choice::Allow => self.auto,
+            Choice::Allow => self.go_on.map(|(_, key)| key),
             Choice::AllowConfirm => self.confirm,
             _ => None,
         }
@@ -487,7 +505,8 @@ pub fn plan_keys(screen: &str) -> PlanKeys {
         return PlanKeys::default();
     }
     let key = |text: &str| options.iter().position(|o| o == text).and_then(|i| DIGITS.get(i).copied());
-    PlanKeys { auto: key("Yes, and use auto mode"), confirm: key("Yes, manually approve edits") }
+    let go_on = GO_ON.iter().find_map(|(text, how)| Some((*how, key(text)?)));
+    PlanKeys { go_on, confirm: key("Yes, manually approve edits") }
 }
 
 /// Requests that a hook event shows are no longer pending: the tool call finished, the turn or subagent
@@ -804,7 +823,7 @@ mod tests {
         for free in ["permission", "plan", "question-multi"] {
             assert!(!held_by_draft(&screen(free)), "{free} takes keys");
         }
-        for held in ["permission-draft", "plan-draft", "question-draft-narrow"] {
+        for held in ["permission-draft", "plan-draft", "question-draft-narrow", "permission-moment"] {
             assert!(held_by_draft(&screen(held)), "{held} waits behind an unsent message");
         }
         assert!(held_by_draft("Claude has a question for you. It shows\n once you send or\n clear what you're typing."));
@@ -819,19 +838,21 @@ mod tests {
     #[test]
     fn contract_plan_options() {
         let screen = |name: &str| fixtures::text(&format!("claude-code/prompts/{name}.txt"));
-        for (name, auto, confirm) in [
-            ("plan", Some("1"), Some("2")),
-            ("plan-narrow", Some("1"), Some("2")),
-            ("plan-clear-context", Some("2"), Some("3")),
-            ("plan-bypass", None, Some("2")),
-            ("plan-accept-edits", None, Some("2")),
+        for (name, go_on, confirm) in [
+            ("plan", Some((GoOn::Auto, "1")), Some("2")),
+            ("plan-narrow", Some((GoOn::Auto, "1")), Some("2")),
+            ("plan-clear-context", Some((GoOn::Auto, "2")), Some("3")),
+            ("plan-bypass", Some((GoOn::Bypass, "1")), Some("2")),
+            ("plan-accept-edits", Some((GoOn::AcceptEdits, "1")), Some("2")),
             ("plan-feedback", None, None),
             ("plan-draft", None, None),
             ("permission", None, None),
         ] {
-            assert_eq!(plan_keys(&screen(name)), PlanKeys { auto, confirm }, "{name}");
+            assert_eq!(plan_keys(&screen(name)), PlanKeys { go_on, confirm }, "{name}");
         }
         let plan = screen("plan");
+        let unknown = plan.replace("Yes, and use auto mode", "Yes, and use a new mode");
+        assert_eq!(plan_keys(&unknown), PlanKeys { go_on: None, confirm: Some("2") });
         let none = PlanKeys::default();
         let on_last = plan.replace("❯ 1.", "  1.").replace("  3. Tell", "❯ 3. Tell");
         assert_ne!(on_last, plan);
@@ -840,7 +861,7 @@ mod tests {
         assert_eq!(plan_keys(cut), none, "the end of the list is out of view");
         // The list a plan holds itself is not the one of the prompt.
         let fake = "Would you like to proceed?\n❯ 1. Yes, manually approve edits\n2. Yes, and use auto mode\n3. Tell Claude what to change\n";
-        assert_eq!(plan_keys(&format!("{fake}{plan}")), PlanKeys { auto: Some("1"), confirm: Some("2") });
+        assert_eq!(plan_keys(&format!("{fake}{plan}")), PlanKeys { go_on: Some((GoOn::Auto, "1")), confirm: Some("2") });
         let mut ask = summarize(&json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "Do it"}}), false).unwrap();
         assert_eq!((keys(&ask, &Choice::Allow), keys(&ask, &Choice::AllowConfirm)), (None, None));
         assert_eq!(keys(&ask, &Choice::Deny), Some(vec!["\x1b"]));

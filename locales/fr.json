@@ -1359,6 +1359,8 @@
   "app.ask.question": "Question",
   "app.ask.allow": "Autoriser",
   "app.ask.allow_auto": "Autoriser en mode automatique",
+  "app.ask.allow_bypass": "Autoriser, sans demandes d’autorisation",
+  "app.ask.allow_edits": "Autoriser et accepter toutes les éditions",
   "app.ask.allow_confirm": "Autoriser et confirmer chaque édition",
   "app.ask.allow_session": "Autoriser pour la session",
   "app.ask.deny": "Refuser",

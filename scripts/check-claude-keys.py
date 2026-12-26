@@ -28,6 +28,7 @@ import time
 KEY_GAP = 0.15
 SETTLED = 0.7  # The card takes no answer sooner (`TOP_FOR` in src/asks.rs).
 HINTS = ["Send or clear your message", "It shows once you send or clear"]
+MOMENT = "You can answer in a moment"  # The hint after the message is gone.
 
 
 def question(text, multi, *labels):
@@ -60,12 +61,12 @@ CASES = [
 
 # Settings, the mode before plan mode, key, its option in the words of `plan_keys`, the mode after it.
 AUTO, CONFIRM = "Yes, and use auto mode", "Yes, manually approve edits"
+BYPASS = "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"
 CLEAR = {"showClearContextOnPlanAccept": True}
 NO_AUTO = {"permissions": {"disableAutoMode": "disable"}}
 PLANS = [
     *(({}, mode, "1", AUTO, "auto mode on") for mode in ("default", "acceptEdits", "plan")),
-    # Not offered on the card: its button would not say what these do.
-    ({}, "bypassPermissions", "1", "Yes, and switch to BYPASS PERMISSIONS", "bypass permissions on"),
+    ({}, "bypassPermissions", "1", BYPASS, "bypass permissions on"),
     (NO_AUTO, "default", "1", "Yes, auto-accept edits", "accept edits on"),
     *(({}, mode, "2", CONFIRM, "manual mode on") for mode in ("default", "acceptEdits", "plan", "bypassPermissions")),
     (CLEAR, "default", "2", AUTO, "auto mode on"),
@@ -244,7 +245,11 @@ def check_plan(claude, settings, mode, key, option, after):
             return f"no option '{key}. {option}'"
         pressed = len(run.out)
         run.press(key)
-        run.wait(5, lambda: run.state in ("done", "idle") and run.shows(after, pressed))
+        run.wait(20, lambda: run.state in ("done", "idle"))
+        run.wait(1)
+        # Only the letters that differ may have been drawn. Another size draws the whole line.
+        fcntl.ioctl(run.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 100, 0, 0))
+        run.wait(5, lambda: run.shows(after, pressed))
         if "approved your plan" not in run.results.get("toolu_ExitPlanMode", ""):
             return f"not approved: {run.state} {run.results.get('toolu_ExitPlanMode')}"
         return None if run.shows(after, pressed) else f"not in '{after}' after it"
@@ -268,6 +273,25 @@ def check_draft(claude, call):
         run.close()
 
 
+def check_moment(claude, call, key):
+    """Right after Ctrl+S put the unsent message aside, the prompt takes the key or says that it does not yet."""
+    run = Run(claude, call, think=2)
+    try:
+        if not run.ask():
+            return "did not start"
+        run.wait(0.5)
+        run.press("my draft")
+        if not run.wait(20, lambda: run.state == "blocked"):
+            return "no prompt came up"
+        run.wait(1.5)
+        pressed = len(run.out)
+        run.press("\x13", key)
+        run.wait(8, lambda: bool(run.results) or run.shows(MOMENT, pressed))
+        return None if run.results or run.shows(MOMENT, pressed) else f"it took no key and did not say '{MOMENT}'"
+    finally:
+        run.close()
+
+
 def main():
     claude = sys.argv[1] if len(sys.argv) > 1 else shutil.which("claude")
     if not claude:
@@ -278,6 +302,8 @@ def main():
         name = f"plan from {mode}{' with ' + ' '.join(settings) if settings else ''}: {key}. {option}"
         checks.append((name, lambda p=(settings, mode, key, option, after): check_plan(claude, *p)))
     checks += [(f"unsent message: {call[0]}", lambda c=call: check_draft(claude, c)) for call in (BASH, PLAN, ask(COLOR))]
+    for call, key in ((BASH, "1"), (ask(COLOR), "2")):
+        checks.append((f"right after Ctrl+S: {call[0]}", lambda c=call, k=key: check_moment(claude, c, k)))
     failed = 0
     for name, run in checks:
         problem = run()

@@ -1359,6 +1359,8 @@
   "app.ask.question": "问题",
   "app.ask.allow": "允许",
   "app.ask.allow_auto": "允许并以自动模式继续",
+  "app.ask.allow_bypass": "允许，之后不再提示权限",
+  "app.ask.allow_edits": "允许并自动接受编辑",
   "app.ask.allow_confirm": "允许并逐次确认编辑",
   "app.ask.allow_session": "本次会话允许",
   "app.ask.deny": "拒绝",

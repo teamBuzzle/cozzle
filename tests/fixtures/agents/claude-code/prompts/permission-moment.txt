@@ -1,0 +1,27 @@
+❯ make the change
+
+  Making a file
+  ⎿  $ touch made.txt && mkdir -p a_dir
+
+────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Make a file
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch made.txt && mkdir -p a_dir
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+   1. Yes
+   2. Yes, and don't ask again for touch made.txt and mkdir -p a_dir
+      commands in /work/example-app
+   3. Yes, and switch to auto mode · auto mode handles these prompts for
+      you
+   4. No
+
+  You can answer in a moment
+                                        ◐ medium · /effort · draft stashed
+────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← for agents

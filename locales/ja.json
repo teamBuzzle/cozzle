@@ -1359,6 +1359,8 @@
   "app.ask.question": "質問",
   "app.ask.allow": "許可",
   "app.ask.allow_auto": "許可して自動モードで進める",
+  "app.ask.allow_bypass": "許可して権限の確認なしで進める",
+  "app.ask.allow_edits": "許可して編集は自動で承認する",
   "app.ask.allow_confirm": "許可して編集ごとに確認する",
   "app.ask.allow_session": "セッション中は許可",
   "app.ask.deny": "拒否",

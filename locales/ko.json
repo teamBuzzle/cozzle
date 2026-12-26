@@ -1359,6 +1359,8 @@
   "app.ask.question": "질문",
   "app.ask.allow": "허용",
   "app.ask.allow_auto": "허용하고 자동으로 진행",
+  "app.ask.allow_bypass": "허용하고 권한 확인 없이 진행",
+  "app.ask.allow_edits": "허용하고 파일 수정은 자동 승인",
   "app.ask.allow_confirm": "허용하고 수정마다 확인",
   "app.ask.allow_session": "세션 동안 허용",
   "app.ask.deny": "거부",
