@@ -43,8 +43,7 @@ pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
         return false;
     }
     claude_session(pid).is_some_and(|session| {
-        let is_its_own = session.1.file_stem().is_some_and(|id| id == ask.session_id());
-        is_its_own && session_skips(pid, &session, |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings))
+        is_of(&session, ask) && session_skips(pid, &session, |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings))
     })
 }
 
@@ -56,8 +55,36 @@ fn needs_user(ask: &Ask) -> bool {
     const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
     let tool = ask.tool.as_str();
     let may_its_mode_answer = ask.bypasses && !ask.release;
-    let removes = SHELLS.contains(&tool) && names_removal(&ask.detail, cfg!(windows));
-    !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes
+    !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__") || removes(ask)
+}
+
+fn removes(ask: &Ask) -> bool {
+    SHELLS.contains(&ask.tool.as_str()) && names_removal(&ask.detail, cfg!(windows))
+}
+
+/// Why the user gets a request although its agent runs without permission prompts. The card says it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    Removal,
+    /// Any other reason of `needs_user`, or a setting that asks in every mode.
+    Other,
+}
+
+/// The reason for a request that `allows` refused. None when the session does not run without permission prompts, and
+/// for a question or a plan, which are plainly the user's.
+pub fn why_it_asks(agent: &str, pid: u32, ask: &Ask) -> Option<Why> {
+    let is_choice = matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
+    if agent != crate::agent_cli::CLAUDE || !ask.bypasses || is_choice {
+        return None;
+    }
+    let session = claude_session(pid).filter(|session| is_of(session, ask))?;
+    let why = if removes(ask) { Why::Removal } else { Why::Other };
+    session_skips(pid, &session, turns_sandbox_on).then_some(why)
+}
+
+/// Whether `ask` comes from the Claude Code `session` (`claude_session`).
+fn is_of((_, transcript): &(PathBuf, PathBuf), ask: &Ask) -> bool {
+    transcript.file_stem().is_some_and(|id| id == ask.session_id())
 }
 
 /// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`. On Windows a

@@ -607,6 +607,7 @@ impl CozzleApp {
                 }
                 Err(error) => Answer::Now(Err(error)),
             },
+            Some("background") => self.background_command(&args, me, &reply, window, cx),
             Some("search") => match args.rest(1) {
                 query if query.is_empty() => Answer::Now(Err("search <검색어>".into())),
                 query => {
@@ -837,6 +838,11 @@ impl CozzleApp {
         if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| tab.team_lead().is_some()) {
             row["lead"] = json!(tab.team_lead());
         }
+        // A column only while a prompt cache ran out.
+        let is_cold = |id: usize| super::is_past(self.cache_ends.get(&id).copied());
+        if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| is_cold(tab.id)) {
+            row["cache"] = json!(is_cold(tab.id).then_some("cold"));
+        }
         row
     }
 
@@ -1036,7 +1042,7 @@ impl CozzleApp {
                 self.check_end(me, w, t, cx)?;
             }
         }
-        Ok(())
+        self.check_no_session_in(roots)
     }
 
     fn tab_command(

@@ -6,7 +6,9 @@
 //! closes (`sweep`).
 
 use super::*;
-use crate::agent_ask::{self, Ask, Choice};
+use super::term_find::End;
+use crate::agent_ask::{self, Ask, Choice, GoOn, PlanKeys};
+use crate::agent_mode::Why;
 use serde_json::{Value, json};
 
 pub(super) struct PendingAsk {
@@ -24,11 +26,40 @@ pub(super) struct PendingAsk {
     /// Closed with ×: no card, but still pending (the agent keeps waiting in its terminal).
     hidden: bool,
     by_mode: ByMode,
+    /// Why the mode of its agent does not answer it, for the card.
+    why: Option<Why>,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
+    draft: Draft,
+    /// The options of a plan approval, from the same read.
+    plan: PlanKeys,
+    /// Since when the terminal says that (`draft`, `plan`).
+    read_since: std::time::Instant,
+    is_reading: bool,
     /// Checked options of a multiple choice, and the row focused with the arrow keys.
     picked: Vec<usize>,
     cursor: Option<usize>,
+}
+
+/// Whether an unsent message in the terminal holds back the prompt (`read_drafts`). Keys go out only on `None`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Draft {
+    /// Not known yet.
+    Unread,
+    None,
+    Unsent,
+    /// The user scrolled the terminal in view up, so its end cannot be read.
+    ScrolledUp,
+}
+
+/// What the end of the terminal says about a request.
+type Read = (Draft, PlanKeys);
+
+fn read_of(screen: &str) -> Read {
+    if agent_ask::held_by_draft(screen) {
+        return (Draft::Unsent, PlanKeys::default());
+    }
+    (Draft::None, agent_ask::plan_keys(screen))
 }
 
 /// Whether the mode of its agent answers a request (`agent_mode::allows`), so that the user does not see it.
@@ -139,6 +170,10 @@ const TOP_FOR: Duration = Duration::from_millis(700);
 const PROMPT_UP: Duration = Duration::from_millis(700);
 /// How long an answer by mode waits for its prompt before the user is asked.
 const MODE_WAIT: Duration = Duration::from_secs(5);
+
+/// The plan prompt of Claude Code ignores keys right after it is drawn (measured on 2.1.307 and 2.1.358: still at
+/// 0.5 s, no more at 0.8 s). It can come up long after its card, once an unsent message is gone.
+const PLAN_DEAF: Duration = Duration::from_secs(1);
 
 /// `top` is the card on top and since when.
 fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Instant) -> bool {
@@ -395,6 +430,11 @@ impl PendingAsk {
         self.by_mode == ByMode::No
     }
 
+    /// Whether it is a plan whose prompt was just drawn and may still ignore keys (`PLAN_DEAF`).
+    fn is_new_plan(&self) -> bool {
+        self.ask.is_plan() && self.draft == Draft::None && clock::now().duration_since(self.read_since) < PLAN_DEAF
+    }
+
     fn is_by_mode(&self) -> bool {
         matches!(self.by_mode, ByMode::Yes(_) | ByMode::Again(_))
     }
@@ -459,7 +499,12 @@ impl CozzleApp {
             asked: now,
             hidden: false,
             by_mode: ByMode::Checked,
+            why: None,
             seen_blocked: false,
+            draft: Draft::Unread,
+            plan: PlanKeys::default(),
+            read_since: now,
+            is_reading: false,
             picked: Vec::new(),
             cursor: None,
         });
@@ -467,6 +512,7 @@ impl CozzleApp {
             Some(front) => self.check_mode(seq, front, cx),
             None => self.show_ask(seq, cx),
         }
+        self.read_drafts(cx);
         true
     }
 
@@ -479,7 +525,11 @@ impl CozzleApp {
         let (tab, state, asked) = (pending.tab, pending.by_mode, pending.ask.clone());
         let is_background = asked.background;
         cx.spawn(async move |this, cx| {
-            let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &asked) }).await;
+            let check = async move {
+                let allows = crate::agent_mode::allows(front.0, front.1, &asked);
+                (allows, if allows { None } else { crate::agent_mode::why_it_asks(front.0, front.1, &asked) })
+            };
+            let (allows, why) = cx.background_spawn(check).await;
             this.update(cx, |this, cx| {
                 let is_same = tab.is_some_and(|id| this.may_mode_answer(id) && this.is_still_there(id, front, cx));
                 // Unless it ended, its prompt went or the user got it meanwhile.
@@ -493,6 +543,7 @@ impl CozzleApp {
                         this.answer(seq, Choice::Allow, Surface::Mode, cx);
                     }
                 } else {
+                    pending.why = why.filter(|_| is_same);
                     this.show_ask(seq, cx);
                 }
                 cx.notify();
@@ -529,6 +580,17 @@ impl CozzleApp {
         }
         for a in self.asks.iter_mut().filter(|a| has_prompt(a) && !a.tab.is_some_and(shows_permission)) {
             a.by_mode = ByMode::Yes(now);
+        }
+        // The user scrolls down or sends their message in the terminal they look at, and the answer goes out then.
+        let is_held = |a: &&PendingAsk| match a.draft {
+            _ if self.is_opening_subagent(a) => has_prompt(a),
+            Draft::ScrolledUp => has_prompt(a),
+            Draft::Unsent => has_prompt(a) && self.is_looked_at(a),
+            Draft::Unread | Draft::None => false,
+        };
+        let held: Vec<u64> = self.asks.iter().filter(is_held).map(|a| a.seq).collect();
+        for a in self.asks.iter_mut().filter(|a| held.contains(&a.seq)) {
+            a.asked = now;
         }
         let is_up = |a: &PendingAsk| match a.by_mode {
             ByMode::Yes(up) => a.ask.background || now.duration_since(up) >= PROMPT_UP,
@@ -595,7 +657,9 @@ impl CozzleApp {
     pub(super) fn tick_asks(&mut self, cx: &mut Context<Self>) {
         self.clear_doubts(cx);
         // A new card is measured in its first frame; the next one uses that (`render_corner`).
-        if self.ask_top.get().is_some_and(|(_, since)| clock::now().duration_since(since) < TOP_FOR) {
+        // The buttons of a plan turn on a moment after its prompt came up.
+        let is_top_new = self.ask_top.get().is_some_and(|(_, since)| clock::now().duration_since(since) < TOP_FOR);
+        if is_top_new || self.asks.iter().any(|a| a.ask.is_plan() && a.draft == Draft::None) {
             cx.notify();
         }
         if self.asks.is_empty() {
@@ -615,7 +679,64 @@ impl CozzleApp {
         let ended = |seq: u64| gone.iter().any(|(s, _)| *s == seq);
         self.doubt_prompts(waited.into_iter().filter(|(seq, _)| ended(*seq)).map(|(_, prompt)| prompt).collect());
         self.forget_asks(gone, cx);
+        self.read_drafts(cx);
         self.answer_by_mode(cx);
+    }
+
+    /// Reads the terminals of the requests answered with keys for a message the user has not sent
+    /// (`agent_ask::held_by_draft`): the answer would be typed into it. Also without a card, since a notification
+    /// can still deny.
+    fn read_drafts(&mut self, cx: &mut Context<Self>) {
+        let with_prompt = self.asks.iter().filter(|a| !a.ask.background && !a.is_reading);
+        let waiting: Vec<(u64, usize)> = with_prompt.filter_map(|a| Some((a.seq, a.tab?))).collect();
+        for (seq, tab) in waiting {
+            // The prompt is not up. What the screen says now is not about it.
+            if !keys_ready(tab_status(tab).as_deref()) {
+                self.set_read(seq, (Draft::Unread, PlanKeys::default()), cx);
+                continue;
+            }
+            let Some((w, t)) = self.find_tab(tab) else { continue };
+            let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() else { continue };
+            let is_hidden = !self.is_shown(w, t);
+            if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq) {
+                a.is_reading = true;
+            }
+            cx.spawn(async move |this, cx| {
+                let read = match super::term_find::end_screen(&terminal, is_hidden, cx).await {
+                    End::Text(screen) => read_of(&screen),
+                    End::ScrolledUp => (Draft::ScrolledUp, PlanKeys::default()),
+                    End::Unknown => (Draft::Unread, PlanKeys::default()),
+                };
+                this.update(cx, |this, cx| {
+                    if let Some(a) = this.asks.iter_mut().find(|a| a.seq == seq) {
+                        a.is_reading = false;
+                    }
+                    this.set_read(seq, read, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// What the frame drawn last says. That of a tab in view, the only one the user can type in, is up to date. One
+    /// out of view that is scrolled up shows other lines, so its last read counts.
+    fn read_frame(&self, pending: &PendingAsk, terminal: &Entity<TerminalState>, cx: &App) -> Read {
+        let frame = terminal.read(cx).frame();
+        let is_in_view = pending.tab.and_then(|id| self.find_tab(id)).is_some_and(|(w, t)| self.is_shown(w, t));
+        match () {
+            () if frame.scroll.at_bottom() => read_of(&frame.text()),
+            () if is_in_view => (Draft::ScrolledUp, PlanKeys::default()),
+            () => (pending.draft, pending.plan),
+        }
+    }
+
+    fn set_read(&mut self, seq: u64, read: Read, cx: &mut Context<Self>) {
+        if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq && (a.draft, a.plan) != read) {
+            (a.draft, a.plan) = read;
+            a.read_since = clock::now();
+            cx.notify();
+        }
     }
 
     /// What every held request gets after `HOLD`, without the wait.
@@ -739,13 +860,24 @@ impl CozzleApp {
         other_on_tab(&self.asks, pending)
     }
 
+    /// Whether `subagent_panel` presses keys in that terminal now, with which an answer would mix. It stops within a
+    /// second or two.
+    fn is_opening_subagent(&self, pending: &PendingAsk) -> bool {
+        pending.tab.is_some_and(|tab| self.sub.opening.contains_key(&tab))
+    }
+
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
     /// would land there. Background requests are answered through the hook and are always ready.
     fn keys_ready(&self, pending: &PendingAsk) -> bool {
         // The key of an answer by mode does no harm in a prompt that the mode allows too.
         let is_alike = |prompt: &Prompt| prompt.by_mode && pending.is_by_mode();
         let is_in_doubt = self.ask_doubt.iter().any(|(tab, prompt)| pending.tab == Some(*tab) && !is_alike(prompt));
-        pending.ask.background || (!is_in_doubt && keys_ready(pending.tab.and_then(tab_status).as_deref()))
+        pending.ask.background
+            || (!is_in_doubt
+                && !self.is_opening_subagent(pending)
+                && pending.draft == Draft::None
+                && !pending.is_new_plan()
+                && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
     /// As if the user read the whole card and then answered on it.
@@ -769,6 +901,7 @@ impl CozzleApp {
         let answer = match &choice {
             _ if by_mode => "allowed_by_mode",
             Choice::Allow => "allow",
+            Choice::AllowConfirm => "allow_confirm_edits",
             Choice::AllowSession => "allow_session",
             Choice::Deny => "deny",
             Choice::Pick(_) => "pick",
@@ -791,9 +924,6 @@ impl CozzleApp {
             };
             reply.try_send(Ok(json!({ "answer": answer }))).ok();
         } else {
-            let Some(keys) = agent_ask::keys(&pending.ask, &choice) else {
-                return;
-            };
             let status = pending
                 .tab
                 .and_then(crate::pty_client::program_status)
@@ -809,6 +939,19 @@ impl CozzleApp {
                 .and_then(|(w, t)| self.workspaces[w].tabs[t].terminal.clone())
             else {
                 return;
+            };
+            // The user may have typed or scrolled there since the last read.
+            let (draft, plan) = self.read_frame(pending, &terminal, cx);
+            // Other options than the buttons said: the card shows the new ones first.
+            if pending.ask.is_plan() && choice != Choice::Deny && plan != pending.plan {
+                return self.set_read(seq, (draft, plan), cx);
+            }
+            let keys = match plan.of(&choice) {
+                Some(key) if pending.ask.is_plan() => Some(vec![key]),
+                _ => agent_ask::keys(&pending.ask, &choice),
+            };
+            let Some(keys) = keys.filter(|_| draft == Draft::None) else {
+                return self.set_read(seq, (draft, plan), cx);
             };
             if let Some(reply) = &pending.reply {
                 reply.try_send(Ok(json!({ "answer": "keys" }))).ok();
@@ -938,7 +1081,21 @@ impl CozzleApp {
         } else if !ask.detail.is_empty() {
             body = body.child(detail_block(&ask.detail));
         }
-        if ask.rule && !ask.background {
+        if let Some(why) = pending.why {
+            let key = match why {
+                Why::Removal => "app.ask.why_removal",
+                Why::Other => "app.ask.why_user",
+            };
+            body = body.child(
+                div()
+                    .relative()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text_muted())
+                    .child(tr(key))
+                    .children(self.corner_probe(key)),
+            );
+        }
+        if ask.rule && !ask.background && !ask.is_plan() {
             body = body.child(
                 div()
                     .text_size(px(theme::TEXT_SMALL))
@@ -1019,8 +1176,16 @@ impl CozzleApp {
                     .children(rows_el),
             );
         }
-        if stale || cut {
-            let key = if cut { "app.ask.too_long" } else { "app.ask.answer_in_terminal" };
+        // A new card is read within a moment. It takes no approval until then anyway (`settled`).
+        let is_first_read = pending.draft == Draft::Unread && !settled(self.ask_top.get(), seq, clock::now());
+        let is_unknown_plan = can && ask.is_plan() && plan_choices(pending, true).is_empty();
+        if cut || ((stale || is_unknown_plan) && !is_first_read && !pending.is_new_plan()) {
+            let key = match (cut, pending.draft) {
+                (true, _) => "app.ask.too_long",
+                (_, Draft::Unsent) => "app.ask.unsent_message",
+                (_, Draft::ScrolledUp) => "app.ask.scrolled_up",
+                _ => "app.ask.answer_in_terminal",
+            };
             body = body.child(
                 div()
                     .text_size(px(theme::TEXT_SMALL))
@@ -1059,7 +1224,7 @@ impl CozzleApp {
                 }))
                 .into_any_element(),
             );
-            if !cut && ((ask.rule && !ask.background) || per_tab(ask)) {
+            if !cut && ((ask.rule && !ask.background && !ask.is_plan()) || per_tab(ask)) {
                 let label = if per_tab(ask) { "app.ask.allow_tab" } else { "app.ask.allow_session" };
                 actions.push(
                     button(("ask-session", seq as usize).into(), tr(label).into(), false)
@@ -1072,7 +1237,7 @@ impl CozzleApp {
                         .into_any_element(),
                 );
             }
-            if !cut {
+            if !cut && !ask.is_plan() {
                 actions.push(
                     button(("ask-allow", seq as usize).into(), tr("app.ask.allow").into(), true)
                         .relative()
@@ -1084,6 +1249,27 @@ impl CozzleApp {
                         .into_any_element(),
                 );
             }
+        }
+        // A plan has two ways to allow it, each on a line of its own, so that their names fit in every language.
+        let mut approvals: Vec<AnyElement> = Vec::new();
+        for (i, choice) in plan_choices(pending, can && !cut).into_iter().enumerate() {
+            // The button says how Claude Code goes on, above all when it will ask for nothing.
+            let (name, label) = match (&choice, pending.plan.go_on) {
+                (Choice::AllowConfirm, _) => ("ask-allow-confirm", "app.ask.allow_confirm"),
+                (_, Some((GoOn::Auto, _))) => ("ask-allow-auto", "app.ask.allow_auto"),
+                (_, Some((GoOn::Bypass, _))) => ("ask-allow-bypass", "app.ask.allow_bypass"),
+                (_, Some((GoOn::AcceptEdits, _))) => ("ask-allow-edits", "app.ask.allow_edits"),
+                // Not read yet, so the button is off.
+                (_, None) => ("ask-allow", "app.ask.allow"),
+            };
+            let approval = button((name, seq as usize).into(), tr(label).into(), i == 0)
+                .relative()
+                .w_full()
+                .justify_center()
+                .children(self.corner_probe(name))
+                .when(unseen, |d| d.opacity(0.4))
+                .on_click(cx.listener(move |this, _, window, cx| answer(this, choice.clone(), window, cx)));
+            approvals.push(approval.into_any_element());
         }
         let go = pending.tab.map(|id| {
             div()
@@ -1226,7 +1412,8 @@ impl CozzleApp {
         .size_0();
         // A low window must not cut the card's top off, also with a toast below it.
         let room = f32::from(self.split_ui.bounds.get().size.height) - 24. - TOAST_H;
-        let tallest = if room > 0. { CARD_MAX_H.min(room.max(CARD_MIN_H)) } else { CARD_MAX_H };
+        let least = if approvals.is_empty() { CARD_MIN_H } else { CARD_MIN_H + APPROVALS_H };
+        let tallest = if room > 0. { CARD_MAX_H.min(room.max(least)) } else { CARD_MAX_H };
         let card = div()
             .id(("ask-card", seq as usize))
             .track_focus(&self.ask_focus)
@@ -1266,6 +1453,10 @@ impl CozzleApp {
                         .child(icon("chevron-down", 14., theme::modified()))
                         .child(tr("app.ask.scroll_to_allow")),
                 )
+            })
+            .when(!approvals.is_empty(), |d| {
+                let column = div().flex().flex_none().flex_col().gap(px(6.));
+                d.child(column.when(stale, |d| d.opacity(0.4)).children(approvals))
             })
             .child(footer)
             .children(self.corner_probe("ask-card"));
@@ -1377,16 +1568,25 @@ impl CozzleApp {
     }
 
     /// Whether this request gets the card: not closed with ×, the user's to answer, and its terminal is not in view.
+    /// Also one that cozzle would answer by itself if its terminal was not scrolled up: nothing else says so.
     pub(super) fn ask_card_shown(&self, a: &PendingAsk) -> bool {
-        !a.hidden
-            && a.is_for_user()
-            && (a.ask.background
-                || !(self.window_active && a.tab.is_some_and(|id| self.tab_shown(id))))
+        let is_stuck = a.is_by_mode() && a.draft == Draft::ScrolledUp;
+        !a.hidden && (is_stuck || (a.is_for_user() && (a.ask.background || !self.is_looked_at(a))))
+    }
+
+    /// Whether the user looks at the terminal that asks.
+    fn is_looked_at(&self, a: &PendingAsk) -> bool {
+        self.window_active && a.tab.is_some_and(|id| self.tab_shown(id))
     }
 
     /// 알림의 거부 단추를 눌렀다. 앱을 앞으로 가져오지 않고 답한다.
     pub(super) fn deny_from_notification(&mut self, seq: u64, cx: &mut Context<Self>) {
         self.answer(seq, Choice::Deny, Surface::Notification, cx);
+        // Not possible now: a closed card comes back and says why.
+        if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq) {
+            a.hidden = false;
+            cx.notify();
+        }
     }
 
     /// Bottom-right cards in one column so they never overlap: requests on top, the update card below. In a
@@ -1397,7 +1597,9 @@ impl CozzleApp {
         let height = f32::from(self.split_ui.bounds.get().size.height);
         let body = f32::from(self.ask_scroll.bounds().size.height);
         // Not drawn yet: as tall as it can be.
-        let card = if body > 0. { (body + CARD_FRAME).min(CARD_MAX_H) } else { CARD_MAX_H };
+        let is_plan = |seq| self.asks.iter().any(|a| a.seq == seq && a.ask.is_plan());
+        let frame = CARD_FRAME + if self.ask_top.get().is_some_and(|(seq, _)| is_plan(seq)) { APPROVALS_H } else { 0. };
+        let card = if body > 0. { (body + frame).min(CARD_MAX_H) } else { CARD_MAX_H };
         let aside = self.update_in_sidebar();
         let room = aside || ask.is_none() || height >= card + UPDATE_ROOM;
         let update = (room && self.updater.read(cx).shown()).then(|| {
@@ -1488,7 +1690,19 @@ const TOAST_H: f32 = 48.;
 const UPDATE_ROOM: f32 = 400.;
 /// Height of a request card around its text.
 const CARD_FRAME: f32 = 150.;
+/// Two buttons to allow a plan, with the gaps around them.
+const APPROVALS_H: f32 = 70.;
 const DETAIL_LINE_H: f32 = 18.;
+
+/// The ways to allow a plan that the card offers, the primary one first: those whose option was found on the
+/// terminal's screen. While that is not read the buttons are off anyway, so both hold their place.
+fn plan_choices(pending: &PendingAsk, can: bool) -> Vec<Choice> {
+    let is_offered = |choice: &Choice| pending.draft != Draft::None || pending.plan.of(choice).is_some();
+    if !can || !pending.ask.is_plan() {
+        return Vec::new();
+    }
+    [Choice::Allow, Choice::AllowConfirm].into_iter().filter(is_offered).collect()
+}
 
 /// Whether the card lists the options as rows to pick: one question with numbered options that the app
 /// can answer. Several questions or unnumbered options are answered in the terminal.
@@ -1724,7 +1938,12 @@ mod tests {
             asked: now,
             hidden: false,
             by_mode: ByMode::No,
+            why: None,
             seen_blocked: false,
+            draft: super::Draft::Unread,
+            plan: Default::default(),
+            read_since: std::time::Instant::now(),
+            is_reading: false,
             picked: Vec::new(),
             cursor: None,
         };
@@ -2009,7 +2228,9 @@ mod ui_tests {
     use serde_json::{Value, json};
 
     use super::super::test_ui::{self, AppWindow, typed};
-    use crate::agent_ask::Choice;
+    use super::Draft;
+    use crate::agent_ask::{Choice, GoOn};
+    use gpui_cn::terminal::input::ScrollRequest;
 
     type Answer = smol::channel::Receiver<Result<Value, String>>;
 
@@ -2032,6 +2253,8 @@ mod ui_tests {
     fn ask(app: &AppWindow, cx: &mut TestAppContext, tab: usize, ask: Value) -> (u64, Answer) {
         let rx = app.command_later(cx, Some(tab), &["ask", &ask.to_string()]);
         assert!(rx.try_recv().is_err(), "held until answered");
+        // As if the terminal was read: no unsent message there (`read_until` reads it).
+        app.act(cx, |a, _, _| a.asks.last_mut().expect("held").draft = Draft::None);
         let seq = app.read(cx, |a, _| a.asks.last().expect("held").seq);
         (seq, rx)
     }
@@ -2353,6 +2576,239 @@ mod ui_tests {
         assert!(app.read(cx, |a, _| a.asks.is_empty() && a.alerts.iter().all(|al| al.ask != Some(seq))));
     }
 
+    /// Reads the terminal of the only request until that gives `draft`.
+    fn read_until(app: &AppWindow, cx: &mut TestAppContext, draft: Draft) {
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.act(cx, |a, _, cx| a.read_drafts(cx));
+            cx.executor().advance_clock(std::time::Duration::from_millis(10));
+            app.read(cx, |a, _| a.asks[0].draft == draft)
+        });
+    }
+
+    fn says_draft(tab: usize) {
+        let screen = crate::sessions::fixtures::text("claude-code/prompts/permission-draft.txt");
+        test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", screen.trim_end().replace('\n', "\r\n")));
+    }
+
+    /// The prompt waits behind a message the user has not sent: nothing is typed into it, and once it is gone from
+    /// the screen the card answers again. Also in a terminal that reports no state.
+    #[gpui_kit::test]
+    fn an_unsent_message_in_the_terminal_gets_no_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-draft");
+        let (app, tab) = open(cx, &repo);
+        for (n, status) in [None, Some("blocked")].into_iter().enumerate() {
+            if let Some(status) = status {
+                crate::pty_client::set_test_status(tab, status);
+            }
+            assert_eq!(super::tab_status(tab).as_deref(), status);
+            let before = typed(tab);
+            let (seq, rx) = ask(&app, cx, tab, permission(&format!("s:claude:Bash:6{n}")));
+            says_draft(tab);
+            read_until(&app, cx, Draft::Unsent);
+            app.act(cx, move |a, _, cx| {
+                a.answer_ask(seq, Choice::Allow, cx);
+                a.deny_from_notification(seq, cx);
+                // Typed since the last read: the screen is looked at once more right before the key.
+                a.asks[0].draft = Draft::None;
+                a.answer_ask(seq, Choice::Allow, cx);
+                assert_eq!(a.asks[0].draft, Draft::Unsent);
+            });
+            assert!(rx.try_recv().is_err() && typed(tab) == before, "the request still waits: {status:?}");
+            test_ui::shell_says(tab, "\x1b[H\x1b[2J");
+            read_until(&app, cx, Draft::None);
+            app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+            test_ui::wait_until(cx, app.window, |_| typed(tab).len() > before.len());
+        }
+    }
+
+    /// A multiple choice takes several keys, one after the other, and its request is gone from the list with the first.
+    /// A click on a subagent meanwhile (`subagent_panel`) types nothing between them.
+    #[gpui_kit::test]
+    fn opening_a_subagent_does_not_mix_with_the_keys_of_an_answer(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-walk");
+        let (app, tab) = open(cx, &repo);
+        app.front(cx, tab, "claude");
+        let screen = crate::sessions::fixtures::text("claude-code/panel/closed.txt");
+        test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", screen.trim_end().replace('\n', "\r\n")));
+        crate::pty_client::set_test_status(tab, "blocked");
+        let (seq, rx) = ask(&app, cx, tab, question("s:claude:AskUserQuestion:91", true));
+        read_until(&app, cx, Draft::None);
+        app.act(cx, move |a, window, cx| {
+            a.answer_ask(seq, Choice::Pick(vec![vec![0, 1]]), cx);
+            let beta = crate::subagents::Subagent {
+                id: "b".into(),
+                name: "Beta task".into(),
+                kind: "general-purpose".into(),
+                state: crate::subagents::State::Running,
+                started: std::time::SystemTime::now(),
+                elapsed: std::time::Duration::ZERO,
+                path: "/agents/b.jsonl".into(),
+                pane: None,
+                parent: None,
+                depth: 1,
+            };
+            a.sub.lists.insert(tab, (Default::default(), vec![beta.clone()]));
+            a.open_in_terminal(tab, &beta, window, cx);
+        });
+        assert_eq!(answer(&rx), "keys");
+        test_ui::wait_until(cx, app.window, |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(10));
+            typed(tab).ends_with('\r') && app.read(cx, move |a, _| !a.sub.opening.contains_key(&tab))
+        });
+        assert_eq!(typed(tab), "12\t\r");
+    }
+
+    /// Until the terminal was read, not even "Deny" goes out. A closed card is read too: its notification can deny.
+    #[gpui_kit::test]
+    fn no_key_goes_out_before_the_terminal_was_read(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-unread");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:71"));
+        app.act(cx, move |a, window, cx| {
+            a.asks[0].draft = Draft::Unread;
+            a.deny_from_notification(seq, cx);
+            a.answer_on_card(seq, Choice::Deny, window, cx);
+            a.dismiss_ask(seq, window, cx);
+        });
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+        says_draft(tab);
+        read_until(&app, cx, Draft::Unsent);
+        assert!(!card_shown(&app, cx, seq));
+        app.act(cx, move |a, _, cx| a.deny_from_notification(seq, cx));
+        assert!(rx.try_recv().is_err() && card_shown(&app, cx, seq), "the card says why it was not denied");
+        test_ui::shell_says(tab, "\x1b[H\x1b[2J");
+        read_until(&app, cx, Draft::None);
+        app.act(cx, move |a, _, cx| a.deny_from_notification(seq, cx));
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('\x1b'));
+    }
+
+    /// The end of a terminal in view that is scrolled up is not read, so nothing is typed. Out of view it is read.
+    #[gpui_kit::test]
+    fn a_terminal_scrolled_up_gets_no_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-scrolled");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:81"));
+        test_ui::shell_says(tab, &"old line\r\n".repeat(300));
+        read_until(&app, cx, Draft::None);
+        let terminal = app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.clone().expect("started"));
+        app.act(cx, move |_, _, cx| terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Top, cx)));
+        says_draft(tab);
+        read_until(&app, cx, Draft::Unsent);
+        app.act(cx, move |a, window, cx| {
+            a.go_to(&crate::notify::Target::Tab(tab), window, cx);
+            a.window_active = false;
+        });
+        read_until(&app, cx, Draft::ScrolledUp);
+        for draft in [Draft::ScrolledUp, Draft::None] {
+            app.act(cx, move |a, _, cx| {
+                a.asks[0].draft = draft;
+                a.answer_ask(seq, Choice::Allow, cx);
+                assert_eq!(a.asks[0].draft, Draft::ScrolledUp);
+            });
+        }
+        assert!(rx.try_recv().is_err() && typed(tab).is_empty());
+    }
+
+    /// The card of a plan offers what the options on the screen say, and types their numbers.
+    #[gpui_kit::test]
+    fn a_plan_is_allowed_by_the_number_of_its_option(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-plan");
+        let (app, tab) = open(cx, &repo);
+        let buttons = |cx: &mut TestAppContext| {
+            // Drawn with what was read last.
+            app.act(cx, |_, _, cx| cx.notify());
+            test_ui::settle(cx, app.window);
+            app.read(cx, |a, _| {
+                let probes = a.corner_probes.borrow();
+                let names = probes.iter().map(|(name, _)| name.clone());
+                names.filter(|name| name.starts_with("ask-allow") || name == "ask-deny" || name == "ask-go").collect::<Vec<_>>()
+            })
+        };
+        let (auto, bypass, edits) = ("ask-allow-auto", "ask-allow-bypass", "ask-allow-edits");
+        let (confirm, rest) = ("ask-allow-confirm", ["ask-deny", "ask-go"]);
+        let mut keys = String::new();
+        for (n, (screen, offered, choice, key)) in [
+            ("plan", vec![auto, confirm], Choice::Allow, "1"),
+            ("plan", vec![auto, confirm], Choice::AllowConfirm, "2"),
+            ("plan-clear-context", vec![auto, confirm], Choice::Allow, "2"),
+            ("plan-clear-context", vec![auto, confirm], Choice::AllowConfirm, "3"),
+            ("plan-bypass", vec![bypass, confirm], Choice::Allow, "1"),
+            ("plan-bypass", vec![bypass, confirm], Choice::AllowConfirm, "2"),
+            ("plan-accept-edits", vec![edits, confirm], Choice::Allow, "1"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let plan = json!({"key": format!("s:claude:ExitPlanMode:{n}"), "tool": "ExitPlanMode", "detail": "Do it", "brief": "",
+                "questions": [], "rule": false, "rules": "", "background": false, "truncated": false});
+            let (seq, rx) = ask(&app, cx, tab, plan);
+            let says = |name: &str| {
+                let text = crate::sessions::fixtures::text(&format!("claude-code/prompts/{name}.txt"));
+                test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", text.trim_end().replace('\n', "\r\n")));
+            };
+            // Half a feedback on the last option: a number would be written into it.
+            says("plan-feedback");
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.act(cx, |a, _, cx| a.read_drafts(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(10));
+                app.read(cx, |a, cx| {
+                    let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("started");
+                    terminal.read(cx).frame().text().contains("3. hey")
+                })
+            });
+            for choice in [Choice::Allow, Choice::AllowConfirm] {
+                app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+            }
+            assert!(rx.try_recv().is_err() && typed(tab) == keys);
+            assert!(buttons(cx).iter().all(|name| rest.contains(&name.as_str())));
+            says(screen);
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.act(cx, |a, _, cx| a.read_drafts(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(10));
+                app.read(cx, |a, _| a.asks[0].plan.confirm.is_some())
+            });
+            let shown = buttons(cx);
+            assert!(rest.iter().all(|name| shown.iter().any(|s| s == name)), "{shown:?}");
+            assert_eq!(shown.iter().filter(|s| s.starts_with("ask-allow")).collect::<Vec<_>>(), offered, "{screen}");
+            // The prompt just came up and may ignore keys.
+            app.act(cx, move |a, _, cx| {
+                a.answer_ask(seq, Choice::AllowConfirm, cx);
+                a.asks[0].read_since -= super::PLAN_DEAF;
+            });
+            assert!(rx.try_recv().is_err() && typed(tab) == keys);
+            // A button that said something else than the screen does now types nothing.
+            app.act(cx, move |a, _, cx| {
+                let now = a.asks[0].plan;
+                a.asks[0].plan.go_on = Some((GoOn::Auto, "9"));
+                a.answer_ask(seq, Choice::Allow, cx);
+                assert_eq!(a.asks[0].plan, now);
+                a.asks[0].read_since -= super::PLAN_DEAF;
+            });
+            assert!(rx.try_recv().is_err() && typed(tab) == keys);
+            app.act(cx, move |a, _, cx| a.answer_ask(seq, choice, cx));
+            keys.push_str(key);
+            test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+            assert_eq!(answer(&rx), "keys");
+        }
+    }
+
+    /// The buttons that allow a plan do not wrap or clip their text.
+    #[test]
+    fn plan_buttons_fit_the_card_in_every_language() {
+        // The card without its padding and that of the button, by a wide letter of the small text.
+        const COLUMNS: usize = 372 / 8;
+        for (code, _) in crate::i18n::LOCALES {
+            let path = format!("{}/locales/{code}.json", env!("CARGO_MANIFEST_DIR"));
+            let table: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("reads")).expect("JSON");
+            for name in ["auto", "bypass", "edits", "confirm"] {
+                let key = format!("app.ask.allow_{name}");
+                let label = table[&key].as_str().expect("translated");
+                let columns: usize = label.chars().map(|c| if c < '\u{1100}' { 1 } else { 2 }).sum();
+                assert!(columns <= COLUMNS, "{code}: {label}");
+            }
+        }
+    }
+
     #[gpui_kit::test]
     fn the_same_request_after_an_answer_ends_at_once(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("asks-again");
@@ -2585,11 +3041,14 @@ mod ui_tests {
             app.act(cx, |a, _, _| a.asks.clear());
         }
 
-        /// One tick, `after` that long.
+        /// One tick, `after` that long. The terminal, if it may show a prompt, was read and has no unsent message.
         #[cfg(unix)]
         fn tick(app: &AppWindow, cx: &mut TestAppContext, after: Duration) {
             app.act(cx, move |a, _, cx| {
                 for ask in &mut a.asks {
+                    if super::super::keys_ready(ask.tab.and_then(super::super::tab_status).as_deref()) {
+                        ask.draft = super::super::Draft::None;
+                    }
                     ask.asked -= after;
                     if let ByMode::Yes(up) = &mut ask.by_mode {
                         *up -= after;
@@ -2868,6 +3327,91 @@ mod ui_tests {
                 test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
                 assert_eq!(answer(&again), "keys", "{was_up}");
             }
+        }
+
+        /// The user looks at the terminal and scrolled it up, or writes a message there. The time to give the request
+        /// to them does not run, and the answer goes out once it can. Only scrolling up hides why, so a card says it.
+        #[cfg(unix)]
+        #[gpui_kit::test]
+        fn a_request_held_in_the_terminal_in_view_is_answered_after_it(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_request_held_in_the_terminal_in_view_is_answered_after_it");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-held");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            app.act(cx, move |a, window, cx| {
+                a.go_to(&crate::notify::Target::Tab(tab), window, cx);
+                a.window_active = true;
+            });
+            for (held, has_card, keys) in [(Draft::ScrolledUp, true, "1"), (Draft::Unsent, false, "11")] {
+                set_test_prompt(tab);
+                let rx = decided(&app, cx, tab, &bash(&format!("print {keys}"), false));
+                for _ in 0..2 {
+                    app.act(cx, move |a, _, cx| {
+                        a.asks[0].draft = held;
+                        a.asks[0].asked -= MODE_WAIT;
+                        a.tick_asks(cx);
+                        assert!(a.asks[0].is_by_mode() && a.ask_card_shown(&a.asks[0]) == has_card, "{held:?}");
+                    });
+                }
+                assert!(rx.is_empty());
+                tick(&app, cx, PROMPT_UP);
+                test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
+                assert_eq!(answer(&rx), "keys");
+            }
+        }
+
+        /// The user wonders why a request comes up in a session that runs without permission prompts.
+        #[cfg(unix)]
+        #[gpui_kit::test]
+        fn the_card_says_why_it_asks_without_permission_prompts(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::the_card_says_why_it_asks_without_permission_prompts");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-why");
+            let (app, tab) = open(cx, &repo);
+            let (removal, other) = ("app.ask.why_removal", "app.ask.why_user");
+            for (mode, settings, command, line) in [
+                (BYPASS, "{}", "rm -rf build", Some(removal)),
+                (BYPASS, r#"{"permissions": {"ask": ["Bash"]}}"#, "cargo test", Some(other)),
+                ("default", "{}", "rm -rf build", None),
+            ] {
+                let _claude = Claude::start(&app, cx, tab, &home, SKIPS, mode);
+                std::fs::write(home.join(".claude/settings.json"), settings).expect("the test home is writable");
+                let rx = decided(&app, cx, tab, &bash(command, false));
+                test_ui::settle(cx, app.window);
+                app.read(cx, |a, _| {
+                    let probes = a.corner_probes.borrow();
+                    let shown = probes.iter().map(|(name, _)| name.as_str()).find(|name| name.starts_with("app.ask.why"));
+                    assert!(a.ask_card_shown(&a.asks[0]) && rx.is_empty(), "{command}");
+                    assert_eq!(shown, line, "{mode} {settings} {command}");
+                });
+                app.act(cx, |a, _, cx| {
+                    a.asks.clear();
+                    cx.notify();
+                });
+            }
+        }
+
+        /// The answer waits while cozzle opens a subagent there, however long that takes, and is not lost.
+        #[cfg(unix)]
+        #[gpui_kit::test]
+        fn a_request_is_answered_after_a_subagent_was_opened(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_request_is_answered_after_a_subagent_was_opened");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-opening");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            app.act(cx, move |a, _, _| _ = a.sub.opening.insert(tab, Default::default()));
+            set_test_prompt(tab);
+            let rx = decided(&app, cx, tab, &bash("print 1", false));
+            for _ in 0..2 {
+                tick(&app, cx, MODE_WAIT);
+                assert!(app.read(cx, |a, _| a.asks[0].is_by_mode()) && rx.is_empty() && typed(tab).is_empty());
+            }
+            app.act(cx, |a, _, _| a.sub.opening.clear());
+            tick(&app, cx, PROMPT_UP);
+            test_ui::wait_until(cx, app.window, |_| typed(tab) == "1");
+            assert_eq!(answer(&rx), "keys");
         }
 
         /// The key would land in the prompt of that request, whoever has to answer it.

@@ -2,6 +2,8 @@
 state=working:app=claude-code
 state=blocked:app=claude-code:kind=permission:title=Bash:msg=Q2xhdWRlIG5lZWRzIHlvdXIgcGVybWlzc2lvbg==
 state=working:app=claude-code:id=task-1:progress=40
+state=working:app=claude-code:id=bwoq4k5cn:title=TG9uZyB3YWl0
+state=clear:id=bwoq4k5cn
 state=done:app=claude-code:msg=RG9uZQ==
 state=idle:app=claude-code
 state=clear:app=claude-code

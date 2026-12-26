@@ -12,6 +12,7 @@ use gpui_cn::terminal::{
     ByteHandle, ByteSink, ByteSource, ExitStatus, ForegroundProcess, LocalTerminalOptions,
     ShellIntegration, Viewport, WorkingDirectory,
 };
+use crate::agent_state::Task;
 use serde_json::{Value, json};
 
 use crate::pty_proto::{self, Frame, UnixStream, VERSION, read_frame, write_frame};
@@ -48,6 +49,24 @@ pub fn tab_of(term: u64) -> Option<usize> {
 /// 탭 id → Claude Code가 OSC 7501로 알린 (상태, 종류). 터미널 호스트가 찾아 넘긴다(`program_status`).
 static STATUS: Mutex<Option<HashMap<usize, (String, Option<String>)>>> = Mutex::new(None);
 
+/// Tab id → the background work its agent lists by OSC 7501. Only the host's own words, still as untrusted as output.
+static TASKS: Mutex<Option<HashMap<usize, Vec<Task>>>> = Mutex::new(None);
+
+/// None: the agent has listed nothing yet, or the host is older. Empty: all it listed has ended.
+pub fn program_tasks(tab: usize) -> Option<Vec<Task>> {
+    lock(&TASKS).as_ref()?.get(&tab).cloned()
+}
+
+fn task_of(v: &Value) -> Option<Task> {
+    let title = crate::browser::base64_decode(v["title"].as_str()?).unwrap_or_default();
+    Some(Task {
+        id: v["id"].as_str()?.to_owned(),
+        title: crate::agent_state::clip(&String::from_utf8_lossy(&title)),
+        since: v["since"].as_u64()?,
+        ..Task::default()
+    })
+}
+
 /// 그 탭의 Claude Code가 OSC 7501로 마지막으로 알린 (상태, 종류). `clear`면 없앤다.
 pub fn program_status(tab: usize) -> Option<(String, Option<String>)> {
     lock(&STATUS).as_ref()?.get(&tab).cloned()
@@ -66,6 +85,13 @@ pub fn set_test_prompt(tab: usize) {
 }
 
 fn set_status(tab: usize, v: Option<&Value>) {
+    let listed = v.and_then(|v| v["tasks"].as_array()).map(|all| all.iter().filter_map(task_of).collect());
+    let mut tasks = lock(&TASKS);
+    let tasks = tasks.get_or_insert_with(HashMap::new);
+    match listed {
+        Some(listed) => _ = tasks.insert(tab, listed),
+        None => _ = tasks.remove(&tab),
+    }
     let mut map = lock(&STATUS);
     let map = map.get_or_insert_with(HashMap::new);
     match v.and_then(|v| v["state"].as_str()).filter(|s| *s != "clear") {
@@ -555,10 +581,20 @@ fn taken_notice() -> String {
     format!("\x1b[?1049l\x1b[0m\x1b[999;1H\r\n{}", crate::i18n::tr("app.terminal.taken"))
 }
 
-/// Output for the engine. The first after `attached` is always the replay, even an empty one, and an older
-/// host leaves queries in it that the engine would answer again.
-fn shown(replay: &mut bool, output: Vec<u8>) -> Vec<u8> {
-    if std::mem::take(replay) { pty_proto::replayable(&output, false) } else { output }
+/// Output for the engine. The first `replay` frames after `attached` are the replay, and an older host
+/// leaves queries in it that the engine would answer again.
+fn shown(replay: &mut u64, output: Vec<u8>) -> Vec<u8> {
+    if *replay == 0 {
+        return output;
+    }
+    *replay -= 1;
+    pty_proto::replayable(&output, false)
+}
+
+/// How many frames of replay follow `attached`: the kept pictures, which older hosts do not have, and
+/// always one with the output, even an empty one.
+fn replay_frames(attached: &Value) -> u64 {
+    attached["pictures"].as_u64().unwrap_or(0) + 1
 }
 
 impl ByteSource for HostPty {
@@ -591,7 +627,8 @@ impl ByteSource for HostPty {
         };
         write_frame(&mut stream, &Frame::Json(first))?;
         let fg: Arc<Mutex<Option<ForegroundProcess>>> = Arc::default();
-        let mut attached = false;
+        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
+        let mut replay = 0;
         let id = loop {
             match read_frame(&mut stream)? {
                 Some(Frame::Json(v)) => match v["t"].as_str() {
@@ -601,7 +638,7 @@ impl ByteSource for HostPty {
                         }
                         shell_attached(self.tab, v["key"].as_str());
                         set_root(self.tab, &v);
-                        attached = true;
+                        replay = replay_frames(&v);
                         break self.attach;
                     }
                     Some("spawned") => {
@@ -625,8 +662,6 @@ impl ByteSource for HostPty {
             }
         };
         set_session(self.tab, id);
-        // Only a terminal that outlived the app was attached, and the host's next output is the replay.
-        let mut replay = attached;
         let exit: Arc<Mutex<Option<ExitStatus>>> = Arc::default();
         let mut reader = stream.try_clone()?;
         let (exit_r, fg_r, tab) = (exit.clone(), fg.clone(), self.tab);
@@ -1018,7 +1053,14 @@ mod tests {
         let tab = 88_001;
         set_status(tab, Some(&json!({"state": "busy", "kind": "tool"})));
         assert_eq!(program_status(tab), Some(("busy".into(), Some("tool".into()))));
+        assert_eq!(program_tasks(tab), None, "an older host sends no list");
+        set_status(tab, Some(&json!({"state": "working", "tasks": []})));
+        assert_eq!(program_tasks(tab), Some(Vec::new()), "all of it has ended");
+        set_status(tab, Some(&json!({"state": "working", "tasks": [{"id": "b1", "title": "TG9uZyB3YWl0", "since": 5}, {"id": "b2"}]})));
+        let listed: Vec<_> = program_tasks(tab).unwrap().into_iter().map(|t| (t.id, t.title, t.since)).collect();
+        assert_eq!(listed, [("b1".to_owned(), "Long wait".to_owned(), 5)]);
         set_status(tab, Some(&json!({"state": "idle"})));
+        assert_eq!(program_tasks(tab), None);
         assert_eq!(program_status(tab), Some(("idle".into(), None)));
         set_status(tab, Some(&json!({"state": "clear"})));
         assert_eq!(program_status(tab), None);
@@ -1139,9 +1181,15 @@ mod tests {
     #[test]
     fn only_the_replay_of_an_older_host_loses_its_queries() {
         let asks = b"hi\x1b[c".to_vec();
-        let mut replay = true;
+        let mut replay = replay_frames(&json!({"t": "attached"}));
         assert_eq!(shown(&mut replay, asks.clone()), b"hi");
         assert_eq!(shown(&mut replay, asks.clone()), asks, "live output is answered");
+        // Two frames of pictures come before the output.
+        let mut replay = replay_frames(&json!({"t": "attached", "pictures": 2}));
+        for _ in 0..3 {
+            assert_eq!(shown(&mut replay, asks.clone()), b"hi");
+        }
+        assert_eq!(shown(&mut replay, asks.clone()), asks);
     }
 
     #[test]

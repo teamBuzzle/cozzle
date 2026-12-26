@@ -1,0 +1,24 @@
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work/example-app
+
+
+❯ Hand the work out
+
+⏺ 3 background agents launched (↓ to manage)
+   ├ Same name
+   ├ Same name
+   └ Other one
+
+⏺ ok
+
+✻ Waiting for 3 background agents to finish
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  Same name                                4s · ↓ 10 tokens
+  ◯ general-purpose  Same name                                4s · ↓ 10 tokens
+  ◯ general-purpose  Other one                                4s · ↓ 10 tokens

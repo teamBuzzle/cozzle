@@ -1208,6 +1208,7 @@ fn state_shows_through_the_icon_itself() {
     // Agent tab rows: the state replaces the tab icon, and an idle agent keeps it.
     let waiting = State::Waiting { what: None, asks: true };
     assert_eq!(agent_state_icon(Some(&State::Busy), true), Some(SPINNER));
+    assert_eq!(agent_state_icon(Some(&State::Background), true), Some("clock"));
     assert_eq!(agent_state_icon(Some(&waiting), false), Some("hand"));
     assert_eq!(agent_state_icon(None, true), Some("check"));
     assert_eq!(agent_state_icon(None, false), None);

@@ -1,0 +1,18 @@
+❯ make the change
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · fruits
+
+  Which fruits?
+  ❯ 1. [ ] Apple
+           about Apple
+    2. [ ] Banana
+           about Banana
+    3. [ ] Cherry
+           about Cherry
+    4. [ ] Date
+           about Date
+    5. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

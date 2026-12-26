@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
+use crate::kept_pictures::KeptPictures;
 use crate::program_status;
 use crate::pty_proto::{self, Frame, UnixListener, UnixStream, VERSION, read_frame, replayable, write_frame};
 
@@ -34,6 +35,7 @@ type Conn = Arc<Mutex<UnixStream>>;
 
 struct Out {
     ring: VecDeque<u8>,
+    pictures: KeptPictures,
     client: Option<Conn>,
     /// Goes up with each attach. A connection that holds an older number handed the terminal over.
     turn: u64,
@@ -515,10 +517,6 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
                         .and_then(|id| lock(&host.sessions).get(&id).cloned());
                     match found {
                         Some(s) => {
-                            send(
-                                &conn,
-                                &Frame::Json(json!({"t": "attached", "pid": s.pid, "key": s.tab_key})),
-                            );
                             let turn = attach(&s, &conn, &m, true);
                             session = Some((s, turn));
                         }
@@ -579,20 +577,67 @@ fn program_status_events(s: &Session, events: Vec<program_status::Event>) {
         }
         match event {
             program_status::Event::Query => {
+                // An agent asks once, at its start. One that was killed before it left its state and its list here.
+                let old = lock(&s.status).take();
+                if old.is_some() {
+                    tell_status(s, json!({"t": "status", "state": "clear", "kind": null, "tasks": null}));
+                }
                 let mut writer = lock(&s.writer);
                 let _ = writer.write_all(program_status::REPLY);
                 let _ = writer.flush();
             }
             program_status::Event::Status { state, kind } => {
-                let message = json!({"t": "status", "state": state, "kind": kind});
-                *lock(&s.status) = Some(message.clone());
-                let client = lock(&s.out).client.clone();
-                if let Some(c) = client {
-                    send(&c, &Frame::Json(message));
+                let mut status = lock(&s.status);
+                // The work goes on after a report about the session, but not after the agent.
+                let tasks = status.as_ref().filter(|_| !clear).map_or(Value::Null, |old| old["tasks"].clone());
+                let message = json!({"t": "status", "state": state, "kind": kind, "tasks": tasks});
+                *status = Some(message.clone());
+                drop(status);
+                tell_status(s, message);
+            }
+            program_status::Event::Task { id, title, is_live } => {
+                let mut status = lock(&s.status);
+                let Some(message) = status.as_mut() else {
+                    continue;
+                };
+                if !change_task(&mut message["tasks"], id, title, is_live) {
+                    continue;
                 }
+                let message = message.clone();
+                drop(status);
+                tell_status(s, message);
             }
         }
     }
+}
+
+fn tell_status(s: &Session, message: Value) {
+    let client = lock(&s.out).client.clone();
+    if let Some(c) = client {
+        send(&c, &Frame::Json(message));
+    }
+}
+
+/// Adds or removes one piece of background work in the list of a status message. False: nothing changed. The list is
+/// null until the first piece: an agent that lists none (Claude Code before 2.1.326) says nothing about its work.
+fn change_task(tasks: &mut Value, id: String, title: String, is_live: bool) -> bool {
+    if tasks.is_null() {
+        *tasks = json!([]);
+    }
+    let Some(tasks) = tasks.as_array_mut() else {
+        return false;
+    };
+    let at = tasks.iter().position(|t| t["id"] == id);
+    match (at, is_live) {
+        (None, true) if tasks.len() < crate::agent_state::TASKS_MAX => {
+            tasks.push(json!({"id": id, "title": title, "since": crate::agent_state::now_ms()}));
+        }
+        (Some(at), false) => {
+            tasks.remove(at);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// 이 연결을 터미널에 붙인다. 다시 붙을 때는 쌓아 둔 출력과 앞 프로그램을 먼저 보내고,
@@ -605,7 +650,15 @@ fn attach(s: &Arc<Session>, conn: &Conn, m: &Value, replay: bool) -> u64 {
         let mut all = a.to_vec();
         all.extend_from_slice(b);
         if replay {
-            send(conn, &Frame::Data(replayable(&all, all.len() == RING)));
+            let is_cut = all.len() == RING;
+            let pictures = if is_cut { out.pictures.replay() } else { Vec::new() };
+            // The app filters the replay again, so it has to know how many frames that is.
+            let attached = json!({"t": "attached", "pid": s.pid, "key": s.tab_key, "pictures": pictures.len()});
+            send(conn, &Frame::Json(attached));
+            for piece in pictures {
+                send(conn, &Frame::Data(replayable(&piece, false)));
+            }
+            send(conn, &Frame::Data(replayable(&all, is_cut)));
             if let Some(fg) = lock(&s.fg).as_ref() {
                 send(conn, &Frame::Json(fg.clone()));
             }
@@ -712,6 +765,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
         child: Mutex::new(child),
         out: Mutex::new(Out {
             ring: VecDeque::new(),
+            pictures: KeptPictures::default(),
             client: None,
             turn: 0,
         }),
@@ -746,6 +800,7 @@ fn spawn(host: &Arc<Host>, m: &Value) -> std::io::Result<(u64, Arc<Session>)> {
             let client = {
                 let mut out = lock(&s.out);
                 out.ring.extend(&data);
+                out.pictures.feed(&data);
                 let over = out.ring.len().saturating_sub(RING);
                 out.ring.drain(..over);
                 out.client.clone()
@@ -781,7 +836,7 @@ fn working(s: &Session, now: Instant) -> bool {
             agent.deep == Some(crate::sessions::Agent::Claude)
                 || agent.hooks != crate::agent_cli::Hooks::None
         })
-        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).state);
+        .and_then(|pid| agent_state::read(u32::try_from(pid).ok()?).settle(None, None).state);
     let reported = if agent.deep.is_none() {
         agent_state::settle_stale(reported, seen.output, now)
     } else {
@@ -1067,11 +1122,24 @@ mod tests {
         assert!(lock(&s.status).is_none());
         program_status_events(&s, vec![status("clear")]);
         let (_, messages) = read_until(&app, |_, m| m.iter().any(|v| v["t"] == "status"));
-        let want = json!({"t": "status", "state": "clear", "kind": null});
+        let want = json!({"t": "status", "state": "clear", "kind": null, "tasks": null});
         assert_eq!(lock(&s.status).as_ref(), Some(&want));
         assert!(messages.contains(&want));
         assert!(!working(&s, Instant::now()), "a shell is no agent at work");
         hang_up(&host, &s);
+    }
+
+    #[test]
+    fn the_list_of_background_work_has_each_once_and_an_end() {
+        let mut tasks = Value::Null;
+        let mut change = |id: &str, is_live| change_task(&mut tasks, id.to_owned(), "TG9uZw==".to_owned(), is_live);
+        assert!(change("b1", true) && !change("b1", true), "its progress is no news");
+        assert!(!change("b2", false) && change("b2", true));
+        assert!(change("b1", false));
+        (0..2 * crate::agent_state::TASKS_MAX).for_each(|n| _ = change(&format!("c{n}"), true));
+        assert_eq!(tasks[0]["id"], "b2");
+        assert!(tasks[0]["since"].as_u64().is_some_and(|since| since > 0));
+        assert_eq!(tasks.as_array().unwrap().len(), crate::agent_state::TASKS_MAX);
     }
 
     #[test]

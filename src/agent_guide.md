@@ -160,10 +160,10 @@ Passkeys (WebAuthn) are the user's to use. When a site asks for one, ask the use
 </files>
 
 <subagents>
-- Subagents you start (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode) appear under this tab in the user's left sidebar; clicking one shows its requests, tool calls, results and last answer.
+- Subagents you start (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode) appear under this tab in the user's left sidebar; clicking one shows its requests, tool calls, results and last answer. A running Claude Code subagent is selected in your terminal instead, where the user opens and messages it; `tab send` to that tab is refused for that second.
 - Start a subagent when work can run in parallel or needs its own context; do simple searches and single-file edits directly, because each subagent costs time and tokens.
 - The list shows the Agent tool's `description`, so write a short task summary in the user's language (for example "Find login bug cause"), not an identifier or long sentence.
-- The view only reads the transcript; closing it does not stop the subagent.
+- The log view only reads the transcript; closing it does not stop the subagent.
 </subagents>
 
 <checkpoints>
@@ -248,7 +248,7 @@ cozzle browser extensions install <abs-path> | enable <id>   # folder, .zip, .cr
 cozzle browser extensions disable|remove <id>   # asks user
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list [--sub <name>|--no-sub]   # --sub: only that sub-workspace of this workspace; sub: only when some workspace has one; visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; lead: only while teammate tabs exist, id of the tab whose agent team this teammate belongs to; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace|sub-workspace)
+cozzle tab list [--sub <name>|--no-sub]   # --sub: only that sub-workspace of this workspace; sub: only when some workspace has one; visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; lead: only while teammate tabs exist, id of the tab whose agent team this teammate belongs to; cache: only while one expired, cold = prompt cache of that tab's Claude Code expired, its next message uses more; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace|sub-workspace)
 cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus] [--sub <name>|--no-sub]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
 cozzle tab new --container claude|codex   # agent in isolated container on this workspace; asks user; id null: user is asked about image too
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
@@ -280,8 +280,11 @@ cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused wh
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
 cozzle tab close-finished <id|self>       # close teammate tabs of that tab's agent whose work is done; working, waiting, failed and unknown ones stay; answers {closed: [ids]}
-cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent; teammate in a cozzle tab: tab instead of elapsed, parent)
-cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|idle)
+cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent; teammate in a cozzle tab: tab instead of elapsed, parent), then its background commands and monitors (kind shell|monitor, command)
+cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|background|idle; background: turn over, commands or subagents still run)
+cozzle background [list]                  # macOS, Linux: Claude Code background sessions (/background, claude --bg), all folders: id, name, folder, state (running|waiting|done|failed|cancelled|unknown), waiting_for, tab (null: none shows it)
+cozzle background open <id>               # terminal tab attached to it, or the tab that shows it already; closing the tab leaves it running; asks user when session is failed, stopped or has no process (attaching restarts it); tab send into it asks user
+cozzle background stop <id>               # always asks user; conversation is kept
 cozzle agent list                         # agents found on this computer or in the project
 cozzle agent config [id]
 cozzle agent sessions [id]

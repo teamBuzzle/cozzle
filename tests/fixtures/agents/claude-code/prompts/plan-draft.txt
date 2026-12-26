@@ -1,0 +1,11 @@
+❯ make the change
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+Claude has a question for you. It shows once you send or clear what you're typing.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ my draft
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

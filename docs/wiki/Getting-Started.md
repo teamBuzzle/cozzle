@@ -181,7 +181,7 @@ scripts/bundle-dev.sh                        # same for a debug build (target/de
 ```
 
 - The script assembles the bundle like the release workflow (both binaries, icon, `Info.plist`, localizations) and signs it ad-hoc with `assets/macos/cozzle.entitlements`.
-- Run as a bare binary (`cargo run`, `target/*/cozzle`), macOS shows permission prompts, the Full Disk Access list and file dialogs without the cozzle name, icon or your system language, and cozzle keeps alerts in its own notification list instead of sending system notifications.
+- If you run the bare binary (`cargo run`, `target/*/cozzle`), macOS permission prompts, the Full Disk Access list and file dialogs don't show cozzle's name, icon or your system language. cozzle also sends no system notifications: alerts stay in its own notification list.
 - Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle.
 - Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild.
 - An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → cozzle when macOS asks.

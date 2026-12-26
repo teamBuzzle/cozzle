@@ -47,6 +47,10 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("media set", Asks),
         ("media remove", Asks),
         ("agent config", Read),
+        ("background", Read),
+        ("background list", Read),
+        ("background open", Asks),
+        ("background stop", Asks),
         ("agent list", Read),
         ("agent sessions", Read),
         // Changing them changes what every agent started later is told.

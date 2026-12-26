@@ -264,7 +264,15 @@ impl CozzleApp {
     /// say whether it does.
     pub(super) fn no_team_keys(&self, tab: usize, cx: &App) -> Option<String> {
         let unknown = self.agent_in(tab, cx).is_some() && !self.agent_state_known(tab);
-        (unknown || self.awaits_user(tab, cx)).then(|| waits(tab))
+        unknown.then(|| waits(tab)).or_else(|| self.no_input(tab, cx))
+    }
+
+    /// Why no command may type into tab `tab` now: it waits for the user, or cozzle itself presses keys there.
+    fn no_input(&self, tab: usize, cx: &App) -> Option<String> {
+        if self.sub.opening.contains_key(&tab) {
+            return Some(format!("cozzle is opening a subagent in tab {tab}; nothing was typed, try again in a few seconds"));
+        }
+        self.awaits_user(tab, cx).then(|| waits(tab))
     }
 
     /// The agent running in tab `tab`, by id.
@@ -410,8 +418,8 @@ impl CozzleApp {
                 kind_name(tab.kind)
             )));
         }
-        if self.awaits_user(target, cx) {
-            return Answer::Now(Err(waits(target)));
+        if let Some(error) = self.no_input(target, cx) {
+            return Answer::Now(Err(error));
         }
         // Grants, the card's agent name and the audit tab come only from a verified caller.
         let caller_id = self.caller_id(me);
@@ -449,8 +457,8 @@ impl CozzleApp {
         caller_id: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        if self.awaits_user(target, cx) {
-            return Err(waits(target));
+        if let Some(error) = self.no_input(target, cx) {
+            return Err(error);
         }
         let terminal = self
             .find_tab(target)
@@ -606,7 +614,13 @@ impl CozzleApp {
             value["program"] = json!(program);
             value["agent"] = json!(Self::terminal_cli(terminal, cx).map(|c| c.id));
             value["agent_state"] =
-                json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state));
+                match self.agent_states.get(&tab.id).map(|t| &t.state) {
+                    // The agent itself says "working" also after its turn.
+                    Some(crate::agent_state::State::Background) => json!("background"),
+                    // The report may say "working" for a teammate that is in the team.
+                    None if self.held_working.contains(&tab.id) => json!("idle"),
+                    _ => json!(crate::pty_client::program_status(tab.id).map(|(state, _)| state)),
+                };
             value["input"] = json!(match self.input_gate(me, w, t, cx) {
                 _ if self.awaits_user(tab.id, cx) => "waiting",
                 Gate::Own | Gate::Spawned | Gate::Granted => "allowed",
@@ -721,10 +735,15 @@ impl CozzleApp {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_toast(tr_args("app.tab.id_copied", &[("id", &id)]), TOAST_FOR, cx);
+    }
+
+    /// Shows `text` in the bottom-right corner for `time`.
+    pub(super) fn show_toast(&mut self, text: String, time: Duration, cx: &mut Context<Self>) {
         let at = Instant::now();
-        self.toast = Some((tr_args("app.tab.id_copied", &[("id", &id)]), at));
+        self.toast = Some((text, at));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_FOR).await;
+            cx.background_executor().timer(time).await;
             this.update(cx, |this, cx| {
                 if this.toast.as_ref().is_some_and(|(_, shown)| *shown == at) {
                     this.toast = None;

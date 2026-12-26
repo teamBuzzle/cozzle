@@ -105,7 +105,7 @@ Terminal tabs:
 - `--keys` names: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a` to `ctrl-z` (`ctrl+c` works too). An unknown name fails and nothing is sent.
 - `tab run`, `tab send` and `tab clear` fail when the tab's terminal isn't running. Nothing is typed then.
 - `tab read` prints the last `--lines` lines of the screen. `--scrollback` also reads lines above the screen (the tab scrolls up and back). `--until <regex>` waits until the screen matches (checked every 0.2 s, up to `--timeout` ms, default 10000, at most 600000) and then prints; on timeout it fails with the screen in the message. Use `(?m)^…$` to match a whole line. A tab out of view is read at its end, also when you left it scrolled up; a tab in view is read as you see it.
-- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). A finished program closes its tab, so there is no exit code to read. On macOS a terminal also has `input_method`: which view gets the keys, the selected input source and what limits it.
+- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…; `background` when its turn is over but commands or subagents still run), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). A finished program closes its tab, so there is no exit code to read. On macOS a terminal also has `input_method`: which view gets the keys, the selected input source and what limits it.
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
 - `tab close` never asks you; the close confirmation is only for tabs you close yourself. While a program runs in a tab, an agent can close it only if it opened the tab or you chose **Allow for This Tab** (see [Typing into other tabs](#typing-into-other-tabs)); otherwise the command fails and names the program. The same holds for teammate tabs that close with their lead's tab, and for every tab that `workspace close`, `worktree merge` (with `--close-others` too) and `worktree remove` would close: if one is refused, nothing changes. The worktree commands look again right before they remove a folder, and keep it when a program started or text was typed there meanwhile. `worktree remove` then fails. `worktree merge` has merged by then: it fails with that reason, or lists the worktree in `left_open` with `--close-others`. `worktree merge` and `worktree remove` also refuse while an editor tab they would close has unsaved edits, even with `--yes`; `workspace close` shows you the save prompt instead. Tabs opened by an agent that another agent started also count as opened by the first one. Only the tab's own shell waiting at its prompt counts as nothing running, so a shell running a script counts as a program. On Windows cozzle cannot tell, so there every tab an agent did not open counts as running. Closing ends the shell and its programs (see [Terminal](Terminal.md)).
@@ -140,7 +140,7 @@ Typing into a terminal can run any command as you, so cozzle checks who types wh
 - Any other tab (yours, one another agent created or runs in, or one in another workspace) needs your answer on a request card: "*agent* wants to type into tab 3 · *title*", showing what it would type. **Allow** types it once, **Allow for This Tab** also lets that agent type into that tab again until the tab closes, **Deny** refuses. That answer also holds after cozzle restarts, as long as both terminals kept running. After a computer restart cozzle asks again. The command waits for your answer.
 - While a tab waits for your answer (a permission or a question of its agent), no command types into it, not even from the tab itself, so an agent cannot answer for you.
 - The card puts keys in brackets and shows `[enter]` when the text also runs. If the program in the tab changes while the card waits, nothing is typed.
-- An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A command that changes something is refused without the matching key, and works in the workspace of the tab it comes from. If you turned on a filter in your agent that hides variables with `KEY` or `TOKEN` in their name, let `COZZLE_TAB_KEY` and `COZZLE_TOKEN` through. Commands that only read still work. A terminal that keeps running through a cozzle restart keeps its key: the terminal host remembers it and hands it back to cozzle, so after a restart its agent still types without a card into its own tab and the tabs it created, and cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so commands from its terminals still work, but typing always gets the card, and Git and file commands are refused, until the host restarts (it stops when its last terminal closes).
+- An agent proves which tab it runs in with `COZZLE_TAB_KEY`, a secret cozzle gives each terminal; `COZZLE_TAB` alone only names a tab. A command that changes something is refused without the matching key, and works in the workspace of the tab it comes from. If you turned on a filter in your agent that hides variables with `KEY` or `TOKEN` in their name, let `COZZLE_TAB_KEY` and `COZZLE_TOKEN` through. Commands that only read still work. A terminal that survives a cozzle restart keeps its key. The terminal host remembers the key and hands it back to cozzle. After the restart, the agent can still type into its own tab and the tabs it created without a card; cozzle remembers which tabs those are. A terminal host that has kept running since an older cozzle does not remember keys, so commands from its terminals still work, but typing always gets the card, and Git and file commands are refused, until the host restarts (it stops when its last terminal closes).
 - `tab new --run` reruns the command in an idle terminal only when the agent may type there without asking (see above); otherwise it opens a new tab, so it never types into your tab with the same name or command.
 - Organizations can forbid typing into tabs an agent did not create with the policy key `agentTabInput` ([For organizations](For-Organizations.md)).
 - Reading (`tab read`, `tab status`) needs no approval. A screen can show secrets, so the agent guide tells agents not to repeat them.
@@ -173,7 +173,20 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null. `sub` is the tab's sub-workspace, or null; it's there only while a workspace has one. `lead` is the tab of the agent whose agent team the tab is a teammate in, or null; it's there only while a teammate tab is open.
+Tab fields in `tab list` and `status`:
+
+| Field | Value | There |
+|---|---|---|
+| `id` | Tab id | Always |
+| `workspace` | Workspace number, from 1 | Always |
+| `kind` | `terminal`, `browser`, `graph`, `editor`, `subagent` | Always |
+| `title`, `cwd`, `active` | Title, working folder, whether it is the active tab | Always |
+| `visible` | `main`: shown in the pane the user types in<br>`split`: shown in another pane<br>`hidden`: not shown | Always |
+| `pane` | Pane number in reading order, from 1. Null when the view isn't split | Always |
+| `owner` | Id of the agent terminal tab that last opened or used the tab through `cozzle`, or null | Always |
+| `sub` | The tab's sub-workspace, or null | While a workspace has a sub-workspace |
+| `lead` | Tab of the agent whose agent team the tab is a teammate in, or null | While a teammate tab is open |
+| `cache` | `cold`: the [prompt cache](AI-Agents.md#usage-and-context-display) of the tab's Claude Code expired, so its next message uses more. Otherwise null | While a tab has one that expired |
 
 ## Workspaces
 
@@ -314,7 +327,16 @@ cozzle browser extensions disable|remove <id>      # asks you first
 - A pop-up and its page can read each other when they are on the same site, subdomains and frames included. So linked tabs take either a script (`eval`, `call`) or a filled login on one site, never both. After a login was filled, `eval` and `call` are refused on that site in all linked tabs. After `eval` or `call` ran, `login` is refused there. The error names the linked tabs. To go on, close them until one is left, then reload it. A pop-up on another site than its page isn't affected.
 - `screenshot` files stay in cozzle's cache folder for a day.
 - `dialog accept` and `dialog dismiss` answer the page's open `alert`, `confirm` or `prompt` (`--text` is the answer to a `prompt`). With no dialog open, the answer waits for the next dialog in that tab and applies once. See [Browser](Browser.md#javascript-dialogs).
-- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Not now** and **I've done it**, a hand icon on the tab and a notification titled **Request from <agent>** (see [Browser](Browser.md#when-an-agent-needs-you)). It waits until the `--until`, `--url` or `--gone` condition holds or the user answers, up to 10 minutes by default, and prints `result`: `met` or `done` (exit code 0), `closed` when the page closed itself, as a sign-in pop-up does (0), `skipped` with a `reason` (1) or `timeout` (2).
+- `ask` asks the user to do a step in the tab (sign in, a verification code, a captcha): a bar above the page with **Not now** and **I've done it**, a hand icon on the tab and a notification titled **Request from <agent>** (see [Browser](Browser.md#when-an-agent-needs-you)). It waits for the `--until`, `--url` or `--gone` condition or for the user's answer, up to 10 minutes by default. Then it prints `result`:
+
+  | `result` | Meaning | Exit code |
+  |---|---|---|
+  | `met` | The condition holds | 0 |
+  | `done` | The user clicked **I've done it** | 0 |
+  | `closed` | The page closed itself, as a sign-in pop-up does | 0 |
+  | `skipped` | The step was skipped; `reason` says why | 1 |
+  | `timeout` | Time ran out | 2 |
+
 - `open`, `back`, `forward` and `reload` answer `tab`, `ok`, `url` and `title` when the page has loaded, or with `ok: false` after the timeout. They fail with the reason (exit code 1) when the load is cancelled, for example by a later `open` on the same tab, when it fails, or when the page stays the same (a 204 answer, a download, or a page that blocks leaving). `back` and `forward` fail when there is no page in the history.
 - Typical order: `open` → `snapshot` → `click` or `fill` with a ref → `snapshot` or `text` again to check.
 - After the page changes, get new refs with `snapshot`.
@@ -438,8 +460,11 @@ Relative paths start from the working folder of the shell that ran the command. 
 ## Agents
 
 ```
-cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent. A teammate in a cozzle tab has tab instead of elapsed and parent
-cozzle agents --sub <name>  # agents running in the tabs of a sub-workspace: tab, title, agent, state (working, waiting, idle)
+cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent. A teammate in a cozzle tab has tab instead of elapsed and parent. Background commands and monitors of Claude Code follow: id, name, kind (shell, monitor …), state, elapsed, command
+cozzle agents --sub <name>  # agents running in the tabs of a sub-workspace: tab, title, agent, state (working, waiting, background, idle)
+cozzle background           # macOS and Linux: Claude Code background sessions in every folder: id, name, folder, state (running, waiting, done, failed, cancelled, unknown), waiting_for, tab (null when no tab shows it)
+cozzle background open <id>  # open it in a terminal tab, or name the tab that shows it already. A failed or stopped one, or one without a process, starts again only after you allow it on a card
+cozzle background stop <id>  # stop it after you allow it on a card; the conversation is kept
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID
 cozzle agent sessions [agent] # past sessions in this workspace, with the command that resumes each

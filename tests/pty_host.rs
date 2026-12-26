@@ -523,3 +523,44 @@ fn cli_path() -> PathBuf {
         PathBuf::from,
     )
 }
+
+/// Claude Code sends a picture once. An app that reattaches gets it, also when more output came since
+/// than the host keeps, and when the pictures are larger than one frame.
+#[cfg(unix)]
+#[test]
+fn a_picture_outlives_the_output_it_came_with() {
+    let root = std::env::temp_dir().join(format!("cozzle-pty-picture-{}", std::process::id()));
+    let (_host, dir, token) = start_host(&root);
+    let mut a = connect(&dir, &token);
+    json_reply(&mut a, "welcome");
+    // The end of the output is seen by a file: an app that reads slower than the shell writes is let go.
+    let done = root.join("done");
+    let script = r#"printf '\033_Ga=T,U=1,q=2,i=7,c=2,r=1,f=24,s=1,v=1;AAAA\033\\'; part=$(head -c 4096 /dev/zero | tr '\0' A); printf '\033_Ga=T,U=1,i=8,m=1;\033\\'; i=0; while [ $i -lt 1200 ]; do printf '\033_Gm=1;%s\033\\' $part; i=$((i+1)); done; printf '\033_Gm=0;\033\\'; head -c 2200000 /dev/zero | tr '\0' x; : > "$DONE"; read line"#;
+    let mut spawn = echo_shell();
+    spawn["t"] = "spawn".into();
+    spawn["program"] = "/bin/sh".into();
+    spawn["argv"] = json!(["/bin/sh", "-c", script]);
+    spawn["env"].as_array_mut().unwrap().push(json!(["DONE", done]));
+    write_frame(&mut a, &Frame::Json(spawn)).unwrap();
+    let id = json_reply(&mut a, "spawned")["id"].clone();
+    drop(a);
+    let deadline = Instant::now() + LIMIT;
+    while !done.exists() {
+        assert!(Instant::now() < deadline, "the shell did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut b = connect(&dir, &token);
+    json_reply(&mut b, "welcome");
+    write_frame(&mut b, &Frame::Json(json!({"t": "attach", "id": id, "rows": 24, "cols": 80}))).unwrap();
+    let pictures = json_reply(&mut b, "attached")["pictures"].as_u64().unwrap();
+    assert!(pictures > 1, "they do not fit one frame");
+    let replay = output_until(&mut b, "a=T,U=1");
+    assert!(replay.starts_with("\x1b_Ga=T,U=1,i=7,"), "{:?}", replay.get(..80));
+    for _ in 1..pictures {
+        assert!(output_until(&mut b, "\x1b_G").starts_with("\x1b_G"));
+    }
+    assert!(!output_until(&mut b, "xxxx").contains("\x1b_Ga="), "the output comes right after them");
+    write_frame(&mut b, &Frame::Json(json!({"t": "kill"}))).unwrap();
+    json_reply(&mut b, "exit");
+    let _ = std::fs::remove_dir_all(&root);
+}

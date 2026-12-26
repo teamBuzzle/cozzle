@@ -29,6 +29,8 @@ pub struct Times {
     pub typed: Option<Instant>,
     /// Last input of the user that can answer a prompt (`answers`), not text the app sent.
     pub answered: Option<Instant>,
+    /// Last key, text or paste of the user, arrow keys too.
+    pub pressed: Option<Instant>,
     /// Columns and rows the window last gave the terminal.
     pub size: Option<(u16, u16)>,
 }
@@ -365,7 +367,11 @@ impl FrameHandle for TypingHandle {
     fn input(&self, input: TerminalInput) -> Result<(), InputRejected> {
         let answered = !BY_APP.get() && answers(&input);
         let record = Input::new(&input);
+        let is_pressed = record.as_ref().is_some_and(|input| !input.is_by_app && is_typed(input.source));
         self.send(input)?;
+        if is_pressed {
+            with(self.tab, |t| t.pressed = Some(Instant::now()));
+        }
         if let Some(record) = record {
             record.note(self.tab);
         }
@@ -680,6 +686,15 @@ mod tests {
             TerminalInput::Key(KeyInput::new(rest).with_modifiers(modifiers))
         };
         let released = TerminalInput::Key(KeyInput::new("y").with_action(KeyAction::Release));
+        for input in [key("up"), key("f5"), TerminalInput::Text("한".into()), TerminalInput::Paste("yes".into())] {
+            with(tab, |t| t.pressed = None);
+            by_app(|| handle.input(input.clone())).unwrap();
+            handle.input(released.clone()).unwrap();
+            handle.input(TerminalInput::Focus(true)).unwrap();
+            assert!(times(tab).pressed.is_none());
+            handle.input(input.clone()).unwrap();
+            assert!(times(tab).pressed.is_some(), "{input:?}");
+        }
         for (input, expected) in [
             (key("y"), true),
             (key("shift-y"), true),
