@@ -1366,7 +1366,6 @@
   "app.ask.deny": "Negar",
   "app.ask.more": "+{n} outros",
   "app.ask.open_terminal": "Ir para o terminal",
-  "app.ask.unsent_text": "Há texto não enviado. Envie, apague ou pressione Ctrl+S para responder",
   "app.ask.answer_in_terminal": "Responda no terminal",
   "app.ask.card_question": "{agent}{who} está perguntando",
   "app.ask.card_permission": "{agent}{who} quer usar {tool}",

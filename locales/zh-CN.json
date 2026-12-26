@@ -1366,7 +1366,6 @@
   "app.ask.deny": "拒绝",
   "app.ask.more": "另有 {n} 个",
   "app.ask.open_terminal": "前往终端",
-  "app.ask.unsent_text": "输入框中有未发送的文字。发送、清除或按 Ctrl+S 暂存后即可回答",
   "app.ask.answer_in_terminal": "请在终端中回答",
   "app.ask.card_question": "{agent}{who} 在提问",
   "app.ask.card_permission": "{agent}{who} 想使用 {tool}",

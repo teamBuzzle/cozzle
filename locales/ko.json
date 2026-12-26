@@ -1366,7 +1366,6 @@
   "app.ask.deny": "거부",
   "app.ask.more": "외 {n}개",
   "app.ask.open_terminal": "터미널로 이동",
-  "app.ask.unsent_text": "입력칸에 보내지 않은 글이 있어요. 보내거나 지우거나 Ctrl+S로 치우면 답할 수 있어요",
   "app.ask.answer_in_terminal": "터미널에서 답하세요",
   "app.ask.card_question": "{agent}{who}가 물어요",
   "app.ask.card_permission": "{agent}{who}가 {tool}을(를) 쓰려 해요",

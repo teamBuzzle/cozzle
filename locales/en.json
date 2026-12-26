@@ -1366,7 +1366,6 @@
   "app.ask.deny": "Deny",
   "app.ask.more": "+{n} more",
   "app.ask.open_terminal": "Go to Terminal",
-  "app.ask.unsent_text": "Your prompt has unsent text. Send it, clear it or press Ctrl+S to answer",
   "app.ask.answer_in_terminal": "Answer in the terminal",
   "app.ask.card_question": "{agent}{who} is asking",
   "app.ask.card_permission": "{agent}{who} wants to use {tool}",

@@ -1366,7 +1366,6 @@
   "app.ask.deny": "拒否",
   "app.ask.more": "ほか {n} 件",
   "app.ask.open_terminal": "ターミナルへ移動",
-  "app.ask.unsent_text": "入力欄に未送信のテキストがあります。送信するか、消すか、Ctrl+S で退避すると回答できます",
   "app.ask.answer_in_terminal": "ターミナルで回答してください",
   "app.ask.card_question": "{agent}{who}が質問しています",
   "app.ask.card_permission": "{agent}{who}が{tool}を使おうとしています",

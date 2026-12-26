@@ -1366,7 +1366,6 @@
   "app.ask.deny": "Denegar",
   "app.ask.more": "+{n} más",
   "app.ask.open_terminal": "Ir a la terminal",
-  "app.ask.unsent_text": "Hay texto sin enviar. Envíalo, bórralo o pulsa Ctrl+S para responder",
   "app.ask.answer_in_terminal": "Responde en el terminal",
   "app.ask.card_question": "{agent}{who} pregunta",
   "app.ask.card_permission": "{agent}{who} quiere usar {tool}",
