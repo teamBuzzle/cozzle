@@ -1431,6 +1431,7 @@
   "container.use_settings_image": "Usar imagem dos Ajustes",
   "shortcuts.copy_tab_id": "Copiar ID da aba",
   "app.tab.id_copied": "ID da aba {id} copiado",
+  "app.tab.cache_cold": "Cache de prompt expirado, a próxima mensagem consome mais",
   "app.tab.id_tip": "ID da aba {id}",
   "app.tab.unsaved": "Não salvo",
   "app.ask.card_type": "{agent} quer digitar na aba {id} · {title}",

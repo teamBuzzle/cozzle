@@ -1431,6 +1431,7 @@
   "container.use_settings_image": "使用设置中的镜像",
   "shortcuts.copy_tab_id": "复制标签页 ID",
   "app.tab.id_copied": "已复制标签页 ID {id}",
+  "app.tab.cache_cold": "提示缓存已过期，下一条消息用量更多",
   "app.tab.id_tip": "标签页 ID {id}",
   "app.tab.unsaved": "未保存",
   "app.ask.card_type": "{agent} 想在标签页 {id} · {title} 中输入",

@@ -1431,6 +1431,7 @@
   "container.use_settings_image": "設定のイメージを使う",
   "shortcuts.copy_tab_id": "タブIDをコピー",
   "app.tab.id_copied": "タブID {id} をコピーしました",
+  "app.tab.cache_cold": "プロンプトキャッシュ切れ、次のメッセージは使用量が増えます",
   "app.tab.id_tip": "タブID {id}",
   "app.tab.unsaved": "未保存",
   "app.ask.card_type": "{agent}がタブ {id} · {title} に入力しようとしています",

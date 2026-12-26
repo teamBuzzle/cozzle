@@ -837,6 +837,11 @@ impl CozzleApp {
         if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| tab.team_lead().is_some()) {
             row["lead"] = json!(tab.team_lead());
         }
+        // A column only while a prompt cache ran out.
+        let is_cold = |id: usize| super::is_past(self.cache_ends.get(&id).copied());
+        if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| is_cold(tab.id)) {
+            row["cache"] = json!(is_cold(tab.id).then_some("cold"));
+        }
         row
     }
 

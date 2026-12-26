@@ -1431,6 +1431,7 @@
   "container.use_settings_image": "Use Settings Image",
   "shortcuts.copy_tab_id": "Copy Tab ID",
   "app.tab.id_copied": "Copied tab ID {id}",
+  "app.tab.cache_cold": "Prompt cache expired, next message uses more",
   "app.tab.id_tip": "Tab ID {id}",
   "app.tab.unsaved": "Unsaved",
   "app.ask.card_type": "{agent} wants to type into tab {id} · {title}",

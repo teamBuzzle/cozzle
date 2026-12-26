@@ -1431,6 +1431,7 @@
   "container.use_settings_image": "Utiliser l’image des réglages",
   "shortcuts.copy_tab_id": "Copier l’ID de l’onglet",
   "app.tab.id_copied": "ID d’onglet {id} copié",
+  "app.tab.cache_cold": "Cache de prompt expiré, le prochain message consomme plus",
   "app.tab.id_tip": "ID d’onglet {id}",
   "app.tab.unsaved": "Non enregistré",
   "app.ask.card_type": "{agent} veut écrire dans l’onglet {id} · {title}",

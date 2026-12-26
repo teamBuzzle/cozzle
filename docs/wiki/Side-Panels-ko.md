@@ -274,6 +274,17 @@ cozzle은 [지원 표](AI-Agents-ko.md#에이전트별-지원-수준)에 있는 
 | MCP | MCP 서버 |
 | 훅·설정 | 훅 사건마다 한 줄(matcher를 설명으로), 설정 파일, 출력 스타일, 플러그인, 에이전트 메모리 |
 
+Claude Code 2.1.277부터는 `AGENTS.md`도 읽어요. 그래서 지침 항목에 [Claude Code의 규칙](https://code.claude.com/docs/en/memory#agents-md)대로 이 파일이 나와요.
+
+| 프로젝트 | 목록에 나오는 것 |
+|---|---|
+| 폴더와 그 위에 `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`가 없음 | 폴더와 그 위 폴더의 `AGENTS.md`와 `.claude/AGENTS.md`, `CLAUDE.md`가 없는 아래 폴더의 `AGENTS.md` |
+| 이 파일이 하나라도 있음 | `AGENTS.md`는 나오지 않아요. 같은 폴더의 `CLAUDE.md`가 `@AGENTS.md`로 불러온 것만 나와요 |
+| Claude Code `/config`의 **Project instructions**가 `claude-md-and-agents-md` | 둘 다 |
+| 값이 `claude-md`나 `managed-only`이거나, `AGENTS.md`를 읽는 플러그인을 끔 | 불러온 `AGENTS.md`만 |
+
+내 `~/.claude/CLAUDE.md`는 이 파일로 치지 않아요.
+
 - 항목은 범위(**프로젝트**, **상위 폴더**, **사용자**, **관리**, **플러그인**)마다 카드 하나로 묶이고, 카드마다 개수가 붙어요. 빈 카드는 보이지 않아요. 5개가 넘는 카드는 처음 5개만 보여요. 나머지는 **모두 보기**를 눌러 펼쳐요.
 - 항목을 누르면(Tab으로 옮겨 Enter를 눌러도) 편집 탭으로 열어요. 마크다운은 보기 모드로 열리고 머리말은 표로 보여요.
 - 줄마다 이름과, 설명이 있으면 한 줄이 붙어요.

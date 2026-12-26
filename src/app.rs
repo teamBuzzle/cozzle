@@ -305,6 +305,8 @@ pub struct CozzleApp {
         agent_config::Scope,
     )>,
     usage: Usage,
+    /// When the prompt cache of the Claude Code in a tab runs out (unix seconds), by tab id.
+    cache_ends: std::collections::HashMap<usize, u64>,
     /// 탭에서 도는 에이전트(Claude Code·Codex)의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
     /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
@@ -870,6 +872,7 @@ impl CozzleApp {
             agent_shadow_open: Default::default(),
             agent_show_all: Default::default(),
             usage: Usage::default(),
+            cache_ends: std::collections::HashMap::new(),
             agent_states: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
@@ -2204,22 +2207,29 @@ impl CozzleApp {
     fn watch_usage(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(((claude, codex), other)) = this.update(cx, |this, cx| {
-                    (this.running_agents(cx), this.running_other_agent(cx))
+                let Ok(((claude, codex), other, tabs)) = this.update(cx, |this, cx| {
+                    (this.running_agents(cx), this.running_other_agent(cx), this.agent_tabs(cx))
                 }) else {
                     break;
                 };
-                let mut loaded = cx
+                let (mut loaded, cache_ends) = cx
                     .background_spawn(async move {
-                        usage::load(
+                        // Claude Code is the deep agent with a pid.
+                        let claudes = tabs.into_iter().filter(|(_, _, _, _, is_deep, _)| *is_deep);
+                        let cache_ends = claudes
+                            .filter_map(|(tab, pid, cwd, ..)| Some((tab, usage::cache_ends(pid?, &cwd?)?)))
+                            .collect();
+                        let loaded = usage::load(
                             claude.as_ref().map(|(pid, cwd)| (*pid, cwd.as_path())),
                             codex.as_ref().map(|(_, cwd)| cwd.as_path()),
                             other,
-                        )
+                        );
+                        (loaded, cache_ends)
                     })
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
+                        this.cache_ends = cache_ends;
                         usage::keep_known_limits(&this.usage, &mut loaded, unix_now());
                         if this.usage != loaded {
                             this.usage = loaded;
@@ -7057,14 +7067,31 @@ fn saved_window(bounds: WindowBounds) -> crate::session::SavedWindow {
     }
 }
 
-/// A tab's tooltip: its name, whether it has unsaved changes, and the id `cozzle tab` commands take.
-fn tab_id_tip(label: &str, id: usize, dirty: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// A tab's tooltip: its name, whether it has unsaved changes, the id `cozzle tab` commands take, and
+/// whether the prompt cache of its Claude Code ran out (`cache_end`).
+fn tab_id_tip(
+    label: &str,
+    id: usize,
+    dirty: bool,
+    cache_end: Option<u64>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
     let text = match dirty {
         true => format!("{label} · {} · {id_tip}", tr("app.tab.unsaved")),
         false => format!("{label} · {id_tip}"),
     };
-    move |_, cx| cx.new(|_| Tip(text.clone().into())).into()
+    move |_, cx| {
+        let text = match is_past(cache_end) {
+            true => format!("{text} · {}", tr("app.tab.cache_cold")),
+            false => text.clone(),
+        };
+        cx.new(|_| Tip(text.into())).into()
+    }
+}
+
+/// Whether `at` (unix seconds) is known and over.
+fn is_past(at: Option<u64>) -> bool {
+    at.is_some_and(|at| at <= unix_now())
 }
 
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
@@ -7640,7 +7667,7 @@ impl CozzleApp {
                 let unread = self.tab_unread(tab_id);
                 let row = div()
                     .id(("sidebar-tab", tab_id))
-                    .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
+                    .tooltip(tab_id_tip(&label, tab_id, tab.dirty, self.cache_ends.get(&tab_id).copied()))
                     .h(px(ROW_HEIGHT))
                     .flex()
                     .items_center()
@@ -8122,7 +8149,7 @@ impl CozzleApp {
                         let unread = self.tab_unread(tab_id);
                         let element = div()
                             .id(("tab", tab_id))
-                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
+                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty, self.cache_ends.get(&tab_id).copied()))
                             .group(group.clone())
                             .flex_1()
                             .min_w(px(tab_motion::TAB_MIN_WIDTH * grow))

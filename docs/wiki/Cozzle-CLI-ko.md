@@ -171,7 +171,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요. `sub`는 탭의 하위 워크스페이스 이름이고, 없으면 null이에요. 하위 워크스페이스가 하나라도 있을 때만 나와요. `lead`는 팀원 탭이면 그 팀을 이끄는 에이전트의 탭 id이고, 아니면 null이에요. 팀원 탭이 열려 있을 때만 나와요.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요. `sub`는 탭의 하위 워크스페이스 이름이고, 없으면 null이에요. 하위 워크스페이스가 하나라도 있을 때만 나와요. `lead`는 팀원 탭이면 그 팀을 이끄는 에이전트의 탭 id이고, 아니면 null이에요. 팀원 탭이 열려 있을 때만 나와요. `cache`는 그 탭 Claude Code의 [프롬프트 캐시](AI-Agents-ko.md#사용량컨텍스트-표시)가 만료돼 다음 메시지에 사용량이 더 들면 `cold`이고, 아니면 null이에요. 만료된 탭이 있을 때만 나와요.
 
 ## 워크스페이스
 

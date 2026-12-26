@@ -188,7 +188,7 @@ Agents read the same list with `cozzle agents`.
 
 ## View the agent configuration
 
-The [Agent section](Side-Panels.md#agent) of the right panel shows, for each agent found on your computer or in the project, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
+The [Agent section](Side-Panels.md#agent) of the right panel shows, for each agent found on your computer or in the project, the instructions, rules, skills, commands, subagents, MCP servers, hooks and settings that load in the workspace, one section each. For Claude Code, that includes the `AGENTS.md` files [it reads](Side-Panels.md#configuration). Agents read the full list with `cozzle agent config` and open this section for you with `cozzle panel agent`.[^agent-config]
 
 ## Give every agent your rules
 
@@ -321,6 +321,8 @@ The status bar shows this only while an agent runs in a cozzle terminal. It refr
 Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** setting chooses what the battery shows: **Remaining** (the default) fills by the part left, and **Used** fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
 Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Limits stay at their last reported value between reports, and a value older than 5 minutes adds when it was reported to its tooltip (`as of 12m ago`), because other sessions may have used more since. When no limits were ever reported, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, no battery shows instead of a 0% one; hold the pointer on the agent name to see why. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
+
+Claude Code keeps a conversation in a [prompt cache](https://code.claude.com/docs/en/prompt-caching) for five minutes or an hour after its last request. When that time is over, the tooltip of the tab adds **Prompt cache expired, next message uses more**, because Claude Code then sends the whole conversation to be cached again. cozzle takes the time from the `prompt_cache` field of the status line (2.1.251 and later) and shows nothing when the field is missing. Agents see it as `cache` in `cozzle tab list`.
 
 | Item | Source |
 |---|---|

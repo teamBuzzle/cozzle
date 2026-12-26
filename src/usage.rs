@@ -326,6 +326,39 @@ fn session_status(session: &Path, dir: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+/// When the prompt cache of the Claude Code session in process `pid` runs out (unix seconds). None when
+/// Claude Code does not say, or when going on then costs nothing extra.
+pub fn cache_ends(pid: u32, cwd: &Path) -> Option<u64> {
+    let session = crate::subagents::session_file(pid, cwd)?;
+    cache_end(&session_status(&session, &sessions::statusline_dir()?)?)
+}
+
+/// From `prompt_cache` of the status line (2.1.251 and later).
+fn cache_end(status: &Value) -> Option<u64> {
+    let cache = &status["prompt_cache"];
+    cache["recache_tokens_if_cold"].as_u64().filter(|tokens| *tokens > 0)?;
+    cache["expires_at"].as_u64()
+}
+
+/// The version of the Claude Code that reported to the status line last.
+pub fn claude_version() -> Option<[u64; 3]> {
+    let files = std::fs::read_dir(sessions::statusline_dir()?).ok()?.flatten();
+    let mut files: Vec<_> = files
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    files.into_iter().find_map(|(_, path)| {
+        let status = serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()?;
+        parse_version(status["version"].as_str()?)
+    })
+}
+
+fn parse_version(text: &str) -> Option<[u64; 3]> {
+    let parts: Vec<u64> = text.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+    parts.try_into().ok()
+}
+
 /// 상태 JSON의 모델·노력·빠른 모드와 남은 컨텍스트. 첫 응답 전처럼 컨텍스트 값이 없으면 `context_left`가 `None`.
 fn status_usage(status: &Value) -> AgentUsage {
     let window = &status["context_window"];
@@ -741,6 +774,18 @@ mod tests {
         // 첫 응답 전에는 값이 없다.
         let empty = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null, "current_usage": null}});
         assert_eq!(status_usage(&empty).context_left, None);
+    }
+
+    #[test]
+    fn cache_end_only_when_claude_code_says_it() {
+        let status = |cache: Value| cache_end(&serde_json::json!({ "prompt_cache": cache }));
+        let warm = serde_json::json!({"warm": true, "ttl": "1h", "expires_at": 1_738_429_200u64, "recache_tokens_if_cold": 45_000});
+        assert_eq!(status(warm), Some(1_738_429_200));
+        // No caching, right after a compaction, and before 2.1.251.
+        assert_eq!(status(serde_json::json!({"expires_at": null, "recache_tokens_if_cold": 45_000})), None);
+        assert_eq!(status(serde_json::json!({"expires_at": 1_738_429_200u64, "recache_tokens_if_cold": null})), None);
+        assert_eq!(cache_end(&serde_json::json!({})), None);
+        assert!(parse_version("2.1.276") < Some([2, 1, 277]) && parse_version("next").is_none());
     }
 
     #[test]

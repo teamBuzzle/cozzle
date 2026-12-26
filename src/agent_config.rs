@@ -143,6 +143,8 @@ struct UserDirs {
     /// 사용자 범위 MCP 서버가 적힌 `.claude.json`.
     claude_json: PathBuf,
     managed: Vec<PathBuf>,
+    /// The Claude Code used last is older than `AGENTS_MD_SINCE`.
+    is_claude_old: bool,
     /// The other agents' folders.
     others: Homes,
 }
@@ -156,6 +158,7 @@ impl UserDirs {
             codex: home.join(".codex"),
             claude_json: home.join(".claude.json"),
             managed: Vec::new(),
+            is_claude_old: false,
             others: Homes::plain(home),
         }
     }
@@ -185,6 +188,7 @@ fn user_dirs() -> Option<UserDirs> {
             codex: crate::sessions::codex_dir(&home),
             claude,
             managed: crate::sessions::claude_managed_settings(),
+            is_claude_old: crate::usage::claude_version().is_some_and(|version| version < AGENTS_MD_SINCE),
             home,
             others,
         }
@@ -242,6 +246,7 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
         out.skills(Tool::CODEX, scope, &dir.join(".agents/skills"));
     }
     out.walk_instructions();
+    out.claude_agents_md(agents_md(root, dirs));
     if let Some(dirs) = dirs {
         let claude = &dirs.claude;
         out.instructions(Tool::CLAUDE, Scope::User, claude.join("CLAUDE.md"));
@@ -277,6 +282,58 @@ fn load_with(root: &Path, dirs: Option<&UserDirs>, panel: bool) -> Vec<Item> {
         ))
     });
     items
+}
+
+/// The first Claude Code that reads `AGENTS.md` itself.
+const AGENTS_MD_SINCE: [u64; 3] = [2, 1, 277];
+/// The part of Claude Code that reads `AGENTS.md`, by its names since 2.1.285 and before.
+const AGENTS_MD_PLUGINS: [&str; 2] = ["cc-plugin-agents-md@builtin", "agents-md@builtin"];
+const CLAUDE_MD: [&str; 3] = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"];
+
+/// When Claude Code reads `AGENTS.md` files without an import.
+#[derive(Clone, Copy, PartialEq)]
+enum AgentsMd {
+    /// Only without a `CLAUDE.md` in the folder or above it. The default.
+    Instead,
+    Beside,
+    Never,
+}
+
+/// The **Project instructions** setting of Claude Code. It takes the choice from the administrator's and
+/// the user's settings only; a project can only turn the plugin off.
+fn agents_md(root: &Path, dirs: Option<&UserDirs>) -> AgentsMd {
+    let Some(dirs) = dirs else { return AgentsMd::Instead };
+    let own: Vec<Value> =
+        dirs.managed.iter().chain([&dirs.claude.join("settings.json")]).filter_map(|path| read_json(path)).collect();
+    let project = ["settings.json", "settings.local.json"].map(|name| read_json(&root.join(".claude").join(name)));
+    let is_off = own
+        .iter()
+        .chain(project.iter().flatten())
+        .any(|settings| AGENTS_MD_PLUGINS.iter().any(|id| settings["enabledPlugins"][id] == Value::Bool(false)));
+    if dirs.is_claude_old || is_off {
+        return AgentsMd::Never;
+    }
+    let choice = own.iter().find_map(|settings| {
+        AGENTS_MD_PLUGINS
+            .iter()
+            .find_map(|id| settings["pluginConfigs"][id]["options"]["instructionFiles"].as_str())
+    });
+    match choice {
+        Some("claude-md-and-agents-md") => AgentsMd::Beside,
+        Some("claude-md" | "managed-only") => AgentsMd::Never,
+        _ => AgentsMd::Instead,
+    }
+}
+
+/// Whether the instruction file `from` has an `@path` that leads to `to`.
+// ponytail: an import inside a code block counts too, which Claude Code skips; imports of imports do not.
+fn imports(from: &Path, to: &Path) -> bool {
+    let (Some(text), Some(folder)) = (read_text(from), from.parent()) else { return false };
+    text.split_whitespace().filter_map(|word| word.strip_prefix('@')).any(|path| is_same_file(&folder.join(path), to))
+}
+
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 struct Out {
@@ -422,6 +479,42 @@ impl Out {
                     stack.push((entry, depth + 1));
                 }
             }
+        }
+    }
+
+    /// The `AGENTS.md` files Claude Code reads: as its setting says, or because a `CLAUDE.md` beside one
+    /// imports it. Call it when the project's other instruction files are listed.
+    fn claude_agents_md(&mut self, mode: AgentsMd) {
+        let own_files = |dir: &Path| -> Vec<PathBuf> {
+            let is_home = self.home.as_deref() == Some(dir);
+            // The user's own `~/.claude/CLAUDE.md` loads beside them.
+            let names = CLAUDE_MD.iter().filter(|name| !(is_home && name.starts_with(".claude/")));
+            names.map(|name| dir.join(name)).filter(|path| path.is_file()).collect()
+        };
+        let has_own_above = self.root.ancestors().any(|dir| !own_files(dir).is_empty());
+        // Codex lists every `AGENTS.md` in the same folders.
+        let mut found: Vec<(Scope, PathBuf, PathBuf)> = self
+            .items
+            .iter()
+            .filter(|item| item.tool == Tool::CODEX && item.path.file_name().is_some_and(|name| name == "AGENTS.md"))
+            .filter_map(|item| Some((item.scope, item.path.parent()?.to_owned(), item.path.clone())))
+            .collect();
+        for dir in self.root.ancestors().filter(|dir| self.home.as_deref() != Some(*dir)) {
+            let scope = if dir == self.root { Scope::Project } else { Scope::Parent };
+            found.push((scope, dir.to_owned(), dir.join(".claude/AGENTS.md")));
+        }
+        found.retain(|(_, dir, path)| {
+            let own = own_files(dir);
+            let is_read = match mode {
+                AgentsMd::Instead => !has_own_above && own.is_empty(),
+                AgentsMd::Beside => true,
+                AgentsMd::Never => false,
+            };
+            let is_listed = own.iter().any(|file| is_same_file(file, path));
+            !is_listed && (is_read || own.iter().any(|file| imports(file, path)))
+        });
+        for (scope, _, path) in found {
+            self.instructions(Tool::CLAUDE, scope, path);
         }
     }
 
@@ -1388,6 +1481,55 @@ mod tests {
         );
         let all = format!("{items:?}");
         assert!(!all.contains("secret"), "비밀값이 새어 나왔다");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// https://code.claude.com/docs/en/memory#agents-md
+    #[test]
+    fn claude_code_reads_agents_md_by_its_own_rules() {
+        let base = temp("agents-md");
+        let home = base.join("home");
+        let root = home.join("work/shop");
+        for file in ["work/AGENTS.md", "work/shop/AGENTS.md", "work/shop/.claude/AGENTS.md"] {
+            write(home.join(file), "# Rules");
+        }
+        write(root.join("AGENTS.override.md"), "# Codex only");
+        write(root.join("web/AGENTS.md"), "# Web");
+        write(root.join("api/AGENTS.md"), "# API");
+        write(root.join("api/CLAUDE.md"), "# API for Claude");
+        // Neither counts as a project's `CLAUDE.md`.
+        write(home.join(".claude/CLAUDE.md"), "# Mine");
+        let read = |dirs: &UserDirs| -> Vec<String> {
+            let items = load_with(&root, Some(dirs), false);
+            let is_agents_md = |i: &&Item| i.tool == Tool::CLAUDE && i.path.file_name().is_some_and(|n| n != "CLAUDE.md");
+            let items = items.iter().filter(|i| i.kind == Kind::Instructions).filter(is_agents_md);
+            items.map(|i| i.name.clone()).collect()
+        };
+        let plain = UserDirs::plain(&home);
+        let all = [".claude/AGENTS.md", "AGENTS.md", "web/AGENTS.md", "~/work/AGENTS.md"];
+        assert_eq!(read(&plain), all, "not the one beside a CLAUDE.md");
+        assert!(read(&UserDirs { is_claude_old: true, ..UserDirs::plain(&home) }).is_empty());
+
+        // The setting, under both names, and the plugin turned off by the project.
+        let settings = home.join(".claude/settings.json");
+        let choose = |id: &str, choice: &str| {
+            let options = json!({"pluginConfigs": {id: {"options": {"instructionFiles": choice}}}});
+            write(settings.clone(), &options.to_string());
+        };
+        choose("cc-plugin-agents-md@builtin", "claude-md");
+        assert!(read(&plain).is_empty());
+        choose("agents-md@builtin", "claude-md-and-agents-md");
+        assert_eq!(read(&plain).len(), 5, "api/AGENTS.md too");
+        write(root.join(".claude/settings.json"), r#"{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}"#);
+        assert!(read(&plain).is_empty());
+        fs::remove_file(root.join(".claude/settings.json")).unwrap();
+        fs::remove_file(&settings).unwrap();
+
+        // One `CLAUDE.md` above is enough to read none, except what it imports.
+        write(home.join("work/CLAUDE.md"), "# Work");
+        assert!(read(&plain).is_empty());
+        write(root.join("CLAUDE.md"), "See `@web/AGENTS.md`.\n@AGENTS.md\n");
+        assert_eq!(read(&plain), ["AGENTS.md"]);
         let _ = fs::remove_dir_all(base);
     }
 

@@ -274,6 +274,17 @@ The configuration sections show what the picked agent loads in the workspace.[^a
 | MCP | MCP servers |
 | Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
+Claude Code 2.1.277 and later reads `AGENTS.md` too, so its Instructions list these files by [Claude Code's own rules](https://code.claude.com/docs/en/memory#agents-md):
+
+| Your project | What the list shows |
+|---|---|
+| No `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the folder or above it | `AGENTS.md` and `.claude/AGENTS.md` of the folder and the folders above it, and `AGENTS.md` of folders below that have no `CLAUDE.md` |
+| One of these files | No `AGENTS.md`, except one that a `CLAUDE.md` in the same folder imports with `@AGENTS.md` |
+| **Project instructions** in Claude Code's `/config` is `claude-md-and-agents-md` | Both |
+| It is `claude-md` or `managed-only`, or the plugin that reads `AGENTS.md` is off | Only an imported `AGENTS.md` |
+
+Your own `~/.claude/CLAUDE.md` doesn't count as one of these files.
+
 - Items are grouped in one card per scope (**Project**, **Parent Folder**, **User**, **Managed**, **Plugin**), with the number of items in each. Empty cards are hidden. A card with more than 5 items shows the first 5; click **Show all** to see the rest.
 - Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
 - Each row shows the name and a one-line description when there is one.
