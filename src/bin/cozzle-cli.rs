@@ -1459,6 +1459,12 @@ fn agent_hook(ppid: Option<&str>) {
     if !superseded && let Some(dir) = sessions::statusline_dir() {
         agent_state::apply_hook(&dir, &value, &pids);
     }
+    // A background session has the environment of the terminal that first started Claude Code's supervisor. A card
+    // would name that tab and type the answer there, and a checkpoint would be of its workspace.
+    let is_background = is_background_session(std::env::var_os("CLAUDE_JOB_DIR").as_deref());
+    if is_background {
+        return;
+    }
     if !superseded && value["hook_event_name"] == "UserPromptSubmit" {
         checkpoint_app(value["prompt"].as_str().unwrap_or_default());
     }
@@ -1470,6 +1476,11 @@ fn agent_hook(ppid: Option<&str>) {
     if let Some(settle) = agent_ask::settles(&value) {
         settle_app(&settle);
     }
+}
+
+/// Whether the hook runs in a background session, by its `CLAUDE_JOB_DIR`.
+fn is_background_session(job_dir: Option<&std::ffi::OsStr>) -> bool {
+    job_dir.is_some_and(|dir| !dir.is_empty())
 }
 
 /// Asks the app for a checkpoint of the workspace before the turn starts, and waits for it so the agent
@@ -2127,6 +2138,13 @@ mod tests {
         let mut body = json!({ "args": ["browser"], "secret": secret });
         wipe_secret(&mut body);
         assert!(!body.to_string().contains("pw"));
+    }
+
+    #[test]
+    fn a_background_session_is_known_by_its_job_folder() {
+        assert!(is_background_session(Some("/h/.claude/jobs/6dec9e14".as_ref())));
+        assert!(!is_background_session(Some("".as_ref())));
+        assert!(!is_background_session(None));
     }
 
     #[test]
