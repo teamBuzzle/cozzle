@@ -50,7 +50,7 @@
   "agent.subagent.log_truncated": "… (앞부분 생략)",
   "agent.subagent.more_lines": "… +{n}줄",
   "agent.subagent.open_asked": "요청에 먼저 답한 뒤 다시 누르세요",
-  "agent.subagent.open_by_hand": "입력창에서 ↓로 고른 뒤 Enter를 누르세요",
+  "agent.subagent.open_by_hand": "입력칸에서 ↓로 고른 뒤 Enter를 누르세요",
   "agent.subagent.open_check_answer": "방금 요청이 떴어요. Enter를 누르기 전에 고른 답을 확인하세요",
   "agent.subagent.open_draft": "쓰던 메시지를 보내거나 지운 뒤 다시 누르세요",
   "agent.subagent.open_press_enter": "Enter를 누르면 열려요",
