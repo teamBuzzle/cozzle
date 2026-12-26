@@ -117,6 +117,10 @@ These work while an editor tab has focus. In an editor, `F2` renames the symbol 
 | Rename symbol | `F2` | `F2` |
 | Format document | `⇧⌥F` | `Shift+Alt+F` |
 | Go to symbol in workspace | `⌥⌘O` | `Ctrl+Alt+O` |
+| Find in the file | `⌘F` | `Ctrl+F` |
+| Next match, while find is open | `⌘G` or Enter | `Ctrl+Shift+G` or Enter |
+| Previous match, while find is open | `⇧⌘G` or `⇧Enter` | `Ctrl+Alt+Shift+G` or `Shift+Enter` |
+| Find and replace | `⌥⌘F` | `Ctrl+H` |
 | Add next match | `⌘D` | `Ctrl+D` |
 | Add cursor above or below | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
 | Expand or shrink selection | `⌃⇧→`, `⌃⇧←` | `Ctrl+Alt+Shift+→`, `Ctrl+Alt+Shift+←` |

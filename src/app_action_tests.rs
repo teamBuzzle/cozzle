@@ -704,3 +704,114 @@ fn restoring_an_editor_of_a_deleted_file_closes_its_tab_without_breaking_the_win
     assert_eq!(files, 0, "the tab of the deleted file is gone");
     assert_eq!(alert_titles(&again, cx).first().map(String::as_str), Some(tr("common.open_file_failed")));
 }
+
+/// Find's keys on this system: open, next, previous.
+const FIND: [&str; 3] = if cfg!(target_os = "macos") {
+    ["cmd-f", "cmd-g", "cmd-shift-g"]
+} else {
+    ["ctrl-f", "ctrl-shift-g", "ctrl-alt-shift-g"]
+};
+
+/// Whether find is open in the active editor, its query and its place, such as "2/3".
+fn find_state(app: &AppWindow, cx: &mut TestAppContext) -> (bool, String, String) {
+    app.read(cx, |a, cx| {
+        let editor = a.active_editor().expect("an editor").read(cx);
+        let find = editor.search_session();
+        (find.open, find.query.clone(), find.matcher.label().to_string())
+    })
+}
+
+fn editor_focused(app: &AppWindow, cx: &mut TestAppContext) -> bool {
+    app.act(cx, |a, window, cx| {
+        a.active_editor().expect("an editor").read(cx).focus_handle(cx).is_focused(window)
+    })
+}
+
+fn select(app: &AppWindow, cx: &mut TestAppContext, range: std::ops::Range<usize>) {
+    app.act(cx, move |a, _, cx| {
+        a.active_editor().expect("an editor").update(cx, |s, cx| s.set_selected_range(range, cx))
+    });
+}
+
+#[gpui_kit::test]
+fn the_find_key_searches_the_focused_editor(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-find");
+    std::fs::write(dir.0.join("a.txt"), "foo bar foo baz foo\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &dir.0.join("a.txt"));
+    let panel = app.read(cx, |a, _| a.panel);
+    let [open, next, previous] = FIND;
+    let at = |label: &str| (true, "foo".to_owned(), label.to_owned());
+
+    app.keys(cx, open);
+    cx.simulate_input(app.window, "bar");
+    test_ui::settle(cx, app.window);
+    assert_eq!(find_state(&app, cx), (true, "bar".to_owned(), "1/1".to_owned()));
+    app.keys(cx, "escape");
+
+    select(&app, cx, 0..3);
+    app.keys(cx, open);
+    assert_eq!(find_state(&app, cx), at("1/3"), "filled with the selection");
+    assert!(!editor_focused(&app, cx), "typing goes to the find field");
+    for (key, label) in
+        [("enter", "2/3"), ("shift-enter", "1/3"), (next, "2/3"), (next, "3/3"), (previous, "2/3")]
+    {
+        app.keys(cx, key);
+        assert_eq!(find_state(&app, cx), at(label), "{key}");
+    }
+    assert_eq!(app.read(cx, |a, _| a.panel), panel, "previous match does not open source control");
+
+    // From the text the same keys move on, and the find key goes back to the field.
+    app.act(cx, |a, window, cx| a.focus_active(window, cx));
+    app.keys(cx, next);
+    assert_eq!(find_state(&app, cx), at("3/3"));
+    app.keys(cx, previous);
+    assert_eq!(find_state(&app, cx), at("2/3"));
+    app.keys(cx, open);
+    assert!(!editor_focused(&app, cx));
+    // Again in the field: the query is selected, so typing replaces it.
+    app.keys(cx, open);
+    select(&app, cx, 0..0);
+    cx.simulate_input(app.window, "ba");
+    test_ui::settle(cx, app.window);
+    assert_eq!(find_state(&app, cx).1, "ba");
+
+    app.keys(cx, "escape");
+    assert!(!find_state(&app, cx).0);
+    assert!(editor_focused(&app, cx), "Esc returns to the text");
+    // With find closed, the previous key is source control's again.
+    app.keys(cx, previous);
+    assert_eq!(app.read(cx, |a, _| a.panel), Panel::SourceControl);
+}
+
+#[gpui_kit::test]
+fn the_find_menu_entry_and_replace_work_in_an_editor(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::Search;
+    let dir = Folder::new("act-find-menu");
+    std::fs::write(dir.0.join("a.txt"), "foo bar foo\n").unwrap();
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    open_editor(&app, cx, &dir.0.join("a.txt"));
+    select(&app, cx, 0..3);
+    app.dispatch(cx, Search);
+    assert_eq!(find_state(&app, cx), (true, "foo".to_owned(), "1/2".to_owned()));
+    // The menu entry stays usable while the find field has focus.
+    app.dispatch(cx, Search);
+    assert!(find_state(&app, cx).0);
+    app.keys(cx, "escape");
+    app.keys(cx, if cfg!(target_os = "macos") { "cmd-alt-f" } else { "ctrl-h" });
+    let replacing = app.read(cx, |a, cx| {
+        a.active_editor().expect("an editor").read(cx).search_session().replace_mode
+    });
+    assert!(replacing);
+}
+
+#[gpui_kit::test]
+fn the_find_key_in_a_terminal_still_opens_the_terminal_find_bar(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-find-term");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let id = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+    app.started(cx, id);
+    app.act(cx, |a, window, cx| a.focus_active(window, cx));
+    app.keys(cx, if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-shift-f" });
+    assert!(app.read(cx, |a, _| a.find.is_some()));
+}

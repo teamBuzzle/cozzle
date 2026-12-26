@@ -340,14 +340,25 @@ Input:
     zh-CN: 增加
     zh-HK: 增加
     zh-TW: 增加
+  # cozzle: de, es, fr, ja and ko added to Replace and Replace All, the texts of the find panel.
   Replace:
     en: Replace
+    de: Ersetzen
+    es: Reemplazar
+    fr: Remplacer
+    ja: 置換
+    ko: 바꾸기
     pt-BR: "Substituir"
     zh-CN: 替换
     zh-HK: 替換
     zh-TW: 取代
   Replace All:
     en: Replace All
+    de: Alle ersetzen
+    es: Reemplazar todo
+    fr: Tout remplacer
+    ja: すべて置換
+    ko: 모두 바꾸기
     pt-BR: "Substituir tudo"
     zh-CN: 全部替换
     zh-HK: 全部替換

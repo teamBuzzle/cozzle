@@ -117,6 +117,10 @@ macOS에서만 표에 들어 있어요. 다른 운영체제는 창 관리자가 
 | 기호 이름 바꾸기 | `F2` | `F2` |
 | 문서 서식 정리 | `⇧⌥F` | `Shift+Alt+F` |
 | 워크스페이스 기호로 이동 | `⌥⌘O` | `Ctrl+Alt+O` |
+| 파일에서 찾기 | `⌘F` | `Ctrl+F` |
+| 다음 찾기(찾기 줄이 열려 있을 때) | `⌘G` 또는 Enter | `Ctrl+Shift+G` 또는 Enter |
+| 이전 찾기(찾기 줄이 열려 있을 때) | `⇧⌘G` 또는 `⇧Enter` | `Ctrl+Alt+Shift+G` 또는 `Shift+Enter` |
+| 찾아 바꾸기 | `⌥⌘F` | `Ctrl+H` |
 | 다음 일치 항목 추가 | `⌘D` | `Ctrl+D` |
 | 위·아래에 커서 추가 | `⌥⌘↑`, `⌥⌘↓` | `Ctrl+Alt+↑`, `Ctrl+Alt+↓` |
 | 선택 넓히기·좁히기 | `⌃⇧→`, `⌃⇧←` | `Ctrl+Alt+Shift+→`, `Ctrl+Alt+Shift+←` |

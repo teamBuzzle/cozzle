@@ -222,9 +222,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# gpui-component with one fix: fold ranges are collected with an explicit stack, not recursion,
-# so a deeply nested file no longer overflows the highlighter thread's stack and crashes the app.
-# Drop this when the upstream crate collects them without recursion.
+# gpui-component with three changes:
+# - Fold ranges are collected with an explicit stack, not recursion, so a deeply nested file no longer
+#   overflows the highlighter thread's stack and crashes the app.
+# - Typing in the editor's find field keeps what was typed (fixed upstream in 0.11).
+# - The find panel's texts also exist in de, es, fr, ja and ko.
+# Drop this when the upstream crate has all three.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
 # gpui-fast-windows with one fix: the window draws below its child windows, not over them, so web views

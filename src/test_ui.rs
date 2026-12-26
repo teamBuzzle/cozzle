@@ -203,17 +203,7 @@ pub(crate) fn open_app_with(cx: &mut TestAppContext, roots: &[&Path], settings: 
     // Terminal engines publish frames from their own thread, which wakes the window's tasks.
     cx.executor().allow_parking();
     let (window, app) = open(cx, move |window, cx| CozzleApp::build(roots, window, cx));
-    // The keymap `main` binds, in its order.
-    cx.update(|cx| {
-        let terminal_keys = gpui_cn::terminal::default_key_bindings()
-            .into_iter()
-            .filter(|binding| !binding.action().name().contains("ResetFontSize"));
-        cx.bind_keys(terminal_keys);
-        cx.bind_keys(crate::shortcuts::terminal_key_bindings());
-        cx.bind_keys(crate::shortcuts::find_key_bindings());
-        let keys = crate::shortcuts::bindings(cx);
-        cx.bind_keys(keys);
-    });
+    cx.update(crate::shortcuts::bind_all);
     // The user is looking at the window.
     cx.update_window(window, |_, window, _| window.activate_window())
         .expect("window is open");
