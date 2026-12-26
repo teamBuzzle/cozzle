@@ -1,0 +1,20 @@
+❯ make the change
+
+──────────────────────────────────
+  Ask · color
+
+  Which color?
+    1. Red
+       about Red
+    2. Green
+       about Green
+    3. Blue
+       about Blue
+    4. Type something else
+
+  Send or clear your message to a…
+
+──────────────────────────────────
+❯ my draft
+──────────────────────────────────
+  ⏸ manual mode on

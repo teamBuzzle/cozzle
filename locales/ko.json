@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "에이전트가 답을 기다려요. 먼저 답해 주세요",
   "app.ask.scroll_to_allow": "끝까지 내려 보면 허용할 수 있어요",
   "app.ask.too_long": "너무 길어 다 보여줄 수 없어요. 터미널에서 답하세요",
+  "app.ask.unsent_message": "터미널에 보내지 않은 글이 있어요. 보내거나 지우면 답할 수 있어요",
   "app.ask.session_rules": "세션 동안 허용은 이것도 포함해요: {rules}",
   "app.ask.card_setting": "{agent}가 설정을 바꾸려 해요",
   "app.ask.card_action": "{agent}가 명령을 실행하려 해요",

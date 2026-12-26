@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "L’agent attend votre réponse. Répondez-lui d’abord",
   "app.ask.scroll_to_allow": "Faites défiler jusqu’à la fin pour autoriser",
   "app.ask.too_long": "Trop long pour être affiché en entier. Répondez dans le terminal",
+  "app.ask.unsent_message": "Le terminal contient un message non envoyé. Envoyez-le ou effacez-le pour répondre",
   "app.ask.session_rules": "« Autoriser pour la session » couvre aussi : {rules}",
   "app.ask.card_setting": "{agent} veut modifier un réglage",
   "app.ask.card_action": "{agent} veut exécuter une commande",

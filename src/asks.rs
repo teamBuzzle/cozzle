@@ -26,6 +26,9 @@ pub(super) struct PendingAsk {
     by_mode: ByMode,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
+    /// An unsent message in the terminal holds back the prompt (`read_drafts`).
+    has_draft: bool,
+    is_reading: bool,
     /// Checked options of a multiple choice, and the row focused with the arrow keys.
     picked: Vec<usize>,
     cursor: Option<usize>,
@@ -139,6 +142,9 @@ const TOP_FOR: Duration = Duration::from_millis(700);
 const PROMPT_UP: Duration = Duration::from_millis(700);
 /// How long an answer by mode waits for its prompt before the user is asked.
 const MODE_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a terminal gets to draw its last output before it is read for an unsent message.
+const DRAFT_READ: Duration = Duration::from_millis(50);
 
 /// `top` is the card on top and since when.
 fn settled(top: Option<(u64, std::time::Instant)>, seq: u64, now: std::time::Instant) -> bool {
@@ -460,6 +466,8 @@ impl CozzleApp {
             hidden: false,
             by_mode: ByMode::Checked,
             seen_blocked: false,
+            has_draft: false,
+            is_reading: false,
             picked: Vec::new(),
             cursor: None,
         });
@@ -615,7 +623,42 @@ impl CozzleApp {
         let ended = |seq: u64| gone.iter().any(|(s, _)| *s == seq);
         self.doubt_prompts(waited.into_iter().filter(|(seq, _)| ended(*seq)).map(|(_, prompt)| prompt).collect());
         self.forget_asks(gone, cx);
+        self.read_drafts(cx);
         self.answer_by_mode(cx);
+    }
+
+    /// Reads the terminals whose prompt cozzle may answer now for a message the user has not sent
+    /// (`agent_ask::held_by_draft`): the answer would be typed into it.
+    fn read_drafts(&mut self, cx: &mut Context<Self>) {
+        let is_asked = |a: &PendingAsk| !a.ask.background && !a.is_reading && (a.is_by_mode() || self.ask_card_shown(a));
+        let waiting: Vec<(u64, usize)> =
+            self.asks.iter().filter(|a| is_asked(a)).filter_map(|a| Some((a.seq, a.tab?))).collect();
+        for (seq, tab) in waiting {
+            if tab_status(tab).as_deref() != Some("blocked") {
+                continue;
+            }
+            let Some((w, t)) = self.find_tab(tab) else { continue };
+            let Some(terminal) = self.workspaces[w].tabs[t].terminal.clone() else { continue };
+            let is_hidden = !self.is_shown(w, t);
+            if let Some(a) = self.asks.iter_mut().find(|a| a.seq == seq) {
+                a.is_reading = true;
+            }
+            cx.spawn(async move |this, cx| {
+                let screen = super::term_find::screen(&terminal, is_hidden, DRAFT_READ, cx).await;
+                let has_draft = agent_ask::held_by_draft(&screen);
+                this.update(cx, |this, cx| {
+                    let Some(a) = this.asks.iter_mut().find(|a| a.seq == seq) else {
+                        return;
+                    };
+                    a.is_reading = false;
+                    if std::mem::replace(&mut a.has_draft, has_draft) != has_draft {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// What every held request gets after `HOLD`, without the wait.
@@ -745,7 +788,8 @@ impl CozzleApp {
         // The key of an answer by mode does no harm in a prompt that the mode allows too.
         let is_alike = |prompt: &Prompt| prompt.by_mode && pending.is_by_mode();
         let is_in_doubt = self.ask_doubt.iter().any(|(tab, prompt)| pending.tab == Some(*tab) && !is_alike(prompt));
-        pending.ask.background || (!is_in_doubt && keys_ready(pending.tab.and_then(tab_status).as_deref()))
+        pending.ask.background
+            || (!is_in_doubt && !pending.has_draft && keys_ready(pending.tab.and_then(tab_status).as_deref()))
     }
 
     /// As if the user read the whole card and then answered on it.
@@ -1020,7 +1064,11 @@ impl CozzleApp {
             );
         }
         if stale || cut {
-            let key = if cut { "app.ask.too_long" } else { "app.ask.answer_in_terminal" };
+            let key = match (cut, pending.has_draft) {
+                (true, _) => "app.ask.too_long",
+                (_, true) => "app.ask.unsent_message",
+                _ => "app.ask.answer_in_terminal",
+            };
             body = body.child(
                 div()
                     .text_size(px(theme::TEXT_SMALL))
@@ -1725,6 +1773,8 @@ mod tests {
             hidden: false,
             by_mode: ByMode::No,
             seen_blocked: false,
+            has_draft: false,
+            is_reading: false,
             picked: Vec::new(),
             cursor: None,
         };
@@ -2351,6 +2401,33 @@ mod ui_tests {
         assert_eq!(answer(&rx), "keys");
         test_ui::wait_until(cx, app.window, |_| typed(tab).contains('1'));
         assert!(app.read(cx, |a, _| a.asks.is_empty() && a.alerts.iter().all(|al| al.ask != Some(seq))));
+    }
+
+    /// The prompt waits behind a message the user has not sent: nothing is typed into it, and once it is gone from
+    /// the screen the card answers again.
+    #[gpui_kit::test]
+    fn an_unsent_message_in_the_terminal_gets_no_key(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-draft");
+        let (app, tab) = open(cx, &repo);
+        let (seq, rx) = ask(&app, cx, tab, permission("s:claude:Bash:61"));
+        crate::pty_client::set_test_status(tab, "blocked");
+        app.act(cx, |a, _, _| a.window_active = false);
+        let wait_for = |cx: &mut TestAppContext, has_draft: bool| {
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.act(cx, |a, _, cx| a.read_drafts(cx));
+                cx.executor().advance_clock(super::DRAFT_READ);
+                app.read(cx, |a, _| a.asks[0].has_draft == has_draft)
+            });
+        };
+        let screen = crate::sessions::fixtures::text("claude-code/prompts/permission-draft.txt");
+        test_ui::shell_says(tab, &screen.replace('\n', "\r\n"));
+        wait_for(cx, true);
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        assert!(rx.try_recv().is_err() && !typed(tab).contains('1'), "the request still waits");
+        test_ui::shell_says(tab, "\x1b[H\x1b[2J");
+        wait_for(cx, false);
+        app.act(cx, move |a, _, cx| a.answer_ask(seq, Choice::Allow, cx));
+        test_ui::wait_until(cx, app.window, |_| typed(tab).contains('1'));
     }
 
     #[gpui_kit::test]

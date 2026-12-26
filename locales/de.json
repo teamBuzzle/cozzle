@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "Der Agent wartet auf Ihre Antwort. Antworten Sie zuerst",
   "app.ask.scroll_to_allow": "Zum Erlauben bis zum Ende scrollen",
   "app.ask.too_long": "Zu lang für die volle Anzeige. Im Terminal antworten",
+  "app.ask.unsent_message": "Im Terminal steht eine nicht gesendete Nachricht. Senden oder löschen Sie sie, um zu antworten",
   "app.ask.session_rules": "„Für Sitzung erlauben“ gilt auch für: {rules}",
   "app.ask.card_setting": "{agent} möchte eine Einstellung ändern",
   "app.ask.card_action": "{agent} möchte einen Befehl ausführen",

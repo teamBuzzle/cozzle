@@ -361,12 +361,15 @@ impl Ask {
     }
 }
 
-/// 답을 터미널 키로 바꾼다(Claude Code 2.1.307 실측). 하나씩 `KEY_GAP` 간격으로 친다.
-/// - 권한: 허용 `1`, 세션 동안 허용 `2`(규칙이 있을 때), 거부 Esc.
-/// - 질문: 하나 고르기는 번호(다음 문항으로 넘어간다), 여러 개 고르기는 번호마다 토글한 뒤 Tab.
-///   문항이 둘 이상이거나 여러 개 고르기가 있으면 마지막 검토 화면에서 `1`(Submit).
+/// Turns an answer into terminal keys, typed one at a time `KEY_GAP` apart (measured on Claude Code 2.1.295, 2.1.307,
+/// 2.1.339 and 2.1.358 with `scripts/check-claude-keys.py`).
+/// - Permission: `1` allows, `2` allows for the session (when it offers a rule), Esc denies.
+/// - Question: a number picks the one option and goes to the next question. In a multiple choice each number toggles,
+///   then Tab. Several questions or a multiple choice end with Enter on Submit. Not with `1`: since 2.1.339 a multiple
+///   choice alone has no review screen, Tab goes to its Submit row, and `1` there toggles the first option.
 ///
-/// 답할 수 없는 답(규칙 없는 세션 허용, 번호 없는 선택지, 문항 수가 다른 고르기)은 None.
+/// None for an answer that cannot be given: for the session without a rule, an option without a number, picks for
+/// another count of questions.
 pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
     const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     match choice {
@@ -394,11 +397,23 @@ pub fn keys(ask: &Ask, choice: &Choice) -> Option<Vec<&'static str>> {
                 }
             }
             if ask.questions.len() > 1 || ask.questions.iter().any(|q| q.multi) {
-                out.push("1");
+                out.push("\r");
             }
             Some(out)
         }
     }
+}
+
+/// Whether Claude Code says on its screen that an unsent message in its input box holds back the prompt (2.1.339+,
+/// measured on 2.1.339, 2.1.341 and 2.1.358). It reports `blocked` all the same, and a key lands in that message.
+// ponytail: the same words elsewhere on the screen count too; then the answer is given in the terminal.
+#[allow(dead_code)] // Only the app uses it.
+pub fn held_by_draft(screen: &str) -> bool {
+    // A narrow terminal wraps the line or cuts its end.
+    let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    ["Send or clear your message", "It shows once you send or clear"]
+        .iter()
+        .any(|hint| screen.contains(hint))
 }
 
 /// Requests that a hook event shows are no longer pending: the tool call finished, the turn or subagent
@@ -688,23 +703,42 @@ mod tests {
         assert_eq!(keys(&one, &Choice::Pick(vec![vec![3]])), None);
         assert_eq!(keys(&one, &Choice::Allow), None);
         assert_eq!(keys(&one, &Choice::Deny), Some(vec!["\x1b"]));
-        // 여러 개 고르기: 번호마다 토글, Tab, 검토 화면에서 1.
+        // Multiple choice: a number per toggle, Tab, Enter.
         let multi = ask(vec![question(4, true)]);
         assert_eq!(
             keys(&multi, &Choice::Pick(vec![vec![0, 2]])),
-            Some(vec!["1", "3", "\t", "1"])
+            Some(vec!["1", "3", "\t", "\r"])
         );
-        // 두 문항: 번호씩, 마지막에 검토 화면의 1.
+        // Two questions: a number each, then Enter on the review screen.
         let two = ask(vec![question(2, false), question(2, false)]);
         assert_eq!(
             keys(&two, &Choice::Pick(vec![vec![1], vec![0]])),
-            Some(vec!["2", "1", "1"])
+            Some(vec!["2", "1", "\r"])
         );
         assert_eq!(keys(&two, &Choice::Pick(vec![vec![1]])), None);
         // 번호 없는 선택지는 터미널에서 답한다.
         let many = ask(vec![question(10, false)]);
         assert!(!many.answerable());
         assert_eq!(keys(&many, &Choice::Pick(vec![vec![0]])), None);
+    }
+
+    /// Contract: screens of Claude Code 2.1.358, recorded with a stand-in for the API. `scripts/check-claude-keys.py`
+    /// presses the keys in a real one.
+    #[test]
+    fn contract_prompt_screens() {
+        let screen = |name: &str| fixtures::text(&format!("claude-code/prompts/{name}.txt"));
+        for free in ["permission", "plan", "question-multi"] {
+            assert!(!held_by_draft(&screen(free)), "{free} takes keys");
+        }
+        for held in ["permission-draft", "plan-draft", "question-draft-narrow"] {
+            assert!(held_by_draft(&screen(held)), "{held} waits behind an unsent message");
+        }
+        assert!(held_by_draft("Claude has a question for you. It shows\n once you send or\n clear what you're typing."));
+        // One multiple choice has its Submit row right on the screen, so Tab and Enter send it.
+        assert!(screen("question-multi").lines().any(|l| l.trim() == "Submit"));
+        for allow in ["permission", "plan"] {
+            assert!(screen(allow).contains("❯ 1. Yes"), "{allow}: 1 allows");
+        }
     }
 
     #[test]

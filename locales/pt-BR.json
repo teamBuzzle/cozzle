@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "O agente aguarda sua resposta. Responda primeiro",
   "app.ask.scroll_to_allow": "Role até o fim para permitir",
   "app.ask.too_long": "Longo demais para mostrar inteiro. Responda no terminal",
+  "app.ask.unsent_message": "O terminal tem uma mensagem não enviada. Envie ou apague para responder",
   "app.ask.session_rules": "Permitir na sessão também inclui: {rules}",
   "app.ask.card_setting": "{agent} quer alterar um ajuste",
   "app.ask.card_action": "{agent} quer executar um comando",

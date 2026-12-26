@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "智能体正在等待你的回答，请先回答",
   "app.ask.scroll_to_allow": "滚动到底部后才能允许",
   "app.ask.too_long": "内容过长，无法完整显示。请在终端中回答",
+  "app.ask.unsent_message": "终端中有未发送的消息。发送或清除后即可回答",
   "app.ask.session_rules": "“本次会话允许”还包括：{rules}",
   "app.ask.card_setting": "{agent} 想更改设置",
   "app.ask.card_action": "{agent} 想执行命令",

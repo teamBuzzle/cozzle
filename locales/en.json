@@ -1492,6 +1492,7 @@
   "app.agent.answer_first": "The agent waits for your answer. Answer it first",
   "app.ask.scroll_to_allow": "Scroll to the end to allow",
   "app.ask.too_long": "Too long to show in full. Answer in the terminal",
+  "app.ask.unsent_message": "The terminal has an unsent message. Send or clear it to answer",
   "app.ask.session_rules": "Allow for Session also covers: {rules}",
   "app.ask.card_setting": "{agent} wants to change a setting",
   "app.ask.card_action": "{agent} wants to use a command",
