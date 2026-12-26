@@ -148,7 +148,7 @@ Claude Code가 훅 JSON을 넘기면 명령은 같은 폴더의 두 파일에만
 
 파일 내용과 명령 글은 남기지 않아요. 명령은 아무것도 찍지 않아요. 다른 것을 돌리지도 않아요.
 
-`UserPromptSubmit`에서는 프롬프트 첫 줄(200자까지)을 로컬 연결로 켜진 앱에 보내요. 앱은 [체크포인트](Side-Panels-ko.md#체크포인트)를 남겨요. 그 줄은 그 저장소의 `refs/cozzle/checkpoints/` 아래 체크포인트 커밋 메시지가 돼요. 이 ref는 이름을 대고 올리거나 저장소를 통째로 미러링하지 않는 한 `git push`로 나가지 않아요.
+`UserPromptSubmit`에서는 프롬프트 첫 줄(200자까지)을 로컬 연결로 켜진 앱에 보내요. 앱은 [체크포인트](Side-Panels-ko.md#체크포인트)를 남겨요. 그 줄은 그 저장소의 `refs/cozzle/checkpoints/` 아래 체크포인트 커밋 메시지가 돼요. 이 ref는 평소의 `git push`로 나가지 않아요. 이름을 적어 올리거나 저장소를 통째로 미러링할 때만 나가요.
 
 Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 받아요. cozzle이 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(OpenCode는 판 대신 `current`)(폴더 700·파일 600)에 쓴 파일을 그 실행에만 넘겨요. 사용자와 저장소 설정은 건드리지 않아요.
 
