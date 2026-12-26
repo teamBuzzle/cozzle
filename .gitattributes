@@ -1,2 +1,4 @@
 # Older branches still add entries by hand, so keep both sides instead of a conflict.
 docs/wiki/log.md merge=union
+# Recorded output of the agents. Git for Windows would turn the line ends into CRLF, which no agent wrote.
+tests/fixtures/agents/** -text
