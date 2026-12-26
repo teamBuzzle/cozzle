@@ -58,7 +58,7 @@ changelog = "https://github.com/github/copilot-cli/releases"
 [qwen]
 registry = "npm"
 package = "@qwen-code/qwen-code"
-version = "0.31.1"
+version = "0.32.0"
 changelog = "https://github.com/QwenLM/qwen-code/releases"
 
 [goose]
