@@ -58,7 +58,7 @@ changelog = "https://github.com/github/copilot-cli/releases"
 [qwen]
 registry = "npm"
 package = "@qwen-code/qwen-code"
-version = "0.31.0"
+version = "0.31.1"
 changelog = "https://github.com/QwenLM/qwen-code/releases"
 
 [goose]
@@ -70,7 +70,7 @@ changelog = "https://github.com/aaif-goose/goose/releases"
 [crush]
 registry = "npm"
 package = "@charmland/crush"
-version = "1.1.0"
+version = "1.2.1"
 changelog = "https://github.com/charmbracelet/crush/releases"
 
 [gpui-cn]
