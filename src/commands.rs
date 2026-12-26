@@ -3578,12 +3578,12 @@ async fn stitch_page(
 }
 
 /// The script that runs a teammate's command. The command has to end up as the terminal's foreground process,
-/// which is how cozzle knows the agent in a tab, so no shell may stay in front of it: `exec` the shell, and use
-/// one that runs the last command of `cd … && env … claude …` in its own place. The bash 3.2 that is
-/// `/bin/sh` on macOS does not, zsh does.
+/// which is how cozzle knows the agent in a tab, so no shell may stay in front of it. Whether a shell runs the
+/// last command of `cd … && env … claude …` in its own place differs (bash 3.2 on macOS and dash on Ubuntu do
+/// not), so `env` is a function here that replaces the shell. Nothing may follow it in the command.
 fn team_script(command: &str) -> String {
-    let shell = if cfg!(target_os = "macos") { "/bin/zsh --emulate sh -f" } else { "/bin/sh" };
-    format!("rm -f -- \"$0\"\nexec {shell} -c {}\n", crate::sessions::shell_quote(command))
+    let command = format!("env() {{ exec env \"$@\"; }}; {command}");
+    format!("rm -f -- \"$0\"\nexec /bin/sh -c {}\n", crate::sessions::shell_quote(&command))
 }
 
 /// A team command acts only when the proven caller belongs to the target's team. An unproven
