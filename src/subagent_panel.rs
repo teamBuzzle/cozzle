@@ -971,7 +971,12 @@ mod ui_tests {
         };
         assert_eq!((deny(cx), rx.is_empty(), typed(lead).as_str()), (1, true, ""), "the request still waits");
         app.act(cx, |a, _, _| a.sub.opening.clear());
-        assert_eq!(deny(cx), 0);
+        // The answer also needs a read of the terminal (`read_drafts`).
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.act(cx, |a, _, cx| a.tick_asks(cx));
+            cx.executor().advance_clock(Duration::from_millis(10));
+            deny(cx) == 0
+        });
     }
 
     #[gpui_kit::test]
