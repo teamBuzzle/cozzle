@@ -86,6 +86,7 @@ mod ghostty;
 mod git_gutter;
 mod git_guard;
 mod git_ops;
+mod git_watch;
 mod gitea;
 mod github;
 mod gitlab;

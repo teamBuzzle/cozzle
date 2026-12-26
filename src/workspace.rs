@@ -1234,14 +1234,36 @@ fn repo_marks(root: &Path) -> FileMarks {
             "status",
             "--porcelain=v1",
             "-z",
-            "--ignored",
+            // Plain `--ignored` walks through every file in ignored folders such as node_modules.
+            "--ignored=matching",
             "--untracked-files=normal",
             "--ignore-submodules=dirty",
         ],
     ) else {
         return FileMarks::default();
     };
-    parse_marks(top, &out)
+    let mut marks = parse_marks(top, &out);
+    let own: Vec<PathBuf> = marks.ignored.iter().filter_map(|path| ignores_itself(path, top)).collect();
+    marks.ignored.extend(own);
+    marks
+}
+
+/// The folder whose own `.gitignore` at `path` leaves out all of it, as tools write into their caches. Git then lists
+/// what is in the folder, not the folder.
+fn ignores_itself(path: &Path, top: &Path) -> Option<PathBuf> {
+    let dir = path.parent().filter(|dir| path.ends_with(".gitignore") && *dir != top)?;
+    let rules = fs::read_to_string(path).ok()?;
+    let is_all = rules.lines().any(|rule| rule.trim() == "*") && !rules.lines().any(|rule| rule.starts_with('!'));
+    is_all.then(|| dir.to_path_buf())
+}
+
+/// Folders where a change can change the Git status of `root`: `root` itself first, then the repository's Git folder
+/// when it is elsewhere (a worktree, or a workspace inside a repository). Real paths. Empty for a remote workspace.
+pub fn watch_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(real) = dunce::canonicalize(root) else { return Vec::new() };
+    let git_dir = dot_git(root).and_then(|dot_git| git_dirs(&dot_git)).and_then(|(_, common)| dunce::canonicalize(common).ok());
+    let outside = git_dir.filter(|dir| !dir.starts_with(&real));
+    std::iter::once(real).chain(outside).collect()
 }
 
 fn parse_marks(top: &Path, out: &str) -> FileMarks {
@@ -2151,7 +2173,27 @@ mod tests {
         assert!(marks.is_ignored(&dir.join("build/out")));
         assert!(marks.is_ignored(&dir.join("sub/a.tmp")));
         assert_eq!(marks.status(&dir.join(".gitignore")), Some('U'));
+        // A folder that ignores itself is dimmed as one row, unless it keeps something.
+        for (name, rules) in [("cache", "*\n"), ("logs", "*\n!keep\n")] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join(".gitignore"), rules).unwrap();
+            fs::write(dir.join(name).join("keep"), "").unwrap();
+        }
+        let marks = file_marks(&dir);
+        assert_eq!(marks.row_mark(&dir.join("cache"), true), Some(('I', false)));
+        assert!(!marks.is_ignored(&dir.join("logs/keep")));
+        assert!(!marks.is_ignored(&dir.join("sub")));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn watches_the_git_folder_of_a_worktree_too() {
+        let named = Named::new("watchdirs");
+        let tree = named.dir.join("tree");
+        git_result(&named.repo, &["worktree", "add", "-q", "-b", "side", &tree.display().to_string()]).expect("adds");
+        let real = |path: &Path| dunce::canonicalize(path).expect("exists");
+        assert_eq!(watch_dirs(&named.repo), [real(&named.repo)]);
+        assert_eq!(watch_dirs(&tree), [real(&tree), real(&named.repo.join(".git"))]);
     }
 
     #[test]

@@ -461,6 +461,37 @@ fn active_file(app: &AppWindow, cx: &mut TestAppContext) -> Option<std::path::Pa
 }
 
 #[gpui_kit::test]
+fn git_is_read_for_a_change_from_outside_but_not_while_the_panel_is_closed(cx: &mut TestAppContext) {
+    let repo = Repo::new("panel-watch");
+    repo.commit("a.txt", "one\n", "first");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    app.dispatch(cx, crate::shortcuts::ShowFiles);
+    let marked = |app: &AppWindow, cx: &mut TestAppContext, name: &str| {
+        let file = root.join(name);
+        test_ui::wait_until(cx, app.window, |cx| {
+            app.act(cx, |a, window, cx| a.refresh_git_if_due(window, cx));
+            app.read(cx, |a, _| a.workspaces[0].marks.status(&file) == Some('U') && !a.workspaces[0].marks_busy)
+        });
+    };
+    std::fs::write(root.join("new.txt"), "new\n").unwrap();
+    marked(&app, cx, "new.txt");
+    std::fs::write(root.join("later.txt"), "new\n").unwrap();
+    marked(&app, cx, "later.txt");
+
+    let reads = |app: &AppWindow, cx: &mut TestAppContext, is_hidden: bool| {
+        app.act(cx, move |a, window, cx| {
+            a.inspector_hidden = is_hidden;
+            a.git_poll.changed();
+            a.refresh_git_if_due(window, cx);
+            a.workspaces[0].marks_busy
+        })
+    };
+    assert!(!reads(&app, cx, true), "nobody sees the list");
+    assert!(reads(&app, cx, false), "it comes back into view");
+}
+
+#[gpui_kit::test]
 fn the_file_list_marks_changes_and_its_menu_creates_renames_and_copies(cx: &mut TestAppContext) {
     let repo = Repo::new("panel-files");
     repo.commit("a.txt", "one\n", "first");

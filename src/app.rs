@@ -504,6 +504,10 @@ pub struct CozzleApp {
     awake_idle: Option<std::time::Instant>,
     /// The organization's policy is being read again.
     policy_reading: bool,
+    /// When the Git status of the panel in view is read next.
+    git_poll: crate::git_watch::Poll<(PathBuf, Panel)>,
+    /// The workspace `git_poll` follows the changes of.
+    git_watched: Option<PathBuf>,
     /// 끝내는 중. 셸이 끝나도 탭을 닫지 않아 저장 세션에 남는다.
     quitting: bool,
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
@@ -998,6 +1002,8 @@ impl CozzleApp {
             awake: None,
             awake_idle: None,
             policy_reading: false,
+            git_poll: Default::default(),
+            git_watched: None,
             quitting: false,
             close_prompt: None,
             close_asks: 0,
@@ -1226,6 +1232,8 @@ impl CozzleApp {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
                 this.refresh_remote_on_focus(window, cx);
+                this.git_poll.changed();
+                this.refresh_git_if_due(window, cx);
                 this.github_stale(None, false);
             }
             // 창이 돌아오면 보이는 탭의 알림·대기 테두리를 본 것으로 칠하게 다시 그린다.
@@ -1276,16 +1284,11 @@ impl CozzleApp {
             }
         })
         .detach();
-        // ponytail: 파일 감시 없이 몇 초마다 다시 읽는다. 늦게 보이는 게 거슬리면 파일 감시를 붙인다.
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 let alive = this.update_in(cx, |this, window, cx| {
-                    // A remote workspace is read over the network, so its panels poll less often.
                     this.follow_vault_lock(cx);
-                    if this.remote_poll_due() {
-                        this.refresh_marks(cx);
-                        this.refresh_repos(cx);
-                    }
+                    this.refresh_git_if_due(window, cx);
                     this.reload_settings(cx);
                     this.github_tick(cx);
                     this.run_issue_queue(window, cx);
@@ -1358,10 +1361,12 @@ impl CozzleApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(3))
                     .await;
-                if this
-                    .update(cx, |this, cx| this.reload_agent_config(cx))
-                    .is_err()
-                {
+                let read = this.update(cx, |this, cx| {
+                    if !this.inspector_hidden {
+                        this.reload_agent_config(cx);
+                    }
+                });
+                if read.is_err() {
                     break;
                 }
             }
@@ -1420,6 +1425,71 @@ impl CozzleApp {
         .detach();
     }
 
+    /// Reads the Git status for the panel in view when something changed (`git_watch`). Runs no Git while nobody can
+    /// see it.
+    fn refresh_git_if_due(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.workspaces.get(self.active_workspace) else {
+            return;
+        };
+        let has_git = matches!(self.panel, Panel::Files | Panel::SourceControl);
+        let is_shown = has_git && !self.inspector_hidden && crate::git_watch::is_in_view(window);
+        let is_due = if ws.remote.is_some() {
+            // Read over the network, so less often.
+            is_shown && self.remote_poll_due()
+        } else {
+            let (root, panel) = (ws.root.clone(), self.panel);
+            if is_shown {
+                self.watch_git(&root, cx);
+            }
+            self.git_poll.is_due(is_shown.then_some((root, panel)), std::time::Instant::now())
+        };
+        if is_due {
+            self.refresh_marks(cx);
+            self.refresh_repos(cx);
+        }
+    }
+
+    /// Follows the changes in `root` instead of those in the workspace shown before.
+    fn watch_git(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if self.git_watched.as_deref() == Some(root) {
+            return;
+        }
+        let root = root.to_path_buf();
+        self.git_watched = Some(root.clone());
+        cx.spawn(async move |this, cx| {
+            let of = root.clone();
+            let dirs = cx.background_spawn(async move { ws_git::watch_dirs(&of) }).await;
+            let Some(real) = dirs.first().cloned() else { return };
+            let (tx, changes) = smol::channel::unbounded();
+            let is_followed = this.update(cx, |this, _| {
+                let is_current = this.git_watched.as_ref() == Some(&root);
+                if is_current {
+                    this.git_poll.follow(dirs, move |dirs| drop(tx.try_send(dirs)));
+                }
+                is_current
+            });
+            if !is_followed.unwrap_or(false) {
+                return;
+            }
+            // Ends when another workspace is followed: that drops the sender.
+            while let Ok(dirs) = changes.recv().await {
+                let noted = this.update(cx, |this, _| {
+                    let Some(w) = this.ws_index(&root) else { return };
+                    let marks = &this.workspaces[w].marks;
+                    let is_ignored =
+                        |dir: &Path| dir.strip_prefix(&real).is_ok_and(|rel| marks.is_ignored(&root.join(rel)));
+                    if dirs.iter().any(|dir| crate::git_watch::matters(dir) && !is_ignored(dir)) {
+                        this.git_poll.changed();
+                    }
+                });
+                if noted.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// 파일 목록이 보이면 그 워크스페이스의 Git 상태를 백그라운드에서 다시 읽는다.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
@@ -1435,16 +1505,19 @@ impl CozzleApp {
             return;
         };
         if ws.marks_busy {
+            self.git_poll.changed();
             return;
         }
         ws.marks_busy = true;
         let root = ws.root.clone();
+        let started = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let read_root = root.clone();
             let marks = cx
                 .background_spawn(async move { ws_git::file_marks(&read_root) })
                 .await;
             this.update(cx, |this, cx| {
+                this.git_poll.done(started.elapsed());
                 // The list may have shifted while reading, so the folder finds the workspace again.
                 if let Some(w) = this.ws_index(&root) {
                     let ws = &mut this.workspaces[w];
@@ -1909,9 +1982,14 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::SourceControl || ws.repos_busy || remote_view::waits_for_unlock(ws) {
+        if self.panel != Panel::SourceControl || remote_view::waits_for_unlock(ws) {
             return;
         }
+        if ws.repos_busy {
+            self.git_poll.changed();
+            return;
+        }
+        let started = std::time::Instant::now();
         ws.repos_busy = true;
         ws.repos_stale = false;
         let root = ws.root.clone();
@@ -1928,6 +2006,7 @@ impl CozzleApp {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                this.git_poll.done(started.elapsed());
                 if let Some(w) = this.ws_index(&root) {
                     let ws = &mut this.workspaces[w];
                     ws.repos_busy = false;
