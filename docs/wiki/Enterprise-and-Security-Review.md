@@ -135,7 +135,7 @@ Example and the full reference: [For organizations](For-Organizations.md). Check
 | VEX | [OpenVEX document](../../docs/vex.openvex.json) stating for each dependency advisory why cozzle is not affected. It is in the repository, not a release file | [docs/vex.openvex.json](../../docs/vex.openvex.json) |
 | Release gate | cargo-deny and the engine checks run again on the tagged source before publishing; a release with a known vulnerability or a dependency outside `deny.toml` is not published | [release.yml](../../.github/workflows/release.yml) |
 | Assurance case | Threat model, secure design principles and countermeasures | [docs/ASSURANCE_CASE.md](../ASSURANCE_CASE.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md) |
-| Property tests and fuzzing | Random input for the parsers of outside data runs in `cargo test`; fuzz targets in `fuzz/` are run by maintainers before releases that touch the parsers, not by CI | [MAINTAINING.md](../MAINTAINING.md) |
+| Property tests and fuzzing | Random input for the parsers of outside data runs in `cargo test`. CI also runs the fuzz targets in `fuzz/`: for a few minutes on every pull request to `main`, and for an hour every Sunday on `main`. A crash fails the run | [cflite_pr.yml](../../.github/workflows/cflite_pr.yml), [cflite_batch.yml](../../.github/workflows/cflite_batch.yml), [MAINTAINING.md](../MAINTAINING.md) |
 | Protected main branch | Every change goes through a pull request approved by a team member other than its author, after CI passes | [Reliability and supply chain](Reliability-and-Supply-Chain.md) |
 | Pinned actions | Every third-party GitHub Action is pinned to a commit hash, except the SLSA generator, which its verification requires to be referenced by a version tag[^release] | `.github/workflows/` |
 
@@ -205,7 +205,6 @@ Claude Code, Codex and other product names are trademarks of their owners. cozzl
 - **No Linux package signing.** The Linux `.tar.gz`, `.deb` and `.rpm` files are covered by the signed checksums, but the packages carry no signature of their own, so check one with the steps [above](#verify-a-download) before you deploy it. The install script checks the signature when `openssl` can read Ed25519 keys.
 - **The macOS install script checks only the checksum**, not the signature, because the `openssl` that comes with macOS cannot read Ed25519 keys; the app's own **Update Now** always checks the signature.
 - **Agents are not sandboxed by cozzle** unless you use [Agents in containers](Agent-Containers.md) or your own sandbox. They have the user's permissions.
-- **Fuzzing is not part of CI.** Maintainers run the fuzz targets by hand before releases that touch the parsers.
 - **Only the latest release is supported.** There is no long-term support branch.
 
 [^readme]: [README.md](../../README.md)

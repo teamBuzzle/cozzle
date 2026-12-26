@@ -139,7 +139,7 @@ cozzle이 절대 보내지 않는 것:
 | VEX | 의존성 권고마다 cozzle이 영향받지 않는 이유를 밝힌 [OpenVEX 문서](../../docs/vex.openvex.json). 저장소에 있어요. 릴리스 파일은 아니에요 | [docs/vex.openvex.json](../../docs/vex.openvex.json) |
 | 릴리스 관문 | 게시 전에 태그된 소스에서 cargo-deny와 엔진 검사를 다시 돌려요. 알려진 취약점이나 `deny.toml` 밖의 의존성이 있으면 릴리스를 게시하지 않아요 | [release.yml](../../.github/workflows/release.yml) |
 | 보증 논거 | 위협 모델, 안전한 설계 원칙, 대응책 | [docs/ASSURANCE_CASE.md](../ASSURANCE_CASE.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md) |
-| 속성 테스트와 퍼징 | 바깥 데이터 파서의 무작위 입력 테스트는 `cargo test`에서 돌아요. `fuzz/`의 퍼징은 CI에서 돌지 않아요. 파서가 바뀐 릴리스 전에 관리자가 돌려요 | [MAINTAINING.md](../MAINTAINING.md) |
+| 속성 테스트와 퍼징 | 바깥 데이터 파서의 무작위 입력 테스트는 `cargo test`에서 돌아요. `fuzz/`의 퍼징 대상은 CI에서 돌아요. `main`으로 가는 풀 리퀘스트마다 몇 분, 매주 일요일에는 `main`에서 한 시간 돌려요. 크래시가 나면 실행이 실패해요 | [cflite_pr.yml](../../.github/workflows/cflite_pr.yml), [cflite_batch.yml](../../.github/workflows/cflite_batch.yml), [MAINTAINING.md](../MAINTAINING.md) |
 | 보호된 main 브랜치 | 모든 변경은 CI 통과 뒤 작성자가 아닌 팀원이 승인한 풀 리퀘스트로만 들어가요 | [신뢰성과 공급망](Reliability-and-Supply-Chain-ko.md) |
 | 고정된 액션 | 서드파티 GitHub Action은 모두 커밋 해시로 고정해요. 단 SLSA generator는 검증 방식상 버전 태그로 참조해야 해요[^release] | `.github/workflows/` |
 
@@ -212,7 +212,6 @@ Claude Code, Codex 등 제품 이름은 각 소유자의 상표예요. cozzle은
 - **Linux 패키지 서명은 없어요.** Linux의 `.tar.gz`, `.deb`, `.rpm` 파일은 서명된 체크섬에 들어 있어요. 다만 패키지 자체에는 서명이 없어요. 배포하기 전에 [위](#다운로드-확인) 절차로 확인하세요. 설치 스크립트는 `openssl`이 Ed25519 키를 읽을 수 있을 때 서명을 확인해요.
 - **macOS 설치 스크립트는 체크섬만 확인해요.** macOS 기본 `openssl`이 Ed25519 키를 읽지 못하기 때문이에요. 앱의 **지금 업데이트**는 항상 서명을 확인해요.
 - **cozzle은 에이전트를 샌드박스에 넣지 않아요.** [컨테이너 안의 에이전트](Agent-Containers-ko.md)나 자체 샌드박스를 쓰지 않으면 에이전트는 사용자 권한을 가져요.
-- **퍼징은 CI에 없어요.** 관리자가 파서에 닿는 릴리스 전에 퍼징 대상을 직접 돌려요.
 - **최신 릴리스만 지원해요.** 장기 지원 브랜치는 없어요.
 
 [^readme]: [README.md](../../README.md)
