@@ -6,6 +6,7 @@
 //!
 //! 기록 파일만 읽는다. 보기 탭을 닫아도 서브에이전트는 그대로 돈다.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
@@ -13,7 +14,7 @@ use gpui_kit::base::{SelectableText, TextSelectionHandle};
 
 use super::*;
 use crate::i18n::{tr, tr_args};
-use crate::subagents::{self, Entry, State, Subagent};
+use crate::subagents::{self, Entry, Pane, State, Subagent};
 
 /// 보이는 진행 탭을 다시 읽는 간격. 기록이 바뀌었을 때만 다시 푼다.
 const LIVE: Duration = Duration::from_millis(400);
@@ -73,6 +74,26 @@ fn view_key(agent: &Subagent) -> String {
         .pane
         .as_ref()
         .map_or_else(|| agent.path.to_string_lossy().into_owned(), |p| p.key())
+}
+
+/// Whether `listed` is one of `team`. Claude Code writes a teammate's cozzle tab into its team file as a tmux
+/// pane of the same number, and a real tmux can have a pane of that number too.
+fn has_tab(listed: &Subagent, team: &[Subagent]) -> bool {
+    let pane = listed.pane.as_ref().filter(|pane| pane.socket.is_none());
+    pane.is_some_and(|pane| team.iter().any(|mate| mate.pane.as_ref().is_some_and(|own| own.id == pane.id)))
+}
+
+/// The small button at the right end of a row.
+fn row_button(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .hover(|s| s.bg(theme::selection()))
 }
 
 /// 굴린 뒤에도 따라갈지. 위로(`dy` 양수) 굴리면 멈추고, 아래로 굴려 끝에 닿으면 다시 따라간다.
@@ -398,7 +419,8 @@ impl CozzleApp {
         let known = self.sub.lists.get(&tab.id).map(|(s, _)| s.clone());
         let waiting = self.waiting_subagents();
         let turn = self.turn_active(tab.id);
-        move || subagents_value(process, known, turn, &waiting)
+        let team = self.team(tab.id, cx);
+        move || subagents_value(process, known, turn, &waiting, team)
     }
 
     /// Ids of subagents whose permission request or question waits for the user.
@@ -417,6 +439,7 @@ fn subagents_value(
     known: Option<PathBuf>,
     turn: bool,
     waiting: &HashSet<String>,
+    team: Vec<Subagent>,
 ) -> serde_json::Value {
         let leader = process.as_ref().and_then(|(_, pid, _)| {
             let start = subagents::leader_start(&subagents::process_starts(&[*pid]), *pid)?;
@@ -429,9 +452,19 @@ fn subagents_value(
             .map(|session| subagents::list(&session, leader))
             .unwrap_or_default();
         serde_json::Value::Array(
-            agents
-                .iter()
+            team.iter()
+                .chain(agents.iter().filter(|a| !has_tab(a, &team)))
                 .map(|a| {
+                    // cozzle does not know when a teammate in a tab started.
+                    if let Some(tab) = a.pane.as_ref().and_then(Pane::tab) {
+                        return serde_json::json!({
+                            "id": a.id,
+                            "name": a.name,
+                            "kind": a.kind,
+                            "state": a.state.label(),
+                            "tab": tab,
+                        });
+                    }
                     serde_json::json!({
                         "id": a.id,
                         "name": a.name,
@@ -446,6 +479,119 @@ fn subagents_value(
 }
 
 impl CozzleApp {
+    /// The teammates of the agent in tab `lead` that run in tabs of their own, as rows of its subagent list.
+    fn team(&self, lead: usize, cx: &App) -> Vec<Subagent> {
+        let Some((w, _)) = self.find_tab(lead) else {
+            return Vec::new();
+        };
+        let ws = &self.workspaces[w];
+        let row = |t: usize| {
+            let tab = &ws.tabs[t];
+            let agent = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
+            let kind = agent.and_then(|p| crate::agent_state::teammate_type(p.argv()));
+            Subagent {
+                id: format!("tab-{}", tab.id),
+                name: tab_label(tab, cx).to_string(),
+                kind: kind.unwrap_or("teammate").to_owned(),
+                state: self.teammate_state(tab.id),
+                started: SystemTime::UNIX_EPOCH,
+                elapsed: Duration::ZERO,
+                path: PathBuf::new(),
+                pane: Some(Pane::of_tab(tab.id)),
+                parent: None,
+                depth: 1,
+            }
+        };
+        ws.team(lead).map(row).collect()
+    }
+
+    /// The state of the teammate in tab `tab`, from the same signs as the state of any agent tab. A teammate
+    /// that waits for new instructions is done; one with subagents or background work of its own is not.
+    fn teammate_state(&self, tab: usize) -> State {
+        use crate::agent_state::State as Turn;
+        let turn = self.team_turns.get(&tab).copied().unwrap_or_default();
+        match self.agent_states.get(&tab).map(|t| &t.state) {
+            Some(Turn::Waiting { .. }) => State::Waiting,
+            Some(Turn::Busy) => State::Running,
+            None if self.runs_subagents(tab) || turn.waits_on_background() => State::Running,
+            None if turn.is_finished() => State::Done,
+            None => State::Unknown,
+        }
+    }
+
+    fn finished_teammates(&self, lead: usize) -> Vec<usize> {
+        let Some((w, _)) = self.find_tab(lead) else {
+            return Vec::new();
+        };
+        let ws = &self.workspaces[w];
+        ws.team(lead).map(|t| ws.tabs[t].id).filter(|id| self.teammate_state(*id) == State::Done).collect()
+    }
+
+    /// Closes the teammate tabs of `lead` that have finished, without the prompt about running programs: their
+    /// agent still runs, but only waits. The states on screen are up to one poll old, so each one is read again
+    /// first, and a teammate that got new instructions meanwhile stays. The hooks tell of those only with its
+    /// first tool call, so without a report by OSC 7501 one whose terminal still prints stays too. `by`: the command that asked, with the
+    /// tab it proved to come from.
+    pub(super) fn close_finished_teammates(
+        &mut self,
+        lead: usize,
+        by: Option<(Option<(usize, usize)>, crate::ipc::Reply)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> super::commands::Answer {
+        use super::commands::Answer;
+        let finished = self.finished_teammates(lead);
+        let reply = match by {
+            Some((me, reply)) => {
+                let mut places = finished.iter().filter_map(|id| self.find_tab(*id));
+                if let Err(error) = places.try_for_each(|(w, t)| self.check_end(me, w, t, cx)) {
+                    return Answer::Now(Err(error));
+                }
+                Some(reply)
+            }
+            None => None,
+        };
+        let mut agents = self.agent_tabs(cx);
+        agents.retain(|(tab, ..)| finished.contains(tab));
+        let turns = self.team_turns.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            // Tab id → whether its agent itself said so.
+            let resting: HashMap<usize, bool> = cx
+                .background_spawn(async move {
+                    let rests = |(tab, pid, .., status): (usize, Option<u32>, _, _, _, bool)| {
+                        let mut turn = turns.get(&tab).copied().unwrap_or_default();
+                        let report = agent_report(tab, pid, status);
+                        turn.step(&report, false);
+                        turn.is_finished().then_some((tab, report.exact))
+                    };
+                    agents.into_iter().filter_map(rests).collect()
+                })
+                .await;
+            let closed = this.update_in(cx, |this, window, cx| {
+                let mut closing = this.finished_teammates(lead);
+                closing.retain(|id| {
+                    let prints = this.agent_streams.get(id).is_some_and(|stream| stream.is_flowing());
+                    let rests = resting.get(id).is_some_and(|exact| *exact || !prints);
+                    finished.contains(id) && (rests || this.at_shell(*id, cx))
+                });
+                if let Some((w, _)) = this.find_tab(lead) {
+                    let shown = this.active_tab_id();
+                    this.close_tabs_now(w, |_, id| closing.contains(&id), cx);
+                    if this.active_tab_id() != shown {
+                        this.focus_active(window, cx);
+                    }
+                }
+                cx.notify();
+                closing
+            });
+            if let (Some(reply), Ok(closed)) = (reply, closed) {
+                reply.try_send(Ok(serde_json::json!({ "closed": closed }))).ok();
+            }
+        })
+        .detach();
+        Answer::Later
+    }
+
     /// Opens a subagent, or goes to its tab when it has one. A new tab joins the sub-workspace of its leader and
     /// shows in the pane beside it (`show_beside`). A teammate in a tmux window gets a terminal tab attached to
     /// that window, the others a progress tab.
@@ -456,6 +602,12 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A teammate's own tab is already in a pane; show it there, as for any tab.
+        if let Some((w, t)) = agent.pane.as_ref().and_then(Pane::tab).and_then(|id| self.find_tab(id)) {
+            self.select_tab(w, t);
+            self.focus_active(window, cx);
+            return;
+        }
         let key = view_key(agent);
         let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
             ws.tabs
@@ -520,8 +672,24 @@ impl CozzleApp {
             .and_then(tab_view_key)
     }
 
+    /// The rows under a tab and how deep each is: its teammates in tabs, each with its own subagents, then the
+    /// subagents from its records.
+    fn sidebar_agents(&self, tab_id: usize, cx: &App) -> Vec<(Cow<'_, Subagent>, usize)> {
+        let team = self.team(tab_id, cx);
+        let listed = self.listed_agents(tab_id).into_iter().filter(|(a, _)| !has_tab(a, &team));
+        let listed: Vec<_> = listed.map(|(a, indent)| (Cow::Borrowed(a), indent)).collect();
+        let mut rows = Vec::new();
+        for mate in team {
+            let own = mate.pane.as_ref().and_then(Pane::tab).map(|id| self.listed_agents(id)).unwrap_or_default();
+            rows.push((Cow::Owned(mate), 0));
+            rows.extend(own.into_iter().map(|(a, indent)| (Cow::Borrowed(a), (indent + 1).min(SUB_INDENT_MAX))));
+        }
+        rows.extend(listed);
+        rows
+    }
+
     /// 사이드바에 남길 서브에이전트와 들여 쓸 단계.
-    fn sidebar_agents(&self, tab_id: usize) -> Vec<(&Subagent, usize)> {
+    fn listed_agents(&self, tab_id: usize) -> Vec<(&Subagent, usize)> {
         let Some((_, all)) = self.sub.lists.get(&tab_id) else {
             return Vec::new();
         };
@@ -567,8 +735,8 @@ impl CozzleApp {
     }
 
     /// How many rows `subagent_rows` draws under a tab, without building them.
-    pub(super) fn subagent_row_count(&self, tab_id: usize) -> usize {
-        match self.sidebar_agents(tab_id).len() {
+    pub(super) fn subagent_row_count(&self, tab_id: usize, cx: &App) -> usize {
+        match self.sidebar_agents(tab_id, cx).len() {
             0 => 0,
             _ if self.sub.folded.contains(&tab_id) => 1,
             agents => agents + 1,
@@ -583,13 +751,16 @@ impl CozzleApp {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let viewing = self.viewing_key();
-        let agents = self.sidebar_agents(tab_id);
+        let agents = self.sidebar_agents(tab_id, cx);
         if agents.is_empty() {
             return Vec::new();
         }
         let folded = self.sub.folded.contains(&tab_id);
         let waiting = self.waiting_subagents();
         let now = SystemTime::now();
+        let finished = self.finished_teammates(tab_id).len();
+        // Folded, the row of the tab in view is hidden, so the header carries the selection.
+        let hides_current = folded && agents.iter().any(|(a, _)| viewing.as_ref() == Some(&view_key(a)));
         let header = div()
             .id(("subagents", tab_id))
             .h(px(SUB_ROW_HEIGHT))
@@ -601,6 +772,7 @@ impl CozzleApp {
             .rounded(px(6.))
             .text_size(px(11.))
             .text_color(theme::text_muted())
+            .when(hides_current, |h| h.bg(theme::selection()))
             .relative()
             .child(crate::motion::hover_fill(rgba(0xFFFFFF0F), 6.))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -618,17 +790,35 @@ impl CozzleApp {
                 10.,
                 theme::text_muted(),
             ))
-            .child(div().flex_1().child(header_text(&agents)));
+            .child(div().flex_1().min_w(px(0.)).truncate().child(header_text(&agents)))
+            .when(finished > 0, |h| {
+                let label = tr_args("agent.subagent.close_finished", &[("n", &finished)]);
+                h.child(
+                    row_button(("close-finished", tab_id))
+                        .relative()
+                        .tooltip(move |_, cx| cx.new(|_| Tip(label.clone().into())).into())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_finished_teammates(tab_id, None, window, cx);
+                        }))
+                        .child(icon("list-x", 12., theme::text_secondary())),
+                )
+            });
         let mut rows = vec![header.into_any_element()];
         if folded {
             return rows;
         }
         for (agent, indent) in agents {
+            let agent = agent.as_ref();
             let current = viewing.as_ref() == Some(&view_key(agent));
+            let mate = agent.pane.as_ref().and_then(Pane::tab).and_then(|id| self.find_tab(id));
             let state = agent.state.shown(&agent.id, &waiting);
             let color = state_color(state);
             let mark = match (state_icon(state), &agent.pane) {
-                (_, Some(_)) => icon("terminal", 11., theme::accent()).into_any_element(),
+                // cozzle does not know the state of a teammate in a real tmux.
+                (_, Some(pane)) if pane.tab().is_none() => {
+                    icon("terminal", 11., theme::accent()).into_any_element()
+                }
                 // Turns while it works, like the agent tab's own icon.
                 (SPINNER, _) => spinner(
                     SharedString::from(format!("subagent-busy-{tab_id}-{}", agent.id)),
@@ -639,6 +829,12 @@ impl CozzleApp {
                 (name, _) => icon(name, 11., color).into_any_element(),
             };
             let clicked = agent.clone();
+            let name = match mate.filter(|&(w, t)| {
+                self.renaming == Some((self.workspaces[w].tabs[t].id, RenamePlace::Sidebar))
+            }) {
+                Some(_) => Input::new(&self.rename_input).into_any_element(),
+                None => agent.name.clone().into_any_element(),
+            };
             // 새로 생긴 줄은 살짝 내려오며 떠오른다.
             let appear = SharedString::from(format!("subagent-in-{tab_id}-{}", agent.id));
             rows.push(
@@ -670,7 +866,11 @@ impl CozzleApp {
                             cx.listener({
                                 let agent = agent.clone();
                                 move |this, event: &MouseDownEvent, _, cx| {
-                                    let entries = this.subagent_menu(workspace, &agent);
+                                    let mate = agent.pane.as_ref().and_then(Pane::tab);
+                                    let entries = match mate.and_then(|id| this.find_tab(id)) {
+                                        Some((w, t)) => this.tab_menu(w, t, RenamePlace::Sidebar, cx),
+                                        None => this.subagent_menu(workspace, &agent),
+                                    };
                                     this.open_menu(event.position, entries, cx);
                                 }
                             }),
@@ -690,14 +890,50 @@ impl CozzleApp {
                                 } else {
                                     theme::text_secondary()
                                 })
-                                .child(agent.name.clone()),
-                        ),
+                                .child(name),
+                        )
+                        .when_some(mate, |row, (w, t)| self.teammate_row(row, w, t, current, cx)),
                     appear,
                 )
                 .into_any_element(),
             );
         }
         rows
+    }
+
+    /// What the row of a teammate has as the row of a tab: it drags into a pane, and shows its number key, its
+    /// unread notifications and a close button.
+    fn teammate_row(&self, row: Stateful<Div>, w: usize, t: usize, current: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let tab = &self.workspaces[w].tabs[t];
+        let (id, label, unread) = (tab.id, tab_label(tab, cx), self.tab_unread(tab.id));
+        let group = SharedString::from(format!("sidebar-tab-{id}"));
+        let dragged = DraggedTab {
+            id,
+            workspace: w,
+            // No place among the rows of the list, so the list does not make room for it.
+            index: usize::MAX,
+            pane: self.workspaces[w].layout.pane_of(id).unwrap_or(0),
+            place: RenamePlace::Sidebar,
+            label,
+        };
+        row.group(group.clone())
+            .on_drag(dragged, |tab, grab, _, cx| tab_motion::DragPreview::shown(tab.label.clone(), grab, cx))
+            .when(!current && self.is_shown(w, t), |row| row.bg(rgba(0xFFFFFF0A)))
+            .when(w == self.active_workspace, |row| row.children(self.number_badge(t)))
+            .child(
+                row_button(("sidebar-close-tab", id))
+                    .relative()
+                    .tooltip(tip(tr("common.close_tab")))
+                    .children((unread > 0).then(|| unread_badge(unread).group_hover(group.clone(), |s| s.invisible())))
+                    .when(!current || unread > 0, |d| d.invisible().group_hover(group, |s| s.visible()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_tabs(w, |_, tab| tab == id, cx);
+                        this.focus_active(window, cx);
+                        cx.notify();
+                    }))
+                    .child(icon("x", 10., theme::text_muted())),
+            )
     }
 
     /// 서브에이전트 진행 보기 탭 본문. 터미널 탭처럼 보이되 입력은 받지 않는다.
@@ -976,13 +1212,14 @@ impl CozzleApp {
         let sidebar: Vec<_> = ws
             .tabs
             .iter()
-            .filter(|tab| self.sub.lists.contains_key(&tab.id))
+            .filter(|tab| !self.sidebar_agents(tab.id, cx).is_empty())
             .map(|tab| {
                 let viewing = self.viewing_key();
                 let rows: Vec<_> = self
-                    .sidebar_agents(tab.id)
+                    .sidebar_agents(tab.id, cx)
                     .into_iter()
                     .map(|(a, indent)| {
+                        let a = a.as_ref();
                         let state = a.state.shown(&a.id, &self.waiting_subagents());
                         json!({
                             "name": a.name,
@@ -995,7 +1232,7 @@ impl CozzleApp {
                         })
                     })
                     .collect();
-                let header = header_text(&self.sidebar_agents(tab.id));
+                let header = header_text(&self.sidebar_agents(tab.id, cx));
                 json!({ "tab": tab.id, "header": header, "rows": rows })
             })
             .collect();
@@ -1101,7 +1338,7 @@ fn sidebar_rows<'a>(
 }
 
 /// The list header: the count, and how many still run.
-fn header_text(agents: &[(&Subagent, usize)]) -> String {
+fn header_text(agents: &[(impl std::ops::Deref<Target = Subagent>, usize)]) -> String {
     let n = agents.len();
     match agents.iter().filter(|(a, _)| a.state.active()).count() {
         0 => tr_args("agent.subagent.header", &[("n", &n)]),
@@ -1137,6 +1374,10 @@ fn state_icon(state: State) -> &'static str {
 }
 
 fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
+    // cozzle does not know when a teammate in a tab started.
+    if agent.pane.as_ref().is_some_and(|pane| pane.tab().is_some()) {
+        return format!("{} · {}", agent.kind, state.title());
+    }
     format!(
         "{} · {}",
         agent.kind,
@@ -1148,6 +1389,7 @@ fn row_tip(agent: &Subagent, state: State, now: SystemTime) -> String {
 fn tab_view_key(tab: &crate::workspace::Tab) -> Option<String> {
     match tab.kind {
         TabKind::Subagent => tab.file.as_ref().map(|f| f.to_string_lossy().into_owned()),
+        _ if tab.team_lead().is_some() => Some(Pane::of_tab(tab.id).key()),
         _ => tab.attach.clone(),
     }
 }
@@ -1301,6 +1543,227 @@ mod tests {
         );
         fresh.elapsed = Duration::from_secs(60);
         assert!(sidebar_rows(std::slice::from_ref(&fresh), &none, now).is_empty());
+    }
+
+    use super::super::test_ui::AppWindow;
+    use super::Pane;
+    use crate::agent_state::{Report, State as Turn};
+
+    /// The app with a lead, `N` teammates it started and a terminal of the user after them.
+    fn open_team<const N: usize>(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize, [usize; N], usize) {
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let lead = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+        let other = app.read(cx, |a, _| a.active_tab_id()).expect("the new tab");
+        app.dispatch(cx, crate::shortcuts::SelectTab(0));
+        let mates = [(); N].map(|()| {
+            let pane = app.command(cx, Some(lead), &["team", "split"]).expect("a teammate tab");
+            let id: usize = pane.as_str().and_then(|p| p[1..].parse().ok()).expect("a pane id");
+            app.command(cx, Some(lead), &["team", "title", &id.to_string(), "--name", &format!("mate-{id}")]).expect("named");
+            app.started(cx, id);
+            id
+        });
+        test_ui::settle(cx, app.window);
+        (app, lead, mates, other)
+    }
+
+    /// The rows under a tab: name, depth, state.
+    fn rows(app: &AppWindow, cx: &mut TestAppContext, tab: usize) -> Vec<(String, usize, State)> {
+        app.read(cx, |a, cx| a.sidebar_agents(tab, cx).into_iter().map(|(a, i)| (a.name.clone(), i, a.state)).collect())
+    }
+
+    /// One poll that finds each teammate in a state: `Some(None)` rests, `None` tells nothing.
+    fn poll(app: &AppWindow, cx: &mut TestAppContext, states: &[(usize, Option<Option<Turn>>)]) {
+        let report = |state: &Option<Option<Turn>>| Report { state: state.clone(), hooked: true, ..Report::default() };
+        let read = states.iter().map(|(tab, state)| (*tab, report(state), true, true, false)).collect();
+        app.act(cx, move |a, _, cx| a.apply_agent_states(read, cx));
+    }
+
+    #[gpui_kit::test]
+    fn teammates_are_rows_under_their_lead_and_not_tabs_of_their_own(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-team-rows");
+        let (app, lead, [one, two], other) = open_team(cx, &repo);
+        let top = app.read(cx, |a, _| {
+            let ws = &a.workspaces[0];
+            ws.rows(None).into_iter().map(|t| ws.tabs[t].id).collect::<Vec<_>>()
+        });
+        assert_eq!(top, [lead, other]);
+        assert_eq!(app.read(cx, |a, cx| a.sidebar_sizes(0, None, cx).len()), 2);
+        // Claude Code also writes the teammate into its team file, as a tmux pane of the same number. The first
+        // teammate has a subagent of its own.
+        let mut twin = agent("twin", None, State::Running);
+        twin.pane = Some(Pane { socket: None, id: format!("%{one}") });
+        app.act(cx, move |a, _, _| {
+            let helper = agent("helper", None, State::Running);
+            a.sub.lists.insert(lead, (Default::default(), vec![twin, helper]));
+            a.sub.lists.insert(one, (Default::default(), vec![agent("deep", None, State::Running)]));
+        });
+        let names = |rows: Vec<(String, usize, State)>| rows.into_iter().map(|(n, i, _)| (n, i)).collect::<Vec<_>>();
+        let (first, second) = (format!("mate-{one}"), format!("mate-{two}"));
+        let wanted = [(first, 0), ("deep".into(), 1), (second, 0), ("helper".into(), 0)];
+        assert_eq!(names(rows(&app, cx, lead)), wanted, "each teammate once");
+        // Folding hides rows only.
+        assert_eq!(app.read(cx, |a, cx| a.subagent_row_count(lead, cx)), 5);
+        app.act(cx, move |a, _, _| a.sub.folded.insert(lead));
+        test_ui::settle(cx, app.window);
+        assert_eq!(app.read(cx, |a, cx| a.subagent_row_count(lead, cx)), 1);
+        assert!(app.read(cx, |a, _| [one, two].iter().all(|id| a.find_tab(*id).is_some())));
+        assert!(!test_ui::shell_closed(one) && !test_ui::shell_closed(two));
+        // Agents read whose teammate a tab is.
+        let list = app.command(cx, Some(lead), &["tab", "list"]).expect("a list");
+        let leads: Vec<_> = list.as_array().expect("rows").iter().map(|r| (r["id"].as_u64(), r["lead"].as_u64())).collect();
+        let (id, by) = (|id: usize| Some(id as u64), Some(lead as u64));
+        for row in [(id(lead), None), (id(other), None), (id(one), by), (id(two), by)] {
+            assert!(leads.contains(&row), "{row:?} in {leads:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_and_a_click_reach_a_teammate(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-team-keys");
+        let (app, lead, [one, two], other) = open_team(cx, &repo);
+        let active = |app: &AppWindow, cx: &mut TestAppContext| app.read(cx, |a, _| a.active_tab_id()).expect("a tab");
+        assert_eq!(active(&app, cx), lead, "the user's tab stays in view");
+        // The panes of the teammates come after the tab `other`, the sidebar shows them before it.
+        for next in [one, two, other, lead] {
+            app.dispatch(cx, crate::shortcuts::NextTab);
+            assert_eq!(active(&app, cx), next);
+        }
+        app.dispatch(cx, crate::shortcuts::SelectTab(2));
+        assert_eq!(active(&app, cx), two);
+        let before = app.read(cx, |a, _| a.workspaces[0].tabs.len());
+        app.act(cx, move |a, window, cx| {
+            let (mate, _) = a.sidebar_agents(lead, cx).swap_remove(0);
+            let mate = mate.into_owned();
+            a.open_subagent(0, &mate, window, cx);
+        });
+        assert_eq!(active(&app, cx), one, "its own tab");
+        assert_eq!(app.read(cx, |a, _| a.workspaces[0].tabs.len()), before, "and no second one");
+    }
+
+    #[gpui_kit::test]
+    fn dragging_keeps_a_team_together(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-team-drag");
+        let (app, lead, [mate], other) = open_team(cx, &repo);
+        let pane = |app: &AppWindow, cx: &mut TestAppContext, id| app.read(cx, move |a, _| a.workspaces[0].layout.pane_of(id));
+        let (own, beside) = (pane(&app, cx, lead), pane(&app, cx, mate));
+        assert_ne!(own, beside);
+        let dragged = |id, index| super::DraggedTab {
+            id,
+            workspace: 0,
+            index,
+            pane: 0,
+            place: super::RenamePlace::Sidebar,
+            label: "".into(),
+        };
+        // The lead goes below the user's tab, which is the second row, not the third tab.
+        app.act(cx, move |a, _, cx| {
+            let place = a.workspaces[0].place_in_section(lead, 1);
+            a.move_tab(&dragged(lead, 0), 0, place, cx);
+            a.adopt_pane(lead);
+        });
+        test_ui::settle(cx, app.window);
+        let view = app.read(cx, |a, _| a.tabs_in_view().into_iter().map(|t| a.workspaces[0].tabs[t].id).collect::<Vec<_>>());
+        assert_eq!(view, [other, lead, mate]);
+        assert_eq!((pane(&app, cx, lead), pane(&app, cx, mate)), (own, beside), "no tab changed its pane");
+        // A teammate's row drops onto a pane like a tab.
+        app.act(cx, move |a, window, cx| {
+            a.drop_on_pane(&dragged(mate, usize::MAX), own.expect("a pane"), None, window, cx);
+        });
+        assert_eq!(pane(&app, cx, mate), own);
+        assert_eq!(rows(&app, cx, lead).len(), 1, "still under its lead");
+    }
+
+    #[gpui_kit::test]
+    fn a_teammate_row_shows_whether_it_works_or_has_finished(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("sub-team-state");
+        let (app, lead, [mate], _) = open_team(cx, &repo);
+        let state = |app: &AppWindow, cx: &mut TestAppContext| rows(app, cx, lead)[0].2;
+        let waits = Turn::Waiting { what: None, asks: true };
+        assert_eq!(state(&app, cx), State::Unknown);
+        for (read, wanted) in [
+            (Some(None), State::Unknown),
+            (Some(Some(Turn::Busy)), State::Running),
+            (Some(Some(waits)), State::Waiting),
+            (Some(None), State::Done),
+        ] {
+            poll(&app, cx, &[(mate, read)]);
+            assert_eq!(state(&app, cx), wanted);
+        }
+        assert!(app.read(cx, |a, _| a.agent_done.is_empty()), "its row says so; it is no news for the user");
+        // Its own subagent still works.
+        app.act(cx, move |a, _, _| {
+            a.sub.lists.insert(mate, (Default::default(), vec![agent("deep", None, State::Running)]))
+        });
+        assert_eq!(state(&app, cx), State::Running);
+    }
+
+    #[gpui_kit::test]
+    fn close_finished_closes_no_teammate_that_works(cx: &mut TestAppContext) {
+        let Some(_home) = crate::test_home::isolated(concat!(
+            module_path!(),
+            "::close_finished_closes_no_teammate_that_works"
+        )) else {
+            return;
+        };
+        let repo = test_ui::Repo::new("sub-team-close");
+        let (app, lead, [done, called, busy, new], other) = open_team(cx, &repo);
+        let dir = crate::sessions::statusline_dir().expect("a home");
+        let hook = |tab: usize, state: &str| {
+            let record = serde_json::json!({"state": state, "pids": [9000 + tab], "at": 1});
+            crate::agent_state::write_private(&dir, &format!("s{tab}.state"), record.to_string().as_bytes());
+        };
+        for tab in [done, called, busy, new] {
+            test_ui::shell_runs(tab, Some((9000 + tab as u32, "claude")));
+            test_ui::wait_until(cx, app.window, |cx| {
+                app.read(cx, |a, cx| a.agent_tabs(cx).iter().any(|agent| agent.0 == tab))
+            });
+            app.act(cx, move |a, _, _| a.tab_mut(tab).expect("open").busy = true);
+        }
+        let working = || Some(Some(Turn::Busy));
+        poll(&app, cx, &[(done, working()), (called, working()), (busy, working()), (new, Some(None))]);
+        poll(&app, cx, &[(done, Some(None)), (called, Some(None)), (busy, working()), (new, Some(None))]);
+        assert_eq!(app.read(cx, |a, _| a.finished_teammates(lead)), [done, called]);
+        // `called` got new instructions after that poll.
+        for (tab, state) in [(done, "idle"), (called, "busy"), (busy, "busy"), (new, "idle")] {
+            hook(tab, state);
+        }
+        let left = |app: &AppWindow, cx: &mut TestAppContext| {
+            let mut ids = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
+            ids.sort_unstable();
+            ids
+        };
+        // A terminal that still prints: it may think about new instructions, which no hook tells.
+        let print = |app: &AppWindow, cx: &mut TestAppContext, tab: usize| {
+            app.act(cx, move |a, _, _| {
+                let now = std::time::Instant::now();
+                a.agent_streams.clear();
+                a.agent_streams.insert(tab, crate::agent_state::stream_step(Default::default(), Some(now), None, now));
+            })
+        };
+        print(&app, cx, done);
+        let rx = app.command_later(cx, Some(lead), &["tab", "close-finished", "self"]);
+        test_ui::settle(cx, app.window);
+        assert_eq!(rx.try_recv().expect("answered").expect("ran")["closed"], serde_json::json!([]));
+        print(&app, cx, lead);
+        let target = lead.to_string();
+        let refused = app.command(cx, Some(other), &["tab", "close-finished", &target]);
+        assert!(refused.is_err(), "another agent's teammates: {refused:?}");
+        let rx = app.command_later(cx, Some(lead), &["tab", "close-finished", "self"]);
+        test_ui::settle(cx, app.window);
+        assert_eq!(rx.try_recv().expect("answered").expect("closed")["closed"], serde_json::json!([done]));
+        let mut wanted = vec![lead, called, busy, new, other];
+        wanted.sort_unstable();
+        assert_eq!(left(&app, cx), wanted);
+        // The button of the list does the same, and asks nothing though Claude Code still runs.
+        hook(called, "idle");
+        app.act(cx, move |a, window, cx| {
+            a.close_finished_teammates(lead, None, window, cx);
+        });
+        test_ui::settle(cx, app.window);
+        wanted.retain(|id| *id != called);
+        assert_eq!(left(&app, cx), wanted);
+        assert!(app.read(cx, |a, _| a.close_prompt.is_none()));
     }
 
     #[gpui_kit::test]
@@ -1530,11 +1993,11 @@ mod ui_tests {
             return;
         };
         let (app, tab, _) = open(cx, &home);
-        assert_eq!(app.read(cx, |a, _| a.subagent_row_count(tab)), 2, "a heading and the agent");
+        assert_eq!(app.read(cx, |a, cx| a.subagent_row_count(tab, cx)), 2, "a heading and the agent");
         app.act(cx, move |a, _, _| {
             a.sub.folded.insert(tab);
         });
-        assert_eq!(app.read(cx, |a, _| a.subagent_row_count(tab)), 1, "folded keeps the heading");
+        assert_eq!(app.read(cx, |a, cx| a.subagent_row_count(tab, cx)), 1, "folded keeps the heading");
     }
 
     #[gpui_kit::test]

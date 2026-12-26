@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s}초",
   "agent.state.busy": "작업 중",
   "agent.state.waiting": "입력 대기",
+  "agent.subagent.close_finished": "끝난 팀원 닫기 ({n})",
   "agent.subagent.close_log": "기록 탭 닫기",
   "agent.subagent.done": "완료",
   "agent.subagent.empty_result": "(빈 결과)",

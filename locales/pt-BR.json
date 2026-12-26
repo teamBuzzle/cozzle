@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s} s",
   "agent.state.busy": "Trabalhando",
   "agent.state.waiting": "Aguardando Resposta",
+  "agent.subagent.close_finished": "Fechar colegas que terminaram ({n})",
   "agent.subagent.close_log": "Fechar aba de registro",
   "agent.subagent.done": "Concluído",
   "agent.subagent.empty_result": "(resultado vazio)",

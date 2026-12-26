@@ -83,7 +83,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 ## Subagents
 
-Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Codex starts with `spawn_agent`, and the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
+Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Codex starts with `spawn_agent`, and the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode appear in the left sidebar, below the terminal tab that started them. Agent team teammates appear in the same list, whether they run in [cozzle tabs](#teammates-in-cozzle-tabs) or in tmux panes.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) after a mark for its state (below); the state has no word on the row, so the name keeps the room. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows working and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
@@ -120,8 +120,28 @@ A subagent runs inside its agent's process and has no terminal of its own. Its v
 A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMUX=cozzle,…`, `TMUX_PANE=%<tab>`), so Claude Code agent teams (`teammateMode` `auto` or `tmux`) open each teammate as a terminal tab instead of a tmux pane. The `tmux` in cozzle's command folder handles only the pane commands Claude Code uses (`split-window`, `respawn-pane`, `send-keys`, `select-pane -T`, `kill-pane`, `display-message`, `list-panes`; layout and color commands succeed without doing anything) and passes everything else, such as `tmux` or `tmux attach` that you type, to the real tmux.
 
 - A teammate tab opens in a pane beside its lead's pane, and later teammates of the same lead stack below it. The pane you type in stays focused. Click the tab to type in it.
+- In the sidebar, a teammate has no tab row of its own. It is a row in the list under its lead's tab, with its own subagents indented below it.
 - Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
 - Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`).
+
+The mark in front of the name shows the state:
+
+| State | Mark | When |
+|---|---|---|
+| **Working** | blue spinning ring | It works, or one of its subagents or background shells still does |
+| **Needs Input** | yellow raised hand | It waits for your answer |
+| **Done** | gray check | It has worked and now waits for new instructions, or its Claude Code has quit |
+| **Unknown** | gray question mark | It has only just started, or its Claude Code doesn't report a state |
+
+| To do this | Do this |
+|---|---|
+| Show a teammate's terminal | Click its row, or go through the tabs with the next and previous tab shortcuts. They follow the order of the sidebar |
+| Move it to another pane | Drag its row onto the pane |
+| Rename it, close it, copy its tab ID | Right-click its row. It has the menu of a tab |
+| Hide the rows | Click the list header. The teammates keep running |
+| Close every finished teammate | Click the list button at the right end of the list header. It shows only while a teammate is **Done** |
+
+The list button doesn't ask first, because finished teammates have no work running. cozzle reads each state again right before it closes the tab, so a teammate that has just got new instructions stays open. Agents do the same with `cozzle tab close-finished <lead's tab ID>`.
 
 ### Pictures in Claude Code
 

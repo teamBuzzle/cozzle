@@ -248,7 +248,7 @@ cozzle browser extensions install <abs-path> | enable <id>   # folder, .zip, .cr
 cozzle browser extensions disable|remove <id>   # asks user
 Tabs and workspaces:
 cozzle status                             # all workspaces and tabs
-cozzle tab list [--sub <name>|--no-sub]   # --sub: only that sub-workspace of this workspace; sub: only when some workspace has one; visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace|sub-workspace)
+cozzle tab list [--sub <name>|--no-sub]   # --sub: only that sub-workspace of this workspace; sub: only when some workspace has one; visible: main (user's pane)|split (another pane)|hidden; pane: number in reading order, null unsplit; owner: id of the agent tab that last opened or used it; lead: only while teammate tabs exist, id of the tab whose agent team this teammate belongs to; reuse: yes, or why tab stays (user|viewed|agent|subagent|busy|form|session|named|policy|workspace|sub-workspace)
 cozzle tab new [terminal|browser|graph] [--cwd <dir>] [--name <name>] [--run <cmd>] [--split] [--new] [--focus] [--sub <name>|--no-sub]  # prints the id as id: and tab:; runs in idle tab when one is free (reused: running|rerun|idle, else false); --new forces new tab
 cozzle tab new --container claude|codex   # agent in isolated container on this workspace; asks user; id null: user is asked about image too
 cozzle tab split <id>                     # show it beside the user's view; listed: true when there was no room
@@ -279,7 +279,8 @@ cozzle worktree merge <branch|self> [--close-others [--yes]]  # asks user; self:
 cozzle worktree remove <branch|self> [--yes]   # self: this worktree, refused while you run in it; keeps the branch; with uncommitted changes refuses unless --yes (asks user; folder goes to the Trash); refused when a program started there meanwhile
 Other:
 cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (like --split); listed: true when there was no room; --focus switches to it
-cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent)
+cozzle tab close-finished <id|self>       # close teammate tabs of that tab's agent whose work is done; working, waiting and unknown ones stay; answers {closed: [ids]}
+cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent; teammate in a cozzle tab: tab instead of elapsed, parent)
 cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|idle)
 cozzle agent list                         # agents found on this computer or in the project
 cozzle agent config [id]

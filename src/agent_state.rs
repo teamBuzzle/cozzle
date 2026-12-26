@@ -770,6 +770,14 @@ pub struct Streaming {
     since: Option<Instant>,
 }
 
+impl Streaming {
+    /// Whether the terminal was printing at the last poll.
+    #[allow(dead_code)] // Only the app uses it.
+    pub fn is_flowing(&self) -> bool {
+        self.since.is_some()
+    }
+}
+
 /// 마지막 출력(`output`)과 입력(`input`) 시각으로 출력 흐름을 갱신한다.
 pub fn stream_step(
     prev: Streaming,
@@ -966,6 +974,48 @@ pub const POLL_TURN_MIN: Duration = Duration::from_secs(10);
 pub fn is_teammate(argv: &[String]) -> bool {
     argv.iter()
         .any(|a| a == "--agent-name" || a == "--team-name" || a.starts_with("--team-name="))
+}
+
+/// The agent type of a teammate (`--agent-type`).
+#[allow(dead_code)] // Only the app uses it.
+pub fn teammate_type(argv: &[String]) -> Option<&str> {
+    let at = argv.iter().position(|a| a == "--agent-type")?;
+    argv.get(at + 1).map(String::as_str)
+}
+
+/// What the polls of one teammate add up to. Its `Stop` record alone does not say that it has finished: a
+/// later idle reminder replaces that record, and a teammate that has only just started is idle too.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TeamTurn {
+    idle: bool,
+    worked: bool,
+    /// Its last turn ended with background work left, which closing the tab would end.
+    pending: bool,
+}
+
+#[allow(dead_code)] // Only the app uses it.
+impl TeamTurn {
+    /// Takes in one poll. `ended`: the agent has quit and its tab is back at the shell.
+    pub fn step(&mut self, report: &Report, ended: bool) {
+        let works = matches!(report.state, Some(Some(_)));
+        self.idle = ended || matches!(report.state, Some(None));
+        self.worked |= works || report.finished.is_some();
+        if ended || works {
+            self.pending = false;
+        }
+        if let Some(done) = &report.finished {
+            self.pending = done.waits || done.background > 0;
+        }
+    }
+
+    /// Its work is done and it waits for new instructions. False while cozzle cannot tell.
+    pub fn is_finished(self) -> bool {
+        self.idle && self.worked && !self.pending
+    }
+
+    pub fn waits_on_background(self) -> bool {
+        self.idle && self.pending
+    }
 }
 
 /// 끝난 차례 알림의 본문: 마지막 응답 첫 줄, 백그라운드 일이 남았으면 그 수.
@@ -1373,6 +1423,45 @@ mod tests {
         let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(is_teammate(&argv(&["claude", "--agent-name", "tester", "--team-name", "t"])));
         assert!(!is_teammate(&argv(&["claude", "--resume", "x"])));
+        assert_eq!(teammate_type(&argv(&["claude", "--agent-type", "Explore"])), Some("Explore"));
+        assert_eq!(teammate_type(&argv(&["claude", "--agent-type"])), None);
+    }
+
+    #[test]
+    fn a_teammate_is_finished_only_when_it_worked_and_rests() {
+        let report = |state: Option<Option<State>>, background: Option<usize>| Report {
+            state,
+            finished: background.map(|background| Finished {
+                at: 1,
+                message: None,
+                background,
+                waits: false,
+                prompt: 0,
+            }),
+            ..Report::default()
+        };
+        let after = |reports: &[Report]| {
+            let mut turn = TeamTurn::default();
+            reports.iter().for_each(|r| turn.step(r, false));
+            turn
+        };
+        let (busy, idle) = (|| report(Some(Some(State::Busy)), None), || report(Some(None), None));
+        let stopped = |background| report(Some(None), Some(background));
+        assert!(!after(&[idle()]).is_finished(), "it has not started its work yet");
+        assert!(!after(&[busy()]).is_finished());
+        assert!(after(&[busy(), idle()]).is_finished(), "also a turn stopped with Esc");
+        assert!(after(&[stopped(0)]).is_finished(), "a turn shorter than the poll");
+        assert!(after(&[stopped(0), idle()]).is_finished(), "the idle reminder drops the Stop record");
+        assert!(!after(&[stopped(0), busy()]).is_finished(), "new instructions");
+        assert!(!after(&[busy(), report(None, None)]).is_finished(), "a state nobody reports");
+        let left = after(&[stopped(1), idle()]);
+        assert!(!left.is_finished() && left.waits_on_background(), "a background shell still runs");
+        // The agent quit: finished when it had worked, unknown when it never got that far.
+        for (before, finished) in [(vec![busy()], true), (vec![], false)] {
+            let mut turn = after(&before);
+            turn.step(&Report::default(), true);
+            assert_eq!(turn.is_finished(), finished);
+        }
     }
 
     #[test]

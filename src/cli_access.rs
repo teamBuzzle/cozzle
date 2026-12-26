@@ -139,6 +139,7 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("tab select", Act),
         ("tab focus", Act),
         ("tab close", Act),
+        ("tab close-finished", Act),
         ("tab rename", Act),
         ("workspace", Read),
         ("workspace list", Read),

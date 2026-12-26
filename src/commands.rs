@@ -830,6 +830,10 @@ impl CozzleApp {
         if self.has_subs() {
             row["sub"] = json!(tab.sub);
         }
+        // Like `sub`: a column only while there are teammates.
+        if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| tab.team_lead().is_some()) {
+            row["lead"] = json!(tab.team_lead());
+        }
         row
     }
 
@@ -956,7 +960,7 @@ impl CozzleApp {
 
     /// Whether a command may end what runs in tab (w, t): only in tabs `me`, the proven caller, opened or
     /// may type into, and never in its own tab. Every command that closes tabs checks all of them first.
-    fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
+    pub(super) fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
         let own = me == Some((w, t));
         let Some(program) = self.program_in_front(w, t, own, cx) else {
             return Ok(());
@@ -1122,6 +1126,13 @@ impl CozzleApp {
                 self.close_tabs_now(w, |_, tab| tab == id, cx);
                 Ok(Value::Null)
             }),
+            Some("close-finished") => match self.resolve_tab(args, 2, caller) {
+                Ok((w, t)) => {
+                    let lead = self.workspaces[w].tabs[t].id;
+                    return self.close_finished_teammates(lead, Some((me, reply.clone())), window, cx);
+                }
+                Err(error) => Err(error),
+            },
             Some("split") => match (args.word(2), check_direction(args)) {
                 (_, Err(error)) => Err(error),
                 (None, _) => Err("tab split <id>".into()),
@@ -1303,8 +1314,7 @@ impl CozzleApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let name = format!("{id}-{nanos}.sh");
-        let script = format!("rm -f -- \"$0\"\n{command}\n");
-        crate::agent_state::write_private(&dir, &name, script.as_bytes());
+        crate::agent_state::write_private(&dir, &name, team_script(command).as_bytes());
         let path = dir.join(&name);
         if !path.is_file() {
             return Err("팀원 명령 파일을 쓰지 못했습니다".into());
@@ -3562,6 +3572,15 @@ async fn stitch_page(
     result?;
     let path = crate::page_shot::stitch(&parts, total * zoom)?;
     Ok((path, height > MAX_SHOT_HEIGHT))
+}
+
+/// The script that runs a teammate's command. The command has to end up as the terminal's foreground process,
+/// which is how cozzle knows the agent in a tab, so no shell may stay in front of it: `exec` the shell, and use
+/// one that runs the last command of `cd … && env … claude …` in its own place. The bash 3.2 that is
+/// `/bin/sh` on macOS does not, zsh does.
+fn team_script(command: &str) -> String {
+    let shell = if cfg!(target_os = "macos") { "/bin/zsh --emulate sh -f" } else { "/bin/sh" };
+    format!("rm -f -- \"$0\"\nexec {shell} -c {}\n", crate::sessions::shell_quote(command))
 }
 
 /// A team command acts only when the proven caller belongs to the target's team. An unproven

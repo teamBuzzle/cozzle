@@ -184,7 +184,21 @@ pub struct Pane {
     pub id: String,
 }
 
+/// `Pane::socket` of a teammate's cozzle tab. It is the socket name that `tmux_shim` gives programs.
+const COZZLE_TABS: &str = "cozzle";
+
 impl Pane {
+    /// The pane of a teammate that runs in cozzle terminal tab `tab` (`tmux_shim`).
+    pub fn of_tab(tab: usize) -> Self {
+        Self { socket: Some(COZZLE_TABS.to_owned()), id: format!("%{tab}") }
+    }
+
+    /// The cozzle terminal tab this pane is (`of_tab`). None: a pane of a real tmux.
+    pub fn tab(&self) -> Option<usize> {
+        self.socket.as_deref().filter(|s| *s == COZZLE_TABS)?;
+        self.id.strip_prefix('%')?.parse().ok()
+    }
+
     /// 탭을 다시 쓸 때 맞춰 보는 이름.
     pub fn key(&self) -> String {
         format!("{}{}", self.socket.as_deref().unwrap_or(""), self.id)

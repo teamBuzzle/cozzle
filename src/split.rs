@@ -256,7 +256,10 @@ impl CozzleApp {
         let Some((w, _)) = self.find_tab(id) else {
             return;
         };
-        let order: Vec<usize> = self.workspaces[w].tabs.iter().map(|t| t.id).collect();
+        // A teammate has no row of its own to land next to, and its pane is not the one of its lead.
+        let ws = &self.workspaces[w];
+        let rows = ws.tabs.iter().filter(|tab| tab.id == id || ws.team_lead(tab).is_none());
+        let order: Vec<usize> = rows.map(|t| t.id).collect();
         self.workspaces[w].layout.place_at(id, &order);
         self.sync_workspace(w);
     }

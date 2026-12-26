@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s}秒",
   "agent.state.busy": "作業中",
   "agent.state.waiting": "入力待ち",
+  "agent.subagent.close_finished": "終了したメンバーを閉じる ({n})",
   "agent.subagent.close_log": "記録タブを閉じる",
   "agent.subagent.done": "完了",
   "agent.subagent.empty_result": "(空の結果)",

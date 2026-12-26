@@ -30,6 +30,24 @@ impl Workspace {
         tabs.filter(|(_, tab)| tab.sub.as_deref() == sub).map(|(t, _)| t).collect()
     }
 
+    /// The tab whose row `tab` sits under in the sidebar: the lead of its agent team. Pop-ups over a page keep a
+    /// row of their own.
+    pub fn team_lead(&self, tab: &Tab) -> Option<usize> {
+        let lead = tab.team_lead()?;
+        self.tabs.iter().any(|other| other.id == lead && other.sub == tab.sub).then_some(lead)
+    }
+
+    /// Positions of the teammate tabs under the row of tab `lead`.
+    pub fn team(&self, lead: usize) -> impl Iterator<Item = usize> {
+        let tabs = self.tabs.iter().enumerate();
+        tabs.filter(move |(_, tab)| self.team_lead(tab) == Some(lead)).map(|(t, _)| t)
+    }
+
+    /// The `section` tabs that have a row of their own.
+    pub fn rows(&self, sub: Option<&str>) -> Vec<usize> {
+        self.section(sub).into_iter().filter(|&t| self.team_lead(&self.tabs[t]).is_none()).collect()
+    }
+
     /// Where the tab's group is in the sidebar. The tabs directly in the workspace come first.
     fn sub_rank(&self, tab: &Tab) -> usize {
         let name = tab.sub.as_deref();
@@ -90,11 +108,12 @@ impl Workspace {
         }
     }
 
-    /// The place in the tab list that makes tab `id` the `nth` of its group once it is taken out.
+    /// The place in the tab list that makes tab `id` the `nth` row of its group once it is taken out.
     pub fn place_in_section(&self, id: usize, nth: usize) -> usize {
         let sub = self.tabs.iter().find(|tab| tab.id == id).and_then(|tab| tab.sub.as_deref());
         let others = self.tabs.iter().filter(|tab| tab.id != id).enumerate();
-        let mates: Vec<usize> = others.filter(|(_, tab)| tab.sub.as_deref() == sub).map(|(t, _)| t).collect();
+        let is_row = |tab: &Tab| tab.sub.as_deref() == sub && self.team_lead(tab).is_none();
+        let mates: Vec<usize> = others.filter(|(_, tab)| is_row(tab)).map(|(t, _)| t).collect();
         mates.get(nth).copied().unwrap_or_else(|| mates.last().map_or(0, |last| last + 1))
     }
 
@@ -143,9 +162,12 @@ impl CozzleApp {
         }
     }
 
-    /// Positions of the tabs that the number keys and next/previous tab go through.
+    /// Positions of the tabs that the number keys and next/previous tab go through, in the order of the sidebar:
+    /// teammates come right after their lead, whichever pane they are in.
     pub(super) fn tabs_in_view(&self) -> Vec<usize> {
-        self.workspaces[self.active_workspace].section(self.current_sub(self.active_workspace))
+        let ws = &self.workspaces[self.active_workspace];
+        let rows = ws.rows(self.current_sub(self.active_workspace));
+        rows.into_iter().flat_map(|t| std::iter::once(t).chain(ws.team(ws.tabs[t].id))).collect()
     }
 
     /// The number key that goes to tab `t` of the workspace in view, counted from 1. Ten tabs have one.
