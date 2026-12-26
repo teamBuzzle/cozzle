@@ -1,0 +1,24 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work/example-app
+
+
+› From main
+❯ Look into it and report back
+
+⏺ I am on it.
+
+  Running 1 shell command · 8s…
+  ⎿  $ sleep 100 (8s)
+
+✳ Polishing… (8s · ↓ 10 tokens)
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+
+──────────────────────────────────────────────────────────────────── Beta task ─
+❯ [2mMessage @general-purpose…[22m
+────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ to select
+
+  ◯ main
+  ◯ general-purpose  Alpha task                               8s · ↓ 10 tokens
+❯ ⏺ general-purpose  Beta task                                8s · ↓ 10 tokens

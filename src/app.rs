@@ -112,6 +112,8 @@ mod settings_cli;
 mod settings_view;
 #[path = "split.rs"]
 mod split;
+#[path = "subagent_panel.rs"]
+mod subagent_panel;
 #[path = "subagent_view.rs"]
 mod subagent_view;
 #[path = "tab_control.rs"]

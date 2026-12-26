@@ -727,10 +727,15 @@ impl CozzleApp {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_toast(tr_args("app.tab.id_copied", &[("id", &id)]), TOAST_FOR, cx);
+    }
+
+    /// Shows `text` in the bottom-right corner for `time`.
+    pub(super) fn show_toast(&mut self, text: String, time: Duration, cx: &mut Context<Self>) {
         let at = Instant::now();
-        self.toast = Some((tr_args("app.tab.id_copied", &[("id", &id)]), at));
+        self.toast = Some((text, at));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_FOR).await;
+            cx.background_executor().timer(time).await;
             this.update(cx, |this, cx| {
                 if this.toast.as_ref().is_some_and(|(_, shown)| *shown == at) {
                     this.toast = None;

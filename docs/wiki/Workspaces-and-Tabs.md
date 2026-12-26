@@ -70,7 +70,7 @@ When several tasks run in one workspace, give each task its own named group of t
 | See only its notifications | Choose it in the pop-up button at the top of [Notifications](Side-Panels.md#notifications) |
 
 - `⌘1`…`⌘0`, next and previous tab, **Close Other Tabs** and **Close Tabs to the Right** stay within the sub-workspace you're in.
-- A new tab opens in the sub-workspace of the tab you're viewing. **New Tab** in the sidebar opens one directly in the workspace. A tab an agent opens joins the sub-workspace of the agent's terminal, and so does a subagent you open from the sidebar.
+- A new tab opens in the sub-workspace of the tab you're viewing. **New Tab** in the sidebar opens one directly in the workspace. A tab an agent opens joins the sub-workspace of the agent's terminal, and so does a subagent's log you open from the sidebar.
 - A collapsed name shows the agent state that needs you most and the number of unread notifications.
 - Sub-workspaces share the workspace's folder, Git state and panes. When the view is split, each pane lists the tabs of the sub-workspace it shows. To give agents separate files, use a [worktree per agent](#worktree-per-agent).
 - They come back after a restart. A cozzle version that doesn't have sub-workspaces opens the same tabs without the groups.
@@ -184,7 +184,7 @@ A repository can hold at most 8 worktrees from these runs at once; close finishe
 | Browser | `⇧⌘B`, new tab menu | The operating system's web view. See [Browser](Browser.md) |
 | Git graph | `⇧⌘H`, new tab menu | Commit graph and details. See [Git graph](Git-Graph.md) |
 | Editor | Click a file in the Files panel, or `cozzle open` | Edits one file. See [File editor](File-Editor.md) |
-| Subagent view | Click a row in a tab's subagent list in the sidebar | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
+| Subagent view | Right-click a row in a tab's subagent list in the sidebar → **View Log**. A click opens it too, except for a running Claude Code subagent, which opens in its agent's terminal | Live, read-only transcript of a subagent in terminal style. A teammate in a tmux pane opens as a terminal tab attached to that pane. See [AI agents](AI-Agents.md#subagents) |
 
 To open a new tab, click **New tab** in the sidebar or **+** on the right of the tab bar, and choose a type. Editor and subagent view tabs are not in this menu.
 

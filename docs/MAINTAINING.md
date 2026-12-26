@@ -105,6 +105,7 @@ cozzle reads these formats. Each has a fixture under `tests/fixtures/agents/` an
 | Hook payloads (`cozzle-cli agent-hook`) | `claude-code/hooks.jsonl` | `src/agent_state.rs`, `src/agent_ask.rs` |
 | statusLine JSON (`cozzle-cli statusline`) | `claude-code/statusline.json` | `src/usage.rs` |
 | Subagent transcript and `.meta.json`, team config | `claude-code/subagents/`, `claude-code/team-config.json` | `src/subagents.rs` |
+| Subagent panel below the message box, and the keys that open a row | `claude-code/panel/*.txt` (screens; only faint text keeps its style) | `src/subagent_panel.rs` |
 | Program status (OSC 7501) | `claude-code/program-status.txt` | `src/program_status.rs` |
 | Prompts on the screen, which the request card answers with keys | `claude-code/prompts/` | `src/agent_ask.rs` |
 | Codex rollout and `session_index.jsonl` | `codex/rollout-*.jsonl`, `codex/session_index.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/subagents.rs` |

@@ -13,7 +13,7 @@ sources:
     title: "src/agent_guide.md"
   - id: subagents
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/subagents.rs
-    title: "src/subagents.rs, src/subagent_view.rs"
+    title: "src/subagents.rs, src/subagent_view.rs, src/subagent_panel.rs"
   - id: agent-config
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/agent_config.rs
     title: "src/agent_config.rs"
@@ -100,16 +100,39 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 - A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
 - Click the list header to collapse or expand the list. The header shows the count and how many are working.
-- Click a row to show it in a pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
+- Click a running Claude Code subagent to open it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
+- Click any other row to show its log or its tmux pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
+
+### Type to a subagent
+
+While a Claude Code subagent works, you can open its conversation in the terminal of the agent that started it and send it messages.
+
+1. Click the subagent's row in the sidebar. cozzle goes to the agent's terminal and opens the subagent there. Its name appears above the message box.
+2. Type your message and press Enter. It goes to this subagent.
+3. To go back, press ↑ or ↓ until **main** is selected in the list below the message box, then press Enter.
+
+cozzle opens it with Claude Code's own keys (↓ and Enter). It reads the screen before each key and stops when it isn't sure. Then it only shows the terminal, with one line that says what to do:
+
+| Line | Why | What to do |
+|---|---|---|
+| **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
+| **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
+| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle never picks one | Check the selected line, then answer |
+| **Pick it with ↓ below the message box, then press Enter** | cozzle can't find the row, two subagents have the same name, or you typed meanwhile | Press ↓ until the subagent is selected, then press Enter |
+
+- In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.
+- A subagent that another one started opens through its parent.
+- A finished subagent, and one of Codex or another agent, shows its [log](#subagent-view) instead.
+- Checked with Claude Code 2.1.295 to 2.1.358.[^subagents]
 
 ### Subagent view
 
-A subagent runs inside its agent's process and has no terminal of its own. Its view tab shows the transcript the way the Claude Code screen does, in the terminal font and colors:
+The view tab shows a subagent's log beside its agent. Open it with **View Log** in the row's right-click menu, or by clicking a subagent that has finished or belongs to an agent other than Claude Code. It shows the transcript the way the Claude Code screen does, in the terminal font and colors:
 
 - `>` the request, `⏺` answers and tool calls such as `Bash(cargo test)`, and `⎿` the first 3 lines of each tool result with `… +N lines` for the rest. Failed results are red.
 - New lines appear as they are written (the visible view rereads the log every 0.4 seconds). The view follows the end of the log only while you are at the bottom. Scroll up to stop following; **Jump to bottom** resumes it. A long run shows its last 400 steps.
-- The header shows the description (cut with … when long), the agent type, its state, and a **Read-only** badge because typing does nothing here; hover it for **Read-only · subagents don't take input**. You can select and copy text.
+- The header shows the description (cut with … when long), the agent type, its state, and a **Read-only** badge, because this tab only shows the log. To write to a running Claude Code subagent, [click its row](#type-to-a-subagent). You can select and copy text.
 - Until the log has lines, the view shows the description and **No activity yet**. When the log file does not exist at all, it says **No transcript file · it isn't written when session saving is off**.
 - When the subagent is done, the last line shows **Done · took** and the elapsed time. Once it has ended (done, failed or cancelled), the tab stays open and the log is no longer reread.
 - Subagent view tabs are not restored when cozzle starts again.
@@ -490,7 +513,7 @@ Open the place you just changed in an editor tab.
 
 [^cli]: [src/bin/cozzle-cli.rs](../../src/bin/cozzle-cli.rs)
 [^agent-guide]: [src/agent_guide.md](../../src/agent_guide.md)
-[^subagents]: [src/subagents.rs](../../src/subagents.rs), [src/subagent_view.rs](../../src/subagent_view.rs)
+[^subagents]: [src/subagents.rs](../../src/subagents.rs), [src/subagent_view.rs](../../src/subagent_view.rs), [src/subagent_panel.rs](../../src/subagent_panel.rs)
 [^agent-config]: [src/agent_config.rs](../../src/agent_config.rs)
 [^notify]: [src/notify.rs](../../src/notify.rs)
 [^usage]: [src/usage.rs](../../src/usage.rs)

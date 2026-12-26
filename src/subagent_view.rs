@@ -2,6 +2,7 @@
 //!
 //! - 서브에이전트(Claude Code의 Agent·Task 도구, Codex의 하위 에이전트)는 에이전트 프로세스 안에서 돌아 터미널이 없다.
 //!   진행 보기는 기록 파일을 터미널처럼 그린다: 고정폭 글꼴, 터미널 색, 새 줄을 따라 내려가기.
+//! - A click opens a running one of Claude Code in its agent's terminal instead (`subagent_panel`).
 //! - tmux 창에서 도는 팀원은 진짜 터미널이 있다. 누르면 그 창에 `tmux attach`로 붙는 터미널 탭을 연다.
 //!
 //! 기록 파일만 읽는다. 보기 탭을 닫아도 서브에이전트는 그대로 돈다.
@@ -42,13 +43,15 @@ type Stamp = Option<(u64, SystemTime)>;
 pub(super) struct Subagents {
     /// 탭 id → (그 탭 Claude Code의 세션 기록, 서브에이전트들).
     /// 에이전트가 끝난 뒤에도 마지막 세션의 목록을 남긴다.
-    lists: HashMap<usize, (PathBuf, Vec<Subagent>)>,
+    pub(super) lists: HashMap<usize, (PathBuf, Vec<Subagent>)>,
     /// 탭 id → 그 탭 Claude Code 프로세스가 시작한 시각. 서브에이전트가 아직 도는지 가린다.
     leaders: HashMap<usize, SystemTime>,
     /// 목록을 접은 탭.
     folded: HashSet<usize>,
     /// 보기 탭 id → 진행.
     logs: HashMap<usize, Log>,
+    /// Tabs where a subagent is being opened in the terminal (`subagent_panel`).
+    pub(super) opening: HashSet<usize>,
 }
 
 impl Subagents {
@@ -653,22 +656,35 @@ impl CozzleApp {
         Answer::Later
     }
 
-    /// Opens a subagent, or goes to its tab when it has one. A new tab joins the sub-workspace of its leader and
-    /// shows in the pane beside it (`show_beside`). A teammate in a tmux window gets a terminal tab attached to
-    /// that window, the others a progress tab.
-    fn open_subagent(
+    /// A click on a row: goes to the tab of a teammate, opens a running subagent of Claude Code in the terminal of
+    /// its agent, where the user can type to it, and shows any other in a tab of its own.
+    pub(super) fn open_subagent(
         &mut self,
         workspace: usize,
         agent: &Subagent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A teammate's own tab is already in a pane; show it there, as for any tab.
         if let Some((w, t)) = agent.pane.as_ref().and_then(Pane::tab).and_then(|id| self.find_tab(id)) {
             self.select_tab(w, t);
             self.focus_active(window, cx);
-            return;
+        } else if let Some(lead) = self.terminal_for(agent, cx) {
+            self.open_in_terminal(lead, agent, window, cx);
+        } else {
+            self.open_agent_tab(workspace, agent, window, cx);
         }
+    }
+
+    /// Shows a subagent in a tab of its own, open or new. A new tab joins the sub-workspace of its leader and
+    /// shows in the pane beside it (`show_beside`). A teammate in a tmux window gets a terminal tab attached to
+    /// that window, the others a progress tab.
+    fn open_agent_tab(
+        &mut self,
+        workspace: usize,
+        agent: &Subagent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = view_key(agent);
         let open = self.workspaces.iter().enumerate().find_map(|(w, ws)| {
             ws.tabs
@@ -786,7 +802,7 @@ impl CozzleApp {
                 crate::menu::item(
                     tr("agent.subagent.view_log"),
                     move |this: &mut Self, window, cx| {
-                        this.open_subagent(workspace, &agent, window, cx);
+                        this.open_agent_tab(workspace, &agent, window, cx);
                         cx.notify();
                     },
                 )

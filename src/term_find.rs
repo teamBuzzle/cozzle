@@ -304,6 +304,21 @@ pub(super) async fn end_screen(terminal: &Entity<TerminalState>, is_hidden: bool
     if frame.scroll.at_bottom() { End::Text(frame.text()) } else { End::Unknown }
 }
 
+/// The end of a terminal the user looks at, once a frame newer than this call is `ready`. None: none was in time.
+pub(super) async fn end_frame(
+    terminal: &Entity<TerminalState>,
+    cx: &mut AsyncApp,
+    ready: impl Fn(&TerminalFrame) -> bool,
+) -> Option<Arc<TerminalFrame>> {
+    let turn = turn(terminal);
+    let _turn = turn.lock().await;
+    let revision = terminal.read_with(cx, |s, _| s.frame().revision);
+    terminal.update(cx, |s, cx| s.scroll(ScrollRequest::Bottom, cx));
+    let is_ready = |f: &TerminalFrame| f.revision != revision && f.scroll.at_bottom() && ready(f);
+    let frame = wait_frame(terminal, true, cx, is_ready).await;
+    is_ready(&frame).then_some(frame)
+}
+
 /// The last `lines` of `rows` once trailing spaces and the empty rows at the end are gone.
 fn last_lines(rows: &[Arc<TerminalRow>], lines: usize) -> Vec<String> {
     let mut text: Vec<String> = rows.iter().map(|row| row.text.trim_end().to_owned()).collect();
