@@ -453,9 +453,34 @@ fn qwen_permission() -> String {
     .to_string()
 }
 
+/// The entry a Qwen Code with a terminal UI keeps for itself; here this test is the hook's parent.
+fn qwen_terminal_ui(qwen_dir: &Path) {
+    let dir = qwen_dir.join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.json", std::process::id())), r#"{"kind":"tui"}"#).unwrap();
+}
+
+#[test]
+fn one_shot_qwen_permission_does_not_wait_for_the_app() {
+    let root = Root::new("qwenoneshot");
+    let (addr, app) = fake_app(vec![json!({"ok": true, "data": {"answer": "allow"}})]);
+    let args = ["agent-hook", "--agent", "qwen"];
+    let own = root.0.join("own-qwen");
+    let env = [("QWEN_HOME", own.to_str().unwrap())];
+    let out = run_as(&cli(), &root.0, &args, Some(&addr), &env, &qwen_permission());
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(!root.0.join("state").exists(), "the tab must not show a wait");
+    // The same request of a session with a terminal UI is the first one the app sees.
+    qwen_terminal_ui(&own);
+    let out = run_as(&cli(), &root.0, &args, Some(&addr), &env, &qwen_permission());
+    assert!(stdout(&out).contains("allow"), "{out:?}");
+    assert_eq!(app.join().unwrap().len(), 1);
+}
+
 #[test]
 fn other_agent_permission_waits_for_the_app_and_prints_the_answer() {
     let root = Root::new("qwenallow");
+    qwen_terminal_ui(&root.0.join(".qwen"));
     let (addr, app) = fake_app(vec![
         json!({"ok": true, "data": {"answer": "wait"}}),
         json!({"ok": true, "data": {"answer": "allow"}}),
@@ -474,6 +499,7 @@ fn other_agent_permission_waits_for_the_app_and_prints_the_answer() {
 #[test]
 fn other_agent_permission_denied_in_the_app_prints_a_deny() {
     let root = Root::new("qwendeny");
+    qwen_terminal_ui(&root.0.join(".qwen"));
     let (addr, app) = fake_app(vec![json!({"ok": true, "data": {"answer": "deny"}})]);
     let args = ["agent-hook", "--agent", "qwen"];
     let out = run_as(&cli(), &root.0, &args, Some(&addr), &[], &qwen_permission());
@@ -485,6 +511,7 @@ fn other_agent_permission_denied_in_the_app_prints_a_deny() {
 #[test]
 fn other_agent_permission_prints_nothing_when_the_app_is_gone_or_refuses() {
     let root = Root::new("qwengone");
+    qwen_terminal_ui(&root.0.join(".qwen"));
     let args = ["agent-hook", "--agent", "qwen"];
     // No app at all, then a stale token with no running app to find, then an error reply.
     let out = run_as(&cli(), &root.0, &args, None, &[], &qwen_permission());

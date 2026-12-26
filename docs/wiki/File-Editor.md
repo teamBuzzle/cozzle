@@ -121,6 +121,8 @@ Keys outside macOS are in parentheses. All of these are also in the command pale
 
 | Action | Key |
 |---|---|
+| Find in the file | `⌘F` (`Ctrl+F`), or **Edit → Find** in the macOS menu bar |
+| Find and replace | `⌥⌘F` (`Ctrl+H`) |
 | Add the next match of the selection or word | `⌘D` (`Ctrl+D`) |
 | Add a cursor above or below | `⌥⌘↑`, `⌥⌘↓` (`Ctrl+Alt+↑`, `Ctrl+Alt+↓`) |
 | Column selection | `⌥`-drag (`Alt`-drag) |
@@ -131,6 +133,7 @@ Keys outside macOS are in parentheses. All of these are also in the command pale
 | Toggle soft wrap | `⌥Z` (`Alt+Z`) |
 | Toggle whitespace marks | Command palette |
 
+- Find opens above the text, filled with the selected text. Enter or `⌘G` (`Ctrl+Shift+G`) goes to the next match, and `⇧Enter` or `⇧⌘G` (`Ctrl+Alt+Shift+G`) to the previous one. Esc closes it and returns to the text.
 - Brackets and quotes close as you type them, except inside strings and comments. Return between a pair of brackets puts the cursor on its own indented line, and a new line keeps the indentation of the line above.
 - The bracket next to the cursor and its partner get a thin frame.
 - Click the arrow in the gutter next to a block to fold or unfold it.

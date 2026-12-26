@@ -132,7 +132,7 @@ pub fn commit_box_key_bindings() -> Vec<KeyBinding> {
 }
 
 /// 다음·이전 찾기, 대소문자 구분. macOS 밖은 `host_keys`로 바꾼 키와 같다.
-const FIND_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
+pub(crate) const FIND_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
     ["cmd-g", "cmd-shift-g", "cmd-alt-c"]
 } else {
     ["ctrl-shift-g", "ctrl-alt-shift-g", "ctrl-alt-c"]
@@ -439,6 +439,24 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::load(&keys, action, context, false, None, cx).ok()
         })
         .collect()
+}
+
+/// Binds every key of the app. For the same key the later binding wins, so the order matters.
+pub fn bind_all(cx: &mut App) {
+    // ⌘0 is the tenth tab, so it does not reset the terminal's text size.
+    let terminal_keys = gpui_cn::terminal::default_key_bindings()
+        .into_iter()
+        .filter(|binding| !binding.action().name().contains("ResetFontSize"));
+    cx.bind_keys(terminal_keys);
+    cx.bind_keys(terminal_key_bindings());
+    cx.bind_keys(find_key_bindings());
+    cx.bind_keys(crate::lsp::key_bindings());
+    let keys = bindings(cx);
+    cx.bind_keys(keys);
+    // After the app's keys, so the editor wins inside an editor.
+    let editor_keys = crate::code_editor::key_bindings(cx);
+    cx.bind_keys(editor_keys);
+    cx.bind_keys(commit_box_key_bindings());
 }
 
 /// (설명, 화면에 적는 키). 설정 패널 목록.

@@ -1778,6 +1778,7 @@ impl CozzleApp {
         crate::audit::configure(&self.user_settings.clone().managed());
         // 화면 언어가 바뀌면 메뉴 막대를 다시 세우고 모든 창을 다시 그린다.
         if crate::i18n::set(self.user_settings.language) {
+            gpui_kit::component::set_locale(crate::i18n::current());
             crate::menubar::rebuild(cx);
             cx.refresh_windows();
         }

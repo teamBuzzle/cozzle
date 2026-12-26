@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{
     CompletionProvider, EditorState, Enter, Escape, IndentInline, OutdentInline, Position, Replace,
-    Rope, RopeExt as _, TabSize,
+    Rope, RopeExt as _, Search, TabSize,
 };
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
@@ -23,6 +23,7 @@ use lsp_types::{
 };
 
 use crate::i18n::{tr, tr_args};
+use crate::shortcuts::{FindNext, FindPrevious};
 use crate::snippets::{self, Expansion, Snippet};
 
 actions!(
@@ -87,6 +88,9 @@ pub struct GoToLineNumber(pub u32);
 /// 편집기 안에서만 걸리는 키. 터미널·입력 칸의 같은 키는 건드리지 않는다.
 pub const CONTEXT: &str = "Input && mode == editor";
 
+/// The editor's text and the fields of its find panel, which is drawn beside the text.
+const FIND_CONTEXT: &str = "(Input && mode == editor) || (SearchPanel > Input)";
+
 /// (macOS 키, 다른 OS 키, 설명, 동작). 설정 패널의 단축키 목록에도 보인다.
 fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>)> {
     vec![
@@ -132,6 +136,8 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
             tr("editor.key.go_to_line"),
             Box::new(GoToLine),
         ),
+        // The component binds this too, but the app's ⌘F (find in terminal) is bound later and wins.
+        ("cmd-f", "ctrl-f", tr("menu.edit.find"), Box::new(Search)),
         (
             "cmd-alt-f",
             "ctrl-h",
@@ -246,7 +252,8 @@ fn key_table() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Action>
 }
 
 pub fn key_bindings(cx: &App) -> Vec<KeyBinding> {
-    let context = || KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
+    let parse = |context: &str| KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
+    let context = || parse(CONTEXT);
     let mut bindings: Vec<KeyBinding> = key_table()
         .into_iter()
         .filter_map(|(mac, other, _, action)| {
@@ -255,9 +262,14 @@ pub fn key_bindings(cx: &App) -> Vec<KeyBinding> {
             } else {
                 other
             };
-            KeyBinding::load(keys, action, context(), false, None, cx).ok()
+            let in_find = action.partial_eq(&Search) || action.partial_eq(&Replace);
+            let context = parse(if in_find { FIND_CONTEXT } else { CONTEXT });
+            KeyBinding::load(keys, action, context, false, None, cx).ok()
         })
         .collect();
+    let [next, previous, _] = crate::shortcuts::FIND_KEYS;
+    bindings.push(KeyBinding::new(next, FindNext, Some(FIND_CONTEXT)));
+    bindings.push(KeyBinding::new(previous, FindPrevious, Some(FIND_CONTEXT)));
     // 편집기의 ⇧⌘F(바꾸기)를 앱의 워크스페이스 검색으로 돌린다. 바꾸기는 ⌥⌘F.
     if cfg!(target_os = "macos")
         && let Ok(binding) = KeyBinding::load(
@@ -982,6 +994,17 @@ fn toggle_view(state: &mut EditorState, wrap: bool, window: &mut Window, cx: &mu
     }
 }
 
+/// Moves to the next or previous match while find is open; otherwise the key stays the app's.
+fn step_find(state: &mut EditorState, forward: bool, cx: &mut Context<EditorState>) {
+    if !state.search_session().open {
+        cx.propagate();
+    } else if forward {
+        state.next_search_match(cx);
+    } else {
+        state.previous_search_match(cx);
+    }
+}
+
 /// 편집기를 감싼 칸에 편집 동작을 건다. 키는 편집기 안에서 눌리고 이 칸으로 올라온다.
 pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
     let e = editor.clone();
@@ -1007,8 +1030,17 @@ pub fn with_actions(element: Div, editor: &Entity<EditorState>) -> Div {
         on(|s, w, cx| toggle_view(s, true, w, cx)),
         on(|s, w, cx| toggle_view(s, false, w, cx)),
     );
+    // The editor takes Search itself; this one is for the find panel's fields.
+    let (find, find_next, find_previous) = (
+        on(|s, _, cx| s.open_search(false, cx)),
+        on(|s, _, cx| step_find(s, true, cx)),
+        on(|s, _, cx| step_find(s, false, cx)),
+    );
     let (tab, back, escape) = (editor.clone(), editor.clone(), editor.clone());
     element
+        .on_action(move |_: &Search, w, cx| find(w, cx))
+        .on_action(move |_: &FindNext, w, cx| find_next(w, cx))
+        .on_action(move |_: &FindPrevious, w, cx| find_previous(w, cx))
         .on_action(move |_: &ToggleComment, w, cx| a(w, cx))
         .on_action(move |_: &MoveLineUp, w, cx| b(w, cx))
         .on_action(move |_: &MoveLineDown, w, cx| c(w, cx))
@@ -1672,9 +1704,9 @@ mod tests {
     #[test]
     fn editor_keys_do_not_clash() {
         use crate::shortcuts::{other_os_keys, table};
-        // In an editor, F2 renames the symbol (not the tab) and cmd-d adds the next match (not
-        // a split).
-        let meant = ["f2", "cmd-d", "ctrl-d"];
+        // In an editor, F2 renames the symbol (not the tab), cmd-d adds the next match (not
+        // a split) and cmd-f finds in the file (not in the terminal).
+        let meant = ["f2", "cmd-d", "ctrl-d", "cmd-f"];
         for mac in [true, false] {
             let editor: Vec<&str> = super::key_table()
                 .iter()
@@ -2517,8 +2549,8 @@ mod key_tests {
             .into_iter()
             .filter(|(mac, other, ..)| !if cfg!(target_os = "macos") { mac } else { other }.is_empty())
             .count();
-        // One binding per key, plus the workspace search on ⇧⌘F on macOS.
-        assert_eq!(bindings.len(), keyed + usize::from(cfg!(target_os = "macos")));
+        // One binding per key, plus next and previous match, plus the workspace search on ⇧⌘F on macOS.
+        assert_eq!(bindings.len(), keyed + 2 + usize::from(cfg!(target_os = "macos")));
         assert!(bindings.iter().all(|b| b.predicate().is_some()), "only inside the editor");
         assert!(bindings.iter().any(|b| b.action().partial_eq(&ToggleBreakpoint)));
         // The palette has every command but the snippet placeholder keys, including keyless ones.

@@ -317,24 +317,12 @@ fn main() {
             // 화면 글의 언어. 메뉴 막대·창을 그리기 전에 정한다.
             i18n::set(settings::Settings::load().language);
             gpui_kit::init(cx);
+            gpui_kit::component::set_locale(i18n::current());
             gpui_cn::init(cx);
             motion::sync_reduce_motion(cx);
             // 입력 칸 같은 구성요소도 앱처럼 어두운 색을 쓴다.
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            // ⌘0은 10번째 탭이라 터미널 글자 크기 되돌리기에서 뺀다.
-            let terminal_keys = gpui_cn::terminal::default_key_bindings()
-                .into_iter()
-                .filter(|binding| !binding.action().name().contains("ResetFontSize"));
-            cx.bind_keys(terminal_keys);
-            cx.bind_keys(shortcuts::terminal_key_bindings());
-            cx.bind_keys(shortcuts::find_key_bindings());
-            cx.bind_keys(lsp::key_bindings());
-            let bindings = shortcuts::bindings(cx);
-            cx.bind_keys(bindings);
-            // 편집기 키는 앱 키보다 나중에 걸어 같은 키에서 편집기가 이긴다.
-            let editor_keys = code_editor::key_bindings(cx);
-            cx.bind_keys(editor_keys);
-            cx.bind_keys(shortcuts::commit_box_key_bindings());
+            shortcuts::bind_all(cx);
             code_editor::apply_theme(cx);
             syntax::register();
             menubar::init(cx);

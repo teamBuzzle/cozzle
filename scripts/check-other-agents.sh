@@ -44,6 +44,8 @@ hooked() {
   shift 2
   {
     printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/out/%s.args"\nenv > "%s/out/%s.env"\n' "$tmp" "$name" "$tmp" "$name"
+    # Qwen Code lists a session with a terminal UI there; cozzle shows cards only for those.
+    printf 'mkdir -p "$HOME/.%s/sessions"; echo "{\\"kind\\":\\"tui\\"}" > "$HOME/.%s/sessions/$$.json"\n' "$name" "$name"
     printf 'cmd=$("%s" -r ".hooks | to_entries[0].value[0].hooks[0].command" "$%s")\n' "$jq" "$var"
     printf 'ev() { "%s" -c ".$1" "%s" | sh -c "$cmd"; }\n' "$jq" "$tmp/fixtures/$name.json"
     printf 'work() { i=0; while [ $i -lt 20 ]; do i=$((i + 1)); printf "working %%s\\n" $i; sleep 0.2; done; }\n'
