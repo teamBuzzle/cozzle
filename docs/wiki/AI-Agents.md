@@ -188,7 +188,7 @@ Agents read the same list with `cozzle agents`.
 
 ## See background sessions
 
-When you send a Claude Code session to the background with `/background`, `←` or `claude --bg`, its row appears in the sidebar, below the tabs of the workspace that contains its folder. You see whether it works or needs you without opening anything.
+On macOS and Linux, you can follow the Claude Code sessions you sent to the background. When you send one with `/background`, `←` or `claude --bg`, its row appears in the sidebar, below the tabs of the workspace that contains its folder. You see whether it works or needs you without opening anything.
 
 | Icon | State | How long the row stays |
 |---|---|---|
@@ -205,9 +205,11 @@ When you send a Claude Code session to the background with `/background`, `←` 
 
 Sessions survive a restart of cozzle, because Claude Code runs them itself. When the computer shuts down, Claude Code stops them and marks them as failed. Open one to continue it.
 
-cozzle reads the list with `claude agents --json --all`, the way Claude Code supports. One call takes about 0.05 seconds. cozzle calls it only when the files of a session changed, at most every 10 seconds while its window is in front and every 30 seconds while it isn't. When nothing changed, it checks a running session every 5 minutes, only while the window is in front. If you never used background sessions, it never calls Claude Code.
+cozzle reads the list with `claude agents --json --all`, the way Claude Code supports. One call takes about 0.05 seconds. cozzle calls it only when the files of a session changed, at most every 10 seconds while its window is in front and every 30 seconds while it isn't. When nothing changed, it checks a session that still has a process every 5 minutes, only while the window is in front. If you never used background sessions, it never calls Claude Code.
 
-Sessions whose folder isn't in an open workspace have no row. `cozzle background` lists them too. Claude Code versions without `claude agents --json --all`, and settings that turn off agent view, show no rows.
+Windows isn't supported: cozzle can't see there which program is in front of a terminal, so it couldn't tell which tab shows a session.
+
+Sessions whose folder isn't in an open workspace have no row. `cozzle background` lists them too. Claude Code versions without `claude agents --json --all`, and settings that turn off agent view, show no rows. When you turn agent view off while cozzle is open, the rows go after about 15 minutes.
 
 ## View the agent configuration
 

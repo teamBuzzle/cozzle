@@ -440,8 +440,8 @@ Relative paths start from the working folder of the shell that ran the command. 
 ```
 cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent. A teammate in a cozzle tab has tab instead of elapsed and parent
 cozzle agents --sub <name>  # agents running in the tabs of a sub-workspace: tab, title, agent, state (working, waiting, idle)
-cozzle background           # Claude Code background sessions in every folder: id, name, folder, state (running, waiting, done, failed, cancelled, unknown), waiting_for, tab (null when no tab shows it)
-cozzle background open <id>  # open it in a terminal tab, or name the tab that shows it already
+cozzle background           # macOS and Linux: Claude Code background sessions in every folder: id, name, folder, state (running, waiting, done, failed, cancelled, unknown), waiting_for, tab (null when no tab shows it)
+cozzle background open <id>  # open it in a terminal tab, or name the tab that shows it already. A failed or stopped one, or one without a process, starts again only after you allow it on a card
 cozzle background stop <id>  # stop it after you allow it on a card; the conversation is kept
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID

@@ -29,14 +29,24 @@ const ASK_BEHIND: Duration = Duration::from_secs(30);
 const ASK_SLOW: Duration = Duration::from_secs(5 * 60);
 /// `claude` is stopped when it takes longer.
 const LIMIT: Duration = Duration::from_secs(10);
+/// After this many failures in a row the rows go: they would tell of the past for ever.
+const MAX_FAILURES: u32 = 3;
 const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 /// A new tab counts as showing its session for this long, until its shell has started `claude attach`.
 const OPENING: Duration = Duration::from_secs(10);
 /// A shutdown leaves sessions `failed` without a process. Claude Code itself calls them stopped after 48 hours.
 const FAILED_KEPT: Duration = Duration::from_secs(48 * 3600);
 
+/// The least time to read what a program that has ended wrote.
+const READ_REST: Duration = Duration::from_millis(200);
+const TOO_SLOW: &str = "Claude Code did not answer in time";
+
 /// One `claude` of ours at a time.
 static RUNNING: Mutex<()> = Mutex::new(());
+
+/// On Windows cozzle cannot see which program is in front of a terminal, so it could not tell the tab that shows a
+/// session and would open second copies.
+const IS_SUPPORTED: bool = !cfg!(windows);
 
 #[derive(Default)]
 pub(super) struct Background {
@@ -45,6 +55,8 @@ pub(super) struct Background {
     asked: Option<Asked>,
     /// Session id → the tab opened for it, and when.
     opened: HashMap<String, (usize, Instant)>,
+    /// Tabs with `claude attach` in front. Closing one ends no work.
+    attached: HashSet<usize>,
     /// Failed sessions that were stopped or opened. Claude Code keeps calling them failed.
     dismissed: HashSet<String>,
 }
@@ -54,7 +66,8 @@ struct Asked {
     at: Instant,
     /// The file times (`stamp`) before the question.
     seen: u64,
-    failed: bool,
+    /// Failed questions in a row, this one included.
+    failures: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +77,8 @@ struct BgSession {
     cwd: PathBuf,
     state: State,
     waiting_for: Option<String>,
-    has_process: bool,
+    /// Its process, while it has one.
+    pid: Option<u32>,
     /// Unix milliseconds.
     started: u64,
 }
@@ -76,15 +90,31 @@ impl BgSession {
         let started = UNIX_EPOCH + Duration::from_millis(self.started);
         match self.state {
             State::Running | State::Waiting => true,
-            State::Failed => self.has_process || now.duration_since(started).is_ok_and(|ago| ago < FAILED_KEPT),
-            State::Done | State::Unknown => self.has_process,
+            State::Failed => self.pid.is_some() || now.duration_since(started).is_ok_and(|ago| ago < FAILED_KEPT),
+            State::Done | State::Unknown => self.pid.is_some(),
             State::Cancelled => false,
         }
+    }
+
+    /// Whether something can still change without a file moving: its process can end.
+    fn lives(&self) -> bool {
+        self.state.active() || self.pid.is_some()
+    }
+
+    /// Whether attaching only shows it, and starts nothing again. The list can be older than the end of the process.
+    fn is_running(&self) -> bool {
+        let has_ended = matches!(self.state, State::Failed | State::Cancelled);
+        !has_ended && self.pid.is_some_and(crate::pty_proto::alive)
     }
 
     fn attach_command(&self) -> String {
         format!("claude attach {}\n", self.id)
     }
+}
+
+/// Text of a session as one line on screen, without characters that hide or turn the text around them.
+fn shown(text: &str) -> String {
+    super::approval::card_text(&crate::agent_state::clip(text))
 }
 
 /// The background sessions in the output of `claude agents --json`. None: not such an output.
@@ -95,7 +125,7 @@ fn parse(output: &[u8]) -> Option<Vec<BgSession>> {
     let session = |v: &Value| {
         // The id goes into a shell command.
         let id = v["id"].as_str().filter(|id| sessions::safe_id(id) && !id.starts_with('-'))?;
-        let name = v["name"].as_str().map(crate::agent_state::clip).filter(|name| !name.trim().is_empty());
+        let name = v["name"].as_str().map(shown).filter(|name| !name.trim().is_empty());
         Some(BgSession {
             id: id.to_owned(),
             name: name.unwrap_or_else(|| id.to_owned()),
@@ -108,8 +138,8 @@ fn parse(output: &[u8]) -> Option<Vec<BgSession>> {
                 "stopped" => State::Cancelled,
                 _ => State::Unknown,
             },
-            waiting_for: v["waitingFor"].as_str().map(crate::agent_state::clip),
-            has_process: v["pid"].is_u64(),
+            waiting_for: v["waitingFor"].as_str().map(shown),
+            pid: v["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()),
             started: v["startedAt"].as_u64().unwrap_or(0),
         })
     };
@@ -137,19 +167,19 @@ fn stamp(claude: &Path) -> Option<u64> {
     Some(hash.finish())
 }
 
-/// Whether to ask Claude Code now. `works`: a session that is not finished is known.
-fn is_due(last: Option<Asked>, seen: u64, now: Instant, in_front: bool, works: bool) -> bool {
+/// Whether to ask Claude Code now. `lives`: a session is known that waits, works or has a process.
+fn is_due(last: Option<Asked>, seen: u64, now: Instant, in_front: bool, lives: bool) -> bool {
     let Some(last) = last else {
         return true;
     };
     let since = now.duration_since(last.at);
-    if last.failed {
+    if last.failures > 0 {
         return since >= ASK_SLOW;
     }
     if last.seen != seen {
         return since >= if in_front { ASK_FRONT } else { ASK_BEHIND };
     }
-    in_front && works && since >= ASK_SLOW
+    in_front && lives && since >= ASK_SLOW
 }
 
 /// Runs `claude` with `args` in the home folder, where no project's settings count. The error is its first line.
@@ -161,16 +191,24 @@ fn claude(args: &[&str]) -> Result<Vec<u8>, String> {
     if let Some(home) = sessions::home_dir() {
         command.current_dir(home);
     }
+    output_within(command, LIMIT)
+}
+
+/// The output of `command`, whose pipes are set. Neither a slow program nor one that leaves a child behind with
+/// its pipes open holds this up for longer than `limit`.
+fn output_within(mut command: std::process::Command, limit: Duration) -> Result<Vec<u8>, String> {
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     // Read on threads, so an answer larger than the pipe does not hold the program up.
     let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        let (send, all) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut out = Vec::new();
             if let Some(pipe) = pipe {
                 let _ = pipe.take(MAX_ANSWER).read_to_end(&mut out);
             }
-            out
-        })
+            let _ = send.send(out);
+        });
+        all
     };
     let out = read(child.stdout.take().map(|p| Box::new(p) as _));
     let err = read(child.stderr.take().map(|p| Box::new(p) as _));
@@ -178,18 +216,19 @@ fn claude(args: &[&str]) -> Result<Vec<u8>, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < LIMIT => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(15)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Claude Code did not answer in time".into());
+                return Err(TOO_SLOW.into());
             }
         }
     };
+    let rest = limit.saturating_sub(started.elapsed()).max(READ_REST);
     if status.success() {
-        return Ok(out.join().unwrap_or_default());
+        return out.recv_timeout(rest).map_err(|_| TOO_SLOW.into());
     }
-    let error = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    let error = String::from_utf8_lossy(&err.recv_timeout(rest).unwrap_or_default()).into_owned();
     Err(error.lines().next().map_or_else(|| "Claude Code refused".to_owned(), crate::agent_state::clip))
 }
 
@@ -197,16 +236,26 @@ fn ask_claude() -> Result<Vec<BgSession>, String> {
     parse(&claude(&["agents", "--json", "--all"])?).ok_or_else(|| "this Claude Code does not list its sessions".into())
 }
 
-/// Whether a program with `argv` is `claude attach` on this session, by its id or a part of its name.
-fn attaches(argv: &[String], session: &BgSession) -> bool {
-    let mut words = argv.iter().skip_while(|word| *word != "attach").skip(1);
-    words.next().is_some_and(|which| *which == session.id || (!which.is_empty() && session.name.contains(which.as_str())))
+/// The session in `all` that a program with `argv`, a `claude attach`, shows. It takes the id, or a part of the
+/// name while the session has a process. A part that fits several tells nothing.
+fn attached_to<'a>(argv: &[String], all: &'a [BgSession]) -> Option<&'a BgSession> {
+    let which = argv.get(2).filter(|which| !which.is_empty())?;
+    all.iter().find(|s| s.id == *which).or_else(|| {
+        let mut named = all.iter().filter(|s| s.pid.is_some() && s.name.contains(which.as_str()));
+        named.next().filter(|_| named.next().is_none())
+    })
 }
 
 /// Whether `argv` is a `claude attach`: closing its terminal leaves the session running.
 pub(super) fn is_attach(argv: &[String]) -> bool {
     let is_claude = crate::agent_cli::detect("", argv).is_some_and(|cli| cli.id == "claude");
     is_claude && argv.get(1).is_some_and(|word| word == "attach")
+}
+
+/// What a request card says of a session: its name, its folder and the command that runs.
+fn card_lines(session: &BgSession, verb: &str) -> Vec<String> {
+    let folder = super::approval::card_text(&session.cwd.to_string_lossy());
+    vec![session.name.clone(), folder, format!("claude {verb} {}", session.id)]
 }
 
 /// What is news in `new` for someone who does not look: sessions that began to wait, finished or failed.
@@ -219,14 +268,17 @@ fn news<'a>(old: &[BgSession], new: &'a [BgSession]) -> Vec<&'a BgSession> {
 
 impl CozzleApp {
     pub(super) fn watch_background_sessions(cx: &mut Context<Self>) {
+        if !IS_SUPPORTED {
+            return;
+        }
         let Some(dir) = sessions::home_dir().map(|home| sessions::claude_dir(&home)) else {
             return;
         };
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok((asked, in_front, works)) = this.update(cx, |this, _| {
+                let Ok((asked, in_front, lives)) = this.update(cx, |this, _| {
                     let list = this.background.list.as_deref().unwrap_or_default();
-                    (this.background.asked, this.window_active, list.iter().any(|s| s.state.active()))
+                    (this.background.asked, this.window_active, list.iter().any(BgSession::lives))
                 }) else {
                     break;
                 };
@@ -237,19 +289,15 @@ impl CozzleApp {
                             return Some((None, Ok(Vec::new())));
                         };
                         let at = Instant::now();
-                        is_due(asked, seen, at, in_front, works).then(|| {
+                        is_due(asked, seen, at, in_front, lives).then(|| {
                             let answer = ask_claude();
-                            (Some(Asked { at, seen, failed: answer.is_err() }), answer)
+                            let failures = asked.map_or(0, |last| last.failures) + 1;
+                            (Some(Asked { at, seen, failures: if answer.is_ok() { 0 } else { failures } }), answer)
                         })
                     })
                     .await;
                 if let Some((asked, answer)) = answer {
-                    let applied = this.update(cx, |this, cx| {
-                        this.background.asked = asked;
-                        if let Ok(list) = answer {
-                            this.apply_background(list, cx);
-                        }
-                    });
+                    let applied = this.update(cx, |this, cx| this.background_answered(asked, answer.ok(), cx));
                     if applied.is_err() {
                         break;
                     }
@@ -258,6 +306,30 @@ impl CozzleApp {
             }
         })
         .detach();
+    }
+
+    /// Takes the answer to a question. None: it failed.
+    fn background_answered(&mut self, asked: Option<Asked>, list: Option<Vec<BgSession>>, cx: &mut Context<Self>) {
+        self.background.asked = asked;
+        if let Some(list) = list {
+            self.apply_background(list, cx);
+        } else if asked.is_some_and(|last| last.failures >= MAX_FAILURES) && self.background.list.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The program in front of tab `tab` changed. `argv`: the new one.
+    pub(super) fn note_attached(&mut self, tab: usize, argv: Option<&[String]>) {
+        if argv.is_some_and(is_attach) {
+            self.background.attached.insert(tab);
+        } else {
+            self.background.attached.remove(&tab);
+        }
+    }
+
+    /// Whether tab `tab` shows a background session, which goes on without the tab.
+    pub(super) fn shows_background(&self, tab: usize) -> bool {
+        self.background.attached.contains(&tab)
     }
 
     fn apply_background(&mut self, list: Vec<BgSession>, cx: &mut Context<Self>) {
@@ -279,7 +351,7 @@ impl CozzleApp {
             };
             let title = format!("{} · {}", session.state.title(), session.name);
             let target = crate::notify::Target::Workspace(session.cwd.clone());
-            let place = sessions::workspace_name(&session.cwd);
+            let place = shown(&sessions::workspace_name(&session.cwd));
             self.alert_full(Some(target), title, place, session.state == State::Failed, None, kind);
         }
         cx.notify();
@@ -290,10 +362,12 @@ impl CozzleApp {
         let opening = self.background.opened.get(&session.id);
         let opening = opening.filter(|(tab, at)| at.elapsed() < OPENING && self.find_tab(*tab).is_some());
         opening.map(|(tab, _)| *tab).or_else(|| {
+            let all = self.background.list.as_deref().unwrap_or_default();
             let tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
             let shows = |tab: &&crate::workspace::Tab| {
                 let front = tab.terminal.as_ref().and_then(|terminal| terminal.read(cx).foreground());
-                front.is_some_and(|p| is_attach(p.argv()) && attaches(p.argv(), session))
+                let argv = front.map(|p| p.argv()).filter(|argv| is_attach(argv));
+                argv.and_then(|argv| attached_to(argv, all)).is_some_and(|s| s.id == session.id)
             };
             tabs.into_iter().find(shows).map(|tab| tab.id)
         })
@@ -378,7 +452,7 @@ impl CozzleApp {
     }
 
     /// The tab that shows session `id`, a new one attached to it when there is none. `by`: the tab whose command
-    /// asked. None: no such session is known.
+    /// asked. None: no such session is known, or no workspace of this computer is open.
     fn open_background(
         &mut self,
         id: &str,
@@ -391,13 +465,16 @@ impl CozzleApp {
             return Some(place);
         }
         let asked_in = by.and_then(|tab| self.find_tab(tab)).map(|(w, _)| w);
-        let w = self.workspace_of_session(&session).or(asked_in).unwrap_or(self.active_workspace);
+        // A shell of a remote workspace runs on the server, where the session is not.
+        let is_local = |w: &usize| self.workspaces.get(*w).is_some_and(|ws| ws.remote.is_none());
+        let places = asked_in.into_iter().chain([self.active_workspace]).chain(0..self.workspaces.len());
+        let w = self.workspace_of_session(&session).or_else(|| places.into_iter().find(is_local))?;
         let ws = &mut self.workspaces[w];
         // The folder of the session may be gone, and `claude attach` works from anywhere.
         let mut tab = crate::workspace::Tab::new(TabKind::Shell, ws.root.clone());
         tab.title = Some(session.name.clone());
+        // Not `spawned_by`: that would let the agent type into the user's session without a card.
         tab.startup = Some(session.attach_command());
-        tab.spawned_by = by;
         ws.open = true;
         ws.tabs.push(tab);
         let place = (w, ws.tabs.len() - 1);
@@ -465,6 +542,9 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
+        if !IS_SUPPORTED {
+            return Answer::Now(Err("background sessions are supported on macOS and Linux only".into()));
+        }
         let op = args.word(1).unwrap_or("list");
         if op == "list" {
             return self.list_background(reply.clone(), cx);
@@ -474,14 +554,7 @@ impl CozzleApp {
             return Answer::Now(Err("no such background session; `cozzle background list` gives the ids".into()));
         };
         if op == "open" {
-            let by = self.caller_id(me);
-            let Some((w, t)) = self.open_background(&session.id, by, window, cx) else {
-                return Answer::Now(Err("the session is gone".into()));
-            };
-            let tab = self.workspaces[w].tabs[t].id;
-            let shown = self.active_tab_id() == Some(tab) || self.arrange_for_agent(tab, by, false);
-            cx.notify();
-            return Answer::Now(Ok(json!({ "id": session.id, "tab": tab, "shown": shown })));
+            return self.open_background_for(session, me, reply, window, cx);
         }
         if op != "stop" {
             return Answer::Now(Err("background list|open <id>|stop <id>".into()));
@@ -490,11 +563,7 @@ impl CozzleApp {
         // supervisor. So the user decides, for every one.
         let caller = super::approval::Caller::now(self.caller_id(me));
         let title = tr_args("app.ask.card_background", &[("agent", &self.asker(caller.tab(), cx))]);
-        let lines = vec![
-            super::approval::card_text(&session.name),
-            super::approval::card_text(&session.cwd.to_string_lossy()),
-            format!("claude stop {}", session.id),
-        ];
+        let lines = card_lines(&session, "stop");
         self.ask_first("background stop".into(), title, lines, caller, reply.clone(), window, cx, move |this, reply, _, cx| {
             let now = this.background.list.iter().flatten().find(|s| s.id == session.id);
             if now.is_none_or(|s| s.name != session.name || s.cwd != session.cwd) {
@@ -508,6 +577,49 @@ impl CozzleApp {
             .detach();
             Answer::Later
         })
+    }
+
+    /// `background open`. Attaching starts a session again that has no process, so the user decides that.
+    fn open_background_for(
+        &mut self,
+        session: BgSession,
+        me: Option<(usize, usize)>,
+        reply: &crate::ipc::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let by = self.caller_id(me);
+        let is_open = self.tab_of_session(&session, cx).is_some();
+        if is_open || session.is_running() {
+            return Answer::Now(self.show_background(&session.id, by, window, cx));
+        }
+        let caller = super::approval::Caller::now(by);
+        let title = tr_args("app.ask.card_background_open", &[("agent", &self.asker(by, cx))]);
+        let lines = card_lines(&session, "attach");
+        self.ask_first("background open".into(), title, lines, caller, reply.clone(), window, cx, move |this, _, window, cx| {
+            let now = this.background.list.iter().flatten().find(|s| s.id == session.id);
+            if now.is_none_or(|s| s.name != session.name || s.cwd != session.cwd) {
+                return Answer::Now(Err("the session changed meanwhile; it was not opened".into()));
+            }
+            Answer::Now(this.show_background(&session.id, by, window, cx))
+        })
+    }
+
+    /// Opens session `id` beside what the user looks at, for a command from tab `by`.
+    fn show_background(
+        &mut self,
+        id: &str,
+        by: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let Some((w, t)) = self.open_background(id, by, window, cx) else {
+            return Err("the session is gone, or no workspace on this computer is open".into());
+        };
+        let tab = self.workspaces[w].tabs[t].id;
+        let shown = self.active_tab_id() == Some(tab) || self.arrange_for_agent(tab, by, false);
+        cx.notify();
+        Ok(json!({ "id": id, "tab": tab, "shown": shown }))
     }
 
     fn list_background(&mut self, reply: crate::ipc::Reply, cx: &mut Context<Self>) -> Answer {
@@ -559,7 +671,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::test_ui;
-    use super::{Asked, BgSession, State, attaches, is_attach, is_due, parse, stamp, tr};
+    use super::{Asked, BgSession, State, attached_to, is_attach, is_due, parse, stamp, tr};
     use gpui_kit::TestAppContext;
 
     /// The output of Claude Code 2.1.358, with made-up names.
@@ -578,7 +690,7 @@ mod tests {
     #[test]
     fn reads_only_background_sessions_with_a_safe_id() {
         let list = parse(&output(Path::new("/w"), "blocked")).expect("a list");
-        let seen: Vec<_> = list.iter().map(|s| (s.id.as_str(), s.state, s.has_process)).collect();
+        let seen: Vec<_> = list.iter().map(|s| (s.id.as_str(), s.state, s.pid.is_some())).collect();
         assert_eq!(seen, [("6dec9e14", State::Waiting, true), ("5bbd58d2", State::Cancelled, false)]);
         assert_eq!(list[0].waiting_for.as_deref(), Some("input needed"));
         assert!(parse(b"3 agents configured").is_none(), "an older Claude Code");
@@ -587,9 +699,9 @@ mod tests {
     #[test]
     fn rows_stay_while_they_matter() {
         let now = UNIX_EPOCH + Duration::from_secs(100 * 3600);
-        let session = |state, has_process, hours: u64| BgSession {
+        let session = |state, has_process: bool, hours: u64| BgSession {
             state,
-            has_process,
+            pid: has_process.then_some(8),
             started: hours * 3_600_000,
             ..parse(&output(Path::new("/w"), "done")).expect("a list").remove(0)
         };
@@ -605,7 +717,7 @@ mod tests {
     fn asks_only_with_a_reason_and_not_too_often() {
         let start = Instant::now();
         let after = |secs| start + Duration::from_secs(secs);
-        let asked = Some(Asked { at: start, seen: 1, failed: false });
+        let asked = Some(Asked { at: start, seen: 1, failures: 0 });
         assert!(is_due(None, 1, start, false, false), "the first time");
         assert!(!is_due(asked, 2, after(9), true, true));
         assert!(is_due(asked, 2, after(10), true, true));
@@ -613,9 +725,12 @@ mod tests {
         assert!(is_due(asked, 2, after(30), false, true), "it may need the user");
         assert!(!is_due(asked, 1, after(299), true, true));
         assert!(is_due(asked, 1, after(300), true, true));
+        let finished = |pid| BgSession { pid, ..parse(&output(Path::new("/w"), "done")).expect("a list").remove(0) };
+        assert!(finished(Some(8)).lives(), "its row goes with its process, which moves no file");
+        assert!(!finished(None).lives());
         assert!(!is_due(asked, 1, after(9000), false, true), "nobody looks and nothing changed");
         assert!(!is_due(asked, 1, after(9000), true, false), "all are finished");
-        let failed = Some(Asked { at: start, seen: 1, failed: true });
+        let failed = Some(Asked { at: start, seen: 1, failures: 1 });
         assert!(!is_due(failed, 2, after(299), true, true), "an older Claude Code");
     }
 
@@ -646,9 +761,13 @@ mod tests {
         assert!(is_attach(&argv(&[versioned, "attach", "6dec9e14"])));
         assert!(!is_attach(&argv(&["claude", "please", "attach", "6dec9e14"])));
         assert!(!is_attach(&argv(&["tmux", "attach"])));
-        assert!(attaches(&argv(&["claude", "attach", "6dec9e14"]), &session));
-        assert!(attaches(&argv(&["claude", "attach", "job"]), &session));
-        assert!(!attaches(&argv(&["claude", "attach", "other"]), &session));
+        let other = BgSession { id: "0a".into(), name: "job-r".into(), ..session.clone() };
+        let all = [session, other];
+        let shows = |which: &str| attached_to(&argv(&["claude", "attach", which]), &all).map(|s| s.id.as_str());
+        assert_eq!(shows("6dec9e14"), Some("6dec9e14"));
+        assert_eq!(shows("b-r"), Some("0a"));
+        assert_eq!(shows("job"), None, "a part of two names");
+        assert_eq!(shows("other"), None);
     }
 
     #[gpui_kit::test]
@@ -683,6 +802,7 @@ mod tests {
         assert_eq!(app.read(cx, |a, cx| a.background_row_count(0, cx)), 1, "it still runs");
     }
 
+    #[cfg(not(windows))] // the command refuses there
     #[gpui_kit::test]
     fn an_agent_stops_a_session_only_after_the_user_allows_it(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("background-stop");
@@ -694,5 +814,95 @@ mod tests {
         let answer = app.command_later(cx, None, &["background", "stop", "6dec9e14"]);
         assert!(answer.try_recv().is_err(), "it waits for the user");
         assert_eq!(app.read(cx, |a, _| a.asks.len()), asks + 1);
+    }
+
+    #[cfg(not(windows))] // the command refuses there
+    #[gpui_kit::test]
+    fn an_agent_opens_a_running_session_but_may_not_type_into_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("background-open");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let me = app.read(cx, |a, _| a.workspaces[0].tabs[0].id);
+        let give = |cx: &mut TestAppContext, state: State, pid: Option<u32>| {
+            let sample = parse(&output(&repo.work, "working")).expect("a list").remove(0);
+            app.act(cx, move |a, _, cx| a.apply_background(vec![BgSession { state, pid, ..sample }], cx));
+        };
+        let open = |cx: &mut TestAppContext| app.command_later(cx, Some(me), &["background", "open", "6dec9e14"]);
+        let running = Some(std::process::id());
+        for (state, pid) in [(State::Failed, running), (State::Cancelled, None), (State::Done, None)] {
+            give(cx, state, pid);
+            let asks = app.read(cx, |a, _| a.asks.len());
+            let answer = open(cx);
+            assert!(answer.try_recv().is_err(), "{state:?} waits for the user");
+            assert_eq!(app.read(cx, |a, _| (a.asks.len(), a.workspaces[0].tabs.len())), (asks + 1, 1), "{state:?}");
+        }
+        give(cx, State::Running, running);
+        let answer = open(cx).try_recv().expect("no card").expect("opened");
+        let tab = answer["tab"].as_u64().expect("a tab") as usize;
+        assert_eq!(app.read(cx, |a, _| a.tab_ref(tab).expect("open").spawned_by), None);
+        assert!(!app.read(cx, |a, cx| a.may_type(Some((0, 0)), 0, 1, cx)), "typing needs the user");
+    }
+
+    #[gpui_kit::test]
+    fn rows_go_when_claude_code_keeps_failing(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("background-fails");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let list = parse(&output(&repo.work, "working")).expect("a list");
+        app.act(cx, move |a, _, cx| a.apply_background(list, cx));
+        let fail = |cx: &mut TestAppContext, failures| {
+            let asked = Some(Asked { at: Instant::now(), seen: 1, failures });
+            app.act(cx, move |a, _, cx| a.background_answered(asked, None, cx));
+            app.read(cx, |a, cx| a.background_row_count(0, cx))
+        };
+        assert_eq!(fail(cx, 2), 1, "one bad moment changes nothing");
+        assert_eq!(fail(cx, 3), 0);
+    }
+
+    #[gpui_kit::test]
+    fn a_session_never_opens_in_a_remote_workspace(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("background-remote");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let list = parse(&output(Path::new("/elsewhere"), "working")).expect("a list");
+        app.act(cx, move |a, window, cx| {
+            a.apply_background(list, cx);
+            a.workspaces[0].remote = Some(crate::remote::Target::parse("me@example.com").expect("a destination"));
+            assert_eq!(a.open_background("6dec9e14", None, window, cx), None);
+            a.workspaces[0].remote = None;
+            assert!(a.open_background("6dec9e14", None, window, cx).is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_attached_tab_is_busy_but_closes_without_a_question(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("background-close");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.act(cx, |a, _, _| {
+            let id = a.workspaces[0].tabs[0].id;
+            let close = super::CloseThen::Tabs { root: a.workspaces[0].root.clone(), ids: vec![id] };
+            a.settings.confirm_close = true;
+            a.workspaces[0].tabs[0].busy = true;
+            assert!(a.needs_confirm(&close));
+            a.note_attached(id, Some(&["claude", "attach", "6dec9e14"].map(str::to_owned)));
+            assert!(!a.needs_confirm(&close));
+            assert!(a.needs_confirm(&super::CloseThen::Quit), "only the tab's own question goes");
+            a.note_attached(id, None);
+            assert!(a.needs_confirm(&close));
+        });
+    }
+
+    #[test]
+    fn names_cannot_turn_the_text_around() {
+        let raw = json!([{"id": "0a", "cwd": "/w", "kind": "background", "name": "a\u{202e}b", "state": "working"}]);
+        let list = parse(raw.to_string().as_bytes()).expect("a list");
+        assert!(!list[0].name.contains('\u{202e}'), "{}", list[0].name);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_left_behind_does_not_hold_the_answer_up() {
+        let mut command = crate::background::command("/bin/sh");
+        // The shell ends at once, `sleep` keeps its output open.
+        command.args(["-c", "sleep 20 & exit 0"]);
+        command.stdin(super::Stdio::null()).stdout(super::Stdio::piped()).stderr(super::Stdio::piped());
+        assert!(super::output_within(command, Duration::from_millis(300)).is_err());
     }
 }

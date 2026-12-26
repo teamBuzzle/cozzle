@@ -1493,6 +1493,7 @@
   "app.ask.card_setting": "{agent} が設定を変更しようとしています",
   "app.ask.card_action": "{agent} がコマンドを実行しようとしています",
   "app.ask.card_background": "{agent} がバックグラウンドセッションを停止しようとしています",
+  "app.ask.card_background_open": "{agent} がバックグラウンドセッションを再開しようとしています",
   "app.ask.card_media": "{agent} が元のファイルを残さずに変更しようとしています",
   "app.ask.new_value": "新しい値: {value}",
   "app.ask.old_value": "現在の値: {value}",

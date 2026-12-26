@@ -1493,6 +1493,7 @@
   "app.ask.card_setting": "{agent} möchte eine Einstellung ändern",
   "app.ask.card_action": "{agent} möchte einen Befehl ausführen",
   "app.ask.card_background": "{agent} möchte eine Hintergrundsitzung stoppen",
+  "app.ask.card_background_open": "{agent} möchte eine Hintergrundsitzung neu starten",
   "app.ask.card_media": "{agent} möchte eine Datei ändern, ohne das Original zu behalten",
   "app.ask.new_value": "Neu: {value}",
   "app.ask.old_value": "Jetzt: {value}",

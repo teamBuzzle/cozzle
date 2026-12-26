@@ -1493,6 +1493,7 @@
   "app.ask.card_setting": "{agent} 想更改设置",
   "app.ask.card_action": "{agent} 想执行命令",
   "app.ask.card_background": "{agent} 想停止一个后台会话",
+  "app.ask.card_background_open": "{agent} 想重新启动一个后台会话",
   "app.ask.card_media": "{agent} 想更改文件且不保留原件",
   "app.ask.new_value": "新值：{value}",
   "app.ask.old_value": "当前值：{value}",

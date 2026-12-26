@@ -49,7 +49,7 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("agent config", Read),
         ("background", Read),
         ("background list", Read),
-        ("background open", Act),
+        ("background open", Asks),
         ("background stop", Asks),
         ("agent list", Read),
         ("agent sessions", Read),

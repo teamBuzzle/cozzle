@@ -2711,8 +2711,10 @@ impl CozzleApp {
                 .flat_map(|ws| ws.tabs.iter())
                 .collect(),
         };
-        let flags: Vec<(usize, bool, bool)> =
-            tabs.iter().map(|t| (t.id, t.dirty, t.busy)).collect();
+        // Closing the tab of a background session ends nothing.
+        let only_tabs = matches!(then, CloseThen::Tabs { .. });
+        let is_busy = |t: &crate::workspace::Tab| t.busy && !(only_tabs && self.shows_background(t.id));
+        let flags: Vec<(usize, bool, bool)> = tabs.iter().map(|t| (t.id, t.dirty, is_busy(t))).collect();
         split_confirm(&flags, confirm_busy)
     }
 
@@ -5625,10 +5627,10 @@ impl CozzleApp {
             TerminalEvent::ForegroundChanged => {
                 self.image_program_changed(&terminal, cx);
                 let tab = &mut self.workspaces[workspace].tabs[index];
-                let front = terminal.read(cx);
-                let is_attached = front.foreground().is_some_and(|p| background_sessions::is_attach(p.argv()));
-                tab.busy = front.needs_confirm_close() && !is_attached;
+                tab.busy = terminal.read(cx).needs_confirm_close();
                 crate::lsp::install_progress(tab.id, tab.busy);
+                let id = tab.id;
+                self.note_attached(id, terminal.read(cx).foreground().map(|p| p.argv()));
             }
             // 탭 이름이 프로그램이 정한 제목을 따른다.
             TerminalEvent::TitleChanged => {}

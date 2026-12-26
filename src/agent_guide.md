@@ -282,8 +282,8 @@ cozzle open <file> [--line N] [--focus]   # editor tab beside the user's view (l
 cozzle tab close-finished <id|self>       # close teammate tabs of that tab's agent whose work is done; working, waiting, failed and unknown ones stay; answers {closed: [ids]}
 cozzle agents [id|self]                   # subagents of that tab's agent (name, type, state: running|waiting|done|failed|cancelled|unknown, elapsed, parent; teammate in a cozzle tab: tab instead of elapsed, parent)
 cozzle agents --sub <name>                # agents running in that sub-workspace's tabs: tab, title, agent, state (working|waiting|idle)
-cozzle background [list]                  # Claude Code background sessions (/background, claude --bg), all folders: id, name, folder, state (running|waiting|done|failed|cancelled|unknown), waiting_for, tab (null: none shows it)
-cozzle background open <id>               # terminal tab attached to it, or the tab that shows it already; closing the tab leaves it running
+cozzle background [list]                  # macOS, Linux: Claude Code background sessions (/background, claude --bg), all folders: id, name, folder, state (running|waiting|done|failed|cancelled|unknown), waiting_for, tab (null: none shows it)
+cozzle background open <id>               # terminal tab attached to it, or the tab that shows it already; closing the tab leaves it running; asks user when session is failed, stopped or has no process (attaching restarts it); tab send into it asks user
 cozzle background stop <id>               # always asks user; conversation is kept
 cozzle agent list                         # agents found on this computer or in the project
 cozzle agent config [id]
