@@ -8,6 +8,7 @@
 use super::*;
 use super::term_find::End;
 use crate::agent_ask::{self, Ask, Choice, GoOn, PlanKeys};
+use crate::agent_mode::Why;
 use serde_json::{Value, json};
 
 pub(super) struct PendingAsk {
@@ -25,6 +26,8 @@ pub(super) struct PendingAsk {
     /// Closed with ×: no card, but still pending (the agent keeps waiting in its terminal).
     hidden: bool,
     by_mode: ByMode,
+    /// Why the mode of its agent does not answer it, for the card.
+    why: Option<Why>,
     /// The tab's status showed `blocked` after this request came, so leaving it means the prompt is gone.
     seen_blocked: bool,
     draft: Draft,
@@ -496,6 +499,7 @@ impl CozzleApp {
             asked: now,
             hidden: false,
             by_mode: ByMode::Checked,
+            why: None,
             seen_blocked: false,
             draft: Draft::Unread,
             plan: PlanKeys::default(),
@@ -521,7 +525,11 @@ impl CozzleApp {
         let (tab, state, asked) = (pending.tab, pending.by_mode, pending.ask.clone());
         let is_background = asked.background;
         cx.spawn(async move |this, cx| {
-            let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &asked) }).await;
+            let check = async move {
+                let allows = crate::agent_mode::allows(front.0, front.1, &asked);
+                (allows, if allows { None } else { crate::agent_mode::why_it_asks(front.0, front.1, &asked) })
+            };
+            let (allows, why) = cx.background_spawn(check).await;
             this.update(cx, |this, cx| {
                 let is_same = tab.is_some_and(|id| this.may_mode_answer(id) && this.is_still_there(id, front, cx));
                 // Unless it ended, its prompt went or the user got it meanwhile.
@@ -535,6 +543,7 @@ impl CozzleApp {
                         this.answer(seq, Choice::Allow, Surface::Mode, cx);
                     }
                 } else {
+                    pending.why = why.filter(|_| is_same);
                     this.show_ask(seq, cx);
                 }
                 cx.notify();
@@ -1071,6 +1080,20 @@ impl CozzleApp {
             }
         } else if !ask.detail.is_empty() {
             body = body.child(detail_block(&ask.detail));
+        }
+        if let Some(why) = pending.why {
+            let key = match why {
+                Why::Removal => "app.ask.why_removal",
+                Why::Other => "app.ask.why_user",
+            };
+            body = body.child(
+                div()
+                    .relative()
+                    .text_size(px(theme::TEXT_SMALL))
+                    .text_color(theme::text_muted())
+                    .child(tr(key))
+                    .children(self.corner_probe(key)),
+            );
         }
         if ask.rule && !ask.background && !ask.is_plan() {
             body = body.child(
@@ -1915,6 +1938,7 @@ mod tests {
             asked: now,
             hidden: false,
             by_mode: ByMode::No,
+            why: None,
             seen_blocked: false,
             draft: super::Draft::Unread,
             plan: Default::default(),
@@ -3334,6 +3358,37 @@ mod ui_tests {
                 tick(&app, cx, PROMPT_UP);
                 test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
                 assert_eq!(answer(&rx), "keys");
+            }
+        }
+
+        /// The user wonders why a request comes up in a session that runs without permission prompts.
+        #[cfg(unix)]
+        #[gpui_kit::test]
+        fn the_card_says_why_it_asks_without_permission_prompts(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::the_card_says_why_it_asks_without_permission_prompts");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-why");
+            let (app, tab) = open(cx, &repo);
+            let (removal, other) = ("app.ask.why_removal", "app.ask.why_user");
+            for (mode, settings, command, line) in [
+                (BYPASS, "{}", "rm -rf build", Some(removal)),
+                (BYPASS, r#"{"permissions": {"ask": ["Bash"]}}"#, "cargo test", Some(other)),
+                ("default", "{}", "rm -rf build", None),
+            ] {
+                let _claude = Claude::start(&app, cx, tab, &home, SKIPS, mode);
+                std::fs::write(home.join(".claude/settings.json"), settings).expect("the test home is writable");
+                let rx = decided(&app, cx, tab, &bash(command, false));
+                test_ui::settle(cx, app.window);
+                app.read(cx, |a, _| {
+                    let probes = a.corner_probes.borrow();
+                    let shown = probes.iter().map(|(name, _)| name.as_str()).find(|name| name.starts_with("app.ask.why"));
+                    assert!(a.ask_card_shown(&a.asks[0]) && rx.is_empty(), "{command}");
+                    assert_eq!(shown, line, "{mode} {settings} {command}");
+                });
+                app.act(cx, |a, _, cx| {
+                    a.asks.clear();
+                    cx.notify();
+                });
             }
         }
 

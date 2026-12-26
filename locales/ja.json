@@ -1502,6 +1502,8 @@
   "app.ask.scrolled_up": "ターミナルが上にスクロールされています。一番下まで戻すと回答できます",
   "app.ask.too_long": "長すぎて全体を表示できません。ターミナルで回答してください",
   "app.ask.unsent_message": "ターミナルに未送信のメッセージがあります。送信するか、消すか、そこで Ctrl+S を押すと回答できます",
+  "app.ask.why_removal": "ファイルを削除できるコマンドなので確認します",
+  "app.ask.why_user": "このリクエストには自分で答えてください",
   "app.ask.session_rules": "「セッション中は許可」の対象: {rules}",
   "app.ask.card_setting": "{agent} が設定を変更しようとしています",
   "app.ask.card_action": "{agent} がコマンドを実行しようとしています",

@@ -276,7 +276,7 @@ An agent that runs without permission prompts can already run `git push` or dele
 |---|---|
 | `cozzle git`, `pr`, `files`, `media`, `worktree take/merge/remove`, `checkpoint restore`, `language install/retry` | Settings, browser data and sessions, saved logins and passkeys, extensions, the browser engine, Notifications, updates, typing into other tabs, `debug eval/watch/break`, container tabs, `language trust/local` |
 
-Claude Code still asks about some tools in that mode, for example about a Bash command it can't read for sure. cozzle answers those requests with **Allow** at once: you get no card and no system notification. Notifications keeps one entry per tab and tool with the five newest requests, and the [audit log](For-Organizations.md#audit-log) records each one. These requests still wait for you:
+Claude Code still asks about some tools in that mode, for example about a Bash command it can't read for sure. cozzle answers those requests with **Allow** at once: you get no card and no system notification. Notifications keeps one entry per tab and tool with the five newest requests, and the [audit log](For-Organizations.md#audit-log) records each one. The requests below still wait for you. A line on the card says why, such as **This command can delete files, so cozzle asks you first**. Questions and plans have no such line.
 
 | Request | Why |
 |---|---|

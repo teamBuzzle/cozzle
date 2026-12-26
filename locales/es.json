@@ -1502,6 +1502,8 @@
   "app.ask.scrolled_up": "El terminal está desplazado hacia arriba. Baja hasta el final para responder",
   "app.ask.too_long": "Demasiado largo para mostrarlo entero. Responde en el terminal",
   "app.ask.unsent_message": "El terminal tiene un mensaje sin enviar. Envíalo, bórralo o pulsa Ctrl+S allí para responder",
+  "app.ask.why_removal": "Este comando puede borrar archivos, por eso cozzle te pregunta antes",
+  "app.ask.why_user": "Esta solicitud tienes que responderla tú",
   "app.ask.session_rules": "Permitir en la sesión también incluye: {rules}",
   "app.ask.card_setting": "{agent} quiere cambiar un ajuste",
   "app.ask.card_action": "{agent} quiere ejecutar un comando",

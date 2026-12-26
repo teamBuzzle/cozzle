@@ -1502,6 +1502,8 @@
   "app.ask.scrolled_up": "터미널을 맨 아래로 내리면 답할 수 있어요",
   "app.ask.too_long": "너무 길어 다 보여줄 수 없어요. 터미널에서 답하세요",
   "app.ask.unsent_message": "입력칸에 보내지 않은 글이 있어요. 보내거나 지우면 답할 수 있어요(잠시 치우기: Ctrl+S)",
+  "app.ask.why_removal": "파일을 지울 수 있는 명령이라 물어봐요",
+  "app.ask.why_user": "이 요청은 직접 답해야 해요",
   "app.ask.session_rules": "세션 동안 허용은 이것도 포함해요: {rules}",
   "app.ask.card_setting": "{agent}가 설정을 바꾸려 해요",
   "app.ask.card_action": "{agent}가 명령을 실행하려 해요",

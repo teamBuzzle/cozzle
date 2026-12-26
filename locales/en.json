@@ -1502,6 +1502,8 @@
   "app.ask.scrolled_up": "The terminal is scrolled up. Scroll to its end to answer",
   "app.ask.too_long": "Too long to show in full. Answer in the terminal",
   "app.ask.unsent_message": "The terminal has an unsent message. Send it, clear it or press Ctrl+S there to answer",
+  "app.ask.why_removal": "This command can delete files, so cozzle asks you first",
+  "app.ask.why_user": "You have to answer this one yourself",
   "app.ask.session_rules": "Allow for Session also covers: {rules}",
   "app.ask.card_setting": "{agent} wants to change a setting",
   "app.ask.card_action": "{agent} wants to use a command",
