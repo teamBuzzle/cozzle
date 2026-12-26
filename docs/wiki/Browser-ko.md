@@ -69,7 +69,7 @@ Enter를 누르면 포커스가 페이지로 옮겨 가요.
 
   | 주소 | 여는 조건 |
   |---|---|
-  | `http`, `https`, `about:blank`, `about:srcdoc` | 늘 열어요 |
+  | `http`, `https`, `about:blank`, `about:srcdoc` | 열어요 |
   | `file:` | 나나 에이전트가 연 것만 열어요. 웹 페이지는 `file:` 주소로 옮기거나 새 창으로 열지 못해요 |
   | `data:` | 프레임 안에서만 열어요 |
   | `blob:` | 프레임 안이나 그 blob과 같은 사이트의 페이지에서만 열어요 |
