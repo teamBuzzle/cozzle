@@ -36,6 +36,7 @@ const FRESH: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 30
 const FRESH_TRIES: usize = 10;
 
 /// A tab where a subagent is being opened.
+#[derive(Default)]
 pub(super) struct Opening {
     id: String,
     /// The one the user clicked meanwhile.

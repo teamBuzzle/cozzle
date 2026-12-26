@@ -574,6 +574,7 @@ impl CozzleApp {
         }
         // The user scrolls down or sends their message in the terminal they look at, and the answer goes out then.
         let is_held = |a: &&PendingAsk| match a.draft {
+            _ if self.is_opening_subagent(a) => has_prompt(a),
             Draft::ScrolledUp => has_prompt(a),
             Draft::Unsent => has_prompt(a) && self.is_looked_at(a),
             Draft::Unread | Draft::None => false,
@@ -850,6 +851,12 @@ impl CozzleApp {
         other_on_tab(&self.asks, pending)
     }
 
+    /// Whether `subagent_panel` presses keys in that terminal now, with which an answer would mix. It stops within a
+    /// second or two.
+    fn is_opening_subagent(&self, pending: &PendingAsk) -> bool {
+        pending.tab.is_some_and(|tab| self.sub.opening.contains_key(&tab))
+    }
+
     /// Whether the terminal shows this request's prompt, as far as its status tells, so answer keys
     /// would land there. Background requests are answered through the hook and are always ready.
     fn keys_ready(&self, pending: &PendingAsk) -> bool {
@@ -858,6 +865,7 @@ impl CozzleApp {
         let is_in_doubt = self.ask_doubt.iter().any(|(tab, prompt)| pending.tab == Some(*tab) && !is_alike(prompt));
         pending.ask.background
             || (!is_in_doubt
+                && !self.is_opening_subagent(pending)
                 && pending.draft == Draft::None
                 && !pending.is_new_plan()
                 && keys_ready(pending.tab.and_then(tab_status).as_deref()))
@@ -877,10 +885,6 @@ impl CozzleApp {
         };
         let asked = &self.asks[at];
         if !self.answerable(asked) || (choice != Choice::Deny && !may_approve(&asked.ask, on)) {
-            return;
-        }
-        // Its key would mix with the ones of `subagent_panel`, which stops within a second.
-        if !asked.ask.background && asked.tab.is_some_and(|tab| self.sub.opening.contains_key(&tab)) {
             return;
         }
         let pending = &self.asks[at];
@@ -2593,6 +2597,43 @@ pub(in crate::app) mod ui_tests {
         }
     }
 
+    /// A multiple choice takes several keys, one after the other, and its request is gone from the list with the first.
+    /// A click on a subagent meanwhile (`subagent_panel`) types nothing between them.
+    #[gpui_kit::test]
+    fn opening_a_subagent_does_not_mix_with_the_keys_of_an_answer(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("asks-walk");
+        let (app, tab) = open(cx, &repo);
+        app.front(cx, tab, "claude");
+        let screen = crate::sessions::fixtures::text("claude-code/panel/closed.txt");
+        test_ui::shell_says(tab, &format!("\x1b[H\x1b[2J{}", screen.trim_end().replace('\n', "\r\n")));
+        crate::pty_client::set_test_status(tab, "blocked");
+        let (seq, rx) = ask(&app, cx, tab, question("s:claude:AskUserQuestion:91", true));
+        read_until(&app, cx, Draft::None);
+        app.act(cx, move |a, window, cx| {
+            a.answer_ask(seq, Choice::Pick(vec![vec![0, 1]]), cx);
+            let beta = crate::subagents::Subagent {
+                id: "b".into(),
+                name: "Beta task".into(),
+                kind: "general-purpose".into(),
+                state: crate::subagents::State::Running,
+                started: std::time::SystemTime::now(),
+                elapsed: std::time::Duration::ZERO,
+                path: "/agents/b.jsonl".into(),
+                pane: None,
+                parent: None,
+                depth: 1,
+            };
+            a.sub.lists.insert(tab, (Default::default(), vec![beta.clone()]));
+            a.open_in_terminal(tab, &beta, window, cx);
+        });
+        assert_eq!(answer(&rx), "keys");
+        test_ui::wait_until(cx, app.window, |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(10));
+            typed(tab).ends_with('\r') && app.read(cx, move |a, _| !a.sub.opening.contains_key(&tab))
+        });
+        assert_eq!(typed(tab), "12\t\r");
+    }
+
     /// Until the terminal was read, not even "Deny" goes out. A closed card is read too: its notification can deny.
     #[gpui_kit::test]
     fn no_key_goes_out_before_the_terminal_was_read(cx: &mut TestAppContext) {
@@ -3301,6 +3342,28 @@ pub(in crate::app) mod ui_tests {
                 test_ui::wait_until(cx, app.window, |_| typed(tab) == keys);
                 assert_eq!(answer(&rx), "keys");
             }
+        }
+
+        /// The answer waits while cozzle opens a subagent there, however long that takes, and is not lost.
+        #[cfg(unix)]
+        #[gpui_kit::test]
+        fn a_request_is_answered_after_a_subagent_was_opened(cx: &mut TestAppContext) {
+            let test = concat!(module_path!(), "::a_request_is_answered_after_a_subagent_was_opened");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-opening");
+            let (app, tab) = open(cx, &repo);
+            let _claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            app.act(cx, move |a, _, _| _ = a.sub.opening.insert(tab, Default::default()));
+            set_test_prompt(tab);
+            let rx = decided(&app, cx, tab, &bash("print 1", false));
+            for _ in 0..2 {
+                tick(&app, cx, MODE_WAIT);
+                assert!(app.read(cx, |a, _| a.asks[0].is_by_mode()) && rx.is_empty() && typed(tab).is_empty());
+            }
+            app.act(cx, |a, _, _| a.sub.opening.clear());
+            tick(&app, cx, PROMPT_UP);
+            test_ui::wait_until(cx, app.window, |_| typed(tab) == "1");
+            assert_eq!(answer(&rx), "keys");
         }
 
         /// The key would land in the prompt of that request, whoever has to answer it.
