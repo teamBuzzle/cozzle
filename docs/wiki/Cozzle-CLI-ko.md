@@ -95,6 +95,7 @@ cozzle tab reload <id>                  # 편집 탭: 파일 다시 읽기, 브�
 cozzle tab move <id> [--sub <이름>|--no-sub] [--pane N] [--index N]  # 하위 워크스페이스에 넣거나 빼기, N번 칸으로, 탭 목록 N번째로
 cozzle tab select <id>                  # `tab focus`도 같습니다
 cozzle tab close <id>
+cozzle tab close-finished <id>   # 그 탭 에이전트의 끝난 팀원 닫기
 cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으로
 ```
 
@@ -106,6 +107,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
 - 브라우저 탭: `browser` 명령은 `--tab <id>`를 받아요. `tab reload`, `tab status`(`url` 포함), `tab move`, `tab select`, `tab close`도 돼요.
 - `tab close`는 사용자에게 묻지 않아요. 닫기 확인은 사용자가 직접 닫는 탭에만 떠요. 프로그램이 도는 탭은 에이전트가 직접 연 탭이거나 사용자가 **이 탭에서 허용**을 고른 탭일 때만 닫을 수 있어요. 아니면 명령이 실패하고 그 프로그램 이름을 알려 줘요. 리더 탭과 함께 닫히는 팀원 탭도 같아요. `workspace close`, `worktree merge`(`--close-others` 포함), `worktree remove`가 닫을 탭도 모두 같은 규칙으로 먼저 확인해요. 하나라도 거절되면 아무것도 바뀌지 않아요. worktree 명령은 폴더를 지우기 바로 전에 다시 확인해요. 그사이 프로그램이 시작됐거나 글을 입력한 폴더는 남겨요. 이때 `worktree remove`는 실패해요. `worktree merge`는 이미 병합한 뒤라서 그 이유를 알리며 실패하고, `--close-others`를 주면 `left_open`에 그 worktree를 적어요. `worktree merge`와 `worktree remove`는 닫을 편집 탭에 저장하지 않은 편집이 있으면 `--yes`를 줘도 거절해요. `workspace close`는 대신 저장할지 묻는 창을 띄워요. 에이전트가 띄운 다른 에이전트가 연 탭은 처음 띄운 에이전트가 연 탭으로 쳐요. 프롬프트에서 기다리는 그 탭의 원래 셸만 쉬는 것으로 봐요. 스크립트를 돌리는 셸은 프로그램으로 봐요. Windows에서는 cozzle이 이를 가려내지 못해서, 에이전트가 열지 않은 탭은 늘 프로그램이 도는 것으로 봐요. 셸과 그 안의 프로그램도 끝나요([터미널](Terminal-ko.md)).
+- `tab close-finished <id|self>`는 그 탭 에이전트의 [팀원 탭](AI-Agents-ko.md#cozzle-탭의-팀원) 가운데 **완료**인 것만 닫고, 닫은 탭 id를 `closed`로 답해요. 일하거나, 답을 기다리거나, 실패했거나, 상태를 알 수 없는 팀원과 리더 탭은 그대로 둬요. 에이전트가 열지 않은 탭에 대한 `tab close` 규칙도 똑같이 적용돼요.
 - 명령을 부른 탭(`self`나 그 id)에 에이전트 같은 프로그램이 돌고 있으면 `tab close`를 거절해요. 에이전트가 실수로 자기 세션을 끝내지 않게 해요. 셸 프롬프트에서는 닫혀요(Windows 제외).
 - `tab new`는 탭 id를 `id:`와 `tab:`으로 출력해요. `browser open`은 `tab:`으로 출력해요.
 
@@ -169,7 +171,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요. `sub`는 탭의 하위 워크스페이스 이름이고, 없으면 null이에요. 하위 워크스페이스가 하나라도 있을 때만 나와요.
+`tab list`·`status`의 탭 항목: `id`, `workspace`(1부터), `kind`(terminal·browser·graph·editor·subagent), `title`, `cwd`, `active`, `visible`. `visible`은 `main`(사용자가 입력하는 칸에 보임), `split`(다른 칸에 보임), `hidden` 중 하나예요. `pane`은 읽는 순서의 칸 번호(1부터)이고, 나누지 않았으면 null이에요. `owner`는 `cozzle`로 그 탭을 마지막으로 열거나 다룬 에이전트 터미널 탭의 id이고, 없으면 null이에요. `sub`는 탭의 하위 워크스페이스 이름이고, 없으면 null이에요. 하위 워크스페이스가 하나라도 있을 때만 나와요. `lead`는 팀원 탭이면 그 팀을 이끄는 에이전트의 탭 id이고, 아니면 null이에요. 팀원 탭이 열려 있을 때만 나와요.
 
 ## 워크스페이스
 
@@ -434,7 +436,7 @@ cozzle open <파일> [--line N] [--focus]
 ## 에이전트
 
 ```
-cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # 그 탭의 에이전트(Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode)가 띄운 서브에이전트: id, name, kind, state(running, waiting, done, failed, cancelled, unknown), elapsed, parent. cozzle 탭에서 도는 팀원은 elapsed와 parent 대신 tab이 나와요
 cozzle agents --sub <이름>  # 하위 워크스페이스의 탭에서 도는 에이전트: tab, title, agent, state(working, waiting, idle)
 cozzle agent list           # 패널 탭과 같은, 여기서 찾은 에이전트: agent, running, last_session(유닉스 초)
 cozzle agent config [에이전트] # 이 워크스페이스에서 에이전트가 읽는 구성. 찾은 것 모두, 또는 ID로 하나만

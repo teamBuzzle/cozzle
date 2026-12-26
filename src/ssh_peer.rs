@@ -169,11 +169,11 @@ pub fn exe(pid: u32) -> Option<PathBuf> {
 
 /// An open process. While it is open, Windows gives its number to no other process.
 #[cfg(windows)]
-struct Open(windows_sys::Win32::Foundation::HANDLE);
+pub struct Open(pub windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl Open {
-    fn new(pid: u32) -> Option<Self> {
+    pub fn new(pid: u32) -> Option<Self> {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
         // SAFETY: plain values; the handle is checked here and closed in `drop`.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };

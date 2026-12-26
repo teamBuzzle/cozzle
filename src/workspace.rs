@@ -206,6 +206,11 @@ impl Tab {
         in_remote || self.ssh.is_some()
     }
 
+    /// The lead of the agent team this terminal is a teammate in. A pop-up over a page has a `leader` too.
+    pub fn team_lead(&self) -> Option<usize> {
+        self.leader.filter(|_| self.kind == TabKind::Shell)
+    }
+
     /// 다음에 만들 탭의 id. 이보다 작은 id는 모두 이미 만든 탭이다.
     pub fn next_id() -> usize {
         NEXT_TAB_ID.load(std::sync::atomic::Ordering::Relaxed)

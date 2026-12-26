@@ -458,7 +458,9 @@ impl CozzleApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+        let sender = request.sender;
+        let run = || crate::ssh_auth::in_command(|| self.run_command(request, reply, window, cx));
+        super::approval::sent_by(sender, run);
         // A tab it opened gets its place while the calling tab is still known.
         self.sync_split();
         self.calling_tab = None;
@@ -684,7 +686,8 @@ impl CozzleApp {
             // Only the proved tab counts: the answer may be typed into it.
             Some("ask") => {
                 let tab = self.caller_id(me);
-                if self.receive_outside_ask(request.args.get(1).map(String::as_str), tab, reply.clone(), cx) {
+                let ask = request.args.get(1).map(String::as_str);
+                if self.receive_outside_ask(ask, tab, request.sender, reply.clone(), cx) {
                     Answer::Later
                 } else {
                     Answer::Now(Err("ask <json>".into()))
@@ -719,7 +722,7 @@ impl CozzleApp {
                     }
                     if input["hook_event_name"] == "PermissionRequest" {
                         let ask = crate::agent_ask::summarize(&input, false).map(|a| a.to_json().to_string());
-                        if self.receive_outside_ask(ask.as_deref(), Some(tab), reply.clone(), cx) {
+                        if self.receive_outside_ask(ask.as_deref(), Some(tab), None, reply.clone(), cx) {
                             Answer::Later
                         } else {
                             Answer::Now(Ok(Value::Null))
@@ -829,6 +832,10 @@ impl CozzleApp {
         });
         if self.has_subs() {
             row["sub"] = json!(tab.sub);
+        }
+        // Like `sub`: a column only while there are teammates.
+        if self.workspaces.iter().flat_map(|ws| &ws.tabs).any(|tab| tab.team_lead().is_some()) {
+            row["lead"] = json!(tab.team_lead());
         }
         row
     }
@@ -956,7 +963,7 @@ impl CozzleApp {
 
     /// Whether a command may end what runs in tab (w, t): only in tabs `me`, the proven caller, opened or
     /// may type into, and never in its own tab. Every command that closes tabs checks all of them first.
-    fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
+    pub(super) fn check_end(&self, me: Option<(usize, usize)>, w: usize, t: usize, cx: &App) -> Result<(), String> {
         let own = me == Some((w, t));
         let Some(program) = self.program_in_front(w, t, own, cx) else {
             return Ok(());
@@ -1122,6 +1129,13 @@ impl CozzleApp {
                 self.close_tabs_now(w, |_, tab| tab == id, cx);
                 Ok(Value::Null)
             }),
+            Some("close-finished") => match self.resolve_tab(args, 2, caller) {
+                Ok((w, t)) => {
+                    let lead = self.workspaces[w].tabs[t].id;
+                    return self.close_finished_teammates(lead, Some((me, reply.clone())), window, cx);
+                }
+                Err(error) => Err(error),
+            },
             Some("split") => match (args.word(2), check_direction(args)) {
                 (_, Err(error)) => Err(error),
                 (None, _) => Err("tab split <id>".into()),
@@ -1303,8 +1317,7 @@ impl CozzleApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let name = format!("{id}-{nanos}.sh");
-        let script = format!("rm -f -- \"$0\"\n{command}\n");
-        crate::agent_state::write_private(&dir, &name, script.as_bytes());
+        crate::agent_state::write_private(&dir, &name, team_script(command).as_bytes());
         let path = dir.join(&name);
         if !path.is_file() {
             return Err("팀원 명령 파일을 쓰지 못했습니다".into());
@@ -3562,6 +3575,15 @@ async fn stitch_page(
     result?;
     let path = crate::page_shot::stitch(&parts, total * zoom)?;
     Ok((path, height > MAX_SHOT_HEIGHT))
+}
+
+/// The script that runs a teammate's command. The command has to end up as the terminal's foreground process,
+/// which is how cozzle knows the agent in a tab, so no shell may stay in front of it. Whether a shell runs the
+/// last command of `cd … && env … claude …` in its own place differs (bash 3.2 on macOS and dash on Ubuntu do
+/// not), so `env` is a function here that replaces the shell. Nothing may follow it in the command.
+fn team_script(command: &str) -> String {
+    let command = format!("env() {{ exec env \"$@\"; }}; {command}");
+    format!("rm -f -- \"$0\"\nexec /bin/sh -c {}\n", crate::sessions::shell_quote(&command))
 }
 
 /// A team command acts only when the proven caller belongs to the target's team. An unproven

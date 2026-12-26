@@ -18,6 +18,13 @@ pub fn set_root(tab: usize, pid: Option<u32>) {
     };
 }
 
+/// Every tab with the process its terminal started. Tabs whose terminal runs inside the app are not among them.
+#[cfg(windows)]
+pub fn roots() -> Vec<(usize, u32)> {
+    let roots = ROOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    roots.iter().flatten().map(|(tab, pid)| (*tab, *pid)).collect()
+}
+
 /// Whether the shell tab `tab` started with is in front, or a `cozzle` command run right from it. `front` can
 /// be old, and a program can share the shell's process group, so the terminal is asked again. What is
 /// unknown counts as no, so this is never true on Windows, which does not tell a program's arguments.

@@ -33,6 +33,7 @@ cozzle은 `main`에 올라오는 커밋, 풀 리퀘스트, 매주 한 번 macOS�
 | 관리 정책과 감사 기록 | ✓ | ✓ | ✓ | 구성 프로필, `/etc/cozzle/policy.json`(root 소유), `HKLM\Software\Policies\Buzzle\cozzle` |
 | **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를, `.deb`·`.rpm`으로 설치했으면 릴리스 페이지를 열어요 |
 | 로그인 정보 저장 | ✓ | ✓ | ✓ | macOS는 키체인, 그 밖에는 암호화한 보관함을 써요. 그곳의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문이에요. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요[^vault] |
+| 권한 확인 없이 도는 에이전트는 바로 허용 | ✓ | ✓ | 일부 | Windows에서는 Claude Code의 `cozzle` 명령과, 요청이 cozzle에 온 백그라운드 서브 에이전트만 돼요. [AI 에이전트](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기)를 보세요 |
 | 에이전트 작업 중 잠자기 막기 | ✓ | ✓ | ✓ | `caffeinate`, `systemd-inhibit`, `SetThreadExecutionState` |
 | 휴지통으로 지우기 | ✓ | ✓ | ✓ | 휴지통, `gio trash`, 휴지통(Recycle Bin) |
 | 동영상 재생 | ✓ | ✓ | ✓ | 시스템 웹뷰가 재생해서 되는 형식이 서로 달라요. [동영상 재생하기](File-Editor-ko.md#동영상-재생하기)를 보세요. Linux와 Windows에서는 재생 화면을 손으로 확인하지 못했어요 |

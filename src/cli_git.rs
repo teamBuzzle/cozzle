@@ -1280,7 +1280,7 @@ mod ui_tests {
             let args = line.split(' ').map(str::to_owned).collect();
             app.act(cx, |a, window, cx| {
                 let tab_key = Some(a.workspaces[0].tabs[0].input_key.clone());
-                let request = crate::ipc::Request { args, tab: Some(tab), term: None, secret: None, scope: None, tab_key };
+                let request = crate::ipc::Request { args, tab: Some(tab), term: None, secret: None, scope: None, tab_key, sender: None };
                 // Only while the command starts: the window would ask the server for its files.
                 let own = std::mem::replace(&mut a.workspaces[0].root, root.clone());
                 let ((), programs) = crate::background::programs_of(|| a.handle_command(request, tx, window, cx));

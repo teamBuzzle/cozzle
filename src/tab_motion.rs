@@ -567,13 +567,12 @@ impl Motion {
 impl CozzleApp {
     /// How high each tab is in one list of the sidebar, with its subagent rows and the gap after it.
     /// `sub` picks the list: a sub-workspace, or the tabs directly in the workspace.
-    pub(super) fn sidebar_sizes(&self, workspace: usize, sub: Option<&str>) -> Vec<f32> {
-        self.workspaces[workspace]
-            .tabs
-            .iter()
-            .filter(|tab| tab.sub.as_deref() == sub)
-            .map(|tab| {
-                let rows = self.subagent_row_count(tab.id) as f32;
+    pub(super) fn sidebar_sizes(&self, workspace: usize, sub: Option<&str>, cx: &App) -> Vec<f32> {
+        let ws = &self.workspaces[workspace];
+        ws.rows(sub)
+            .into_iter()
+            .map(|t| {
+                let rows = self.subagent_row_count(ws.tabs[t].id, cx) as f32;
                 ROW_HEIGHT + rows * (subagent_view::SUB_ROW_HEIGHT + 1.) + 1.
             })
             .collect()
@@ -1001,7 +1000,7 @@ mod ui_tests {
     fn sidebar_rows_grow_with_subagent_rows(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("motion-sizes");
         let (app, _) = three_tabs(cx, &repo);
-        let sizes = app.read(cx, |a, _| a.sidebar_sizes(0, None));
+        let sizes = app.read(cx, |a, cx| a.sidebar_sizes(0, None, cx));
         assert_eq!(sizes.len(), 3);
         assert!(sizes.iter().all(|s| *s == sizes[0]), "no subagents: equal rows {sizes:?}");
     }

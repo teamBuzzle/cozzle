@@ -311,6 +311,7 @@ impl CozzleApp {
         reply: crate::ipc::Reply,
         cx: &mut Context<Self>,
     ) {
+        let sender = super::approval::Caller::now(Some(tab)).sender();
         cx.spawn(async move |this, cx| {
             let (at, asked_for) = (root.clone(), id.clone());
             let find = async move { cp::list(&at).into_iter().find(|c| c.id == asked_for) };
@@ -344,7 +345,7 @@ impl CozzleApp {
                     let asking = reply.clone();
                     // The agent could write the files back from its own shell.
                     let approval = Approval { kind: "cozzle-checkpoint:", title, lines, shell: true };
-                    this.ask_user(approval, Some(tab), move || !asking.is_closed(), cx)
+                    this.ask_user_for(approval, Some(tab), sender, move || !asking.is_closed(), cx)
                 });
                 let Ok(decision) = decision else { return };
                 match decision.await {

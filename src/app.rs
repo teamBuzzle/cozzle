@@ -334,6 +334,8 @@ pub struct CozzleApp {
     started_ms: u64,
     /// Tabs whose last Busy came from a hook or OSC 7501 report, not only from output.
     busy_reported: std::collections::HashSet<usize>,
+    /// Teammate tabs of agent teams, by tab id: whether each has finished (`teammate_state`).
+    team_turns: std::collections::HashMap<usize, crate::agent_state::TeamTurn>,
     /// 창이 앞에 있는지. 앞에 있고 탭이 보이면 그 탭의 알림은 울리지 않고 읽음으로 둔다.
     window_active: bool,
     /// 지금 기다림을 사용자가 이미 본 탭. 대기 테두리를 지운다. 기다림이 끝나면 뺀다.
@@ -881,6 +883,7 @@ impl CozzleApp {
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
             busy_reported: Default::default(),
+            team_turns: Default::default(),
             started_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
@@ -2252,24 +2255,7 @@ impl CozzleApp {
                                 let claude = pid.filter(|_| deep);
                                 let disowned = claude.is_some_and(crate::subagents::disowned);
                                 let pid = pid.filter(|_| !disowned);
-                                let mut report =
-                                    pid.map(crate::agent_state::read).unwrap_or_default();
-                                if pid.is_none()
-                                    && let Some(contained) = crate::container::state_report(tab)
-                                {
-                                    report = contained;
-                                }
-                                // A state the agent reported with OSC 7501 comes before hooks and session files.
-                                if status
-                                    && !disowned
-                                    && let Some(state) = crate::pty_client::program_status(tab)
-                                        .and_then(|(s, k)| {
-                                            crate::agent_state::from_program_status(&s, k.as_deref())
-                                        })
-                                {
-                                    report.state = Some(state);
-                                    report.exact = true;
-                                }
+                                let report = agent_report(tab, pid, status && !disowned);
                                 let branch = cwd.and_then(|d| crate::workspace::head_branch(&d));
                                 ((tab, report, teammate, deep, disowned), (tab, branch))
                             })
@@ -2370,6 +2356,15 @@ impl CozzleApp {
             read.iter().filter(|r| !r.3).map(|r| r.0).collect();
         self.attention.retain(|tab, _| others.contains(tab));
         self.busy_reported.retain(|tab| tabs.contains(tab));
+        let turns_before = std::mem::take(&mut self.team_turns);
+        for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs).filter(|tab| tab.team_lead().is_some()) {
+            let mut turn = turns_before.get(&tab.id).copied().unwrap_or_default();
+            match read.iter().find(|r| r.0 == tab.id) {
+                Some((_, report, ..)) => turn.step(report, false),
+                None => turn.step(&Default::default(), self.at_shell(tab.id, cx)),
+            }
+            self.team_turns.insert(tab.id, turn);
+        }
         for (tab, report, teammate, deep, disowned) in read {
             // An older Claude Code on a session a newer process owns: that session's events belong
             // to the owner's tab, so this tab shows no state, finished turn or terminal notification.
@@ -2431,6 +2426,8 @@ impl CozzleApp {
                 && self.agent_states.contains_key(&tab)
                 && (self.busy_reported.contains(&tab) || unreported)
                 && !self.tab_shown(tab)
+                // Its row under the lead says so, and its turn is not news (`turn_is_news`).
+                && !teammate
             {
                 self.agent_done.insert(tab);
             }
@@ -2477,6 +2474,7 @@ impl CozzleApp {
             }
         }
         let changed = before != self.agent_done
+            || turns_before != self.team_turns
             || next.len() != self.agent_states.len()
             || next
                 .iter()
@@ -3615,7 +3613,7 @@ impl CozzleApp {
         let id = tab.id;
         let cwd = tab.cwd.clone();
         // "Others" and "to the right" are the tabs the user sees next to it: those of its sub-workspace.
-        let mates = self.workspaces[workspace].section(tab.sub.as_deref());
+        let mates = self.workspaces[workspace].order_in(place, tab.sub.as_deref());
         let place_among = mates.iter().position(|&t| t == index).unwrap_or(0);
         let mut entries = self.tab_agent_entries(workspace, index, cx);
         entries.extend([
@@ -3665,8 +3663,10 @@ impl CozzleApp {
                 tr("app.tab.close_right"),
                 move |this: &mut Self, window, cx| {
                     if let Some((w, t)) = this.find_tab(id) {
-                        let mates = this.workspaces[w].section(this.workspaces[w].tabs[t].sub.as_deref());
-                        this.close_tabs(w, |i, _| i > t && mates.contains(&i), cx);
+                        let mut mates = this.workspaces[w].order_in(place, this.workspaces[w].tabs[t].sub.as_deref());
+                        let after = mates.iter().position(|&i| i == t).map_or(mates.len(), |at| at + 1);
+                        mates.drain(..after);
+                        this.close_tabs(w, |i, _| mates.contains(&i), cx);
                         this.focus_active(window, cx);
                     }
                 },
@@ -6392,6 +6392,27 @@ fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> AnimationElement
     })
 }
 
+/// What the agent `pid` in terminal tab `tab` says about its state now. Reads files. `status`: it reports its
+/// state with OSC 7501.
+fn agent_report(tab: usize, pid: Option<u32>, status: bool) -> crate::agent_state::Report {
+    let mut report = pid.map(crate::agent_state::read).unwrap_or_default();
+    if pid.is_none()
+        && let Some(contained) = crate::container::state_report(tab)
+    {
+        report = contained;
+    }
+    // A state the agent reported with OSC 7501 comes before hooks and session files.
+    if status
+        && let Some((word, kind)) = crate::pty_client::program_status(tab)
+        && let Some(state) = crate::agent_state::from_program_status(&word, kind.as_deref())
+    {
+        report.failed = word == "error";
+        report.state = Some(state);
+        report.exact = true;
+    }
+    report
+}
+
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
 fn unread_badge(n: usize) -> Div {
     div()
@@ -7573,12 +7594,13 @@ impl CozzleApp {
             .flex_col()
             .gap(px(1.))
             .when_some(fold, |d, amount| {
-                let shown = || ws.tabs.iter().filter(|t| ws.is_unfolded(t));
+                let is_row = |t: &&crate::workspace::Tab| ws.is_unfolded(t) && ws.team_lead(t).is_none();
+                let shown = || ws.tabs.iter().filter(is_row);
                 let mut rows = shown().count() + ws.subs.len() + 1;
                 if self.new_tab_menu == Some(index) {
                     rows += TabKind::ALL.len();
                 }
-                let subs = shown().map(|t| self.subagent_row_count(t.id)).sum();
+                let subs = shown().map(|t| self.subagent_row_count(t.id, cx)).sum();
                 d.max_h(px(ROW_HEIGHT + fold_height(rows, subs) * amount))
                     .overflow_hidden()
             })
@@ -7599,7 +7621,7 @@ impl CozzleApp {
     /// The tabs of a workspace that are in the sub-workspace `sub`, or directly in the workspace.
     fn render_tab_list(&self, index: usize, sub: Option<&str>, cx: &Context<Self>) -> Div {
         let ws = &self.workspaces[index];
-        let section = ws.section(sub);
+        let section = ws.rows(sub);
         let name = sub.map(str::to_owned);
         let ids: Vec<usize> = section.iter().map(|&t| ws.tabs[t].id).collect();
         let blocks: Vec<Div> = section
@@ -7738,7 +7760,7 @@ impl CozzleApp {
                     .children(subs)
             })
             .collect();
-        let sizes = self.sidebar_sizes(index, sub);
+        let sizes = self.sidebar_sizes(index, sub, cx);
         let offsets = self
             .motion
             .offsets(RenamePlace::Sidebar, index, &ids, &sizes);
@@ -7754,7 +7776,7 @@ impl CozzleApp {
                     if this.sub_of(event.drag(cx).id) != name.as_deref() {
                         return;
                     }
-                    let sizes = this.sidebar_sizes(index, name.as_deref());
+                    let sizes = this.sidebar_sizes(index, name.as_deref(), cx);
                     let list = tab_motion::List {
                         place: RenamePlace::Sidebar,
                         pane: 0,

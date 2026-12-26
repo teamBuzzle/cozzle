@@ -42,6 +42,8 @@ pub struct Request {
     pub scope: Option<usize>,
     /// The sending shell's `COZZLE_TAB_KEY`, checked against the tab's `input_key` (`key_matches`).
     pub tab_key: Option<String>,
+    /// The agent that sent it, told by the system. Only on Windows (`agent_sender`).
+    pub sender: Option<crate::agent_sender::Sender>,
 }
 
 /// Whether `sent` is the tab's input key. An empty key never matches.
@@ -353,7 +355,12 @@ fn serve(
     zeroize::Zeroize::zeroize(&mut line);
     let response = match parsed {
         Err(error) => Err(error),
-        Ok(request) => {
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        Ok(mut request) => {
+            #[cfg(windows)]
+            {
+                request.sender = crate::agent_sender::of(&stream);
+            }
             let (reply, answer) = smol::channel::bounded(1);
             if sender.send_blocking((request, reply)).is_err() {
                 Err("cozzle이 닫혔습니다".to_owned())
@@ -512,6 +519,7 @@ fn parse(line: &str, expected: &str) -> Result<Request, String> {
         secret,
         scope,
         tab_key,
+        sender: None,
     })
 }
 

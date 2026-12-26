@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s} s",
   "agent.state.busy": "En cours",
   "agent.state.waiting": "En attente de saisie",
+  "agent.subagent.close_finished": "Fermer les coéquipiers qui ont terminé ({n})",
   "agent.subagent.close_log": "Fermer l’onglet du journal",
   "agent.subagent.done": "Terminé",
   "agent.subagent.empty_result": "(résultat vide)",

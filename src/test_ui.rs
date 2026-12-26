@@ -393,6 +393,7 @@ impl AppWindow {
             secret: None,
             scope: None,
             tab_key,
+            sender: tab.and_then(sender),
         };
         let has_waited = self.act(cx, |a, window, cx| {
             let ((), programs) = crate::background::programs_of(|| a.handle_command(request, tx, window, cx));
@@ -533,6 +534,13 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     });
     fake(tab, |io| io.foreground = foreground);
     shell_says(tab, " ");
+}
+
+/// The agent in front of the fake shell of tab `tab`, as the system names it for what comes from there on Windows.
+pub(crate) fn sender(tab: usize) -> Option<crate::agent_sender::Sender> {
+    let front = fake(tab, |io| io.foreground.clone()).filter(|_| cfg!(windows))?;
+    let agent = crate::agent_cli::detect(front.name(), front.argv())?;
+    Some(crate::agent_sender::Sender { tab, agent: (agent.id, front.pid()) })
 }
 
 /// Like `shell_runs`, for a program whose folder matters.

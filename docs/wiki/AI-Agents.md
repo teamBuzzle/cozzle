@@ -83,7 +83,7 @@ The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBu
 
 ## Subagents
 
-Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Codex starts with `spawn_agent`, and the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode appear in the left sidebar, below the terminal tab that started them. Agent team teammates that run in tmux panes appear in the same list.[^subagents]
+Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Codex starts with `spawn_agent`, and the subagents of Gemini CLI, Qwen Code, GitHub Copilot CLI and OpenCode appear in the left sidebar, below the terminal tab that started them. Agent team teammates appear in the same list, whether they run in [cozzle tabs](#teammates-in-cozzle-tabs) or in tmux panes.[^subagents]
 
 - Each row shows the name (the Agent tool's `description`, the teammate name, or for Codex the agent's nickname, else the first line of its task) after a mark for its state (below); the state has no word on the row, so the name keeps the room. The tooltip shows the type (the Agent tool's agent type or the Codex role), what the state means, how long it took and how long ago it ended.
 - A subagent that another subagent started sits right below its parent, indented one step per level (up to 3). When the parent row is hidden because it finished, the child moves left. The list shows working and waiting subagents, the others for 5 minutes after their last activity, and those with an open log tab.
@@ -120,8 +120,29 @@ A subagent runs inside its agent's process and has no terminal of its own. Its v
 A cozzle terminal outside a real tmux tells programs that they run in tmux (`TMUX=cozzle,…`, `TMUX_PANE=%<tab>`), so Claude Code agent teams (`teammateMode` `auto` or `tmux`) open each teammate as a terminal tab instead of a tmux pane. The `tmux` in cozzle's command folder handles only the pane commands Claude Code uses (`split-window`, `respawn-pane`, `send-keys`, `select-pane -T`, `kill-pane`, `display-message`, `list-panes`; layout and color commands succeed without doing anything) and passes everything else, such as `tmux` or `tmux attach` that you type, to the real tmux.
 
 - A teammate tab opens in a pane beside its lead's pane, and later teammates of the same lead stack below it. The pane you type in stays focused. Click the tab to type in it.
+- In the sidebar, a teammate has no tab row of its own. It is a row in the list under its lead's tab, with its own subagents indented below it.
 - Teammate tabs are not saved in the session, and closing the lead's tab closes them. Only teammates may be changed or closed this way.
 - Programs that see `TMUX` wrap notifications, titles and clipboard writes in tmux passthrough; the terminal host unwraps them, so they work as before. 24-bit color stays on (`CLAUDE_CODE_TMUX_TRUECOLOR=1`).
+
+The mark in front of the name shows the state:
+
+| State | Mark | When |
+|---|---|---|
+| **Working** | blue spinning ring | It works, or one of its subagents or background commands still does |
+| **Needs Input** | yellow raised hand | It waits for your answer |
+| **Done** | gray check | It has worked and now waits for new instructions, or its Claude Code has quit |
+| **Failed** | red circled cross | It stopped on an error, such as a rate limit |
+| **Unknown** | gray question mark | It has only just started, or cozzle can't tell whether it still works |
+
+| To do this | Do this |
+|---|---|
+| Show a teammate's terminal | Click its row, or go through the tabs with the next and previous tab shortcuts. They follow the order of the sidebar |
+| Move it to another pane | Drag its row onto the pane |
+| Rename it, close it, copy its tab ID | Right-click its row. It has the menu of a tab |
+| Hide the rows | Click the list header. The teammates keep running, and the header still shows a raised hand when one waits for you and the number of unread notifications |
+| Close every finished teammate | Click the list button at the right end of the list header. It shows only while a teammate is **Done** |
+
+The list button doesn't ask first, because finished teammates have no work running. cozzle reads each state again right before it closes the tab, so a teammate that has just got new instructions stays open. One that failed stays open too. Agents do the same with `cozzle tab close-finished <lead's tab ID>`.
 
 ### Pictures in Claude Code
 
@@ -203,7 +224,7 @@ Claude Code still asks about some tools in that mode, for example about a Bash c
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
 | A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only for these words in the text of the command: this guards against accidents and is no security boundary |
+| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes. On Windows also one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only for these words in the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |
@@ -216,7 +237,19 @@ cozzle checks the mode of the agent in front of the terminal that sent the comma
 | Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is `bypassPermissions`. When cozzle can't read that log or finds no mode in it, you get the card. Claude Code's own requests say when you left the mode (Shift+Tab), so you get the card for new ones right after the switch. A request that already waited and `cozzle` commands can still pass until Claude Code writes the new mode to the log, for example with your next prompt. A session started with `--allow-dangerously-skip-permissions` always gets the card. So does a session whose Bash sandbox (`sandbox.enabled`) is on in any of its settings, or whose settings cozzle can't read |
 | Codex | Its latest turn in the session record has no approvals and no sandbox (`danger-full-access`) |
 
-On Windows, cozzle can't read how Claude Code was started. Its commands and requests always get the card there.
+On Windows, this works for Claude Code's `cozzle` commands and for requests of its background subagents that reach cozzle. Claude Code's own requests, also those of its subagents, reach cozzle only when you started it with the [`claude` shell function](#what-cozzle-adds). Command Prompt, PowerShell and a shell set as `bash.exe` don't have that function, so Claude Code asks in the terminal there.
+
+cozzle can't see on Windows which program is in front of a terminal. It checks the agent that sent the command or request instead, so requests of a Claude Code that you sent to the background are allowed at once too.
+
+These always get the card on Windows:
+
+| What asks on Windows | Why |
+|---|---|
+| Claude Code with a prompt in the terminal, when its request reaches cozzle | The Windows console doesn't let Claude Code tell cozzle when its prompt is up |
+| Codex | cozzle can't find its session record there |
+| Claude Code in a terminal where another Claude Code or Codex runs too | cozzle can't tell which one is in front |
+| Claude Code that npm's script started in Git Bash | The script cuts the link between Claude Code and the terminal |
+| Any agent with `persistentTerminals` off | cozzle doesn't know the terminal's shell |
 
 After you leave that mode (for example with Shift+Tab in Claude Code), commands and requests ask again. A workspace settings file can only turn this setting off. An organization turns it off together with **Run without permission prompts** ([For organizations](For-Organizations.md)).
 
@@ -242,7 +275,7 @@ When an agent runs `cozzle notify "title" "body"`, the notification goes to the 
 
 When Claude Code asks for a permission, a question (`AskUserQuestion`) or a plan approval, cozzle gets it at once from a `PermissionRequest` hook, about 6 seconds before Claude Code's own notification, and shows a card at the bottom right while you are not looking at that terminal. Its header says which workspace and tab asked. A permission shows everything the tool receives, such as the whole command, or the file and its change. When it is taller than the card, **Allow** works only after you scroll to its end; a question shows its options once, as rows with their descriptions; more requests wait behind it, oldest first, and are also listed in **Needs You** at the top of [Notifications](Side-Panels.md#notifications). The operating system notification has a **Deny** button only, and shows the tool with its command, file or host, never file contents or other arguments; click it to open cozzle and answer there.[^cli]
 
-- While Claude Code runs without permission prompts, cozzle answers most of its requests for you and shows no card. [Skip cozzle's cards in that mode](#skip-cozzles-cards-in-that-mode) lists the ones that still wait for you. For a prompt in the terminal, cozzle types the answer about a second after the prompt comes up. You get the card when Claude Code reports no prompt within 5 seconds. While another request in that terminal waits for you, the 5 seconds don't start. Versions before 2.1.295 never report a prompt.
+- While Claude Code runs without permission prompts, cozzle answers most of its requests for you and shows no card. [Skip cozzle's cards in that mode](#skip-cozzles-cards-in-that-mode) lists the ones that still wait for you. For a prompt in the terminal, cozzle types the answer about a second after the prompt comes up. You get the card when Claude Code reports no prompt within 5 seconds, and right away on Windows. While another request in that terminal waits for you, the 5 seconds don't start. Versions before 2.1.295 never report a prompt.
 - **Allow**, **Allow for Session** (when Claude Code offers a rule), **Deny**, or an option row. In a multiple-choice question the rows toggle a check and **Submit** sends the checked ones. After clicking the card, `1`–`9` pick (or toggle) an option, `↑` `↓` move, `Space` toggles and `Enter` picks or submits. cozzle answers by typing in that terminal, one key every 0.15 seconds: `1`, `2`, `Esc`, or the option numbers. Claude Code ignores a hook's answer while its own prompt is shown. Questions with several parts, options without a number (10 or more) and a request behind an older prompt in the same terminal list the options in the card and offer only **Go to Terminal**.
 - **Go to Terminal** shows the tab that asked, switching workspace if needed. **×** (or `Esc` after clicking the card) hides the card without answering; Claude Code keeps waiting in its terminal and the request stays in **Needs You**.
 - The card and the update card stack in one column at the bottom right, requests on top, so they never overlap. In a low window the update card waits until you have answered. On Windows the update card lies at the bottom of the left sidebar when that is open and at least as wide as at the start, because a web page is hidden while a card lies over its place.

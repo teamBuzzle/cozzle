@@ -481,7 +481,7 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             let allows = cx.background_spawn(async move { crate::agent_mode::allows(front.0, front.1, &asked) }).await;
             this.update(cx, |this, cx| {
-                let is_same = tab.and_then(|id| this.agent_to_check(id, cx)) == Some(front);
+                let is_same = tab.is_some_and(|id| this.may_mode_answer(id) && this.is_still_there(id, front, cx));
                 // Unless it ended, its prompt went or the user got it meanwhile.
                 let Some(pending) = this.asks.iter_mut().find(|a| a.seq == seq && a.by_mode == state) else {
                     return;
@@ -827,6 +827,8 @@ impl CozzleApp {
         let key = gone_key(gone.tab, &gone.ask.key);
         let (root, tab, detail) = audit;
         let agent = tab.filter(|_| by_mode).and_then(|id| self.agent_in_front(id, cx)).map(|(agent, _)| agent);
+        // A tab on Windows does not know its agent. Only the mode of Claude Code answers (`agent_mode::allows`).
+        let agent = agent.or((by_mode && cfg!(windows)).then_some(crate::agent_cli::CLAUDE));
         crate::audit::record(root.as_deref(), tab, crate::audit::actor(agent), "permission.answer", detail);
         if by_mode && let Some(tab) = tab {
             // The next prompt comes up after this one. A background request had none.
@@ -2504,12 +2506,14 @@ mod ui_tests {
     }
 
     /// Requests that the mode of the agent answers (`ByMode`).
-    #[cfg(unix)]
     mod by_mode {
         use std::path::Path;
 
-        use super::super::{ByMode, Duration, MODE_WAIT, PROMPT_UP};
+        use super::super::ByMode;
+        #[cfg(unix)]
+        use super::super::{Duration, MODE_WAIT, PROMPT_UP};
         use super::*;
+        #[cfg(unix)]
         use crate::pty_client::{set_test_prompt, set_test_status};
 
         const SKIPS: &str = "--dangerously-skip-permissions";
@@ -2528,9 +2532,10 @@ mod ui_tests {
         impl Claude {
             /// Started with `flag`, in `mode` since. `home` is the test's own (`test_home`).
             fn start(app: &AppWindow, cx: &mut TestAppContext, tab: usize, home: &Path, flag: &str, mode: &str) -> Self {
-                let mut command = std::process::Command::new("sh");
-                command.args(["-c", "read line", "claude", flag]).stdin(std::process::Stdio::piped());
-                let claude = Self(command.spawn().expect("sh runs"));
+                let words: &[&str] = if cfg!(windows) { &["cmd", "/d", "/k", "rem"] } else { &["sh", "-c", "read line"] };
+                let mut command = std::process::Command::new(words[0]);
+                command.args(&words[1..]).args(["claude", flag]).stdin(std::process::Stdio::piped());
+                let claude = Self(command.spawn().expect("a shell runs"));
                 let pid = claude.0.id();
                 let cwd = app.read(cx, |a, _| a.workspaces[0].root.clone());
                 let sessions = home.join(".claude/sessions");
@@ -2581,6 +2586,7 @@ mod ui_tests {
         }
 
         /// One tick, `after` that long.
+        #[cfg(unix)]
         fn tick(app: &AppWindow, cx: &mut TestAppContext, after: Duration) {
             app.act(cx, move |a, _, cx| {
                 for ask in &mut a.asks {
@@ -2617,7 +2623,7 @@ mod ui_tests {
             let (text, (reply, hooks)) = (other.to_string(), smol::channel::bounded(2));
             app.act(cx, move |a, _, cx| {
                 for _ in 0..2 {
-                    assert!(a.receive_outside_ask(Some(&text), Some(tab), reply.clone(), cx));
+                    assert!(a.receive_outside_ask(Some(&text), Some(tab), test_ui::sender(tab), reply.clone(), cx));
                 }
             });
             test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.asks.is_empty()));
@@ -2689,6 +2695,7 @@ mod ui_tests {
             assert_waits(&app, cx, tab, &ask, "another agent");
         }
 
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn a_prompt_in_the_terminal_is_answered_once_it_is_up(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::a_prompt_in_the_terminal_is_answered_once_it_is_up");
@@ -2725,6 +2732,7 @@ mod ui_tests {
         }
 
         /// The terminal shows one prompt after another, and the user takes their time for the first.
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn a_command_behind_the_users_prompt_is_answered_after_it(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::a_command_behind_the_users_prompt_is_answered_after_it");
@@ -2755,6 +2763,7 @@ mod ui_tests {
         }
 
         /// While a command waited behind another prompt, it stopped being one that the mode allows.
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn a_command_that_waited_is_checked_again_before_its_key(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::a_command_that_waited_is_checked_again_before_its_key");
@@ -2797,6 +2806,7 @@ mod ui_tests {
         }
 
         /// The checks take a moment.
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn a_check_hides_no_request_and_answers_no_other_dialog(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::a_check_hides_no_request_and_answers_no_other_dialog");
@@ -2822,7 +2832,7 @@ mod ui_tests {
             // The first check does not end in time. Its late answer counts for nothing.
             let (reply, hook) = smol::channel::bounded(1);
             app.act(cx, move |a, _, cx| {
-                assert!(a.receive_outside_ask(Some(&bash("cargo doc", true).to_string()), Some(tab), reply, cx));
+                assert!(a.receive_outside_ask(Some(&bash("cargo doc", true).to_string()), Some(tab), test_ui::sender(tab), reply, cx));
                 a.asks[0].asked -= MODE_WAIT;
                 a.tick_asks(cx);
             });
@@ -2831,6 +2841,7 @@ mod ui_tests {
         }
 
         /// The agent was stopped before the prompt came up, or the user answered faster than cozzle.
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn a_command_after_one_that_ended_is_answered(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::a_command_after_one_that_ended_is_answered");
@@ -2860,6 +2871,7 @@ mod ui_tests {
         }
 
         /// The key would land in the prompt of that request, whoever has to answer it.
+        #[cfg(unix)]
         #[gpui_kit::test]
         fn nothing_is_typed_while_a_request_of_the_tab_is_checked(cx: &mut TestAppContext) {
             let test = concat!(module_path!(), "::nothing_is_typed_while_a_request_of_the_tab_is_checked");
@@ -2878,13 +2890,80 @@ mod ui_tests {
                         ByMode::Yes(up) => ByMode::Yes(up - PROMPT_UP),
                         by_mode => by_mode,
                     };
-                    assert!(a.receive_outside_ask(Some(&bash("rm -rf build", false).to_string()), Some(tab), reply, cx));
+                    assert!(a.receive_outside_ask(Some(&bash("rm -rf build", false).to_string()), Some(tab), test_ui::sender(tab), reply, cx));
                     a.answer_ask(seq, Choice::Pick(vec![vec![0]]), cx);
                     a.tick_asks(cx);
                 });
                 assert!(rx.is_empty() && typed(tab).is_empty(), "{other}");
                 app.act(cx, |a, _, _| a.asks.clear());
             }
+        }
+
+        /// A tab on Windows does not know its agent. Only the one the system names as the sender counts.
+        #[cfg(windows)]
+        #[gpui_kit::test]
+        fn on_windows_only_the_agent_that_sent_it_gets_no_card(cx: &mut TestAppContext) {
+            use crate::agent_sender::Sender;
+            use crate::app::approval::{Approval, Caller, Decision, sent_by};
+            let test = concat!(module_path!(), "::on_windows_only_the_agent_that_sent_it_gets_no_card");
+            let Some(home) = crate::test_home::isolated(test) else { return };
+            let repo = test_ui::Repo::new("asks-mode-sender");
+            let (app, tab) = open(cx, &repo);
+            let claude = Claude::start(&app, cx, tab, &home, SKIPS, BYPASS);
+            let agent = (crate::agent_cli::CLAUDE, claude.0.id());
+            // A `cozzle` command, which the shell of the agent could do as well. It came as the user's.
+            let command = |cx: &mut TestAppContext, sender| {
+                let got = std::rc::Rc::new(std::cell::Cell::new(None));
+                let out = got.clone();
+                app.act(cx, move |a, _, cx| {
+                    let by = (json!({"kind": "user"}), Some(tab));
+                    let caller = sent_by(sender, || crate::audit::acting(by, || Caller::now(Some(tab))));
+                    let approval = Approval { kind: "cozzle-test:", title: "Push?".into(), lines: vec![], shell: true };
+                    let decision = a.ask_user_for(approval, Some(tab), caller.sender(), || true, cx);
+                    cx.spawn(async move |_, _| {
+                        out.set(Some(decision.await));
+                        caller.by_mode().record(None, "test", json!({}));
+                    })
+                    .detach();
+                });
+                let is_known = |cx: &mut TestAppContext| got.get().is_some() || app.read(cx, |a, _| !a.asks.is_empty());
+                test_ui::wait_until(cx, app.window, is_known);
+                app.act(cx, |a, _, _| a.asks.clear());
+                got.get() == Some(Decision::AllowedByMode)
+            };
+            for (sender, is_its) in [
+                (Some(Sender { tab, agent }), true),
+                (None, false),
+                (Some(Sender { tab: tab + 1, agent }), false),
+            ] {
+                let (reply, answers) = smol::channel::bounded(1);
+                let ask = bash("cargo test", true).to_string();
+                app.act(cx, move |a, _, cx| {
+                    assert!(a.receive_outside_ask(Some(&ask), Some(tab), sender, reply, cx));
+                });
+                let is_known = |a: &super::super::CozzleApp| a.asks.iter().all(|a| a.by_mode != ByMode::Checked);
+                test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| is_known(a)));
+                assert_eq!(!answers.is_empty(), is_its, "a hook of {sender:?}");
+                app.act(cx, |a, _, _| a.asks.clear());
+                assert_eq!(command(cx, sender), is_its, "a command of {sender:?}");
+            }
+            app.act(cx, |a, _, _| a.user_settings.bypass_auto_allow = false);
+            assert!(!command(cx, Some(Sender { tab, agent })), "the setting is off");
+            app.act(cx, |a, _, _| a.user_settings.bypass_auto_allow = true);
+            let named = json!({"kind": "agent", "agent": "claude"});
+            assert_eq!(test_ui::audited("permission.answer"), [(named.clone(), json!(tab))]);
+            assert_eq!(test_ui::audited("test")[0], (named, json!(tab)), "the log names the agent, not the user");
+            // A prompt in the terminal can't be answered there, so its card comes at once.
+            assert_waits(&app, cx, tab, &bash("cargo test", false), "a prompt in the terminal");
+            assert!(app.read(cx, |a, cx| a.is_still_there(tab, agent, cx)));
+            drop(claude);
+            assert!(!app.read(cx, |a, cx| a.is_still_there(tab, agent, cx)), "the agent ended");
+            let ended = Some(Sender { tab, agent });
+            let (reply, answers) = smol::channel::bounded(1);
+            let ask = bash("cargo doc", true).to_string();
+            app.act(cx, move |a, _, cx| assert!(a.receive_outside_ask(Some(&ask), Some(tab), ended, reply, cx)));
+            test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.asks.iter().all(|a| a.is_for_user())));
+            assert!(answers.is_empty() && app.read(cx, |a, _| a.asks.len()) == 1, "the agent ended");
         }
     }
 }

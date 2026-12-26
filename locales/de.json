@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s} Sek.",
   "agent.state.busy": "Arbeitet",
   "agent.state.waiting": "Wartet auf Eingabe",
+  "agent.subagent.close_finished": "Fertige Teammitglieder schließen ({n})",
   "agent.subagent.close_log": "Protokoll-Tab schließen",
   "agent.subagent.done": "Fertig",
   "agent.subagent.empty_result": "(leeres Ergebnis)",

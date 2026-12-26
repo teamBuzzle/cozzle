@@ -41,6 +41,30 @@ pub struct Report {
     pub exact: bool,
     /// 마지막으로 끝난 차례(`Stop` 훅).
     pub finished: Option<Finished>,
+    /// What Claude Code's own session file says. None: there is no file, or it is another agent.
+    pub session: Option<Session>,
+    /// The agent stopped on an error (OSC 7501 `error`).
+    pub failed: bool,
+}
+
+/// The `status` of Claude Code's session file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Session {
+    Idle,
+    /// Only background commands are left.
+    Shell,
+    /// A turn is active. Also a status this version does not know.
+    Works,
+}
+
+impl Session {
+    fn of(status: &str) -> Self {
+        match status {
+            "idle" => Self::Idle,
+            "shell" => Self::Shell,
+            _ => Self::Works,
+        }
+    }
 }
 
 /// `Stop` 훅이 남긴 끝난 차례.
@@ -82,6 +106,8 @@ pub fn read(pid: u32) -> Report {
         hooked: record.is_some(),
         exact: false,
         finished: record.as_ref().and_then(finished),
+        session: info.as_ref().and_then(|info| info["status"].as_str()).map(Session::of),
+        failed: false,
     }
 }
 
@@ -716,6 +742,7 @@ pub fn read_only_records(dir: &Path) -> Option<Report> {
         hooked: true,
         exact: false,
         finished: finished(&record),
+        ..Report::default()
     })
 }
 
@@ -768,6 +795,12 @@ const HOOK_OVERRIDE: Duration = Duration::from_secs(5);
 pub struct Streaming {
     polls: u32,
     since: Option<Instant>,
+}
+
+/// Whether a terminal whose last output came at `output` still prints.
+#[allow(dead_code)] // Only the app uses it.
+pub fn is_printing(output: Option<Instant>, now: Instant) -> bool {
+    output.is_some_and(|o| now.duration_since(o) < OUTPUT_SILENT)
 }
 
 /// 마지막 출력(`output`)과 입력(`input`) 시각으로 출력 흐름을 갱신한다.
@@ -966,6 +999,76 @@ pub const POLL_TURN_MIN: Duration = Duration::from_secs(10);
 pub fn is_teammate(argv: &[String]) -> bool {
     argv.iter()
         .any(|a| a == "--agent-name" || a == "--team-name" || a.starts_with("--team-name="))
+}
+
+/// The agent type of a teammate (`--agent-type`).
+#[allow(dead_code)] // Only the app uses it.
+pub fn teammate_type(argv: &[String]) -> Option<&str> {
+    let at = argv.iter().position(|a| a == "--agent-type")?;
+    argv.get(at + 1).map(String::as_str)
+}
+
+/// What the polls of one teammate add up to. "Finished" closes its tab, so every doubt counts against it: a
+/// teammate that has only just started is idle too, the hooks tell of new instructions only with its first tool
+/// call, a later idle reminder replaces the `Stop` record, and a turn stopped with Esc leaves none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TeamTurn {
+    idle: bool,
+    works: bool,
+    worked: bool,
+    /// Background work is left, which closing the tab would end.
+    pending: bool,
+    /// A `Stop` record told what the last turn left running.
+    stopped: bool,
+    /// What the agent itself says now: it is idle by its session file, or by OSC 7501.
+    file_idle: bool,
+    exact: bool,
+    failed: bool,
+    /// The agent has quit after it had worked, and nothing else has run in its tab since.
+    quit: bool,
+}
+
+#[allow(dead_code)] // Only the app uses it.
+impl TeamTurn {
+    /// Takes in one poll. `ended`: the agent has quit and its tab is back at the shell.
+    pub fn step(&mut self, report: &Report, ended: bool) {
+        if ended {
+            // The next agent in this tab starts anew.
+            *self = Self { quit: self.quit || (self.worked && !self.failed), failed: self.failed, ..Self::default() };
+            return;
+        }
+        self.quit = false;
+        self.works = matches!(report.state, Some(Some(_))) || report.session == Some(Session::Works);
+        self.idle = !self.works && matches!(report.state, Some(None));
+        self.worked |= self.works || report.finished.is_some();
+        self.file_idle = report.session == Some(Session::Idle);
+        self.exact = report.exact;
+        if self.works {
+            (self.pending, self.stopped, self.failed) = (false, false, false);
+        }
+        self.failed |= report.failed;
+        if let Some(done) = &report.finished {
+            (self.pending, self.stopped) = (done.waits || done.background > 0, true);
+        } else if self.file_idle {
+            self.pending = false;
+        }
+        self.pending |= report.session == Some(Session::Shell);
+    }
+
+    /// Its work is done and it waits for new instructions. False while cozzle cannot tell.
+    pub fn is_finished(self) -> bool {
+        let is_sure = self.file_idle || (self.exact && self.stopped);
+        self.quit || (self.idle && self.worked && !self.pending && !self.failed && is_sure)
+    }
+
+    /// It works, or background work of its last turn still does.
+    pub fn is_working(self) -> bool {
+        self.works || (self.idle && self.pending)
+    }
+
+    pub fn has_failed(self) -> bool {
+        self.failed
+    }
 }
 
 /// 끝난 차례 알림의 본문: 마지막 응답 첫 줄, 백그라운드 일이 남았으면 그 수.
@@ -1373,6 +1476,77 @@ mod tests {
         let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(is_teammate(&argv(&["claude", "--agent-name", "tester", "--team-name", "t"])));
         assert!(!is_teammate(&argv(&["claude", "--resume", "x"])));
+        assert_eq!(teammate_type(&argv(&["claude", "--agent-type", "Explore"])), Some("Explore"));
+        assert_eq!(teammate_type(&argv(&["claude", "--agent-type"])), None);
+    }
+
+    #[test]
+    fn a_teammate_is_finished_only_when_it_worked_and_rests() {
+        let report = |state: Option<Option<State>>, session: Option<Session>| Report { state, session, ..Report::default() };
+        let stopped = |background, session| Report {
+            finished: Some(Finished { at: 1, message: None, background, waits: false, prompt: 0 }),
+            ..report(Some(None), session)
+        };
+        let exact = |report: Report| Report { exact: true, ..report };
+        let after = |reports: &[Report]| {
+            let mut turn = TeamTurn::default();
+            reports.iter().for_each(|r| turn.step(r, false));
+            turn
+        };
+        let busy = || report(Some(Some(State::Busy)), Some(Session::Works));
+        let idle = |session| report(Some(None), session);
+        let (rests, shell) = (Some(Session::Idle), Some(Session::Shell));
+        assert!(!after(&[idle(rests)]).is_finished(), "it has not started its work yet");
+        assert!(!after(&[busy()]).is_finished());
+        assert!(after(&[busy(), idle(rests)]).is_finished(), "also a turn stopped with Esc");
+        assert!(after(&[stopped(0, rests)]).is_finished(), "a turn shorter than the poll");
+        assert!(!after(&[stopped(0, rests), busy()]).is_finished(), "new instructions");
+        assert!(!after(&[busy(), report(None, None)]).is_finished(), "a state nobody reports");
+        // The hooks stay idle until the first tool call; the session file knows.
+        for idle in [idle(Some(Session::Works)), exact(idle(Some(Session::Works)))] {
+            let called = after(&[stopped(0, rests), idle]);
+            assert!(!called.is_finished() && called.is_working());
+        }
+        // Esc writes no `Stop` record, so nothing but the file tells of a background shell that is left.
+        for left in [idle(shell), exact(idle(shell))] {
+            let left = after(&[busy(), left]);
+            assert!(!left.is_finished() && left.is_working());
+        }
+        // Without the file only OSC 7501 together with a `Stop` record is enough.
+        assert!(!after(&[busy(), stopped(0, None)]).is_finished());
+        assert!(!after(&[busy(), exact(idle(None))]).is_finished(), "Esc, and maybe a shell left");
+        assert!(after(&[busy(), exact(stopped(0, None))]).is_finished());
+        assert!(after(&[busy(), exact(stopped(0, None)), exact(idle(None))]).is_finished(), "the idle reminder");
+        let left = after(&[exact(stopped(1, None)), exact(idle(None))]);
+        assert!(!left.is_finished() && left.is_working(), "a background shell still runs");
+        // An error is no finished work, until it gets on.
+        let error = Report { failed: true, ..exact(stopped(0, rests)) };
+        let failed = after(&[busy(), error.clone(), idle(rests)]);
+        assert!(!failed.is_finished() && failed.has_failed());
+        assert!(after(&[busy(), error, busy(), idle(rests)]).is_finished());
+    }
+
+    #[test]
+    fn a_teammate_that_quits_leaves_nothing_to_the_next_agent_in_its_tab() {
+        let report = |state, session| Report { state: Some(state), session: Some(session), ..Report::default() };
+        let mut turn = TeamTurn::default();
+        turn.step(&Report::default(), true);
+        assert!(!turn.is_finished(), "it never got to work");
+        turn.step(&report(Some(State::Busy), Session::Works), false);
+        for _ in 0..2 {
+            turn.step(&Report::default(), true);
+            assert!(turn.is_finished());
+        }
+        turn.step(&report(None, Session::Idle), false);
+        assert!(!turn.is_finished(), "another agent, which has not worked yet");
+    }
+
+    #[test]
+    fn a_terminal_prints_until_it_was_silent_for_a_while() {
+        let start = Instant::now();
+        assert!(!is_printing(None, start));
+        assert!(is_printing(Some(start), start));
+        assert!(!is_printing(Some(start), start + OUTPUT_SILENT));
     }
 
     #[test]

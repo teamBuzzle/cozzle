@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s}s",
   "agent.state.busy": "Working",
   "agent.state.waiting": "Needs Input",
+  "agent.subagent.close_finished": "Close finished teammates ({n})",
   "agent.subagent.close_log": "Close Log Tab",
   "agent.subagent.done": "Done",
   "agent.subagent.empty_result": "(empty result)",

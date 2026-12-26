@@ -76,10 +76,11 @@ ASK = """<!doctype html><title>Ask</title><script>
 const param = new URLSearchParams(location.search), at = (host, path) => `http://${host}:${location.port}${path}`;
 const engine = param.has("engine"), isGated = scope => !String(scope.CredentialsContainer.prototype.get).includes("[native code]");
 const refusal = "The operation either timed out or was not allowed.";
-const ask = async (scope, name) => {
+const key = () => ({ challenge: new Uint8Array(16), timeout: 3500 });
+const ask = async (scope, name, options = { publicKey: key() }) => {
   if (engine === isGated(scope)) return top.postMessage({ name, answer: engine ? "still gated" : "not gated" }, "*");
   const start = performance.now(), wait = new Promise(done => setTimeout(done, 4000, "no answer"));
-  const request = scope.navigator.credentials.get({publicKey:{challenge:new Uint8Array(16),timeout:3500}});
+  const request = scope.navigator.credentials.get(options);
   const answer = await Promise.race([request.then(() => "allowed", e => e.message.startsWith(refusal) ? e.name : e + ""), wait]);
   const quick = performance.now() - start < 1000;
   top.postMessage({ name, answer: answer === "NotAllowedError" && quick ? "refused" : answer + (quick ? "" : " late") }, "*");
@@ -87,10 +88,16 @@ const ask = async (scope, name) => {
 const frame = (src, name) => document.body.append(Object.assign(document.createElement("iframe"),
   { src, name: name || "", allow: "publickey-credentials-get *" }));
 </script><body><script>
-if (param.get("inner")) frame(at(param.get("inner"), "/ask?name=" + param.get("name") + (engine ? "&engine" : ""))); else ask(window, param.get("name"));
+if (param.get("inner")) frame(at(param.get("inner"), "/ask?name=" + param.get("name") + (engine ? "&engine" : "")));
+else if (param.has("names")) { // Elements with the names that cozzle uses.
+  const names = Object.assign(document.createElement("iframe"),
+    { src: "/names", sandbox: "allow-same-origin", allow: "publickey-credentials-get" });
+  names.onload = () => ask(names.contentWindow, param.get("name"));
+  document.body.append(names);
+} else ask(window, param.get("name"));
 </script></body>"""
 PASSKEYS = ASK.split("</script><body>")[0] + """
-const answers = {}, wanted = param.has("named") || param.has("window") ? 1 : 4;
+const answers = {}, wanted = param.has("named") || param.has("window") ? 1 : engine ? 4 : 7;
 addEventListener("message", e => {
   answers[e.data.name] = e.data.answer;
   if (Object.keys(answers).length < wanted) return;
@@ -110,6 +117,13 @@ onload = () => {
   frame(at(other, "/ask?name=nested&inner=localhost" + mark)); // This site, inside another one.
   const blank = document.body.appendChild(document.createElement("iframe"));
   gated(blank.contentWindow, "blank");
+  if (engine) return; // The rest is about cozzle's script.
+  frame(at(other, "/ask?name=names&names"));
+  ask(window, "odd", Object.assign(document.all, { publicKey: key() }));
+  let reads = 0; // Each option is read once.
+  const twice = { get publicKey() { return reads++ ? { challenge: new Uint8Array(16), timeout: 1 } : undefined; } };
+  navigator.credentials.get(twice).catch(() => {});
+  setTimeout(() => postMessage({ name: "once", answer: reads === 1 ? "refused" : "read " + reads + " times" }), 500);
 };
 </script><body><h1>Passkeys</h1></body>"""
 
@@ -129,6 +143,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = PASSKEYS
         elif path == "/ask":
             body = ASK
+        elif path == "/names":
+            body = "<!doctype html><title>Names</title>" + "".join(
+                f'<a id="{name}"></a>' for name in ("__cozzleAgent", "cozzlePage", "webkit", "ipc", "addEventListener"))
         elif path == "/popup":
             body = POPUP.replace("SITE", f"http://localhost:{OTHER}")
         elif path == "/idp":

@@ -32,6 +32,7 @@
   "agent.elapsed.secs": "{s} 秒",
   "agent.state.busy": "工作中",
   "agent.state.waiting": "等待输入",
+  "agent.subagent.close_finished": "关闭已完成的成员 ({n})",
   "agent.subagent.close_log": "关闭记录标签页",
   "agent.subagent.done": "已完成",
   "agent.subagent.empty_result": "（空结果）",

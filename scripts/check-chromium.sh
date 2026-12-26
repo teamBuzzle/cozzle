@@ -60,7 +60,7 @@ passkey_pages() { # page...
     row "$page-wait" wait '#done'
     row "$page-answers" eval 'window.answers'
     case $answer in
-      *no\ answer* | *late* | *allowed* | *gated* | *Error*)
+      *no\ answer* | *late* | *allowed* | *gated* | *read* | *Error*)
         echo "check-chromium: a passkey request was not refused everywhere: $answer" >&2; exit 1 ;;
       *refused*) ;;
       *) echo "check-chromium: no answers from the passkey page: $answer" >&2; exit 1 ;;

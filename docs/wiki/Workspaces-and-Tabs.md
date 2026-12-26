@@ -242,7 +242,7 @@ Split the center into panes to see several tabs of the same workspace at once. E
 Drag a border between panes, either way, to resize the two panes next to it. Each pane keeps at least 10% of its row or column. The pointer becomes a resize cursor and the border turns blue on the handle. Double-click a border to make its two panes equal.
 
 - With two or more panes, the active pane's tab has a blue line on top. Shortcuts and closing a tab apply to that pane. Click a pane, or press `⌥⌘→` / `⌥⌘←` to go to the next or previous pane in reading order (left to right, top to bottom).
-- `⌘1`…`⌘9`, the next and previous tab shortcuts and the sidebar list tabs in the same reading order. Selecting a tab of another pane moves to that pane.
+- `⌘1`…`⌘9`, the next and previous tab shortcuts and the sidebar list tabs in the same reading order. Selecting a tab of another pane moves to that pane. Agent team [teammates](AI-Agents.md#teammates-in-cozzle-tabs) come right after their lead, whichever pane they are in.
 - Closing a pane's last tab removes the pane; the pane before it becomes active.
 - Clicking a page in a browser pane makes that pane active and leaves typing in the page. Terminals and pages are not reloaded when their pane moves or resizes.
 - The panes come back with [session restore](Getting-Started.md#session-restore).

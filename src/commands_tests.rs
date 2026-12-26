@@ -33,6 +33,7 @@ fn send(
         secret: None,
         scope,
         tab_key,
+        sender: None,
     };
     app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
     rx
@@ -1024,6 +1025,7 @@ fn a_login_is_saved_without_blocking_the_window(cx: &mut TestAppContext) {
             secret: Some(Secret { password: hidden_word().into(), totp: String::new(), seal: String::new() }),
             scope: None,
             tab_key,
+            sender: None,
         };
         app.act(cx, |a, window, cx| a.handle_command(request, tx, window, cx));
         rx
@@ -1150,4 +1152,23 @@ fn the_login_list_is_replaced_whole_and_keeps_its_permissions(cx: &mut TestAppCo
     assert_ne!(before.ino(), after.ino(), "a new file took its place");
     assert_eq!(after.permissions().mode() & 0o777, 0o600);
     assert_eq!(load().len(), 2);
+}
+
+/// With a shell left in front, cozzle sees `sh` in the tab instead of the agent and never knows its state.
+#[cfg(unix)]
+#[test]
+fn the_script_leaves_the_agent_in_the_place_of_the_shell() {
+    let file = std::env::temp_dir().join(format!("cozzle-team-script-{}.sh", std::process::id()));
+    // The shape of the command of Claude Code 2.1.358, with quotes inside.
+    let command = r"cd / && env MARK='it'\''s me' /bin/sh -c 'echo $$ $MARK'";
+    std::fs::write(&file, super::team_script(command)).expect("temp dir is writable");
+    let child = std::process::Command::new("/bin/sh")
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let pid = child.id();
+    let out = child.wait_with_output().expect("sh ends");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("{pid} it's me"));
+    assert!(!file.exists(), "the script removes itself");
 }

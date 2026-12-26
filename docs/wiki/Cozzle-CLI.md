@@ -97,6 +97,7 @@ cozzle tab reload <id>                 # editor: read the file again; browser: r
 cozzle tab move <id> [--sub <name>|--no-sub] [--pane N] [--index N]  # into or out of a sub-workspace, into pane N, to place N in the tab list
 cozzle tab select <id>                 # also `tab focus`
 cozzle tab close <id>
+cozzle tab close-finished <id>   # close the finished teammates of the agent in that tab
 cozzle tab rename <id> <name>          # an empty name restores the default
 ```
 
@@ -108,6 +109,7 @@ Terminal tabs:
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
 - `tab close` never asks you; the close confirmation is only for tabs you close yourself. While a program runs in a tab, an agent can close it only if it opened the tab or you chose **Allow for This Tab** (see [Typing into other tabs](#typing-into-other-tabs)); otherwise the command fails and names the program. The same holds for teammate tabs that close with their lead's tab, and for every tab that `workspace close`, `worktree merge` (with `--close-others` too) and `worktree remove` would close: if one is refused, nothing changes. The worktree commands look again right before they remove a folder, and keep it when a program started or text was typed there meanwhile. `worktree remove` then fails. `worktree merge` has merged by then: it fails with that reason, or lists the worktree in `left_open` with `--close-others`. `worktree merge` and `worktree remove` also refuse while an editor tab they would close has unsaved edits, even with `--yes`; `workspace close` shows you the save prompt instead. Tabs opened by an agent that another agent started also count as opened by the first one. Only the tab's own shell waiting at its prompt counts as nothing running, so a shell running a script counts as a program. On Windows cozzle cannot tell, so there every tab an agent did not open counts as running. Closing ends the shell and its programs (see [Terminal](Terminal.md)).
+- `tab close-finished <id|self>` closes the [teammate tabs](AI-Agents.md#teammates-in-cozzle-tabs) of the agent in that tab that are **Done**, and answers their IDs as `closed`. A teammate that works, waits for you, failed or has an unknown state stays, and so does the lead's own tab. The rule of `tab close` about tabs the agent did not open applies too.
 - `tab close` on the calling tab (`self` or its ID) is refused while a program such as an agent runs in it, so an agent cannot end its own session by mistake. At a shell prompt it works, except on Windows.
 - `tab new` prints the tab ID as `id:` and `tab:`. `browser open` prints `tab:`.
 
@@ -171,7 +173,7 @@ cozzle tab run 7 "pnpm test" && cozzle tab read 7 --until "(?m)^(PASS|FAIL)" --t
 cozzle tab send 7 --keys ctrl-c
 ```
 
-Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null. `sub` is the tab's sub-workspace, or null; it's there only while a workspace has one.
+Tab fields in `tab list` and `status`: `id`, `workspace` (from 1), `kind` (terminal, browser, graph, editor, subagent), `title`, `cwd`, `active`, `visible`. `visible` is `main` (shown in the pane the user types in), `split` (shown in another pane) or `hidden`. `pane` is the pane number in reading order (from 1), or null when the view is not split. `owner` is the id of the agent terminal tab that last opened or used the tab through `cozzle`, or null. `sub` is the tab's sub-workspace, or null; it's there only while a workspace has one. `lead` is the tab of the agent whose agent team the tab is a teammate in, or null; it's there only while a teammate tab is open.
 
 ## Workspaces
 
@@ -436,7 +438,7 @@ Relative paths start from the working folder of the shell that ran the command. 
 ## Agents
 
 ```
-cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent
+cozzle agents [id|self]     # subagents started by that tab's agent (Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode): id, name, kind, state (running, waiting, done, failed, cancelled, unknown), elapsed, parent. A teammate in a cozzle tab has tab instead of elapsed and parent
 cozzle agents --sub <name>  # agents running in the tabs of a sub-workspace: tab, title, agent, state (working, waiting, idle)
 cozzle agent list           # agents found here, as the panel's tabs: agent, running, last_session (Unix seconds)
 cozzle agent config [agent] # configuration the agents read in this workspace; all found agents, or one by ID

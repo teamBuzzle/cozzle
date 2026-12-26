@@ -211,7 +211,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 - 权限请求、提问和计划审批以卡片显示，可用 **允许**、**本次会话允许**、**拒绝** 或给出的选项回答，**前往终端** 跳到提问的标签页。卡片显示请求的全部内容；在 macOS、Linux 和 Windows 上，系统通知里有 **拒绝** 按钮（[详情](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)）。
 - 代理的提示尚未出现在终端时，卡片上的按钮不可用，并显示 **请在终端中回答**。提示出现后按钮恢复可用。
 - 回合结束、请求和失败都有系统通知，每种通知及其声音都可单独开关（[详情](docs/wiki/Settings.md#general)）。多个标签页恢复同一个 Claude Code 会话时，只有最新的那个会报告。在 macOS 上，通知可按工作区、按标签页分组，或全部归为一组。
-- 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开。
+- 子代理带着状态列在启动它的标签页下方，点击即可在负责人旁边查看只读的实时日志（[详情](docs/wiki/AI-Agents.md#subagents)）。代理团队的成员以标签页形式在负责人旁边打开，并列在负责人的标签页下方，点击一次即可关闭所有已完成的成员。
 - 代理可以按 ID 控制任意标签页：输入文字、发送 Ctrl+C 等按键、等待输出、读取编辑器中未保存的文字，以及保存、重新加载或移动标签页。代理要向不是它打开的终端输入之前，由你选择 **允许**、**在此标签页允许** 或 **拒绝**（[详情](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)）。**在此标签页允许** 在 cozzle 重启后仍然有效。
 - 代理可以用 `cozzle git` 和 `cozzle pr` 提交、推送和创建拉取请求；每次改动都会先征得你的同意（[详情](docs/wiki/Cozzle-CLI.md)）。
 - 智能体在打开新标签页之前，会先接着用自己闲置的标签页。你打开的、正在看的或操作过的标签页不受影响（[详情](docs/wiki/Cozzle-CLI.md#reused-tabs)）。
