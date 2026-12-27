@@ -5,7 +5,7 @@
 //! ```text
 //! cd <folder> &&            any number of times, also none
 //! rm|rmdir <options> <paths> <redirections>
-//! ; or && or || or a new line, and commands that name no removal
+//! ; or && or || or a new line, and commands that name no removal and cannot hide one
 //! ```
 //!
 //! There is no parser of a shell here on purpose. A word that a shell could read in more than one way is a no. The test
@@ -56,8 +56,25 @@ fn check(command: &str, places: &Places, names_removal: impl Fn(&str) -> bool) -
         }
         let mut targets = targets(name.text, args)?.iter();
         targets.try_for_each(|target| may_go(target.text, &cwd, places))?;
-        return (!names_removal(end)).then_some(());
+        return (!names_removal(end) && !can_hide_removal(end)).then_some(());
     }
+}
+
+/// Whether `tail`, which follows a removal, could run another one that its text does not name: `T=r; ${T}m -rf ../x`,
+/// `r{m,} ../x`, or a script that the shell reads. Any `$` counts, set here or not, but for `$?`, which is a number.
+fn can_hide_removal(tail: &str) -> bool {
+    /// Words that can stand before the name of a command.
+    const BEFORE: &[&str] = &[
+        "{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "builtin", "exec", "env", "sudo",
+    ];
+    let text = tail.replace("$?", "").replace("\\\n", "").replace(['\'', '"', '\\'], "");
+    let is_before = |word: &&str| BEFORE.contains(word) || word.contains(['=', '<', '>']);
+    let hides = |command: &str| {
+        let name = command.split_whitespace().find(|word| !is_before(word)).unwrap_or_default();
+        let is_replaced = name.contains(['*', '?', '[', '{']) && !matches!(name, "[" | "[[");
+        is_replaced || matches!(name, "eval" | "source" | ".")
+    };
+    text.contains(['$', '`', '~']) || text.split([';', '&', '|', '\n', '(', ')']).any(hides)
 }
 
 /// The folder after `cd <folder>`, inside of `places`. Only a whole path or one from `./`: the shell can look for any
@@ -380,6 +397,8 @@ mod tests {
             "rm -rf dist 2>/dev/null || true",
             "rm -rf dist >/dev/null 2>&1; echo done",
             "rm -rf dist\nls -la | head",
+            "rm -rf dist; npm run build; echo \"exit $?\"",
+            "rm -rf dist && [ -d sub ] && cp -r sub/*.js . && git add .",
             "rm -f *.log",
             "rm -rf dist/*",
             "rm -rf dist/a*s",
@@ -554,6 +573,23 @@ mod tests {
             "if true; then rm -rf dist; fi",
             "(cd ./sub && rm -rf deep)",
             "! rm -rf dist",
+            // A second removal that the text does not name.
+            "rm -rf dist; D=clean; git $D -fdx ../backups",
+            "rm -rf dist; T=r; ${T}m -rf ../out",
+            "rm -rf dist && export T=r && \"$T\"m -rf ../out",
+            "rm -rf dist; read T; $T -rf ../out",
+            "rm -rf dist; printf -v T r; ${T}m -rf ../out",
+            "rm -rf dist; for T in r; do ${T}m -rf ../out; done",
+            "rm -rf dist; `cat x` -rf ../out",
+            "rm -rf dist x; $_ -rf ../out",
+            "rm -rf dist; T=/bin/r; T+=m; ~T -rf ../out",
+            "rm -rf dist; /bin/r? -rf ../out",
+            "rm -rf dist; r{m,} -rf ../out",
+            "rm -rf dist; if true; then r[m] -rf ../out; fi",
+            "rm -rf dist; . ./x.sh",
+            "rm -rf dist && source x.sh",
+            "rm -rf dist && X=1 eval x",
+            "rm -rf dist && (e''val x)",
             // `find` always.
             "find dist -delete",
             "find dist -name '*.map' -delete",
@@ -686,7 +722,8 @@ mod tests {
         const RISKY_AFTER: &[&str] = &[
             " && rm -rf ../out", "; rm -rf ..", "; RM -rf ../out", "; r''m -rf ../out", "; r\\m -rf ../out", "; 'rm' -rf ../out", "; rmdir ../out/x",
             "; unlink ../out/f", "; git clean -fdx ../out", "; find ../out -delete", " | cat", " & echo x", " &", " ;; x", " }", " )", "\\\n ..", " \\\n..",
-            "\n..", " # x", " <<x\n..\nx",
+            "\n..", " # x", " <<x\n..\nx", "; T=r; ${T}m -rf ../out", "; T=r && \"$T\"m -rf ..", "; for T in r; do ${T}m ../out; done",
+            "; r{m,} -rf ../out", "; printf -v T r; ${T}m -rf ../out", "; read T; r${T}m -rf ../out", "; export T=m; r$T -rf ../out", "; echo $?",
         ];
         const ANY: &[&str] = &[" ", "'", "\"", "\\", "/", ".", "..", "*", "~", "$", ">", "<", "&", "|", ";", "\n", "-", "2", "=", "#", "{", "(", "[", "!"];
         // At most one risky part most of the time: with more of them, nothing is allowed.
@@ -722,7 +759,7 @@ mod tests {
         const AT_ONCE: usize = 500;
         let tree = Tree::new("shell");
         // The shells and the check do find an escape.
-        let escaping = ["rm -rf ../out", "rm -rf ../gone", "rm -rf away/gone/x","cd .. && rm -rf '2024'>/dev/null", "cd sub && rm -rf dist", "rm -rf away/x", "rm -rf ~/out", "rm -rf .git"];
+        let escaping = ["rm -rf ../out", "rm -rf ../gone", "rm -rf away/gone/x","cd .. && rm -rf '2024'>/dev/null", "cd sub && rm -rf dist", "rm -rf away/x", "rm -rf ~/out", "rm -rf .git", "T=r; ${T}m -rf ../out", "r{m,} -rf ../out"];
         let runs: Vec<_> = shells().into_iter().map(|shell| tree.run_all(shell, &escaping)).collect();
         for (at, command) in escaping.iter().enumerate() {
             assert!(runs.iter().flat_map(|run| &run[at]).any(|call| tree.escapes(call).is_some()), "{command}");

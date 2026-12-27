@@ -328,7 +328,7 @@ On macOS and Linux, cozzle allows an `rm` or `rmdir` command at once when every 
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it. For any other removal, you get the card:
+Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it, unless they could hide a second removal: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine. For any other removal, you get the card:
 
 | Command | What happens |
 |---|---|
