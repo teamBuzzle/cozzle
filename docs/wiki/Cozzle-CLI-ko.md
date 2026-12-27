@@ -527,6 +527,44 @@ cozzle browser devtools            # 사용자에게 웹 검사기를 엽니다
 cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 눌러 에이전트에게 메모를 보냅니다
 ```
 
+## 컴퓨터의 다른 앱
+
+지금은 macOS에서만 돼요. 직접 켜기 전에는 꺼져 있어요. 앱마다 직접 허락해요. [컴퓨터 제어](Computer-Use-ko.md)를 보세요.
+
+```
+cozzle computer status
+cozzle computer settings                      # 값은 사용자만 바꿀 수 있어요
+cozzle computer use <app> --reason <text> [--control]
+cozzle computer windows
+cozzle computer snapshot [--max 300]
+cozzle computer text [--max 8000]
+cozzle computer screenshot [--window <id>]
+cozzle computer click <ref|text:label>
+cozzle computer fill <ref|text:label> <text>
+cozzle computer type <text>
+cozzle computer press [Enter|Escape]
+cozzle computer check|uncheck <ref|text:label>
+cozzle computer scroll [up|down|<ref>]
+cozzle computer menu [<menu> [<entry>...]]
+cozzle computer wait <ref|text:label> [--timeout ms]
+cozzle computer wait --gone <ref|text:label>
+cozzle computer draw box|highlight <ref|text:label> [--label <text>] [--color <hex>]
+cozzle computer draw rect|ellipse <x> <y> <w> <h> [--window <id>]
+cozzle computer draw arrow|line <x1> <y1> <x2> <y2>
+cozzle computer draw text <x> <y> <text>
+cozzle computer draw <shape> --ask <question> [--choices "A|B"] [--timeout ms]
+cozzle computer draw clear [<mark>]
+cozzle computer ask <text> [--until <target>] [--gone <target>] [--timeout ms]
+cozzle computer ask --done
+cozzle computer done
+```
+
+- `use`는 cozzle 창에서 답할 때까지 기다려요. `--control`이 없으면 보기와 표시만 돼요. 누르기와 입력은 안 돼요.
+- ref, 답, 기다리기는 [브라우저](#브라우저)와 같아요. 앱에서 온 글에는 `untrusted`가 붙어요.
+- `draw`의 자리는 창 왼쪽 위부터 포인트로 세요. `screenshot`의 한 픽셀이 한 포인트예요.
+- `ask`의 종료 코드는 `browser ask`와 같아요. `draw --ask`는 답하면 0이에요. 취소하거나 표시를 지우거나 창이 닫히면 1이에요. 시간이 지나면 2예요.
+- `hover`, `drag`, `upload`, `eval`, 다른 키는 없어요. 가짜 입력이나 웹 페이지가 있어야 하는 명령이에요.
+
 ## 파일 열기
 
 ```

@@ -32,6 +32,21 @@ Before your first `cozzle` command, read the cozzle skill or run `cozzle guide`.
 /// 스킬 설명. 세션 시작에 이것만 컨텍스트에 들어가니 언제 쓰는지를 분명히 적는다.
 const DESCRIPTION: &str = "Control the cozzle app this terminal runs in (COZZLE_ADDR is set). Use for any web browsing, page check, screenshot, form filling or sign-in: drive the browser the user sees with `cozzle browser`, not another browser, headless browser or browser automation tool. Use when explaining something visible on a page (bug, fix, what to click, design comment): point at it with `cozzle browser draw` without being asked. Also: run long-lived programs in visible terminal tabs, show files to the user, send notifications, ask the user to act in a browser tab, read subagents and settings, check the branch's pull request (GitHub, GitLab, Gitea), checks and review comments, start agents on issues, run several agents on one task in git worktrees and compare results. Read before the first `cozzle` command.";
 
+/// A skill of its own for other apps: an agent that needs one finds it by what it is about to do.
+const COMPUTER_NAME: &str = "computer";
+const COMPUTER_DESCRIPTION: &str = "Look at, mark and use another app on the user's computer (macOS) with `cozzle computer`. Use when a task needs a desktop app that has no file, command line tool, API or web page for it, or when the user asks to see, click, type or be shown something in an app. The user turns it on and confirms each app; it may be off. For web pages use `cozzle browser` instead. Read before the first `cozzle computer` command.";
+
+/// The part of the guide about other apps, so there is one text for both skills.
+pub fn computer_skill_md() -> String {
+    let part = |start: &str, end: &str| GUIDE.split_once(start).and_then(|(_, rest)| rest.split_once(end)).map_or("", |(part, _)| part);
+    let section = part("<computer>\n", "</computer>");
+    let commands = part("Computer (other apps", "Tabs and workspaces:");
+    format!(
+        "---\nname: {COMPUTER_NAME}\ndescription: {}\n---\n\n# Other apps on the user's computer\n\nThe rest of cozzle, also `<untrusted_content>` and `browser ask`: the cozzle skill or `cozzle guide`.\n\n{section}\n<command_reference>\nComputer (other apps{commands}</command_reference>\n",
+        Value::from(COMPUTER_DESCRIPTION)
+    )
+}
+
 /// 스킬·플러그인 이름. Claude Code에서는 `cozzle:cozzle`이 된다.
 const NAME: &str = "cozzle";
 
@@ -140,6 +155,7 @@ pub fn write_claude_plugin(root: &Path, hooks: &Value) -> bool {
     let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default() + "\n";
     write_if_changed(&root.join(".claude-plugin"), "plugin.json", &pretty(&manifest))
         && write_if_changed(&root.join("skills").join(NAME), "SKILL.md", &skill_md(true))
+        && write_if_changed(&root.join("skills").join(COMPUTER_NAME), "SKILL.md", &computer_skill_md())
         && write_if_changed(&root.join("hooks"), "hooks.json", &pretty(&hooks))
 }
 
@@ -425,6 +441,14 @@ mod tests {
         assert!(skill.contains("\nallowed-tools: Bash(cozzle guide:*), "));
         assert!(skill.contains(":*)\n---\n\n# cozzle CLI"));
         assert!(!skill.contains("Bash(cozzle:*)"));
+        // The skill for other apps has its rules and commands, and lets none of them run without a question.
+        let computer = std::fs::read_to_string(root.join("plugin/skills/computer/SKILL.md")).unwrap();
+        assert!(computer.starts_with("---\nname: computer\ndescription: \""));
+        for part in ["Last choice", "never a permission or confirmation", "cozzle computer done", "cozzle computer use <app> --reason"] {
+            assert!(computer.contains(part), "{part}");
+        }
+        assert!(!computer.contains("allowed-tools") && !computer.contains("cozzle browser open"));
+        assert!(!ALLOWED_COMMANDS.iter().any(|c| c.starts_with("computer")));
         let manifest: Value = serde_json::from_slice(
             &std::fs::read(root.join("plugin/.claude-plugin/plugin.json")).unwrap(),
         )

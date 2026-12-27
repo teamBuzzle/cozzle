@@ -539,6 +539,7 @@ impl CozzleApp {
                 Answer::Now(self.team_command(&args, me, window, cx))
             }
             Some("ssh") => self.ssh_command(&args, caller, me, secret.take(), &reply, window, cx),
+            Some("computer") => self.computer_command(&args, me, reply.clone(), cx),
             Some("workspace") if args.word(1) == Some("sub") => {
                 Answer::Now(self.sub_command(&args, caller, window, cx))
             }

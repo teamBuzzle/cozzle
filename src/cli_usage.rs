@@ -59,6 +59,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--note",
     "--container",
     "--sub",
+    "--reason",
+    "--window",
     "--ask",
     "--choices",
 ];
@@ -146,6 +148,13 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("browser login never", &["--site", "--off"]),
     ("browser otp", &["--account", "--submit"]),
     ("browser draw", &["--label", "--color", "--ask", "--choices"]),
+    ("computer use", &["--reason", "--control"]),
+    ("computer snapshot", &["--max", "--limit"]),
+    ("computer text", &["--max"]),
+    ("computer screenshot", &["--window"]),
+    ("computer wait", &["--gone", "--timeout"]),
+    ("computer ask", &["--until", "--gone", "--timeout", "--done", "--cancel"]),
+    ("computer draw", &["--label", "--color", "--ask", "--choices", "--timeout", "--window"]),
     ("browser console", &["--clear"]),
     ("browser network", &["--clear"]),
 ];
@@ -158,7 +167,7 @@ const NO_SESSION: &[&str] = &["browser clear-data", "browser session", "browser 
 
 /// Commands whose next word is the user's text, so a single `help` there is text too.
 const TEXT_FIRST: &[&str] =
-    &["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask"];
+    &["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask", "computer type", "computer ask"];
 
 /// Commands of three words.
 const THIRD_WORD: &[(&str, &[&str])] = &[
@@ -171,7 +180,7 @@ const THIRD_WORD: &[(&str, &[&str])] = &[
 ];
 
 /// Commands that take text which may start with one dash (`browser fill #n -x`).
-const DASH_TEXT: &[&str] = &["browser fill", "browser select", "browser draw", "browser call", "settings set"];
+const DASH_TEXT: &[&str] = &["browser fill", "browser select", "browser draw", "browser call", "settings set", "computer fill", "computer draw"];
 
 /// Sent by cozzle's own shims, whose arguments are data.
 const PASSED: &[&str] = &["agent-args", "open-url", "team", "ask", "ask-done", "hook", "checkpoint take"];

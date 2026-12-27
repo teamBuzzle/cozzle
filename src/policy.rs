@@ -15,6 +15,7 @@ use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 
+use crate::computer_mode::Mode;
 use crate::settings::VaultLock;
 
 /// Bundle id from `assets/macos/Info.plist`; managed preferences are stored under it.
@@ -58,6 +59,7 @@ pub const KEYS: &[&str] = &[
     "agentLoginConfirm",
     "loginVaultLock",
     "agentContainers",
+    "computerUse",
     "auditLog",
     "auditLogPath",
 ];
@@ -95,6 +97,8 @@ impl Policy {
                 "updateHour" => v.as_u64().is_some_and(|h| h < 24),
                 "loginVaultLock" => VaultLock::parse(v).is_some(),
                 "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
+                // An invalid value stays: it means "off" (`computer_use`), not "no rule".
+                "computerUse" => true,
                 "allowedAgents" => v
                     .as_array()
                     .is_some_and(|a| a.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty()))),
@@ -163,6 +167,14 @@ impl Policy {
     }
     pub fn containers_required(&self) -> bool {
         self.values.get("agentContainers").and_then(Value::as_str) == Some("required")
+    }
+
+    /// `computerUse`: the most a user may choose for computer use, "off", "ask" or "bypass". Anything else means "off".
+    pub fn computer_use(&self) -> Mode {
+        match self.values.get("computerUse") {
+            None => Mode::Bypass,
+            Some(value) => value.as_str().and_then(Mode::parse).unwrap_or_default(),
+        }
     }
 
     /// Whether cozzle integrates this agent (guide injection, skip-prompts flag, launch environment).
@@ -309,6 +321,7 @@ fn parse_reg(text: &str) -> Value {
             "REG_MULTI_SZ" => {
                 Value::Array(data.split("\\0").filter(|s| !s.is_empty()).map(Value::from).collect())
             }
+            _ if name == "computerUse" => Value::Null,
             _ => continue,
         };
         out.insert(name.to_owned(), value);
@@ -410,7 +423,9 @@ mod mac {
                 if raw.is_null() {
                     continue;
                 }
-                if let Some(v) = to_json(&CFType::wrap_under_create_rule(raw)) {
+                let value = to_json(&CFType::wrap_under_create_rule(raw));
+                // A value of a type that no key has must not read as "no rule" there.
+                if let Some(v) = value.or_else(|| (*key == "computerUse").then_some(Value::Null)) {
                     out.insert((*key).to_owned(), v);
                 }
             }
@@ -497,6 +512,24 @@ mod tests {
             let (p, dropped) = Policy::from_json(&json!({ "agentContainers": bad }));
             assert!(p.is_empty() && dropped == ["agentContainers"]);
         }
+    }
+
+    #[test]
+    fn computer_use_has_a_highest_value_and_an_invalid_one_forbids_it() {
+        assert_eq!(Policy::default().computer_use(), Mode::Bypass, "no rule");
+        for mode in Mode::ALL {
+            assert_eq!(Policy::from_json(&json!({ "computerUse": mode.name() })).0.computer_use(), mode);
+        }
+        for bad in [json!(true), json!(false), json!(1), json!("on"), json!("Ask"), json!(null), json!(["ask"])] {
+            let (p, dropped) = Policy::from_json(&json!({ "computerUse": bad }));
+            assert!(p.computer_use() == Mode::Off && dropped.is_empty() && !p.is_empty(), "{bad}");
+        }
+        for line in ["REG_DWORD    0x1", "REG_BINARY    00", "REG_SZ    yes"] {
+            let policy = Policy::from_json(&parse_reg(&format!("    computerUse    {line}\r\n"))).0;
+            assert_eq!(policy.computer_use(), Mode::Off, "{line}");
+        }
+        let policy = Policy::from_json(&parse_reg("    computerUse    REG_SZ    ask\r\n")).0;
+        assert_eq!(policy.computer_use(), Mode::Ask);
     }
 
     #[test]

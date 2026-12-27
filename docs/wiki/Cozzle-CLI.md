@@ -469,6 +469,44 @@ cozzle browser devtools            # opens the web inspector for the user
 cozzle browser design [on|off]     # Design Mode: the user clicks an element to send the agent a note
 ```
 
+## Other apps on your computer
+
+macOS only for now. It's off until you turn it on, and you confirm each app. See [Computer use](Computer-Use.md).
+
+```
+cozzle computer status
+cozzle computer settings                      # only you can change it there
+cozzle computer use <app> --reason <text> [--control]
+cozzle computer windows
+cozzle computer snapshot [--max 300]
+cozzle computer text [--max 8000]
+cozzle computer screenshot [--window <id>]
+cozzle computer click <ref|text:label>
+cozzle computer fill <ref|text:label> <text>
+cozzle computer type <text>
+cozzle computer press [Enter|Escape]
+cozzle computer check|uncheck <ref|text:label>
+cozzle computer scroll [up|down|<ref>]
+cozzle computer menu [<menu> [<entry>...]]
+cozzle computer wait <ref|text:label> [--timeout ms]
+cozzle computer wait --gone <ref|text:label>
+cozzle computer draw box|highlight <ref|text:label> [--label <text>] [--color <hex>]
+cozzle computer draw rect|ellipse <x> <y> <w> <h> [--window <id>]
+cozzle computer draw arrow|line <x1> <y1> <x2> <y2>
+cozzle computer draw text <x> <y> <text>
+cozzle computer draw <shape> --ask <question> [--choices "A|B"] [--timeout ms]
+cozzle computer draw clear [<mark>]
+cozzle computer ask <text> [--until <target>] [--gone <target>] [--timeout ms]
+cozzle computer ask --done
+cozzle computer done
+```
+
+- `use` waits for your answer in the cozzle window. Without `--control` the agent can look and mark, not click or type.
+- Refs, answers and waiting work as in [Browser](#browser). Text from the app is marked `untrusted`.
+- Places for `draw` count in points from the top left corner of the window. One pixel of a `screenshot` is one point.
+- `ask` exits like `browser ask`. `draw --ask` exits with 0 when you answered, 1 when you canceled or removed the mark or its window closed, and 2 when time ran out.
+- `hover`, `drag`, `upload`, `eval` and other keys have no counterpart. They'd need made-up input or a page.
+
 ## Open a file
 
 ```

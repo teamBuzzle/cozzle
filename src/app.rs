@@ -96,6 +96,8 @@ mod search_view;
 mod cli_actions;
 #[path = "cli_browser.rs"]
 mod cli_browser;
+#[path = "cli_computer.rs"]
+mod cli_computer;
 #[path = "cli_files.rs"]
 mod cli_files;
 #[path = "cli_git.rs"]
@@ -1231,6 +1233,7 @@ impl CozzleApp {
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
                 this.reread_policy(cx);
+                this.refresh_computer_card(cx);
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }

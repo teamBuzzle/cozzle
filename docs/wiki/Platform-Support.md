@@ -42,6 +42,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 | Notification click-through and Deny button | ✓ | ✓ | ✓ | Linux uses notification actions. A Windows toast opens a `cozzle:` link that cozzle registers for your user only, which needs no installer. See [Side panels](Side-Panels.md#notifications) |
 | Notification sound switch | ✓ | — | — | Not needed: the system's own notification settings decide the sound there |
 | Notification grouping | ✓ | — | — | The system arranges notifications there. See [Side panels](Side-Panels.md#notifications) |
+| [Computer use](Computer-Use.md) (agents use other apps) | ✓ | ✗ | ✗ | Built on macOS accessibility first. Elsewhere Settings and `cozzle computer` say that it isn't available. Pictures of windows need macOS 14 |
 | Permissions page (camera, microphone, disk) | ✓ | — | — | Not needed: only macOS asks per app |
 | Terminals survive an app restart | ✓ | ✓ | ✓ | The terminal host holds the shells. On Windows it holds their ConPTYs and listens on an AF_UNIX socket (Windows 10 1803 or later). See [Terminal](Terminal.md#terminals-survive-restarts) |
 | Request card before agents use saved logins | ✓ | ✓ | ✓ | Drawn by cozzle above the page; only a mouse click approves |

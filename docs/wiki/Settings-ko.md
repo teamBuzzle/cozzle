@@ -34,7 +34,7 @@ sources:
 
 cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요.
 
-오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 열어요. 왼쪽에 **일반**, **에이전트**, **터미널**, **브라우저**, **언어 서버**, **확장**, **단축키**, **권한** 분류가 있어요. 오른쪽 패널이 좁으면 아이콘만 보여요. 마우스를 올리면 이름이 나와요. 바꾸는 즉시 저장돼요.[^app] 단축키·확장·언어 서버 설정은 모든 프로젝트에 적용돼요.
+오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 열어요. 왼쪽에 **일반**, **에이전트**, **터미널**, **브라우저**, **언어 서버**, **확장**, **단축키**, **권한** 분류가 있어요. 오른쪽 패널이 좁으면 아이콘만 보여요. 마우스를 올리면 이름이 나와요. 바꾸는 즉시 저장돼요.[^app] 단축키·확장·언어 서버 설정은 모든 프로젝트에 적용돼요. **권한**에는 [컴퓨터 제어](Computer-Use-ko.md)도 있어요. 이 값은 macOS가 보관해요. 그래서 `settings.json`에 없어요. 명령으로도 바꿀 수 없어요.
 
 - 맨 위 **설정 찾기**에 입력하면 모든 분류에서 맞는 설정을 모아 보여 줘요. 이름과 `terminalFontSize` 같은 `settings.json` 키로 찾아요. 설정에 포커스가 있을 때 `⌘F`를 누르면 찾기 칸으로 가요.
 - 잘 바꾸지 않는 설정은 분류 끝 **고급** 아래 접혀 있어요. 누르면 펼쳐져요.
@@ -288,6 +288,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 더할 �
 | `~/.config/cozzle/browser-session-cookies.plist` 또는 `.sealed` | 브라우저 세션 쿠키(macOS는 권한 600, Windows·Linux는 암호화) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
+| `~/.config/cozzle/computer-use.json` | [컴퓨터 제어](Computer-Use-ko.md)에서 마지막으로 고른 값. macOS가 허락한 것을 낮추기만 해요 |
 | `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | cozzle 터미널용 `cozzle` 명령 링크 |
 
