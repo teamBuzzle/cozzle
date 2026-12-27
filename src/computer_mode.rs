@@ -1,6 +1,12 @@
 //! The setting of computer use. A file of its own, because `policy` needs it in every program of cozzle.
 #![allow(dead_code)] // `cozzle-cli` only reads the policy.
 
+/// What the person's stop, or their no to an app, costs with "On, without asking". True: the helper's macOS permission
+/// is taken back, so it also holds after a restart, and going on takes the switch in System Settings again. False: it is
+/// held in memory, until cozzle restarts. Nothing else decides this; the texts are `computer.set.stopped`,
+/// docs/wiki/Computer-Use.md and docs/ASSURANCE_CASE.md.
+pub const STOP_TAKES_PERMISSION: bool = true;
+
 /// The setting, from the strictest up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {

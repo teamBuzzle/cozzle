@@ -22,7 +22,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
-use super::mac_desktop::is_covered;
+use super::mac_desktop::{covering_name, is_covered};
 use super::engine::{Placed, Question, Rect, Said};
 use super::marks::{Anchor, End, MAX_ANSWER, Mark, Shape, place_label};
 use super::rules::{Level, Press, Settled, is_by_person};
@@ -102,6 +102,19 @@ fn press(mtm: MainThreadMarker) -> Option<Press> {
 /// Whether the control that runs now was pressed on a real device. cozzle's own settings ask it too.
 pub fn is_pressed_by_person() -> bool {
     MainThreadMarker::new().is_some_and(|mtm| is_by_person(press(mtm)))
+}
+
+/// Why nothing happened: the program whose window lies over this one.
+pub fn covered_text(name: &str) -> String {
+    tr_args("computer.card.covered", &[("app", &name)])
+}
+
+/// What lies over the window that was pressed just now, or a name for "unknown". A click can be meant for the window
+/// that is seen and land on the one below.
+pub fn pressed_window_is_covered_by() -> Option<String> {
+    let event = MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent());
+    let number = event.and_then(|event| u32::try_from(event.windowNumber()).ok()).unwrap_or_default();
+    covering_name(number, true)
 }
 
 define_class!(
@@ -378,7 +391,8 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
     let (title, title_h) = label(&title, 14., true, false, width, mtm);
     let lines: Vec<_> = lines.iter().map(|line| label(line, 12., false, true, width, mtm)).collect();
     // Room for the longer of the two hints. The person learns from them why nothing happened.
-    let hints = [tr("computer.card.real_device"), tr("computer.card.covered")];
+    let real_device = tr("computer.card.real_device");
+    let hints = [real_device.to_owned(), covered_text(&"m".repeat(40))];
     let hint_h = hints.iter().map(|hint| label(hint, 11., false, true, width, mtm).1).fold(0., f64::max);
     let (hint, _) = label("", 11., false, true, width, mtm);
     let watched = watched.clone();
@@ -394,9 +408,10 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
             // Asked in any case: a press that does not count starts the time again.
             let is_settled = watched.takes_yes();
             if !is_person {
-                note.setStringValue(&NSString::from_str(hints[0]));
+                note.setStringValue(&NSString::from_str(real_device));
             } else if !is_in_view {
-                note.setStringValue(&NSString::from_str(hints[1]));
+                let name = covering_name(watched.number.load(Ordering::Relaxed), false);
+                note.setStringValue(&NSString::from_str(&covered_text(name.as_deref().unwrap_or("macOS"))));
             } else if is_settled {
                 said.send(Said::Yes).ok();
             }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::computer_mode::Mode;
+use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};
 use crate::ipc::Reply;
 
 #[cfg(unix)]
@@ -88,51 +88,88 @@ fn hello(system: &dyn System, mode: Mode) -> Result<Helper, String> {
 /// The file with the limit, and the mode that was in force last, to tell a permission macOS dropped from one that
 /// never was.
 fn file() -> Option<PathBuf> {
+    // The settings folder of a test belongs to its thread, and the line has threads of its own.
+    #[cfg(test)]
+    if let Some(file) = lock(&TEST_FILE).clone() {
+        return Some(file);
+    }
     Some(crate::settings::config_dir()?.join("computer-use.json"))
 }
 
 /// The choice made in this run of cozzle. It counts over the file, which any program can change.
 static CHOSEN: Mutex<Option<Mode>> = Mutex::new(None);
 
-/// Who may not start again, after the user said no or stop.
+/// Who may not start again, after the user said no or stop. This, `CHOSEN` and the file change only while `LINE` is
+/// locked, so a confirmation that is about to start sees each change.
 #[derive(Default)]
 struct Stopped {
-    sessions: Vec<Session>,
-    /// Without questions a new session would simply go on, so all are held.
+    /// By the tab that opened the others (`open`): a new process or tab is not somebody else.
+    roots: Vec<usize>,
+    /// Without questions another tab would simply go on, so all are held.
     is_all: bool,
 }
 
-static HELD: Mutex<Stopped> = Mutex::new(Stopped { sessions: Vec::new(), is_all: false });
+static HELD: Mutex<Stopped> = Mutex::new(Stopped { roots: Vec::new(), is_all: false });
 
-/// Holds the session of a line that the user ended. For all sessions it is saved too: a new start of cozzle is no
-/// permission.
-fn hold(session: &Session, mode: Mode, path: Option<&Path>) {
-    lock(&HELD).sessions.push(session.clone());
-    if mode == Mode::Bypass {
-        lock(&HELD).is_all = true;
-        let (limit, seen, _) = kept(path);
-        keep(path, limit, seen).ok();
+/// Holds whoever used the line that the user ended.
+fn hold(system: &dyn System, line: &Line, path: Option<&Path>) {
+    let is_all = line.mode == Mode::Bypass;
+    {
+        let _line = lock(&LINE);
+        lock(&HELD).roots.push(line.root);
+        lock(&HELD).is_all |= is_all;
+        if is_all && STOP_TAKES_PERMISSION {
+            // Not seen any more: the user took it away and not macOS.
+            keep(path, kept(path).0, Mode::Off).ok();
+        }
+    }
+    if is_all && STOP_TAKES_PERMISSION {
+        // The helper takes its permission away when it leaves. This sees to it, also when it could not.
+        let _ = ask_both(system, path);
     }
 }
 
-fn is_held(session: &Session, path: Option<&Path>) -> bool {
-    kept(path).2 || lock(&HELD).sessions.contains(session)
+fn is_held(root: usize, path: Option<&Path>) -> bool {
+    kept(path).2 || lock(&HELD).roots.contains(&root)
 }
 
 fn release(path: Option<&Path>) {
+    let _line = lock(&LINE);
     let (limit, seen, _) = kept(path);
     *lock(&HELD) = Stopped::default();
     keep(path, limit, seen).ok();
 }
 
 /// The limit the user chose last, the mode seen last, and whether all agents are held. No file: no choice was made, so
-/// nothing is on. A file that cannot be read or understood means off.
+/// nothing is on. A file that cannot be read or understood means off and held. It is a reminder and no guard: what
+/// holds after a restart is what macOS took away.
 fn kept(path: Option<&Path>) -> (Mode, Mode, bool) {
-    let text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+    let text = path.and_then(|p| std::fs::read_to_string(p).ok());
+    let is_stopped = |value: &Value| STOP_TAKES_PERMISSION && text.is_some() && value["stopped"] != false;
+    let value: Value = text.as_deref().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
     let mode = |key: &str| value[key].as_str().and_then(Mode::parse).unwrap_or_default();
     let limit = lock(&CHOSEN).map_or_else(|| mode("limit"), |chosen| chosen.min(mode("limit")));
-    (limit, mode("seen"), value["stopped"] == true || lock(&HELD).is_all)
+    (limit, mode("seen"), is_stopped(&value) || lock(&HELD).is_all)
+}
+
+/// The most that macOS may permit now: the user's choice, and not more than asking after a stop that took the
+/// permission.
+fn ceiling(path: Option<&Path>) -> Mode {
+    let (chosen, _, is_all) = kept(path);
+    if is_all && STOP_TAKES_PERMISSION { chosen.min(Mode::Ask) } else { chosen }
+}
+
+/// Asks both helpers what macOS gave them. What it kept above the `ceiling` it is told to take away again.
+fn ask_both(system: &dyn System, path: Option<&Path>) -> [(Mode, Result<Helper, String>); 2] {
+    [Mode::Ask, Mode::Bypass].map(|mode| {
+        let mut said = hello(system, mode);
+        // The limit is read after the answer: the user may have raised it meanwhile.
+        if said.as_ref().is_ok_and(|helper| helper.hello.allowed) && mode > ceiling(path) {
+            system.reset(mode);
+            said = hello(system, mode);
+        }
+        (mode, said)
+    })
 }
 
 fn keep(path: Option<&Path>, limit: Mode, seen: Mode) -> Result<(), String> {
@@ -174,9 +211,9 @@ impl Found {
             _ if self.policy == Mode::Off => Some(BY_POLICY),
             _ if self.has_leak => Some(LEAKS),
             _ if self.is_stuck => Some(STUCK),
+            Found { mode: Mode::Off | Mode::Bypass, chosen: Mode::Bypass, is_stopped: true, .. } => Some(STOPPED),
             Found { mode: Mode::Off, is_broken: true, .. } => Some(SILENT),
             Found { mode: Mode::Off, .. } => Some(OFF),
-            Found { mode: Mode::Bypass, is_stopped: true, .. } => Some(STOPPED),
             _ => None,
         }
     }
@@ -186,23 +223,26 @@ fn is_stuck(allowed: &[Mode], chosen: Mode) -> bool {
     allowed.iter().any(|m| *m > chosen)
 }
 
-/// Asks both helpers what macOS gave them.
+/// Reads the state from both helpers.
 fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
-    let (chosen, seen, is_all) = kept(path);
-    // The file of an earlier run may say so.
-    lock(&HELD).is_all |= is_all;
-    let is_stopped = is_all || !lock(&HELD).sessions.is_empty();
-    let mut is_broken = false;
-    let hellos = [Mode::Ask, Mode::Bypass].map(|mode| {
-        let said = hello(system, mode).map(|helper| helper.hello);
-        is_broken |= said.is_err();
-        (mode, said.unwrap_or_default())
-    });
+    let is_stopped = {
+        let _line = lock(&LINE);
+        // The file of an earlier run may say so.
+        let is_all = kept(path).2;
+        let mut held = lock(&HELD);
+        held.is_all |= is_all;
+        is_all || !held.roots.is_empty()
+    };
+    let hellos = ask_both(system, path).map(|(mode, said)| (mode, said.map(|helper| helper.hello)));
+    let is_broken = hellos.iter().any(|(_, said)| said.is_err());
+    let hellos = hellos.map(|(mode, said)| (mode, said.unwrap_or_default()));
     let allowed: Vec<Mode> = hellos.iter().filter(|(_, h)| h.allowed).map(|(m, _)| *m).collect();
-    let is_stuck = is_stuck(&allowed, chosen);
+    let _line = lock(&LINE);
+    let (chosen, seen, is_all) = kept(path);
+    let is_stuck = is_stuck(&allowed, ceiling(path));
     let mode = if is_stuck { Mode::Off } else { Mode::in_force(&allowed, policy.min(chosen)) };
     let pictures = hellos.iter().any(|(m, h)| *m == mode && h.pictures);
-    let is_lost = mode == Mode::Off && allowed.is_empty() && chosen != Mode::Off && seen != Mode::Off;
+    let is_lost = !is_all && mode == Mode::Off && allowed.is_empty() && chosen != Mode::Off && seen != Mode::Off;
     if mode != Mode::Off && seen != mode {
         // Only for the message of a later loss.
         keep(path, chosen, mode).ok();
@@ -212,11 +252,16 @@ fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
 
 /// Carries out the user's choice in the settings. Lowering counts at once, whatever macOS says to the rest.
 fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), String> {
-    end("the user changed the setting");
-    let before = kept(path).0;
-    *lock(&CHOSEN) = Some(mode);
-    *lock(&HELD) = Stopped::default();
-    let saved = keep(path, mode, Mode::Off);
+    let (line, before, saved) = {
+        let mut now = lock(&LINE);
+        let before = kept(path).0;
+        *lock(&CHOSEN) = Some(mode);
+        *lock(&HELD) = Stopped::default();
+        (now.take(), before, keep(path, mode, Mode::Off))
+    };
+    if let Some(line) = line {
+        close(&line, "the user changed the setting");
+    }
     if mode > before {
         saved.clone()?;
     }
@@ -235,6 +280,7 @@ fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), St
     }
     if reset.contains(&false) {
         // Raising on top of a permission that stays would leave two.
+        let _line = lock(&LINE);
         *lock(&CHOSEN) = Some(before);
         keep(path, before, Mode::Off)?;
         return Err("macOS did not take the other permission away; turn it off under System Settings > Privacy & Security > Accessibility and choose again".into());
@@ -273,6 +319,8 @@ pub type Audit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 struct Line {
     session: Session,
+    /// The tab that opened this one, or that one's, and so on.
+    root: usize,
     mode: Mode,
     /// The app's bundle id, once confirmed.
     app: Mutex<Option<String>>,
@@ -339,9 +387,21 @@ pub fn end(why: &str) {
     }
 }
 
+/// Ends the confirmation unless another one took its place.
+fn end_this(line: &Arc<Line>, why: &str) {
+    let is_mine = lock(&LINE).take_if(|now| Arc::ptr_eq(now, line)).is_some();
+    if is_mine {
+        close(line, why);
+    }
+}
+
 fn close(line: &Arc<Line>, why: &str) {
-    lock(&line.to).shutdown(Shutdown::Both).ok();
+    // `listen` reads on until the helper is gone: the user may press Stop at this very moment.
+    lock(&line.to).shutdown(Shutdown::Write).ok();
     for (_, waiting) in std::mem::take(&mut *lock(&line.waiting)) {
+        if waiting.what == "use" {
+            line.record(&waiting, None);
+        }
         waiting.reply.try_send(Err(why.to_owned())).ok();
     }
     if lock(&line.app).take().is_some() {
@@ -366,23 +426,20 @@ fn listen(line: &Arc<Line>, mut from: BufReader<Stream>) {
             why = said["why"].as_str().unwrap_or(&why).to_owned();
             // Before the line is free for the next request.
             if said["by_person"] == true {
-                hold(&line.session, line.mode, file().as_deref());
+                hold(&*system(), line, file().as_deref());
             }
             break;
         }
         line.hear(&said);
     }
-    let is_mine = lock(&LINE).take_if(|now| Arc::ptr_eq(now, line)).is_some();
-    if is_mine {
-        close(line, &why);
-    }
+    end_this(line, &why);
 }
 
 /// `cozzle computer use`: finds the mode, starts its helper and lets it ask the person. Runs in the background.
-/// Returns why it did not get as far as that.
-pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session, audit: Audit, reply: Reply) -> Option<String> {
+/// Returns why it did not get as far as that. `root`: the tab that opened the one of `session`, or that one's, and so on.
+pub fn open(system: &dyn System, policy: Policy, request: Value, session: Session, root: usize, audit: Audit, reply: Reply) -> Option<String> {
     let path = file();
-    let result = connect(system, policy, path.as_deref(), &session, audit);
+    let result = connect(system, policy, path.as_deref(), &session, root, audit);
     match result {
         Ok((line, from)) => {
             let mut request = request;
@@ -400,32 +457,51 @@ pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session,
 }
 
 type Connected = (Arc<Line>, BufReader<Stream>);
+/// The most the organization allows, as it is when asked.
+type Policy<'a> = &'a dyn Fn() -> Mode;
 
-fn connect(system: &dyn System, policy: Mode, path: Option<&Path>, session: &Session, audit: Audit) -> Result<Connected, String> {
-    let (chosen, seen, _) = kept(path);
-    let limit = policy.min(chosen);
+/// Whether `root` may start now. What it answers holds for as long as the caller keeps `LINE` locked.
+fn may_start(now: Option<&Arc<Line>>, policy: Mode, path: Option<&Path>, root: usize) -> Result<(), String> {
     if policy == Mode::Off {
         return Err(BY_POLICY.into());
     }
-    if system.has_leak() {
-        return Err(LEAKS.into());
-    }
-    if is_held(session, path) {
+    if is_held(root, path) {
         return Err(STOPPED.into());
     }
-    if lock(&LINE).is_some() {
+    if now.is_some() {
         return Err("computer control is already in use; end yours with `cozzle computer done`, or try again when the other agent is done".into());
     }
+    Ok(())
+}
+
+fn connect(system: &dyn System, policy: Policy, path: Option<&Path>, session: &Session, root: usize, audit: Audit) -> Result<Connected, String> {
+    if system.has_leak() && policy() != Mode::Off {
+        return Err(LEAKS.into());
+    }
+    let first = may_start(lock(&LINE).as_ref(), policy(), path, root);
+    if let Err(why) = first {
+        // A permission that macOS kept after a stop: told to take it away again, and the user hears of it.
+        let is_kept = || kept(path).2 && ask_both(system, path).iter().any(|(m, said)| *m > ceiling(path) && said.as_ref().is_ok_and(|h| h.hello.allowed));
+        return Err(if why == STOPPED && is_kept() { STUCK.into() } else { why });
+    }
     // Both, also when only one can come in question: a permission above the choice stops everything.
-    let helpers = [(Mode::Ask, hello(system, Mode::Ask)?), (Mode::Bypass, hello(system, Mode::Bypass)?)];
+    let [(ask, asks), (bypass, goes)] = ask_both(system, path);
+    let helpers = [(ask, asks?), (bypass, goes?)];
     let allowed: Vec<Mode> = helpers.iter().filter(|(_, helper)| helper.hello.allowed).map(|(mode, _)| *mode).collect();
+    // The helpers took a moment. Whatever the user or the organization changed meanwhile counts, and nothing can change
+    // from here until the line is there for a stop to end.
+    let mut now = lock(&LINE);
+    may_start(now.as_ref(), policy(), path, root)?;
+    let (chosen, seen, _) = kept(path);
     if is_stuck(&allowed, chosen) {
         return Err(STUCK.into());
     }
+    let limit = policy().min(chosen);
     let mode_now = Mode::in_force(&allowed, limit);
     if let Some((mode, helper)) = helpers.into_iter().find(|(mode, _)| *mode == mode_now) {
         let line = Arc::new(Line {
             session: session.clone(),
+            root,
             mode,
             app: Mutex::default(),
             to: Mutex::new(helper.to),
@@ -433,11 +509,6 @@ fn connect(system: &dyn System, policy: Mode, path: Option<&Path>, session: &Ses
             last: 0.into(),
             audit,
         });
-        let mut now = lock(&LINE);
-        // Another agent was faster.
-        if now.is_some() {
-            return Err("another agent uses computer control now; try again when it is done".into());
-        }
         *now = Some(line.clone());
         return Ok((line, helper.from));
     }
@@ -470,10 +541,13 @@ pub fn beat() {
         .collect();
     // Never waits: a full pipe means that the helper hangs, and then it hears no ping either.
     let Ok(mut to) = line.to.try_lock() else { return };
-    for id in gone {
-        writeln!(to, "{}", json!({ "op": "cancel", "of": id })).ok();
+    let cancels = gone.into_iter().map(|id| json!({ "op": "cancel", "of": id }));
+    let is_sent = cancels.chain([json!({ "op": "ping" })]).all(|op| writeln!(to, "{op}").is_ok());
+    drop(to);
+    if !is_sent {
+        // Once: a helper that does not read must not hold up the app at every beat.
+        end_this(&line, "the computer use helper stopped answering, so the confirmation ended");
     }
-    writeln!(to, "{}", json!({ "op": "ping" })).ok();
 }
 
 /// The user presses Allow Again in the settings.
@@ -541,6 +615,8 @@ fn permit(system: &dyn System, mode: Mode, what: &str, wait: Duration, until: &i
     Ok(())
 }
 
+#[cfg(test)]
+static TEST_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[cfg(test)]
 static FAKE: Mutex<Option<Arc<dyn System>>> = Mutex::new(None);
 
@@ -652,9 +728,7 @@ mod mac {
 
         fn reset(&self, mode: Mode) {
             let Some(id) = own_app().and_then(|(_, id)| mac_identity::helper_id(&id, mode)) else { return };
-            for service in ["Accessibility", "ScreenCapture"] {
-                crate::background::command("/usr/bin/tccutil").args(["reset", service, &id]).output().ok();
-            }
+            mac_identity::reset(&id, |command| drop(command.output()));
         }
 
         fn has_leak(&self) -> bool {
