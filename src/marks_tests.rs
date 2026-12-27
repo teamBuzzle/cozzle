@@ -61,6 +61,37 @@ fn the_card_takes_no_keyboard_by_itself(cx: &mut TestAppContext) {
     assert_eq!(typed, "");
 }
 
+/// A double click meant for the page: its second press must not answer either.
+#[gpui_kit::test]
+fn a_press_that_comes_too_early_starts_the_wait_again(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent, point, px};
+    let (window, card, answers) = open(cx, Some("A|B"));
+    let press = |cx: &mut TestAppContext| {
+        let down = MouseDownEvent { button: MouseButton::Left, position: point(px(20.), px(20.)), click_count: 1, ..Default::default() };
+        cx.update_window(window, |_, window, cx| window.dispatch_event(down.to_platform_input(), cx).default_prevented).expect("window is open");
+    };
+    let shown_at = |cx: &mut TestAppContext| card.read_with(cx, |card, _| card.shown_at.expect("in view"));
+    // Far in the future, so a slow machine does not make it settle.
+    let early = Instant::now() + Duration::from_secs(3600);
+    card.update(cx, |card, _| card.shown_at = Some(early));
+    press(cx);
+    let again = shown_at(cx);
+    assert!(again < early && again <= Instant::now(), "counts from the press");
+    // The button stays down until the card is ready.
+    let settled = Instant::now().checked_sub(SETTLE).expect("a time");
+    let answer = |cx: &mut TestAppContext| card.update(cx, |card, cx| {
+        card.shown_at = Some(settled);
+        card.answer("A", Some(1), cx);
+    });
+    answer(cx);
+    assert!(answers.try_recv().is_err(), "it went down too early");
+    // Once it takes answers, a press changes nothing.
+    press(cx);
+    assert_eq!(shown_at(cx), settled);
+    answer(cx);
+    assert_eq!(result(&answers)["answer"], "A");
+}
+
 #[gpui_kit::test]
 fn a_card_that_just_came_into_view_takes_no_answer(cx: &mut TestAppContext) {
     let (window, card, answers) = open(cx, Some("A|B"));
