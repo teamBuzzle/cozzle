@@ -138,7 +138,8 @@ def collect(crates, targets, extra, deny):
 
     for package in crates.values():
         name, version = package["name"], package["version"]
-        entry = next((e for e in extra["crate"] if any(fnmatch.fnmatchcase(name, n) for n in e["names"])), {})
+        entries = (e for e in extra["crate"] if e.get("version", version) == version)
+        entry = next((e for e in entries if any(fnmatch.fnmatchcase(name, n) for n in e["names"])), {})
         # The crate's own text first, so an entry never hides what the crate says.
         own = texts(os.path.dirname(package["manifest_path"])) or (extra_texts(entry) if "files" in entry else [])
         note = entry.get("note", "")
