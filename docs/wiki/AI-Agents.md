@@ -283,7 +283,7 @@ Claude Code still asks about some tools in that mode, for example about a Bash c
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
 | A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir` or `-delete`), also inside quotes, unless [all of it stays in the working folder](#removals-in-the-working-folder). On Windows every such command, and one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
+| A shell command that names a removal (`rm`, `rmdir`, `unlink`, `git clean` or `-delete`), also inside quotes, except [an `rm` or `rmdir` in the working folder](#removals-in-the-working-folder). On Windows every such command, and one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |
@@ -293,7 +293,7 @@ cozzle checks the mode of the agent in front of the terminal that sent the comma
 
 | Agent | Counts as running without prompts when |
 |---|---|
-| Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is `bypassPermissions`. When cozzle can't read that log or finds no mode in it, you get the card. You also get it as soon as the line below the message box, or a hook of Claude Code, names another mode. After you press Shift+Tab, you get the card until that line or your next prompt shows that the mode is still on. That covers requests that already waited too. A session started with `--allow-dangerously-skip-permissions` always gets the card. So does a session whose Bash sandbox (`sandbox.enabled`) is on in any of its settings, or whose settings cozzle can't read |
+| Claude Code | It was started with `--permission-mode bypassPermissions` or `--dangerously-skip-permissions`, and the newest mode in its session log is `bypassPermissions`. When cozzle can't read that log or finds no mode in it, you get the card. You also get it as soon as the line below the message box, or a hook of Claude Code, names another mode. After you press Shift+Tab, you get the card until you send a prompt in the mode without permission prompts. That covers requests that already waited too. A session started with `--allow-dangerously-skip-permissions` always gets the card. So does a session whose Bash sandbox (`sandbox.enabled`) is on in any of its settings, or whose settings cozzle can't read |
 | Codex | Its latest turn in the session record has no approvals and no sandbox (`danger-full-access`) |
 
 On Windows, this works for Claude Code's `cozzle` commands and for requests of its background subagents that reach cozzle. Claude Code's own requests, also those of its subagents, reach cozzle only when you started it with the [`claude` shell function](#what-cozzle-adds). Command Prompt, PowerShell and a shell set as `bash.exe` don't have that function, so Claude Code asks in the terminal there.
@@ -314,22 +314,25 @@ After you leave that mode (for example with Shift+Tab in Claude Code), commands 
 
 ### Removals in the working folder
 
-On macOS and Linux, cozzle allows a removal at once when it can read every path for sure and all of them are inside one of these folders:
+On macOS and Linux, cozzle allows an `rm` or `rmdir` command at once when every path in it is written out and inside one of these folders:
 
 - the folder the session works in
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
+Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it. For any other removal, you get the card:
+
 | Command | What happens |
 |---|---|
 | `rm -rf dist && npm run build` | Allowed |
-| `cd app && rm -rf .next` | Allowed. cozzle follows a `cd` to a written-out folder |
-| `find build -name '*.map' -delete` | Allowed |
-| `rm -rf .`, `rm -rf *` in the working folder, `find . -delete` | You get the card. It's the whole working folder |
+| `cd ./app && rm -rf .next` | Allowed |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | Allowed |
+| `rm -rf .`, or `rm -rf *` in the working folder | You get the card. It's the whole working folder |
 | `rm -rf .git`, or a folder with its own `.git` | You get the card |
 | `rm -rf ../other`, or a path that leads outside through a link | You get the card |
-| `rm -rf "$DIR"`, `$(…)`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | You get the card. cozzle can't tell what goes |
-| A removal after a command such as `ln`, `mv` or a script | You get the card. The command can change where a path leads |
+| `find … -delete`, `git clean`, `unlink` | You get the card |
+| Variables, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | You get the card |
+| Any other command before the removal | You get the card |
 
 ## Prevent sleep while working
 

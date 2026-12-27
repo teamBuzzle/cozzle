@@ -310,14 +310,10 @@ impl CozzleApp {
             let Some((terminal, is_hidden)) = terminal else {
                 return Seen::default();
             };
-            let read_from = std::time::SystemTime::now();
             let line = match end_screen(&terminal, is_hidden, cx).await {
                 End::Text(screen) => crate::agent_mode::mode_line(&screen),
                 End::ScrolledUp | End::Unknown => None,
             };
-            if line == Some(true) {
-                crate::term_activity::mode_was_shown(tab, read_from);
-            }
             Seen { line, switched: crate::term_activity::times(tab).switched }
         })
     }

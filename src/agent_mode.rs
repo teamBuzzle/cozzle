@@ -34,7 +34,7 @@ const BYPASS: &str = "bypassPermissions";
 pub struct Seen {
     /// Whether the line below the message box says `BYPASS` (`mode_line`).
     pub line: Option<bool>,
-    /// The last key that switches the mode, unless that line said `BYPASS` after it (`term_activity::Times`).
+    /// The last key that switches the mode (`term_activity::Times`).
     pub switched: Option<SystemTime>,
 }
 
@@ -126,22 +126,25 @@ fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &A
         return false;
     };
     let mut folders = vec![cwd.clone()];
-    folders.extend(added_folders(&launch_args(pid), cwd));
+    // Not `launch_args`, whose words could come from inside a start prompt.
+    let args = i32::try_from(pid).ok().and_then(crate::process_info::describe).map(|(_, args, _)| args);
+    folders.extend(added_folders(&args.unwrap_or_default(), cwd));
     folders.extend(settings_folders(&crate::sessions::claude_dir(&home).join("settings.json"), &home));
     folders.extend(scratchpad(transcript));
     let places = crate::removal::Places::new(Path::new(at), &folders, &home);
     places.is_some_and(|places| crate::removal::stays_inside(command, &places, |text| names_removal(text, false)))
 }
 
-/// The folder after each `--add-dir`. The arguments come split at spaces, so a value counts only when no more words
-/// follow that could belong to it.
+/// The folder after each `--add-dir` in the whole arguments of a process. Only the first one: what follows can be the
+/// start prompt.
 fn added_folders(args: &[String], cwd: &Path) -> Vec<PathBuf> {
-    let is_end = |at: usize| args.get(at).is_none_or(|next| next.starts_with('-'));
+    let options = &args[..args.iter().position(|arg| arg == "--").unwrap_or(args.len())];
     let value = |(i, arg): (usize, &String)| match arg.strip_prefix("--add-dir")? {
-        "" => args.get(i + 1).filter(|value| !value.starts_with('-') && is_end(i + 2)).cloned(),
-        value => value.strip_prefix('=').filter(|_| is_end(i + 1)).map(str::to_owned),
+        "" => options.get(i + 1).filter(|value| !value.starts_with('-')).cloned(),
+        value => value.strip_prefix('=').map(str::to_owned),
     };
-    args.iter().enumerate().filter_map(value).map(|folder| cwd.join(folder)).collect()
+    let values = options.iter().enumerate().filter_map(value).filter(|value| !value.is_empty());
+    values.map(|folder| cwd.join(folder)).collect()
 }
 
 /// `permissions.additionalDirectories` with a whole path. Only of the user's own settings: a repository can bring
@@ -219,23 +222,29 @@ fn is_of((_, transcript): &(PathBuf, PathBuf), ask: &Ask) -> bool {
     transcript.file_stem().is_some_and(|id| id == ask.session_id())
 }
 
-/// Whether a command has the word `rm` or `rmdir`, also as a path or in quotes, or `-delete` of `find`. On Windows a
-/// program runs under its name in any case and with `.exe`, and the shells that have other names for a removal count too.
+/// Whether a command has the word `rm`, `rmdir` or `unlink`, also as a path, in quotes or in another letter case, which
+/// macOS and Windows ignore, `-delete` of `find`, or `git` and then `clean`. On Windows a program can end in `.exe`, and
+/// the shells that have other names for a removal count too.
 pub(crate) fn names_removal(command: &str, on_windows: bool) -> bool {
+    const REMOVALS: &[&str] = &["rm", "rmdir", "unlink"];
     const OTHER_SHELLS: &[&str] = &["cmd", "powershell", "pwsh"];
     let ends_word = |c: char| !(c.is_alphanumeric() || "_-./".contains(c));
+    let name_of = |word: &str| {
+        let name = word.rsplit('/').next().unwrap_or_default().to_lowercase();
+        name.strip_suffix(".exe").filter(|_| on_windows).map(str::to_owned).unwrap_or(name)
+    };
     let is_it = |word: &str| {
-        let name = word.rsplit('/').next().unwrap_or_default();
-        word == "-delete" || matches!(name, "rm" | "rmdir") || (on_windows && OTHER_SHELLS.contains(&name))
+        let name = name_of(word);
+        let is_other_shell = on_windows && OTHER_SHELLS.contains(&name.as_str());
+        word == "-delete" || REMOVALS.contains(&name.as_str()) || is_other_shell
     };
-    let has_it = |text: &str| {
-        text.split(ends_word).any(|word| {
-            let lower = word.to_lowercase();
-            is_it(if on_windows { lower.strip_suffix(".exe").unwrap_or(&lower) } else { word })
-        })
-    };
+    let cleans = |one: &str| one.split(ends_word).skip_while(|word| name_of(word) != "git").any(|word| word == "clean");
+    let has_it = |text: &str| text.split(ends_word).any(is_it) || text.split([';', '&', '|', '\n']).any(cleans);
     // A written line break or tab ends a word too, while the `r` of `\rm` belongs to its word.
-    has_it(command) || has_it(&command.replace("\\n", " ").replace("\\t", " ").replace("\\r", " "))
+    let with_breaks = command.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ");
+    // The shell joins what quotes divide.
+    let without_quotes = command.replace("\\\n", "").replace(['\'', '"', '\\'], "");
+    [command, &with_breaks, &without_quotes].into_iter().any(has_it)
 }
 
 /// Whether the Claude Code `session` (`claude_session`) of `pid` runs without prompts, no hook says that it left that
@@ -259,8 +268,8 @@ fn records_bypass(args: &[String], transcript: &Path) -> bool {
 
 /// Whether anything says that the session left the mode its transcript still records. Claude Code logs a mode with each
 /// prompt and in a block it appends now and then, not when the user switches (Shift+Tab). It draws it at once and tells
-/// it to the next hook (`agent_state::asks_user`). A pressed key counts until the screen or a prompt sent since then
-/// says that the mode is still on.
+/// it to the next hook (`agent_state::asks_user`). A pressed key counts until a prompt sent since then names the mode:
+/// nobody can tell from the screen whether the line on it is already the one after the key.
 fn left_mode(transcript: &Path, seen: Seen) -> bool {
     left_mode_by(transcript, seen, crate::sessions::statusline_dir().as_deref())
 }
@@ -753,6 +762,14 @@ mod tests {
             r"bash -c $'cd build\nrm x'",
             r"printf 'cd build\r\n\trmdir x' | sh",
             r"\rm x",
+            "RM x",
+            "/BIN/Rm x",
+            "r''m x",
+            "r\"m\" x",
+            "r\\\nm x",
+            "unlink x",
+            "git clean -fdx",
+            "cd a && git -C ../b clean -fdx",
         ] {
             assert!(asks("Bash", json!({"command": command})), "{command}");
             assert!(asks("Monitor", json!({"command": command})), "{command}");
@@ -764,13 +781,15 @@ mod tests {
             "rsync --delete a b; git push --delete origin x",
             "npm run confirm; alarm; rmdirs",
             r"printf 'a\nb\tform\n'",
+            "git status; npm run clean",
+            "cargo clean && git commit -m cleaned",
         ] {
             assert!(!asks("Bash", json!({"command": command})), "{command}");
         }
         for (command, only_on_windows) in [
             (r"/c/Program\ Files/Git/usr/bin/rm.exe -r x", true),
             (r"C:\\bin\\RM.EXE x", true),
-            ("Rmdir x", true),
+            ("Rmdir x", false),
             ("cmd //c del x", true),
             (r#"powershell.exe -NoProfile -c "ri x""#, true),
             ("rm x", false),
@@ -791,19 +810,23 @@ mod tests {
     #[test]
     fn only_folders_the_user_added_count() {
         let cwd = Path::new("/w");
-        for (line, folders) in [
-            ("claude --add-dir /a --add-dir ../b -c", &["/a", "/w/../b"][..]),
-            ("claude --add-dir=/a", &["/a"]),
-            ("claude --add-dir /a", &["/a"]),
-            // A path with a space, more than one folder, or a prompt: nobody knows where the value ends.
-            ("claude --add-dir /a b", &[]),
-            ("claude --add-dir=/a /", &[]),
-            ("claude --add-dir --verbose", &[]),
-            ("claude --add-dir", &[]),
-            ("claude --add-dirs /a", &[]),
+        for (words, folders) in [
+            (&["--add-dir", "/a", "--add-dir", "../b", "-c"][..], &["/a", "/w/../b"][..]),
+            (&["--add-dir=/a b", "/c"], &["/a b"]),
+            // The words after the first folder can be the start prompt.
+            (&["--add-dir", "/a", "/"], &["/a"]),
+            // They are in the start prompt.
+            (&["read about --add-dir /a"], &[]),
+            (&["--", "--add-dir", "/a"], &[]),
+            (&["--add-dir", "--verbose"], &[]),
+            (&["--add-dir", ""], &[]),
+            (&["--add-dir="], &[]),
+            (&["--add-dir"], &[]),
+            (&["--add-dirs", "/a"], &[]),
         ] {
             let expected: Vec<_> = folders.iter().map(PathBuf::from).collect();
-            assert_eq!(added_folders(&args(line), cwd), expected, "{line}");
+            let whole: Vec<_> = ["claude"].iter().chain(words).map(|word| (*word).to_owned()).collect();
+            assert_eq!(added_folders(&whole, cwd), expected, "{words:?}");
         }
         let file = std::env::temp_dir().join(format!("cozzle-folders-{}.json", std::process::id()));
         let read = |text: &str| {

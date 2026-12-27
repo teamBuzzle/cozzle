@@ -3191,6 +3191,8 @@ mod ui_tests {
             press_shift_tab(&app, cx, tab);
             test_ui::shell_says(tab, "\x1b[H\x1b[2J");
             assert_eq!(passes(cx), (false, false), "nobody knows the mode");
+            shows(bypass);
+            assert_eq!(passes(cx), (false, false), "the line can still be the one from before the key");
             // The next prompt is sent in the old mode again.
             let cwd = app.read(cx, |a, _| a.workspaces[0].root.clone());
             let transcript = crate::sessions::claude_project_dir(&home.join(".claude"), &cwd).join("s.jsonl");

@@ -31,8 +31,7 @@ pub struct Times {
     pub answered: Option<Instant>,
     /// Last key, text or paste of the user, arrow keys too.
     pub pressed: Option<Instant>,
-    /// Last key that switches the mode of an agent (`switches_mode`), whoever sent it, until the screen showed the
-    /// mode after it (`mode_was_shown`).
+    /// Last key that switches the mode of an agent (`switches_mode`), whoever sent it.
     pub switched: Option<SystemTime>,
     /// Columns and rows the window last gave the terminal.
     pub size: Option<(u16, u16)>,
@@ -51,14 +50,6 @@ pub fn times(tab: usize) -> Times {
     let mut times = Times::default();
     with(tab, |t| times = *t);
     times
-}
-
-/// How long an agent gets to draw its new mode after the key. Sooner, the screen can still show the old one.
-const MODE_DRAWN: Duration = Duration::from_secs(1);
-
-/// The screen, read at `at` or later, shows the mode of the agent in `tab`.
-pub fn mode_was_shown(tab: usize, at: SystemTime) {
-    with(tab, |t| t.switched = t.switched.filter(|key| at.duration_since(*key).unwrap_or_default() < MODE_DRAWN));
 }
 
 #[cfg(test)]
@@ -747,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_switches_the_mode_counts_until_the_screen_showed_the_mode_after_it() {
+    fn a_key_that_switches_the_mode_is_noted() {
         use gpui_cn::terminal::input::{KeyInput, Modifiers};
         let tab = 66_601;
         let handle = TypingHandle::new(tab, Box::new(Sunk), None);
@@ -763,13 +754,7 @@ mod tests {
         assert!(times(tab).switched.is_some());
         with(tab, |t| t.switched = None);
         handle.input(shift_tab).unwrap();
-        let key = times(tab).switched.expect("noted");
-        for too_soon in [key - MODE_DRAWN, key, key + MODE_DRAWN / 2] {
-            mode_was_shown(tab, too_soon);
-            assert_eq!(times(tab).switched, Some(key));
-        }
-        mode_was_shown(tab, key + MODE_DRAWN);
-        assert_eq!(times(tab).switched, None);
+        assert!(times(tab).switched.is_some());
         retain(|t| t != tab);
     }
 

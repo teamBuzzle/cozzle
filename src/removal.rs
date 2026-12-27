@@ -1,15 +1,22 @@
 //! Whether a shell command removes files only strictly inside the folders an agent works in.
 //!
-//! It says yes only to what it can read for sure: `rm`, `rmdir` and `find <path> … -delete` with literal paths, after
-//! commands that cannot change what a path means. Variables, substitutions, `xargs`, `sudo`, other interpreters and all
-//! that it does not know are a no, and the user is asked. This guards against accidents and is no security boundary.
+//! Only one shape gets a yes, and all else a no, so that the user is asked:
+//!
+//! ```text
+//! cd <folder> &&            any number of times, also none
+//! rm|rmdir <options> <paths> <redirections>
+//! ; or && or || or a new line, and commands that name no removal
+//! ```
+//!
+//! There is no parser of a shell here on purpose. A word that a shell could read in more than one way is a no. The test
+//! `what_is_allowed_stays_inside_in_a_real_shell` compares this with bash and zsh. This guards against accidents and is
+//! no security boundary.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Commands that may come before a removal: none of them can make a path lead elsewhere. After the last removal any
-/// command may follow.
-const HARMLESS: &[&str] = &["cat", "echo", "ls", "mkdir", "printf", "pwd", "sleep", "test", "touch", "true"];
+/// The only redirections, as words of their own.
+const REDIRECTIONS: [&str; 3] = [">/dev/null", "2>/dev/null", "2>&1"];
 
 /// The folders of an agent.
 pub struct Places {
@@ -17,7 +24,6 @@ pub struct Places {
     cwd: PathBuf,
     /// Files strictly inside of these may go. Resolved.
     folders: Vec<PathBuf>,
-    home: PathBuf,
 }
 
 impl Places {
@@ -26,306 +32,184 @@ impl Places {
         let home = home.canonicalize().ok()?;
         let resolved = folders.iter().filter_map(|folder| folder.canonicalize().ok());
         let folders = resolved.filter(|folder| !home.starts_with(folder)).collect();
-        Some(Self { cwd: cwd.to_path_buf(), folders, home }).filter(|places| places.cwd.is_absolute())
+        let cwd = cwd.is_absolute().then(|| cwd.canonicalize().ok())??;
+        Some(Self { cwd, folders })
     }
 }
 
-/// Whether every removal in `command` stays strictly inside `places`. `names_removal` says whether a text can remove
-/// something: where that is not a removal this can read, the answer is no.
+/// Whether `command` has the shape above and removes only what is strictly inside `places`. `names_removal` says whether
+/// a text names a removal.
 pub fn stays_inside(command: &str, places: &Places, names_removal: impl Fn(&str) -> bool) -> bool {
     check(command, places, names_removal).is_some()
 }
 
 fn check(command: &str, places: &Places, names_removal: impl Fn(&str) -> bool) -> Option<()> {
-    let commands = parse(command, places.home.to_str()?)?;
-    let last = commands.iter().rposition(|(words, _)| targets(words).is_some())?;
-    // Where the shell can be. After `cd a && b; c` it is not known for `c` whether `cd` worked, so both count.
-    let mut now = vec![places.cwd.clone()];
-    let mut before = Vec::new();
-    let mut previous = Next::Always;
-    for (at, (words, next)) in commands.iter().enumerate() {
-        let name = words.first().filter(|name| name.wild.is_none())?.text.as_str();
-        if let Some(targets) = targets(words) {
-            for target in targets? {
-                now.iter().try_for_each(|from| may_go(target, from, &now, places))?;
-            }
-        } else if words.iter().any(|word| names_removal(&word.text)) {
-            return None;
-        } else if name == "cd" {
-            let to = now.iter().map(|from| enter(from, words)).collect::<Option<Vec<_>>>()?;
-            let is_certain = *next == Next::IfDone && matches!(previous, Next::Always | Next::IfDone);
-            let left = std::mem::replace(&mut now, to);
-            let or = if is_certain { &mut before } else { &mut now };
-            or.extend(left);
-        } else if at < last && !HARMLESS.contains(&name) {
-            return None;
+    let mut cwd = places.cwd.clone();
+    let mut rest = command;
+    loop {
+        let (words, end) = simple_command(rest)?;
+        let (name, args) = words.split_first().filter(|(name, _)| !name.is_quoted)?;
+        if name.text == "cd" {
+            cwd = enter(&cwd, args, places)?;
+            rest = end.strip_prefix("&&")?;
+            continue;
         }
-        if *next != Next::IfDone {
-            now.append(&mut before);
-        }
-        previous = *next;
+        let mut targets = targets(name.text, args)?.iter();
+        targets.try_for_each(|target| may_go(target.text, &cwd, places))?;
+        return (!names_removal(end)).then_some(());
     }
-    Some(())
 }
 
-/// The folder after `cd <folder>`, as the shell counts it: `..` goes back over a link.
-fn enter(from: &Path, words: &[Word]) -> Option<PathBuf> {
-    let [_, to] = words else {
+/// The folder after `cd <folder>`, inside of `places`. Only a whole path or one from `./`: the shell can look for any
+/// other one elsewhere too. No `..`, which after a link depends on the options of the shell.
+fn enter(cwd: &Path, args: &[Word], places: &Places) -> Option<PathBuf> {
+    let [Word { text, .. }] = args else {
         return None;
     };
-    if to.text.is_empty() || to.text.starts_with('-') || to.wild.is_some() {
+    let is_plain = text.starts_with('/') || text.starts_with("./");
+    let goes_back = Path::new(text).components().any(|part| part == Component::ParentDir);
+    if !is_plain || goes_back || is_pattern(text) {
         return None;
     }
-    let mut out = PathBuf::new();
-    for part in from.join(&to.text).components() {
-        match part {
-            Component::ParentDir => _ = out.pop(),
-            Component::CurDir => {}
-            part => out.push(part),
-        }
-    }
-    out.is_dir().then_some(out)
+    let folder = cwd.join(text).canonicalize().ok()?;
+    let is_inside = places.folders.iter().any(|place| folder.starts_with(place));
+    (is_inside && folder.is_dir()).then_some(folder)
 }
 
-/// What a command removes. None: it is no removal. Some(None): it has an option or a word that is not known here.
-fn targets(words: &[Word]) -> Option<Option<Vec<&Word>>> {
-    let (name, rest) = words.split_first()?;
-    match name.text.strip_prefix("/usr").unwrap_or(&name.text).trim_start_matches("/bin/") {
-        "rm" => {
-            const LONG: &[&str] =
-                &["--recursive", "--force", "--verbose", "--dir", "--one-file-system", "--preserve-root"];
-            let is_known = |option: &str| LONG.contains(&option) || is_short(option, "rRfivdPxI");
-            Some(operands(rest, is_known))
-        }
-        // `-p` goes on with the folders above.
-        "rmdir" => Some(operands(rest, |option| option == "--verbose" || is_short(option, "v"))),
-        "find" if rest.iter().any(|word| word.text == "-delete") => Some(find_paths(rest)),
-        _ => None,
-    }
-}
-
-fn is_short(option: &str, known: &str) -> bool {
-    option.strip_prefix('-').is_some_and(|letters| !letters.is_empty() && letters.chars().all(|c| known.contains(c)))
-}
-
-fn operands(words: &[Word], is_known: impl Fn(&str) -> bool) -> Option<Vec<&Word>> {
-    let mut out = Vec::new();
-    let mut has_ended = false;
-    for word in words {
-        match word.text.as_str() {
-            "--" if !has_ended => has_ended = true,
-            option if !has_ended && option.starts_with('-') => is_known(option).then_some(())?,
-            _ => out.push(word),
-        }
-    }
-    Some(out)
-}
-
-/// The folders `find` starts from. It does not follow links on its way, except with options that are not known here.
-fn find_paths(words: &[Word]) -> Option<Vec<&Word>> {
-    const OPTIONS: &[&str] = &["-P", "-E", "-X", "-x", "-s", "-d"];
-    const TESTS: &[&str] = &[
-        "-a", "-amin", "-and", "-atime", "-cmin", "-ctime", "-delete", "-depth", "-empty", "-iname", "-ipath",
-        "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-newer", "-not", "-o", "-or", "-path", "-print", "-prune",
-        "-size", "-type",
-    ];
-    let words = &words[words.iter().take_while(|word| OPTIONS.contains(&word.text.as_str())).count()..];
-    let is_test = |word: &Word| word.text.starts_with('-') || word.text == "!" || word.text == "(";
-    let (paths, tests) = words.split_at(words.iter().position(is_test)?);
-    let is_number = |text: &str| text[1..].starts_with(|c: char| c.is_ascii_digit());
-    let is_known = |word: &Word| {
-        let text = word.text.as_str();
-        word.wild.is_none() && (!text.starts_with('-') || TESTS.contains(&text) || is_number(text))
+/// The paths that `rm` or `rmdir` gets. None for another command, an option that is not known here, one after a path, or
+/// no path.
+fn targets<'a>(name: &str, args: &'a [Word<'a>]) -> Option<&'a [Word<'a>]> {
+    let (short, long): (&str, &[&str]) = match name {
+        "rm" => ("rRfdiv", &["--recursive", "--force", "--verbose"]),
+        // Not `-p`, which goes on with the folders above.
+        "rmdir" => ("v", &["--verbose"]),
+        _ => return None,
     };
-    (!paths.is_empty() && tests.iter().all(is_known)).then(|| paths.iter().collect())
+    let is_option = |arg: &&Word| arg.text.starts_with('-') && arg.text != "--";
+    let (options, rest) = args.split_at(args.iter().take_while(is_option).count());
+    let is_known = |option: &Word| {
+        let letters = option.text.trim_start_matches('-');
+        let is_short = option.text.len() == letters.len() + 1 && letters.chars().all(|c| short.contains(c));
+        (is_short && !letters.is_empty()) || long.contains(&option.text)
+    };
+    let paths = match rest.split_first() {
+        Some((end, paths)) if end.text == "--" => paths,
+        _ if rest.iter().any(|path| path.text.starts_with('-')) => return None,
+        _ => rest,
+    };
+    (options.iter().all(is_known) && !paths.is_empty()).then_some(paths)
 }
 
-/// Some when `target`, seen from `from`, is strictly inside the folders. `shells` are the folders the shell can be in.
-fn may_go(target: &Word, from: &Path, shells: &[PathBuf], places: &Places) -> Option<()> {
-    let path = target.text.trim_end_matches('/');
+/// Some when `target`, seen from the resolved folder `cwd`, is strictly inside of `places`.
+fn may_go(target: &str, cwd: &Path, places: &Places) -> Option<()> {
+    let path = target.trim_end_matches('/');
     let name = path.rsplit('/').next().filter(|name| !matches!(*name, "" | "." | ".."))?;
-    let start = path.len() - name.len();
-    let follows_link = path.len() < target.text.len();
-    // As the system does it: links first, then `..`. A folder that is not there yet could become a link.
-    let folder = from.canonicalize().ok()?.join(&path[..start]).canonicalize().ok()?;
-    let is_free = |path: &Path| is_free(path, shells, places).then_some(());
-    let Some((first, end)) = target.wild else {
-        let path = folder.join(name);
-        let is_link = path.is_symlink() && !follows_link;
-        return is_free(&if is_link || fs::symlink_metadata(&path).is_err() { path } else { path.canonicalize().ok()? });
-    };
-    let is_only_wild = name.chars().all(|c| matches!(c, '*' | '?'));
-    if first < start || follows_link || name.starts_with('.') || (is_only_wild && places.folders.contains(&folder)) {
+    let start = &path[..path.len() - name.len()];
+    let follows_link = path.len() < target.len();
+    if is_pattern(start) || (is_pattern(name) && follows_link) {
         return None;
     }
-    if !places.folders.contains(&folder) {
-        is_free_inside(&folder, places).then_some(())?;
+    // As the system does it: links first, then `..`. A folder that is not there yet could become a link.
+    let folder = cwd.join(start).canonicalize().ok()?;
+    if is_pattern(name) {
+        return all_may_go(name, start.is_empty(), &folder, cwd, places);
     }
-    // At least all that the pattern matches.
-    let (head, tail) = (&name[..first - start], &path[end..]);
-    for entry in fs::read_dir(&folder).ok()? {
+    let path = folder.join(name);
+    let is_link = path.is_symlink() && !follows_link;
+    let is_there = fs::symlink_metadata(&path).is_ok();
+    let path = if is_there && !is_link { path.canonicalize().ok()? } else { path };
+    is_free(&path, cwd, places).then_some(())
+}
+
+fn is_pattern(text: &str) -> bool {
+    text.contains(['*', '?'])
+}
+
+/// `may_go` for all that `pattern` can match in `folder`, whatever the options of the shell are: also hidden files and
+/// names in another case.
+fn all_may_go(pattern: &str, is_bare: bool, folder: &Path, cwd: &Path, places: &Places) -> Option<()> {
+    let is_all = pattern.chars().all(|c| matches!(c, '*' | '?'));
+    let is_known = pattern.is_ascii() && !pattern.contains("**") && !pattern.starts_with('.');
+    if !is_known || (is_all && places.folders.iter().any(|place| place == folder)) {
+        return None;
+    }
+    let pattern = pattern.to_ascii_lowercase();
+    let (head, tail) = (pattern.split(['*', '?']).next()?, pattern.rsplit(['*', '?']).next()?);
+    for entry in fs::read_dir(folder).ok()? {
         let entry = entry.ok()?;
-        let name = entry.file_name();
-        let name = name.to_str()?;
-        if !name.starts_with('.') && name.starts_with(head) && name.ends_with(tail) {
-            is_free(&entry.path())?;
+        let name = entry.file_name().to_str()?.to_ascii_lowercase();
+        if !name.starts_with(head) || !name.ends_with(tail) {
+            continue;
+        }
+        // Such a name would be an option.
+        if (is_bare && name.starts_with('-')) || !is_free(&entry.path(), cwd, places) {
+            return None;
         }
     }
     Some(())
 }
 
-/// Whether the resolved `path` may go: inside, not above where somebody works, and not the root of a repository.
-fn is_free(path: &Path, shells: &[PathBuf], places: &Places) -> bool {
-    let shells = shells.iter().chain([&places.cwd]).filter_map(|shell| shell.canonicalize().ok());
-    let is_above = shells.chain(places.folders.iter().cloned()).any(|used| used.starts_with(path));
-    is_free_inside(path, places) && !is_above && fs::symlink_metadata(path.join(".git")).is_err()
-}
-
-/// Whether `path` is strictly inside a folder and not in the data of Git.
-fn is_free_inside(path: &Path, places: &Places) -> bool {
+/// Whether the resolved `path` may go: strictly inside, not in the data of Git, not above where somebody works, and not
+/// the root of a repository.
+fn is_free(path: &Path, cwd: &Path, places: &Places) -> bool {
     let is_git = |part: Component| part.as_os_str().eq_ignore_ascii_case(".git");
-    let inside = places.folders.iter().filter_map(|folder| path.strip_prefix(folder).ok());
-    let mut inside = inside.filter(|rest| !rest.as_os_str().is_empty()).peekable();
-    inside.peek().is_some() && inside.all(|rest| !rest.components().any(is_git))
+    let mut inside = places.folders.iter().filter_map(|place| path.strip_prefix(place).ok()).peekable();
+    let is_strictly_inside = inside.peek().is_some()
+        && inside.all(|rest| !rest.as_os_str().is_empty() && !rest.components().any(is_git));
+    let mut used = places.folders.iter().map(PathBuf::as_path).chain([cwd, &places.cwd]);
+    is_strictly_inside && !used.any(|used| used.starts_with(path)) && fs::symlink_metadata(path.join(".git")).is_err()
 }
 
-struct Word {
+struct Word<'a> {
     /// Without its quotes.
-    text: String,
-    /// Where the first pattern character is, and where the last one ends.
-    wild: Option<(usize, usize)>,
+    text: &'a str,
+    is_quoted: bool,
 }
 
-/// When the command after this one runs.
-#[derive(Clone, Copy, PartialEq)]
-enum Next {
-    /// `;`, a new line or the end.
-    Always,
-    /// `&&`
-    IfDone,
-    /// `||`, or `|`, where each side can be a shell of its own.
-    Other,
+/// The words of the first command in `text`, and what follows it, from its separator on. None when one is not plain.
+fn simple_command(text: &str) -> Option<(Vec<Word<'_>>, &str)> {
+    let mut words = Vec::new();
+    let mut is_redirected = false;
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(' ');
+        if is_end(rest) {
+            return Some((words, rest));
+        }
+        if let Some(after) = REDIRECTIONS.iter().find_map(|redirection| rest.strip_prefix(redirection)) {
+            is_redirected = true;
+            rest = after;
+        } else {
+            let (word, after) = first_word(rest).filter(|_| !is_redirected)?;
+            words.push(word);
+            rest = after;
+        }
+        // Whatever touches a word can change how a shell reads it.
+        (rest.starts_with(' ') || is_end(rest)).then_some(())?;
+    }
 }
 
-/// The simple commands of a shell command and what is between them. None when it has anything that is not known here,
-/// in bash or zsh.
-fn parse(command: &str, home: &str) -> Option<Vec<(Vec<Word>, Next)>> {
-    // What the card writes out, and how it does: a path with one of these may not be what the user sees.
-    let is_unclear = |c: char| c == '\u{2423}' || (c != '\n' && c != ' ' && (c.is_control() || c.is_whitespace()));
-    if command.contains("\\u{") || command.chars().any(is_unclear) {
-        return None;
-    }
-    let mut parser = Parser::default();
-    let mut chars = command.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' => parser.end_word(),
-            '\n' => parser.end_line()?,
-            ';' => parser.end_command(Next::Always)?,
-            '|' if chars.next_if_eq(&'|').is_some() => parser.end_command(Next::Other)?,
-            '|' if chars.peek() != Some(&'&') => parser.end_command(Next::Other)?,
-            '&' if chars.next_if_eq(&'&').is_some() => parser.end_command(Next::IfDone)?,
-            '&' if chars.peek() == Some(&'>') => parser.end_word(),
-            '>' => {
-                parser.start_redirect()?;
-                if chars.next_if_eq(&'>').is_none() && chars.next_if_eq(&'&').is_some() {
-                    chars.next_if(|c| c.is_ascii_digit())?;
-                    parser.is_redirect = false;
-                }
-            }
-            '\'' => loop {
-                match chars.next()? {
-                    '\'' => break parser.push(""),
-                    c => parser.push(c.encode_utf8(&mut [0; 4])),
-                }
-            },
-            '"' => loop {
-                match chars.next()? {
-                    '"' => break parser.push(""),
-                    '$' | '`' => return None,
-                    '\\' => match chars.next()? {
-                        '\n' => {}
-                        c @ ('"' | '\\' | '$' | '`') => parser.push(c.encode_utf8(&mut [0; 4])),
-                        c => parser.push(&format!("\\{c}")),
-                    },
-                    c => parser.push(c.encode_utf8(&mut [0; 4])),
-                }
-            },
-            '\\' => match chars.next()? {
-                '\n' => {}
-                c => parser.push(c.encode_utf8(&mut [0; 4])),
-            },
-            '~' if parser.word.is_none() => match chars.peek() {
-                None | Some('/' | ' ' | '\n' | ';') => parser.push(home),
-                Some(_) => return None,
-            },
-            '#' | '=' if parser.word.is_none() => return None,
-            '$' | '`' | '(' | ')' | '{' | '}' | '<' | '^' | '&' | '|' => return None,
-            '*' | '?' | '[' | ']' => parser.push_wild(c),
-            c => parser.push(c.encode_utf8(&mut [0; 4])),
-        }
-    }
-    parser.end_line()?;
-    // It ended with `&&` or `|`.
-    let is_whole = parser.commands.last().is_none_or(|(_, next)| *next == Next::Always);
-    is_whole.then_some(parser.commands)
+/// The command ends here. Not at `|` or `&`: then the next one runs at the same time.
+fn is_end(text: &str) -> bool {
+    text.is_empty() || text.starts_with(['\n', ';']) || text.starts_with("&&") || text.starts_with("||")
 }
 
-#[derive(Default)]
-struct Parser {
-    commands: Vec<(Vec<Word>, Next)>,
-    words: Vec<Word>,
-    word: Option<Word>,
-    /// The next word is the file of a redirection.
-    is_redirect: bool,
+/// A word without quotes, or one that is quoted as a whole.
+fn first_word(text: &str) -> Option<(Word<'_>, &str)> {
+    let quote = text.chars().next()?;
+    if matches!(quote, '\'' | '"') {
+        let (text, after) = text[1..].split_once(quote)?;
+        let is_plain = text.chars().all(|c| c == ' ' || is_plain(c));
+        return is_plain.then_some((Word { text, is_quoted: true }, after));
+    }
+    let end = text.find(|c: char| !is_plain(c) && !matches!(c, '*' | '?')).unwrap_or(text.len());
+    let (text, after) = text.split_at(end);
+    (!text.is_empty()).then_some((Word { text, is_quoted: false }, after))
 }
 
-impl Parser {
-    fn push(&mut self, text: &str) {
-        self.word.get_or_insert(Word { text: String::new(), wild: None }).text.push_str(text);
-    }
-
-    fn push_wild(&mut self, c: char) {
-        self.push(c.encode_utf8(&mut [0; 4]));
-        if let Some(word) = &mut self.word {
-            let end = word.text.len();
-            word.wild = Some((word.wild.map_or(end - 1, |(first, _)| first), end));
-        }
-    }
-
-    fn end_word(&mut self) {
-        let Some(word) = self.word.take() else {
-            return;
-        };
-        if !std::mem::take(&mut self.is_redirect) {
-            self.words.push(word);
-        }
-    }
-
-    fn start_redirect(&mut self) -> Option<()> {
-        // `2>` names a stream. In `a2>` it belongs to the word before.
-        let is_stream = |word: &Word| !word.text.is_empty() && word.text.chars().all(|c| c.is_ascii_digit());
-        if self.word.as_ref().is_some_and(is_stream) {
-            self.word = None;
-        }
-        self.end_word();
-        (!std::mem::replace(&mut self.is_redirect, true)).then_some(())
-    }
-
-    fn end_command(&mut self, next: Next) -> Option<()> {
-        self.end_word();
-        if self.is_redirect || self.words.is_empty() {
-            return None;
-        }
-        self.commands.push((std::mem::take(&mut self.words), next));
-        Some(())
-    }
-
-    /// An empty line ends nothing, also after `&&`.
-    fn end_line(&mut self) -> Option<()> {
-        self.end_word();
-        if self.words.is_empty() && !self.is_redirect { Some(()) } else { self.end_command(Next::Always) }
-    }
+/// A character that means only itself in every shell.
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._-/@+".contains(c) || (!c.is_ascii() && c.is_alphabetic())
 }
 
 #[cfg(all(test, unix))]
@@ -333,9 +217,10 @@ mod tests {
     use super::{Places, stays_inside};
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
 
     /// `work` is the working folder, with a repository, `sub` and links in it. `more` is an additional folder, and
-    /// `out` belongs to nobody.
+    /// the others belong to nobody.
     struct Tree(PathBuf);
 
     impl Tree {
@@ -343,29 +228,98 @@ mod tests {
             let root = std::env::temp_dir().join(format!("cozzle-removal-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             for dir in [
-                "home/work/.git/refs", "home/work/sub/deep", "home/work/dist/assets", "home/work/a b", "home/work/vendor/lib/.git",
-                "home/more/x", "home/out/x", "home/work2/x", "home/work/logs",
+                "work/.git/refs", "work/sub/deep", "work/dist/assets", "work/a b", "work/vendor/lib/.git", "work/logs", "work/2024",
+                "work/폴더", "work/nested/.git", "work/nested/src", "more/x", "out/x", "out/dist", "out/sub/dist", "out/sub/deep", "work2/x", "2024", "dist",
             ] {
-                std::fs::create_dir_all(root.join(dir)).expect("the temp folder is writable");
+                std::fs::create_dir_all(root.join("home").join(dir)).expect("the temp folder is writable");
             }
             let root = root.canonicalize().expect("it is there");
-            for file in ["work/a.log", "work/b.log", "work/sub/f", "out/f", "work/logs/x"] {
+            for file in ["work/a.log", "work/b.log", "work/sub/f", "work/sub/-rf", "out/f", "work/logs/x"] {
                 std::fs::write(root.join("home").join(file), "").expect("writes");
             }
-            symlink(root.join("home/out"), root.join("home/work/away")).expect("links");
-            symlink(root.join("home/work/sub/deep"), root.join("home/work/near")).expect("links");
+            for (to, link) in [("out", "away"), ("work/sub/deep", "near"), ("out/f", "file"), ("work", "sub/up")] {
+                symlink(root.join("home").join(to), root.join("home/work").join(link)).expect("links");
+            }
             Self(root)
         }
 
+        fn home(&self) -> PathBuf {
+            self.0.join("home")
+        }
+
+        /// `ROOT` in a command stands for the home folder.
+        fn written_out(&self, command: &str) -> String {
+            command.replace("ROOT", self.home().to_str().expect("UTF-8"))
+        }
+
         fn allows_from(&self, cwd: &str, command: &str) -> bool {
-            let home = self.0.join("home");
-            let places = Places::new(&home.join(cwd), &[home.join("work"), home.join("more")], &home).expect("places");
+            let home = self.home();
+            let folders = [home.join("work"), home.join("more")];
             let names = |text: &str| crate::agent_mode::names_removal(text, false);
-            stays_inside(&command.replace("ROOT", home.to_str().expect("UTF-8")), &places, names)
+            Places::new(&home.join(cwd), &folders, &home)
+                .is_some_and(|places| stays_inside(&self.written_out(command), &places, names))
         }
 
         fn allows(&self, command: &str) -> bool {
             self.allows_from("work", command)
+        }
+
+        /// Runs each of `commands` in `shell` from the working folder. Nothing is removed: `rm` and `rmdir` only write down
+        /// their folder and arguments, and no other program is found. Returns the calls of each command.
+        fn run_all(&self, (shell, options): (&str, &str), commands: &[&str]) -> Vec<Vec<(PathBuf, Vec<String>)>> {
+            let log = self.0.join("log");
+            let _ = std::fs::remove_file(&log);
+            let note = r#"{ { printf '\001'; pwd -P; for a in "$@"; do printf '\002%s' "$a"; done; } >>"$LOG"; }"#;
+            let each = r#"for c in "$@"; do printf '\003' >>"$LOG"; (eval "$c"); done"#;
+            let script = format!("rm() {note}\nrmdir() {note}\n{options}\n{each}");
+            Command::new(shell)
+                .args(if shell.ends_with("zsh") { &["-f", "-c"][..] } else { &["-c"] })
+                .args([script.as_str(), "shell"])
+                .args(commands.iter().map(|command| self.written_out(command)))
+                .current_dir(self.home().join("work"))
+                .env_clear()
+                .envs([("PATH", "/nonexistent"), ("LANG", "en_US.UTF-8")])
+                .envs([("LOG", log.clone()), ("HOME", self.home()), ("CDPATH", self.home().join("out"))])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("the shell starts");
+            let log = String::from_utf8(std::fs::read(&log).unwrap_or_default()).expect("the names are UTF-8");
+            let call = |call: &str| {
+                let mut words = call.split('\u{2}').map(str::to_owned);
+                let folder = words.next().expect("the folder");
+                (PathBuf::from(folder.trim_end_matches('\n')), words.collect())
+            };
+            let runs: Vec<_> = log.split('\u{3}').skip(1).map(|run| run.split('\u{1}').skip(1).map(call).collect()).collect();
+            assert_eq!(runs.len(), commands.len(), "{shell} ran all of them");
+            runs
+        }
+
+        /// The first argument of a call that would remove something it must not. This knows nothing of `may_go`: it takes
+        /// the words that the shell made and looks where they lead.
+        fn escapes(&self, (cwd, words): &(PathBuf, Vec<String>)) -> Option<String> {
+            let folders = [self.home().join("work"), self.home().join("more")];
+            let options = words.iter().take_while(|word| word.starts_with('-') && *word != "--" && *word != "-").count();
+            let has_end = words.get(options).is_some_and(|word| word == "--");
+            let paths = words.iter().skip(options + usize::from(has_end));
+            let is_bad = |word: &&String| {
+                let whole = cwd.join(word.as_str());
+                let is_itself = word.ends_with('/') || word.ends_with('.') && matches!(word.rsplit('/').next(), Some("." | ".."));
+                let place = match whole.parent().zip(whole.file_name()) {
+                    Some((folder, name)) if !is_itself => folder.canonicalize().map(|folder| folder.join(name)),
+                    _ => whole.canonicalize(),
+                };
+                // Nothing there: nothing goes.
+                let Ok(place) = place.and_then(|place| std::fs::symlink_metadata(&place).map(|_| place)) else {
+                    return word.is_empty();
+                };
+                let is_inside = folders.iter().any(|folder| place.starts_with(folder) && place != *folder);
+                let is_git = place.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git"));
+                let has_git = !place.is_symlink() && place.join(".git").exists();
+                !is_inside || is_git || has_git
+            };
+            paths.into_iter().find(is_bad).cloned()
         }
     }
 
@@ -375,65 +329,72 @@ mod tests {
         }
     }
 
+    /// Shells with their usual options, and with those that read the most into a word.
+    fn shells() -> Vec<(&'static str, &'static str)> {
+        let all = [
+            ("/bin/sh", ""),
+            ("/bin/bash", ""),
+            ("/bin/bash", "shopt -s dotglob extglob nocaseglob cdable_vars; shopt -s globstar 2>/dev/null; set -P"),
+            ("/bin/zsh", ""),
+            ("/bin/zsh", "setopt extendedglob globdots nocaseglob cdablevars autocd magicequalsubst chaselinks nonomatch"),
+        ];
+        all.into_iter().filter(|(shell, _)| Path::new(shell).exists()).collect()
+    }
+
     #[test]
     fn a_removal_inside_the_folders_is_allowed() {
         let tree = Tree::new("inside");
-        for command in [
+        let commands = [
             "rm a.log",
             "rm -rf dist",
             "rm -rf dist/ sub/deep",
             "rm -fr -- dist",
             "rm -r --force ./dist/assets",
-            "/bin/rm -rf dist",
-            r"\rm -rf dist",
-            "rm -rf 'a b' \"a b\" a\\ b",
+            "rm -rf 'a b' \"a b\" 폴더",
             "rm -rf not-there",
-            "rm -rf ROOT/work/dist",
-            "rm -rf ~/work/dist ~/more/x",
+            "rm -rf ROOT/work/dist ROOT/more/x",
             "rm -rf sub/../dist",
+            "rm -rf 2024 >/dev/null",
             "rm -rf dist && npm run build",
             "rm -rf dist; mkdir dist; cp -r sub dist/",
             "rm -rf dist 2>/dev/null || true",
             "rm -rf dist >/dev/null 2>&1; echo done",
-            "rm -rf dist &>/dev/null",
-            "mkdir -p tmp && rm -rf dist &&\n  ls",
-            "echo cleaning\n\nrm -rf dist\nls -la",
+            "rm -rf dist\nls -la | head",
             "rm -f *.log",
             "rm -rf dist/*",
             "rm -rf dist/a*s",
-            "rm -f sub/?",
-            "cd sub && rm -rf deep",
-            "cd sub && rm -rf ../dist && ls",
-            "cd sub && rm -rf *",
+            "cd ./sub && rm -rf deep",
+            "cd ./sub && rm -rf ../dist && ls",
             "cd ROOT/more && rm -rf x",
-            "cd sub; rm -rf ROOT/work/sub/deep/../f 2>/dev/null; true",
+            "cd ./sub && cd ./deep && rm -rf ../../dist",
+            "cd './a b' && rm -rf x",
             "rmdir logs",
-            "rmdir -v sub/deep sub",
-            "find dist -name '*.map' -delete",
-            "find dist sub -type f -mtime +7 -size -10k -delete",
-            r"find ./dist \( -name a -o -name b \) ! -empty -delete",
+            "rmdir -v sub/deep dist",
             // The link goes, not what it leads to.
             "rm away",
-            "rm -f near",
-        ] {
+            "rm -f near file",
+        ];
+        for command in commands {
             assert!(tree.allows(command), "{command}");
         }
+        for shell in shells() {
+            for (command, calls) in commands.iter().zip(tree.run_all(shell, &commands)) {
+                assert_eq!(calls.len(), 1, "{shell:?} {command}");
+                assert_eq!(tree.escapes(&calls[0]), None, "{shell:?} {command}");
+            }
+        }
         assert!(tree.allows_from("work/sub", "rm -rf ../dist deep"), "the shell stayed in a subfolder");
-        assert!(tree.allows_from("work/sub", "rm -rf *"));
+        assert!(tree.allows_from("work/sub/deep", "rm -rf *"));
         assert!(tree.allows_from("out", "rm -rf ROOT/work/dist"));
     }
 
     #[test]
-    fn a_removal_that_can_reach_outside_asks() {
+    fn every_other_command_asks() {
         let tree = Tree::new("outside");
         for command in [
             // Outside, or the folder itself and all above it.
             "rm -rf /",
             "rm -rf /*",
-            "rm -rf ~",
-            "rm -rf ~/",
-            "rm -rf ~/*",
-            "rm -rf ~root/x",
             "rm -rf .",
             "rm -rf ./",
             "rm -rf ..",
@@ -445,125 +406,190 @@ mod tests {
             "rm -rf ROOT/work2/x",
             "rm -rf ROOT/more",
             "rm -rf dist ../out",
+            "rm -rf dist -- ../out",
             "rm -rf sub/../../out",
             "rm -rf dist/..",
             "rm -rf dist/.",
             "rm -rf sub/../..",
-            "rm -rf *",
-            "rm -rf ./*",
-            "rm -rf ROOT/work/*",
-            "rm -rf .*",
+            "rm -rf ../2024/../out",
+            "rm -rf ''",
             "rm -rf dist ''",
+            "rm -rf",
+            "rm",
             // Git's own data and the roots of repositories.
             "rm -rf .git",
             "rm -rf .GIT",
             "rm -rf .git/refs",
             "rm -rf .git/*",
-            "rm -rf vendor/lib",
+            "rm -rf nested",
+            "rm -rf nested/*",
+            "rm -rf n*",
             "rm -rf vendor/*",
-            "find .git -name x -delete",
+            // Patterns that match too much, or an option.
+            "rm -rf *",
+            "rm -rf ./*",
+            "rm -rf ??*",
+            "rm -rf ROOT/work/*",
+            "rm -rf .*",
+            "rm -rf sub/**",
+            "rm -rf */x",
+            "rm -rf */",
+            "rm -rf 폴*",
+            "cd ./sub && rm *",
             // Through a link.
             "rm -rf away/",
             "rm -rf away/x",
             "rm -rf away/*",
             "rm -rf near/../../../out",
-            "rm -rf */x",
-            "rm -rf */",
-            "cd away && rm -rf x",
-            // Words that only the shell knows.
+            "rm -rf sub/up/",
+            "cd ./away && rm -rf x",
+            // Characters that can mean something else.
+            "rm -rf ~",
+            "rm -rf ~/work/dist",
+            "rm -rf ~+/dist",
+            "rm -rf dist~sub",
+            "rm -rf dist#x",
+            "rm -rf ^dist",
+            "rm -rf =ls",
+            "rm -rf a=b",
+            "rm -rf a:b",
+            "rm -rf a,b",
+            "rm -rf %1",
+            "rm -rf !x",
+            "rm -rf [d]ist",
+            "rm -rf dist/[.]./x",
+            "rm -rf {dist,../out}",
+            "rm -rf dist(N)",
             "rm -rf $X",
             "rm -rf \"$X\"/",
             "rm -rf -- \"$X\"/",
             "rm -rf -- \"${X:-dist}\"",
-            "rm -rf dist/$X",
             "rm -rf $(cat list)",
             "rm -rf `cat list`",
             "rm -rf \"`cat list`\"",
-            "rm -rf {dist,../out}",
             "rm -rf $'..'",
-            "rm -rf =ls",
-            "rm -rf ^dist",
-            "rm -rf dist(N)",
+            "rm -rf a\\ b",
+            r"rm -rf dist \N../out",
+            "rm -rf dist\\",
+            "rm -rf \\\ndist",
+            "rm -rf 'dist'/x",
+            "rm -rf dist'x'",
             "rm -rf 'dist",
             "rm -rf \"dist",
-            "rm -rf dist\\",
-            "rm -rf dist &&",
-            "rm -rf dist >",
-            "rm -rf dist ;; ls",
-            "rm -rf dist &",
-            "rm -rf a\u{2423}\u{2423}\u{2423}..",
-            "rm -rf dist\t..",
+            "rm -rf 'a*'",
+            "rm -rf dist\tx",
             "rm -rf 'dist\u{a0}x'",
+            "rm -rf dist\u{200b}",
             r"rm -rf 'dist\u{a0}x'",
-            r#"rm -rf "dist\u{202e}x""#,
             "rm -rf dist # comment",
+            // Redirections, other than a few as words of their own.
+            "rm -rf 2024>/dev/null",
+            "rm -rf '2024'>/dev/null",
+            r"rm -rf \2024>/dev/null",
+            "rm -rf 2024&>/dev/null",
+            "rm -rf dist &>/dev/null",
+            "rm -rf dist>/dev/null",
+            "rm -rf dist >log",
+            "rm -rf dist > /dev/null",
+            "rm -rf dist >/dev/nullx",
+            "rm -rf dist >>/dev/null",
+            "rm -rf dist 2>&1 ../out",
+            "rm -rf dist 2>&12",
+            "rm -rf dist>&2 ../out",
+            ">/dev/null rm -rf dist",
             "rm -rf dist <<EOF\nx\nEOF",
-            // Options that are not known.
+            // Another separator.
+            "rm -rf dist | cat",
+            "rm -rf dist &",
+            "rm -rf dist & ls",
+            // Options that are not known, or after a path.
             "rm -rf --no-preserve-root dist",
             "rm --files dist",
+            "rm - dist",
+            "rm dist -rf",
             "rmdir -p sub/deep",
             "rmdir --parents sub/deep",
-            // The removal of another program, or in a text.
+            // Another way to run a removal.
+            r"\rm -rf dist",
+            "'rm' -rf dist",
+            "/bin/rm -rf dist",
+            "RM -rf dist",
             "ls | xargs rm",
-            "find dist -name x | xargs rm -rf",
-            "find dist -exec rm -rf {} +",
-            r"find dist -exec rm {} \; -delete",
             "sudo rm -rf dist",
             "env rm -rf dist",
             "command rm -rf dist",
-            "X=1 rm -rf dist",
             "time rm -rf dist",
             "bash -c 'rm -rf dist'",
-            "eval 'rm -rf dist'",
             "git rm -r dist",
             "echo 'rm -rf dist'",
-            "ssh host rm -rf dist",
-            "rm -rf dist; sudo rm x",
-            "for d in dist; do rm -rf $d; done",
             "for d in dist; do rm -rf dist; done",
             "if true; then rm -rf dist; fi",
-            "(cd sub && rm -rf deep)",
+            "(cd ./sub && rm -rf deep)",
             "! rm -rf dist",
-            "python3 -c \"import os; os.system('rm x')\"",
-            // `find` from the folder itself, from nowhere, through links or with actions.
-            "find . -name '*.pyc' -delete",
-            "find -name x -delete",
-            "find ROOT/work -name x -delete",
-            "find / -name x -delete",
-            "find ../out -delete",
-            "find away/ -delete",
-            "find -L dist -delete",
-            "find -H away -delete",
-            "find dist -follow -delete",
-            "find dist -name *.map -delete",
-            "find \"$X\" -delete",
-            // The folder is another one, or not known.
+            // `find` always.
+            "find dist -delete",
+            "find dist -name '*.map' -delete",
+            "find dist -type f ../out -delete",
+            "find dist ../out -delete",
+            "find . -delete",
+            // Nothing else comes before it.
+            "true && rm -rf dist",
+            "true; rm -rf dist",
+            "ls\nrm -rf dist",
+            "echo x && rm -rf dist",
+            "printf x && rm -rf dist",
+            "printf -v x y && rm -rf dist",
+            "test -d dist && rm -rf dist",
+            "[ -d dist ] && rm -rf dist",
+            "mkdir new && rm -rf new",
+            "touch x && rm -rf dist",
+            "ln -s x y && rm -rf dist",
+            "mv dist x && rm -rf x",
+            "set -e && rm -rf dist",
+            "export X=1 && rm -rf dist",
+            "X=1 && rm -rf dist",
+            "X=1 rm -rf dist",
+            "./setup.sh && rm -rf dist",
+            "RM -rf dist && rm -rf dist",
+            // `cd` to a folder that is not plain, not there or not inside.
+            "cd sub && rm -rf deep",
             "cd .. && rm -rf dist",
+            "cd ./sub/.. && rm -rf dist",
+            "cd ./away/.. && rm -rf dist",
             "cd ../out && rm -rf x",
-            "cd ../out; rm -rf x",
+            "cd ROOT/out && rm -rf x",
+            "cd ROOT && rm -rf dist",
             "cd / && rm -rf dist",
             "cd && rm -rf dist",
             "cd - && rm -rf dist",
+            "cd ~ && rm -rf dist",
             "cd $X && rm -rf dist",
-            "cd not-there && rm -rf ../dist",
-            "cd sub deep && rm -rf x",
-            "cd sub; rm -rf ../dist",
-            "cd sub || rm -rf ../dist",
-            "true || cd sub && rm -rf ../dist",
-            "cd sub | true && rm -rf ../dist",
-            "cd sub && ls; rm -rf ../dist",
-            "cd sub && rm -rf ../sub",
-            "pushd ../out && rm -rf x",
-            // What a path means can change before the removal.
-            "ln -sfn / dist && rm -rf dist/etc",
-            "mv ../out/x dist && rm -rf dist/x",
-            "rm -rf dist; ln -s / dist; rm -rf dist/etc",
-            "mkdir new && rm -rf new/x",
-            "./setup.sh && rm -rf dist",
+            "cd ./s* && rm -rf deep",
+            "cd ./not-there && rm -rf ../dist",
+            "cd ./sub deep && rm -rf x",
+            "cd -P ./sub && rm -rf deep",
+            "cd ./sub; rm -rf ../dist",
+            "cd ./sub || rm -rf ../dist",
+            "cd ./sub\nrm -rf ../dist",
+            "cd ./sub && rm -rf ../sub",
+            "pushd ./sub && rm -rf deep",
+            // Another removal after it.
+            "rm -rf dist && rm -rf dist",
+            "rm -rf dist; sudo rm x",
+            "rm -rf dist; RM -rf ../out",
+            "rm -rf dist; Rm -rf ../out",
+            "rm -rf dist; r''m -rf ../out",
+            r"rm -rf dist; r\m -rf ../out",
+            "rm -rf dist; unlink ../out/f",
+            "rm -rf dist; rmdir ../out/x",
+            "rm -rf dist; git clean -fdx ../out",
+            "rm -rf dist; git -C ../out clean -fdx",
+            "rm -rf dist; find ../out -delete",
         ] {
             assert!(!tree.allows(command), "{command}");
         }
         assert!(!tree.allows_from("work/sub", "rm -rf ../sub"), "where the shell is");
+        assert!(!tree.allows_from("work/sub/deep", "rm -rf ../../sub"), "above where the shell is");
         assert!(!tree.allows_from("out", "rm -rf x"));
         assert!(!tree.allows_from("gone", "rm -rf x"));
     }
@@ -572,11 +598,121 @@ mod tests {
     #[test]
     fn a_session_in_the_home_folder_asks() {
         let tree = Tree::new("home");
-        let home = tree.0.join("home");
+        let home = tree.home();
         for folder in [home.clone(), tree.0.clone(), PathBuf::from("/")] {
             let places = Places::new(&home, &[folder], &home).expect("places");
-            assert!(!stays_inside("rm -rf work/dist", &places, |text| text.contains("rm")));
+            assert!(!stays_inside("rm -rf work/dist", &places, |_| false));
         }
         assert!(Places::new(Path::new("work"), &[], &home).is_none(), "a folder that says nothing");
+    }
+
+    /// Numbers that look random and are the same in every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 >> 33).expect("31 bits") % n
+        }
+
+        fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[self.below(of.len())]
+        }
+
+        /// Mostly one of `usual`, so that enough commands are allowed.
+        fn mostly<'a>(&mut self, usual: &[&'a str], risky: &[&'a str]) -> &'a str {
+            if self.below(4) > 0 { self.one(usual) } else { self.one(risky) }
+        }
+    }
+
+    fn random_command(dice: &mut Dice) -> String {
+        const PLAIN_START: &[&str] = &["", "", "", "cd ./sub && ", "cd ROOT/more && ", "cd './a b' && ", "cd ./sub && cd ./deep && "];
+        const RISKY_START: &[&str] = &[
+            "cd sub && ", "cd .. && ", "cd ./away && ", "cd ./sub/up && ", "cd ./sub/.. && ", "cd ./sub; ", "cd ./sub || ", "cd ./sub &&\n",
+            "cd ./sub | ", "cd ./sub & ", "cd ROOT/out && ", "cd ROOT && ", "cd ~ && ", "cd - && ", "cd && ", "cd 2>/dev/null && ",
+            "cd ./2024>/dev/null && ", "cd ./sub >/dev/null && ", "cd ./sub 2>&1 && ", "CDPATH=ROOT/out; ", "HOME=ROOT/out; ", "HOME=ROOT/out ",
+            "printf -v HOME ROOT/out; ", "echo x | ", "echo x; ", "true && ", "set -f; ", "! ", "( ", "{ ", "time ", "command ", "x=.. && ",
+        ];
+        const RISKY_NAME: &[&str] = &["RM", "\\rm", "'rm'", "r''m", "rm\\\n", "find", "unlink", "rmdir -p", "command rm", "rm -- --"];
+        const OPTIONS: &[&str] = &["-rf ", "-rf ", "-r ", "-f ", "-rf -- ", "-v --force ", ""];
+        const RISKY_OPTIONS: &[&str] = &["-P ", "--no-preserve-root ", "-- -- ", "- ", "-rf - ", "\"-rf\" ", "-x ", "--one-file-system "];
+        const PLAIN: &[&str] = &[
+            "dist", "dist/", "./dist", "sub/deep", "'a b'", "\"a b\"", "2024", "폴더", "*.log", "dist/*", "dist/a*s", "?.log", "away", "near",
+            "sub/../dist", "../dist", "ROOT/work/dist", "ROOT/more/x", "not-there", "deep", "../sub/deep", "x", "logs/x", "sub/?",
+        ];
+        const RISKY: &[&str] = &[
+            "..", ".", "../..", "../out", "../2024", "/", "*", "./*", ".*", "**", "sub/**", "*/", "*/x", "away/", "away/x", "away/*", "near/..",
+            "near/../..", "sub/up", "sub/up/", "sub/up/dist", "sub/up/..", ".git", ".git/refs", "nested", "n*", "~", "~/out", "~+", "~-", "~root",
+            "$HOME", "\"$HOME\"/out", "$OLDPWD", "\"\"", "''", "'dist", "\"dist", "'dist'/..", "dist'/..'", "{dist,../out}", "{x,..}", "{..,.}", "{.git,x}", "[.][.]", "dist/[.]./..",
+            "d*~sub", "dist#", "^x", "=x", "$'..'", "\\.\\.", "\\", "\\\n..", "-rf", "--", "!x", "%1", "a=~", "`x`", "$(x)", "(N)", "*(N)", "@(..)",
+            "+(.)", "../o?t", "'..'", "\"..\"/out", "'*'", "dist/../..", "DIST", ".GIT", "\u{a0}", "dist\u{a0}..", "\t..",
+        ];
+        const PLAIN_END: &[&str] = &["", "", "", " 2>/dev/null", " >/dev/null", " >/dev/null 2>&1"];
+        const RISKY_END: &[&str] = &[
+            ">/dev/null", "2024>/dev/null", " 2024>/dev/null", " '2024'>/dev/null", " \\2024>/dev/null", " ../2024>/dev/null", "&>/dev/null",
+            " &>/dev/null", ">&2 ..", " 2>&1 ..", " 2>&1..", " >/dev/null ..", " >/dev/null/..", " >>x ..", " > ..", " <x ..", " 1>x", " 2>&-",
+        ];
+        const PLAIN_AFTER: &[&str] = &["", "", "", " && echo x", "; echo x", " || true", "\necho x"];
+        const RISKY_AFTER: &[&str] = &[
+            " && rm -rf ../out", "; rm -rf ..", "; RM -rf ../out", "; r''m -rf ../out", "; r\\m -rf ../out", "; 'rm' -rf ../out", "; rmdir ../out/x",
+            "; unlink ../out/f", "; git clean -fdx ../out", "; find ../out -delete", " | cat", " & echo x", " &", " ;; x", " }", " )", "\\\n ..", " \\\n..",
+            "\n..", " # x", " <<x\n..\nx",
+        ];
+        const ANY: &[&str] = &[" ", "'", "\"", "\\", "/", ".", "..", "*", "~", "$", ">", "<", "&", "|", ";", "\n", "-", "2", "=", "#", "{", "(", "[", "!"];
+        // At most one risky part most of the time: with more of them, nothing is allowed.
+        let risky = dice.below(12);
+        let mut pick = |part: usize, usual: &[&'static str], other: &[&'static str]| {
+            if risky == part { dice.one(other) } else if risky == 11 { dice.mostly(usual, other) } else { dice.one(usual) }
+        };
+        let mut command = pick(0, PLAIN_START, RISKY_START).to_owned();
+        command += pick(1, &["rm", "rm", "rm", "rmdir"], RISKY_NAME);
+        command += " ";
+        command += pick(2, OPTIONS, RISKY_OPTIONS);
+        command += pick(3, PLAIN, RISKY);
+        for part in 4..=5 {
+            command += pick(part, &["", "", " dist", " 2024", "  not-there", " sub/deep"], &[" ..", " ../out", "\t..", "..", " -- ..", " ~", "/.."]);
+        }
+        command += pick(6, PLAIN_END, RISKY_END);
+        command += pick(7, PLAIN_AFTER, RISKY_AFTER);
+        if risky == 8 {
+            let places: Vec<_> = command.char_indices().map(|(at, _)| at).collect();
+            command.insert_str(places[dice.below(places.len())], dice.one(ANY));
+        }
+        command
+    }
+
+    /// Commands made of parts that shells read in surprising ways. Whatever is allowed runs in real shells, where `rm`
+    /// only writes down what it gets, and must lead nowhere outside. `COZZLE_REMOVAL_CASES` runs more of them.
+    #[test]
+    fn what_is_allowed_stays_inside_in_a_real_shell() {
+        const CASES: usize = 1_000;
+        /// So many commands fit into the arguments of one process.
+        const AT_ONCE: usize = 500;
+        let tree = Tree::new("shell");
+        // The shells and the check do find an escape.
+        let escaping = ["rm -rf ../out", "cd .. && rm -rf '2024'>/dev/null", "cd sub && rm -rf dist", "rm -rf away/x", "rm -rf ~/out", "rm -rf .git"];
+        let runs: Vec<_> = shells().into_iter().map(|shell| tree.run_all(shell, &escaping)).collect();
+        for (at, command) in escaping.iter().enumerate() {
+            assert!(runs.iter().flat_map(|run| &run[at]).any(|call| tree.escapes(call).is_some()), "{command}");
+        }
+        let cases = std::env::var("COZZLE_REMOVAL_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(CASES);
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        let commands: Vec<_> = (0..cases).map(|_| random_command(&mut dice)).collect();
+        let allowed: Vec<_> = commands.iter().map(String::as_str).filter(|command| tree.allows(command)).collect();
+        let mut removals = 0;
+        for shell in shells() {
+            for some in allowed.chunks(AT_ONCE) {
+                for (command, calls) in some.iter().zip(tree.run_all(shell, some)) {
+                    assert!(calls.len() <= 1, "{shell:?} removes more than once: {command:?}");
+                    removals += calls.len();
+                    let escape = calls.iter().find_map(|call| tree.escapes(call));
+                    assert_eq!(escape, None, "{shell:?} {command:?} {calls:?}");
+                }
+            }
+        }
+        println!("{cases} commands, {} allowed, {removals} calls of rm in {} shells", allowed.len(), shells().len());
+        assert!(allowed.len() > cases / 20 && removals > allowed.len(), "too few to prove anything: {} of {cases}", allowed.len());
     }
 }

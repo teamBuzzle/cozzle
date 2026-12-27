@@ -294,7 +294,7 @@ Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 
 | 질문, 계획 승인, MCP 서버의 도구 | 내가 골라야 하거나, Claude Code가 내 답만 받아요 |
 | 너무 길어서 cozzle에 다 오지 못한 요청 | 전체를 볼 수 없어요 |
 | PowerShell 명령 | PowerShell은 삭제 명령의 이름이 달라요. cozzle은 그 이름을 찾지 않아요 |
-| 삭제(`rm`, `rmdir`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안에서만 지우는 명령](#작업-폴더-안-삭제)은 빼요. Windows에서는 그런 명령도 물어요. `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
+| 삭제(`rm`, `rmdir`, `unlink`, `git clean`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안의 `rm`과 `rmdir`](#작업-폴더-안-삭제)은 빼요. Windows에서는 그런 명령도 물어요. `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
 | `PreToolUse` 훅이 물어보라고 한 모든 도구(`permissionDecision`이 `ask`) | 나나 플러그인, 조직이 내 답을 받으려고 건 훅이에요 |
 | 세션 설정 가운데 하나라도 `permissions.ask` 규칙이 있거나 `permissions.blockReadsOutsideWorkingDirectories`, `isolatePeerMachines`를 켰을 때의 모든 도구 | 이 설정을 쓰면 Claude Code가 어느 모드에서나 물어요 |
 | [컨테이너](Agent-Containers-ko.md) 안 에이전트의 모든 도구 | 컨테이너 밖에서는 모드를 확인할 수 없어요 |
@@ -304,7 +304,7 @@ cozzle은 명령이나 요청을 보낸 터미널 앞에 있는 에이전트의 
 
 | 에이전트 | 권한 확인 없이 도는 것으로 보는 때 |
 |---|---|
-| Claude Code | 둘을 모두 채울 때. ① `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작함 ② 세션 기록의 마지막 권한 방식이 `bypassPermissions`임. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. 메시지 입력칸 아래 줄이나 Claude Code의 훅이 다른 방식을 알리면 그때부터 카드가 떠요. Shift+Tab을 누른 뒤에도 카드가 떠요. 그 줄이나 다음 프롬프트로 모드가 그대로인 것을 확인하면 다시 바로 허용해요. 이미 기다리던 요청도 마찬가지예요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
+| Claude Code | 둘을 모두 채울 때. ① `--permission-mode bypassPermissions`나 `--dangerously-skip-permissions`로 시작함 ② 세션 기록의 마지막 권한 방식이 `bypassPermissions`임. 그 기록을 읽지 못하거나 기록에 권한 방식이 없으면 카드가 떠요. 메시지 입력칸 아래 줄이나 Claude Code의 훅이 다른 방식을 알리면 그때부터 카드가 떠요. Shift+Tab을 누른 뒤에도 카드가 떠요. 권한 확인 없는 모드에서 다음 프롬프트를 보내면 다시 바로 허용해요. 이미 기다리던 요청도 마찬가지예요. `--allow-dangerously-skip-permissions`로 시작한 세션은 늘 카드가 떠요. 설정 어디서든 Bash 샌드박스(`sandbox.enabled`)를 켰거나, cozzle이 설정을 읽지 못한 세션도 카드가 떠요 |
 | Codex | 세션 기록의 마지막 차례가 승인 없음, 샌드박스 없음(`danger-full-access`)일 때 |
 
 Windows에서는 Claude Code의 `cozzle` 명령과, cozzle에 온 백그라운드 서브에이전트의 요청을 바로 허용해요. Claude Code 자신의 요청은 서브에이전트의 것도 [`claude` 셸 함수](#자동으로-붙는-것)로 시작했을 때만 cozzle에 와요. 명령 프롬프트, PowerShell, `bash.exe`로 정한 셸에는 그 함수가 없어요. 이때는 Claude Code가 터미널에서 물어요.
@@ -325,22 +325,25 @@ Windows에서는 어떤 프로그램이 터미널 앞에 있는지 cozzle이 알
 
 ### 작업 폴더 안 삭제
 
-macOS와 Linux에서는 작업 폴더 안의 삭제를 바로 허용해요. cozzle이 모든 경로를 확실히 읽을 수 있어야 해요. 그 경로가 모두 아래 폴더 안에 있어야 해요.
+macOS와 Linux에서는 작업 폴더 안의 `rm`과 `rmdir`을 바로 허용해요. 명령에 경로가 모두 그대로 적혀 있어야 해요. 그 경로가 모두 아래 폴더 안에 있어야 해요.
 
 - 세션이 일하는 폴더
 - `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
 - 세션의 스크래치패드 폴더. 경로에 세션 ID가 있어야 해요. 나만 쓸 수 있는 폴더여야 해요
 
+삭제 앞에는 `/`나 `./`로 시작하는 폴더로 가는 `cd`만 올 수 있어요. 뒤에는 다른 명령이 와도 돼요. 그 밖의 삭제는 카드가 떠요.
+
 | 명령 | 결과 |
 |---|---|
 | `rm -rf dist && npm run build` | 바로 허용해요 |
-| `cd app && rm -rf .next` | 바로 허용해요. 폴더를 그대로 적은 `cd`는 cozzle이 따라가요 |
-| `find build -name '*.map' -delete` | 바로 허용해요 |
-| `rm -rf .`, 작업 폴더에서 `rm -rf *`, `find . -delete` | 카드가 떠요. 작업 폴더 전체를 지워요 |
+| `cd ./app && rm -rf .next` | 바로 허용해요 |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | 바로 허용해요 |
+| `rm -rf .`, 작업 폴더에서 `rm -rf *` | 카드가 떠요. 작업 폴더 전체를 지워요 |
 | `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드가 떠요 |
 | `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드가 떠요 |
-| `rm -rf "$DIR"`, `$(…)`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드가 떠요. 무엇을 지우는지 cozzle이 알 수 없어요 |
-| `ln`, `mv`, 스크립트 같은 명령 뒤에 오는 삭제 | 카드가 떠요. 앞 명령 때문에 경로가 다른 곳으로 이어질 수 있어요 |
+| `find … -delete`, `git clean`, `unlink` | 카드가 떠요 |
+| 변수, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드가 떠요 |
+| 삭제 앞에 다른 명령이 있을 때 | 카드가 떠요 |
 
 ## 작업 중 잠자기 막기
 
