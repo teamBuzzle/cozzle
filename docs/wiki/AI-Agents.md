@@ -117,12 +117,14 @@ A click also opens a subagent that another subagent started, and one of two with
 In these cases cozzle only selects the subagent in the list below the message box, and you press Enter:
 
 - Claude Code is older than 2.1.333.
-- Another subagent is open, or a row of the list is selected.
+- A row of the list is selected.
+- Another subagent is open in a session that has an [artifact](https://code.claude.com/docs/en/artifacts).
+- Claude Code is too busy to open it within half a second.
 - Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
-- Your `keybindings.json` uses Ctrl+^, the key cozzle opens it with.
-- You started Claude Code before you updated cozzle.
+- Your `keybindings.json` uses Ctrl+^ or Ctrl+], the keys cozzle opens it with.
+- The session runs without cozzle's plugin: you started it before you updated cozzle, with `command claude`, or in a container.
 
-cozzle never presses Enter for you: a permission request or a question could appear at that moment, and a late Enter would answer it. Ctrl+^ does nothing there.
+cozzle never presses Enter for you: a permission request or a question could appear at that moment, and a late Enter would answer it. Ctrl+^ and Ctrl+] do nothing there.
 
 cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
 
@@ -131,7 +133,7 @@ cozzle reads the screen before each key and stops when it isn't sure. One line t
 | **Press Enter to open it** | The subagent is selected. For one that another subagent started, its parent is | Press Enter. After opening a parent, click the row again |
 | **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
 | **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
-| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle moves it back when it can | Check the selected line, then answer |
+| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓ or ↑, which can move the selected answer. After ↓, cozzle moves it back when it can | Check the selected line, then answer |
 | **Pick it with ↓ below the message box, then press Enter** | Two subagents have the same name, the list changed, or you pressed a key meanwhile | Press ↓ until the subagent is selected, then press Enter |
 
 - In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.

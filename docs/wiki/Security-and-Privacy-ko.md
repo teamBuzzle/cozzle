@@ -152,7 +152,7 @@ Claude Code가 훅 JSON을 넘기면 명령은 같은 폴더의 두 파일에만
 
 `UserPromptSubmit`에서는 프롬프트 첫 줄(200자까지)을 로컬 연결로 켜진 앱에 보내요. 앱은 [체크포인트](Side-Panels-ko.md#체크포인트)를 남겨요. 그 줄은 그 저장소의 `refs/cozzle/checkpoints/` 아래 체크포인트 커밋 메시지가 돼요. 이 ref는 평소의 `git push`로 나가지 않아요. 이름을 적어 올리거나 저장소를 통째로 미러링할 때만 나가요.
 
-같은 플러그인에 작은 모듈 `hooks/open-subagent.js`도 있어요. Claude Code 2.1.333부터 자기 프로세스 안에서 돌려요. 하는 일은 하나예요. [서브에이전트를 누르면](AI-Agents-ko.md#서브에이전트에게-메시지-보내기) 그 서브에이전트를 보여 줘요. 이때 cozzle은 서브에이전트 ID를 이름으로 한 빈 파일을 `~/.local/share/cozzle/open-subagent/`에 둬요. 1초 안에 지워요. 모듈은 그 폴더의 파일 이름과 세션의 서브에이전트 목록만 읽어요. 프롬프트는 보지 않아요. 권한 요청에 답하지도 않아요.
+같은 플러그인에 작은 모듈 `hooks/open-subagent.js`도 있어요. Claude Code 2.1.333부터 자기 프로세스 안에서 돌려요. 하는 일은 하나예요. [서브에이전트를 누르면](AI-Agents-ko.md#서브에이전트에게-메시지-보내기) 그 서브에이전트를 보여 줘요. 이때 cozzle은 서브에이전트 ID를 이름으로 한 빈 파일을 `~/.local/share/cozzle/open-subagent/`에 둬요. 쓰고 나면 지워요. 바로 그때 cozzle이 꺼지면 파일은 다음에 누를 때까지 남아요. 모듈은 그 폴더의 파일 이름과 세션의 서브에이전트 목록만 읽어요. 연 서브에이전트의 파일은 모듈이 지워요. 프롬프트는 보지 않아요. 권한 요청에 답하지도 않아요.
 
 Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 받아요. cozzle이 `${XDG_DATA_HOME:-~/.local/share}/cozzle/agent-hooks/<에이전트>/<판>/`(OpenCode는 판 대신 `current`)(폴더 700·파일 600)에 쓴 파일을 그 실행에만 넘겨요. 사용자와 저장소 설정은 건드리지 않아요.
 
