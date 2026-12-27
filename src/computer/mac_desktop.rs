@@ -400,20 +400,41 @@ pub fn windows_of(pid: i32, in_view: bool) -> Vec<(u32, Rect)> {
 
 /// Whether something lies over window `number` of this program, or it is not on the screen.
 pub fn is_covered(number: u32) -> bool {
+    covering(number, is_window_server).is_some()
+}
+
+/// The name of the program that lies over window `number` of this program. For a card above everything, and with
+/// `is_app_window` for a plain window, over which the Dock and the menu bar may lie.
+pub fn covering_name(number: u32, is_app_window: bool) -> Option<String> {
+    let pid = covering(number, if is_app_window { is_part_of_macos } else { is_window_server })?;
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).and_then(|app| app.localizedName());
+    let file = || path_of(pid).and_then(|path| path.rsplit('/').next().map(str::to_owned)).unwrap_or_else(|| "macOS".into());
+    Some(super::rules::plain_line(&app.map_or_else(file, |name| name.to_string()), 40))
+}
+
+fn covering(number: u32, is_system: fn(i32) -> bool) -> Option<i32> {
     let windows: Vec<OnScreen> = list_windows(true).into_iter().map(|(w, _)| w).collect();
     let own = i32::try_from(std::process::id()).unwrap_or_default();
-    super::rules::is_covered(&windows, number, own, is_window_server)
+    super::rules::covering(&windows, number, own, is_system)
 }
 
 /// The process that draws the pointer and the system's own marks on the screen, by where its program is: a place that
 /// nobody can write to.
 fn is_window_server(pid: i32) -> bool {
-    const SERVER: &str = "/System/Library/PrivateFrameworks/SkyLight.framework/";
+    path_of(pid).is_some_and(|path| path.starts_with("/System/Library/PrivateFrameworks/SkyLight.framework/"))
+}
+
+fn is_part_of_macos(pid: i32) -> bool {
+    path_of(pid).is_some_and(|path| path.starts_with("/System/"))
+}
+
+/// Where the program of a process is.
+fn path_of(pid: i32) -> Option<String> {
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: a buffer of the size the call is told.
     let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), libc::PROC_PIDPATHINFO_MAXSIZE as u32) };
     let length = usize::try_from(length).unwrap_or_default();
-    std::str::from_utf8(&path[..length]).is_ok_and(|path| path.starts_with(SERVER))
+    std::str::from_utf8(&path[..length]).ok().filter(|path| !path.is_empty()).map(str::to_owned)
 }
 
 /// Every window with its layer, front first. Needs no permission.
@@ -608,6 +629,7 @@ mod tests {
     fn only_the_systems_own_program_draws_the_pointer() {
         assert!(!is_window_server(i32::try_from(std::process::id()).unwrap()) && !is_window_server(-1));
         assert!(is_covered(u32::MAX), "a window that is not there");
+        assert_eq!(covering_name(u32::MAX, true).as_deref(), Some("macOS"));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::engine::{Desktop, Engine, Open, Person, Question, Said};
+use super::engine::{Desktop, Engine, NOT_ALLOWED, Open, Person, Question, Said};
 use super::marks::ASK_FOR;
 use super::rules::{Level, asks_for_secret, plain_line};
 
@@ -65,18 +65,29 @@ pub struct Server<D> {
     has_ended: AtomicBool,
     /// `Engine::halt`: reaches a command that holds the engine.
     halt: Arc<AtomicBool>,
-    /// Ends the process.
-    leave: Box<dyn Fn() + Send + Sync>,
+    /// `Engine::declined_app`: the person said no to the app.
+    has_declined: Arc<AtomicBool>,
+    /// The person pressed Stop.
+    has_stopped: AtomicBool,
+    /// `open` succeeded. Before that no command reaches the engine.
+    is_open: AtomicBool,
+    /// Ends the process. True: the person ended the confirmation.
+    leave: Leave,
 }
+
+pub type Leave = Box<dyn Fn(bool) + Send + Sync>;
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl<D: Desktop + Send + 'static> Server<D> {
-    pub fn new(engine: Engine<D>, ui: Box<dyn Ui>, out: Box<dyn Write + Send>, leave: Box<dyn Fn() + Send + Sync>) -> Arc<Self> {
+    pub fn new(engine: Engine<D>, ui: Box<dyn Ui>, out: Box<dyn Write + Send>, leave: Leave) -> Arc<Self> {
         Arc::new(Self {
             halt: engine.halt.clone(),
+            has_declined: engine.has_declined.clone(),
+            has_stopped: AtomicBool::new(false),
+            is_open: AtomicBool::new(false),
             engine: Mutex::new(engine),
             ui,
             out: Mutex::new(out),
@@ -108,26 +119,30 @@ impl<D: Desktop + Send + 'static> Server<D> {
     /// Ends everything: no command starts after this, and the process goes. A command that hangs in an app does not
     /// hold it up.
     pub fn end(&self, why: &str) {
-        self.end_for(why, false);
-    }
-
-    /// The person said no or stop: cozzle starts nothing for this agent again until they allow it.
-    pub fn end_by_person(&self, why: &str) {
-        self.end_for(why, true);
-    }
-
-    fn end_for(&self, why: &str, by_person: bool) {
         self.halt.store(true, Ordering::SeqCst);
         if self.has_ended.swap(true, Ordering::SeqCst) {
             return;
         }
+        // First of all: cozzle must know of a stop before the agent can do anything about the end.
+        self.say(&json!({ "event": "ended", "why": why, "by_person": self.is_by_person() }));
         let until = Instant::now() + GOODBYE;
         while self.try_engine(|engine| engine.end(why)).is_none() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.say(&json!({ "event": "ended", "why": why, "by_person": by_person }));
         std::thread::sleep(GOODBYE);
-        (self.leave)();
+        // Asked again: Stop can also be pressed during the goodbye.
+        (self.leave)(self.is_by_person());
+    }
+
+    /// The person pressed Stop: cozzle starts nothing for this agent again until they allow it. Noted before anything
+    /// else, so it counts also when something else ends the confirmation at the same moment.
+    pub fn end_by_person(&self, why: &str) {
+        self.has_stopped.store(true, Ordering::SeqCst);
+        self.end(why);
+    }
+
+    fn is_by_person(&self) -> bool {
+        self.has_stopped.load(Ordering::SeqCst) || self.has_declined.load(Ordering::SeqCst)
     }
 
     /// Looks after the time. Called about once a second.
@@ -144,12 +159,13 @@ impl<D: Desktop + Send + 'static> Server<D> {
         }
     }
 
-    /// Reads requests until cozzle closes the socket, which ends the confirmation.
-    pub fn listen(self: &Arc<Self>, mut from: impl BufRead) {
+    /// Reads requests until cozzle closes the socket, which ends the confirmation. `is_cozzle`: whether cozzle is who
+    /// used the other end last. Asked for each line, because a socket can be handed on after the first look at it.
+    pub fn listen(self: &Arc<Self>, mut from: impl BufRead, is_cozzle: impl Fn() -> bool) {
         loop {
             let mut line = String::new();
             let read = std::io::Read::take(&mut from, LONGEST_LINE).read_line(&mut line);
-            if !read.is_ok_and(|n| n > 0) || !line.ends_with('\n') {
+            if !read.is_ok_and(|n| n > 0) || !line.ends_with('\n') || !is_cozzle() {
                 break;
             }
             let Ok(request) = serde_json::from_str::<Value>(&line) else { break };
@@ -181,16 +197,18 @@ impl<D: Desktop + Send + 'static> Server<D> {
             self.handle(request, is_gone)
         };
         lock(&self.under_way).remove(&id);
-        let is_refused = opens && result.is_err();
+        if let Some(why) = result.as_ref().err().filter(|_| opens) {
+            // One process, one confirmation: a request that got none ends it too. The end carries the answer, so the
+            // agent never hears of a no before cozzle does.
+            return self.end(why);
+        }
         self.say(&match result {
             Ok(ok) => json!({ "id": id, "ok": ok }),
             Err(error) => json!({ "id": id, "error": error }),
         });
-        // One process, one confirmation: a request that got none ends it too.
-        let ended = self.try_engine(|e| (e.why_ended().map(str::to_owned), e.is_declined));
-        let (why, is_declined) = ended.unwrap_or_default();
-        if let Some(why) = why.or_else(|| is_refused.then(|| "not confirmed".to_owned())) {
-            self.end_for(&why, is_declined);
+        // Otherwise `tick` sees it.
+        if let Some(why) = self.try_engine(|e| e.why_ended().map(str::to_owned)).flatten() {
+            self.end(&why);
         }
     }
 
@@ -214,9 +232,11 @@ impl<D: Desktop + Send + 'static> Server<D> {
                     if let Some((app, level, agent)) = engine.in_use() {
                         self.ui.show_sign(agent, &app.name, level);
                     }
+                    self.is_open.store(true, Ordering::SeqCst);
                     Ok(answer)
                 })
             }
+            "run" if !self.is_open.load(Ordering::SeqCst) => Err(NOT_ALLOWED.into()),
             "run" => {
                 let (command, args) = (text("command"), &request["args"]);
                 match command.as_str() {
@@ -485,6 +505,9 @@ mod tests {
         to: Option<Line>,
         from: BufReader<Lines>,
         left: Arc<AtomicBool>,
+        /// What `leave` was told.
+        by_person: Arc<AtomicBool>,
+        is_cozzle: Arc<AtomicBool>,
     }
 
     impl Talk {
@@ -492,12 +515,15 @@ mod tests {
             let (desk, screen, left) = (Desk::default(), Screen::default(), Arc::new(AtomicBool::new(false)));
             *screen.says.lock().unwrap() = says;
             let ((to, requests), (answers, from)) = (mpsc::channel(), mpsc::channel());
-            let leave = { let left = left.clone(); Box::new(move || left.store(true, Ordering::SeqCst)) };
+            let by_person = Arc::new(AtomicBool::new(false));
+            let leave = { let (left, by) = (left.clone(), by_person.clone()); Box::new(move |by_person: bool| { by.store(by_person, Ordering::SeqCst); left.store(true, Ordering::SeqCst) }) };
             let engine = Engine::new(desk.clone(), false);
             let server = Server::new(engine, Box::new(screen.clone()), Box::new(Line(answers)), leave);
             let me = server.clone();
-            std::thread::spawn(move || me.listen(BufReader::new(Lines(requests, Vec::new()))));
-            Self { server, desk, screen, to: Some(Line(to)), from: BufReader::new(Lines(from, Vec::new())), left }
+            let is_cozzle = Arc::new(AtomicBool::new(true));
+            let is_it = is_cozzle.clone();
+            std::thread::spawn(move || me.listen(BufReader::new(Lines(requests, Vec::new())), || is_it.load(Ordering::SeqCst)));
+            Self { server, desk, screen, to: Some(Line(to)), from: BufReader::new(Lines(from, Vec::new())), left, by_person, is_cozzle }
         }
 
         fn confirmed() -> Self {
@@ -541,11 +567,13 @@ mod tests {
         for says in [Said::No, Said::Nothing] {
             let mut talk = Talk::new(Some(says));
             talk.send(json!({ "id": 1, "op": "open", "session": "s", "agent": "A", "app": "Notes", "level": "control", "reason": "Try" }));
-            assert!(talk.read()["error"].is_string());
+            // The end is the answer, so nobody hears of the no before cozzle does.
             let end = talk.read();
             assert_eq!((&end["event"], &end["by_person"]), (&json!("ended"), &json!(says == Said::No)));
+            assert!(end["why"].as_str().unwrap().starts_with("the user "), "{end}");
             assert!(talk.screen.sign.lock().unwrap().is_empty());
             talk.has_left();
+            assert_eq!(talk.by_person.load(Ordering::SeqCst), says == Said::No);
         }
     }
 
@@ -587,6 +615,52 @@ mod tests {
         talk.desk.hangs.store(false, Ordering::SeqCst);
     }
 
+    /// Another thread holds the engine all the time, as the overlay and the clock do in turns.
+    #[test]
+    fn a_no_is_not_lost_while_the_engine_is_busy() {
+        let mut talk = Talk::new(None);
+        talk.send(json!({ "id": 1, "op": "open", "session": "s", "agent": "A", "app": "Notes", "level": "see", "reason": "Try" }));
+        while talk.server.try_engine(|_| ()).is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (server, is_over) = (talk.server.clone(), Arc::new(AtomicBool::new(false)));
+        let over = is_over.clone();
+        // Takes the engine as soon as the question gives it back.
+        let busy = std::thread::spawn(move || server.engine(|_| while !over.load(Ordering::SeqCst) { std::thread::yield_now() }));
+        // A command meanwhile does not wait for the engine either.
+        talk.run(2, "click", json!({ "target": "text:Bold" }));
+        assert_eq!(talk.read(), json!({ "id": 2, "error": NOT_ALLOWED }));
+        *talk.screen.says.lock().unwrap() = Some(Said::No);
+        let end = talk.read();
+        assert_eq!((&end["event"], &end["by_person"]), (&json!("ended"), &json!(true)));
+        talk.has_left();
+        assert!(talk.by_person.load(Ordering::SeqCst));
+        is_over.store(true, Ordering::SeqCst);
+        busy.join().unwrap();
+    }
+
+    /// The clock notices the end, or cozzle closes, right when the person presses.
+    #[test]
+    fn a_stop_counts_whatever_else_ends_it() {
+        for _ in 0..50 {
+            let talk = Talk::confirmed();
+            let (one, other) = (talk.server.clone(), talk.server.clone());
+            let threads = [
+                std::thread::spawn(move || one.end("cozzle closed")),
+                std::thread::spawn(move || other.end_by_person("the user pressed Stop")),
+            ];
+            threads.into_iter().for_each(|t| t.join().unwrap());
+            talk.has_left();
+            // `leave` hears of a stop that came before it.
+            assert!(talk.server.is_by_person());
+        }
+        let mut talk = Talk::confirmed();
+        talk.server.has_stopped.store(true, Ordering::SeqCst);
+        talk.server.end("cozzle closed");
+        assert_eq!(talk.read()["by_person"], true);
+        assert!(talk.by_person.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn a_question_nobody_waits_for_is_taken_away() {
         let mut talk = Talk::new(None);
@@ -595,7 +669,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         talk.send(json!({ "op": "cancel", "of": 1 }));
-        assert!(talk.read()["error"].as_str().unwrap().contains("did not answer"));
+        assert!(talk.read()["why"].as_str().unwrap().contains("did not answer"));
         talk.has_left();
     }
 
@@ -657,6 +731,16 @@ mod tests {
         assert!(talk.read()["error"].is_string());
         talk.run(7, "wait", json!({ "target": "text:Finished" }));
         assert_eq!(talk.read()["ok"]["met"], true);
+    }
+
+    #[test]
+    fn a_line_from_anybody_else_ends_it() {
+        let mut talk = Talk::confirmed();
+        talk.is_cozzle.store(false, Ordering::SeqCst);
+        talk.run(2, "click", json!({ "target": "text:Bold" }));
+        assert_eq!(talk.read()["event"], "ended");
+        talk.has_left();
+        assert!(talk.desk.pressed.lock().unwrap().is_empty());
     }
 
     #[test]

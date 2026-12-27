@@ -194,13 +194,13 @@ pub struct Engine<D> {
     /// Set from another thread when everything ends. Looked at right before each step, so a step that was being looked
     /// up at that moment does not run any more.
     pub halt: Arc<AtomicBool>,
-    /// The person said no to the app.
-    pub is_declined: bool,
+    /// The person said no to the app. Shared, so that nobody has to wait for the engine to know.
+    pub has_declined: Arc<AtomicBool>,
     /// Steps they said no to. Asked once each.
     declined: Vec<String>,
 }
 
-const NOT_ALLOWED: &str =
+pub const NOT_ALLOWED: &str =
     "no app is confirmed for you; run `cozzle computer use <app> --reason \"<why>\"` and wait for the user";
 const CHANGED: &str = "it changed since the snapshot; take a new `cozzle computer snapshot`";
 const SECRET: &str =
@@ -208,7 +208,7 @@ const SECRET: &str =
 
 impl<D: Desktop> Engine<D> {
     pub fn new(desktop: D, is_bypass: bool) -> Self {
-        Self { desktop, is_bypass, grant: None, ended: None, refs: Vec::new(), marks: Marks::default(), halt: Arc::default(), is_declined: false, declined: Vec::new() }
+        Self { desktop, is_bypass, grant: None, ended: None, refs: Vec::new(), marks: Marks::default(), halt: Arc::default(), has_declined: Arc::default(), declined: Vec::new() }
     }
 
     pub fn desktop(&self) -> &D {
@@ -267,7 +267,7 @@ impl<D: Desktop> Engine<D> {
         match said {
             Said::Yes => {}
             Said::No => {
-                self.is_declined = true;
+                self.has_declined.store(true, Ordering::SeqCst);
                 self.end("the user declined; do not ask again for this, and tell them what you cannot do");
                 return Err(self.ended.clone().unwrap_or_default());
             }

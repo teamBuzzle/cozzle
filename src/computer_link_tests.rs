@@ -19,6 +19,8 @@ pub struct Fake {
     pub heard: Arc<Mutex<Vec<Value>>>,
     /// The person at the helper's window says no.
     pub declines: AtomicBool,
+    /// Runs once, right before the next helper answers: what the user does while cozzle looks.
+    pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Fake {
@@ -34,6 +36,10 @@ impl Fake {
 impl System for Fake {
     fn start(&self, mode: Mode) -> Result<Stream, String> {
         lock(&self.started).push(mode);
+        let meanwhile = lock(&self.meanwhile).take();
+        if let Some(act) = meanwhile {
+            act();
+        }
         let (here, there) = Stream::pair().unwrap();
         let (allowed, declines) = (lock(&self.allowed).contains(&mode), self.declines.load(Ordering::SeqCst));
         let (heard, given) = (self.heard.clone(), self.allowed.clone());
@@ -52,8 +58,12 @@ impl System for Fake {
                     writeln!(to, "{}", json!({ "hello": { "mode": mode.name(), "allowed": true, "pictures": false } })).ok();
                     continue;
                 }
+                // The person says no to the app: the end is the answer.
+                if said["op"] == "open" && declines {
+                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user declined", "by_person": true })).ok();
+                    break;
+                }
                 let answer = match (said["op"].as_str(), said["command"].as_str()) {
-                    (Some("open"), _) if declines => json!({ "error": "the user declined" }),
                     (Some("open"), _) => json!({ "ok": { "id": "com.example.notes", "level": said["level"], "asked": mode == Mode::Ask } }),
                     // Waits for the person.
                     (_, Some("wait")) => continue,
@@ -63,8 +73,8 @@ impl System for Fake {
                 let mut answer = answer;
                 answer["id"] = said["id"].clone();
                 writeln!(to, "{answer}").ok();
-                // The person says no to the app, or presses Stop.
-                if (said["op"] == "open" && declines) || said["command"] == "stop" {
+                // The person presses Stop.
+                if said["command"] == "stop" {
                     writeln!(to, "{}", json!({ "event": "ended", "why": "the user ended it", "by_person": true })).ok();
                     break;
                 }
@@ -91,6 +101,8 @@ pub fn in_place(fake: &Arc<Fake>, limit: Mode) -> InPlace {
     *lock(&CHOSEN) = None;
     *lock(&HELD) = Stopped::default();
     *lock(&FAKE) = Some(fake.clone());
+    let path = file();
+    *lock(&TEST_FILE) = path;
     keep(file().as_deref(), limit, Mode::Off).unwrap();
     InPlace(turn)
 }
@@ -104,6 +116,7 @@ impl Drop for InPlace {
         if let Some(file) = file() {
             std::fs::remove_file(file).ok();
         }
+        *lock(&TEST_FILE) = None;
     }
 }
 
@@ -122,7 +135,7 @@ fn recorder() -> (Records, Audit) {
 fn ask_for(fake: &Arc<Fake>, policy: Mode, audit: Audit) -> Result<Value, String> {
     let (reply, answer) = smol::channel::unbounded();
     let request = json!({ "agent": "Claude Code", "app": "Notes", "level": "control", "reason": "Try" });
-    open(&**fake, policy, request, session(1), audit, reply);
+    open(&**fake, &move || policy, request, session(1), 1, audit, reply);
     answer.recv_blocking().expect("answered")
 }
 
@@ -165,6 +178,7 @@ fn the_mode_is_what_macos_holds_up_to_the_policy() {
         assert_eq!(look(&*fake, policy, path.as_deref()).mode, Mode::Off, "a helper that does not ask is no helper that asks");
         assert!(ask_for(&fake, policy, recorder().1).is_err());
     }
+    assert_eq!(ask_for(&fake, Mode::Off, recorder().1).unwrap_err(), BY_POLICY);
     assert!(look(&*fake, Mode::Off, path.as_deref()).problem().unwrap().contains("policy"));
     // Both at once: the one that asks counts.
     *lock(&fake.allowed) = vec![Mode::Bypass, Mode::Ask];
@@ -293,6 +307,7 @@ fn a_refusal_and_bypass_are_in_the_log() {
     let (records, audit) = recorder();
     assert!(ask_for(&fake, Mode::Bypass, audit).is_err());
     assert_eq!(lock(&records)[0].1["decision"], "refused");
+    assert_eq!(lock(&records).len(), 1);
 }
 
 fn until_over() {
@@ -301,44 +316,218 @@ fn until_over() {
     }
 }
 
+fn stop(who: &Session) {
+    let (reply, _answer) = smol::channel::unbounded();
+    run(who, "stop", &json!({}), reply).unwrap();
+    until_over();
+}
+
+/// A new start of cozzle, whose memory is empty.
+fn restart() {
+    *lock(&HELD) = Stopped::default();
+    *lock(&CHOSEN) = None;
+}
+
 #[test]
 fn a_no_and_a_stop_last_until_the_user_allows_it_again() {
     let path = file();
-    for (mode, declines) in [(Mode::Ask, true), (Mode::Ask, false), (Mode::Bypass, false)] {
+    for (mode, declines) in [(Mode::Ask, true), (Mode::Ask, false), (Mode::Bypass, true), (Mode::Bypass, false)] {
         let fake = Fake::with(&[mode]);
         let turn = in_place(&fake, mode);
         fake.declines.store(declines, Ordering::SeqCst);
         let first = ask_for(&fake, mode, recorder().1);
         assert_eq!(first.is_err(), declines);
-        if !declines {
-            let (reply, _answer) = smol::channel::unbounded();
-            run(&session(1), "stop", &json!({}), reply).unwrap();
-        }
-        until_over();
+        if declines { until_over() } else { stop(&session(1)) }
         fake.declines.store(false, Ordering::SeqCst);
         let asked = fake.ops().len();
         for _ in 0..3 {
             assert_eq!(ask_for(&fake, mode, recorder().1).unwrap_err(), STOPPED);
         }
+        // Another process, and another tab that the held one opened.
+        for (who, root) in [(Session { tab: 1, agent: Some(("claude", 43)) }, 1), (session(5), 1)] {
+            let (reply, answer) = smol::channel::unbounded();
+            open(&*fake, &|| mode, json!({ "app": "Notes", "level": "see" }), who, root, recorder().1, reply);
+            assert_eq!(answer.recv_blocking().unwrap().unwrap_err(), STOPPED);
+        }
         assert_eq!(fake.ops().len(), asked, "nobody is asked again");
         assert!(look(&*fake, mode, path.as_deref()).is_stopped);
         let (reply, answer) = smol::channel::unbounded();
-        open(&*fake, mode, json!({ "app": "Notes", "level": "see" }), session(2), recorder().1, reply);
+        open(&*fake, &|| mode, json!({ "app": "Notes", "level": "see" }), session(2), 2, recorder().1, reply);
         let other = answer.recv_blocking().unwrap();
-        assert_eq!(other.is_err(), mode == Mode::Bypass, "without questions another session would just go on");
+        assert_eq!(other.is_err(), mode == Mode::Bypass, "without questions another tab would just go on");
         end("the next look");
-        if mode == Mode::Bypass {
-            // cozzle starts again.
-            *lock(&HELD) = Stopped::default();
-            *lock(&CHOSEN) = None;
-            assert_eq!(ask_for(&fake, mode, recorder().1).unwrap_err(), STOPPED);
-            assert_eq!(look(&*fake, mode, path.as_deref()).problem(), Some(STOPPED));
+        if mode == Mode::Ask {
+            release(path.as_deref());
+            assert!(!look(&*fake, mode, path.as_deref()).is_stopped);
+            ask_for(&fake, mode, recorder().1).unwrap();
         }
-        release(path.as_deref());
-        assert!(!look(&*fake, mode, path.as_deref()).is_stopped);
-        ask_for(&fake, mode, recorder().1).unwrap();
         drop(turn);
     }
+}
+
+/// Which of the two a stop does is one constant, so this follows it.
+#[test]
+fn a_stop_without_questions_outlives_cozzle_and_its_file() {
+    let fake = Fake::with(&[Mode::Bypass]);
+    let _turn = in_place(&fake, Mode::Bypass);
+    let path = file();
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+    stop(&session(1));
+    if !STOP_TAKES_PERMISSION {
+        assert_eq!(*lock(&fake.allowed), [Mode::Bypass]);
+        restart();
+        ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+        return;
+    }
+    assert!(lock(&fake.allowed).is_empty(), "macOS took the permission back");
+    let found = look(&*fake, Mode::Bypass, path.as_deref());
+    assert_eq!((found.problem(), found.is_lost, found.chosen), (Some(STOPPED), false, Mode::Bypass));
+    restart();
+    assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STOPPED);
+    // A program rewrites or deletes the file.
+    for text in [Some(r#"{"limit": "bypass", "seen": "bypass", "stopped": false}"#), Some(r#"{"limit": "bypass"}"#), Some("?"), None] {
+        restart();
+        match text {
+            Some(text) => std::fs::write(path.as_ref().unwrap(), text).unwrap(),
+            None => std::fs::remove_file(path.as_ref().unwrap()).unwrap(),
+        }
+        assert!(ask_for(&fake, Mode::Bypass, recorder().1).is_err(), "{text:?}");
+        assert_eq!(look(&*fake, Mode::Bypass, path.as_deref()).mode, Mode::Off, "{text:?}");
+    }
+    assert_eq!(fake.ops(), ["open", "stop"], "nothing reached a helper after the stop");
+    // The user chooses again and turns the switch on.
+    restart();
+    choose(&*fake, Mode::Bypass, path.as_deref()).unwrap();
+    lock(&fake.allowed).push(Mode::Bypass);
+    restart();
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+}
+
+#[test]
+fn a_permission_macos_kept_after_a_stop_stops_everything_and_is_taken_back_later() {
+    if !STOP_TAKES_PERMISSION {
+        return;
+    }
+    let fake = Fake::with(&[Mode::Bypass]);
+    let _turn = in_place(&fake, Mode::Bypass);
+    let path = file();
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+    fake.is_stuck.store(true, Ordering::SeqCst);
+    stop(&session(1));
+    for _ in 0..2 {
+        assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STUCK);
+        let found = look(&*fake, Mode::Bypass, path.as_deref());
+        assert!(found.is_stuck && found.mode == Mode::Off && found.problem() == Some(STUCK));
+        restart();
+    }
+    // Each look and each request tells macOS again.
+    fake.is_stuck.store(false, Ordering::SeqCst);
+    assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STOPPED);
+    assert!(lock(&fake.allowed).is_empty());
+}
+
+/// The helpers take a moment to answer. What the user or the organization does in it counts.
+#[test]
+fn a_change_between_the_check_and_the_start_counts() {
+    type Act = fn(Arc<Fake>);
+    let acts: [(&str, Act, &str); 4] = [
+        ("a stop", |_| { let _line = lock(&LINE); lock(&HELD).roots.push(1); }, STOPPED),
+        ("a lower choice", |fake| {
+            // macOS is slow to take it away.
+            fake.is_stuck.store(true, Ordering::SeqCst);
+            choose(&*fake, Mode::Ask, file().as_deref()).unwrap();
+        }, STUCK),
+        ("off", |fake| choose(&*fake, Mode::Off, file().as_deref()).unwrap(), OFF),
+        ("a policy", |_| POLICY.store(false, Ordering::SeqCst), BY_POLICY),
+    ];
+    static POLICY: AtomicBool = AtomicBool::new(true);
+    for (what, act, why) in acts {
+        POLICY.store(true, Ordering::SeqCst);
+        let fake = Fake::with(&[Mode::Bypass]);
+        let turn = in_place(&fake, Mode::Bypass);
+        let its = fake.clone();
+        *lock(&fake.meanwhile) = Some(Box::new(move || act(its)));
+        let (reply, answer) = smol::channel::unbounded();
+        let policy = || if POLICY.load(Ordering::SeqCst) { Mode::Bypass } else { Mode::Off };
+        open(&*fake, &policy, json!({ "app": "Notes", "level": "see" }), session(1), 1, recorder().1, reply);
+        assert_eq!(answer.recv_blocking().unwrap().unwrap_err(), why, "{what}");
+        assert!(in_use().is_none() && fake.ops().is_empty(), "{what}");
+        drop(turn);
+    }
+}
+
+/// Many requests at once, and a stop somewhere among them: once it is held, none starts.
+#[test]
+fn no_request_slips_past_a_stop() {
+    let fake = Fake::with(&[Mode::Bypass]);
+    let _turn = in_place(&fake, Mode::Bypass);
+    for _ in 0..20 {
+        let threads: Vec<_> = (0..4).map(|_| {
+            let fake = fake.clone();
+            std::thread::spawn(move || ask_for(&fake, Mode::Bypass, recorder().1).is_ok())
+        }).collect();
+        let held = {
+            let _line = lock(&LINE);
+            lock(&HELD).is_all = true;
+            lock(&fake.heard).len()
+        };
+        // At most the one that had its line before the stop, whose `open` may still be under way.
+        let had_line = usize::from(in_use().is_some());
+        let started = threads.into_iter().filter_map(|t| t.join().unwrap().then_some(())).count();
+        assert!(started <= 1 && fake.ops().len() <= held + had_line, "{started}");
+        end("the next round");
+        *lock(&fake.allowed) = vec![Mode::Bypass];
+        release(file().as_deref());
+        // Without a stop the same request starts.
+        ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+        end("the next round");
+    }
+}
+
+/// The agent says it is done at the moment the user presses Stop.
+#[test]
+fn a_stop_counts_after_the_line_was_given_back() {
+    let fake = Fake::with(&[Mode::Ask]);
+    let _turn = in_place(&fake, Mode::Ask);
+    ask_for(&fake, Mode::Ask, recorder().1).unwrap();
+    let (reply, _answer) = smol::channel::unbounded();
+    run(&session(1), "stop", &json!({}), reply).unwrap();
+    end("the agent is done");
+    while !is_held(1, file().as_deref()) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(ask_for(&fake, Mode::Ask, recorder().1).unwrap_err(), STOPPED);
+}
+
+#[test]
+fn a_helper_that_reads_nothing_holds_up_one_beat_only() {
+    /// Says hello and never reads.
+    struct Deaf(Mutex<Vec<Stream>>);
+    impl System for Deaf {
+        fn start(&self, mode: Mode) -> Result<Stream, String> {
+            let (here, mut there) = Stream::pair().unwrap();
+            writeln!(there, "{}", json!({ "hello": { "mode": mode.name(), "allowed": mode == Mode::Ask } })).unwrap();
+            here.set_write_timeout(Some(Duration::from_millis(20))).unwrap();
+            lock(&self.0).push(there);
+            Ok(here)
+        }
+        fn reset(&self, _: Mode) {}
+        fn has_leak(&self) -> bool {
+            false
+        }
+    }
+    let _turn = in_place(&Fake::with(&[]), Mode::Ask);
+    let deaf = Deaf(Mutex::default());
+    let (reply, answer) = smol::channel::unbounded();
+    assert_eq!(open(&deaf, &|| Mode::Ask, json!({}), session(1), 1, recorder().1, reply), None);
+    // Until the pipe is full.
+    let mut beats = 0;
+    while in_use().is_some() {
+        beat();
+        beats += 1;
+        assert!(beats < 100_000);
+    }
+    assert!(answer.recv_blocking().unwrap().unwrap_err().contains("stopped answering"));
 }
 
 #[test]
@@ -377,7 +566,7 @@ fn a_helper_that_says_another_mode_is_not_used() {
     let found = look(&Swapped(fake.clone()), Mode::Bypass, file().as_deref());
     assert!(found.mode == Mode::Off && found.problem() == Some(SILENT), "a broken helper is told from a feature that is off");
     let (reply, answer) = smol::channel::unbounded();
-    open(&Swapped(fake.clone()), Mode::Bypass, json!({}), session(1), recorder().1, reply);
+    open(&Swapped(fake.clone()), &|| Mode::Bypass, json!({}), session(1), 1, recorder().1, reply);
     assert!(answer.recv_blocking().unwrap().is_err());
     assert!(in_use().is_none() && fake.ops().is_empty());
 }

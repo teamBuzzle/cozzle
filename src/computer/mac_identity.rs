@@ -91,6 +91,13 @@ pub fn helper_id(app: &str, mode: Mode) -> Option<String> {
     }
 }
 
+/// Has macOS take the permissions of the helper `id` away.
+pub fn reset(id: &str, run: impl Fn(&mut std::process::Command)) {
+    for service in ["Accessibility", "ScreenCapture"] {
+        run(crate::background::command("/usr/bin/tccutil").args(["reset", service, id]));
+    }
+}
+
 /// Where the helper that stands for `mode` is in `cozzle.app`.
 pub fn helper_path(app: &Path, mode: Mode) -> Option<PathBuf> {
     let name = match mode {

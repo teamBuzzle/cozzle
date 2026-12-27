@@ -23,7 +23,7 @@ use super::mac_desktop::MacDesktop;
 use super::mac_ui::{MacUi, Pressed};
 use super::marks::End;
 use super::serve::Server;
-use super::{Mode, mac_identity, mac_input, mac_picture};
+use super::{Mode, STOP_TAKES_PERMISSION, mac_identity, mac_input, mac_picture};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -120,7 +120,13 @@ fn serve() -> Result<(), &'static str> {
     let desktop = MacDesktop::new(folder.clone(), blocked);
     let ui = MacUi::new(mode == Mode::Bypass);
     let Ok((out, from)) = stream.try_clone().and_then(|out| Ok((out, stream.try_clone()?))) else { return Err("the socket failed") };
-    let leave = move || {
+    let own_id = mac_identity::helper_id(&app_id, mode);
+    let leave = move |by_person: bool| {
+        if by_person && mode == Mode::Bypass && STOP_TAKES_PERMISSION {
+            // Here and not only in cozzle, which can end at the same moment. Not waited for: cozzle looks whether it
+            // worked, and nothing may keep this process.
+            own_id.iter().for_each(|id| mac_identity::reset(id, |command| drop(command.spawn())));
+        }
         // Pictures of the app do not outlive the confirmation.
         std::fs::remove_dir_all(&folder).ok();
         std::process::exit(0);
@@ -139,7 +145,7 @@ fn serve() -> Result<(), &'static str> {
     ui.has_stop_key.store(has_stop_key, std::sync::atomic::Ordering::Relaxed);
     server.say(&json!({ "hello": { "mode": mode.name(), "allowed": is_trusted() && !is_void, "pictures": mac_picture::is_allowed(), "stopKey": has_stop_key } }));
 
-    { let server = server.clone(); std::thread::spawn(move || server.listen(BufReader::new(from))) };
+    { let server = server.clone(); std::thread::spawn(move || server.listen(BufReader::new(from), || mac_identity::is_own_cozzle(&stream, &app_id))) };
     { let server = server.clone(); std::thread::spawn(move || {
         let mut was_trusted = is_trusted();
         loop {
