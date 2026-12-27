@@ -793,10 +793,11 @@ impl CozzleApp {
     }
 
     /// Reads the branch of each open worktree, how many changes are not committed and whether its fan-out has others,
-    /// every 3 seconds in the background.
+    /// every 3 seconds in the background, or less often when that takes long.
     pub(super) fn watch_worktrees(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
+                let started = std::time::Instant::now();
                 let Ok(roots) = this.update(cx, |this, _| {
                     this.workspaces
                         .iter()
@@ -842,7 +843,7 @@ impl CozzleApp {
                     break;
                 }
                 cx.background_executor()
-                    .timer(std::time::Duration::from_secs(3))
+                    .timer(crate::git_watch::rest(started.elapsed()))
                     .await;
             }
         })

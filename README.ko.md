@@ -41,7 +41,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 **Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치하려면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `.deb`(Ubuntu 24.04 이상, Debian 13)나 `.rpm`(Fedora 44 이상)을 받아 `sudo apt install ./cozzle_*.deb` 또는 `sudo dnf install ./cozzle-*.rpm`을 실행하세요([자세히](docs/wiki/Getting-Started-ko.md#deb-rpm으로-설치하기-linux)).
 
-**Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 풀고 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
+**Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 푼 뒤 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
 **프롬프트로 설치하기**(macOS·Linux·Windows). Claude Code, Codex, Gemini CLI 같은 코딩 에이전트를 이미 쓴다면 이 프롬프트를 붙여 넣으세요. cozzle을 설치해 달라는 내용이에요. 답은 내 언어로 해요.
 
@@ -84,7 +84,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       </ul>
       <p><a href="docs/wiki/Browser-ko.md#에이전트-브라우저-포인트">더 보기 →</a></p>
     </td>
-    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="에이전트가 카드 밖으로 넘친 버튼에 빨간 상자와 이름표를 그리고, 고친 뒤 초록색으로 다시 표시하는 장면"></td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/browser.gif" width="480" alt="에이전트가 카드 밖으로 넘친 버튼에 빨간 상자와 이름표를 그린 뒤, 고친 버튼을 초록색으로 다시 표시하는 장면"></td>
   </tr>
   <tr>
     <td width="50%" valign="top">
@@ -98,7 +98,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       </ul>
       <p><a href="docs/wiki/Workspaces-and-Tabs-ko.md#에이전트마다-worktree">더 보기 →</a></p>
     </td>
-    <td width="50%" valign="top"><img src="assets/screenshots/features/agents.gif" width="480" alt="에이전트 셋이 각자의 worktree에서 같은 일을 하고, 결과를 열로 놓고 비교하는 장면"></td>
+    <td width="50%" valign="top"><img src="assets/screenshots/features/agents.gif" width="480" alt="에이전트 셋이 각자의 worktree에서 같은 일을 한 뒤 결과를 열로 나란히 비교하는 장면"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -154,7 +154,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       </ul>
       <p><a href="docs/wiki/File-Editor-ko.md">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="파일 편집기가 줄 안에 문제를 보여 주고, 에이전트로 고치기로 에이전트에게 넘기는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/editor.gif" width="480" alt="파일 편집기가 줄 안에 보여 준 문제를 에이전트로 고치기로 에이전트에게 넘기는 장면"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -187,7 +187,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       </ul>
       <p><a href="docs/wiki/Terminal-ko.md">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/terminal.gif" width="480" alt="터미널 탭을 여러 칸으로 나누고, 탭 하나를 새 칸으로 끌어 옮기는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/terminal.gif" width="480" alt="터미널 탭을 여러 칸으로 나눈 뒤 탭 하나를 새 칸으로 끌어 옮기는 장면"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -199,7 +199,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       </ul>
       <p><a href="docs/wiki/Side-Panels-ko.md#체크포인트">더 보기 →</a></p>
     </td>
-    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="체크포인트에 에이전트 차례가 바꾼 파일이 나오고, 여기로 파일 되돌리기로 원래대로 돌려놓는 장면"></td>
+    <td valign="top"><img src="assets/screenshots/features/review.gif" width="480" alt="에이전트 차례가 바꾼 파일을 체크포인트에서 여기로 파일 되돌리기로 원래대로 돌려놓는 장면"></td>
   </tr>
   <tr>
     <td valign="top">
@@ -328,7 +328,7 @@ cozzle 터미널에서 아래 에이전트를 실행하면 cozzle이 알아봐�
 |---|---|---|
 | Git 그래프 탭이 커밋 작성자를 보여 줄 때 | Gravatar(`gravatar.com/avatar/<md5>`) 프로필 이미지. `users.noreply.github.com` 주소는 GitHub(`avatars.githubusercontent.com`, `github.com`). 저장소 `origin`이 github.com이면 먼저 `GET https://api.github.com/repos/<소유자>/<저장소>/commits`로 작성자의 GitHub 프로필 이미지를 찾아요 | Gravatar: 작성자 이메일의 MD5 해시뿐이에요. GitHub noreply: 주소에 이미 공개된 사용자 번호나 로그인. GitHub API: 저장소 이름과 커밋 해시. 이메일과 로그인 토큰은 보내지 않아요. 받은 이미지는 `~/.cache/cozzle/avatars-v2`에 캐시해요. "이미지 없음" 답은 하루 동안 기억해요. 네트워크 오류는 기억하지 않아요. |
 | 브라우저 주소 칸에 주소가 아닌 글을 입력할 때 | 설정 → 브라우저 → 검색 엔진에서 고른 곳으로 검색: Google(기본), Bing, DuckDuckGo, 네이버, 다음, 네이트, Yahoo! JAPAN, Baidu, Qwant, WEB.DE, UOL | 입력한 글만 |
-| cozzle이 새 버전을 확인할 때. 켜고 10초 뒤, 그 뒤 6시간마다, 메뉴에서 "업데이트 확인…"을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **지금 업데이트**를 누르면 `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`에서 릴리스 zip과 `SHA256SUMS.txt`를 받아요. 소스로 빌드한 앱에서는 **설치하기**를 누르면 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행해요. 이 명령은 `raw.githubusercontent.com`에서 스크립트를 받은 뒤 위의 릴리스 파일을 받아요. | 없어요. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙어요. 자동 확인은 설정 → 일반 → "업데이트 자동 확인"을 끄거나 `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적으면 멈춰요. 워크스페이스 설정 파일로는 켜거나 끌 수 없어요. 정해진 시각에만 확인하려면 설정 → 일반 → "자동 확인 시각"에서 시각을 고르세요(`"updateHour": 3`). |
+| cozzle이 새 버전을 확인할 때. 켠 지 10초 뒤, 그 뒤 6시간마다, 메뉴에서 "업데이트 확인…"을 누를 때 | `GET https://api.github.com/repos/teamBuzzle/cozzle/releases/latest`. **지금 업데이트**를 누르면 `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`에서 릴리스 zip과 `SHA256SUMS.txt`를 받아요. 소스로 빌드한 앱에서는 **설치하기**를 누르면 보이는 터미널 탭에서 `curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh \| sh`를 실행해요. 이 명령은 `raw.githubusercontent.com`에서 스크립트를 받은 뒤 위의 릴리스 파일을 받아요. | 없어요. 로그인 정보 없이 `User-Agent: cozzle/<버전>` 헤더만 붙어요. 자동 확인은 설정 → 일반 → "업데이트 자동 확인"을 끄거나 `~/.config/cozzle/settings.json`에 `"updateCheck": false`를 적으면 멈춰요. 워크스페이스 설정 파일로는 켜거나 끌 수 없어요. 정해진 시각에만 확인하려면 설정 → 일반 → "자동 확인 시각"에서 시각을 고르세요(`"updateHour": 3`). |
 
 **Claude 사용량은 네트워크 없이 얻어요.** cozzle은 Claude Code 로그인 토큰도 키체인도 읽지 않아요. 사용량 API도 부르지 않아요. 모델, 컨텍스트, 요금제 한도는 사용자 컴퓨터에서 Claude Code 상태 줄이 알려 주는 값이에요. Codex 사용량은 Codex 세션 기록에서 읽어요. ([동작 방식](docs/wiki/Security-and-Privacy-ko.md#claude-사용량을-얻는-방식))
 
@@ -352,7 +352,7 @@ cozzle 터미널에서 아래 에이전트를 실행하면 cozzle이 알아봐�
 | --- | --- |
 | 에이전트가 자기 셸로 이미 할 수 있는 파일·Git·PR 작업 | 다시 묻지 않아요. 하나하나 알림에 남겨요 |
 | 그 상태에서도 Claude Code가 묻는 요청 | 대부분 바로 허용해요 |
-| 질문, 계획 승인, 파일을 지우는 명령이 담긴 요청 | 내 답을 기다려요 |
+| 질문, 계획 승인, 파일을 지우는 명령(작업 폴더 안의 `rm`과 `rmdir`은 빼요) | 내 답을 기다려요 |
 | 설정·저장된 로그인·브라우저 데이터 | 계속 물어요 |
 
 **에이전트가 읽은 내용은 데이터로 다뤄요.** 웹 페이지, 파일, 터미널 출력, 다른 에이전트의 출력에는 에이전트를 조종하려고 쓴 글이 들어 있을 수 있어요. cozzle의 안내서는 에이전트에게 사용자의 지시만 따르라고 알려 줘요. 읽은 내용에서 나온 요청은 실행 전에 물으라고 해요. ([자세히](docs/wiki/Security-and-Privacy-ko.md#에이전트가-읽는-내용))
@@ -365,7 +365,7 @@ cozzle 터미널에서 아래 에이전트를 실행하면 cozzle이 알아봐�
 
 **보수적인 Git 동작.** Git 그래프는 hard reset, 강제 푸시, 브랜치·태그 삭제 전에 꼭 물어요. 강제 푸시는 아직 받아 오지 않은 원격 커밋을 덮어쓰지 않는 안전한 방식만 써요. ([자세히](docs/wiki/Security-and-Privacy-ko.md#git-그래프))
 
-**누구나 살펴볼 수 있는 오픈 소스, 업무에 쓰기 쉬운 라이선스.** cozzle은 [MIT 라이선스](LICENSE)로 공개한 Rust 코드베이스 하나라서 직접 읽고 빌드하고 감사할 수 있어요. 회사가 사내용이나 상업용으로 쓰고, 고치고, 다시 배포하는 데 비용·가입·사용자 수 제한이 없고, 회사 코드를 공개할 의무도 생기지 않아요. 지킬 조건은 사본에 저작권·라이선스 고지를 남기는 것뿐이고, 보증 없이 있는 그대로 제공돼요. GPL 전용 의존성은 없어요. ([자세히](docs/wiki/Security-and-Privacy-ko.md#라이선스))
+**누구나 살펴볼 수 있는 오픈 소스, 업무에 쓰기 쉬운 라이선스.** cozzle은 [MIT 라이선스](LICENSE)로 공개한 Rust 코드베이스 하나예요. 누구나 직접 읽거나 빌드하거나 감사할 수 있어요. 회사는 사내용이나 상업용으로 사용·수정·재배포할 수 있어요. 비용·가입·사용자 수 제한은 없어요. 회사 코드를 공개할 의무도 생기지 않아요. 지킬 조건은 사본에 저작권·라이선스 고지를 남기는 것뿐이에요. 보증 없이 있는 그대로 제공돼요. GPL 전용 의존성은 없어요. ([자세히](docs/wiki/Security-and-Privacy-ko.md#라이선스))
 
 ## cozzle을 검사하는 방법
 

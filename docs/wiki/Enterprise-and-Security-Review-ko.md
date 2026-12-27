@@ -101,7 +101,7 @@ cozzle이 절대 보내지 않는 것:
 
 - macOS: 도메인 `tools.buzzle.cozzle`의 구성 프로필(MDM으로 배포)
 - Windows: 레지스트리 키 `HKLM\Software\Policies\Buzzle\cozzle`
-- Linux: `/etc/cozzle/policy.json`(root 소유이고 다른 사용자가 쓸 수 없을 때만)
+- Linux: `/etc/cozzle/policy.json`(root 소유일 때만. 다른 사용자가 쓸 수 있으면 읽지 않아요)
 
 | 정책 키 | 하는 일 |
 |---|---|
@@ -197,7 +197,7 @@ SBOM 형식은 CycloneDX예요. SPDX 문서는 내지 않아요.
 
 ## 라이선스
 
-cozzle은 [MIT 라이선스](../../LICENSE)예요. 사내·상업 사용, 수정, 재배포가 가능하고 비용도 카피레프트도 없어요. 조건은 저작권과 라이선스 고지를 유지하는 것뿐이에요. 의존성은 `deny.toml`의 라이선스 허용 목록(MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0)에 맞아야 해요. 예외는 둘이에요. OFL-1.1의 내장 JetBrains Mono 글꼴과 bzip2 라이브러리(bzip2-1.0.6)예요. bzip2는 빌드 스크립트만 써요. 실행 파일에는 들어가지 않아요.[^deny] 모든 파일이 [REUSE](https://reuse.software) 규칙에 따라 라이선스를 밝혀요. CI가 이를 확인해요. 의존성별 라이선스 목록은 릴리스마다 붙는 SBOM에 있어요. 라이선스 원문은 내려받은 파일마다 든 `THIRD-PARTY-NOTICES.txt`에 있어요. 오픈소스 라이선스 준수와 보안 보증 방식은 [docs/openchain](../openchain/PROGRAM.md)에 있어요.
+cozzle은 [MIT 라이선스](../../LICENSE)예요. 사내·상업 사용, 수정, 재배포가 가능해요. 비용도 카피레프트도 없어요. 조건은 저작권과 라이선스 고지를 유지하는 것뿐이에요. 의존성은 `deny.toml`의 라이선스 허용 목록(MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, CC0, Unlicense, BSL-1.0, MPL-2.0, CDLA-Permissive-2.0)에 맞아야 해요. 예외는 둘이에요. OFL-1.1의 내장 JetBrains Mono 글꼴과 bzip2 라이브러리(bzip2-1.0.6)예요. bzip2는 빌드 스크립트만 써요. 실행 파일에는 들어가지 않아요.[^deny] 모든 파일이 [REUSE](https://reuse.software) 규칙에 따라 라이선스를 밝혀요. CI가 이를 확인해요. 의존성별 라이선스 목록은 릴리스마다 붙는 SBOM에 있어요. 라이선스 원문은 내려받은 파일마다 든 `THIRD-PARTY-NOTICES.txt`에 있어요. 오픈소스 라이선스 준수와 보안 보증 방식은 [docs/openchain](../openchain/PROGRAM.md)에 있어요.
 
 Claude Code, Codex 등 제품 이름은 각 소유자의 상표예요. cozzle은 이들과 제휴 관계가 아니에요.
 
