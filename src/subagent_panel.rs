@@ -1,9 +1,14 @@
-//! Goes to a running subagent of Claude Code in the terminal of its agent, where the user can open it and type to it.
+//! Opens a running subagent of Claude Code in the terminal of its agent, where the user can type to it.
 //!
-//! Claude Code has no command for that, only a panel of subagents below its message box: Down goes into it and
-//! from row to row, Enter opens the selected one. So cozzle presses the arrow keys, one at a time. It reads the
-//! screen before each key and presses it only when the message box is empty, nothing waits for the user and the last
-//! key did what it should. Otherwise it stops and says how to open the subagent by hand.
+//! Claude Code 2.1.333 and later do it themselves: a module of cozzle's plugin (`open_subagent.js`) answers Ctrl+^
+//! with the view of the subagent that cozzle names in a file. Claude Code raises that event only while its message
+//! box has the keyboard, and Ctrl+^ does nothing in a prompt. A key late for the message box is lost, no more.
+//!
+//! That event does not come while another subagent is open or a row of the panel is selected, nor in an older Claude
+//! Code. There cozzle goes through the panel of subagents below the message box: Down goes into it and from row to
+//! row, Enter opens the selected one. It presses the arrow keys, one at a time. It reads the screen before each key
+//! and presses it only when the message box is empty, nothing waits for the user and the last key did what it should.
+//! Otherwise it stops and says how to open the subagent by hand.
 //!
 //! cozzle never presses Enter. A prompt can come up between the read and the key, and Claude Code drops Enter only for
 //! the first moment of a prompt (50 to 200 ms): a late one would answer it. Questions, plans and some removals ask
@@ -23,6 +28,8 @@ use crate::subagents::Subagent;
 
 const DOWN: &str = "\x1b[B";
 const UP: &str = "\x1b[A";
+/// Ctrl+^, a single byte: nothing can come between its parts. Claude Code binds nothing to it.
+const OPEN: &str = "\x1e";
 /// Far more than a long list takes.
 const MAX_KEYS: usize = 100;
 /// How long the line that says why it was not opened stays.
@@ -150,6 +157,11 @@ impl Panel {
         Some(panel)
     }
 
+    /// Whether the conversation of a subagent is on the screen, not the main one. None: the panel does not say.
+    fn is_in_subagent(&self) -> Option<bool> {
+        self.rows.first().filter(|row| row.is_main()).map(|main| !main.is_open)
+    }
+
     /// Whether the panel shows one of `path`, or can among the rows that do not fit.
     fn has_row(&self, path: &[&Subagent]) -> bool {
         self.above + self.below > 0 || path.iter().any(|agent| self.rows.iter().any(|row| row.may_be(agent)))
@@ -197,6 +209,34 @@ fn has_draft(message: &[Arc<TerminalRow>]) -> bool {
         _ => &styles[..],
     };
     own.iter().any(|(is_faint, _)| !is_faint)
+}
+
+/// The file that names a subagent for `open_subagent.js`. It goes with this value: a key that Claude Code reads later
+/// opens nothing.
+struct Request(std::path::PathBuf);
+
+impl Request {
+    fn new(id: &str) -> Option<Self> {
+        let is_plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        let dir = crate::agent_skill::open_requests_dir().filter(|_| is_plain)?;
+        crate::agent_state::write_private(&dir, id, b"");
+        let request = Self(dir.join(id));
+        request.0.exists().then_some(request)
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether the user's own key bindings leave Ctrl+^ alone. Bound for prompts, it could answer one.
+fn is_open_key_free(claude_dir: &std::path::Path) -> bool {
+    match std::fs::read_to_string(claude_dir.join("keybindings.json")) {
+        Ok(text) => !text.contains('^') && !text.to_ascii_lowercase().contains("\\u005e"),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Why the walk to a subagent ends, unless it is open already.
@@ -425,7 +465,12 @@ impl Walk {
                 }
                 panel => panel?,
             };
-            let key = match next_step(&panel, &path, &with_rows, last.as_ref().map(|(key, _)| *key)) {
+            let step = next_step(&panel, &path, &with_rows, last.as_ref().map(|(key, _)| *key));
+            let is_open_here = matches!(step, Step::Opened | Step::Stop(Stop::Draft | Stop::NoRow));
+            if last.is_none() && !is_open_here && self.open_at_once(&panel, agent, cx).await? {
+                return Ok(());
+            }
+            let key = match step {
                 Step::Press(key) => key,
                 Step::Opened => return Ok(()),
                 Step::Stop(stop) => return Err(stop),
@@ -436,6 +481,29 @@ impl Walk {
             last = Some((key, panel));
         }
         Err(Stop::Unsure)
+    }
+
+    /// Has Claude Code open `agent` itself (`open_subagent.js`). False: it did not, and the key does nothing any more.
+    async fn open_at_once(&self, panel: &Panel, agent: &Subagent, cx: &mut AsyncApp) -> Result<bool, Stop> {
+        let is_at_message_box = panel.is_in_subagent() == Some(false) && panel.selected().is_none() && !panel.is_on_tasks;
+        // Tests don't depend on the user's key bindings.
+        let is_key_free = || {
+            cfg!(test) || crate::sessions::home_dir().is_some_and(|home| is_open_key_free(&crate::sessions::claude_dir(&home)))
+        };
+        if !is_at_message_box || !is_key_free() {
+            return Ok(false);
+        }
+        let Some(_request) = Request::new(&agent.id) else {
+            return Ok(false);
+        };
+        let press = |this: &mut CozzleApp, cx: &mut Context<CozzleApp>| this.press_in_panel(self.lead, OPEN, self.start, cx);
+        self.this.update(cx, press).map_err(|_| Stop::Unsure)??;
+        let is_open = |rows: &[Arc<TerminalRow>]| Panel::read(rows).and_then(|panel| panel.is_in_subagent()) == Some(true);
+        let screen =
+            super::term_find::end_frame(&self.terminal, cx, |f| is_open(&f.rows) || selected_answer(&f.rows).is_some());
+        let rows = screen.await.map(|f| f.rows.clone()).unwrap_or_default();
+        // Only the arrow keys can have moved an answer.
+        if selected_answer(&rows).is_some() { Err(Stop::Asked) } else { Ok(is_open(&rows)) }
     }
 
     /// The panel once the last key did its work, or at the start once it has a row of `path`.
@@ -482,7 +550,7 @@ mod tests {
     use gpui_cn::terminal::frame::{CellSpan, RowId, Style, StyleRun, TerminalRow};
 
     // Not `super::*`: that brings a `test` macro of the UI toolkit.
-    use super::{DOWN, Panel, Row, Step, Stop, UP, next_step, path_to, selected_answer};
+    use super::{DOWN, Panel, Request, Row, Step, Stop, UP, is_open_key_free, next_step, path_to, selected_answer};
     use crate::subagents::{State, Subagent};
 
     pub(super) fn agent(id: &str, name: &str, parent: Option<&str>) -> Subagent {
@@ -667,6 +735,41 @@ mod tests {
     }
 
     #[test]
+    fn contract_whether_a_subagent_is_on_the_screen() {
+        for (screen, is_in) in [("closed", false), ("on-second", false), ("open", true), ("nested-open", true), ("closed-2.1.295", false)] {
+            assert_eq!(panel(screen).is_in_subagent(), Some(is_in), "{screen}");
+        }
+        assert_eq!(Panel { rows: Vec::new(), ..panel("open") }.is_in_subagent(), None);
+    }
+
+    #[test]
+    fn a_request_goes_with_its_walk_and_names_only_an_id() {
+        let request = Request::new("a5edba39bca26e801").expect("written");
+        let file = request.0.clone();
+        assert_eq!(file.parent(), crate::agent_skill::open_requests_dir().as_deref());
+        assert!(file.exists());
+        drop(request);
+        assert!(!file.exists());
+        for id in ["", "..", "a/b", "a\\b", "a b"] {
+            assert!(Request::new(id).is_none(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_key_the_user_bound_is_not_pressed() {
+        let dir = std::env::temp_dir().join(format!("cozzle-open-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        let file = dir.join("keybindings.json");
+        assert!(is_open_key_free(&dir), "no file");
+        let bound = |key: &str| format!(r#"{{"bindings":[{{"context":"Select","bindings":{{"{key}":"select:accept"}}}}]}}"#);
+        for (key, is_free) in [("ctrl+y", true), ("ctrl+^", false), ("Control+^", false), (r"ctrl+\u005E", false)] {
+            std::fs::write(&file, bound(key)).expect("temp dir is writable");
+            assert_eq!(is_open_key_free(&dir), is_free, "{key}");
+        }
+        std::fs::remove_dir_all(&dir).expect("temp dir is writable");
+    }
+
+    #[test]
     fn a_key_has_worked_once_the_selection_moved() {
         let (closed, main, first) = (panel("closed"), panel("on-main"), panel("on-first"));
         assert!(!closed.has_moved(&closed));
@@ -696,7 +799,8 @@ mod ui_tests {
     use super::{Stop, Subagent};
     use crate::pty_client::set_test_status;
 
-    const TO_BETA: [&str; 3] = ["on-main", "on-first", "on-second"];
+    /// With a Claude Code that does not open it itself.
+    const TO_BETA: [&str; 4] = ["", "on-main", "on-first", "on-second"];
 
     /// A window whose first tab runs Claude Code with the subagents Alpha and Beta. Another tab is in view.
     fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
@@ -732,19 +836,23 @@ mod ui_tests {
         assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(lead), "the agent's terminal is in view");
     }
 
-    /// Waits for the end of the walk. The terminal shows the next of `screens` after each key, `blocked` being a
-    /// permission prompt that Claude Code also reports. Gives the keys of this walk and the line it ended with.
+    /// Waits for the end of the walk. The terminal shows the next of `screens` after each key, `` being no change and
+    /// `blocked` a permission prompt that Claude Code also reports. Gives the keys of this walk and the line it ended with.
     fn walk(app: &AppWindow, cx: &mut TestAppContext, lead: usize, screens: &[&str]) -> (String, Option<String>) {
         app.act(cx, |a, _, _| a.toast = None);
         let before = typed(lead).len();
         let mut shown = 0;
         test_ui::wait_until(cx, app.window, |cx| {
-            let keys = typed(lead)[before..].matches(['\x1b', '\r']).count();
+            let keys = typed(lead)[before..].matches(['\x1b', '\r', '\x1e']).count();
             if shown < keys.min(screens.len()) {
                 if screens[shown] == "blocked" {
                     set_test_status(lead, "blocked");
                 }
-                says(lead, if screens[shown] == "blocked" { "permission" } else { screens[shown] });
+                match screens[shown] {
+                    "" => {}
+                    "blocked" => says(lead, "permission"),
+                    screen => says(lead, screen),
+                }
                 shown += 1;
             }
             cx.executor().advance_clock(Duration::from_millis(10));
@@ -753,9 +861,56 @@ mod ui_tests {
         (typed(lead)[before..].to_owned(), app.read(cx, |a, _| a.toast.as_ref().map(|(text, _)| text.clone())))
     }
 
+    /// `!` is Ctrl+^, `v` and `^` are the arrow keys and `>` is Enter.
     fn ended(keys: &str, stop: Option<Stop>) -> (String, Option<String>) {
-        let keys = keys.replace('v', "\x1b[B").replace('^', "\x1b[A").replace('>', "\r");
+        let keys = keys.replace('v', "\x1b[B").replace('^', "\x1b[A").replace('>', "\r").replace('!', super::OPEN);
         (keys, stop.map(|stop| stop.text().to_owned()))
+    }
+
+    #[gpui_kit::test]
+    fn claude_code_opens_the_subagent_itself(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-direct");
+        let (app, lead) = open(cx, &repo);
+        says(lead, "closed");
+        click(&app, cx, lead, "b");
+        assert_eq!(walk(&app, cx, lead, &["open"]), ended("!", None));
+        let requests = crate::agent_skill::open_requests_dir().expect("a home");
+        assert_eq!(requests.read_dir().expect("made for the request").count(), 0, "a late key opens nothing");
+        // One that another subagent started has no row yet, and two of the same name look alike.
+        list(&app, cx, lead, vec![agent("p", "Parent task", None), agent("c", "Child task", Some("p"))]);
+        says(lead, "nested");
+        click(&app, cx, lead, "c");
+        assert_eq!(walk(&app, cx, lead, &["nested-open"]), ended("!", None));
+        list(&app, cx, lead, vec![agent("1", "Same name", None), agent("2", "Same name", None)]);
+        says(lead, "same-name");
+        click(&app, cx, lead, "2");
+        assert_eq!(walk(&app, cx, lead, &["open"]), ended("!", None));
+    }
+
+    /// Ctrl+^ does nothing in a prompt. No key follows it there, whenever the prompt comes up.
+    #[gpui_kit::test]
+    fn no_key_follows_a_prompt(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-no-key");
+        for (before, keys, stop) in [(0, "!", Stop::Asked), (1, "!v", Stop::Moved), (2, "!vv", Stop::Moved), (3, "!vvv", Stop::Moved)] {
+            let (app, lead) = open(cx, &repo);
+            says(lead, "closed");
+            click(&app, cx, lead, "b");
+            let screens = [&TO_BETA[..before], &["blocked"]].concat();
+            assert_eq!(walk(&app, cx, lead, &screens), ended(keys, Some(stop)), "{before}");
+        }
+    }
+
+    /// Another subagent is open, or the user went into the panel: Claude Code would not answer Ctrl+^ there.
+    #[gpui_kit::test]
+    fn the_panel_is_the_way_where_claude_code_does_not_open_it(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-other");
+        let (app, lead) = open(cx, &repo);
+        says(lead, "open");
+        click(&app, cx, lead, "a");
+        assert!(walk(&app, cx, lead, &[]).0.starts_with(super::UP));
+        says(lead, "on-first");
+        click(&app, cx, lead, "b");
+        assert_eq!(walk(&app, cx, lead, &["on-second"]), ended("v", Some(Stop::Selected)));
     }
 
     /// A late Enter would answer a prompt, so the user presses it, and the keyboard is where it works at once.
@@ -765,7 +920,7 @@ mod ui_tests {
         let (app, lead) = open(cx, &repo);
         says(lead, "closed");
         click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &TO_BETA), ended("vvv", Some(Stop::Selected)));
+        assert_eq!(walk(&app, cx, lead, &TO_BETA), ended("!vvv", Some(Stop::Selected)));
         app.keys(cx, "enter");
         test_ui::wait_until(cx, app.window, |_| typed(lead).ends_with('\r'));
         // Another click finds it open.
@@ -777,7 +932,7 @@ mod ui_tests {
         list(&app, cx, lead, vec![agent("p", "Parent task", None), agent("c", "Child task", Some("p"))]);
         says(lead, "nested");
         click(&app, cx, lead, "c");
-        assert_eq!(walk(&app, cx, lead, &["nested-on-parent"]), ended("v", Some(Stop::Selected)));
+        assert_eq!(walk(&app, cx, lead, &["", "nested-on-parent"]), ended("!v", Some(Stop::Selected)));
     }
 
     #[gpui_kit::test]
@@ -802,8 +957,8 @@ mod ui_tests {
         let (app, lead) = open(cx, &repo);
         says(lead, "closed");
         click(&app, cx, lead, "b");
-        let end = ended("vv", Some(Stop::Moved));
-        assert_eq!(walk(&app, cx, lead, &["on-main", "blocked"]), end, "the last key may have moved the answer");
+        let end = ended("!vv", Some(Stop::Moved));
+        assert_eq!(walk(&app, cx, lead, &["", "on-main", "blocked"]), end, "the last key may have moved the answer");
     }
 
     /// The Down reached the prompt. One Up puts the first answer back, but not under the user's hands.
@@ -813,7 +968,7 @@ mod ui_tests {
         let (app, lead) = open(cx, &repo);
         says(lead, "closed");
         click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &["moved", "permission"]), ended("v^", Some(Stop::Moved)));
+        assert_eq!(walk(&app, cx, lead, &["", "moved", "permission"]), ended("!v^", Some(Stop::Moved)));
         says(lead, "closed");
         click(&app, cx, lead, "b");
         test_ui::wait_until(cx, app.window, |cx| {
@@ -916,7 +1071,7 @@ mod ui_tests {
         says(lead, "closed");
         click(&app, cx, lead, "b");
         click(&app, cx, lead, "a");
-        assert_eq!(walk(&app, cx, lead, &["on-main", "on-first"]), ended("vv", Some(Stop::Selected)), "Alpha's row");
+        assert_eq!(walk(&app, cx, lead, &["", "on-main", "on-first"]), ended("!vv", Some(Stop::Selected)), "Alpha's row");
         // The tab went meanwhile: nothing to say.
         says(lead, "closed");
         click(&app, cx, lead, "b");

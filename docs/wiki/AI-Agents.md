@@ -66,7 +66,7 @@ Subcommands such as `claude mcp list`, `claude update`, `codex login`, `--versio
 
 The short note (three sentences) says that the `cozzle` command controls the app, that web pages go through `cozzle browser`, and to read the cozzle skill or `cozzle guide` first. Your own `--append-system-prompt` and `--plugin-dir` are kept and added to it.
 
-The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, and the agent status hooks (`hooks/hooks.json`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
+The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, the agent status hooks (`hooks/hooks.json`), and the module that [opens a subagent](#type-to-a-subagent) (`hooks/open-subagent.js`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
 
 The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md) in the repository. Print it in a terminal with `cozzle guide`. Its main rules:[^agent-guide]
 
@@ -100,7 +100,7 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 - A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
 - Click the list header to collapse or expand the list. The header shows the count and how many are working.
-- Click a running Claude Code subagent to go to it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
+- Click a running Claude Code subagent to open it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
 - Click any other row to show its log or its tmux pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
 
@@ -108,12 +108,21 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 While a Claude Code subagent works, you can open its conversation in the terminal of the agent that started it and send it messages.
 
-1. Click the subagent's row in the sidebar. cozzle goes to the agent's terminal and selects the subagent in the list below the message box.
-2. Press Enter to open it. Its name appears above the message box.
-3. Type your message and press Enter. It goes to this subagent.
-4. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
+1. Click the subagent's row in the sidebar. It opens in the agent's terminal, and its name appears above the message box.
+2. Type your message and press Enter. It goes to this subagent.
+3. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
 
-cozzle presses only the arrow keys. It leaves Enter to you in every session: a permission request or a question could appear at that moment, and a late Enter would answer it.
+A click also opens a subagent that another subagent started, and one of two with the same name.
+
+In these cases cozzle only selects the subagent in the list below the message box, and you press Enter:
+
+- Claude Code is older than 2.1.333.
+- Another subagent is open, or a row of the list is selected.
+- Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
+- Your `keybindings.json` uses Ctrl+^, the key cozzle opens it with.
+- You started Claude Code before you updated cozzle.
+
+cozzle never presses Enter for you: a permission request or a question could appear at that moment, and a late Enter would answer it. Ctrl+^ does nothing there.
 
 cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
 
@@ -129,7 +138,7 @@ cozzle reads the screen before each key and stops when it isn't sure. One line t
 - Click another row while cozzle is still on its way, and it goes to that one instead.
 - For about a second, `cozzle tab send` can't type into that terminal.
 - A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead. So does one that Claude Code doesn't list.
-- Checked with Claude Code 2.1.295 to 2.1.358.[^subagents]
+- Checked with Claude Code 2.1.295 to 2.1.358. Opening with one click was checked with 2.1.339 and 2.1.358.[^subagents]
 
 ### Subagent view
 

@@ -66,7 +66,7 @@ cozzle 터미널(셸이 zsh·bash·sh일 때)에는 `claude`·`codex` 셸 함수
 
 짧은 안내(세 문장)의 내용은 세 가지예요. 앱은 `cozzle` 명령으로 움직이기, 웹은 `cozzle browser`로 보기, 먼저 cozzle 스킬이나 `cozzle guide` 읽기예요. 사용자가 준 `--append-system-prompt`·`--plugin-dir`도 그대로 함께 붙어요.
 
-긴 안내는 스킬이에요. cozzle은 버전마다 Claude Code 플러그인을 `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`에 써요(폴더 권한 700, 파일 600). 안에는 `cozzle` 스킬(`skills/cozzle/SKILL.md`, 세션은 본문이 필요할 때까지 짧은 설명만 읽어요)과 에이전트 상태 훅(`hooks/hooks.json`)이 있어요. 사용자 `~/.claude` 설정은 고치지 않아요. 스킬 안에서는 읽기 명령(`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify`, `cozzle browser press`(`Enter`, `Meta+A` 같은 키와 단축키)만 권한을 묻지 않아요. `press Enter`는 포커스된 양식을 제출할 수 있어요. 명령·스크립트를 돌리거나 페이지 요소를 고르거나 로그인하는 명령은 사용자 권한 설정대로 물어요. Codex는 **설정 → 에이전트 → Codex 스킬 → 설치**를 누르면 같은 스킬을 `~/.codex/skills/cozzle`(`CODEX_HOME`이 있으면 그 아래)에 넣어요. cozzle이 만들어 `.cozzle-managed` 파일로 표시한 폴더만 고쳐요.
+긴 안내는 스킬이에요. cozzle은 버전마다 Claude Code 플러그인을 `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`에 써요(폴더 권한 700, 파일 600). 안에는 `cozzle` 스킬(`skills/cozzle/SKILL.md`, 세션은 본문이 필요할 때까지 짧은 설명만 읽어요), 에이전트 상태 훅(`hooks/hooks.json`), [서브에이전트를 여는](#서브에이전트에게-메시지-보내기) 모듈(`hooks/open-subagent.js`)이 있어요. 사용자 `~/.claude` 설정은 고치지 않아요. 스킬 안에서는 읽기 명령(`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify`, `cozzle browser press`(`Enter`, `Meta+A` 같은 키와 단축키)만 권한을 묻지 않아요. `press Enter`는 포커스된 양식을 제출할 수 있어요. 명령·스크립트를 돌리거나 페이지 요소를 고르거나 로그인하는 명령은 사용자 권한 설정대로 물어요. Codex는 **설정 → 에이전트 → Codex 스킬 → 설치**를 누르면 같은 스킬을 `~/.codex/skills/cozzle`(`CODEX_HOME`이 있으면 그 아래)에 넣어요. cozzle이 만들어 `.cozzle-managed` 파일로 표시한 폴더만 고쳐요.
 
 cozzle 안내는 레포의 [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md)와 같아요. 터미널에서 `cozzle guide`로 볼 수 있어요. 주요 내용:[^agent-guide]
 
@@ -100,7 +100,7 @@ Claude Code가 Agent(Task) 도구로 띄운 서브에이전트, Codex가 `spawn_
 
 - 기록의 마지막 차례보다 먼저 적힌 끝 표시는 같은 서브에이전트의 앞선 실행 것이에요. 일을 더 받으면 다시 작업 중이 돼요. Codex 하위 에이전트도 새 차례가 시작되면 다시 작업 중이에요.
 - 목록 머리 줄을 누르면 목록이 접히거나 펼쳐져요. 머리 줄에 개수와 작업 중인 수가 보여요.
-- 일하고 있는 Claude Code 서브에이전트를 누르면 그 에이전트의 터미널로 가요. 거기서 [메시지를 보낼](#서브에이전트에게-메시지-보내기) 수 있어요.
+- 일하고 있는 Claude Code 서브에이전트를 누르면 그 에이전트의 터미널에서 열려요. 거기서 [메시지를 보낼](#서브에이전트에게-메시지-보내기) 수 있어요.
 - 다른 줄을 누르면 기록이나 tmux 창이 리더 칸 옆 칸에 보여요. 처음 것은 리더 오른쪽에 열려요. 같은 리더의 다른 서브에이전트·팀원이 이미 칸을 갖고 있으면 그 칸 아래에 쌓여요. 이미 보이는 것을 누르면 그 칸으로 가요.
 - 줄을 오른쪽 클릭하면 **기록 보기**가, 기록 탭이 열려 있으면 **기록 탭 닫기**가 나와요.
 
@@ -108,12 +108,21 @@ Claude Code가 Agent(Task) 도구로 띄운 서브에이전트, Codex가 `spawn_
 
 일하고 있는 Claude Code 서브에이전트에게 메시지를 보낼 수 있어요. 대화는 그것을 띄운 에이전트의 터미널에서 열려요.
 
-1. 사이드바에서 서브에이전트 줄을 누르세요. cozzle이 에이전트의 터미널로 가요. 입력칸 아래 목록에서 그 서브에이전트를 골라 둬요.
-2. Enter를 누르세요. 서브에이전트가 열려요. 입력칸 위에 이름이 보여요.
-3. 메시지를 쓰세요. Enter를 누르면 이 서브에이전트에게 가요.
-4. 돌아가려면 ↑나 ↓로 목록에서 **main**을 고르세요. 그다음 Enter를 누르세요.
+1. 사이드바에서 서브에이전트 줄을 누르세요. 에이전트의 터미널에서 바로 열려요. 입력칸 위에 이름이 보여요.
+2. 메시지를 쓰세요. Enter를 누르면 이 서브에이전트에게 가요.
+3. 돌아가려면 ↑나 ↓로 목록에서 **main**을 고르세요. 그다음 Enter를 누르세요.
 
-cozzle은 화살표 키만 눌러요. Enter는 어느 세션에서나 직접 눌러요. 그 순간 권한 요청이나 질문이 뜰 수 있어요. 늦게 도착한 Enter는 거기에 답해 버려요.
+다른 서브에이전트가 띄운 것도 바로 열려요. 이름이 같은 둘 가운데 하나를 눌러도 그것이 열려요.
+
+아래 경우에는 cozzle이 입력칸 아래 목록에서 서브에이전트를 골라 두기만 해요. Enter는 직접 누르세요.
+
+- Claude Code가 2.1.333보다 옛 버전
+- 다른 서브에이전트가 열려 있음. 또는 목록의 줄이 골라져 있음
+- Claude Code의 모드(mod)가 꺼져 있음(`disableAllHooks`, `--safe-mode`, 조직 설정)
+- `keybindings.json`에서 Ctrl+^를 씀. cozzle이 서브에이전트를 열 때 누르는 키예요
+- cozzle을 업데이트하기 전에 켠 Claude Code
+
+cozzle은 Enter를 대신 누르지 않아요. 그 순간 권한 요청이나 질문이 뜰 수 있어요. 늦게 도착한 Enter는 거기에 답해 버려요. Ctrl+^는 거기서 아무 일도 하지 않아요.
 
 cozzle은 키를 누르기 전마다 화면을 읽어요. 확실하지 않으면 멈춰요. 할 일은 한 줄로 알려요.
 
@@ -129,7 +138,7 @@ cozzle은 키를 누르기 전마다 화면을 읽어요. 확실하지 않으면
 - cozzle이 찾아가는 동안 다른 줄을 누르면 그 서브에이전트로 가요.
 - 그 1초쯤 동안 `cozzle tab send`는 그 터미널에 입력하지 못해요.
 - 끝난 서브에이전트, 워크플로가 띄운 것, Codex 같은 다른 에이전트의 것은 [기록](#서브에이전트-보기)이 열려요. Claude Code 목록에 없는 것도 기록이 열려요.
-- Claude Code 2.1.295부터 2.1.358까지 확인했어요.[^subagents]
+- Claude Code 2.1.295부터 2.1.358까지 확인했어요. 한 번 눌러 열기는 2.1.339와 2.1.358에서 확인했어요.[^subagents]
 
 ### 서브에이전트 보기
 

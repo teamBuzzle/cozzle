@@ -116,6 +116,19 @@ fn write_if_changed(dir: &Path, name: &str, text: &str) -> bool {
     std::fs::read(&path).is_ok_and(|now| now == text.as_bytes())
 }
 
+/// The module of the Claude Code plugin that opens a subagent. Claude Code before 2.1.333 leaves it out.
+const OPEN_SUBAGENT: &str = include_str!("open_subagent.js");
+
+/// Where the app names the subagent that Claude Code should open (`open_subagent.js`). Not below `XDG_DATA_HOME`: the
+/// app and a terminal may disagree on it.
+pub fn open_requests_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        // Never the user's folder. Each test runs in a process of its own.
+        return Some(std::env::temp_dir().join(format!("cozzle-open-subagent-{}", std::process::id())));
+    }
+    crate::sessions::home_dir().map(|home| home.join(".local/share/cozzle/open-subagent"))
+}
+
 /// Claude Code 플러그인 폴더. `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<cozzle 버전>`.
 pub fn claude_plugin_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_DATA_HOME")
@@ -136,10 +149,14 @@ pub fn write_claude_plugin(root: &Path, hooks: &Value) -> bool {
         "version": env!("CARGO_PKG_VERSION"),
         "description": "Lets Claude Code drive the cozzle app it runs in",
     });
-    let hooks = json!({ "hooks": hooks });
+    let requests = open_requests_dir().unwrap_or_default();
+    // A JSON string is a JavaScript string too.
+    let module = OPEN_SUBAGENT.replace("\"{requests}\"", &Value::from(requests.to_string_lossy()).to_string());
+    let hooks = json!({ "hooks": hooks, "modules": ["./open-subagent.js"] });
     let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default() + "\n";
     write_if_changed(&root.join(".claude-plugin"), "plugin.json", &pretty(&manifest))
         && write_if_changed(&root.join("skills").join(NAME), "SKILL.md", &skill_md(true))
+        && write_if_changed(&root.join("hooks"), "open-subagent.js", &module)
         && write_if_changed(&root.join("hooks"), "hooks.json", &pretty(&hooks))
 }
 
@@ -434,6 +451,10 @@ mod tests {
             serde_json::from_slice(&std::fs::read(root.join("plugin/hooks/hooks.json")).unwrap())
                 .unwrap();
         assert_eq!(written["hooks"], hooks);
+        let module = written["modules"][0].as_str().expect("a module");
+        let module = std::fs::read_to_string(root.join("plugin/hooks").join(module)).unwrap();
+        let requests = Value::from(open_requests_dir().expect("a home").to_string_lossy()).to_string();
+        assert!(module.contains(&format!("const REQUESTS = {requests};")), "{module}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
