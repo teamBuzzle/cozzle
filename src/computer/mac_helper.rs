@@ -58,7 +58,7 @@ struct Hands(Arc<Server<MacDesktop>>);
 
 impl Pressed for Hands {
     fn stop(&self) {
-        self.0.end("the user pressed Stop; do not ask again, and tell them where you stopped");
+        self.0.end_by_person("the user pressed Stop; do not ask again, and tell them where you stopped");
     }
     fn remove_mark(&self, number: Option<u64>) {
         self.0.engine(|engine| match number {
@@ -89,18 +89,29 @@ fn edit_menu(mtm: MainThreadMarker) -> objc2::rc::Retained<NSMenu> {
 
 /// Runs until the confirmation ends. Every way out ends the process, and with it all it could do.
 pub fn run() {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    // Whoever starts it another way gets nothing: no socket, no window, no answer.
-    let Some((mode, app_id)) = mac_identity::own_mode() else { return };
-    let Some(socket) = std::env::args_os().nth(1).map(PathBuf::from) else { return };
-    let Some(folder) = private_folder(&socket) else { return };
-    let Ok(stream) = UnixStream::connect(&socket) else { return };
-    if !mac_identity::is_own_cozzle(&stream, &app_id, mode) {
-        return;
+    if let Err(why) = serve() {
+        eprintln!("cozzle-computer: {why}");
     }
+}
+
+fn serve() -> Result<(), &'static str> {
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+    // Whoever starts it another way gets nothing: no socket, no window, no answer.
+    let (mode, app_id) = mac_identity::own_mode().ok_or("not signed as a helper of cozzle")?;
+    let socket = std::env::args_os().nth(1).map(PathBuf::from).ok_or("cozzle starts it, with a socket")?;
+    let folder = private_folder(&socket).ok_or("others can look into the folder of the socket")?;
+    let stream = UnixStream::connect(&socket).map_err(|_| "nobody listens")?;
+    if !mac_identity::is_own_cozzle(&stream, &app_id) {
+        return Err("the other end is not the cozzle it is a part of");
+    }
+    // A cozzle that hangs must not hang the helper too.
+    stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+    let is_void = mode == Mode::Bypass && !mac_identity::has_certificate();
     let limit = crate::policy::current().computer_use();
     let blocked = if mode > limit {
         Some("the organization does not allow this")
+    } else if is_void {
+        Some("this build of cozzle has no certificate, so it only works with the setting that asks every time")
     } else if !is_trusted() {
         Some("the user has not allowed Accessibility for cozzle Computer Use; ask them to choose it in cozzle's Settings > Permissions")
     } else {
@@ -108,7 +119,7 @@ pub fn run() {
     };
     let desktop = MacDesktop::new(folder.clone(), blocked);
     let ui = MacUi::new(mode == Mode::Bypass);
-    let Ok((out, from)) = stream.try_clone().and_then(|out| Ok((out, stream.try_clone()?))) else { return };
+    let Ok((out, from)) = stream.try_clone().and_then(|out| Ok((out, stream.try_clone()?))) else { return Err("the socket failed") };
     let leave = move || {
         // Pictures of the app do not outlive the confirmation.
         std::fs::remove_dir_all(&folder).ok();
@@ -125,7 +136,8 @@ pub fn run() {
             std::thread::spawn(move || pressed.stop());
         }
     }) };
-    server.say(&json!({ "hello": { "mode": mode.name(), "allowed": is_trusted(), "pictures": mac_picture::is_allowed(), "stopKey": has_stop_key } }));
+    ui.has_stop_key.store(has_stop_key, std::sync::atomic::Ordering::Relaxed);
+    server.say(&json!({ "hello": { "mode": mode.name(), "allowed": is_trusted() && !is_void, "pictures": mac_picture::is_allowed(), "stopKey": has_stop_key } }));
 
     { let server = server.clone(); std::thread::spawn(move || server.listen(BufReader::new(from))) };
     { let server = server.clone(); std::thread::spawn(move || {
@@ -134,13 +146,14 @@ pub fn run() {
             std::thread::sleep(Duration::from_secs(1));
             server.tick();
             // The person turned the switch on while cozzle's settings wait for it.
-            if !std::mem::replace(&mut was_trusted, is_trusted()) && was_trusted {
+            if !std::mem::replace(&mut was_trusted, is_trusted()) && was_trusted && !is_void {
                 server.say(&json!({ "hello": { "mode": mode.name(), "allowed": true, "pictures": mac_picture::is_allowed() } }));
             }
         }
     }) };
     std::thread::spawn(move || follow(&server, &ui));
     app.run();
+    Ok(())
 }
 
 /// Keeps the marks on their window.

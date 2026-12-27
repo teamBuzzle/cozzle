@@ -62,6 +62,11 @@ pub trait System: Send + Sync {
     fn has_leak(&self) -> bool;
 }
 
+/// macOS still lists a helper that asks less than the user chose. Only a file would hold it back then, and a file is no
+/// guard: nothing runs until the user removes the entry.
+pub const STUCK: &str = "computer use stays off: macOS kept a permission above what the user chose. Only the user can remove it, under System Settings > Privacy & Security > Accessibility";
+/// The user said no or stop. An agent that asks again and again would wear them down.
+pub const STOPPED: &str = "the user stopped or declined computer use for you. It stays that way until they press Allow Again in Settings > Permissions; do not ask for it, and tell them what is left to do";
 const SILENT: &str = "the computer use helper did not answer; ask the user to restart cozzle, and to install it again if that does not help";
 
 fn hello(system: &dyn System, mode: Mode) -> Result<Helper, String> {
@@ -86,17 +91,52 @@ fn file() -> Option<PathBuf> {
     Some(crate::settings::config_dir()?.join("computer-use.json"))
 }
 
-/// The limit the user chose last, and the mode seen last. No file: no choice was made, so nothing is on. A file that
-/// cannot be read or understood means off.
-fn kept(path: Option<&Path>) -> (Mode, Mode) {
+/// The choice made in this run of cozzle. It counts over the file, which any program can change.
+static CHOSEN: Mutex<Option<Mode>> = Mutex::new(None);
+
+/// Who may not start again, after the user said no or stop.
+#[derive(Default)]
+struct Stopped {
+    sessions: Vec<Session>,
+    /// Without questions a new session would simply go on, so all are held.
+    is_all: bool,
+}
+
+static HELD: Mutex<Stopped> = Mutex::new(Stopped { sessions: Vec::new(), is_all: false });
+
+/// Holds the session of a line that the user ended. For all sessions it is saved too: a new start of cozzle is no
+/// permission.
+fn hold(session: &Session, mode: Mode, path: Option<&Path>) {
+    lock(&HELD).sessions.push(session.clone());
+    if mode == Mode::Bypass {
+        lock(&HELD).is_all = true;
+        let (limit, seen, _) = kept(path);
+        keep(path, limit, seen).ok();
+    }
+}
+
+fn is_held(session: &Session, path: Option<&Path>) -> bool {
+    kept(path).2 || lock(&HELD).sessions.contains(session)
+}
+
+fn release(path: Option<&Path>) {
+    let (limit, seen, _) = kept(path);
+    *lock(&HELD) = Stopped::default();
+    keep(path, limit, seen).ok();
+}
+
+/// The limit the user chose last, the mode seen last, and whether all agents are held. No file: no choice was made, so
+/// nothing is on. A file that cannot be read or understood means off.
+fn kept(path: Option<&Path>) -> (Mode, Mode, bool) {
     let text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let value: Value = serde_json::from_str(&text).unwrap_or_default();
     let mode = |key: &str| value[key].as_str().and_then(Mode::parse).unwrap_or_default();
-    (mode("limit"), mode("seen"))
+    let limit = lock(&CHOSEN).map_or_else(|| mode("limit"), |chosen| chosen.min(mode("limit")));
+    (limit, mode("seen"), value["stopped"] == true || lock(&HELD).is_all)
 }
 
 fn keep(path: Option<&Path>, limit: Mode, seen: Mode) -> Result<(), String> {
-    let text = format!("{}\n", json!({ "limit": limit.name(), "seen": seen.name() }));
+    let text = format!("{}\n", json!({ "limit": limit.name(), "seen": seen.name(), "stopped": lock(&HELD).is_all }));
     if let Some((path, folder, name)) = path.and_then(|p| Some((p, p.parent()?, p.file_name()?))) {
         crate::agent_state::write_private(folder, &name.to_string_lossy(), text.as_bytes());
         if std::fs::read_to_string(path).is_ok_and(|now| now == text) {
@@ -118,9 +158,11 @@ pub struct Found {
     pub pictures: bool,
     /// macOS dropped the permission that was in force, as after an update with another signature.
     pub is_lost: bool,
-    /// macOS still lists a permission above what the user chose. It is not used.
+    /// macOS still lists a permission above what the user chose. Nothing runs (`STUCK`).
     pub is_stuck: bool,
     pub has_leak: bool,
+    /// The user stopped an agent or said no, and has not allowed it again.
+    pub is_stopped: bool,
     /// A helper did not start or answer.
     pub is_broken: bool,
 }
@@ -131,16 +173,25 @@ impl Found {
         match self {
             _ if self.policy == Mode::Off => Some(BY_POLICY),
             _ if self.has_leak => Some(LEAKS),
+            _ if self.is_stuck => Some(STUCK),
             Found { mode: Mode::Off, is_broken: true, .. } => Some(SILENT),
             Found { mode: Mode::Off, .. } => Some(OFF),
+            Found { mode: Mode::Bypass, is_stopped: true, .. } => Some(STOPPED),
             _ => None,
         }
     }
 }
 
+fn is_stuck(allowed: &[Mode], chosen: Mode) -> bool {
+    allowed.iter().any(|m| *m > chosen)
+}
+
 /// Asks both helpers what macOS gave them.
 fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
-    let (chosen, seen) = kept(path);
+    let (chosen, seen, is_all) = kept(path);
+    // The file of an earlier run may say so.
+    lock(&HELD).is_all |= is_all;
+    let is_stopped = is_all || !lock(&HELD).sessions.is_empty();
     let mut is_broken = false;
     let hellos = [Mode::Ask, Mode::Bypass].map(|mode| {
         let said = hello(system, mode).map(|helper| helper.hello);
@@ -148,21 +199,23 @@ fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
         (mode, said.unwrap_or_default())
     });
     let allowed: Vec<Mode> = hellos.iter().filter(|(_, h)| h.allowed).map(|(m, _)| *m).collect();
-    let mode = Mode::in_force(&allowed, policy.min(chosen));
+    let is_stuck = is_stuck(&allowed, chosen);
+    let mode = if is_stuck { Mode::Off } else { Mode::in_force(&allowed, policy.min(chosen)) };
     let pictures = hellos.iter().any(|(m, h)| *m == mode && h.pictures);
     let is_lost = mode == Mode::Off && allowed.is_empty() && chosen != Mode::Off && seen != Mode::Off;
-    let is_stuck = allowed.iter().any(|m| *m > chosen);
     if mode != Mode::Off && seen != mode {
         // Only for the message of a later loss.
         keep(path, chosen, mode).ok();
     }
-    Found { mode, chosen, policy, pictures, is_lost, is_stuck, has_leak: system.has_leak(), is_broken }
+    Found { mode, chosen, policy, pictures, is_lost, is_stuck, has_leak: system.has_leak(), is_stopped, is_broken }
 }
 
 /// Carries out the user's choice in the settings. Lowering counts at once, whatever macOS says to the rest.
 fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), String> {
     end("the user changed the setting");
     let before = kept(path).0;
+    *lock(&CHOSEN) = Some(mode);
+    *lock(&HELD) = Stopped::default();
     let saved = keep(path, mode, Mode::Off);
     if mode > before {
         saved.clone()?;
@@ -177,11 +230,12 @@ fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), St
     // Each of them, also after one that stayed.
     let reset: Vec<bool> = others.map(is_reset).collect();
     if reset.contains(&false) && mode <= before {
-        // Only the saved limit holds such a permission back.
+        // `look` tells the user, and nothing runs meanwhile.
         return saved;
     }
     if reset.contains(&false) {
         // Raising on top of a permission that stays would leave two.
+        *lock(&CHOSEN) = Some(before);
         keep(path, before, Mode::Off)?;
         return Err("macOS did not take the other permission away; turn it off under System Settings > Privacy & Security > Accessibility and choose again".into());
     }
@@ -310,6 +364,10 @@ fn listen(line: &Arc<Line>, mut from: BufReader<Stream>) {
         let Ok(said) = serde_json::from_str::<Value>(&text) else { break };
         if said["event"] == "ended" {
             why = said["why"].as_str().unwrap_or(&why).to_owned();
+            // Before the line is free for the next request.
+            if said["by_person"] == true {
+                hold(&line.session, line.mode, file().as_deref());
+            }
             break;
         }
         line.hear(&said);
@@ -321,7 +379,8 @@ fn listen(line: &Arc<Line>, mut from: BufReader<Stream>) {
 }
 
 /// `cozzle computer use`: finds the mode, starts its helper and lets it ask the person. Runs in the background.
-pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session, audit: Audit, reply: Reply) {
+/// Returns why it did not get as far as that.
+pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session, audit: Audit, reply: Reply) -> Option<String> {
     let path = file();
     let result = connect(system, policy, path.as_deref(), &session, audit);
     match result {
@@ -331,15 +390,19 @@ pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session,
             request["session"] = json!(session.name());
             line.request(request, "use", false, reply);
             std::thread::spawn(move || listen(&line, from));
+            None
         }
-        Err(error) => drop(reply.try_send(Err(error))),
+        Err(error) => {
+            reply.try_send(Err(error.clone())).ok();
+            Some(error)
+        }
     }
 }
 
 type Connected = (Arc<Line>, BufReader<Stream>);
 
 fn connect(system: &dyn System, policy: Mode, path: Option<&Path>, session: &Session, audit: Audit) -> Result<Connected, String> {
-    let (chosen, seen) = kept(path);
+    let (chosen, seen, _) = kept(path);
     let limit = policy.min(chosen);
     if policy == Mode::Off {
         return Err(BY_POLICY.into());
@@ -347,15 +410,20 @@ fn connect(system: &dyn System, policy: Mode, path: Option<&Path>, session: &Ses
     if system.has_leak() {
         return Err(LEAKS.into());
     }
+    if is_held(session, path) {
+        return Err(STOPPED.into());
+    }
     if lock(&LINE).is_some() {
         return Err("computer control is already in use; end yours with `cozzle computer done`, or try again when the other agent is done".into());
     }
-    // The strictest first: with both permitted, the one that asks counts.
-    for mode in [Mode::Ask, Mode::Bypass].into_iter().filter(|m| *m <= limit) {
-        let helper = hello(system, mode)?;
-        if !helper.hello.allowed {
-            continue;
-        }
+    // Both, also when only one can come in question: a permission above the choice stops everything.
+    let helpers = [(Mode::Ask, hello(system, Mode::Ask)?), (Mode::Bypass, hello(system, Mode::Bypass)?)];
+    let allowed: Vec<Mode> = helpers.iter().filter(|(_, helper)| helper.hello.allowed).map(|(mode, _)| *mode).collect();
+    if is_stuck(&allowed, chosen) {
+        return Err(STUCK.into());
+    }
+    let mode_now = Mode::in_force(&allowed, limit);
+    if let Some((mode, helper)) = helpers.into_iter().find(|(mode, _)| *mode == mode_now) {
         let line = Arc::new(Line {
             session: session.clone(),
             mode,
@@ -406,6 +474,17 @@ pub fn beat() {
         writeln!(to, "{}", json!({ "op": "cancel", "of": id })).ok();
     }
     writeln!(to, "{}", json!({ "op": "ping" })).ok();
+}
+
+/// The user presses Allow Again in the settings.
+pub fn allow_again() -> Found {
+    release(file().as_deref());
+    found()
+}
+
+/// Whether computer use was ever chosen here.
+pub fn is_known() -> bool {
+    file().is_some_and(|file| file.exists())
 }
 
 /// Reads the state from the system.
@@ -509,12 +588,34 @@ mod mac {
         app.extension().is_some_and(|e| e == "app").then_some((app, id))
     }
 
+    /// A debug build tells in the file `COZZLE_COMPUTER_LOG` names why a helper left (scripts/check-computer.sh).
+    fn log() -> Vec<std::ffi::OsString> {
+        let file = std::env::var_os("COZZLE_COMPUTER_LOG").filter(|_| cfg!(debug_assertions));
+        file.map(|file| vec!["--stderr".into(), file]).unwrap_or_default()
+    }
+
+    /// Deletes what a helper that was killed left behind, pictures of apps among them.
+    fn sweep() {
+        /// No confirmation lasts that long.
+        const OLD: Duration = Duration::from_secs(60 * 60);
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+        for entry in entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("cozzle-cu-")) {
+            let is_old = |meta: std::fs::Metadata| meta.modified().ok()?.elapsed().ok().map(|age| age > OLD);
+            // A link is not followed.
+            let meta = std::fs::symlink_metadata(entry.path()).ok().filter(std::fs::Metadata::is_dir);
+            if meta.and_then(is_old) == Some(true) {
+                std::fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+    }
+
     impl System for Mac {
         fn start(&self, mode: Mode) -> Result<Stream, String> {
             const MISSING: &str = "this cozzle has no computer use helper; install cozzle.app";
             let (app, id) = own_app().ok_or(MISSING)?;
             let helper = mac_identity::helper_path(&app, mode).filter(|p| p.is_dir()).ok_or(MISSING)?;
             let helper_id = mac_identity::helper_id(&id, mode).ok_or(MISSING)?;
+            sweep();
             let folder = std::env::temp_dir().join(format!("cozzle-cu-{}", &crate::ipc::token()[..16]));
             std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| e.to_string())?;
             let socket = folder.join("s");
@@ -523,7 +624,7 @@ mod mac {
                 listener.set_nonblocking(true).map_err(|e| e.to_string())?;
                 // Through Launch Services, so that macOS holds the helper and not cozzle responsible for what it does.
                 // Never as a child: then the permission would be cozzle's, and every terminal's.
-                let started = crate::background::command("/usr/bin/open").args(["-g", "-n", "-a"]).arg(&helper).arg("--args").arg(&socket).arg(crate::i18n::current()).status();
+                let started = crate::background::command("/usr/bin/open").args(["-g", "-n"]).args(log()).arg("-a").arg(&helper).arg("--args").arg(&socket).arg(crate::i18n::current()).status();
                 if !started.is_ok_and(|s| s.success()) {
                     return Err("macOS did not start the computer use helper".to_owned());
                 }
@@ -532,6 +633,8 @@ mod mac {
                     match listener.accept() {
                         Ok((stream, _)) if mac_identity::is_own_helper(&stream, &helper_id) => {
                             stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                            // The app's main thread writes here. A helper that hangs must not hang it.
+                            stream.set_write_timeout(Some(Duration::from_millis(500))).ok();
                             return Ok(stream);
                         }
                         // Somebody else: not answered.

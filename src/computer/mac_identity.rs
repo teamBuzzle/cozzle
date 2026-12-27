@@ -56,17 +56,12 @@ fn own_requirement() -> Option<String> {
     }
 }
 
-/// The part of a requirement that names the certificate. None: signed without one, so anybody can sign the same.
-fn certificate_of(requirement: &str) -> Option<&str> {
-    let at = requirement.find("certificate leaf").or_else(|| requirement.find("anchor apple generic"))?;
-    Some(&requirement[at..])
-}
-
-/// What cozzle's part named `id` must meet, for a program with the requirement `own`: that identity, and the
-/// certificate this program has.
+/// What cozzle's part named `id` must meet, for a program with the requirement `own`: the same, with that identity in
+/// place of its own. False: signed without a certificate, so anybody can sign the same.
 fn requirement_for(id: &str, own: &str) -> (String, bool) {
-    match certificate_of(own) {
-        Some(certificate) => (format!("identifier \"{id}\" and {certificate}"), true),
+    let name = own.split_once("identifier \"").and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name);
+    match name.filter(|_| own.contains("certificate leaf")) {
+        Some(name) => (own.replacen(&format!("identifier \"{name}\""), &format!("identifier \"{id}\""), 1), true),
         None => (format!("identifier \"{id}\""), false),
     }
 }
@@ -126,15 +121,17 @@ fn peer(stream: &UnixStream) -> Option<SecCode> {
     SecCode::copy_guest_with_attribues(None, &attributes, Flags::NONE).ok()
 }
 
+/// Whether this program is signed with a certificate. Without one anybody can make a program with its identity, and
+/// then only what asks the person runs.
+pub fn has_certificate() -> bool {
+    own_requirement().is_some_and(|own| requirement_for("", &own).1)
+}
+
 /// Whether the other end is the live cozzle that this helper is a part of: its identity, the same certificate, and
 /// this helper inside its bundle. So a copy of the helper elsewhere serves nobody.
-pub fn is_own_cozzle(stream: &UnixStream, app_id: &str, mode: Mode) -> bool {
+pub fn is_own_cozzle(stream: &UnixStream, app_id: &str) -> bool {
     let Some(own) = own_requirement() else { return false };
-    let (requirement, has_certificate) = requirement_for(app_id, &own);
-    // Without a certificate anybody can make a program with that identity. Then only what asks the person runs.
-    if mode == Mode::Bypass && !has_certificate {
-        return false;
-    }
+    let (requirement, _) = requirement_for(app_id, &own);
     let Some(code) = peer(stream).filter(|code| fits(code, &requirement)) else {
         return false;
     };
@@ -219,6 +216,11 @@ mod tests {
         let (requirement, has_certificate) = requirement_for("tools.buzzle.cozzle", RELEASE);
         assert_eq!(requirement, r#"identifier "tools.buzzle.cozzle" and certificate leaf = H"d72e593e68a04c3bb08c58bbdc20854d1b66b36d""#);
         assert!(has_certificate && requirement.parse::<SecRequirement>().is_ok());
+        // One with a Developer ID, whose requirement has alternatives in parentheses.
+        let apple = r#"anchor apple generic and identifier "tools.buzzle.cozzle.computer" and (certificate leaf[field.1.2.840.113635.100.6.1.9] or certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = ABCDE12345)"#;
+        let (requirement, has_certificate) = requirement_for("tools.buzzle.cozzle", apple);
+        assert!(has_certificate && requirement.parse::<SecRequirement>().is_ok(), "{requirement}");
+        assert_eq!(requirement, apple.replace(".cozzle.computer", ".cozzle"));
         // A build without a certificate, whose requirement is the hash of its code.
         let (requirement, has_certificate) = requirement_for("test.cozzle.x", r#"cdhash H"00""#);
         assert!(!has_certificate && requirement.parse::<SecRequirement>().is_ok());
@@ -251,9 +253,8 @@ mod tests {
     #[test]
     fn any_other_program_is_turned_away() {
         let (here, _there) = UnixStream::pair().unwrap();
-        for mode in [Mode::Ask, Mode::Bypass] {
-            assert!(!is_own_cozzle(&here, "tools.buzzle.cozzle", mode));
-        }
+        assert!(!is_own_cozzle(&here, "tools.buzzle.cozzle"));
+        assert!(!has_certificate(), "nor may a test go without asking");
         assert!(!is_own_helper(&here, "tools.buzzle.cozzle.computer"));
         assert!(own_mode().is_none());
     }

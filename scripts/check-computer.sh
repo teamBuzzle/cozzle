@@ -17,7 +17,7 @@ tmp=$(mktemp -d)
 CHECK_CHROMIUM=$source_app
 . "$root/scripts/check-lib.sh"
 unset COZZLE_CHROMIUM
-fail() { echo "check-computer: $*" >&2; tail -5 "$tmp/app.log" >&2 2>/dev/null || true; exit 1; }
+fail() { echo "check-computer: $*" >&2; tail -5 "$tmp/app.log" "$tmp/helper.log" >&2 2>/dev/null || true; exit 1; }
 bid=$(plutil -extract CFBundleIdentifier raw "$source_app/Contents/Info.plist")
 
 for pair in "computer:cozzle Computer Use" "computer-bypass:cozzle Computer Use (No Questions)"; do
@@ -61,7 +61,7 @@ if [ -n "\${COZZLE_ADDR:-}" ] && mkdir "$tmp/lock" 2>/dev/null; then
   mv "$tmp/env.tmp" "$tmp/env"
 fi
 RC
-HOME=$tmp/home "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
+COZZLE_COMPUTER_LOG=$tmp/helper.log HOME=$tmp/home "$bin/cozzle" "$tmp/ws" > "$tmp/app.log" 2>&1 &
 pid=$!
 n=0
 until [ -s "$tmp/env" ]; do

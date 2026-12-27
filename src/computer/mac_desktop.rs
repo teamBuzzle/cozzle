@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFGetTypeID, CFHash, CFType, CFTypeRef, TCFType};
@@ -15,8 +15,8 @@ use core_foundation::string::{CFString, CFStringRef};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
-use super::engine::{Desktop, Entry, Node, NodeId, Rect, Window};
-use super::rules::App;
+use super::engine::{Desktop, Entry, Node, NodeId, Rect, Tree, Window};
+use super::rules::{App, OnScreen};
 
 type Element = CFTypeRef;
 type AXError = i32;
@@ -40,6 +40,8 @@ unsafe extern "C" {
 }
 
 const CANNOT_COMPLETE: AXError = -25204;
+const UNSUPPORTED: AXError = -25205;
+const NO_VALUE: AXError = -25212;
 /// How long an app may take for one answer. Longer, and the element counts as gone.
 const ANSWER_IN: f32 = 2.0;
 /// Deeper than any real window; a broken app can report a circle.
@@ -71,12 +73,20 @@ impl Ax {
     }
 
     fn get(&self, name: &str) -> Option<CFType> {
+        self.try_get(name).ok().flatten()
+    }
+
+    /// The attribute, None when the element has none of that name. Err: the app did not say.
+    fn try_get(&self, name: &str) -> Result<Option<CFType>, AXError> {
         let name = CFString::new(name);
         let mut value: CFTypeRef = std::ptr::null();
         // SAFETY: the element and the name are alive, and `value` has room for one reference, which is ours.
         unsafe {
-            let error = AXUIElementCopyAttributeValue(self.0.as_CFTypeRef(), name.as_concrete_TypeRef(), &raw mut value);
-            if error == 0 { Self::owned(value) } else { None }
+            match AXUIElementCopyAttributeValue(self.0.as_CFTypeRef(), name.as_concrete_TypeRef(), &raw mut value) {
+                0 => Ok(Self::owned(value)),
+                NO_VALUE | UNSUPPORTED => Ok(None),
+                error => Err(error),
+            }
         }
     }
 
@@ -99,11 +109,22 @@ impl Ax {
     }
 
     fn elements(&self, name: &str) -> Vec<Self> {
-        let Some(list) = self.get(name).and_then(|v| v.downcast::<CFArray>()) else {
-            return Vec::new();
+        self.try_elements(name).unwrap_or_default()
+    }
+
+    fn try_elements(&self, name: &str) -> Result<Vec<Self>, AXError> {
+        let Some(list) = self.try_get(name)?.and_then(|v| v.downcast::<CFArray>()) else {
+            return Ok(Vec::new());
         };
         // SAFETY: the array keeps its items alive; the get rule retains each for us.
-        list.iter().filter_map(|item| Self::from_value(unsafe { CFType::wrap_under_get_rule(*item) })).collect()
+        Ok(list.iter().filter_map(|item| Self::from_value(unsafe { CFType::wrap_under_get_rule(*item) })).collect())
+    }
+
+    /// Its role and subrole. None: the app did not say, so it can be anything, also a password field.
+    fn kind(&self) -> Option<(String, String)> {
+        let text = |v: Option<CFType>| v.and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()).unwrap_or_default();
+        let role = text(self.try_get("AXRole").ok()?);
+        (!role.is_empty()).then_some((role, text(self.try_get("AXSubrole").ok()?)))
     }
 
     fn pid(&self) -> Option<i32> {
@@ -221,11 +242,21 @@ pub struct MacDesktop {
     known: HashMap<usize, Vec<NodeId>>,
     has_woken: bool,
     pictures: u32,
+    /// `Instant` stands still while the Mac sleeps, and a confirmation must not outlast its time that way.
+    start: (Instant, Duration),
+}
+
+/// Time since the start of the Mac, asleep or not. Nobody can set it.
+fn awake_or_not() -> Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: a known clock and room for its answer.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut time) };
+    Duration::new(u64::try_from(time.tv_sec).unwrap_or_default(), u32::try_from(time.tv_nsec).unwrap_or_default())
 }
 
 impl MacDesktop {
     pub fn new(folder: PathBuf, blocked: Option<&'static str>) -> Self {
-        Self { folder, blocked, elements: Vec::new(), known: HashMap::new(), has_woken: false, pictures: 0 }
+        Self { folder, blocked, elements: Vec::new(), known: HashMap::new(), has_woken: false, pictures: 0, start: (Instant::now(), awake_or_not()) }
     }
 
     fn id_of(&mut self, element: &Ax) -> NodeId {
@@ -249,8 +280,8 @@ impl MacDesktop {
     }
 
     fn read(element: &Ax, id: NodeId, in_dialog: bool) -> Node {
-        let (role, subrole) = (element.text("AXRole"), element.text("AXSubrole"));
-        let (role, is_control) = role_of(&role, &subrole);
+        let (role, is_control) =
+            element.kind().map_or(("password field", false), |(role, subrole)| role_of(&role, &subrole));
         let is_secret = role == "password field";
         let [title, description, help, identifier] =
             ["AXTitle", "AXDescription", "AXHelp", "AXIdentifier"].map(|name| element.text(name));
@@ -283,8 +314,9 @@ impl MacDesktop {
         }
     }
 
-    fn walk(&mut self, app: &App, element: &Ax, depth: usize, in_dialog: bool, limit: usize, out: &mut Vec<Node>) {
-        if out.len() >= limit || depth > MAX_DEPTH || element.pid() != Some(app.pid) {
+    fn walk(&mut self, app: &App, element: &Ax, depth: usize, in_dialog: bool, limit: usize, out: &mut Tree) {
+        if out.nodes.len() >= limit || depth > MAX_DEPTH || element.pid() != Some(app.pid) || element.kind().is_none() {
+            out.is_whole = false;
             return;
         }
         let is_dialog = || {
@@ -295,12 +327,14 @@ impl MacDesktop {
         let id = self.id_of(element);
         let node = Self::read(element, id, in_dialog);
         let is_secret = node.is_secret;
-        out.push(node);
+        out.nodes.push(node);
         // Nothing inside a password field either.
-        if !is_secret {
-            for child in element.elements("AXChildren") {
-                self.walk(app, &child, depth + 1, in_dialog, limit, out);
-            }
+        if is_secret {
+            return;
+        }
+        match element.try_elements("AXChildren") {
+            Ok(children) => children.iter().for_each(|child| self.walk(app, child, depth + 1, in_dialog, limit, out)),
+            Err(_) => out.is_whole = false,
         }
     }
 
@@ -325,8 +359,11 @@ impl MacDesktop {
                 continue;
             }
             let id = self.id_of(&item);
-            let items = item.elements("AXChildren").iter().flat_map(|sub| self.entries(app, sub, depth + 1)).collect();
-            out.push(Entry { id, name, is_disabled: item.flag("AXEnabled") == Some(false), items });
+            // One that cannot be read may open a menu too.
+            let menus = item.try_elements("AXChildren");
+            let has_menu = menus.as_ref().map_or(true, |menus| !menus.is_empty());
+            let items = menus.unwrap_or_default().iter().flat_map(|sub| self.entries(app, sub, depth + 1)).collect();
+            out.push(Entry { id, name, is_disabled: item.flag("AXEnabled") == Some(false), has_menu, items });
         }
         out
     }
@@ -355,8 +392,32 @@ fn session_flag(name: &str) -> Option<bool> {
     value.downcast::<CFBoolean>().map(Into::into).or(number)
 }
 
-/// The windows of a process, front first: number and frame. Needs no permission. `in_view`: only those on the screen.
+/// The plain windows of a process, front first: number and frame. `in_view`: only those on the screen.
 pub fn windows_of(pid: i32, in_view: bool) -> Vec<(u32, Rect)> {
+    let all = list_windows(in_view);
+    all.into_iter().filter(|(w, layer)| w.pid == pid && *layer == 0. && !w.is_clear).map(|(w, _)| (w.number, w.frame)).collect()
+}
+
+/// Whether something lies over window `number` of this program, or it is not on the screen.
+pub fn is_covered(number: u32) -> bool {
+    let windows: Vec<OnScreen> = list_windows(true).into_iter().map(|(w, _)| w).collect();
+    let own = i32::try_from(std::process::id()).unwrap_or_default();
+    super::rules::is_covered(&windows, number, own, is_window_server)
+}
+
+/// The process that draws the pointer and the system's own marks on the screen, by where its program is: a place that
+/// nobody can write to.
+fn is_window_server(pid: i32) -> bool {
+    const SERVER: &str = "/System/Library/PrivateFrameworks/SkyLight.framework/";
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: a buffer of the size the call is told.
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), libc::PROC_PIDPATHINFO_MAXSIZE as u32) };
+    let length = usize::try_from(length).unwrap_or_default();
+    std::str::from_utf8(&path[..length]).is_ok_and(|path| path.starts_with(SERVER))
+}
+
+/// Every window with its layer, front first. Needs no permission.
+fn list_windows(in_view: bool) -> Vec<(OnScreen, f64)> {
     /// `kCGWindowListExcludeDesktopElements`
     const NO_DESKTOP: u32 = 1 << 4;
     const ON_SCREEN: u32 = 1;
@@ -365,29 +426,31 @@ pub fn windows_of(pid: i32, in_view: bool) -> Vec<(u32, Rect)> {
     let Some(list) = list.and_then(|v| v.downcast::<CFArray>()) else {
         return Vec::new();
     };
-    let read = |item: *const c_void| -> Option<(u32, Rect)> {
+    let read = |item: *const c_void| -> Option<(OnScreen, f64)> {
         // SAFETY: each item is a dictionary with string keys that the array keeps alive.
         let info: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
         let number = |d: &CFDictionary<CFString, CFType>, key: &str| {
             d.find(CFString::new(key)).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64())
         };
-        let is_plain = number(&info, "kCGWindowOwnerPID") == Some(f64::from(pid)) && number(&info, "kCGWindowLayer") == Some(0.);
-        if !is_plain || number(&info, "kCGWindowAlpha") == Some(0.) {
-            return None;
-        }
         let bounds = info.find(CFString::new("kCGWindowBounds"))?.downcast::<CFDictionary>()?;
         // SAFETY: the same object with the types it has: string keys and numbers.
         let bounds: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
         let side = |key: &str| number(&bounds, key);
         let frame = Rect { x: side("X")?, y: side("Y")?, w: side("Width")?, h: side("Height")? };
-        Some((number(&info, "kCGWindowNumber")? as u32, frame))
+        let window = OnScreen {
+            pid: number(&info, "kCGWindowOwnerPID")? as i32,
+            number: number(&info, "kCGWindowNumber")? as u32,
+            frame,
+            is_clear: number(&info, "kCGWindowAlpha") == Some(0.),
+        };
+        Some((window, number(&info, "kCGWindowLayer").unwrap_or_default()))
     };
     list.iter().filter_map(|item| read(*item)).collect()
 }
 
 impl Desktop for MacDesktop {
     fn now(&self) -> Instant {
-        Instant::now()
+        self.start.0 + awake_or_not().saturating_sub(self.start.1)
     }
 
     fn find(&self, name: &str) -> Result<App, String> {
@@ -448,14 +511,15 @@ impl Desktop for MacDesktop {
         windows_of(app.pid, false).iter().any(|(id, _)| *id == window)
     }
 
-    fn nodes(&mut self, app: &App, limit: usize) -> Vec<Node> {
+    fn tree(&mut self, app: &App, limit: usize) -> Tree {
         let root = Ax::app(app.pid);
         if !std::mem::replace(&mut self.has_woken, true) {
             // Apps built on a web view tell nothing about themselves before they are asked to. Others refuse it.
             root.set("AXManualAccessibility", &CFBoolean::true_value().as_CFType()).ok();
         }
-        let mut out = Vec::new();
-        for window in root.elements("AXWindows") {
+        let windows = root.try_elements("AXWindows");
+        let mut out = Tree { nodes: Vec::new(), is_whole: windows.is_ok() };
+        for window in windows.unwrap_or_default() {
             self.walk(app, &window, 0, false, limit, &mut out);
         }
         out
@@ -482,7 +546,7 @@ impl Desktop for MacDesktop {
         for menu in menus {
             let id = self.id_of(&menu);
             let items = menu.elements("AXChildren").iter().flat_map(|sub| self.entries(app, sub, 1)).collect();
-            out.push(Entry { id, name: menu.text("AXTitle"), is_disabled: false, items });
+            out.push(Entry { id, name: menu.text("AXTitle"), is_disabled: false, has_menu: true, items });
         }
         out
     }
@@ -538,6 +602,19 @@ mod tests {
     #[test]
     fn a_process_without_windows_has_none() {
         assert!(windows_of(i32::try_from(std::process::id()).unwrap(), false).is_empty());
+    }
+
+    #[test]
+    fn only_the_systems_own_program_draws_the_pointer() {
+        assert!(!is_window_server(i32::try_from(std::process::id()).unwrap()) && !is_window_server(-1));
+        assert!(is_covered(u32::MAX), "a window that is not there");
+    }
+
+    #[test]
+    fn the_clock_goes_on() {
+        let desktop = MacDesktop::new(PathBuf::new(), None);
+        let first = desktop.now();
+        assert!(desktop.now() >= first && first >= desktop.start.0);
     }
 
     /// A system flag this wrong could never stop: without the key the person counts as away.

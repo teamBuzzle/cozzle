@@ -1672,7 +1672,7 @@
   "computer.set.policy": "Von deiner Organisation verwaltet",
   "computer.set.leak": "cozzle selbst hat die Berechtigung für Bedienungshilfen. Programme in den Terminals könnten deine Apps ohne Nachfrage bedienen. Entferne cozzle dort, um dies zu nutzen.",
   "computer.set.lost": "macOS hat die Berechtigung entzogen, etwa nach einem Update. Wähle sie erneut.",
-  "computer.set.stuck": "macOS hat die alte Berechtigung behalten. cozzle nutzt sie nicht. Schalte sie in den Systemeinstellungen aus.",
+  "computer.set.stuck": "Die Computersteuerung ist aus. macOS hat eine Berechtigung über deiner Wahl behalten. Schalte die Einträge cozzle Computer Use in den Systemeinstellungen unter Bedienungshilfen aus.",
   "computer.set.waiting": "Warten auf den Schalter in den Systemeinstellungen: „{name}“",
   "computer.set.why_system": "macOS verwahrt diese Einstellung, damit nur du sie einschalten kannst. Dafür öffnen sich die Systemeinstellungen.",
   "computer.set.warn_title": "Agenten deine Apps ohne Nachfrage nutzen lassen?",
@@ -1685,5 +1685,9 @@
   "computer.set.checking": "Wird geprüft…",
   "computer.set.real_device": "Drücke selbst mit Maus, Trackpad oder Tastatur.",
   "computer.set.in_use": "{agent} nutzt eine App",
-  "computer.set.failed": "Das hat nicht geklappt. Starte cozzle neu und wähle erneut. Steht unter Bedienungshilfen ein alter Eintrag, schalte ihn zuerst aus."
+  "computer.set.failed": "Das hat nicht geklappt. Starte cozzle neu und wähle erneut. Steht unter Bedienungshilfen ein alter Eintrag, schalte ihn zuerst aus.",
+  "computer.card.covered": "Ein anderes Fenster verdeckt dieses. Schiebe es weg und drücke erneut.",
+  "computer.sign.stop_only": "Stopp",
+  "computer.set.stopped": "Du hast einen Agenten gestoppt oder abgelehnt. Er kann erst wieder fragen, wenn du es erlaubst.",
+  "computer.set.allow_again": "Wieder erlauben"
 }

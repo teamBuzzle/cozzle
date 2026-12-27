@@ -1672,7 +1672,7 @@
   "computer.set.policy": "Gestionado por tu organización",
   "computer.set.leak": "cozzle tiene el permiso de Accesibilidad, así que los programas de sus terminales podrían usar tus apps sin preguntar. Quita cozzle de esa lista para usar esto.",
   "computer.set.lost": "macOS retiró el permiso, como tras una actualización. Elígelo de nuevo.",
-  "computer.set.stuck": "macOS conservó el permiso anterior. cozzle no lo usa. Desactívalo en Ajustes del Sistema.",
+  "computer.set.stuck": "El uso del ordenador está desactivado. macOS conservó un permiso superior a tu elección. Desactiva las entradas cozzle Computer Use en Accesibilidad, en Ajustes del Sistema.",
   "computer.set.waiting": "Esperando el interruptor de Ajustes del Sistema: «{name}»",
   "computer.set.why_system": "macOS guarda este ajuste para que solo tú puedas activarlo. Por eso se abre Ajustes del Sistema.",
   "computer.set.warn_title": "¿Dejar que los agentes usen tus apps sin preguntar?",
@@ -1685,5 +1685,9 @@
   "computer.set.checking": "Comprobando…",
   "computer.set.real_device": "Pulsa con tu propio ratón, trackpad o teclado.",
   "computer.set.in_use": "{agent} está usando una app",
-  "computer.set.failed": "No se pudo cambiar. Reinicia cozzle y elige de nuevo. Si Accesibilidad muestra una entrada antigua, desactívala primero."
+  "computer.set.failed": "No se pudo cambiar. Reinicia cozzle y elige de nuevo. Si Accesibilidad muestra una entrada antigua, desactívala primero.",
+  "computer.card.covered": "Otra ventana tapa esta. Apártala y pulsa de nuevo.",
+  "computer.sign.stop_only": "Detener",
+  "computer.set.stopped": "Detuviste o rechazaste a un agente. No puede volver a pedirlo hasta que lo permitas.",
+  "computer.set.allow_again": "Permitir de nuevo"
 }

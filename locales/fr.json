@@ -1672,7 +1672,7 @@
   "computer.set.policy": "Géré par votre organisation",
   "computer.set.leak": "cozzle a l'autorisation Accessibilité : les programmes de ses terminaux pourraient utiliser vos apps sans demander. Retirez cozzle de cette liste pour utiliser cette fonction.",
   "computer.set.lost": "macOS a retiré l'autorisation, comme après une mise à jour. Choisissez-la de nouveau.",
-  "computer.set.stuck": "macOS a gardé l'ancienne autorisation. cozzle ne l'utilise pas. Désactivez-la dans Réglages Système.",
+  "computer.set.stuck": "L'utilisation de l'ordinateur est désactivée. macOS a gardé une autorisation supérieure à votre choix. Désactivez les entrées cozzle Computer Use sous Accessibilité, dans Réglages Système.",
   "computer.set.waiting": "En attente de l'interrupteur dans Réglages Système : « {name} »",
   "computer.set.why_system": "macOS conserve ce réglage pour que vous seul puissiez l'activer. Réglages Système s'ouvre donc.",
   "computer.set.warn_title": "Laisser les agents utiliser vos apps sans demander ?",
@@ -1685,5 +1685,9 @@
   "computer.set.checking": "Vérification…",
   "computer.set.real_device": "Appuyez avec votre souris, trackpad ou clavier.",
   "computer.set.in_use": "{agent} utilise une app",
-  "computer.set.failed": "Échec de la modification. Redémarrez cozzle et choisissez de nouveau. Si Accessibilité affiche une ancienne entrée, désactivez-la d'abord."
+  "computer.set.failed": "Échec de la modification. Redémarrez cozzle et choisissez de nouveau. Si Accessibilité affiche une ancienne entrée, désactivez-la d'abord.",
+  "computer.card.covered": "Une autre fenêtre recouvre celle-ci. Écartez-la, puis appuyez de nouveau.",
+  "computer.sign.stop_only": "Arrêter",
+  "computer.set.stopped": "Vous avez arrêté ou refusé un agent. Il ne peut plus demander tant que vous ne l'autorisez pas.",
+  "computer.set.allow_again": "Autoriser de nouveau"
 }

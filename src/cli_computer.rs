@@ -187,7 +187,15 @@ impl CozzleApp {
         });
         let policy = crate::policy::current().computer_use();
         let asked = session.clone();
-        cx.background_spawn(async move { link::open(&*link::system(), policy, request, session, audit, reply) }).detach();
+        let from = session.tab;
+        let opened = cx.background_spawn(async move { link::open(&*link::system(), policy, request, session, audit, reply) });
+        cx.spawn(async move |this, cx| {
+            // The user does not see what the agent was told, and only they can put this right.
+            if opened.await.as_deref() == Some(link::STUCK) {
+                this.update(cx, |this, cx| this.warn_computer_stuck(Some(from), cx)).ok();
+            }
+        })
+        .detach();
         self.watch_computer(asked, cx);
         Answer::Later
     }
@@ -279,6 +287,7 @@ impl CozzleApp {
         let chosen = cx.background_spawn(async move { link::choose_mode(mode, still) });
         cx.spawn(async move |this, cx| {
             let result = chosen.await;
+            let is_stuck = result.as_ref().is_ok_and(|found| found.is_stuck);
             {
                 let mut card = card();
                 if card.waits_for == Some(mode) {
@@ -290,9 +299,34 @@ impl CozzleApp {
                     Err(_) => card.error = Some(tr("computer.set.failed").to_owned()),
                 }
             }
+            this.update(cx, |this, cx| {
+                if is_stuck {
+                    this.warn_computer_stuck(None, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The user lets the agents they stopped ask again.
+    fn allow_computer_again(&mut self, cx: &mut Context<Self>) {
+        if !is_pressed_by_person() {
+            return;
+        }
+        let allowed = cx.background_spawn(async { link::allow_again() });
+        cx.spawn(async move |this, cx| {
+            card().found = Some(allowed.await);
             this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
+    }
+
+    fn warn_computer_stuck(&mut self, tab: Option<usize>, cx: &mut Context<Self>) {
+        let title = tr("computer.set.title").to_owned();
+        self.alert_at(tab.map(crate::notify::Target::Tab), title, tr("computer.set.stuck"), true);
         cx.notify();
     }
 
@@ -348,7 +382,8 @@ impl CozzleApp {
             );
         }
         let choice = |id: &'static str, mode: Mode, title: &'static str, detail: Option<&'static str>| {
-            let is_chosen = found.mode == mode && (mode != Mode::Off || waits_for.is_none());
+            // While macOS keeps a permission above the choice, no choice is carried out.
+            let is_chosen = !found.is_stuck && found.mode == mode && (mode != Mode::Off || waits_for.is_none());
             let choose = cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_computer_mode(mode, cx));
             div()
                 .id(id)
@@ -380,9 +415,14 @@ impl CozzleApp {
                 d.child(line(tr_args("computer.set.waiting", &[("name", &name)]), theme::modified())).child(div().px(px(10.)).child(accessibility()))
             })
             .when(found.has_leak, |d| d.child(line(tr("computer.set.leak").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
+            .when(found.is_stopped, |d| {
+                let again = cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_again(cx));
+                d.child(line(tr("computer.set.stopped").into(), theme::modified()))
+                    .child(div().px(px(10.)).flex().child(button("computer-again", tr("computer.set.allow_again")).on_click(again)))
+            })
             .when(found.is_lost && waits_for.is_none(), |d| d.child(line(tr("computer.set.lost").into(), theme::modified())))
             .when(found.is_broken, |d| d.child(line(tr("computer.set.failed").into(), theme::deleted())))
-            .when(found.is_stuck, |d| d.child(line(tr("computer.set.stuck").into(), theme::modified())).child(div().px(px(10.)).child(accessibility())))
+            .when(found.is_stuck, |d| d.child(line(tr("computer.set.stuck").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
             .when(found.mode != Mode::Off, |d| {
                 let allow = (!found.pictures).then(|| {
                     button("computer-pictures", tr("perm.notify.request")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_pictures(cx)))
@@ -395,6 +435,18 @@ impl CozzleApp {
 
     /// Reads the state again when the window comes back, for example from System Settings.
     pub(super) fn refresh_computer_card(&self, cx: &Context<Self>) {
+        static LOOKED: std::sync::Once = std::sync::Once::new();
+        // Said again at each start of cozzle, for as long as it is so.
+        if cfg!(all(target_os = "macos", not(test))) && !LOOKED.is_completed() {
+            LOOKED.call_once(|| {});
+            let found = cx.background_spawn(async { link::is_known().then(link::found) });
+            cx.spawn(async move |this, cx| {
+                if found.await.is_some_and(|found| found.is_stuck) {
+                    this.update(cx, |this, cx| this.warn_computer_stuck(None, cx)).ok();
+                }
+            })
+            .detach();
+        }
         let is_shown = matches!(self.panel, Panel::Settings) && self.settings_tab == SettingsTab::Permissions;
         if cfg!(target_os = "macos") && is_shown && card().found.is_some() {
             self.read_computer_state(cx);
