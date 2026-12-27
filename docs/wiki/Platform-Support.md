@@ -31,7 +31,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 |---|---|---|---|---|
 | Terminals, agents, Git, files, editor, search, browser tab, agent browser commands | ✓ | ✓ | ✓ | |
 | Managed policy and audit log | ✓ | ✓ | ✓ | Configuration profile, `/etc/cozzle/policy.json` (root-owned), `HKLM\Software\Policies\Buzzle\cozzle` |
-| **Update Now** (signed checksum and version check) | ✓ | ✓ | ✓ | Replaces the app, or both binaries.[^install] A folder cozzle cannot write to opens the download instead, and a `.deb` or `.rpm` install opens the release page |
+| **Update Now** (signed checksum and version check) | ✓ | ✓ | ✓ | Replaces the app, or both binaries.[^install] A folder cozzle cannot write to opens the download instead, and a `.deb` or `.rpm` install runs `apt` or `dnf` in a terminal tab, or opens the release page when cozzle's repository is not set up |
 | Saved logins | ✓ | ✓ | ✓ | Keychain on macOS; an encrypted vault elsewhere, because those password stores let any program you run read them. See [Security and privacy](Security-and-Privacy.md#saved-logins-on-linux-and-windows)[^vault] |
 | Claude Code background sessions in the sidebar | ✓ | ✓ | ✗ | cozzle can't see on Windows which program is in front of a terminal. See [AI agents](AI-Agents.md#see-background-sessions) |
 | Allow agents without permission prompts at once | ✓ | ✓ | partly | On Windows for `cozzle` commands of Claude Code, and for its background subagents when their requests reach cozzle. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
@@ -63,7 +63,7 @@ cozzle is built and tested on macOS, Linux (x86_64) and Windows (x86_64) on ever
 ## Requirements
 
 - macOS: 12 or later. Separate browser sessions need macOS 14, and browser extensions macOS 15.4.
-- Linux: glibc 2.39 or later and WebKitGTK 4.1. The app links WebKitGTK and does not start without it; the install script checks for it first. The `.deb` is tested on Ubuntu 24.04 and 26.04 and Debian 13, the `.rpm` on Fedora 44 and 45. See [Getting started](Getting-Started.md#install-a-deb-or-rpm-linux).
+- Linux: glibc 2.39 or later and WebKitGTK 4.1. The app links WebKitGTK and does not start without it; the install script checks for it first. The `.deb` is tested on Ubuntu 24.04 and 26.04 and Debian 13, the `.rpm` on Fedora 44 and 45. See [Getting started](Getting-Started.md#install-with-apt-or-dnf-linux).
 - Agent integration needs zsh, bash or sh.
 
 [^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)

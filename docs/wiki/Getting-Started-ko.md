@@ -95,9 +95,54 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 업데이트는 같은 명령을 다시 돌리거나 업데이트 카드의 **지금 업데이트**를 누르면 돼요. cozzle이 새 `.tar.gz`를 받아 `SHA256SUMS.txt`와 서명으로 확인해요. 그다음 새 `cozzle`과 `cozzle-cli`를 원래 폴더의 옛 파일 자리에 이름 바꾸기로 넣은 뒤 다시 켜요. 그 폴더에 쓸 수 없으면 버튼이 `.tar.gz`를 열어요.[^update]
 
+### apt, dnf로 설치하기 (Linux)
+
+cozzle 패키지 저장소를 한 번만 추가하세요. 그다음부터 패키지 관리자가 cozzle과 필요한 라이브러리를 설치해요. 새 버전도 같은 방법으로 받아요. [아래 표](#deb-rpm으로-설치하기-linux)의 운영체제에서 x86_64와 aarch64를 지원해요.
+
+1. 저장소를 추가한 뒤 cozzle을 설치해요.
+
+   Ubuntu 24.04 이상, Debian 13:
+
+   ```sh
+   sudo install -d -m 0755 /etc/apt/keyrings
+   curl -fsSL https://teambuzzle.github.io/cozzle-packages/cozzle.asc | sudo tee /etc/apt/keyrings/cozzle.asc > /dev/null
+   sudo tee /etc/apt/sources.list.d/cozzle.sources > /dev/null <<'EOF'
+   Types: deb
+   URIs: https://teambuzzle.github.io/cozzle-packages/apt
+   Suites: stable
+   Components: main
+   Signed-By: /etc/apt/keyrings/cozzle.asc
+   EOF
+   sudo apt update && sudo apt install cozzle
+   ```
+
+   Fedora 44 이상. cozzle의 서명 키를 믿을지 dnf가 물어요. 목록과 패키지에서 한 번씩 물을 수 있어요. 아래 지문과 같을 때만 허용하세요.
+
+   ```sh
+   curl -fsSL https://teambuzzle.github.io/cozzle-packages/rpm/cozzle.repo | sudo tee /etc/yum.repos.d/cozzle.repo > /dev/null
+   sudo dnf install cozzle
+   ```
+2. 앱 메뉴에서 cozzle을 켜거나 `cozzle`을 실행해요.
+
+업데이트하려면 `sudo apt update && sudo apt install --only-upgrade cozzle`이나 `sudo dnf upgrade --refresh cozzle`을 실행해요. 끝나면 cozzle을 다시 켜요. 업데이트 카드에서도 할 수 있어요. **지금 업데이트**를 누른 뒤 **터미널에서 업데이트**를 누르세요. cozzle이 터미널 탭에서 같은 명령을 실행해요. 비밀번호는 그 탭에 직접 입력해요.[^update] 새 릴리스는 한 시간쯤 안에 저장소에 올라와요.
+
+저장소의 목록에는 서명이 있어요. 저장소의 `.rpm` 파일에도 있어요. `Signed-By` 줄이 있으면 apt가 이 키를 cozzle 저장소에만 써요. 서명이 맞지 않으면 apt와 dnf는 그 저장소에서 아무것도 설치하지 않아요.
+
+| 서명 키 | |
+|---|---|
+| 지문 | `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B` |
+| 유효 기간 | 2031-12-26까지 |
+
+apt가 쓰는 키를 확인하려면 `gpg --show-keys /etc/apt/keyrings/cozzle.asc`를 실행하세요. 이 지문이 나와야 해요.
+
+지우려면 `sudo apt remove cozzle`이나 `sudo dnf remove cozzle`을 실행해요. 저장소도 지우려면 아래 파일을 지워요.
+
+- apt: `/etc/apt/sources.list.d/cozzle.sources`, `/etc/apt/keyrings/cozzle.asc`
+- dnf: `/etc/yum.repos.d/cozzle.repo`
+
 ### .deb, .rpm으로 설치하기 (Linux)
 
-릴리스에는 CPU별 패키지도 있어요. 같은 파일을 `/usr/bin`과 앱 메뉴에 넣어요. 그래서 컴퓨터의 모든 사용자가 쓸 수 있어요. WebKitGTK 4.1 같은 필요한 라이브러리는 패키지 관리자가 함께 설치해요.[^release]
+저장소를 추가하지 않아도 돼요. 릴리스에서 CPU별 패키지를 직접 받을 수 있어요. 같은 파일을 `/usr/bin`과 앱 메뉴에 넣어요. 그래서 컴퓨터의 모든 사용자가 쓸 수 있어요. WebKitGTK 4.1 같은 필요한 라이브러리는 패키지 관리자가 함께 설치해요.[^release]
 
 | 운영체제 | 시험한 버전 | x86_64 | aarch64 |
 |---|---|---|---|
@@ -116,9 +161,9 @@ Ubuntu 22.04나 Debian 12 같은 옛 버전은 glibc가 cozzle에 필요한 것�
    ```
 3. 앱 메뉴에서 cozzle을 켜거나 `cozzle`을 실행해요.
 
-업데이트하려면 새 파일을 받아 같은 방법으로 설치한 뒤 cozzle을 다시 켜요. cozzle은 패키지에 속한 파일을 직접 바꾸지 않아요. 그래서 **지금 업데이트**를 누르면 릴리스 페이지가 열려요.[^update] 지우려면 `sudo apt remove cozzle`이나 `sudo dnf remove cozzle`을 실행해요.
+업데이트하려면 새 파일을 받아 같은 방법으로 설치한 뒤 cozzle을 다시 켜요. cozzle은 패키지에 속한 파일을 직접 바꾸지 않아요. 그래서 저장소가 없으면 **지금 업데이트**가 릴리스 페이지를 열어요.[^update] 지우려면 `sudo apt remove cozzle`이나 `sudo dnf remove cozzle`을 실행해요.
 
-패키지 자체에는 서명이 없어요. 설치하기 전에 확인하려면 [다운로드 확인](Enterprise-and-Security-Review-ko.md#다운로드-확인)을 보세요.
+직접 받은 패키지 자체에는 서명이 없어요. 설치하기 전에 확인하려면 [다운로드 확인](Enterprise-and-Security-Review-ko.md#다운로드-확인)을 보세요.
 
 ### Releases에서 받기 (Windows)
 
@@ -276,7 +321,7 @@ cozzle은 10초마다, 그리고 끌 때 지금 상태를 `~/.config/cozzle/sess
 
 터미널 호스트를 껐다면 다시 시작하기 전에 멈출 프로그램을 보여 줘요. 고른 명령(`npm run dev` 등)은 같은 탭에서 다시 돌아요. Claude Code·Codex 세션은 이어서 열려요.
 
-`.deb`나 `.rpm`으로 설치한 cozzle은 패키지 관리자로 업데이트해요. [.deb, .rpm으로 설치하기 (Linux)](#deb-rpm으로-설치하기-linux)를 보세요.
+`.deb`나 `.rpm`으로 설치한 cozzle은 패키지 관리자로 업데이트해요. [apt, dnf로 설치하기 (Linux)](#apt-dnf로-설치하기-linux)를 보세요.
 
 소스 빌드(`target/…`)는 스스로 업데이트하지 않아요. 카드에 설치된 cozzle이 있으면 **설치된 앱 열기**, 없으면 설치 스크립트를 새 터미널 탭에서 돌리는 **설치하기**가 보여요.
 

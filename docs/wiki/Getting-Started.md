@@ -88,9 +88,51 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 
 To update, run the command again or click **Update Now** on the update card. cozzle downloads the new `.tar.gz`, checks it against `SHA256SUMS.txt` and its signature, renames the new `cozzle` and `cozzle-cli` over the old ones in their folder and restarts. If it cannot write to that folder, the button opens the `.tar.gz` instead.[^update]
 
+### Install with apt or dnf (Linux)
+
+Add cozzle's package repository once, and your package manager installs cozzle, the libraries it needs and every later version. It works on the systems in the [table below](#install-a-deb-or-rpm-linux), for x86_64 and aarch64.
+
+1. Add the repository and install cozzle.
+
+   Ubuntu 24.04 or later, Debian 13:
+
+   ```sh
+   sudo install -d -m 0755 /etc/apt/keyrings
+   curl -fsSL https://teambuzzle.github.io/cozzle-packages/cozzle.asc | sudo tee /etc/apt/keyrings/cozzle.asc > /dev/null
+   sudo tee /etc/apt/sources.list.d/cozzle.sources > /dev/null <<'EOF'
+   Types: deb
+   URIs: https://teambuzzle.github.io/cozzle-packages/apt
+   Suites: stable
+   Components: main
+   Signed-By: /etc/apt/keyrings/cozzle.asc
+   EOF
+   sudo apt update && sudo apt install cozzle
+   ```
+
+   Fedora 44 or later. dnf asks whether to trust cozzle's signing key, for the index and again for the package. Say yes only if it shows the fingerprint below:
+
+   ```sh
+   curl -fsSL https://teambuzzle.github.io/cozzle-packages/rpm/cozzle.repo | sudo tee /etc/yum.repos.d/cozzle.repo > /dev/null
+   sudo dnf install cozzle
+   ```
+2. Start cozzle from the app menu, or run `cozzle`.
+
+To update, run `sudo apt update && sudo apt install --only-upgrade cozzle` or `sudo dnf upgrade --refresh cozzle`, then restart cozzle. The update card does the same: click **Update Now**, then **Update in Terminal**, and cozzle runs the command in a terminal tab, where you enter your password.[^update] A new release is in the repository within about an hour.
+
+The repository's index is signed, and so are its `.rpm` files. The `Signed-By` line lets apt use the key for cozzle's repository only. If the signature doesn't match, apt and dnf install nothing from it.
+
+| Signing key | |
+|---|---|
+| Fingerprint | `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B` |
+| Valid until | 2031-12-26 |
+
+To check the key apt uses, run `gpg --show-keys /etc/apt/keyrings/cozzle.asc`. It must show this fingerprint.
+
+To uninstall, run `sudo apt remove cozzle` or `sudo dnf remove cozzle`. To remove the repository too, delete `/etc/apt/sources.list.d/cozzle.sources` and `/etc/apt/keyrings/cozzle.asc`, or `/etc/yum.repos.d/cozzle.repo`.
+
 ### Install a .deb or .rpm (Linux)
 
-Releases also have a package for each CPU. It puts the same files in `/usr/bin` and the app menu for every user of the computer, and your package manager installs the libraries cozzle needs, WebKitGTK 4.1 included.[^release]
+You can also download the package without adding the repository. Releases have one for each CPU. It puts the same files in `/usr/bin` and the app menu for every user of the computer, and your package manager installs the libraries cozzle needs, WebKitGTK 4.1 included.[^release]
 
 | System | Tested versions | x86_64 | aarch64 |
 |---|---|---|---|
@@ -109,9 +151,9 @@ Older versions, such as Ubuntu 22.04 and Debian 12, have an older glibc than coz
    ```
 3. Start cozzle from the app menu, or run `cozzle`.
 
-To update, download the newer file, install it the same way and restart cozzle. cozzle never replaces files that belong to a package, so **Update Now** opens the release page instead.[^update] To uninstall, run `sudo apt remove cozzle` or `sudo dnf remove cozzle`.
+To update, download the newer file, install it the same way and restart cozzle. cozzle never replaces files that belong to a package, so without the repository **Update Now** opens the release page instead.[^update] To uninstall, run `sudo apt remove cozzle` or `sudo dnf remove cozzle`.
 
-The packages carry no signature of their own. To check one before you install it, see [Verify a download](Enterprise-and-Security-Review.md#verify-a-download).
+The downloaded packages carry no signature of their own. To check one before you install it, see [Verify a download](Enterprise-and-Security-Review.md#verify-a-download).
 
 ### Download from Releases (Windows)
 
@@ -264,7 +306,7 @@ Terminals keep running through the restart. Shells, dev servers and Claude Code 
 
 If you turned the terminal host off, cozzle lists the programs that will stop before it restarts. Checked commands, such as `npm run dev`, run again in the same tab, and Claude Code and Codex sessions resume.
 
-A `.deb` or `.rpm` install updates through your package manager. See [Install a .deb or .rpm (Linux)](#install-a-deb-or-rpm-linux).
+A `.deb` or `.rpm` install updates through your package manager. See [Install with apt or dnf (Linux)](#install-with-apt-or-dnf-linux).
 
 A source build (`target/…`) does not update itself. Its card offers **Open Installed App** when cozzle is installed, or **Install**, which runs the install script in a new terminal tab.
 
