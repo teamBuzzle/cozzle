@@ -1676,7 +1676,7 @@
   "computer.set.policy": "조직에서 관리해요",
   "computer.set.leak": "cozzle이 손쉬운 사용 권한을 가지고 있어요. 터미널 속 프로그램이 묻지 않고 앱을 쓸 수 있어요. 그 목록에서 cozzle을 빼면 이 기능을 쓸 수 있어요.",
   "computer.set.lost": "macOS가 권한을 거뒀어요. 업데이트 뒤에 생길 수 있어요. 다시 골라 주세요.",
-  "computer.set.stuck": "macOS에 예전 권한이 남아 있어요. cozzle은 쓰지 않아요. 시스템 설정에서 꺼 주세요.",
+  "computer.set.stuck": "컴퓨터 제어를 막아 뒀어요. macOS에 고른 값보다 높은 권한이 남아 있어요. 시스템 설정의 손쉬운 사용에서 cozzle Computer Use 항목을 꺼 주세요.",
   "computer.set.waiting": "시스템 설정에서 “{name}” 스위치를 기다리는 중",
   "computer.set.why_system": "이 값은 macOS가 보관해요. 그래야 본인만 켤 수 있어요. 그래서 시스템 설정이 열려요.",
   "computer.set.warn_title": "에이전트가 묻지 않고 앱을 쓰게 할까요?",
@@ -1689,5 +1689,9 @@
   "computer.set.checking": "확인하는 중…",
   "computer.set.real_device": "마우스, 트랙패드, 키보드로 직접 누르세요.",
   "computer.set.in_use": "{agent}: 앱 사용 중",
-  "computer.set.failed": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 손쉬운 사용 목록에 예전 항목이 있으면 먼저 꺼 주세요."
+  "computer.set.failed": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 손쉬운 사용 목록에 예전 항목이 있으면 먼저 꺼 주세요.",
+  "computer.card.covered": "다른 창이 이 창을 가리고 있어요. 치운 뒤 다시 눌러 주세요.",
+  "computer.sign.stop_only": "멈춤",
+  "computer.set.stopped": "멈추거나 거절한 에이전트가 있어요. 다시 허용하기 전에는 요청하지 못해요.",
+  "computer.set.allow_again": "다시 허용"
 }

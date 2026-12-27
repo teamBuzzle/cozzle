@@ -1676,7 +1676,7 @@
   "computer.set.policy": "由您的组织管理",
   "computer.set.leak": "cozzle 本身拥有辅助功能权限，终端中的程序可能不经询问就使用您的应用。请从该列表中移除 cozzle 后再使用。",
   "computer.set.lost": "macOS 已撤销权限，更新后可能发生。请重新选择。",
-  "computer.set.stuck": "macOS 保留了旧权限，cozzle 不会使用它。请在系统设置中关闭。",
+  "computer.set.stuck": "电脑控制已停用。macOS 中仍保留高于您所选的权限。请在系统设置的辅助功能中关闭 cozzle Computer Use 条目。",
   "computer.set.waiting": "正在等待系统设置中的“{name}”开关",
   "computer.set.why_system": "此设置由 macOS 保管，只有您能开启，因此会打开系统设置。",
   "computer.set.warn_title": "让代理不经询问就使用您的应用？",
@@ -1689,5 +1689,9 @@
   "computer.set.checking": "正在检查…",
   "computer.set.real_device": "请用自己的鼠标、触控板或键盘按下。",
   "computer.set.in_use": "{agent} 正在使用应用",
-  "computer.set.failed": "未能更改。请重启 cozzle 后重新选择。如果辅助功能列表中有旧条目，请先将其关闭。"
+  "computer.set.failed": "未能更改。请重启 cozzle 后重新选择。如果辅助功能列表中有旧条目，请先将其关闭。",
+  "computer.card.covered": "另一个窗口遮挡了此窗口。请移开后再按。",
+  "computer.sign.stop_only": "停止",
+  "computer.set.stopped": "您已停止或拒绝某个代理。在您重新允许之前，它无法再次请求。",
+  "computer.set.allow_again": "重新允许"
 }

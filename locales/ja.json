@@ -1676,7 +1676,7 @@
   "computer.set.policy": "組織が管理しています",
   "computer.set.leak": "cozzle自体にアクセシビリティの権限があるため、ターミナル内のプログラムが確認なしでアプリを操作できます。使うにはリストからcozzleを外してください。",
   "computer.set.lost": "アップデート後などにmacOSが権限を取り消しました。もう一度選んでください。",
-  "computer.set.stuck": "macOSに以前の権限が残っています。cozzleは使いません。システム設定でオフにしてください。",
+  "computer.set.stuck": "コンピュータ操作はオフです。選んだ設定より強い権限がmacOSに残っています。システム設定のアクセシビリティでcozzle Computer Useの項目をオフにしてください。",
   "computer.set.waiting": "システム設定の「{name}」のスイッチを待っています",
   "computer.set.why_system": "この設定はmacOSが保管し、オンにできるのはあなただけです。そのためシステム設定が開きます。",
   "computer.set.warn_title": "確認なしでアプリを使わせますか？",
@@ -1689,5 +1689,9 @@
   "computer.set.checking": "確認中…",
   "computer.set.real_device": "ご自身のマウス、トラックパッド、キーボードで押してください。",
   "computer.set.in_use": "{agent}がアプリを使用中",
-  "computer.set.failed": "変更できませんでした。cozzleを再起動してもう一度選んでください。アクセシビリティに古い項目があれば、先にオフにしてください。"
+  "computer.set.failed": "変更できませんでした。cozzleを再起動してもう一度選んでください。アクセシビリティに古い項目があれば、先にオフにしてください。",
+  "computer.card.covered": "別のウインドウがこのウインドウに重なっています。どかしてからもう一度押してください。",
+  "computer.sign.stop_only": "停止",
+  "computer.set.stopped": "停止または拒否したエージェントがあります。再び許可するまで要求できません。",
+  "computer.set.allow_again": "再び許可"
 }

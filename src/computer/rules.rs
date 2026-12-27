@@ -1,5 +1,8 @@
 //! What computer use never does, whoever asks and whatever the person allowed. Pure rules, no system calls.
 
+use std::time::{Duration, Instant};
+
+use super::engine::Rect;
 pub use crate::marks_rules::{asks_for_secret, plain_line};
 
 /// How far a confirmation goes. Each level includes the ones before it.
@@ -58,7 +61,7 @@ const REFUSED: &[&str] = &[
     // Password managers and key stores.
     "com.apple.keychainaccess", "com.apple.passwords*", "com.1password.*", "com.agilebits.*", "com.bitwarden.*",
     "com.lastpass.*", "com.dashlane.*", "org.keepassxc.*", "com.keepersecurity.*", "me.proton.pass*", "in.sinew.enpass*",
-    "com.nordpass.*", "com.callpod.*", "com.markmcguill.strongbox*", "com.authy.*", "com.yubico.*",
+    "com.hicknhacksoftware.macpass*", "com.keepassium*", "com.nordpass.*", "com.callpod.*", "com.markmcguill.strongbox*", "com.authy.*", "com.yubico.*",
     // System settings, sign-in and permission windows, system screens.
     "com.apple.systempreferences*", "com.apple.systemsettings*", "com.apple.securityagent*", "com.apple.loginwindow",
     "com.apple.coreservices.uiagent", "com.apple.usernotificationcenter", "com.apple.notificationcenterui",
@@ -71,6 +74,7 @@ const REFUSED: &[&str] = &[
     "org.alacritty*", "io.alacritty*", "com.github.wez.wezterm*", "co.zeit.hyper*", "org.tabby*", "com.microsoft.vscode*",
     "com.vscodium*", "com.todesktop.*", "com.jetbrains.*", "com.google.android.studio*", "com.apple.dt.*", "dev.zed.*",
     "com.sublimetext.*", "com.panic.nova*", "com.exafunction.*", "org.vim.*", "org.gnu.emacs*", "com.openai.codex*",
+    "com.macromates.textmate*", "com.barebones.bbedit*", "dev.commandline.waveterm*", "com.termius*",
     "com.anthropic.*", "com.docker.*", "dev.orbstack.*", "dev.kdrag0n.*", "com.apple.console",
     // Script editors and automation tools.
     "com.apple.scripteditor*", "com.apple.automator*", "com.apple.shortcuts*", "com.stairways.keyboardmaestro*",
@@ -83,7 +87,7 @@ const REFUSED: &[&str] = &[
     // Other computers.
     "com.apple.screensharing*", "com.apple.remotedesktop*", "com.microsoft.rdc*", "com.teamviewer.*",
     "com.philandro.anydesk", "com.vmware.*", "com.parallels.*", "com.utmapp.*", "org.virtualbox.*", "com.realvnc.*",
-    "com.carriez.rustdesk",
+    "com.carriez.rustdesk", "com.p5sys.jump*", "com.edovia.screens*",
 ];
 
 /// Apps an agent may look at but not use: they start other apps, buy, or end programs.
@@ -159,6 +163,8 @@ const GRAVE_WORDS: &[&str] = &[
     "effacer", "vider", "partager", "inviter", "installer", "déconnecter", "accepter", "autoriser", "approuver", "confirmer",
 ];
 const GRAVE_PARTS: &[&str] = &[
+    // Two words in English, of which neither says it alone.
+    "log out", "log off", "shut down",
     "보내", "전송", "발송", "답장", "게시", "발행", "제출", "구매", "결제", "주문", "구독", "이체", "송금", "예약", "삭제",
     "제거", "지우", "비우", "휴지통", "버리", "초기화", "공유", "초대", "업로드", "설치", "로그아웃", "동의", "수락",
     "허용", "승인", "확인", "인쇄", "이동",
@@ -210,6 +216,57 @@ pub fn is_by_person(press: Option<Press>) -> bool {
     press.is_some_and(|p| p.is_press && p.source_pid == 0 && (0. ..FRESH).contains(&p.age))
 }
 
+/// Whether a question has been in plain view long enough to take a yes. A program can lay a window of its own over it
+/// that lets clicks through, and so borrow a click meant for something else.
+#[derive(Debug)]
+pub struct Settled {
+    since: Option<Instant>,
+    needs: Duration,
+}
+
+impl Settled {
+    pub fn new(needs: Duration) -> Self {
+        Self { since: None, needs }
+    }
+
+    /// What was seen just now. Covered, or not on the screen, starts the time again.
+    pub fn look(&mut self, is_covered: bool, now: Instant) {
+        if is_covered {
+            self.since = None;
+        } else {
+            self.since.get_or_insert(now);
+        }
+    }
+
+    /// Whether a press at `now` counts. One that comes too early was meant for something else, and more of them may
+    /// follow, so it starts the time again too.
+    pub fn takes(&mut self, now: Instant) -> bool {
+        let is_ready = self.since.is_some_and(|since| now.duration_since(since) >= self.needs);
+        if !is_ready && self.since.is_some() {
+            self.since = Some(now);
+        }
+        is_ready
+    }
+}
+
+/// A window on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnScreen {
+    pub pid: i32,
+    pub number: u32,
+    pub frame: Rect,
+    /// Nothing of it can be seen.
+    pub is_clear: bool,
+}
+
+/// Whether window `number` is covered in part, or not on the screen at all. `windows` come front first. Windows of
+/// `own` and those `is_system` names, such as the pointer, do not count.
+pub fn is_covered(windows: &[OnScreen], number: u32, own: i32, is_system: impl Fn(i32) -> bool) -> bool {
+    let Some(at) = windows.iter().position(|w| w.number == number) else { return true };
+    let card = windows[at].frame;
+    windows[..at].iter().any(|w| w.pid != own && !w.is_clear && w.frame.touches(&card) && !is_system(w.pid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,7 +284,8 @@ mod tests {
             "com.apple.SecurityAgent", "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.ScriptEditor2",
             "com.apple.Automator", "com.apple.shortcuts", "com.apple.Safari", "com.google.Chrome.canary",
             "com.microsoft.VSCode", "com.jetbrains.intellij", "com.apple.dt.Xcode", "com.apple.ScreenSharing",
-            "com.apple.dock", "com.apple.loginwindow",
+            "com.apple.dock", "com.apple.loginwindow", "com.macromates.TextMate.preview", "com.barebones.bbedit",
+            "com.hicknhacksoftware.MacPass", "com.termius-dmg.mac",
         ] {
             for level in Level::ALL {
                 assert_eq!(check(&app(id), level), Err(Refusal::Never), "{id}");
@@ -265,11 +323,11 @@ mod tests {
     fn grave_controls_are_told_by_their_words_in_every_language() {
         for label in [
             "Send", "Send Message…", "Move to Trash", "Buy now", "Place Order", "보내기", "휴지통으로 이동", "결제하기", "削除",
-            "送信する", "发送", "Eliminar", "Excluir", "Löschen", "Envoyer", "Sign Out",
+            "送信する", "发送", "Eliminar", "Excluir", "Löschen", "Envoyer", "Sign Out", "Log Out…", "Log Out “Jo”",
         ] {
             assert!(is_grave(&[label], false), "{label}");
         }
-        for label in ["Bold", "New Document", "Sender name", "Next", "굵게", "Schrift", "Suivant"] {
+        for label in ["Bold", "New Document", "Show Log", "Zoom Out", "Sender name", "Next", "굵게", "Schrift", "Suivant"] {
             assert!(!is_grave(&[label], false), "{label}");
         }
         assert!(is_grave(&["", "  "], false), "no name says nothing");
@@ -292,6 +350,44 @@ mod tests {
             assert!(!is_by_person(Some(Press { age, ..real })), "{age}");
         }
         assert!(!is_by_person(None), "pressed without an event");
+    }
+
+    #[test]
+    fn a_card_takes_a_yes_only_after_a_while_in_plain_view() {
+        let (needs, start) = (Duration::from_secs(1), Instant::now());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut card = Settled::new(needs);
+        assert!(!card.takes(at(5000)), "never seen");
+        card.look(false, at(0));
+        card.look(false, at(900));
+        assert!(!card.takes(at(999)), "a press too early");
+        assert!(!card.takes(at(1500)), "starts the time again");
+        assert!(card.takes(at(2500)));
+        // Something lies over it for a moment.
+        card.look(true, at(3000));
+        assert!(!card.takes(at(9000)));
+        card.look(false, at(9000));
+        assert!(!card.takes(at(9500)) && card.takes(at(10_500)));
+    }
+
+    #[test]
+    fn a_window_over_the_card_is_seen() {
+        const ME: i32 = 7;
+        const SYSTEM: i32 = 1;
+        let card = OnScreen { pid: ME, number: 70, frame: Rect { x: 100., y: 100., w: 400., h: 200. }, is_clear: false };
+        let over = OnScreen { pid: 9, number: 90, frame: Rect { x: 450., y: 250., w: 300., h: 300. }, is_clear: false };
+        let covered = |windows: &[OnScreen]| is_covered(windows, 70, ME, |pid| pid == SYSTEM);
+        assert!(covered(&[over, card]), "a corner is enough");
+        assert!(covered(&[]) && covered(&[over]), "a card that is not on the screen");
+        for fine in [
+            vec![card, over],
+            vec![OnScreen { frame: Rect { x: 600., ..over.frame }, ..over }, card],
+            vec![OnScreen { pid: ME, ..over }, card],
+            vec![OnScreen { pid: SYSTEM, ..over }, card],
+            vec![OnScreen { is_clear: true, ..over }, card],
+        ] {
+            assert!(!covered(&fine), "{fine:?}");
+        }
     }
 
     #[test]
