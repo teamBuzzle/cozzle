@@ -1,0 +1,565 @@
+//! cozzle's side of computer use: which mode is in force, and the line to the helper that serves one confirmation.
+//!
+//! The mode is not cozzle's to say. macOS holds it as the permission of one of two helpers (`computer::mac_identity`),
+//! and it is read from there each time. cozzle keeps only a lower limit in a file, for when the user turned the mode down
+//! and macOS kept the permission. Writing that file can take away, never give.
+
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::Shutdown;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::computer_mode::Mode;
+use crate::ipc::Reply;
+
+#[cfg(unix)]
+pub type Stream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+pub type Stream = std::net::TcpStream;
+
+/// For agents, where the desktop cannot be used.
+pub const NOT_HERE: &str = "computer use works on macOS only for now; ask the user to do this step, or use `cozzle browser` for a page";
+pub const OFF: &str = "computer use is off. Only the user can turn it on, in Settings > Permissions; `cozzle computer settings` shows it to them";
+const BY_POLICY: &str = "the organization's policy (computerUse) forbids computer use; ask the user to do this step";
+/// macOS gave cozzle itself the permission, and every program in its terminals has it too.
+pub const LEAKS: &str = "cozzle itself has the Accessibility permission, so any program in a cozzle terminal could use the desktop without asking. Computer use stays off until the user removes cozzle under System Settings > Privacy & Security > Accessibility";
+const NO_CONFIRMATION: &str = "no app is confirmed for you; run `cozzle computer use <app> --reason \"<why>\"` and wait for the user";
+/// How long a helper may take to start and say hello.
+const HELLO: Duration = Duration::from_secs(10);
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a helper says first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hello {
+    /// macOS lets it use other apps.
+    pub allowed: bool,
+    /// macOS lets it take pictures.
+    pub pictures: bool,
+}
+
+/// A started helper.
+pub struct Helper {
+    pub hello: Hello,
+    from: BufReader<Stream>,
+    to: Stream,
+}
+
+/// What of the computer this file needs. Tests put a made-up one in its place, so none starts a helper or changes a
+/// permission.
+pub trait System: Send + Sync {
+    /// Starts the helper that stands for `mode` and connects to it.
+    fn start(&self, mode: Mode) -> Result<Stream, String>;
+    /// Asks macOS to take the permissions of that helper away.
+    fn reset(&self, mode: Mode);
+    /// Whether macOS gave cozzle itself the permission.
+    fn has_leak(&self) -> bool;
+}
+
+const SILENT: &str = "the computer use helper did not answer; ask the user to restart cozzle, and to install it again if that does not help";
+
+fn hello(system: &dyn System, mode: Mode) -> Result<Helper, String> {
+    let to = system.start(mode)?;
+    to.set_read_timeout(Some(HELLO)).ok();
+    let mut from = BufReader::new(to.try_clone().map_err(|e| e.to_string())?);
+    let mut line = String::new();
+    from.read_line(&mut line).ok().filter(|n| *n > 0).ok_or(SILENT)?;
+    let said: Value = serde_json::from_str(&line).map_err(|_| SILENT)?;
+    // A helper that stands for another mode is not the one that was started.
+    if said["hello"]["mode"] != mode.name() {
+        return Err(SILENT.into());
+    }
+    to.set_read_timeout(None).ok();
+    let hello = Hello { allowed: said["hello"]["allowed"] == true, pictures: said["hello"]["pictures"] == true };
+    Ok(Helper { hello, from, to })
+}
+
+/// The file with the limit, and the mode that was in force last, to tell a permission macOS dropped from one that
+/// never was.
+fn file() -> Option<PathBuf> {
+    Some(crate::settings::config_dir()?.join("computer-use.json"))
+}
+
+/// The limit the user chose last, and the mode seen last. No file: no choice was made, so nothing is on. A file that
+/// cannot be read or understood means off.
+fn kept(path: Option<&Path>) -> (Mode, Mode) {
+    let text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+    let mode = |key: &str| value[key].as_str().and_then(Mode::parse).unwrap_or_default();
+    (mode("limit"), mode("seen"))
+}
+
+fn keep(path: Option<&Path>, limit: Mode, seen: Mode) -> Result<(), String> {
+    let text = format!("{}\n", json!({ "limit": limit.name(), "seen": seen.name() }));
+    if let Some((path, folder, name)) = path.and_then(|p| Some((p, p.parent()?, p.file_name()?))) {
+        crate::agent_state::write_private(folder, &name.to_string_lossy(), text.as_bytes());
+        if std::fs::read_to_string(path).is_ok_and(|now| now == text) {
+            return Ok(());
+        }
+    }
+    Err("could not save the setting for computer use".into())
+}
+
+/// What the settings and `cozzle computer status` show, read from the system just now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// In force.
+    pub mode: Mode,
+    /// What the user chose. Above `mode` while macOS has not given the permission.
+    pub chosen: Mode,
+    /// The most the organization allows.
+    pub policy: Mode,
+    pub pictures: bool,
+    /// macOS dropped the permission that was in force, as after an update with another signature.
+    pub is_lost: bool,
+    /// macOS still lists a permission above what the user chose. It is not used.
+    pub is_stuck: bool,
+    pub has_leak: bool,
+    /// A helper did not start or answer.
+    pub is_broken: bool,
+}
+
+impl Found {
+    /// Why nothing runs. None: it does.
+    pub fn problem(&self) -> Option<&'static str> {
+        match self {
+            _ if self.policy == Mode::Off => Some(BY_POLICY),
+            _ if self.has_leak => Some(LEAKS),
+            Found { mode: Mode::Off, is_broken: true, .. } => Some(SILENT),
+            Found { mode: Mode::Off, .. } => Some(OFF),
+            _ => None,
+        }
+    }
+}
+
+/// Asks both helpers what macOS gave them.
+fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
+    let (chosen, seen) = kept(path);
+    let mut is_broken = false;
+    let hellos = [Mode::Ask, Mode::Bypass].map(|mode| {
+        let said = hello(system, mode).map(|helper| helper.hello);
+        is_broken |= said.is_err();
+        (mode, said.unwrap_or_default())
+    });
+    let allowed: Vec<Mode> = hellos.iter().filter(|(_, h)| h.allowed).map(|(m, _)| *m).collect();
+    let mode = Mode::in_force(&allowed, policy.min(chosen));
+    let pictures = hellos.iter().any(|(m, h)| *m == mode && h.pictures);
+    let is_lost = mode == Mode::Off && allowed.is_empty() && chosen != Mode::Off && seen != Mode::Off;
+    let is_stuck = allowed.iter().any(|m| *m > chosen);
+    if mode != Mode::Off && seen != mode {
+        // Only for the message of a later loss.
+        keep(path, chosen, mode).ok();
+    }
+    Found { mode, chosen, policy, pictures, is_lost, is_stuck, has_leak: system.has_leak(), is_broken }
+}
+
+/// Carries out the user's choice in the settings. Lowering counts at once, whatever macOS says to the rest.
+fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), String> {
+    end("the user changed the setting");
+    let before = kept(path).0;
+    let saved = keep(path, mode, Mode::Off);
+    if mode > before {
+        saved.clone()?;
+    }
+    // One helper at most may hold the permission: with both, taking one away could raise the mode.
+    let others = [Mode::Ask, Mode::Bypass].into_iter().filter(|m| *m != mode);
+    // macOS reports a failure also for a helper that never had the permission, so the helper itself says how it is.
+    let is_reset = |other: Mode| {
+        system.reset(other);
+        hello(system, other).is_ok_and(|helper| !helper.hello.allowed)
+    };
+    // Each of them, also after one that stayed.
+    let reset: Vec<bool> = others.map(is_reset).collect();
+    if reset.contains(&false) && mode <= before {
+        // Only the saved limit holds such a permission back.
+        return saved;
+    }
+    if reset.contains(&false) {
+        // Raising on top of a permission that stays would leave two.
+        keep(path, before, Mode::Off)?;
+        return Err("macOS did not take the other permission away; turn it off under System Settings > Privacy & Security > Accessibility and choose again".into());
+    }
+    Ok(())
+}
+
+/// A request under way.
+struct Waiting {
+    reply: Reply,
+    /// For the audit log: the command, and for a mark with a question true.
+    what: String,
+    is_question: bool,
+    is_cancelled: bool,
+}
+
+/// Who may use the line: the agent the person confirmed, in its tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub tab: usize,
+    /// The agent in front of the tab and its process. None: the shell itself or a program cozzle does not know.
+    pub agent: Option<(&'static str, u32)>,
+}
+
+impl Session {
+    fn name(&self) -> String {
+        match self.agent {
+            Some((id, pid)) => format!("{}:{id}:{pid}", self.tab),
+            None => format!("{}", self.tab),
+        }
+    }
+}
+
+/// Records what happened for the audit log. Without typed text, titles, answers or pictures.
+pub type Audit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+struct Line {
+    session: Session,
+    mode: Mode,
+    /// The app's bundle id, once confirmed.
+    app: Mutex<Option<String>>,
+    to: Mutex<Stream>,
+    waiting: Mutex<HashMap<u64, Waiting>>,
+    last: std::sync::atomic::AtomicU64,
+    audit: Audit,
+}
+
+impl Line {
+    fn send(&self, line: &Value) {
+        let mut to = lock(&self.to);
+        writeln!(to, "{line}").and_then(|()| to.flush()).ok();
+    }
+
+    fn request(&self, mut request: Value, what: &str, is_question: bool, reply: Reply) {
+        let id = self.last.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        request["id"] = json!(id);
+        let waiting = Waiting { reply, what: what.to_owned(), is_question, is_cancelled: false };
+        lock(&self.waiting).insert(id, waiting);
+        self.send(&request);
+    }
+
+    /// One line of the helper.
+    fn hear(&self, said: &Value) {
+        let Some(waiting) = said["id"].as_u64().and_then(|id| lock(&self.waiting).remove(&id)) else { return };
+        let result = match said["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(said["ok"].clone()),
+        };
+        self.record(&waiting, result.as_ref().ok());
+        waiting.reply.try_send(result).ok();
+    }
+
+    fn record(&self, waiting: &Waiting, ok: Option<&Value>) {
+        if waiting.what == "use" {
+            let decision = match ok {
+                None => "refused",
+                Some(ok) if ok["asked"] == false => "allowed_without_asking",
+                Some(_) => "allowed",
+            };
+            *lock(&self.app) = ok.and_then(|ok| ok["id"].as_str()).map(str::to_owned);
+            let level = ok.map(|ok| ok["level"].clone());
+            (self.audit)("computer.use", json!({ "app": *lock(&self.app), "level": level, "decision": decision }));
+            return;
+        }
+        let app = lock(&self.app).clone();
+        (self.audit)("computer.act", json!({ "app": app, "what": waiting.what, "ok": ok.is_some() }));
+        if waiting.is_question {
+            let result = ok.map(|ok| ok["result"].clone());
+            (self.audit)("mark.end", json!({ "mark": ok.map(|ok| ok["mark"].clone()), "result": result }));
+        }
+    }
+}
+
+/// The one confirmation there can be.
+static LINE: Mutex<Option<Arc<Line>>> = Mutex::new(None);
+
+/// Ends the confirmation: the helper leaves when the line closes.
+pub fn end(why: &str) {
+    let line = lock(&LINE).take();
+    if let Some(line) = line {
+        close(&line, why);
+    }
+}
+
+fn close(line: &Arc<Line>, why: &str) {
+    lock(&line.to).shutdown(Shutdown::Both).ok();
+    for (_, waiting) in std::mem::take(&mut *lock(&line.waiting)) {
+        waiting.reply.try_send(Err(why.to_owned())).ok();
+    }
+    if lock(&line.app).take().is_some() {
+        (line.audit)("computer.end", json!({}));
+    }
+}
+
+/// Whose confirmation is under way: its tab, and whether it runs without asking.
+pub fn in_use() -> Option<(Session, Mode)> {
+    lock(&LINE).as_ref().map(|line| (line.session.clone(), line.mode))
+}
+
+fn listen(line: &Arc<Line>, mut from: BufReader<Stream>) {
+    let mut why = "the confirmation ended".to_owned();
+    loop {
+        let mut text = String::new();
+        if !from.read_line(&mut text).is_ok_and(|n| n > 0) {
+            break;
+        }
+        let Ok(said) = serde_json::from_str::<Value>(&text) else { break };
+        if said["event"] == "ended" {
+            why = said["why"].as_str().unwrap_or(&why).to_owned();
+            break;
+        }
+        line.hear(&said);
+    }
+    let is_mine = lock(&LINE).take_if(|now| Arc::ptr_eq(now, line)).is_some();
+    if is_mine {
+        close(line, &why);
+    }
+}
+
+/// `cozzle computer use`: finds the mode, starts its helper and lets it ask the person. Runs in the background.
+pub fn open(system: &dyn System, policy: Mode, request: Value, session: Session, audit: Audit, reply: Reply) {
+    let path = file();
+    let result = connect(system, policy, path.as_deref(), &session, audit);
+    match result {
+        Ok((line, from)) => {
+            let mut request = request;
+            request["op"] = json!("open");
+            request["session"] = json!(session.name());
+            line.request(request, "use", false, reply);
+            std::thread::spawn(move || listen(&line, from));
+        }
+        Err(error) => drop(reply.try_send(Err(error))),
+    }
+}
+
+type Connected = (Arc<Line>, BufReader<Stream>);
+
+fn connect(system: &dyn System, policy: Mode, path: Option<&Path>, session: &Session, audit: Audit) -> Result<Connected, String> {
+    let (chosen, seen) = kept(path);
+    let limit = policy.min(chosen);
+    if policy == Mode::Off {
+        return Err(BY_POLICY.into());
+    }
+    if system.has_leak() {
+        return Err(LEAKS.into());
+    }
+    if lock(&LINE).is_some() {
+        return Err("computer control is already in use; end yours with `cozzle computer done`, or try again when the other agent is done".into());
+    }
+    // The strictest first: with both permitted, the one that asks counts.
+    for mode in [Mode::Ask, Mode::Bypass].into_iter().filter(|m| *m <= limit) {
+        let helper = hello(system, mode)?;
+        if !helper.hello.allowed {
+            continue;
+        }
+        let line = Arc::new(Line {
+            session: session.clone(),
+            mode,
+            app: Mutex::default(),
+            to: Mutex::new(helper.to),
+            waiting: Mutex::default(),
+            last: 0.into(),
+            audit,
+        });
+        let mut now = lock(&LINE);
+        // Another agent was faster.
+        if now.is_some() {
+            return Err("another agent uses computer control now; try again when it is done".into());
+        }
+        *now = Some(line.clone());
+        return Ok((line, helper.from));
+    }
+    Err(if chosen != Mode::Off && seen != Mode::Off {
+        "macOS no longer accepts the permission for computer use, as after an update. The user has to choose it again in Settings > Permissions".into()
+    } else {
+        OFF.into()
+    })
+}
+
+/// Passes a command of `session` on to its helper.
+pub fn run(session: &Session, command: &str, args: &Value, reply: Reply) -> Result<(), String> {
+    let line = lock(&LINE).clone().filter(|line| line.session == *session).ok_or(NO_CONFIRMATION)?;
+    let is_question = command == "draw" && args["ask"].is_string();
+    if is_question {
+        (line.audit)("mark.ask", json!({}));
+    }
+    let request = json!({ "op": "run", "session": session.name(), "command": command, "args": args });
+    line.request(request, command, is_question, reply);
+    Ok(())
+}
+
+/// One beat: tells the helper that cozzle lives, and which commands nobody waits for any more. Called on the app's main
+/// thread, so a cozzle that hangs is silent and the helper leaves.
+pub fn beat() {
+    let Some(line) = lock(&LINE).clone() else { return };
+    let gone: Vec<u64> = lock(&line.waiting)
+        .iter_mut()
+        .filter_map(|(id, w)| (w.reply.is_closed() && !std::mem::replace(&mut w.is_cancelled, true)).then_some(*id))
+        .collect();
+    // Never waits: a full pipe means that the helper hangs, and then it hears no ping either.
+    let Ok(mut to) = line.to.try_lock() else { return };
+    for id in gone {
+        writeln!(to, "{}", json!({ "op": "cancel", "of": id })).ok();
+    }
+    writeln!(to, "{}", json!({ "op": "ping" })).ok();
+}
+
+/// Reads the state from the system.
+pub fn found() -> Found {
+    look(&*system(), crate::policy::current().computer_use(), file().as_deref())
+}
+
+/// The user's choice in the settings window. `ask_macos`: then lets macOS ask for the permission of that helper and
+/// waits until it is given, `until` it is not wanted any more.
+pub fn choose_mode(mode: Mode, until: impl Fn() -> bool) -> Result<Found, String> {
+    const WAIT: Duration = Duration::from_secs(300);
+    let system = system();
+    if mode > crate::policy::current().computer_use() {
+        return Err(BY_POLICY.into());
+    }
+    choose(&*system, mode, file().as_deref())?;
+    if mode != Mode::Off {
+        permit(&*system, mode, "accessibility", WAIT, &until)?;
+    }
+    Ok(found())
+}
+
+/// Lets macOS ask for pictures too.
+pub fn allow_pictures(until: impl Fn() -> bool) -> Result<Found, String> {
+    let system = system();
+    let mode = found().mode;
+    if mode != Mode::Off {
+        // macOS tells a running program nothing about this one, so it is read again later.
+        permit(&*system, mode, "pictures", Duration::ZERO, &until)?;
+    }
+    Ok(found())
+}
+
+fn permit(system: &dyn System, mode: Mode, what: &str, wait: Duration, until: &impl Fn() -> bool) -> Result<(), String> {
+    let mut helper = hello(system, mode)?;
+    if what == "accessibility" && helper.hello.allowed {
+        return Ok(());
+    }
+    helper.to.set_read_timeout(Some(Duration::from_secs(1))).ok();
+    let mut say = |line: Value| writeln!(helper.to, "{line}").is_ok();
+    say(json!({ "id": 1, "op": "permit", "what": what }));
+    let started = Instant::now();
+    // The helper tells when the switch is on.
+    while started.elapsed() < wait && until() && say(json!({ "op": "ping" })) {
+        let mut line = String::new();
+        match helper.from.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) if line.contains("\"allowed\":true") => break,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+static FAKE: Mutex<Option<Arc<dyn System>>> = Mutex::new(None);
+
+pub fn system() -> Arc<dyn System> {
+    #[cfg(test)]
+    return lock(&FAKE).clone().unwrap_or_else(|| Arc::new(Nothing));
+    #[cfg(all(not(test), target_os = "macos"))]
+    return Arc::new(mac::Mac);
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    return Arc::new(Nothing);
+}
+
+/// No helper: other systems, and tests that did not make one up.
+#[cfg(any(test, not(target_os = "macos")))]
+struct Nothing;
+
+#[cfg(any(test, not(target_os = "macos")))]
+impl System for Nothing {
+    fn start(&self, _: Mode) -> Result<Stream, String> {
+        Err(NOT_HERE.into())
+    }
+    fn reset(&self, _: Mode) {}
+    fn has_leak(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(all(not(test), target_os = "macos"))]
+mod mac {
+    use std::os::unix::fs::DirBuilderExt as _;
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+    use crate::computer::{mac_helper, mac_identity};
+
+    pub struct Mac;
+
+    /// `cozzle.app`, and its bundle id. None: cozzle runs outside of a bundle.
+    fn own_app() -> Option<(PathBuf, String)> {
+        let app = std::env::current_exe().ok()?.canonicalize().ok()?.ancestors().nth(3)?.to_path_buf();
+        let id = objc2_foundation::NSBundle::mainBundle();
+        // SAFETY: a getter without arguments.
+        let id: Option<objc2::rc::Retained<objc2_foundation::NSString>> = unsafe { objc2::msg_send![&*id, bundleIdentifier] };
+        let id = id?.to_string();
+        app.extension().is_some_and(|e| e == "app").then_some((app, id))
+    }
+
+    impl System for Mac {
+        fn start(&self, mode: Mode) -> Result<Stream, String> {
+            const MISSING: &str = "this cozzle has no computer use helper; install cozzle.app";
+            let (app, id) = own_app().ok_or(MISSING)?;
+            let helper = mac_identity::helper_path(&app, mode).filter(|p| p.is_dir()).ok_or(MISSING)?;
+            let helper_id = mac_identity::helper_id(&id, mode).ok_or(MISSING)?;
+            let folder = std::env::temp_dir().join(format!("cozzle-cu-{}", &crate::ipc::token()[..16]));
+            std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| e.to_string())?;
+            let socket = folder.join("s");
+            let result = (|| {
+                let listener = UnixListener::bind(&socket).map_err(|e| e.to_string())?;
+                listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+                // Through Launch Services, so that macOS holds the helper and not cozzle responsible for what it does.
+                // Never as a child: then the permission would be cozzle's, and every terminal's.
+                let started = crate::background::command("/usr/bin/open").args(["-g", "-n", "-a"]).arg(&helper).arg("--args").arg(&socket).arg(crate::i18n::current()).status();
+                if !started.is_ok_and(|s| s.success()) {
+                    return Err("macOS did not start the computer use helper".to_owned());
+                }
+                let until = Instant::now() + HELLO;
+                while Instant::now() < until {
+                    match listener.accept() {
+                        Ok((stream, _)) if mac_identity::is_own_helper(&stream, &helper_id) => {
+                            stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                            return Ok(stream);
+                        }
+                        // Somebody else: not answered.
+                        Ok(_) => {}
+                        Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                }
+                Err("the computer use helper did not answer; restart cozzle".to_owned())
+            })();
+            if result.is_err() {
+                std::fs::remove_dir_all(&folder).ok();
+            }
+            result
+        }
+
+        fn reset(&self, mode: Mode) {
+            let Some(id) = own_app().and_then(|(_, id)| mac_identity::helper_id(&id, mode)) else { return };
+            for service in ["Accessibility", "ScreenCapture"] {
+                crate::background::command("/usr/bin/tccutil").args(["reset", service, &id]).output().ok();
+            }
+        }
+
+        fn has_leak(&self) -> bool {
+            mac_helper::is_trusted()
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "computer_link_tests.rs"]
+pub mod tests;

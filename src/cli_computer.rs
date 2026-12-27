@@ -1,0 +1,407 @@
+//! `cozzle computer` and its card in Settings > Permissions.
+//!
+//! This only says who asks and passes commands on: the helper asks the person and checks every command
+//! (`computer::engine`). No command changes the setting. Only a press in the settings window does, and macOS then asks
+//! the person once more.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::commands::{Answer, Args, draw_spec};
+use super::*;
+use crate::computer_link::{self as link, Found, Session};
+use crate::computer_mode::Mode;
+use crate::ipc::Reply;
+
+const USAGE: &str = "computer <status|settings|use|windows|snapshot|text|screenshot|click|fill|type|press|check|uncheck|scroll|menu|wait|draw|ask|done>";
+/// cozzle tells its helper that it lives, and looks whether the agent does.
+const BEAT: Duration = Duration::from_secs(1);
+
+/// What the settings card shows.
+#[derive(Default)]
+struct Card {
+    /// None: not read yet.
+    found: Option<Found>,
+    is_reading: bool,
+    /// The user pressed "On, without asking" and reads the warning.
+    is_warning: bool,
+    /// macOS asks the user for this mode.
+    waits_for: Option<Mode>,
+    error: Option<String>,
+}
+
+static CARD: Mutex<Card> = Mutex::new(Card { found: None, is_reading: false, is_warning: false, waits_for: None, error: None });
+
+fn card() -> std::sync::MutexGuard<'static, Card> {
+    CARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a command sends to the helper: its name there and its arguments.
+fn request(args: &Args) -> Result<(&'static str, Value), String> {
+    let flag = |name: &str| args.flags.get(name).map(String::as_str);
+    let number = |name: &str| -> Result<Option<u64>, String> {
+        flag(name).map(|n| n.parse().map_err(|_| format!("{name} takes a number"))).transpose()
+    };
+    let target = |usage: &str| args.word(2).map(|_| args.rest(2)).ok_or_else(|| usage.to_owned());
+    Ok(match args.word(1).unwrap_or_default() {
+        "windows" => ("windows", json!({})),
+        "snapshot" => ("snapshot", json!({ "max": number("--max")?.or(number("--limit")?) })),
+        "text" => ("text", json!({ "max": number("--max")? })),
+        "screenshot" => ("screenshot", json!({ "window": number("--window")? })),
+        "click" => ("click", json!({ "target": target("computer click <ref|text:label>")? })),
+        op @ ("check" | "uncheck") => ("check", json!({ "target": target("computer check <ref|text:label>")?, "on": op == "check" })),
+        "fill" => match args.word(2) {
+            Some(target) => ("fill", json!({ "target": target, "text": args.rest(3) })),
+            None => return Err("computer fill <ref|text:label> <text>".into()),
+        },
+        "type" => ("type", json!({ "text": target("computer type <text>")? })),
+        "press" => ("press", json!({ "key": args.word(2).unwrap_or("Enter") })),
+        "scroll" => ("scroll", json!({ "target": args.word(2).unwrap_or("down") })),
+        "menu" => ("menu", json!({ "path": args.words.get(2..).unwrap_or_default() })),
+        "wait" => {
+            let target = args.word(2).map(|_| args.rest(2));
+            if target.is_none() && flag("--gone").is_none() {
+                return Err("computer wait <ref|text:label> | --gone <ref|text:label> [--timeout ms]".into());
+            }
+            ("wait", json!({ "target": target, "gone": flag("--gone"), "timeout": number("--timeout")? }))
+        }
+        "ask" if args.has("--done") || args.has("--cancel") => ("ask-end", json!({ "done": args.has("--done") })),
+        "ask" => {
+            let text = target("computer ask \"<what the user must do>\" [--until <target> | --gone <target>] [--timeout ms]")?;
+            ("ask", json!({ "text": text, "until": flag("--until"), "gone": flag("--gone"), "timeout": number("--timeout")? }))
+        }
+        "draw" if args.word(2) == Some("clear") => {
+            let mark = args.word(3).map(|n| n.parse::<u64>().map_err(|_| "computer draw clear [<mark>]")).transpose()?;
+            ("clear", json!({ "mark": mark }))
+        }
+        "draw" => {
+            let mut spec = draw_spec(args)?;
+            for (key, value) in [("ask", flag("--ask")), ("choices", flag("--choices"))] {
+                if let Some(value) = value {
+                    spec[key] = json!(value);
+                }
+            }
+            for (key, value) in [("timeout", number("--timeout")?), ("window", number("--window")?)] {
+                if let Some(value) = value {
+                    spec[key] = json!(value);
+                }
+            }
+            ("draw", spec)
+        }
+        _ => return Err(USAGE.into()),
+    })
+}
+
+fn status_json(found: &Found) -> Value {
+    json!({
+        "mode": found.mode.name(),
+        "problem": found.problem(),
+        "chosen": found.chosen.name(),
+        "policy": found.policy.name(),
+        "pictures": found.pictures,
+        "in_use": link::in_use().is_some(),
+    })
+}
+
+/// Whether the press that runs now came from a person's own mouse, trackpad or keyboard.
+fn is_pressed_by_person() -> bool {
+    #[cfg(test)]
+    return IS_PERSON.get();
+    #[cfg(all(not(test), target_os = "macos"))]
+    return crate::computer::mac_ui::is_pressed_by_person();
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    return true;
+}
+
+#[cfg(test)]
+thread_local! {
+    static IS_PERSON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+impl CozzleApp {
+    /// `me` is the tab the caller proved to be. A command that only names one has none here.
+    pub(super) fn computer_command(&mut self, args: &Args, me: Option<(usize, usize)>, reply: Reply, cx: &mut Context<Self>) -> Answer {
+        if !cfg!(target_os = "macos") {
+            let is_status = matches!(args.word(1), Some("status") | None);
+            return Answer::Now(if is_status { Ok(json!({ "mode": "off", "problem": link::NOT_HERE })) } else { Err(link::NOT_HERE.into()) });
+        }
+        match args.word(1) {
+            Some("status") | None => {
+                cx.background_spawn(async move { reply.try_send(Ok(status_json(&link::found()))).ok() }).detach();
+                return Answer::Later;
+            }
+            Some("settings") => {
+                self.settings_tab = SettingsTab::Permissions;
+                self.jump_panel(Panel::Settings, cx);
+                return Answer::Now(Ok(json!({ "shown": "Settings > Permissions; only the user can change it" })));
+            }
+            _ => {}
+        }
+        let session = match self.computer_session(me, cx) {
+            Ok(session) => session,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        match args.word(1) {
+            Some("use") => self.computer_use(args, session, reply, cx),
+            Some("done") => {
+                if link::in_use().is_none_or(|(user, _)| user != session) {
+                    return Answer::Now(Err("you have no confirmed app".into()));
+                }
+                link::end("the agent is done");
+                Answer::Now(Ok(json!({ "done": true })))
+            }
+            _ => match request(args) {
+                Ok((command, args)) => match link::run(&session, command, &args, reply) {
+                    Ok(()) => Answer::Later,
+                    Err(error) => Answer::Now(Err(error)),
+                },
+                Err(error) => Answer::Now(Err(error)),
+            },
+        }
+    }
+
+    /// Who asks, or why this tab cannot: the desktop belongs to the person at this computer, and an agent that runs
+    /// elsewhere or in isolation was put there on purpose.
+    fn computer_session(&self, me: Option<(usize, usize)>, cx: &App) -> Result<Session, String> {
+        let (w, t) = me.ok_or(super::cli_access::NO_TAB)?;
+        let (workspace, tab) = (&self.workspaces[w], &self.workspaces[w].tabs[t]);
+        if tab.container.is_some() || tab.ssh.is_some() || workspace.remote.is_some() {
+            return Err("computer use is not available from a container, a remote workspace or an SSH tab; ask the user to do this step".into());
+        }
+        Ok(Session { tab: tab.id, agent: self.agent_in_front(tab.id, cx) })
+    }
+
+    fn computer_use(&mut self, args: &Args, session: Session, reply: Reply, cx: &mut Context<Self>) -> Answer {
+        let (Some(_), Some(reason)) = (args.word(2), args.flags.get("--reason")) else {
+            return Answer::Now(Err("computer use <app name or bundle id> --reason \"<why, in the user's language>\" [--control]".into()));
+        };
+        let agent = self.asker(Some(session.tab), cx);
+        let level = if args.has("--control") { "control" } else { "see" };
+        let request = json!({ "agent": agent, "app": args.rest(2), "level": level, "reason": reason });
+        let root = self.find_tab(session.tab).map(|(w, _)| self.workspaces[w].root.clone());
+        let (actor, tab) = crate::audit::caller();
+        let audit: link::Audit = Arc::new(move |event, detail| {
+            crate::audit::record(root.as_deref(), tab, actor.clone(), event, detail);
+        });
+        let policy = crate::policy::current().computer_use();
+        let asked = session.clone();
+        cx.background_spawn(async move { link::open(&*link::system(), policy, request, session, audit, reply) }).detach();
+        self.watch_computer(asked, cx);
+        Answer::Later
+    }
+
+    /// Keeps the helper alive for as long as the agent and its tab live.
+    fn watch_computer(&self, session: Session, cx: &mut Context<Self>) {
+        /// The helper needs a moment to start.
+        const PATIENCE: usize = 25;
+        cx.spawn(async move |this, cx| {
+            let mut missing = 0;
+            loop {
+                cx.background_executor().timer(BEAT).await;
+                match link::in_use() {
+                    Some((user, mode)) if user == session => {
+                        missing = 0;
+                        let why = this.update(cx, |this, cx| this.why_computer_ends(&session, mode, cx));
+                        match why {
+                            Ok(None) => link::beat(),
+                            Ok(Some(why)) => return link::end(why),
+                            Err(_) => return link::end("cozzle closed"),
+                        }
+                    }
+                    // Over, or not there yet.
+                    _ => {
+                        missing += 1;
+                        if missing > PATIENCE {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn why_computer_ends(&self, session: &Session, mode: Mode, cx: &App) -> Option<&'static str> {
+        if self.find_tab(session.tab).is_none() {
+            return Some("the tab closed");
+        }
+        // Between two of its own commands another program can be in front for a moment, so the process counts.
+        let lives = session.agent.is_none_or(|agent| {
+            #[cfg(unix)]
+            let runs = crate::pty_proto::alive(agent.1);
+            #[cfg(not(unix))]
+            let runs = false;
+            runs || self.agent_in_front(session.tab, cx) == Some(agent)
+        });
+        if !lives {
+            return Some("the agent ended");
+        }
+        (mode > crate::policy::current().computer_use()).then_some("the organization's policy changed")
+    }
+
+    /// Reads the state from macOS for the card, in the background.
+    fn read_computer_state(&self, cx: &Context<Self>) {
+        if std::mem::replace(&mut card().is_reading, true) {
+            return;
+        }
+        let read = cx.background_spawn(async { link::found() });
+        cx.spawn(async move |this, cx| {
+            let found = read.await;
+            {
+                let mut card = card();
+                (card.found, card.is_reading) = (Some(found), false);
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    /// The user's choice. `mode` counts at once when it is lower; a higher one waits for the switch in macOS.
+    fn choose_computer_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if !is_pressed_by_person() {
+            card().error = Some(tr("computer.set.real_device").to_owned());
+            return cx.notify();
+        }
+        {
+            let mut card = card();
+            card.error = None;
+            // The one plain warning comes before anything changes.
+            if mode == Mode::Bypass && !std::mem::replace(&mut card.is_warning, true) {
+                return cx.notify();
+            }
+            card.is_warning = false;
+            card.waits_for = Some(mode).filter(|m| *m != Mode::Off);
+        }
+        crate::audit::event(None, "computer.setting", json!({ "mode": mode.name() }));
+        let still = move || card().waits_for == Some(mode);
+        let chosen = cx.background_spawn(async move { link::choose_mode(mode, still) });
+        cx.spawn(async move |this, cx| {
+            let result = chosen.await;
+            {
+                let mut card = card();
+                if card.waits_for == Some(mode) {
+                    card.waits_for = None;
+                }
+                match result {
+                    Ok(found) => card.found = Some(found),
+                    // The reason is for agents, in English.
+                    Err(_) => card.error = Some(tr("computer.set.failed").to_owned()),
+                }
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn allow_computer_pictures(&mut self, cx: &mut Context<Self>) {
+        if !is_pressed_by_person() {
+            return;
+        }
+        let asked = cx.background_spawn(async { link::allow_pictures(|| true) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(found) = asked.await {
+                card().found = Some(found);
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    /// The card in Settings > Permissions.
+    pub(super) fn render_computer_card(&self, cx: &Context<Self>) -> Div {
+        use crate::permissions::{button, row, settings_button};
+        let page = div().flex().flex_col().pt(px(12.));
+        let line = |text: String, color: Rgba| div().px(px(10.)).py(px(4.)).text_size(px(12.)).text_color(color).child(text);
+        if !cfg!(target_os = "macos") {
+            return page.child(row(tr("computer.set.title"), None, tr("computer.set.only_mac"), None));
+        }
+        let page = page.child(row(tr("computer.set.title"), None, tr("computer.set.detail"), None));
+        let (found, is_warning, waits_for, error) = {
+            let card = card();
+            (card.found, card.is_warning, card.waits_for, card.error.clone())
+        };
+        let Some(found) = found else {
+            self.read_computer_state(cx);
+            return page.child(line(tr("computer.set.checking").into(), theme::text_muted()));
+        };
+        if found.policy == Mode::Off {
+            return page.child(line(tr("computer.set.policy").into(), theme::text_secondary()));
+        }
+        if is_warning {
+            let back = cx.listener(|_, _: &ClickEvent, _, cx| {
+                card().is_warning = false;
+                cx.notify();
+            });
+            let confirm = cx.listener(|this, _: &ClickEvent, _, cx| this.choose_computer_mode(Mode::Bypass, cx));
+            return page.child(
+                div().px(px(10.)).py(px(8.)).flex().flex_col().gap(px(8.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("computer.set.warn_title")))
+                    .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(tr("computer.set.warn_body")))
+                    .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(tr("computer.set.warn_ask")))
+                    .child(div().flex().gap(px(8.))
+                        .child(button("computer-back", tr("computer.set.warn_back")).on_click(back))
+                        .child(button("computer-bypass", tr("computer.set.warn_confirm")).on_click(confirm)))
+                    .children(error.map(|e| div().text_size(px(12.)).text_color(theme::deleted()).child(e))),
+            );
+        }
+        let choice = |id: &'static str, mode: Mode, title: &'static str, detail: Option<&'static str>| {
+            let is_chosen = found.mode == mode && (mode != Mode::Off || waits_for.is_none());
+            let choose = cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_computer_mode(mode, cx));
+            div()
+                .id(id)
+                .px(px(10.))
+                .py(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(theme::RADIUS_CONTROL))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::row_hover()))
+                .child(div().w(px(14.)).flex_shrink_0().when(is_chosen, |d| d.child(icon("check", 13., theme::text()))))
+                .child(
+                    div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(2.)).child(title).children(
+                        detail.map(|d| div().text_size(px(11.)).text_color(theme::text_muted()).child(d)),
+                    ),
+                )
+                .on_click(choose)
+        };
+        let accessibility = || settings_button("computer-system", format!("{}Accessibility", crate::permissions::PRIVACY));
+        page.child(choice("computer-off", Mode::Off, tr("computer.set.off"), None))
+            .child(choice("computer-ask", Mode::Ask, tr("computer.set.ask"), Some(tr("computer.set.ask_detail"))))
+            .when(found.policy == Mode::Bypass, |d| {
+                d.child(choice("computer-bypass", Mode::Bypass, tr("computer.set.bypass"), Some(tr("computer.set.bypass_detail"))))
+            })
+            .child(line(tr("computer.set.why_system").into(), theme::text_muted()))
+            .when_some(waits_for, |d, mode| {
+                let name = if mode == Mode::Bypass { "cozzle Computer Use (No Questions)" } else { "cozzle Computer Use" };
+                d.child(line(tr_args("computer.set.waiting", &[("name", &name)]), theme::modified())).child(div().px(px(10.)).child(accessibility()))
+            })
+            .when(found.has_leak, |d| d.child(line(tr("computer.set.leak").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
+            .when(found.is_lost && waits_for.is_none(), |d| d.child(line(tr("computer.set.lost").into(), theme::modified())))
+            .when(found.is_broken, |d| d.child(line(tr("computer.set.failed").into(), theme::deleted())))
+            .when(found.is_stuck, |d| d.child(line(tr("computer.set.stuck").into(), theme::modified())).child(div().px(px(10.)).child(accessibility())))
+            .when(found.mode != Mode::Off, |d| {
+                let allow = (!found.pictures).then(|| {
+                    button("computer-pictures", tr("perm.notify.request")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_pictures(cx)))
+                });
+                let state = if found.pictures { (tr("perm.state.allowed"), theme::added()) } else { (tr("perm.state.not_asked"), theme::text_muted()) };
+                d.child(row(tr("computer.set.pictures"), Some(state), tr("computer.set.pictures_detail"), allow))
+            })
+            .children(error.map(|e| line(e, theme::deleted())))
+    }
+
+    /// Reads the state again when the window comes back, for example from System Settings.
+    pub(super) fn refresh_computer_card(&self, cx: &Context<Self>) {
+        let is_shown = matches!(self.panel, Panel::Settings) && self.settings_tab == SettingsTab::Permissions;
+        if cfg!(target_os = "macos") && is_shown && card().found.is_some() {
+            self.read_computer_state(cx);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "cli_computer_tests.rs"]
+mod tests;

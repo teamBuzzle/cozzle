@@ -19,6 +19,7 @@ Landing paths are the Korean page paths. "Home" is the landing home page; `/설�
 | `Git-Graph.md` | `Git-Graph-ko.md` | `/문서/사용-방법/Git-그래프로-브랜치-다루기` |
 | `GitHub.md` | `GitHub-ko.md` | `/문서/사용-방법/풀-리퀘스트와-체크-보기` |
 | `Agent-Containers.md` | `Agent-Containers-ko.md` | `/문서/사용-방법/컨테이너에서-에이전트-돌리기` |
+| `Computer-Use.md` | `Computer-Use-ko.md` | none yet (add a page when it is released) |
 | `Settings.md` | `Settings-ko.md` | `/문서/참조/설정-항목` |
 | `Keyboard-Shortcuts.md` | `Keyboard-Shortcuts-ko.md` | `/문서/참조/단축키` |
 | `Security-and-Privacy.md` | `Security-and-Privacy-ko.md` | `/문서/참조/보안과-개인정보` |

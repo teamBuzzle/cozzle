@@ -30,6 +30,9 @@ mod i18n;
 #[allow(dead_code)]
 mod settings;
 
+#[path = "../computer_mode.rs"]
+mod computer_mode;
+
 #[path = "../policy.rs"]
 #[allow(dead_code)]
 mod policy;
@@ -864,7 +867,7 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
 /// The exit code of an answered command. `browser ask` (the only answer with `request`) tells the
 /// agent's script how the user answered: 0 done or condition met, 1 skipped, 2 timed out.
 fn exit_code(args: &[String], value: &Value) -> u8 {
-    let is_ask = args.first().map(String::as_str) == Some("browser") && value.get("request").is_some();
+    let is_ask = matches!(args.first().map(String::as_str), Some("browser" | "computer")) && value.get("request").is_some();
     match value["result"].as_str() {
         Some("skipped" | "cancelled" | "removed" | "left" | "cleared") if is_ask => 1,
         Some("timeout") if is_ask => 2,

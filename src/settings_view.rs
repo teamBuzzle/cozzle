@@ -696,7 +696,7 @@ impl CozzleApp {
                 ));
             }
             SettingsTab::Extensions => return page.child(crate::extensions::settings_panel()),
-            SettingsTab::Permissions => return page.child(crate::permissions::settings_panel()),
+            SettingsTab::Permissions => return page.child(crate::permissions::settings_panel()).child(self.render_computer_card(cx)),
             SettingsTab::Shortcuts => return page.child(shortcut_card(shortcut_rows(None))),
             _ => {}
         }

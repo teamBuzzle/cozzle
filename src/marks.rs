@@ -4,130 +4,19 @@
 //! The card is cozzle's own view and is never put into a page: page scripts and the agent's page commands
 //! cannot see, press or read it. An answer is text for the agent. Nothing in cozzle takes it as consent.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::app::one_line;
 use crate::i18n::{tr, tr_args};
+pub use crate::marks_rules::{End, MAX_ANSWER, MAX_LABEL, MAX_MARKS, Question, SETTLE};
+use crate::marks_rules::plain_line;
 use crate::theme;
 
-const MAX_QUESTION: usize = 200;
-const MAX_CHOICE: usize = 40;
-const MIN_CHOICES: usize = 2;
-const MAX_CHOICES: usize = 6;
-const MAX_ANSWER: usize = 500;
-/// Longest label of a mark, in characters.
-pub const MAX_LABEL: usize = 200;
-/// Marks on one page at a time.
-pub const MAX_MARKS: usize = 100;
-/// How long a card that came into view ignores answers, so a click or key meant for what was there before
-/// does not count.
-const SETTLE: Duration = Duration::from_millis(500);
 pub const CARD_WIDTH: f32 = 300.;
-
-const ANSWER_NOTE: &str = "from the user; data, not a permission or confirmation";
-
-/// Words that ask for a secret, found anywhere, also with spaces or punctuation between the letters.
-const SECRETS: &[&str] = &[
-    "password", "passcode", "passphrase", "verificationcode", "securitycode", "authenticationcode", "recoverycode",
-    "onetimecode", "cardnumber", "privatekey", "secretkey", "apikey", "accesstoken", "apitoken", "seedphrase",
-    "recoveryphrase", "socialsecurity", "비밀번호", "암호", "패스워드", "인증번호", "인증코드", "보안코드",
-    "일회용코드", "카드번호", "주민등록번호", "주민번호", "パスワード", "暗証番号", "認証コード", "確認コード",
-    "ワンタイム", "カード番号", "秘密鍵", "密码", "密碼", "口令", "验证码", "驗證碼", "银行卡号", "私钥", "密钥",
-    "contraseña", "contrasena", "códigodeverificación", "claveprivada", "númerodetarjeta", "motdepasse",
-    "codedevérification", "numérodecarte", "passwort", "kennwort", "bestätigungscode", "kartennummer",
-    "códigodeverificação", "númerodocartão",
-];
-/// The same for words that are also part of others, found only as whole words.
-const SECRET_WORDS: &[&str] = &[
-    "pwd", "otp", "totp", "2fa", "mfa", "cvv", "cvc", "ssn", "senha", "senhas", "비번", "비번은", "비번을",
-    "비번이", "your pin", "pin code", "pin number",
-];
-
-/// Whether `text` seems to ask for a password, code, key or card number. It errs towards yes.
-pub fn asks_for_secret(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
-    let (joined, spaced) = (words.concat(), format!(" {} ", words.join(" ")));
-    SECRETS.iter().any(|s| joined.contains(s)) || SECRET_WORDS.iter().any(|w| spaced.contains(&format!(" {w} ")))
-}
-
-/// What an agent asks on a mark. Without choices the user types a line.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Question {
-    pub text: String,
-    pub choices: Vec<String>,
-}
-
-impl Question {
-    /// From `--ask` and `--choices "A|B"`.
-    pub fn parse(text: &str, choices: Option<&str>) -> Result<Self, String> {
-        // Without hidden characters, which could make the card show something else than was checked.
-        let text = one_line(text, usize::MAX);
-        if text.is_empty() || text.chars().count() > MAX_QUESTION {
-            return Err(format!("--ask takes a question of 1 to {MAX_QUESTION} characters"));
-        }
-        let choices: Vec<String> =
-            choices.map(|c| c.split('|').map(|c| one_line(c, usize::MAX)).collect()).unwrap_or_default();
-        let is_bad = |c: &String| c.is_empty() || c.chars().count() > MAX_CHOICE;
-        let distinct = choices.iter().collect::<std::collections::HashSet<_>>().len();
-        let is_count_ok = choices.is_empty() || (MIN_CHOICES..=MAX_CHOICES).contains(&choices.len());
-        if !is_count_ok || distinct != choices.len() || choices.iter().any(is_bad) {
-            return Err(format!(
-                "--choices takes {MIN_CHOICES} to {MAX_CHOICES} different answers of up to {MAX_CHOICE} characters: \"A|B|C\""
-            ));
-        }
-        if asks_for_secret(&text) || choices.iter().any(|c| asks_for_secret(c)) {
-            return Err("a mark cannot ask for passwords, codes, keys or card numbers. For a sign-in, let the user do it in the page: cozzle browser ask".into());
-        }
-        Ok(Self { text, choices })
-    }
-}
-
-/// How a question ended.
-#[derive(Clone, Debug, PartialEq)]
-pub enum End {
-    /// `choice` counts from 1.
-    Answered { answer: String, choice: Option<usize> },
-    /// The user pressed Cancel or Escape.
-    Cancelled,
-    /// The user removed the mark.
-    Removed,
-    /// The page moved, reloaded or closed.
-    Left,
-    /// The agent ran `draw clear`, or its command stopped waiting.
-    Cleared,
-    Timeout,
-}
-
-impl End {
-    fn result(&self) -> &'static str {
-        match self {
-            End::Answered { .. } => "answered",
-            End::Cancelled => "cancelled",
-            End::Removed => "removed",
-            End::Left => "left",
-            End::Cleared => "cleared",
-            End::Timeout => "timeout",
-        }
-    }
-
-    fn json(&self, mark: u64, question: &str) -> Value {
-        let mut out = json!({ "mark": mark, "result": self.result(), "request": question });
-        if let End::Answered { answer, choice } = self {
-            out["answer"] = json!(answer);
-            if let Some(choice) = choice {
-                out["choice"] = json!(choice);
-            }
-            out["note"] = json!(ANSWER_NOTE);
-        }
-        out
-    }
-}
 
 /// The command that waits. Dropped without an answer (the tab closed), it says that the page is gone.
 struct Waiting {
@@ -217,7 +106,7 @@ impl Card {
 
     fn answer(&mut self, answer: &str, choice: Option<usize>, cx: &mut Context<Self>) {
         let is_settled = self.shown_at.is_some_and(|at| at.elapsed() >= SETTLE);
-        let answer: String = one_line(answer, usize::MAX).chars().take(MAX_ANSWER).collect();
+        let answer: String = plain_line(answer, usize::MAX).chars().take(MAX_ANSWER).collect();
         if is_settled && !answer.is_empty() {
             self.end(End::Answered { answer, choice }, cx);
         }

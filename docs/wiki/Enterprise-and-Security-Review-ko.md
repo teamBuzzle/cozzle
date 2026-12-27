@@ -116,6 +116,7 @@ cozzle이 절대 보내지 않는 것:
 | `editorAgentActions`, `designMode` | 코드나 페이지 선택을 에이전트에게 보내는 기능을 꺼요 |
 | `remoteWorkspaces` | 원격 폴더를 꺼요 |
 | `agentTabInput` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못하게 해요 |
+| `computerUse` | 에이전트가 다른 앱을 보고 쓰는 [컴퓨터 제어](Computer-Use-ko.md)를 제한하거나 금지해요. `"off"`나 `"ask"`를 권해요 |
 | `chromiumEngine` | 브라우저 탭을 시스템 웹뷰로만 써요. 선택 설치하는 Chromium 엔진을 내려받거나 켤 수 없어요 |
 | `agentContainers` | `"off"`, 또는 `"required"`로 worktree 에이전트를 컨테이너에서 시작하게 해요 |
 | `fanOut` | 한 번에 띄울 수 있는 에이전트 수를 제한해요(`0`이면 끔) |
