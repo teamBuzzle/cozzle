@@ -112,34 +112,31 @@ While a Claude Code subagent works, you can open its conversation in the termina
 2. Type your message and press Enter. It goes to this subagent.
 3. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
 
-A click also opens a subagent that another subagent started, and one of two with the same name.
+A click also opens a subagent that another subagent started, one that is not in the visible part of the list, and one of two with the same name.
 
-In these cases cozzle only selects the subagent in the list below the message box, and you press Enter:
-
-- Claude Code is older than 2.1.333.
-- A row of the list is selected.
-- Another subagent is open in a session that has an [artifact](https://code.claude.com/docs/en/artifacts).
-- Claude Code is too busy to open it within half a second.
-- Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
-- Your `keybindings.json` uses Ctrl+^ or Ctrl+], the keys cozzle opens it with.
-- The session runs without cozzle's plugin: you started it before you updated cozzle, with `command claude`, or in a container.
-
-cozzle never presses Enter for you: a permission request or a question could appear at that moment, and a late Enter would answer it. Ctrl+^ and Ctrl+] do nothing there.
-
-cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
+If it can't open in the terminal, its live [log](#subagent-view) opens beside the terminal instead. A line says what to do:
 
 | Line | Why | What to do |
 |---|---|---|
-| **Press Enter to open it** | The subagent is selected. For one that another subagent started, its parent is | Press Enter. After opening a parent, click the row again |
-| **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
-| **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
-| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓ or ↑, which can move the selected answer. After ↓, cozzle moves it back when it can | Check the selected line, then answer |
-| **Pick it with ↓ below the message box, then press Enter** | Two subagents have the same name, the list changed, or you pressed a key meanwhile | Press ↓ until the subagent is selected, then press Enter |
+| **Here's its log. To type to it, send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
+| **Here's its log. To type to it, answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
+| **It didn't open in the terminal, so here's its log. To type to it, pick it with ↓ below the message box, then press Enter** | One of the cases below | Press ↓ until the subagent is selected, then press Enter |
+
+The last line shows in these cases:
+
+- Claude Code is older than 2.1.333.
+- The session runs without cozzle's plugin: you started it before you updated cozzle, with `command claude`, or in a container.
+- Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
+- Another subagent is open or a row of the list is selected, and the session has an [artifact](https://code.claude.com/docs/en/artifacts) or you move a cursor through the conversation (`Shift+Left`).
+- Your `keybindings.json` uses Ctrl+^ or Ctrl+], the keys cozzle opens it with.
+- You pressed a key in the terminal right after the click, or Claude Code didn't answer within about a second.
+
+cozzle presses only Ctrl+^ and Ctrl+], never an arrow key or Enter. In a permission request or a question these two keys do nothing, so a click never answers one. If another plugin has a button for Ctrl+] (`app:openArtifact`), Claude Code may press that one.
 
 - In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.
-- Click another row while cozzle is still on its way, and it goes to that one instead.
-- For about a second, `cozzle tab send` can't type into that terminal.
-- A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead. So does one that Claude Code doesn't list.
+- Click another row right after the first, and the last one opens.
+- For up to a few seconds, `cozzle tab send` can't type into that terminal.
+- A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead.
 - Checked with Claude Code 2.1.295 to 2.1.358. Opening with one click was checked with 2.1.339 and 2.1.358.[^subagents]
 
 ### Subagent view

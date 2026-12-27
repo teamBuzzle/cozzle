@@ -2,18 +2,19 @@
 // cozzle: cozzle leaves an empty file named after its id and presses a key (`Walk::open_at_once` in
 // subagent_panel.rs). No key that a permission prompt, a question or another dialog gets comes here:
 // - Ctrl+^ in the main conversation. Claude Code raises `ui.key` only while its message box has the keyboard.
-// - Ctrl+] while a subagent is open, where it raises no `ui.key`. That key belongs to `app:openArtifact`. Without an
-//   artifact Claude Code gives it to a button of that action, unless a dialog is up.
+// - Ctrl+] where it raises none: while a subagent is open or the panel has the keyboard. That key belongs to
+//   `app:openArtifact`. Without an artifact Claude Code gives it to a button of that action, unless a dialog is up.
 const REQUESTS = "{requests}";
 
 async function open($) {
   try {
-    const asked = (await $.fs.list(REQUESTS)).map((file) => file.name);
-    const [agent, other] = asked.length > 0 ? (await $.agent.list()).filter(({ id }) => asked.includes(id)) : [];
+    // Claude Code gives a `ui.key` hook 50 ms.
+    const [files, agents] = await Promise.all([$.fs.list(REQUESTS), $.agent.list()]);
+    const [agent, other] = agents.filter(({ id }) => files.some((file) => file.name === id));
     // Two: one of them is left over from a cozzle that ended early.
     if (!agent || other || (await $.ui.view({ agentId: agent.id })).deny) return false;
     // Tells cozzle that this one is open.
-    await $.fs.remove(REQUESTS + "/" + agent.id);
+    $.fs.remove(REQUESTS + "/" + agent.id).catch(() => {});
     return true;
   } catch {
     // No folder: nothing was asked for.
@@ -26,7 +27,6 @@ export function register(on) {
 
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
     const drawn = await next(e);
-    if (!e.props.view?.agentId) return drawn;
     const { Box, Button } = $.ui.resolve(e);
     // Without a label it takes no room.
     const button = Button({ key: "open", label: "", plain: true, action: "app:openArtifact", onPress: () => open($) });
