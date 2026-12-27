@@ -56,6 +56,8 @@ pub struct Card {
     input: Option<(Entity<InputState>, Subscription)>,
     /// When the card came into view.
     shown_at: Option<Instant>,
+    /// Whether the card took answers when the mouse button went down on it. None: no press is under way.
+    is_press_ready: Option<bool>,
 }
 
 impl EventEmitter<End> for Card {}
@@ -71,7 +73,7 @@ impl Card {
     ) -> Self {
         crate::audit::record(None, asker.1, asker.0.clone(), "mark.ask", json!({ "mark": mark }));
         let waiting = Waiting { mark, question: question.text.clone(), asker, reply: Some(reply) };
-        Self { question, who: who.into(), waiting, focus: cx.focus_handle(), input: None, shown_at: None }
+        Self { question, who: who.into(), waiting, focus: cx.focus_handle(), input: None, shown_at: None, is_press_ready: None }
     }
 
     pub fn mark(&self) -> u64 {
@@ -94,9 +96,15 @@ impl Card {
     /// A press on the card before it takes answers was meant for the page, and more of them may follow: the wait starts
     /// again.
     fn press(&mut self) {
-        if self.shown_at.is_some_and(|at| at.elapsed() < SETTLE) {
+        let is_ready = self.is_settled();
+        if !is_ready && self.shown_at.is_some() {
             self.shown_at = Some(Instant::now());
         }
+        self.is_press_ready = Some(is_ready);
+    }
+
+    fn is_settled(&self) -> bool {
+        self.shown_at.is_some_and(|at| at.elapsed() >= SETTLE)
     }
 
     /// The card left the view or came back: answers wait again until it has been seen.
@@ -113,7 +121,8 @@ impl Card {
     }
 
     fn answer(&mut self, answer: &str, choice: Option<usize>, cx: &mut Context<Self>) {
-        let is_settled = self.shown_at.is_some_and(|at| at.elapsed() >= SETTLE);
+        // A button held down until the card is ready was still pressed too early.
+        let is_settled = self.is_press_ready.take() != Some(false) && self.is_settled();
         let answer: String = plain_line(answer, usize::MAX).chars().take(MAX_ANSWER).collect();
         if is_settled && !answer.is_empty() {
             self.end(End::Answered { answer, choice }, cx);
@@ -132,6 +141,7 @@ impl Card {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("marks.placeholder")));
             let enter = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.is_press_ready = None;
                     this.send(cx);
                 }
             });
@@ -212,6 +222,7 @@ impl Render for Card {
                 cx.stop_propagation();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.is_press_ready = None;
                 if event.keystroke.key == "escape" {
                     this.end(End::Cancelled, cx);
                     cx.stop_propagation();
