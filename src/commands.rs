@@ -566,9 +566,11 @@ impl CozzleApp {
                 // A caller that only names its tab could name one whose project asks for less.
                 let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
                 let proved = self.caller_id(me.or(caller.filter(|_| lost_key)));
-                let reply = self.reply_with_removed_marks(args.word(1), proved, reply.clone(), cx);
+                // What the user removed is only for the tab that drew it, so only with that tab's key.
+                let teller = self.caller_id(me);
+                let reply = self.reply_with_removed_marks(args.word(1), teller, reply.clone(), cx);
                 match self.browser_command(&args, caller, proved, confirm, reply, None, window, cx) {
-                    Answer::Now(result) => Answer::Now(self.with_removed_marks(args.word(1), proved, result, cx)),
+                    Answer::Now(result) => Answer::Now(self.with_removed_marks(args.word(1), teller, result, cx)),
                     later => later,
                 }
             }
