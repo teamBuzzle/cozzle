@@ -828,13 +828,17 @@ mod tests {
             let whole: Vec<_> = ["claude"].iter().chain(words).map(|word| (*word).to_owned()).collect();
             assert_eq!(added_folders(&whole, cwd), expected, "{words:?}");
         }
+        // A path without a drive is not absolute on Windows.
+        let drive = if cfg!(windows) { "C:" } else { "" };
+        let home = PathBuf::from(format!("{drive}/home/me"));
         let file = std::env::temp_dir().join(format!("cozzle-folders-{}.json", std::process::id()));
         let read = |text: &str| {
             std::fs::write(&file, text).expect("the temp folder is writable");
-            settings_folders(&file, Path::new("/home/me"))
+            settings_folders(&file, &home)
         };
-        let listed = read(r#"{"permissions": {"additionalDirectories": ["/a", "~/b", "../c", 1]}}"#);
-        assert_eq!(listed, [PathBuf::from("/a"), PathBuf::from("/home/me/b")]);
+        let folders = json!([format!("{drive}/a"), "~/b", "../c", 1]);
+        let listed = read(&json!({"permissions": {"additionalDirectories": folders}}).to_string());
+        assert_eq!(listed, [PathBuf::from(format!("{drive}/a")), home.join("b")]);
         assert!(read(r#"{"permissions": {"additionalDirectories": "/a"}}"#).is_empty() && read("{").is_empty());
         std::fs::remove_file(&file).expect("the test wrote it");
     }
