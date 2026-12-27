@@ -372,7 +372,7 @@ fn mark_question(args: &Args) -> Result<Option<Question>, String> {
         Some(_) if label.is_some() || has_text => {
             Err("a mark with --ask takes no other text: the question is its text".into())
         }
-        Some(text) => Question::parse(text, choices).map(Some),
+        Some(text) => Question::parse(text, choices, "cozzle browser ask").map(Some),
         None if choices.is_some() => Err("--choices needs --ask \"<question>\"".into()),
         None => Ok(None),
     }

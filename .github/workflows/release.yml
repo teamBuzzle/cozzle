@@ -217,6 +217,7 @@ jobs:
             for helper in "$1/Contents/Frameworks/"*.app; do
               [ ! -d "$helper" ] || codesign --force --timestamp=none --sign "$identity" "$helper"
             done
+            scripts/bundle-dev.sh sign-helpers "$1" "$identity" --timestamp=none
             codesign --force --timestamp=none --sign "$identity" -i "$bundle_id.cli" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
             codesign --force --timestamp=none --sign "$identity" -i "$bundle_id" --entitlements assets/macos/cozzle.entitlements "$1"
           }
@@ -278,6 +279,7 @@ jobs:
             # The helpers of the optional engine would need JIT entitlements here, and a notarized app
             # cannot take the engine in later, so such a release goes without them.
             rm -rf "$app/Contents/Frameworks"
+            scripts/bundle-dev.sh sign-helpers "$app" "$identity" --timestamp
             sign --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
             sign --entitlements "$app_entitlements" "$app"
             codesign --verify --strict --verbose=2 "$app"
@@ -311,9 +313,9 @@ jobs:
             rm -rf "$RUNNER_TEMP/thin-$arch"
             mkdir -p "$RUNNER_TEMP/thin-$arch"
             ditto "$app" "$thin"
-            for exe in cozzle cozzle-cli; do
-              lipo "$thin/Contents/MacOS/$exe" -thin "$arch" -output "$thin/Contents/MacOS/$exe.thin"
-              mv "$thin/Contents/MacOS/$exe.thin" "$thin/Contents/MacOS/$exe"
+            for exe in "$thin/Contents/MacOS/cozzle" "$thin/Contents/MacOS/cozzle-cli" "$thin/Contents/Helpers/"*.app/Contents/MacOS/cozzle-computer; do
+              lipo "$exe" -thin "$arch" -output "$exe.thin"
+              mv "$exe.thin" "$exe"
             done
             # The helpers of the optional engine are for Apple silicon only.
             if [ "$arch" = x86_64 ] && [ "$resign" = true ]; then rm -rf "$thin/Contents/Frameworks"; fi

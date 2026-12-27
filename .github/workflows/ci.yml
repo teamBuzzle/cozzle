@@ -173,7 +173,7 @@ jobs:
             # As the release for Apple silicon is built.
             scripts/chromium-runtime.sh ninja "$RUNNER_TEMP/ninja"; export PATH="$RUNNER_TEMP/ninja:$PATH"
             features="--features chromium-engine"
-            files="$files cozzle-chromium-helper"
+            files="$files cozzle-chromium-helper cozzle-computer"
           fi
           build() { # <checkout> <cargo home> <result dir>
             if [ -n "$features" ]; then

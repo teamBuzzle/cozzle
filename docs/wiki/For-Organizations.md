@@ -45,7 +45,7 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 - In Settings, a row the policy fixes shows the enforced value, cannot be changed and says **Managed by your organization**. The Extensions and Saved logins panels say the same when the policy turns them off.
 - `cozzle settings` (no scope) shows the effective values and ends with `managed`: the keys the policy fixed. `cozzle settings --scope policy` shows only the policy.
 - cozzle reads the policy at startup and each time the window becomes active again. A changed policy needs no restart. Turning `extensions` off applies to browser tabs opened afterwards; tabs already open keep their extensions until cozzle restarts.
-- Every key is optional. Unknown keys and invalid values are ignored and logged. `bypassRemovals` is the exception: an invalid value counts as `"ask"`, the strictest step.
+- Every key is optional. Unknown keys and invalid values are ignored and logged. Two keys are exceptions. An invalid `bypassRemovals` counts as `"ask"`, the strictest step. An invalid `computerUse` forbids the feature.
 
 ### Keys
 
@@ -66,12 +66,15 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 | `agentTabInput` | `false` | Agents cannot type into terminal tabs they did not create (`cozzle tab run`, `send`, `clear`); the request card is not offered and the command fails. Tabs they created stay usable. An agent cannot type into the tab it runs in. See [Typing into other tabs](Cozzle-CLI.md#typing-into-other-tabs). |
 | `chromiumEngine` | `false` | Browser tabs use the system web view only: the [Chromium engine](Browser.md#chromium-tabs-optional) cannot be chosen, downloaded or used, and the Settings row is locked. If someone had turned it on before the policy arrived, the next start switches it off and the one after that takes it out of the app. |
 | `agentContainers` | `"off"` or `"required"` | [Agents in containers](Agent-Containers.md): `"off"` disables **New Agent in Container**; `"required"` starts the worktree agents in a container and makes cozzle's own agent launch (the `claude`, `codex` and other agent commands in cozzle terminals with zsh or bash) refuse to run on the host. A command run another way is not stopped, such as `command claude`, or the second names `agent` (Cursor CLI) and `kiro` (Kiro CLI). Neither are commands in fish and other shells, nor `cursor-agent` and `kiro-cli` in sh. |
+| `computerUse` | `"off"`, `"ask"` or `"bypass"` | The most a user may choose for [computer use](Computer-Use.md). `"off"` forbids it. `"ask"` hides **On, without asking**. Any other value counts as `"off"`. It never turns the feature on. |
 | `agentLoginConfirm` | `true` | **Ask before agents use saved logins** is forced on; the Settings row is locked. |
 | `loginVaultLock` | `"15m"`, `"1h"`, `"4h"` or `"quit"` | Linux and Windows: the longest **Lock saved logins after** a user may choose. `"15m"` fixes the setting at 15 minutes. |
 | `auditLog` | `true` or `false` | Forces the [audit log](#audit-log) on or off. |
 | `auditLogPath` | absolute path | Where the audit log is written. |
 
 Only the stricter value of a switch is accepted: `"updateCheck": true` and `"agentLoginConfirm": false` in a policy are ignored. `updateHour` is not a switch: it only moves the automatic check to one hour.
+
+We recommend `"computerUse": "off"`, or `"ask"` where people need it. With `"bypass"`, or without the key, a user can let agents use their apps without a confirmation.
 
 An update channel or a pinned version is not a policy key. To control versions, set `updateCheck` to `false` and deploy the version you want with your software distribution tool. `updateCheck` does not stop the download of the optional Chromium engine; `chromiumEngine` does.
 
@@ -107,6 +110,7 @@ cozzle reads managed preferences for its bundle id `tools.buzzle.cozzle` through
       <key>updateCheck</key><false/>
       <key>fanOut</key><integer>2</integer>
       <key>editorAgentActions</key><false/>
+      <key>computerUse</key><string>off</string>
       <key>auditLog</key><true/>
       <key>auditLogPath</key><string>/Users/Shared/cozzle-audit/audit.jsonl</string>
     </dict>
@@ -126,7 +130,7 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
-| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock`, `computerUse` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -138,6 +142,7 @@ Windows Registry Editor Version 5.00
 "savedLogins"=dword:00000000
 "fanOut"=dword:00000002
 "allowedAgents"="claude,codex"
+"computerUse"="off"
 "auditLog"=dword:00000001
 "auditLogPath"="C:\\ProgramData\\cozzle\\audit.jsonl"
 ```
@@ -155,6 +160,7 @@ sudo tee /etc/cozzle/policy.json >/dev/null <<'EOF'
   "allowedAgents": ["claude", "codex"],
   "updateCheck": false,
   "fanOut": 2,
+  "computerUse": "off",
   "auditLog": true,
   "auditLogPath": "/var/log/cozzle/audit.jsonl"
 }
@@ -199,6 +205,11 @@ One JSON object per line:
 | `cli.git` | `command` (such as `git push`) | A `cozzle git` command runs after you allowed it |
 | `cli.action` | `action` | A command runs an app action (`cozzle action run`) |
 | `tab.input` | `target` (tab id), `kind` (`text`, `keys`, `clear`), `decision` (`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | An agent types into a terminal tab (`cozzle tab run`, `send`, `clear`); the text is never logged |
+| `computer.setting` | `mode` (`off`, `ask`, `bypass`) | You choose a value for computer use in Settings |
+| `computer.use` | `app` (bundle id, `null` when refused), `level` (`see`, `control`), `decision` (`allowed`, `allowed_without_asking`, `refused`) | An agent asks for an app with `cozzle computer use` |
+| `computer.act` | `app`, `what` (such as `click`), `ok` | An agent looks at or uses the confirmed app. Texts and names of buttons are never logged |
+| `computer.end` | nothing | The confirmation ended |
+| `mark.ask`, `mark.end` | `mark`, `result` (such as `answered`, `removed`) | A mark asked you something, and how that ended. The question and the answer are never logged |
 | `login.fill` | `site` (origin), `account` | A saved login is filled, by you or by an agent |
 | `ssh.sign_in` | `login` (name), `destination` (`user@host:port`), `agent` (`true` when an agent opened it) | A terminal, SFTP connection or test signs in with a saved secret. Background sign-ins of a remote folder on Windows are not recorded one by one |
 | `ssh.files` | `what` (`ls`, `get`, `put`), `login`, `destination`, `remote` and `local` paths, `existing` (`replace`, `keep-both`, `none`), `decision` (`allowed_once`, `denied`, `unanswered`) | An agent asks to list or copy files with `cozzle ssh` |

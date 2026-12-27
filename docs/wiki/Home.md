@@ -73,6 +73,7 @@ Drag the edge of a sidebar to resize it. Press `⌘B` or `⌥⌘B` to hide it.
 **Agents**
 - [AI agents](AI-Agents.md): Claude Code and Codex integration, subagents, permissions
 - [Agents in containers](Agent-Containers.md): run an agent in docker or podman that sees only the workspace
+- [Computer use](Computer-Use.md): let agents look at and use other apps, off by default
 - [cozzle CLI](Cozzle-CLI.md): `cozzle` command reference
 
 **Reference**

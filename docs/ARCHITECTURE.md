@@ -4,12 +4,13 @@ How cozzle is put together: which processes run, what the main modules do, how d
 
 ## Processes
 
-cozzle is a local desktop program written in Rust with the gpui UI toolkit. It has no server of its own. Two executables are built from this repository (`Cargo.toml`):
+cozzle is a local desktop program written in Rust with the gpui UI toolkit. It has no server of its own. These executables are built from this repository (`Cargo.toml`):
 
 | Process | Binary | Role |
 |---|---|---|
 | App | `cozzle` (`src/main.rs`, `src/app.rs`) | The one window: workspaces and tabs, terminal, browser, editor, Git, agent panels. Owns the loopback control channel. |
 | Terminal host | `cozzle-cli pty-host` (`src/pty_host.rs`) | Holds the shells and their output so terminals survive an app restart or update. Started by the app, runs apart from it, ends when its last terminal closes. On Windows terminals run inside the app instead. |
+| Computer use helpers (macOS) | `cozzle-computer` (`src/bin/cozzle-computer.rs`), twice in `cozzle.app/Contents/Helpers` with an identity each | Hold the macOS permissions for other apps, ask the person and act (`src/computer/`). One process per confirmation, started through Launch Services so that macOS does not count it as cozzle. |
 | CLI | `cozzle-cli` (`src/bin/cozzle-cli.rs`), also linked as the `cozzle` command inside cozzle terminals | Small client. Subcommands: `pty-host`, `statusline` and `agent-hook` (called by agent CLIs), and the `cozzle ...` commands that agents and users type, which are sent to the app. |
 
 Other programs cozzle starts, always as separate processes with explicit arguments: `git` and `gh`/`glab` (`src/workspace.rs`, `src/git_ops.rs`, `src/forge.rs`), `curl` (avatars, updates and the optional Chromium engine), `ssh` and `sftp` (remote workspaces and saved logins, `src/remote.rs`, `src/ssh_auth.rs`), `docker` or `podman` (agent containers, `src/container.rs`), language servers (`src/lsp/`), debug adapters (`src/dap/`), and the agent CLIs themselves (Claude Code, Codex and others, `src/agent_cli.rs`).
@@ -23,6 +24,7 @@ Other programs cozzle starts, always as separate processes with explicit argumen
 - **Browser**: `src/browser*.rs` (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows through `wry`; on Apple silicon the user can choose Chromium instead, `src/browser_cef.rs`), the download and loading of that engine in `src/cef_store.rs` and `src/cef_runtime.rs`, saved logins in `src/logins*.rs` and `src/login_vault.rs`, WebMCP in `src/webmcp.rs`.
 - **Files and editor**: `src/file_ops.rs`, `src/code_editor.rs`, `src/search.rs`, `src/lsp/`, `src/dap/`.
 - **Control channel**: `src/ipc.rs` (server, tokens) and `src/commands.rs` (what each `cozzle` command does).
+- **Computer use**: `src/computer/` (the helper: `rules.rs` what is never allowed, `engine.rs` the check of every command, `serve.rs` the socket, `mac_*.rs` the system calls), `src/computer_link.rs` (the setting and the line to the helper) and `src/cli_computer.rs` (commands and settings card).
 - **Settings and policy**: `src/settings.rs` (user file plus project `.cozzle/settings.json`, allowlisted), `src/policy.rs` (organization policy), `src/audit.rs` (optional local audit log).
 - **Updates**: `src/update.rs`, `src/update/install.rs`, `scripts/install.sh`.
 - **Isolation features**: `src/container.rs` (agents in a container), `src/remote.rs` and `src/remote_fs.rs` (SSH workspaces).
@@ -63,4 +65,5 @@ All state is on the user's computer; none is sent anywhere. The full table is in
 | Network | The signed release | Everything on the wire | HTTPS, Ed25519-signed checksums, version rollback refused |
 | Container and SSH tabs | Host app | The agent in the container or the remote host | Only the workspace mounted, capabilities dropped, scoped token that may send only `hook` and `notify` |
 | SSH sign-in | The app and the `ssh` it started | The server, jump hosts, text they send, other programs that call the helper | Pinned host key, exact prompt, peer process check, random token per connection, secret released once per connection |
+| Other apps on the computer | The helper for computer use | Agents, programs in cozzle terminals, cozzle itself, text in the apps | Only the helper has the permission; it asks the person, checks who calls and what is called for each command ([ASSURANCE_CASE.md](ASSURANCE_CASE.md)) |
 | Organization policy | Policy source (managed preferences, registry, root-owned file) | The user | Policy only makes the app stricter |

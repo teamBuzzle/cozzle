@@ -66,12 +66,15 @@ cozzle settings --scope policy
 | `agentTabInput` | `false` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못해요(`cozzle tab run`, `send`, `clear`). 요청 카드 없이 명령이 실패해요. 자기가 만든 탭은 그대로 써요. 에이전트가 도는 자기 탭에는 입력하지 못해요. [다른 탭에 입력하기](Cozzle-CLI-ko.md#다른-탭에-입력하기)를 보세요. |
 | `chromiumEngine` | `false` | 브라우저 탭이 시스템 웹뷰만 써요. [Chromium 엔진](Browser-ko.md#chromium-탭-선택)을 고르거나 내려받거나 쓸 수 없어요. 설정의 그 줄을 잠가요. 정책이 오기 전에 켜 둔 사람은 다음에 켤 때 엔진이 꺼져요. 그다음 켤 때 앱에서 빠져요. |
 | `agentContainers` | `"off"` 또는 `"required"` | [컨테이너 안의 에이전트](Agent-Containers-ko.md): `"off"`는 **컨테이너에서 새 에이전트**를 꺼요. `"required"`는 worktree 에이전트를 컨테이너에서 띄워요. cozzle이 띄우는 에이전트(셸이 zsh나 bash인 cozzle 터미널의 `claude`, `codex` 등 에이전트 명령)는 호스트에서 돌지 않게 거절해요. 막지 않는 명령도 있어요: `command claude`처럼 다른 길로 부른 명령, 두 번째 이름인 `agent`(Cursor CLI)·`kiro`(Kiro CLI), fish 같은 다른 셸의 명령, sh의 `cursor-agent`·`kiro-cli`. |
+| `computerUse` | `"off"`, `"ask"`, `"bypass"` | [컴퓨터 제어](Computer-Use-ko.md)에서 고를 수 있는 가장 높은 값이에요. `"off"`는 금지해요. `"ask"`는 **켬, 허락 없이**를 숨겨요. 다른 값은 모두 `"off"`로 읽어요. 이 키로 기능을 켤 수는 없어요. |
 | `agentLoginConfirm` | `true` | **에이전트가 로그인 정보를 쓸 때 묻기**를 켠 채로 고정해요. 설정의 그 줄을 잠가요. |
 | `loginVaultLock` | `"15m"`, `"1h"`, `"4h"`, `"quit"` | Linux·Windows: **로그인 정보 보관함 자동 잠금**에서 고를 수 있는 가장 긴 시간. `"15m"`이면 15분으로 고정해요. |
 | `auditLog` | `true` 또는 `false` | [감사 기록](#감사-기록)을 켜거나 끈 채로 고정해요. |
 | `auditLogPath` | 절대 경로 | 감사 기록을 쓸 파일. |
 
 스위치는 더 엄격한 값만 받아요. 정책의 `"updateCheck": true`와 `"agentLoginConfirm": false`는 무시해요. `updateHour`는 스위치가 아니에요. 자동 확인 시각만 옮겨요.
+
+`"computerUse": "off"`를 권해요. 필요한 사람이 있으면 `"ask"`로 두세요. `"bypass"`이거나 키가 없으면 사용자가 에이전트에게 허락 없이 앱을 맡길 수 있어요.
 
 업데이트 채널이나 버전 고정은 정책 키가 아니에요. 버전을 관리하려면 `updateCheck`를 `false`로 둔 뒤 원하는 버전을 소프트웨어 배포 도구로 까세요. 선택형 Chromium 엔진 내려받기는 `updateCheck`가 아니라 `chromiumEngine`으로 막아요.
 
@@ -107,6 +110,7 @@ cozzle은 번들 id `tools.buzzle.cozzle`의 관리 환경설정을 CFPreference
       <key>updateCheck</key><false/>
       <key>fanOut</key><integer>2</integer>
       <key>editorAgentActions</key><false/>
+      <key>computerUse</key><string>off</string>
       <key>auditLog</key><true/>
       <key>auditLogPath</key><string>/Users/Shared/cozzle-audit/audit.jsonl</string>
     </dict>
@@ -126,7 +130,7 @@ cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽어요. �
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, 또는 쉼표로 나눈 `REG_SZ` |
-| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock`, `computerUse` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -138,6 +142,7 @@ Windows Registry Editor Version 5.00
 "savedLogins"=dword:00000000
 "fanOut"=dword:00000002
 "allowedAgents"="claude,codex"
+"computerUse"="off"
 "auditLog"=dword:00000001
 "auditLogPath"="C:\\ProgramData\\cozzle\\audit.jsonl"
 ```
@@ -155,6 +160,7 @@ sudo tee /etc/cozzle/policy.json >/dev/null <<'EOF'
   "allowedAgents": ["claude", "codex"],
   "updateCheck": false,
   "fanOut": 2,
+  "computerUse": "off",
   "auditLog": true,
   "auditLogPath": "/var/log/cozzle/audit.jsonl"
 }
@@ -199,6 +205,11 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `cli.git` | `command`(예: `git push`) | 허용한 `cozzle git` 명령이 실행됨 |
 | `cli.action` | `action` | 명령이 앱 동작을 실행함(`cozzle action run`) |
 | `tab.input` | `target`(탭 id), `kind`(`text`, `keys`, `clear`), `decision`(`own`, `spawned`, `granted`, `allowed_once`, `allowed_tab`, `denied`, `policy`) | 에이전트가 터미널 탭에 입력함(`cozzle tab run`, `send`, `clear`). 입력한 글은 남기지 않음 |
+| `computer.setting` | `mode`(`off`, `ask`, `bypass`) | 설정에서 컴퓨터 제어 값을 고름 |
+| `computer.use` | `app`(번들 id, 거절이면 `null`), `level`(`see`, `control`), `decision`(`allowed`, `allowed_without_asking`, `refused`) | 에이전트가 `cozzle computer use`로 앱을 요청함 |
+| `computer.act` | `app`, `what`(예: `click`), `ok` | 에이전트가 허락받은 앱을 보거나 씀. 글과 버튼 이름은 남기지 않음 |
+| `computer.end` | 없음 | 허락이 끝남 |
+| `mark.ask`, `mark.end` | `mark`, `result`(예: `answered`, `removed`) | 표시가 질문함, 그리고 그 결과. 질문과 답은 남기지 않음 |
 | `login.fill` | `site`(origin), `account` | 사용자나 에이전트가 저장된 로그인을 채움 |
 | `ssh.sign_in` | `login`(이름), `destination`(`user@host:port`), `agent`(에이전트가 열면 `true`) | 터미널, SFTP 연결, 테스트가 저장한 비밀값으로 로그인함. Windows에서 원격 폴더의 백그라운드 로그인은 하나씩 남기지 않음 |
 | `ssh.files` | `what`(`ls`, `get`, `put`), `login`, `destination`, `remote`·`local` 경로, `existing`(`replace`, `keep-both`, `none`), `decision`(`allowed_once`, `denied`, `unanswered`) | 에이전트가 `cozzle ssh`로 파일 목록이나 복사를 요청함 |
