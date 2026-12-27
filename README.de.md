@@ -43,6 +43,17 @@ Du kannst auch die `.dmg` unter [Releases](https://github.com/teamBuzzle/cozzle/
 
 **Windows** (x86_64). Lade `cozzle-v<version>-windows-x86_64.zip` von [Releases](https://github.com/teamBuzzle/cozzle/releases) herunter, entpacke es und starte `cozzle.exe`. Die Programme sind nicht codesigniert, daher kann SmartScreen beim ersten Start warnen (Weitere Informationen → Trotzdem ausführen).
 
+**Mit einem Prompt** (macOS, Linux und Windows). Wenn du schon einen Coding-Agenten wie Claude Code, Codex oder Gemini CLI nutzt, füge dort diesen Text ein. Er bittet den Agenten, cozzle zu installieren und in deiner Sprache zu antworten:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+Der Agent folgt den [Installationsschritten für Agenten](docs/AGENT_INSTALL.md). Er prüft den Download mit `SHA256SUMS.txt` und fragt, bevor er ein installiertes cozzle ersetzt. Am Ende nennt er dir die Version, den Speicherort und wie du cozzle wieder entfernst. Du bekommst dieselben Dateien wie oben, deshalb gelten die Hinweise zur fehlenden Signatur auch hier.
+
 Details und Fehlerbehebung: [Getting started](docs/wiki/Getting-Started.md#1-install).
 
 Es funktioniert mit Claude Code, Codex und anderen Terminal-Agenten. ADE steht für agentische Entwicklungsumgebung (Agentic Development Environment). Das Buzzle-Team baut cozzle in Rust mit [gpui](https://www.gpui.rs/) und nutzt es jeden Tag, um Buzzle zu entwickeln.
@@ -152,7 +163,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <ul>
         <li>Lass den Zeiger im Terminal auf einem Bildpfad ruhen, um das Bild daneben zu sehen, und öffne es mit ⌘-Klick in der Ansicht.</li>
         <li>Ein SVG wechselt zwischen Bild und Text.</li>
-        <li>Auch Bilder, die Mods von Claude Code zeichnen, erscheinen im Terminal.</li>
+        <li>Auch Bilder, die du an Claude Code anhängst, die es liest oder die seine Mods zeichnen, erscheinen im Terminal.</li>
         <li>Videos (MP4, MOV, WebM) laufen in derselben Ansicht, mit Dauer, Codec, Bildrate und Bitrate. Titel, Autor, Stichwörter und Datum änderst du mit <code>cozzle media</code>; damit entfernst du auch den Ort.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Mehr →</a></p>
@@ -208,10 +219,11 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
 **Agenten und Hinweise** ([Details](docs/wiki/AI-Agents.md))
 - Starte `claude` oder `codex` wie gewohnt in einem cozzle-Terminal. cozzle erklärt dem Agenten, wie er Browser, Terminals und Editor nutzt; einrichten musst du nichts.
 - Der Tab jedes Agenten zeigt seinen Branch und ein Badge **Arbeitet**, **Wartet auf Eingabe** oder **Fertig**. Tabs zählen ungelesene Benachrichtigungen, und **Wartet auf dich** sammelt alle offenen Anfragen oben in den Benachrichtigungen.
-- Berechtigungsanfragen, Fragen und Planfreigaben erscheinen als Karte mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder den angebotenen Optionen, und **Zum Terminal** springt zu dem Tab, der gefragt hat. Die Karte zeigt die ganze Anfrage, und die Systembenachrichtigung hat unter macOS, Linux und Windows **Ablehnen** ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Berechtigungsanfragen, Fragen und Planfreigaben erscheinen als Karte mit **Erlauben**, **Für Sitzung erlauben**, **Ablehnen** oder den angebotenen Optionen, und **Zum Terminal** springt zu dem Tab, der gefragt hat. Bei einem Plan wählst du, ob Claude Code selbstständig weitermacht oder bei jeder Änderung fragt. Der Button nennt den Modus, in dem es weitergeht. Die Karte zeigt die ganze Anfrage, und die Systembenachrichtigung hat unter macOS, Linux und Windows **Ablehnen** ([Details](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Solange die Abfrage des Agenten nicht in seinem Terminal steht, sind die Buttons der Karte aus, und sie zeigt **Im Terminal antworten**. Sobald die Abfrage erscheint, sind sie wieder an.
 - Systembenachrichtigungen für fertige Durchläufe, Anfragen und Fehler; jede Art und ihr Ton lassen sich einzeln abschalten ([Details](docs/wiki/Settings.md#general)). Setzen mehrere Tabs dieselbe Claude-Code-Sitzung fort, meldet sich nur der neueste. Unter macOS werden sie pro Workspace, pro Tab oder alle zusammen gruppiert.
-- Subagenten erscheinen mit ihrem Zustand unter dem Tab, der sie gestartet hat, und ein Klick zeigt ihr Live-Protokoll, nur lesbar, neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)). Mitglieder eines Agenten-Teams öffnen sich als Tabs neben ihrem Lead und stehen unter dessen Tab; ein Klick dort schließt alle fertigen.
+- Subagenten erscheinen mit ihrem Zustand unter dem Tab, der sie gestartet hat, und ein Klick führt zu einem laufenden Claude-Code-Subagenten im Terminal seines Agenten, wo du ihm schreiben kannst; die anderen zeigen ihr Protokoll neben dem Hauptagenten ([Details](docs/wiki/AI-Agents.md#subagents)). Auch Befehle und Monitore, die Claude Code nach einem Zug weiterlaufen lässt, stehen dort. Mitglieder eines Agenten-Teams öffnen sich als Tabs neben ihrem Lead und stehen unter dessen Tab; ein Klick dort schließt alle fertigen.
+- Claude-Code-Sitzungen, die du in den Hintergrund geschickt hast, erscheinen mit ihrem Zustand in der Seitenleiste. Ein Klick öffnet sie in einem Tab, und du bekommst eine Mitteilung, wenn sie dich brauchen ([Details](docs/wiki/AI-Agents.md#see-background-sessions)). Unter macOS und Linux.
 - Agenten steuern jeden Tab über seine ID: Sie tippen, senden Tasten wie Strg+C, warten auf Ausgaben, lesen den ungespeicherten Text eines Editors und speichern, laden neu oder verschieben Tabs. Bevor ein Agent in ein Terminal tippt, das er nicht selbst geöffnet hat, wählst du **Erlauben**, **Für diesen Tab erlauben** oder **Ablehnen** ([Details](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Für diesen Tab erlauben** gilt auch nach einem Neustart von cozzle.
 - Agenten committen, pushen und öffnen Pull Requests mit `cozzle git` und `cozzle pr`; jede Änderung wartet zuerst auf deine Erlaubnis ([Details](docs/wiki/Cozzle-CLI.md)).
 - Agenten nutzen einen Tab weiter, den sie nicht mehr brauchen, bevor sie einen neuen öffnen. Tabs, die du geöffnet hast, ansiehst oder benutzt hast, bleiben unberührt ([Details](docs/wiki/Cozzle-CLI.md#reused-tabs)).

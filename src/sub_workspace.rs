@@ -448,10 +448,11 @@ impl CozzleApp {
         let is_done = |tab: &Tab| self.agent_done.contains(&tab.id);
         let mark_of = |is_wanted: &dyn Fn(&Tab) -> bool| {
             let tab = tabs.iter().find(|tab| is_wanted(tab))?;
-            agent_state_mark(tab.id, state(tab), is_done(tab), 12.)
+            agent_state_mark(tab.id, state(tab), self.tasks_of(tab.id), is_done(tab), 12.)
         };
         mark_of(&|tab| matches!(state(tab), Some(State::Waiting { .. })))
             .or_else(|| tabs.iter().find_map(|tab| self.browser_ask_icon(tab.id, 12.)))
+            .or_else(|| mark_of(&|tab| matches!(state(tab), Some(State::Busy))))
             .or_else(|| mark_of(&|tab| state(tab).is_some()))
             .or_else(|| mark_of(&is_done))
     }
@@ -743,6 +744,7 @@ impl CozzleApp {
             let state = match self.agent_states.get(&tab.id).map(|t| &t.state) {
                 Some(State::Waiting { .. }) => "waiting",
                 Some(State::Busy) => "working",
+                Some(State::Background) => "background",
                 None => "idle",
             };
             json!({ "tab": tab.id, "title": tab_label(tab, cx).to_string(), "agent": agent, "state": state })

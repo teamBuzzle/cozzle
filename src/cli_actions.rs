@@ -332,6 +332,7 @@ const MENUS: &[(&str, Way)] = {
         ("app.menu.copy_relative_path", No("copies a path the agent named")),
         ("app.menu.new_kind_tab", By("tab new")),
         ("app.menu.open_terminal_here", By("tab new")),
+        ("agent.background.menu.stop", By("background stop")),
         ("container.menu.new", By("tab new")),
         ("editor.menu.copy", TEXT),
         ("editor.menu.cut", TEXT),

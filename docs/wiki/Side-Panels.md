@@ -274,6 +274,17 @@ The configuration sections show what the picked agent loads in the workspace.[^a
 | MCP | MCP servers |
 | Hooks & Settings | One row per hook event with its matcher, settings files, output styles, plugins and agent memory |
 
+Claude Code 2.1.277 and later reads `AGENTS.md` too, so its Instructions list these files by [Claude Code's own rules](https://code.claude.com/docs/en/memory#agents-md):
+
+| Your project | What the list shows |
+|---|---|
+| No `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the folder or above it | `AGENTS.md` and `.claude/AGENTS.md` of the folder and the folders above it, and `AGENTS.md` of folders below that have no `CLAUDE.md` |
+| One of these files | No `AGENTS.md`, except one that a `CLAUDE.md` in the same folder imports with `@AGENTS.md` |
+| **Project instructions** in Claude Code's `/config` is `claude-md-and-agents-md` | Both |
+| It is `claude-md` or `managed-only`, or the plugin that reads `AGENTS.md` is off | Only an imported `AGENTS.md` |
+
+Your own `~/.claude/CLAUDE.md` doesn't count as one of these files.
+
 - Items are grouped in one card per scope (**Project**, **Parent Folder**, **User**, **Managed**, **Plugin**), with the number of items in each. Empty cards are hidden. A card with more than 5 items shows the first 5; click **Show all** to see the rest.
 - Click an item, or move to it with Tab and press Enter, to open its file in an editor tab. Markdown files open in the view mode, with the frontmatter as a table.
 - Each row shows the name and a one-line description when there is one.
@@ -351,7 +362,7 @@ Click a notification in the list, or in macOS Notification Center, to go to the 
 - If the tab or workspace is closed, the row shows **Tab closed** or **Already closed** and you cannot click it.
 - Tabs keep their number across restarts (it is saved with the session), so an operating system notification left from an earlier run still goes to its tab.
 
-Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** at the top of the list, or look at its tab: while the window is in front, notifications of the tabs shown on screen are marked read when the tab comes forward, when the window comes back and when a new one arrives. The bell button shows a dot while any notification is unread; point at it to see how many. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
+Unread notifications have an accent bar at the left and a bold title. Read ones are dimmed. A notification becomes read when you click it (in the list or in Notification Center), click **Mark All as Read** at the top of the list, or look at its tab. A tab counts as seen when it's on screen and the cozzle window is in front. The bell button shows a dot while any notification is unread; point at it to see how many. Each tab in the tab bar and the sidebar shows its unread count (`9+` above nine) in the place of its close button; point at the tab to get the close button.
 
 **Needs You** at the top of the list gathers, from all workspaces, the requests cozzle can answer (oldest first), the agents that wait for an answer in the terminal, and the turns that finished while you were away. Click one to go to its tab. cozzle keeps the latest 100. Click **Clear all** or press `⌥⌘K` to empty the list. Right-click a notification for **Copy text** and **Clear This Notification**.
 

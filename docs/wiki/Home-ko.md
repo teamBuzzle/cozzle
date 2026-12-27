@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "홈"
-description: "웹 개발자를 위한 ADE, cozzle을 소개하고 이 위키의 목차를 보여 줘요."
+description: "웹 개발자를 위한 ADE, cozzle의 소개와 이 위키의 목차예요."
 tags: [overview]
 generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-28T07:30:00Z" }
 sources:
@@ -21,7 +21,7 @@ sources:
 
 터미널, 브라우저, Git을 창 하나에서 써요. 에이전트는 내가 보는 브라우저를 그대로 써서 로그인한 사이트에서도 일할 수 있어요. 비밀번호는 보지 못해요.
 
-ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. cozzle 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 다뤄요. 에이전트는 코드를 쓰고, 내가 보는 브라우저 탭에서 페이지를 확인해요. 이상한 곳이 있으면 바로 고쳐요. Git 그래프와 파일 편집기도 있어요.
+ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요. cozzle 터미널에서 Claude Code나 Codex를 켜면, 에이전트가 `cozzle` 명령으로 같은 화면을 다뤄요. 에이전트는 코드를 쓴 뒤 내가 보는 브라우저 탭에서 페이지를 확인해요. 이상한 곳이 있으면 바로 고쳐요. Git 그래프와 파일 편집기도 있어요.
 
 - Rust와 [gpui](https://www.gpui.rs/)로 만든 네이티브 앱이에요. 모두 내 컴퓨터에서 돌아가요.[^readme]
 - 화면 글자는 8개 언어로 볼 수 있어요. [설정](Settings-ko.md#일반) → 일반 → **언어**에서 바꿔요.
@@ -29,7 +29,7 @@ ADE는 에이전트 개발 환경(Agentic Development Environment)을 뜻해요.
 
 ## 바로 설치하기
 
-터미널에서 아래 명령을 실행하세요(권장). 최신 릴리스를 `/Applications`에 넣고, macOS가 경고 없이 열어요.
+터미널에서 아래 명령을 실행하세요(권장). 최신 릴리스를 `/Applications`에 넣어요. macOS가 경고 없이 열어요.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/install.sh | sh
@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/teamBuzzle/cozzle/main/scripts/inst
 dmg로 설치하려면:
 
 1. [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 macOS용 `cozzle-v<버전>-macos-universal.dmg`(예: `cozzle-v0.29.0-macos-universal.dmg`)를 받아요.
-2. dmg를 열고 cozzle을 응용 프로그램 폴더로 끌어 놓아요.
+2. dmg를 연 뒤 cozzle을 응용 프로그램 폴더로 끌어 놓아요.
 3. cozzle을 한 번 열어 봐요. Apple Developer ID 서명이 없어 macOS가 막아요.
 4. 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행해요.
 
@@ -54,7 +54,7 @@ dmg로 설치하려면:
 | 하단 상태 줄 | cozzle 터미널에서 도는 Claude Code·Codex의 모델, 남은 한도, 남은 컨텍스트. 오른쪽은 지금 탭의 작업 폴더 |
 | 메뉴 막대(macOS) | cozzle, 파일, 편집, 보기, 이동, 창, 도움말 메뉴[^menubar] |
 
-좌우 사이드바는 가장자리를 끌어 넓이를 바꾸고, `⌘B`·`⌥⌘B`로 접어요.
+좌우 사이드바는 가장자리를 끌어 넓이를 바꿔요. 접을 때는 `⌘B`·`⌥⌘B`를 눌러요.
 
 ## 목차
 

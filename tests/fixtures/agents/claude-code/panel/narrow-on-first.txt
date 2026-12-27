@@ -1,0 +1,24 @@
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work/example-app
+
+
+❯ Hand the work out
+
+⏺ 2 background agents launched (↓ to manage)
+   ├ A very long description of a subagent that
+     will not fit on a narrow terminal at all, no
+     way
+   └ 한글 이름의 서브에이전트
+
+⏺ ok
+
+✻ Waiting for 2 background agents to finish
+                              ◐ medium · /effort
+──────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────
+  enter to view · x to stop
+
+  ⏺ main
+❯ ◯ general-purpose  A very lo… 6s · ↓ 10 tokens
+  ◯ general-purpose  한글 이름… 6s · ↓ 10 tokens

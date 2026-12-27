@@ -1,0 +1,23 @@
+› From main
+❯ Look into it and report back
+
+⏺ Agent(Child task)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ Parent task again.
+
+  Running 1 shell command · 7s…
+  ⎿  $ sleep 100 (6s)
+
+✶ Deciphering… (7s · ↓ 10 tokens)
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────── Parent task ─
+❯ [2mMessage @general-purpose…[22m
+────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ to select
+
+  ◯ main
+❯ ⏺ general-purpose    Parent task                            7s · ↓ 10 tokens
+  └ ◯ general-purpose  Child task                             6s · ↓ 10 tokens
+  ◯ general-purpose    Beta task                              7s · ↓ 10 tokens

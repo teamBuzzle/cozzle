@@ -242,7 +242,13 @@ Saved browser logins keep their passwords and two-factor (TOTP) secrets only in 
 The Keychain lets only the app that created an item read it without asking. The Secret Service on Linux and Credential Manager on Windows have no such per-app control: any program running as you, including the agents in cozzle terminals, can read every item. So cozzle does not use them for saved logins. ([Session cookies](#session-cookies) are the one exception.) It keeps passwords and two-factor secrets in its own vault file, `~/.config/cozzle/logins.vault`:[^vault]
 
 - The file is encrypted with ChaCha20-Poly1305 under a key derived from your master password with Argon2id (64 MiB, 3 passes). The cost and salt are bound into the ciphertext, so a changed file fails like a wrong password.
-- The master password is never stored. The key exists only in cozzle's memory while the vault is unlocked, and is wiped on **Lock**, after 15 minutes without use, when the screen locks, when the computer wakes from sleep and when cozzle quits. **Lock saved logins after** allows a longer time, which also gives other programs running as you longer to read the key from memory. The longest time you chose is sealed into the vault file, so a program that edits `settings.json` cannot lengthen it, and a vault file with a changed time no longer opens; a project file cannot set it at all. A program that swaps in an older copy of the vault file brings back the logins and host keys of that copy, and also its time if the vault was locked.
+- The master password is never stored. The key exists only in cozzle's memory while the vault is unlocked. cozzle wipes it:
+  - when you click **Lock**
+  - after 15 minutes without use
+  - when the screen locks
+  - when the computer wakes from sleep
+  - when cozzle quits
+- **Lock saved logins after** allows a longer time, which also gives other programs running as you longer to read the key from memory. The longest time you chose is sealed into the vault file, so a program that edits `settings.json` cannot lengthen it, and a vault file with a changed time no longer opens; a project file cannot set it at all. A program that swaps in an older copy of the vault file brings back the logins and host keys of that copy, and also its time if the vault was locked.
 - An agent reading the file gets only ciphertext; guessing the master password offline costs 64 MiB of memory per try.
 - Fills follow the same rules as on macOS: exact site, nothing for the agent to read, and `eval`, `html`, `storage` and the like refused on the filled page. On Linux and Windows the fill runs in the separate script world and the marks live there, as on macOS.
 

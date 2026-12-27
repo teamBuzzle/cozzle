@@ -526,6 +526,14 @@ pub(crate) fn shell_runs(tab: usize, program: Option<(u32, &str)>) {
     shell_says(tab, " ");
 }
 
+/// Like `shell_runs`, for a program whose arguments matter.
+#[cfg(not(windows))]
+pub(crate) fn shell_runs_words(tab: usize, pid: u32, words: &[&str]) {
+    let program = gpui_cn::terminal::ForegroundProcess::new(pid, words[0]).with_argv(words.iter().copied());
+    fake(tab, |io| io.foreground = Some(program));
+    shell_says(tab, " ");
+}
+
 /// The agent in front of the fake shell of tab `tab`, as the system names it for what comes from there on Windows.
 pub(crate) fn sender(tab: usize) -> Option<crate::agent_sender::Sender> {
     let front = fake(tab, |io| io.foreground.clone()).filter(|_| cfg!(windows))?;

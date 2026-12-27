@@ -4,7 +4,8 @@
 //! `ESC ] 7501 ; state=working|blocked|done|idle|error:app=claude-code[:id=…][:kind=…][:progress=N][:title=…][:msg=…] BEL`
 //! 을 쓴다(끝낼 때 `state=clear`). 답이 `?`로 시작하는지만 본다(2.1.332 실행 파일에서 확인).
 //! 터미널 엔진은 이 물음에 답하지 않으므로 터미널 호스트가 대신 답하고, 알린 상태를 앱에 넘긴다.
-//! `id=`가 붙은 알림은 그 안의 작업 하나의 상태라 세션 상태로 쓰지 않는다.
+//! A report with `id=` is about one piece of work in the session (a background command, monitor, subagent) and
+//! comes once when it starts and as `state=clear:id=…` when it ends (2.1.326 and later).
 
 /// 물음에 대한 답. Claude Code는 `?`로 시작하는 7501 답이면 켠다.
 pub const REPLY: &[u8] = b"\x1b]7501;?\x07";
@@ -18,6 +19,8 @@ pub enum Event {
     Query,
     /// 세션 상태. `state`는 `working`·`blocked`·`done`·`idle`·`error`·`clear`.
     Status { state: String, kind: Option<String> },
+    /// Work inside the session: it runs, or it has ended (`is_live` false). `title` is base64 as it came.
+    Task { id: String, title: String, is_live: bool },
 }
 
 /// 출력 조각을 이어 읽으며 7501 물음·알림을 찾는다. 조각 경계에 걸친 것도 잇는다.
@@ -81,14 +84,20 @@ fn parse(body: &[u8]) -> Option<Event> {
     }
     let mut state = None;
     let mut kind = None;
+    let mut id = None;
+    let mut title = String::new();
     for field in text.split(':') {
         match field.split_once('=') {
             Some(("state", v)) => state = Some(v.to_owned()),
             Some(("kind", v)) => kind = Some(v.to_owned()),
-            // 안의 작업 하나의 상태다.
-            Some(("id", _)) => return None,
+            Some(("id", v)) => id = Some(v.to_owned()),
+            Some(("title", v)) => title = v.to_owned(),
             _ => {}
         }
+    }
+    if let Some(id) = id {
+        let is_live = !matches!(state?.as_str(), "clear" | "done" | "error");
+        return crate::sessions::safe_id(&id).then_some(Event::Task { id, title, is_live });
     }
     Some(Event::Status {
         state: state?,
@@ -117,6 +126,9 @@ mod tests {
                 Event::Query,
                 status("working", None),
                 status("blocked", Some("permission")),
+                Event::Task { id: "task-1".into(), title: String::new(), is_live: true },
+                Event::Task { id: "bwoq4k5cn".into(), title: "TG9uZyB3YWl0".into(), is_live: true },
+                Event::Task { id: "bwoq4k5cn".into(), title: String::new(), is_live: false },
                 status("done", None),
                 status("idle", None),
                 status("clear", None),
@@ -147,11 +159,8 @@ mod tests {
             s.feed(b"\x1b]7501;state=working:app=claude-code\x07\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=SGk=\x1b\\"),
             vec![status("working", None), status("blocked", Some("permission"))]
         );
-        // 안의 작업 상태(id=)는 버린다.
-        assert_eq!(
-            s.feed(b"\x1b]7501;state=working:app=claude-code:id=t1\x07"),
-            vec![]
-        );
+        // An id that is no plain name is dropped.
+        assert_eq!(s.feed(b"\x1b]7501;state=working:app=claude-code:id=../t1\x07"), vec![]);
         assert_eq!(s.feed(b"\x1b]7501;state=clear\x07"), vec![status("clear", None)]);
         // 다른 OSC는 건드리지 않는다.
         assert_eq!(s.feed(b"\x1b]0;title\x07\x1b]9;hi\x07"), vec![]);

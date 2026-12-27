@@ -14,6 +14,9 @@ sources:
   - id: install
     resource: https://github.com/teamBuzzle/cozzle/blob/main/scripts/install.sh
     title: "scripts/install.sh"
+  - id: agent
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/docs/AGENT_INSTALL.md
+    title: "docs/AGENT_INSTALL.md"
   - id: update
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/update.rs
     title: "src/update.rs"
@@ -120,6 +123,30 @@ Every push to `main`, every pull request and a weekly run build and test cozzle 
 
 On Linux the app links WebKitGTK 4.1 for browser tabs and does not start without it. The install script checks for it first and prints the package to install, for example `sudo apt install libwebkit2gtk-4.1-0` on Debian or Ubuntu. If the library is there but a browser tab cannot start, that tab shows **Browser needs WebKitGTK 4.1** with **Retry**, and terminals, files and Git keep working.
 
+### Install with a prompt
+
+If you already use a coding agent such as Claude Code, Codex or Gemini CLI, it can install cozzle for you on macOS, Linux and Windows.
+
+1. Start your agent in a terminal on the computer you want cozzle on.
+2. Paste this prompt:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+3. Answer its questions. Your agent may also ask before it runs a command.
+
+The agent follows the [install steps for agents](../AGENT_INSTALL.md):[^agent]
+
+- It installs the same release files as the sections above and checks them against `SHA256SUMS.txt`. On a mismatch it stops.
+- It asks before it replaces an installed cozzle. Your settings and data stay.
+- If cozzle is running, it installs nothing and points you to **Update Now**.
+- It never turns off Gatekeeper or SmartScreen. cozzle has no Apple Developer ID signature and no Windows code signature, so the notes above apply here too.
+- At the end it tells you the version, where cozzle is, how to open it and how to remove it.
+
 ### Troubleshoot the install
 
 | What you see | Cause | What to do |
@@ -181,7 +208,7 @@ scripts/bundle-dev.sh                        # same for a debug build (target/de
 ```
 
 - The script assembles the bundle like the release workflow (both binaries, icon, `Info.plist`, localizations) and signs it ad-hoc with `assets/macos/cozzle.entitlements`.
-- Run as a bare binary (`cargo run`, `target/*/cozzle`), macOS shows permission prompts, the Full Disk Access list and file dialogs without the cozzle name, icon or your system language, and cozzle keeps alerts in its own notification list instead of sending system notifications.
+- If you run the bare binary (`cargo run`, `target/*/cozzle`), macOS permission prompts, the Full Disk Access list and file dialogs don't show cozzle's name, icon or your system language. cozzle also sends no system notifications: alerts stay in its own notification list.
 - Set `COZZLE_BUNDLE_NO_OPEN=1` to only build the bundle.
 - Re-signing changes the ad-hoc signature, so macOS may ask for permissions again after a rebuild.
 - An ad-hoc signed bundle sends notifications through the older macOS notification API; turn them on under System Settings → Notifications → cozzle when macOS asks.
@@ -248,5 +275,6 @@ Next: [Workspaces and tabs](Workspaces-and-Tabs.md)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^readme]: [README.md](../../README.md)
 [^install]: [scripts/install.sh](../../scripts/install.sh)
+[^agent]: [docs/AGENT_INSTALL.md](../AGENT_INSTALL.md)
 [^session]: [src/session.rs](../../src/session.rs)
 [^update]: [src/update.rs](../../src/update.rs)

@@ -43,6 +43,17 @@ Vous pouvez aussi télécharger le `.dmg` depuis [Releases](https://github.com/t
 
 **Windows** (x86_64). Téléchargez `cozzle-v<version>-windows-x86_64.zip` depuis [Releases](https://github.com/teamBuzzle/cozzle/releases), décompressez-le et lancez `cozzle.exe`. Les binaires ne sont pas signés, SmartScreen peut donc afficher un avertissement au premier lancement (Informations complémentaires → Exécuter quand même).
 
+**Avec un prompt** (macOS, Linux et Windows). Si vous utilisez déjà un agent de code comme Claude Code, Codex ou Gemini CLI, collez-y ce texte. Il lui demande d'installer cozzle et de vous répondre dans votre langue :
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+L'agent suit les [étapes d'installation pour agents](docs/AGENT_INSTALL.md). Il vérifie le téléchargement avec `SHA256SUMS.txt` et vous demande avant de remplacer un cozzle déjà installé. À la fin, il indique la version, l'emplacement de cozzle et comment le supprimer. Les fichiers sont les mêmes que ci-dessus : ce qui est dit sur l'absence de signature vaut donc aussi ici.
+
 Détails et dépannage : [Getting started](docs/wiki/Getting-Started.md#1-install).
 
 Il fonctionne avec Claude Code, Codex et d'autres agents de terminal. ADE signifie environnement de développement agentique (Agentic Development Environment). L'équipe Buzzle le développe en Rust avec [gpui](https://www.gpui.rs/) et s'en sert chaque jour pour développer Buzzle.
@@ -152,7 +163,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       <ul>
         <li>Laissez le pointeur sur le chemin d'une image dans le terminal pour la voir à côté, et faites ⌘-clic pour l'ouvrir dans la visionneuse.</li>
         <li>Un SVG bascule entre image et texte.</li>
-        <li>Les images dessinées par les mods de Claude Code s'affichent aussi dans le terminal.</li>
+        <li>Les images jointes à Claude Code, celles qu'il lit et celles que dessinent ses mods s'affichent aussi dans le terminal.</li>
         <li>Les vidéos (MP4, MOV, WebM) se lisent dans la même visionneuse, avec durée, codec, fréquence d'images et débit. <code>cozzle media</code> modifie le titre, l'auteur, les mots-clés et la date, ou supprime le lieu.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">En savoir plus →</a></p>
@@ -208,10 +219,11 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
 **Agents et alertes** ([détails](docs/wiki/AI-Agents.md))
 - Lancez `claude` ou `codex` dans un terminal cozzle, comme d'habitude. cozzle explique à l'agent comment utiliser le navigateur, les terminaux et l'éditeur ; il n'y a rien à configurer.
 - L'onglet de chaque agent affiche sa branche et un badge **En cours**, **En attente de saisie** ou **Terminé**. Les onglets comptent les notifications non lues, et **À traiter** rassemble toutes les demandes ouvertes en haut des Notifications.
-- Les demandes d'autorisation, les questions et les approbations de plan s'affichent dans une carte avec **Autoriser**, **Autoriser pour la session**, **Refuser** ou les options proposées, et **Aller au terminal** vous amène à l'onglet qui a demandé. La carte montre la demande entière, et sur macOS, Linux et Windows la notification système propose **Refuser** ([détails](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Les demandes d'autorisation, les questions et les approbations de plan s'affichent dans une carte avec **Autoriser**, **Autoriser pour la session**, **Refuser** ou les options proposées, et **Aller au terminal** vous amène à l'onglet qui a demandé. Pour un plan, vous choisissez si Claude Code continue seul ou demande à chaque édition, et le bouton indique le mode dans lequel il continue. La carte montre la demande entière, et sur macOS, Linux et Windows la notification système propose **Refuser** ([détails](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Tant que la demande de l'agent n'est pas affichée dans son terminal, les boutons de la carte sont désactivés et elle indique **Répondez dans le terminal**. Ils se réactivent dès que la demande s'affiche.
 - Des notifications système pour les tours terminés, les demandes et les échecs ; chaque type et son son se désactivent séparément ([détails](docs/wiki/Settings.md#general)). Quand plusieurs onglets reprennent la même session Claude Code, seul le plus récent se signale. Sur macOS, elles sont regroupées par espace de travail, par onglet ou toutes ensemble.
-- Les sous-agents apparaissent sous l'onglet qui les a lancés, avec leur état ; un clic affiche leur journal en direct, en lecture seule, à côté de l'agent principal ([détails](docs/wiki/AI-Agents.md#subagents)). Les coéquipiers d'une équipe d'agents s'ouvrent en onglets à côté de leur responsable et sont listés sous son onglet, où un clic ferme ceux qui ont terminé.
+- Les sous-agents apparaissent sous l'onglet qui les a lancés, avec leur état ; un clic vous mène à un sous-agent Claude Code en cours dans le terminal de son agent, où vous pouvez lui écrire ; les autres affichent leur journal à côté de l'agent principal ([détails](docs/wiki/AI-Agents.md#subagents)). Les commandes et moniteurs que Claude Code laisse tourner après un tour y figurent aussi. Les coéquipiers d'une équipe d'agents s'ouvrent en onglets à côté de leur responsable et sont listés sous son onglet, où un clic ferme ceux qui ont terminé.
+- Les sessions Claude Code envoyées en arrière-plan apparaissent dans la barre latérale avec leur état. Un clic les ouvre dans un onglet, et une notification vous prévient quand elles ont besoin de vous ([détails](docs/wiki/AI-Agents.md#see-background-sessions)). Sous macOS et Linux.
 - Les agents pilotent n'importe quel onglet par son ID : ils tapent du texte, envoient des touches comme Ctrl+C, attendent une sortie, lisent le texte non enregistré d'un éditeur, et enregistrent, rechargent ou déplacent des onglets. Avant qu'un agent écrive dans un terminal qu'il n'a pas ouvert, vous choisissez **Autoriser**, **Autoriser pour cet onglet** ou **Refuser** ([détails](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Autoriser pour cet onglet** reste valable après un redémarrage de cozzle.
 - Les agents créent des commits, poussent et ouvrent des pull requests avec `cozzle git` et `cozzle pr` ; chaque modification attend d'abord votre accord ([détails](docs/wiki/Cozzle-CLI.md)).
 - Les agents reprennent un onglet qu'ils ont laissé inactif avant d'en ouvrir un autre. Les onglets que vous avez ouverts, regardez ou avez touchés restent les vôtres ([détails](docs/wiki/Cozzle-CLI.md#reused-tabs)).

@@ -46,6 +46,9 @@ mod agent_bin;
 #[allow(dead_code)]
 mod pty_proto;
 
+#[path = "../kept_pictures.rs"]
+mod kept_pictures;
+
 #[path = "../pty_host.rs"]
 mod pty_host;
 
@@ -526,7 +529,7 @@ fn real_tmux(args: &[String], ours: bool) -> ExitCode {
         command.env_remove("TMUX").env_remove("TMUX_PANE");
     }
     // A real tmux may drop images, so Claude Code inside it has to check for itself.
-    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
+    command.env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES").env_remove("CLAUDE_CODE_IMAGE_THUMBNAILS");
     let error = command.exec();
     eprintln!("cozzle: tmux: {error}");
     ExitCode::FAILURE
@@ -942,7 +945,7 @@ fn agent_args(args: &[String]) -> String {
         .flatten()
         .filter(|dir| {
             std::env::current_exe().is_ok_and(|exe| {
-                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy())))
+                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
             })
         });
     let mut out = vec![program];
@@ -1330,6 +1333,9 @@ const HOOK_EVENTS: &[&str] = &[
     "SessionEnd",
     "SubagentStop",
 ];
+/// Hook events that not every version knows (`Interrupt`: 2.1.335). An older one skips them in a plugin (checked
+/// with 2.1.295 and 2.1.307, which know `StopFailure`), but in `--settings` it opens a dialog at start.
+const PLUGIN_HOOK_EVENTS: &[&str] = &["Interrupt", "StopFailure"];
 /// 훅 하나가 끝나기를 Claude Code가 기다리는 최대 시간(초).
 const HOOK_TIMEOUT: u64 = 5;
 /// 권한·질문 훅은 사용자가 앱에서 답할 때까지 기다린다. 터미널에서 답하면 Claude Code가 훅을 끝낸다.
@@ -1337,7 +1343,7 @@ const ASK_TIMEOUT: u64 = 24 * 3600;
 
 /// 탭 상태 훅. 이벤트마다 `cozzle agent-hook`을 하나씩 건다. 보통은 플러그인(`hooks/hooks.json`)에,
 /// 플러그인을 못 쓰면 `--settings`에 싣는다. 어느 쪽이든 사용자 훅과 합쳐져 함께 돈다.
-fn hook_handlers(exe: &str) -> Value {
+fn hook_handlers(exe: &str, newer: &[&str]) -> Value {
     // `$PPID`는 훅을 돌리는 셸의 부모, 곧 Claude Code다. 앱이 탭 프로세스와 맞춰 본다.
     let handler = json!([{ "hooks": [{
         "type": "command",
@@ -1346,6 +1352,7 @@ fn hook_handlers(exe: &str) -> Value {
     }] }]);
     let mut hooks: serde_json::Map<String, Value> = HOOK_EVENTS
         .iter()
+        .chain(newer)
         .map(|event| ((*event).to_owned(), handler.clone()))
         .collect();
     let mut ask = handler;
@@ -1364,7 +1371,7 @@ fn claude_settings(hooks: bool) -> Option<String> {
     line["command"] = format!("{exe} statusline").into();
     let mut settings = json!({ "statusLine": line });
     if hooks {
-        settings["hooks"] = hook_handlers(&exe);
+        settings["hooks"] = hook_handlers(&exe, &[]);
     }
     Some(settings.to_string())
 }
@@ -1456,6 +1463,12 @@ fn agent_hook(ppid: Option<&str>) {
     if !superseded && let Some(dir) = sessions::statusline_dir() {
         agent_state::apply_hook(&dir, &value, &pids);
     }
+    // A background session has the environment of the terminal that first started Claude Code's supervisor. A card
+    // would name that tab and type the answer there, and a checkpoint would be of its workspace.
+    let is_background = is_background_session(std::env::var_os("CLAUDE_JOB_DIR").as_deref());
+    if is_background {
+        return;
+    }
     if !superseded && value["hook_event_name"] == "UserPromptSubmit" {
         checkpoint_app(value["prompt"].as_str().unwrap_or_default());
     }
@@ -1467,6 +1480,11 @@ fn agent_hook(ppid: Option<&str>) {
     if let Some(settle) = agent_ask::settles(&value) {
         settle_app(&settle);
     }
+}
+
+/// Whether the hook runs in a background session, by its `CLAUDE_JOB_DIR`.
+fn is_background_session(job_dir: Option<&std::ffi::OsStr>) -> bool {
+    job_dir.is_some_and(|dir| !dir.is_empty())
 }
 
 /// Asks the app for a checkpoint of the workspace before the turn starts, and waits for it so the agent
@@ -2124,6 +2142,13 @@ mod tests {
         let mut body = json!({ "args": ["browser"], "secret": secret });
         wipe_secret(&mut body);
         assert!(!body.to_string().contains("pw"));
+    }
+
+    #[test]
+    fn a_background_session_is_known_by_its_job_folder() {
+        assert!(is_background_session(Some("/h/.claude/jobs/6dec9e14".as_ref())));
+        assert!(!is_background_session(Some("".as_ref())));
+        assert!(!is_background_session(None));
     }
 
     #[test]

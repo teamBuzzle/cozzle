@@ -1,0 +1,24 @@
+   ├ Task number 05
+   ├ Task number 06
+   ├ Task number 07
+   ├ Task number 08
+   ├ Task number 09
+   ├ Task number 10
+   ├ Task number 11
+   └ Task number 12
+
+⏺ ok
+
+✻ Waiting for 12 background agents to finish
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  Task number 01                           4s · ↓ 10 tokens
+  ◯ general-purpose  Task number 02                           4s · ↓ 10 tokens
+  ◯ general-purpose  Task number 03                           4s · ↓ 10 tokens
+  ◯ general-purpose  Task number 04                           4s · ↓ 10 tokens
+  ◯ general-purpose  Task number 05                           4s · ↓ 10 tokens

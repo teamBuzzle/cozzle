@@ -43,6 +43,17 @@ Você também pode baixar o `.dmg` em [Releases](https://github.com/teamBuzzle/c
 
 **Windows** (x86_64). Baixe `cozzle-v<versão>-windows-x86_64.zip` em [Releases](https://github.com/teamBuzzle/cozzle/releases), descompacte e rode `cozzle.exe`. Os binários não têm assinatura de código, então o SmartScreen pode avisar na primeira execução (Mais informações → Executar assim mesmo).
 
+**Com um prompt** (macOS, Linux e Windows). Se você já usa um agente de programação como Claude Code, Codex ou Gemini CLI, cole este texto nele. Ele pede que o agente instale o cozzle e responda no seu idioma:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+O agente segue os [passos de instalação para agentes](docs/AGENT_INSTALL.md). Ele confere o download com `SHA256SUMS.txt` e pergunta antes de substituir um cozzle já instalado. No fim, informa a versão, onde o cozzle está e como removê-lo. Os arquivos são os mesmos de cima, então o que foi dito sobre a falta de assinatura também vale aqui.
+
 Detalhes e solução de problemas: [Getting started](docs/wiki/Getting-Started.md#1-install).
 
 Funciona com o Claude Code, o Codex e outros agentes de terminal. ADE quer dizer ambiente de desenvolvimento agêntico (Agentic Development Environment). A equipe Buzzle faz o cozzle em Rust com [gpui](https://www.gpui.rs/) e o usa todo dia para desenvolver o Buzzle.
@@ -152,7 +163,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <ul>
         <li>Deixe o ponteiro sobre o caminho de uma imagem no terminal para vê-la ao lado e use ⌘-clique para abri-la no visualizador.</li>
         <li>Um SVG alterna entre imagem e texto.</li>
-        <li>As imagens que os mods do Claude Code desenham também aparecem no terminal.</li>
+        <li>As imagens que você anexa ao Claude Code, as que ele lê e as que os mods dele desenham também aparecem no terminal.</li>
         <li>Vídeos (MP4, MOV, WebM) tocam no mesmo visualizador, com duração, codec, taxa de quadros e taxa de bits. <code>cozzle media</code> altera título, autor, palavras-chave e data, ou remove o local.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Mais →</a></p>
@@ -208,10 +219,11 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
 **Agentes e avisos** ([detalhes](docs/wiki/AI-Agents.md))
 - Rode `claude` ou `codex` em um terminal do cozzle, como sempre. O cozzle explica ao agente como usar o navegador, os terminais e o editor; não há nada para configurar.
 - A aba de cada agente mostra o branch e um selo **Trabalhando**, **Aguardando Resposta** ou **Concluído**. As abas contam as notificações não lidas, e **Pendentes** reúne todos os pedidos em aberto no topo das Notificações.
-- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. O cartão mostra o pedido inteiro, e no macOS, no Linux e no Windows a notificação do sistema tem **Negar** ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Pedidos de permissão, perguntas e aprovações de plano aparecem num cartão com **Permitir**, **Permitir na sessão**, **Negar** ou as opções, e **Ir para o terminal** leva você até a aba que perguntou. Em um plano, você escolhe se o Claude Code segue sozinho ou pergunta a cada edição, e o botão diz em que modo ele segue. O cartão mostra o pedido inteiro, e no macOS, no Linux e no Windows a notificação do sistema tem **Negar** ([detalhes](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Enquanto o pedido do agente não está visível no terminal dele, os botões do cartão ficam desligados e ele mostra **Responda no terminal**. Eles voltam quando o pedido aparece.
 - Notificações do sistema para turnos concluídos, pedidos e falhas, com cada tipo e o som podendo ser desligados ([detalhes](docs/wiki/Settings.md#general)). Quando várias abas retomam a mesma sessão do Claude Code, só a mais recente avisa. No macOS, elas são agrupadas por espaço de trabalho, por aba ou todas juntas.
-- Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique mostra o registro ao vivo, somente leitura, ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os colegas de uma equipe de agentes abrem como abas ao lado do líder e aparecem abaixo da aba dele, onde um clique fecha os que terminaram.
+- Os subagentes aparecem abaixo da aba que os iniciou, com o estado, e um clique leva você a um subagente do Claude Code em execução no terminal do agente dele, onde você pode escrever para ele; os outros mostram o registro ao lado do principal ([detalhes](docs/wiki/AI-Agents.md#subagents)). Os comandos e monitores que o Claude Code deixa rodando após um turno também aparecem ali. Os colegas de uma equipe de agentes abrem como abas ao lado do líder e aparecem abaixo da aba dele, onde um clique fecha os que terminaram.
+- As sessões do Claude Code que você envia para segundo plano aparecem na barra lateral com o estado. Clique para abrir em uma aba e receba uma notificação quando precisarem de você ([detalhes](docs/wiki/AI-Agents.md#see-background-sessions)). No macOS e no Linux.
 - Os agentes controlam qualquer aba pelo ID: digitam, enviam teclas como Ctrl+C, esperam uma saída, leem o texto não salvo de um editor, e salvam, recarregam ou movem abas. Antes que um agente digite em um terminal que ele não abriu, você escolhe **Permitir**, **Permitir nesta aba** ou **Negar** ([detalhes](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir nesta aba** continua valendo depois que o cozzle reinicia.
 - Os agentes fazem commit, push e abrem pull requests com `cozzle git` e `cozzle pr`; cada mudança espera antes a sua permissão ([detalhes](docs/wiki/Cozzle-CLI.md)).
 - Os agentes reaproveitam uma aba que deixaram parada antes de abrir outra. As abas que você abriu, está vendo ou usou continuam suas ([detalhes](docs/wiki/Cozzle-CLI.md#reused-tabs)).

@@ -30,6 +30,29 @@ Do not let a page drift between types. Link to another page instead.
 - One term per concept, the UI's exact labels, official names and casing. Spell out an abbreviation on first use.
 - Korean uses 해요체 and natural Korean (no translationese such as "~를 통해", "~에 대한"). English is written as English, not translated: second person, contractions, plain words (see `naming.md` and `i18n-docs.md`).
 
+### Korean: do not join sentences
+
+One predicate per sentence. End the sentence instead of joining two with a connective ending. This covers all Korean text: UI, docs, wiki, README. It does not apply to English.
+
+| Ending | Not this | Write this |
+|---|---|---|
+| `~고`, `~며` (list) | 브랜치를 고르고, 실행을 누르세요. | 브랜치를 고르세요. 그다음 실행을 누르세요. |
+| `~는데`, `~인데` (background) | 지금은 꺼져 있는데, 설정에서 켤 수 있어요. | 지금은 꺼져 있어요. 설정에서 켤 수 있어요. |
+| `~지만` (contrast) | 저장은 됐지만 커밋은 안 됐어요. | 저장했어요. 아직 커밋하지 않았어요. |
+| long `~어서`, `~니까`, `~므로` (reason) | 연결이 끊겨서 저장하지 못했으니 다시 누르세요. | 연결이 끊겨 저장하지 못했어요. 다시 누르세요. |
+| `~면서` (at the same time) | 탭을 닫으면서 기록도 지워요. | 탭을 닫아요. 기록도 지워요. |
+
+- Allowed: one predicate in two words (`만들고 있어요`, `보고 싶어요`, `눌러서 여세요`), one condition or purpose (`누르면 열려요`, `게시하려면`), a short reason (`용량이 커서 올릴 수 없어요`).
+- Turn a long chain into a numbered list or a table. A run of short `~해요.` sentences is hard to read too.
+- After splitting, delete sentences that repeat each other. Keep facts, numbers and conditions.
+
+Find candidates, then read each one (the commands do not find `~어서`):
+
+```sh
+rg -nP '(?<![가-힣])(?!(그리|광|창|사|참|최|경|신|공|예|권|재|로)고)[가-힣]+(?<!라|다|냐|자|려)고,?(\s*$|\s+(?!있|싶|나[서면]|말았|계[세시신십]|가[요는]|와[요서])[^.\n]*(요|다|까)(?![가-힣]))' docs/wiki README.ko.md
+rg -nP '(?<![가-힣])(?!하지만|그런데)[가-힣]+(며|데|지만|면서|으니|니까|므로)(?<!까지만|는지만|페이지만|이미지만|쪽지만|가운데|군데),?(\s*$|\s+[^.\n]*(요|다|까)(?![가-힣]))' docs/wiki README.ko.md
+```
+
 ## 4. Checklist before publishing
 
 - Is the type clear, and does the page follow its parts?

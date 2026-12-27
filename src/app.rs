@@ -112,6 +112,8 @@ mod settings_cli;
 mod settings_view;
 #[path = "split.rs"]
 mod split;
+#[path = "subagent_panel.rs"]
+mod subagent_panel;
 #[path = "subagent_view.rs"]
 mod subagent_view;
 #[path = "tab_control.rs"]
@@ -151,6 +153,8 @@ mod ssh_view;
 mod worktree_view;
 #[path = "workspace_order.rs"]
 mod workspace_order;
+#[path = "background_sessions.rs"]
+mod background_sessions;
 #[path = "sub_workspace.rs"]
 mod sub_workspace;
 use workspace_order::DraggedWorkspace;
@@ -305,8 +309,14 @@ pub struct CozzleApp {
         agent_config::Scope,
     )>,
     usage: Usage,
+    /// When the prompt cache of the Claude Code in a tab runs out (unix seconds), by tab id.
+    cache_ends: std::collections::HashMap<usize, u64>,
     /// 탭에서 도는 에이전트(Claude Code·Codex)의 작업 상태. 탭 번호로 찾는다.
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
+    /// Tab id → the background work of its agent.
+    agent_tasks: std::collections::HashMap<usize, Vec<crate::agent_state::Task>>,
+    /// Tabs at rest whose agent still says "working" (a teammate is in its team).
+    held_working: std::collections::HashSet<usize>,
     /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
     agent_streams: std::collections::HashMap<usize, crate::agent_state::Streaming>,
     /// 보지 않는 사이 일을 마친 에이전트 탭. 그 탭을 보면 지운다.
@@ -524,6 +534,7 @@ pub struct CozzleApp {
     container_consent: Vec<(PathBuf, String, bool)>,
     /// 탭마다 띄운 서브에이전트와 진행 보기.
     sub: subagent_view::Subagents,
+    background: background_sessions::Background,
     /// 파일 패널 아래 "AI 편집 중" 목록.
     ai: ai_edits_view::AiEdits,
     checkpoints: checkpoints_view::Checkpoints,
@@ -566,8 +577,9 @@ const BELL_AFTER_KEY: std::time::Duration = std::time::Duration::from_secs(1);
 /// rc를 읽은 뒤에 주므로 "tmux 밖이면 tmux를 켠다" 같은 rc 설정은 그대로 돈다.
 /// Programs that see the mark wrap OSC in tmux passthrough, and the terminal host unwraps it (pty_host).
 /// Claude Code draws images only in terminals it knows by name, and in tmux only after asking tmux, so
-/// its own variable says that images work here.
+/// its own variables say that images work here: one for mods, one for the conversation.
 /// Every agent in `agent_cli` gets a wrapper, as far as `shell`, the one this tab runs, takes the name.
+/// The variables are a line of their own: macOS drops what a typed line has over 1024 bytes, its end too.
 fn agent_functions(shell: &str) -> String {
     let Some(wrappers) = crate::agent_cli::shell_functions(shell) else {
         return String::new();
@@ -575,8 +587,16 @@ fn agent_functions(shell: &str) -> String {
     format!(
         "{}{}{wrappers} clear\n",
         " [ -n \"$COZZLE_BIN\" ] && PATH=\"$COZZLE_BIN:$PATH\";",
-        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1;",
+        " [ -z \"$TMUX\" ] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=\"${CLAUDE_CODE_FORCE_TERMINAL_IMAGES:-1}\" CLAUDE_CODE_IMAGE_THUMBNAILS=\"${CLAUDE_CODE_IMAGE_THUMBNAILS:-1}\" && [ -n \"$COZZLE_TERM\" ] && export TMUX=\"cozzle,$$,0\" TMUX_PANE=\"%$COZZLE_TAB\" CLAUDE_CODE_TMUX_TRUECOLOR=1\n",
     )
+}
+
+/// `functions` that show the old screen in `file` after their `clear`, and delete the file. The path is
+/// typed once, in a variable the wrappers use anyway, to keep the line short.
+fn with_old_screen(functions: &str, file: &str) -> String {
+    let quoted = file.replace('\'', r"'\''");
+    let functions = functions.trim_end_matches(" clear\n");
+    format!("{functions} __cz='{quoted}'; clear; cat -- \"$__cz\"; rm -f -- \"$__cz\"\n")
 }
 
 /// 터미널에서 도는 에이전트의 앞 프로세스 번호와 작업 폴더.
@@ -870,9 +890,13 @@ impl CozzleApp {
             agent_shadow_open: Default::default(),
             agent_show_all: Default::default(),
             usage: Usage::default(),
+            cache_ends: std::collections::HashMap::new(),
             agent_states: Default::default(),
+            agent_tasks: Default::default(),
+            held_working: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
+            background: Default::default(),
             tab_branches: Default::default(),
             terminal_notices: Default::default(),
             attention: Default::default(),
@@ -1276,6 +1300,7 @@ impl CozzleApp {
         })
         .detach();
         Self::watch_subagents(cx);
+        Self::watch_background_sessions(cx);
         Self::watch_ai_edits(cx);
         Self::watch_agent_config(cx);
         // 업데이트로 다시 켰으면 다시 돌릴 명령·이어 열 세션이 있는 터미널을 보지 않아도 바로 띄운다.
@@ -2204,22 +2229,32 @@ impl CozzleApp {
     fn watch_usage(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(((claude, codex), other)) = this.update(cx, |this, cx| {
-                    (this.running_agents(cx), this.running_other_agent(cx))
+                let Ok(((claude, codex), other, tabs)) = this.update(cx, |this, cx| {
+                    (this.running_agents(cx), this.running_other_agent(cx), this.agent_tabs(cx))
                 }) else {
                     break;
                 };
-                let mut loaded = cx
+                let (mut loaded, cache_ends) = cx
                     .background_spawn(async move {
-                        usage::load(
+                        // Claude Code is the deep agent with a pid.
+                        let claudes = tabs.into_iter().filter(|(_, _, _, _, is_deep, _)| *is_deep);
+                        let cache_ends = claudes
+                            .filter_map(|(tab, pid, cwd, ..)| Some((tab, usage::cache_ends(pid?, &cwd?)?)))
+                            .collect();
+                        let loaded = usage::load(
                             claude.as_ref().map(|(pid, cwd)| (*pid, cwd.as_path())),
                             codex.as_ref().map(|(_, cwd)| cwd.as_path()),
                             other,
-                        )
+                        );
+                        (loaded, cache_ends)
                     })
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
+                        if this.cache_ends != cache_ends {
+                            this.cache_ends = cache_ends;
+                            cx.notify();
+                        }
                         usage::keep_known_limits(&this.usage, &mut loaded, unix_now());
                         if this.usage != loaded {
                             this.usage = loaded;
@@ -2307,7 +2342,7 @@ impl CozzleApp {
                 let fg = state.foreground();
                 let hooked = agent == Some(sessions::Agent::Claude)
                     || cli.hooks != crate::agent_cli::Hooks::None;
-                let pid = hooked.then(|| fg.map(|p| p.pid())).flatten();
+                let pid = hooked.then(|| self.recording_pid(terminal, cx)).flatten();
                 let teammate = fg.is_some_and(|p| crate::agent_state::is_teammate(p.argv()));
                 Some((
                     tab.id,
@@ -2340,6 +2375,7 @@ impl CozzleApp {
         let mut next = std::collections::HashMap::new();
         let mut streams = std::collections::HashMap::new();
         let mut alerts = Vec::new();
+        let mut tasks = std::collections::HashMap::new();
         let before = self.agent_done.clone();
         // 본 탭과 없어진 탭의 마침 표시는 지운다.
         let tabs: std::collections::HashSet<usize> = self
@@ -2353,6 +2389,7 @@ impl CozzleApp {
         self.agent_done = done;
         let mut finished = Vec::new();
         self.hooked_tabs.clear();
+        self.held_working.clear();
         let others: std::collections::HashSet<usize> =
             read.iter().filter(|r| !r.3).map(|r| r.0).collect();
         self.attention.retain(|tab, _| others.contains(tab));
@@ -2374,6 +2411,9 @@ impl CozzleApp {
                 self.agent_done.remove(&tab);
                 continue;
             }
+            if !report.tasks.is_empty() {
+                tasks.insert(tab, report.tasks.clone());
+            }
             let times = crate::term_activity::times(tab);
             // Other agents report nothing; they wait only while their own notification or bell
             // stands unanswered. Typing in the tab answers it.
@@ -2383,6 +2423,7 @@ impl CozzleApp {
             {
                 self.attention.remove(&tab);
             }
+            let is_certain = report.is_certain();
             let reported = if deep || report.exact {
                 report.state
             } else if report.hooked {
@@ -2403,22 +2444,30 @@ impl CozzleApp {
                 let seen = self
                     .turns_seen
                     .insert(tab, done.at)
-                    .unwrap_or(self.started_ms);
+                    .unwrap_or(self.started_ms)
+                    .max(self.attached_since(tab).unwrap_or(0));
                 // Only a turn some prompt of this app run led to: a resumed or woken session replays old work.
                 if crate::agent_state::turn_is_news(&done, seen, teammate, self.started_ms) {
                     finished.push((tab, done));
                 }
             }
-            let stream = crate::agent_state::stream_step(
-                self.agent_streams.get(&tab).copied().unwrap_or_default(),
-                times.output,
-                times.input,
-                now,
-            );
+            let stream = if is_certain {
+                Default::default()
+            } else {
+                crate::agent_state::stream_step(
+                    self.agent_streams.get(&tab).copied().unwrap_or_default(),
+                    times.output,
+                    times.input,
+                    now,
+                )
+            };
             streams.insert(tab, stream);
             let busy_reported = matches!(reported, Some(Some(crate::agent_state::State::Busy)));
             let unreported = reported.is_none();
             let state = crate::agent_state::decide(reported, &stream, now);
+            if state.is_none() && crate::pty_client::program_status(tab).is_some_and(|(word, _)| word == "working") {
+                self.held_working.insert(tab);
+            }
             // 일하다 멈췄는데 그 탭을 안 보고 있으면 마쳤다고 표시한다. 다시 일하면 지운다.
             // Busy that only the output heuristic saw (a redraw, a status line tick) is not work done.
             if state.is_some() {
@@ -2434,7 +2483,8 @@ impl CozzleApp {
             }
             if busy_reported {
                 self.busy_reported.insert(tab);
-            } else if state.is_none() {
+            } else if state.is_none() || self.tab_shown(tab) {
+                // In view, the end of the turn was seen, also while background work is left.
                 self.busy_reported.remove(&tab);
             }
             // 훅이 없는 탭(Codex, 훅 전에 띄운 Claude Code)은 일하다 멈추면 끝난 것으로 본다.
@@ -2445,7 +2495,7 @@ impl CozzleApp {
                 && !teammate
                 // The user has typed in this app run; output alone never makes a turn.
                 && times.typed.is_some()
-                && state.is_none()
+                && !state.as_ref().is_some_and(crate::agent_state::State::in_turn)
                 && self.agent_states.get(&tab).is_some_and(|t| {
                     t.state == crate::agent_state::State::Busy
                         && now.duration_since(t.since()) >= crate::agent_state::POLL_TURN_MIN
@@ -2475,25 +2525,29 @@ impl CozzleApp {
             }
         }
         let changed = before != self.agent_done
+            || tasks != self.agent_tasks
             || turns_before != self.team_turns
             || next.len() != self.agent_states.len()
             || next
                 .iter()
                 .any(|(tab, t)| self.agent_states.get(tab).map(|p| &p.state) != Some(&t.state));
         // Turn starts and ends. Hooked tabs get their checkpoint from the `UserPromptSubmit` hook, which
-        // runs before the agent does anything; the others from here, up to one poll late.
+        // runs before the agent does anything; the others from here, up to one poll late. The hook of a
+        // background session takes none, since it does not know the tab that shows it.
         let busy = |t: &crate::agent_state::Tracked| t.state == crate::agent_state::State::Busy;
         let started: Vec<usize> = next
             .iter()
             .filter(|(tab, t)| {
-                busy(t) && !self.agent_states.contains_key(*tab) && !self.hooked_tabs.contains(*tab)
+                let was_in_turn = self.agent_states.get(*tab).is_some_and(|t| t.state.in_turn());
+                let hook_does_it = self.hooked_tabs.contains(*tab) && !self.shows_background(**tab);
+                busy(t) && !was_in_turn && !hook_does_it
             })
             .map(|(tab, _)| *tab)
             .collect();
         let ended: Vec<usize> = self
             .agent_states
             .iter()
-            .filter(|(tab, t)| busy(t) && !next.contains_key(*tab))
+            .filter(|(tab, t)| busy(t) && !next.get(*tab).is_some_and(|t| t.state.in_turn()))
             .map(|(tab, _)| *tab)
             .collect();
         for tab in started {
@@ -2503,6 +2557,7 @@ impl CozzleApp {
             self.checkpoint_turn_ended(tab, cx);
         }
         self.agent_states = next;
+        self.agent_tasks = tasks;
         self.agent_streams = streams;
         // A "needs input" notification is no longer true once that wait ends: drop it.
         let states = &self.agent_states;
@@ -2518,7 +2573,7 @@ impl CozzleApp {
             }
             let what = match &state {
                 crate::agent_state::State::Waiting { what, .. } => what.as_deref(),
-                crate::agent_state::State::Busy => None,
+                crate::agent_state::State::Busy | crate::agent_state::State::Background => None,
             };
             let body = crate::agent_state::waiting_body(what);
             let title = tr_args(
@@ -2684,8 +2739,9 @@ impl CozzleApp {
                 .flat_map(|ws| ws.tabs.iter())
                 .collect(),
         };
-        let flags: Vec<(usize, bool, bool)> =
-            tabs.iter().map(|t| (t.id, t.dirty, t.busy)).collect();
+        // Closing the tab of a background session ends nothing.
+        let is_busy = |t: &crate::workspace::Tab| t.busy && !self.shows_background(t.id);
+        let flags: Vec<(usize, bool, bool)> = tabs.iter().map(|t| (t.id, t.dirty, is_busy(t))).collect();
         split_confirm(&flags, confirm_busy)
     }
 
@@ -2962,13 +3018,14 @@ impl CozzleApp {
         self.workspaces
             .iter()
             .flat_map(|ws| &ws.tabs)
+            .filter(|tab| !self.shows_background(tab.id))
             .filter(|tab| {
                 tab.terminal.as_ref().is_some_and(|terminal| {
-                    crate::agent_state::holds_work(
-                        Self::terminal_agent(terminal, cx).is_some(),
-                        self.agent_states.get(&tab.id).map(|t| &t.state),
-                        tab.busy,
-                    )
+                    let is_agent = Self::terminal_agent(terminal, cx).is_some();
+                    let state = self.agent_states.get(&tab.id).map(|t| &t.state);
+                    // A teammate inside the lead's process has no state of its own.
+                    let has_agents = is_agent && self.runs_subagents(tab.id);
+                    has_agents || crate::agent_state::holds_work(is_agent, state, tab.busy)
                 })
             })
             .map(|tab| tab.id)
@@ -3542,7 +3599,7 @@ impl CozzleApp {
         };
         let message = tr_args("app.workspace.close_confirm", &[("name", &ws.name)]);
         let detail =
-            workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy).count());
+            workspace_close_detail(ws.tabs.len(), ws.tabs.iter().filter(|t| t.busy && !self.shows_background(t.id)).count());
         let (root, ids) = (ws.root.clone(), ws.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
         let answers = [
             PromptButton::ok(tr("app.workspace.close")),
@@ -5048,9 +5105,7 @@ impl CozzleApp {
                 // 함수 정의를 지우는 clear 뒤에 옛 화면을 보이고 파일은 바로 지운다.
                 Some(file) => {
                     replay_file = Some(PathBuf::from(&file));
-                    let quoted = format!("'{}'", file.replace('\'', r"'\''"));
-                    input.push_str(functions.trim_end_matches(" clear\n"));
-                    input.push_str(&format!(" clear; cat -- {quoted}; rm -f -- {quoted}\n"));
+                    input.push_str(&with_old_screen(&functions, &file));
                 }
                 None => input.push_str(&functions),
             }
@@ -5602,6 +5657,8 @@ impl CozzleApp {
                 let tab = &mut self.workspaces[workspace].tabs[index];
                 tab.busy = terminal.read(cx).needs_confirm_close();
                 crate::lsp::install_progress(tab.id, tab.busy);
+                let id = tab.id;
+                self.note_attached(id, terminal.read(cx).foreground().map(|p| p.argv()));
             }
             // 탭 이름이 프로그램이 정한 제목을 따른다.
             TerminalEvent::TitleChanged => {}
@@ -6403,15 +6460,9 @@ fn agent_report(tab: usize, pid: Option<u32>, status: bool) -> crate::agent_stat
         report = contained;
     }
     // A state the agent reported with OSC 7501 comes before hooks and session files.
-    if status
-        && let Some((word, kind)) = crate::pty_client::program_status(tab)
-        && let Some(state) = crate::agent_state::from_program_status(&word, kind.as_deref())
-    {
-        report.failed = word == "error";
-        report.state = Some(state);
-        report.exact = true;
-    }
-    report
+    let told = status.then(|| crate::pty_client::program_status(tab)).flatten();
+    let live = told.as_ref().and_then(|_| crate::pty_client::program_tasks(tab));
+    report.settle(told.as_ref().map(|(word, kind)| (word.as_str(), kind.as_deref())), live.as_deref())
 }
 
 /// 탭의 읽지 않은 알림 수 배지. 9를 넘으면 `9+`.
@@ -6438,6 +6489,7 @@ fn agent_state_icon(state: Option<&crate::agent_state::State>, done: bool) -> Op
     use crate::agent_state::State;
     match state {
         Some(State::Busy) => Some(SPINNER),
+        Some(State::Background) => Some("clock"),
         Some(State::Waiting { .. }) => Some("hand"),
         None if done => Some("check"),
         None => None,
@@ -6448,6 +6500,7 @@ fn agent_state_icon(state: Option<&crate::agent_state::State>, done: bool) -> Op
 fn agent_state_mark(
     tab: usize,
     state: Option<&crate::agent_state::State>,
+    tasks: &[crate::agent_state::Task],
     done: bool,
     size: f32,
 ) -> Option<AnyElement> {
@@ -6470,6 +6523,11 @@ fn agent_state_mark(
             };
             base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
                 .child(icon(name, size, theme::modified()))
+        }
+        Some(State::Background) => {
+            let tip = subagent_view::tasks_tip(tasks);
+            base.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+                .child(icon(name, size, theme::text_muted()))
         }
         Some(State::Busy) => base
             .tooltip(tip(tr("agent.state.busy_tip")))
@@ -7057,14 +7115,31 @@ fn saved_window(bounds: WindowBounds) -> crate::session::SavedWindow {
     }
 }
 
-/// A tab's tooltip: its name, whether it has unsaved changes, and the id `cozzle tab` commands take.
-fn tab_id_tip(label: &str, id: usize, dirty: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// A tab's tooltip: its name, whether it has unsaved changes, the id `cozzle tab` commands take, and
+/// whether the prompt cache of its Claude Code ran out (`cache_end`).
+fn tab_id_tip(
+    label: &str,
+    id: usize,
+    dirty: bool,
+    cache_end: Option<u64>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
     let text = match dirty {
         true => format!("{label} · {} · {id_tip}", tr("app.tab.unsaved")),
         false => format!("{label} · {id_tip}"),
     };
-    move |_, cx| cx.new(|_| Tip(text.clone().into())).into()
+    move |_, cx| {
+        let text = match is_past(cache_end) {
+            true => format!("{text} · {}", tr("app.tab.cache_cold")),
+            false => text.clone(),
+        };
+        cx.new(|_| Tip(text.into())).into()
+    }
+}
+
+/// Whether `at` (unix seconds) is known and over.
+fn is_past(at: Option<u64>) -> bool {
+    at.is_some_and(|at| at <= unix_now())
 }
 
 fn tab_label(tab: &crate::workspace::Tab, cx: &App) -> SharedString {
@@ -7601,7 +7676,8 @@ impl CozzleApp {
                 if self.new_tab_menu == Some(index) {
                     rows += TabKind::ALL.len();
                 }
-                let subs = shown().map(|t| self.subagent_row_count(t.id, cx)).sum();
+                let subs: usize = shown().map(|t| self.subagent_row_count(t.id, cx)).sum();
+                let subs = subs + self.background_row_count(index, cx);
                 d.max_h(px(ROW_HEIGHT + fold_height(rows, subs) * amount))
                     .overflow_hidden()
             })
@@ -7614,6 +7690,7 @@ impl CozzleApp {
             .children(self.workspace_drop_line(index))
             .when(ws.open || fold.is_some(), |list| {
                 list.child(self.render_tab_list(index, None, cx))
+                    .children(self.background_rows(index, cx))
                     .child(self.render_new_tab(index, cx))
                     .children(ws.subs.iter().map(|sub| self.render_sub(index, sub, cx)))
             })
@@ -7640,7 +7717,7 @@ impl CozzleApp {
                 let unread = self.tab_unread(tab_id);
                 let row = div()
                     .id(("sidebar-tab", tab_id))
-                    .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
+                    .tooltip(tab_id_tip(&label, tab_id, tab.dirty, self.cache_ends.get(&tab_id).copied()))
                     .h(px(ROW_HEIGHT))
                     .flex()
                     .items_center()
@@ -7691,6 +7768,7 @@ impl CozzleApp {
                         agent_state_mark(
                             tab_id,
                             self.agent_states.get(&tab_id).map(|t| &t.state),
+                            self.tasks_of(tab_id),
                             self.agent_done.contains(&tab_id) && !current,
                             14.,
                         )
@@ -8122,7 +8200,7 @@ impl CozzleApp {
                         let unread = self.tab_unread(tab_id);
                         let element = div()
                             .id(("tab", tab_id))
-                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty))
+                            .tooltip(tab_id_tip(&label, tab_id, tab.dirty, self.cache_ends.get(&tab_id).copied()))
                             .group(group.clone())
                             .flex_1()
                             .min_w(px(tab_motion::TAB_MIN_WIDTH * grow))
@@ -9759,7 +9837,11 @@ impl CozzleApp {
                             && let Some(agent) = Self::terminal_agent(terminal, cx)
                         {
                             let pid = terminal.read(cx).foreground().map(|p| p.pid());
-                            asks.push((w, t, agent, pid));
+                            // Its session lives elsewhere; resuming here would make a second copy.
+                            let front = terminal.read(cx).foreground();
+                            if !front.is_some_and(|p| background_sessions::is_attach(p.argv())) {
+                                asks.push((w, t, agent, pid));
+                            }
                         }
                         let cont = tab
                             .terminal
@@ -10214,7 +10296,9 @@ impl CozzleApp {
         let working = self
             .agent_states
             .values()
-            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)));
+            .any(|t| crate::agent_state::keeps_awake(Some(&t.state)))
+            // A teammate inside the lead's process has no state of its own.
+            || self.agent_tabs(cx).iter().any(|(tab, ..)| self.runs_subagents(*tab));
         let on = self.awake.is_some();
         let (need, idle) = if self.settings.keep_awake {
             crate::agent_state::awake_step(on, working, self.awake_idle, std::time::Instant::now())
@@ -10270,7 +10354,7 @@ impl CozzleApp {
             if slot.is_none() {
                 let state = terminal.read(cx);
                 *slot = Some((
-                    state.foreground().map(|p| p.pid()),
+                    self.recording_pid(terminal, cx),
                     state
                         .cwd()
                         .map_or_else(|| tab.cwd.clone(), Path::to_path_buf),
@@ -11062,6 +11146,24 @@ mod tests {
             super::workspace_close_detail(3, 1),
             "탭 3개가 닫혀요. 그중 1개에서 도는 프로그램도 멈춰요."
         );
+    }
+
+    /// macOS keeps 1024 bytes of a typed line and drops the rest, so a longer one never runs.
+    #[test]
+    fn no_line_typed_into_a_new_shell_is_too_long() {
+        const LIMIT: usize = 1024 - 100;
+        let file = format!("/Users/{}/Library/Caches/cozzle/{}.txt", "long-name".repeat(14), "f".repeat(40));
+        for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "/bin/dash"] {
+            let functions = super::agent_functions(shell);
+            let restored = super::with_old_screen(&functions, &file);
+            assert!(restored.ends_with("; rm -f -- \"$__cz\"\n") && functions.ends_with(" clear\n"), "{shell}");
+            for line in functions.lines().chain(restored.lines()) {
+                assert!(line.len() < LIMIT, "{shell}: {} bytes: {line}", line.len());
+                // Shells that leave such lines out of their history leave out each of them.
+                assert!(line.starts_with(' '), "{line}");
+            }
+        }
+        assert!(super::with_old_screen(" clear\n", "/it's").contains(r"__cz='/it'\''s';"));
     }
 
     #[test]

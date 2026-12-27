@@ -34,7 +34,7 @@ for file in $(printf '%s\n' "$changed" | grep -E '^(scripts/[^/]*\.sh|\.githooks
 done
 
 if changes '^scripts/(check-)?package-repo-fetch\.sh$'; then scripts/check-package-repo-fetch.sh; fi
-if changes '^scripts/(check-)?install\.sh$'; then scripts/check-install.sh; fi
+if changes '^(scripts/(check-)?install\.sh|docs/AGENT_INSTALL\.md|docs/wiki/Getting-Started(-ko)?\.md|README.*\.md)$'; then scripts/check-install.sh; fi
 
 if [ "$(scripts/code-changed.sh "$base" "$tree")" = true ]; then
   # cargo_here touches every file, and with incremental data only changed code compiles again.

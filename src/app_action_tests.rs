@@ -815,3 +815,21 @@ fn the_find_key_in_a_terminal_still_opens_the_terminal_find_bar(cx: &mut TestApp
     app.keys(cx, if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-shift-f" });
     assert!(app.read(cx, |a, _| a.find.is_some()));
 }
+
+#[gpui_kit::test]
+fn a_tab_says_when_its_prompt_cache_ran_out(cx: &mut TestAppContext) {
+    let dir = Folder::new("act-cache");
+    let app = test_ui::open_app(cx, &[&dir.0]);
+    let row = |cx: &mut TestAppContext| app.read(cx, |a, cx| a.tab_json(0, 0, cx));
+    let ends = |cx: &mut TestAppContext, at: u64| {
+        app.act(cx, move |a, _, _| {
+            let id = a.workspaces[0].tabs[0].id;
+            a.cache_ends.insert(id, at);
+        });
+    };
+    assert!(row(cx).get("cache").is_none());
+    ends(cx, super::unix_now() + 3600);
+    assert!(row(cx).get("cache").is_none(), "still warm");
+    ends(cx, super::unix_now() - 1);
+    assert_eq!(row(cx)["cache"], "cold");
+}

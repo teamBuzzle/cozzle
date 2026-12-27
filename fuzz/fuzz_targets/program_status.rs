@@ -7,6 +7,13 @@
 #[path = "../../src/program_status.rs"]
 mod program_status;
 
+/// `program_status` checks ids with `sessions::safe_id`, but that module needs the rest of the app. The same rule.
+mod sessions {
+    pub fn safe_id(id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }
+}
+
 use libfuzzer_sys::fuzz_target;
 use program_status::Scanner;
 

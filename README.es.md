@@ -43,6 +43,17 @@ También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzz
 
 **Windows** (x86_64). Descarga `cozzle-v<versión>-windows-x86_64.zip` desde [Releases](https://github.com/teamBuzzle/cozzle/releases), descomprímelo y ejecuta `cozzle.exe`. Los binarios no tienen firma de código, así que SmartScreen puede avisar en el primer inicio (Más información → Ejecutar de todas formas).
 
+**Con un prompt** (macOS, Linux y Windows). Si ya usas un agente de programación como Claude Code, Codex o Gemini CLI, pégale este texto. Le pide que instale cozzle y que te responda en tu idioma:
+
+```text
+Install cozzle (https://github.com/teamBuzzle/cozzle) on this computer.
+Download https://raw.githubusercontent.com/teamBuzzle/cozzle/main/docs/AGENT_INSTALL.md with curl, read all of it, then follow it.
+Ask me before anything that needs my password or replaces an installed cozzle.
+Answer in my language.
+```
+
+El agente sigue los [pasos de instalación para agentes](docs/AGENT_INSTALL.md). Comprueba la descarga con `SHA256SUMS.txt` y te pregunta antes de reemplazar un cozzle ya instalado. Al final te dice la versión, dónde está cozzle y cómo quitarlo. Los archivos son los mismos de arriba, así que lo dicho sobre la falta de firma también vale aquí.
+
 Detalles y solución de problemas: [Getting started](docs/wiki/Getting-Started.md#1-install).
 
 Funciona con Claude Code, Codex y otros agentes de terminal. ADE significa entorno de desarrollo agéntico (Agentic Development Environment). El equipo de Buzzle lo construye en Rust con [gpui](https://www.gpui.rs/) y lo usa cada día para desarrollar Buzzle.
@@ -152,7 +163,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <ul>
         <li>Deja el puntero sobre la ruta de una imagen en el terminal para verla al lado, y haz ⌘-clic para abrirla en el visor.</li>
         <li>Un SVG alterna entre imagen y texto.</li>
-        <li>Las imágenes que dibujan los mods de Claude Code también se ven en el terminal.</li>
+        <li>Las imágenes que adjuntas a Claude Code, las que lee y las que dibujan sus mods también se ven en el terminal.</li>
         <li>Los vídeos (MP4, MOV, WebM) se reproducen en el mismo visor, con duración, códec, fotogramas por segundo y tasa de bits. <code>cozzle media</code> cambia el título, el autor, las palabras clave y la fecha, o elimina la ubicación.</li>
       </ul>
       <p><a href="docs/wiki/File-Editor.md#view-an-image">Más →</a></p>
@@ -208,10 +219,11 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
 **Agentes y avisos** ([detalles](docs/wiki/AI-Agents.md))
 - Ejecuta `claude` o `codex` en una terminal de cozzle como siempre. cozzle le explica al agente cómo usar el navegador, las terminales y el editor; no hay nada que configurar.
 - La pestaña de cada agente muestra su rama y una insignia **Trabajando**, **Esperando respuesta** o **Listo**. Las pestañas cuentan las notificaciones sin leer, y **Pendiente** reúne arriba en Notificaciones todas las solicitudes abiertas.
-- Las solicitudes de permiso, las preguntas y las aprobaciones de planes llegan como una tarjeta con **Permitir**, **Permitir en la sesión**, **Denegar** o las opciones, e **Ir a la terminal** te lleva a la pestaña que preguntó. La tarjeta muestra la solicitud entera, y en macOS, Linux y Windows la notificación del sistema trae **Denegar** ([detalles](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
+- Las solicitudes de permiso, las preguntas y las aprobaciones de planes llegan como una tarjeta con **Permitir**, **Permitir en la sesión**, **Denegar** o las opciones, e **Ir a la terminal** te lleva a la pestaña que preguntó. Con un plan, eliges si Claude Code sigue por su cuenta o pregunta en cada edición, y el botón indica en qué modo sigue. La tarjeta muestra la solicitud entera, y en macOS, Linux y Windows la notificación del sistema trae **Denegar** ([detalles](docs/wiki/AI-Agents.md#answer-permissions-and-questions-from-cozzle)).
 - Mientras la pregunta del agente no está visible en su terminal, los botones de la tarjeta se desactivan y aparece **Responde en el terminal**. Vuelven a activarse cuando la pregunta aparece.
 - Notificaciones del sistema para turnos terminados, solicitudes y fallos; cada tipo y su sonido se pueden desactivar ([detalles](docs/wiki/Settings.md#general)). Si varias pestañas reanudan la misma sesión de Claude Code, solo avisa la más reciente. En macOS se agrupan por espacio de trabajo, por pestaña o todas juntas.
-- Los subagentes aparecen bajo la pestaña que los inició, con su estado, y un clic abre su registro en vivo, de solo lectura, junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)). Los compañeros de un equipo de agentes se abren como pestañas junto a su líder y aparecen bajo la pestaña de este, donde un clic cierra los que han terminado.
+- Los subagentes aparecen bajo la pestaña que los inició, con su estado, y un clic te lleva a un subagente de Claude Code en marcha en la terminal de su agente, donde puedes escribirle; los demás muestran su registro junto al principal ([detalles](docs/wiki/AI-Agents.md#subagents)). También aparecen ahí los comandos y monitores que Claude Code deja en marcha tras un turno. Los compañeros de un equipo de agentes se abren como pestañas junto a su líder y aparecen bajo la pestaña de este, donde un clic cierra los que han terminado.
+- Las sesiones de Claude Code que envías a segundo plano aparecen en la barra lateral con su estado. Haz clic para abrirlas en una pestaña y recibe un aviso cuando te necesiten ([detalles](docs/wiki/AI-Agents.md#see-background-sessions)). En macOS y Linux.
 - Los agentes controlan cualquier pestaña por su ID: escriben, envían teclas como Ctrl+C, esperan una salida, leen el texto sin guardar de un editor, y guardan, recargan o mueven pestañas. Antes de que uno escriba en una terminal que no abrió, eliges **Permitir**, **Permitir en esta pestaña** o **Denegar** ([detalles](docs/wiki/Cozzle-CLI.md#typing-into-other-tabs)). **Permitir en esta pestaña** sigue valiendo después de reiniciar cozzle.
 - Los agentes hacen commits, push y abren pull requests con `cozzle git` y `cozzle pr`; cada cambio espera antes tu permiso ([detalles](docs/wiki/Cozzle-CLI.md)).
 - Los agentes aprovechan una pestaña que dejaron inactiva antes de abrir otra. Las que tú abriste, miras o tocaste siguen siendo tuyas ([detalles](docs/wiki/Cozzle-CLI.md#reused-tabs)).

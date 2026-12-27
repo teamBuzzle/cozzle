@@ -16,7 +16,7 @@ pub(super) enum Jump {
 }
 
 /// 경로가 든 워크스페이스. 겹쳐 연 워크스페이스면 가장 깊은 쪽이다.
-fn workspace_of(path: &Path, workspaces: &[Workspace]) -> Option<usize> {
+pub(super) fn workspace_of(path: &Path, workspaces: &[Workspace]) -> Option<usize> {
     workspaces
         .iter()
         .enumerate()

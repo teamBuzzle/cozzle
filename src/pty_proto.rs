@@ -51,8 +51,13 @@ pub fn encode(frame: &Frame) -> Vec<u8> {
     out
 }
 
+/// Refuses a frame over `MAX_FRAME` before it sends any of it: the reader would end the connection.
 pub fn write_frame(w: &mut impl Write, frame: &Frame) -> io::Result<()> {
-    w.write_all(&encode(frame))
+    let bytes = encode(frame);
+    if bytes.len() - size_of::<u32>() > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "frame size"));
+    }
+    w.write_all(&bytes)
 }
 
 /// 한 토막을 읽는다. 연결이 끝났으면 `Ok(None)`. 모르는 종류는 넘기고 다음 토막을 읽는다.
@@ -585,6 +590,16 @@ pub fn same_token(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_frame_the_reader_would_refuse_is_not_sent() {
+        let mut wire = Vec::new();
+        assert!(write_frame(&mut wire, &Frame::Data(vec![0; MAX_FRAME])).is_err());
+        assert!(wire.is_empty(), "nothing of it");
+        // The kind takes one byte of the frame.
+        write_frame(&mut wire, &Frame::Data(vec![0; MAX_FRAME - 1])).unwrap();
+        assert!(read_frame(&mut wire.as_slice()).unwrap().is_some());
+    }
 
     #[test]
     fn frames_round_trip() {

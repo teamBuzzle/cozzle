@@ -190,7 +190,7 @@ One JSON object per line:
 |---|---|---|
 | `cli` | `args`: the command's words, redacted | Every `cozzle` command sent to the app (permission hooks are logged as `permission.answer` instead) |
 | `browser.navigate` | `url` | An agent opens an address (`cozzle browser open`, or a link a terminal program opens) |
-| `permission.answer` | `tool`, `answer` (`allow`, `allow_session`, `deny`, `pick`, `allowed_by_mode`), `agent` (subagent type or `null`) | You answer a permission or question card, or cozzle allows a request at once because its agent runs without permission prompts (`allowed_by_mode`) |
+| `permission.answer` | `tool`, `answer` (`allow`, `allow_confirm_edits`, `allow_session`, `deny`, `pick`, `allowed_by_mode`), `agent` (subagent type or `null`) | You answer a permission or question card, or cozzle allows a request at once because its agent runs without permission prompts (`allowed_by_mode`). For a plan (`tool` is `ExitPlanMode`), `allow` means that Claude Code goes on by itself: in auto mode, without permission prompts or with edits accepted. `allow_confirm_edits` means that it asks about each edit |
 | `cli.approval` | `what` (the command and the setting or subject), `decision` (`allowed_once`, `denied`, `unanswered`) | A `cozzle` command waited for you on the request card, such as a setting change that weakens a safeguard |
 | `cli.git` | `command` (such as `git push`) | A `cozzle git` command runs after you allowed it |
 | `cli.action` | `action` | A command runs an app action (`cozzle action run`) |

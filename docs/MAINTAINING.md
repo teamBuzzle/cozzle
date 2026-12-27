@@ -105,7 +105,9 @@ cozzle reads these formats. Each has a fixture under `tests/fixtures/agents/` an
 | Hook payloads (`cozzle-cli agent-hook`) | `claude-code/hooks.jsonl` | `src/agent_state.rs`, `src/agent_ask.rs` |
 | statusLine JSON (`cozzle-cli statusline`) | `claude-code/statusline.json` | `src/usage.rs` |
 | Subagent transcript and `.meta.json`, team config | `claude-code/subagents/`, `claude-code/team-config.json` | `src/subagents.rs` |
+| Subagent panel below the message box, and the keys that open a row | `claude-code/panel/*.txt` (screens; only faint text keeps its style) | `src/subagent_panel.rs` |
 | Program status (OSC 7501) | `claude-code/program-status.txt` | `src/program_status.rs` |
+| Prompts on the screen, which the request card answers with keys | `claude-code/prompts/` | `src/agent_ask.rs` |
 | Codex rollout and `session_index.jsonl` | `codex/rollout-*.jsonl`, `codex/session_index.jsonl` | `src/sessions.rs`, `src/usage.rs`, `src/ai_edits.rs`, `src/subagents.rs` |
 | Codex sub-agent rollout | `codex/subagent/rollout-*.jsonl` | `src/subagents.rs` |
 | Gemini CLI, Qwen Code and GitHub Copilot CLI sessions | `gemini/chat.jsonl`, `qwen/chat.jsonl`, `copilot/workspace.yaml` | `src/agent_files.rs` |
@@ -120,8 +122,9 @@ When a new version is out:
 1. Read its changelog (linked from the issue) for changes to transcripts, hooks, statusLine, session files or flags.
 2. Compare a real record from the new version with the fixture. Look at keys and types only, for example `jq -c 'keys' <file>`; never copy content.
 3. If the format changed, update the fixture first. Use made-up content: paths under `/work/example-app`, made-up ids, no real names, emails, tokens or repository names. Then fix the parser until `cargo test --release contract` passes.
-4. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
-5. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit, and set `checked` to today (UTC) if the entry has one. Close the issue when every row is handled; the next run opens a new one if needed.
+4. For Claude Code, run `python3 scripts/check-claude-keys.py [path to claude]`. It presses the keys of the request card in that version, with a stand-in for the API. Every line must say `ok`. On versions before 2.1.339 the "unsent message" lines fail, since those have no such hint.
+5. For a doc-only agent, recheck the flags and paths in its `src/agent_cli.rs` row against the linked docs.
+6. Raise the version in `tests/fixtures/agents/tested-versions.toml` in the same commit, and set `checked` to today (UTC) if the entry has one. Close the issue when every row is handled; the next run opens a new one if needed.
 
 For a new Codex version, also check how cozzle passes its guide. It uses `-c developer_instructions=<short note>`, and Codex calls `-c` deprecated. Look at the source of that version ([openai/codex](https://github.com/openai/codex)):
 

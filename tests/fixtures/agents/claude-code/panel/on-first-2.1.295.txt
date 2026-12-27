@@ -1,0 +1,23 @@
+ ▐▛███▛█   Claude Code v2.1.295
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /work/example-app
+
+
+❯ Hand the work out
+
+⏺ 2 background agents launched (↓ to manage)
+   ├ Alpha task
+   └ Beta task
+
+⏺ ok
+
+✻ Waiting for 2 background agents to finish
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  Enter to view · x to stop
+
+  ⏺ main
+❯ ◯ general-purpose  Alpha task                               6s · ↓ 22 tokens
+  ◯ general-purpose  Beta task                                6s · ↓ 22 tokens

@@ -115,7 +115,7 @@ cozzle issue queue
 ## Limits
 
 - Only the branch's remote (or `origin`) is used, and only the hosts in [Which hosts work](#which-hosts-work). A pull request from a fork into another repository is not shown.
-- A self-hosted GitHub Enterprise, GitLab, Gitea or Forgejo server needs a `gitHosts` entry; cozzle does not guess it from the host name, because the remote comes from the repository and `gh`, `glab` and `tea` may send your token to the host they are given. Before, every unknown host was treated as GitHub Enterprise.
+- Add a self-hosted GitHub Enterprise, GitLab, Gitea or Forgejo server to `gitHosts`. cozzle doesn't guess from the host name: the repository sets the remote, and `gh`, `glab` and `tea` may send your token to whatever host they're given. Before, every unknown host was treated as GitHub Enterprise.
 - GitLab checks are the commit statuses of the merge request's head commit. A merged-results pipeline that runs on a different commit does not show there.
 - On Gitea and Forgejo, the pull request is found among the 50 most recently updated ones; review comments and the review decision are not read.
 - The pull request diff compares with the base branch as last fetched (`<remote>/<base>`); fetch first if it looks out of date.

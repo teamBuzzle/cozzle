@@ -634,6 +634,30 @@ fn turn(app: &AppWindow, cx: &mut TestAppContext, prompt_offset: i64) -> Finishe
     }
 }
 
+/// The agent draws the time of its background work every second, which must not turn the ring on.
+#[gpui_kit::test]
+fn work_left_after_the_turn_gets_a_quiet_mark_and_rows(cx: &mut TestAppContext) {
+    use crate::agent_state::Task;
+    let dir = Folder::new("agent-left");
+    let (app, id) = open(cx, &dir);
+    let task = Task { id: "b1".into(), title: "Dev server".into(), kind: Some("shell".into()), command: Some("npm run dev".into()), since: crate::agent_state::now_ms() - 61_000 };
+    let mate = Task { id: "a1".into(), kind: Some("subagent".into()), ..task.clone() };
+    let left = Report { exact: true, tasks: vec![task.clone(), mate], ..report(Some(Some(State::Background)), true, None) };
+    poll(&app, cx, vec![(id, report(Some(Some(State::Busy)), true, None), false, true, false)]);
+    for _ in 0..4 {
+        crate::term_activity::set_output(id, Some(std::time::Instant::now()));
+        poll(&app, cx, vec![(id, left.clone(), false, true, false)]);
+    }
+    assert_eq!(app.read(cx, move |a, _| a.agent_states.get(&id).map(|t| t.state.clone())), Some(State::Background));
+    assert_eq!(app.read(cx, move |a, cx| a.subagent_row_count(id, cx)), 1, "a subagent has its own row");
+    let tip = super::subagent_view::tasks_tip(&[task]);
+    assert!(tip.lines().nth(1).is_some_and(|line| line.starts_with("Dev server · ")), "{tip}");
+    assert!(app.read(cx, move |a, _| a.agent_streams.get(&id) == Some(&Default::default())), "its output says nothing");
+    // Nothing is left.
+    poll(&app, cx, vec![(id, Report { exact: true, ..report(Some(None), true, None) }, false, true, false)]);
+    assert!(app.read(cx, move |a, cx| !a.agent_states.contains_key(&id) && a.subagent_row_count(id, cx) == 0));
+}
+
 #[gpui_kit::test]
 fn a_turn_finished_this_run_alerts_once(cx: &mut TestAppContext) {
     let dir = Folder::new("agent-done");

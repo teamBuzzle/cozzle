@@ -2,6 +2,28 @@
 
 cozzle is the ADE for web developers (ADE: Agentic Development Environment), built by the Buzzle team. In one window built with Rust + gpui, the user and Claude Code or Codex share terminals, a browser, Git and files, and the agent uses the same browser the user sees. Keep work pointed at the web development flow: write code, check it in the browser, fix it. It is a public repository (teamBuzzle/cozzle, MIT).
 
+## Never drop or bury a request (mandatory)
+
+Work the user asked for is finished only when it is released and checked there. This rule comes before the other workflow rules.
+
+1. **Write it down at once.** Copy the user's words into the issue or the task list. Three requests in one message are three entries. The same goes for messages that arrive while you work.
+2. **Don't change it on your own.** Only the user decides to narrow a request, solve it another way, postpone it or drop it. If there is a reason to, ask right away with `AskUserQuestion`. Until the answer comes, work on what was asked.
+3. **Don't shrink the target.** If the user named no screen, platform or document, find every place it applies to. Name what you left out, and why, at once.
+4. **Don't pile up finished work.** Push a commit that passes the checks the same day and open the pull request. Merge once CI is green and the repository rules allow it, then release. Work that exists only on a local branch is not "done".
+5. **Say the exact state.** Use only: in progress, built but not out, released, checked in the release. List everything in the first two states in every report.
+6. **Don't bury questions or drafts in a report.** Ask with `AskUserQuestion`. Put an unanswered question at the top of the next report.
+7. **Compare before you finish.** Before you say that everything is done, and after a conversation was summarized, read the user's messages again from the start. Match each one with a pull request or a release. Without evidence it is not done.
+
+Find unmerged work with the commands below. Decide for each branch: ship it, already in main, or drop it. Ask the user before you drop one.
+
+```bash
+git fetch -q origin
+git worktree list
+git branch --no-merged origin/main --sort=-committerdate --format='%(committerdate:short) %(refname:short) %(subject)'
+gh pr list --state open --author @me
+gh release list --limit 1
+```
+
 ## Before you start
 
 Follow the rules in `.claude/rules/` every time. A change that breaks them is not done.
