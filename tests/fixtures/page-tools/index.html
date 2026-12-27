@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<!-- Opened by tests/page_reader.js in a web engine: what `cozzle browser markdown|find|extract|changes` read. -->
+<head>
+<meta charset="utf-8">
+<title>Rate limits | Example docs</title>
+<meta name="description" content="How requests are counted">
+<meta property="og:title" content="Rate limits">
+<meta name="csrf-token" content="SECRET-CSRF">
+<link rel="canonical" href="/docs/limits">
+<script type="application/ld+json">{"@type":"TechArticle","headline":"Rate limits"}</script>
+<script type="application/ld+json">{broken</script>
+<style>
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .far { position: absolute; left: -9999px; }
+  .banner { position: fixed; bottom: 0; left: 0; right: 0; background: #eee; }
+  .fancy input { position: absolute; opacity: 0; }
+  .token-line { display: block; }
+  .ln { user-select: none; -webkit-user-select: none; }
+  .row { display: flex; }
+</style>
+</head>
+<body>
+<nav><ul><li><a href="/">Home</a></li><li><a href="/docs">Docs</a></li></ul></nav>
+<main>
+<article>
+<h1>Rate <em>limits</em> <a href="#top" aria-label="Link to this heading">#</a></h1>
+<p>Each   key gets <strong>100 requests</strong> per <a href="/minute?a=(1)">minute</a>. Use <code>Retry-After</code>
+to wait.<br>Second line &amp; more.</p>
+<p># not a heading</p>
+<p style="display:none">HIDDEN-NONE</p>
+<p style="visibility:hidden">HIDDEN-VIS <span style="visibility:visible">shown again</span></p>
+<p style="opacity:0">HIDDEN-OPACITY</p>
+<p class="sr">HIDDEN-CLIPPED</p>
+<p class="far">HIDDEN-FAR</p>
+<span aria-hidden="true">HIDDEN-ICON</span>
+<h2 id="plans">Plans</h2>
+<table>
+<caption>Limits by plan</caption>
+<thead><tr><th>Plan</th><th>Per minute</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Free</td><td>100</td><td rowspan="2">Shared | pooled</td></tr>
+<tr><td>Team</td><td>1000</td></tr>
+<tr><td colspan="2">Custom</td><td>Ask <a href="mailto:sales@example.com">sales</a></td></tr>
+</tbody>
+</table>
+<ol start="3"><li>Read the header<ul><li>It is in seconds</li></ul></li><li>Wait</li></ol>
+<div class="highlight-shell"><pre data-language="sh"><code><span class="ln">1</span><span class="token-line">curl -i \</span><span class="ln">2</span><span class="token-line">  "https://api.example.com"</span></code><button>Copy</button></pre></div>
+<pre><code class="language-js">const fence = "```";
+  done();</code></pre>
+<blockquote><p>Be kind.</p><p>Rewind.</p></blockquote>
+<dl><dt>Burst</dt><dd>A short peak</dd></dl>
+<details><summary>Why limits?</summary><p>Because servers are finite.</p></details>
+<img src="chart.png" alt="Chart of requests" width="200" height="100"><img src="line.png" alt="">
+<a href="/guide" style="display:block"><h3>Next guide</h3><p>Learn about retries</p></a>
+<docs-note></docs-note>
+<iframe id="same" srcdoc="<p>Text of a frame</p>" width="300" height="60"></iframe>
+<iframe src="https://other.invalid/ad?user=1" width="300" height="60"></iframe>
+</article>
+<form>
+<label>Email <input type="email" name="email" required value="me@example.com"></label>
+<label for="pw">Password</label><input id="pw" type="password" value="SECRET-PASSWORD">
+<label>Code <input name="otp" value="SECRET-OTP"></label>
+<label class="fancy"><input type="checkbox" checked> I agree to the <a href="/terms">terms</a></label>
+<label>Country <select><option>Korea</option><option>Japan</option></select></label>
+<textarea aria-label="Message">SECRET-DRAFT</textarea>
+<input type="hidden" name="childNodes" value="SECRET-HIDDEN">
+<div class="row"><button type="submit">Send</button><button disabled>Reset</button><div role="tab" aria-selected="true">Overview</div></div>
+</form>
+</main>
+<footer>FOOTER-TEXT</footer>
+<div class="banner" role="dialog"><p>We use cookies to improve this site.</p><button>Accept all</button></div>
+<script>
+customElements.define("docs-note", class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: "open" }).innerHTML = "<p>Note in a shadow tree</p><button>Shadow button</button>";
+  }
+});
+</script>
+</body>
+</html>

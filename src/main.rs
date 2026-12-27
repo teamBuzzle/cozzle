@@ -122,6 +122,7 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
+mod page_reader;
 mod page_shot;
 mod pane_tree;
 mod permissions;

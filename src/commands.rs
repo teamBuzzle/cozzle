@@ -1834,13 +1834,16 @@ impl CozzleApp {
                 _ => Some(call("net", &[json!(args.has("--clear"))])),
             };
             let js = js.unwrap_or_else(|| {
-                runtime_call("snapshot", &[json!(max), json!(filled), json!(saved)])
+                let within = args.word(2).map(|_| args.rest(2));
+                let in_view = args.has("--visible");
+                runtime_call("snapshot", &[json!(max), json!(filled), json!(saved), json!(within), json!(in_view)])
             });
             let scripted = script.is_some();
             if scripted {
                 browser.read(cx).mark_scripted(cx);
             }
             let marked = browser.clone();
+            let (op, options) = (op.to_owned(), args.clone());
             let answer = match script {
                 Some(script) => browser.read(cx).eval_agent(&js, script, cx),
                 None => browser.read(cx).eval(&js, cx),
@@ -1850,7 +1853,10 @@ impl CozzleApp {
                 if scripted {
                     marked.read(cx).mark_scripted(cx);
                 }
-                result
+                match op.as_str() {
+                    "console" | "network" => result.map(|list| crate::page_reader::logs(&op, &options, list)),
+                    _ => result,
+                }
             });
             return Answer::Later;
         }
@@ -2026,6 +2032,20 @@ impl CozzleApp {
                 let w = place.0;
                 self.agent_login(op == "otp", &browser, args, w, confirm, timeout, reply, cx)
             }
+            op if crate::page_reader::COMMANDS.contains(&op) => {
+                let (name, values) = match crate::page_reader::call(op, args) {
+                    Ok(call) => call,
+                    Err(usage) => return Answer::Now(Err(usage)),
+                };
+                let (op, options) = (op.to_owned(), args.clone());
+                let answer = browser.read(cx).eval(&call(name, &values), cx);
+                self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, _| {
+                    let value = result?;
+                    // A dialog or a closed page answers instead of the page.
+                    Ok(if is_interruption(&value) { value } else { crate::page_reader::answer(&op, &options, value) })
+                });
+                Answer::Later
+            }
             "text" => eval(call("text", &[json!(args.number("--max", 8000))]), self, cx),
             "click" => match args.word(2) {
                 Some(target) => {
@@ -2087,7 +2107,7 @@ impl CozzleApp {
                 let target = args.word(2).map(|_| args.rest(2));
                 let Some(js) = wait_condition(args, target) else {
                     return Answer::Now(Err(
-                        "wait <css|ref|text:글자> | --network-idle | --url <패턴> | --gone <css>  [--timeout ms]"
+                        "wait <css|ref|text:글자> | --network-idle | --stable | --url <패턴> | --gone <css>  [--timeout ms]"
                             .into(),
                     ));
                 };
@@ -2844,6 +2864,8 @@ fn wait_condition(args: &Args, target: Option<String>) -> Option<String> {
     let call = runtime_call;
     if args.has("--network-idle") {
         Some(call("idle", &[json!(500)]))
+    } else if args.has("--stable") {
+        Some(call("stable", &[json!(500)]))
     } else if let Some(pattern) = args.flags.get("--url") {
         Some(call("urlIs", &[json!(pattern)]))
     } else if let Some(gone) = args.flags.get("--gone") {
@@ -2891,7 +2913,7 @@ fn page_targets(op: &str, args: &Args) -> Vec<String> {
             .filter(|w| !matches!(w.as_str(), "up" | "down" | "top" | "bottom"))
             .into_iter()
             .collect(),
-        "wait" if args.word(2).is_some() => vec![args.rest(2)],
+        "wait" | "snapshot" if args.word(2).is_some() => vec![args.rest(2)],
         "ask" => args.flags.get("--until").cloned().into_iter().collect(),
         "draw" => draw_spec(args)
             .ok()
@@ -3300,7 +3322,8 @@ fn next_login_step(phase: LoginPhase, page: LoginPage, timed_out: bool) -> Login
 
 /// Commands whose answer can hold what a fill put into the page. `eval` is not here: it marks the document,
 /// and no login is filled into a marked one.
-const READS_VALUES: [&str; 6] = ["html", "storage", "console", "network", "snapshot", "screenshot"];
+const READS_VALUES: [&str; 10] =
+    ["html", "storage", "console", "network", "snapshot", "screenshot", "markdown", "find", "extract", "changes"];
 
 /// The file the screenshot code saved for this command. Page scripts make most answers, so a path in an
 /// answer never names a file to delete.
@@ -3932,6 +3955,8 @@ mod tests {
         assert_eq!(t(&["browser", "draw", "highlight", "#pw"]), ["#pw"]);
         assert!(t(&["browser", "draw", "rect", "1", "2", "3", "4"]).is_empty());
         assert!(t(&["browser", "text"]).is_empty());
+        // A selector could probe a filled field.
+        assert_eq!(t(&["browser", "snapshot", "#pw"]), ["#pw"]);
     }
 
     #[test]

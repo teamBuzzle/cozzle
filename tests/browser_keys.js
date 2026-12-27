@@ -6,7 +6,9 @@ const assert = require("assert");
 const fs = require("fs");
 const vm = require("vm");
 
-const runtime = fs.readFileSync(process.argv[2], "utf8").replaceAll("__SECRET_FIELD__", "(() => false)");
+const runtime = fs.readFileSync(process.argv[2], "utf8")
+  .replaceAll("__PAGE_READER__", () => fs.readFileSync(require("path").join(process.argv[2], "../page_reader.js"), "utf8"))
+  .replaceAll("__SECRET_FIELD__", "(() => false)");
 class KeyboardEvent {
   constructor(type, init) {
     Object.assign(this, init, { type });
@@ -29,6 +31,8 @@ vm.createContext(page);
 vm.runInContext(runtime, page);
 
 const text = "있어요. 관리 화면, a? b! c: d; 'e' \"f\" g-h_i/j (k) [l] {m} n=o+p *q& r%s#t@u$v^w|x~y`z \\ <>";
+// The page reader is part of the runtime (tests/page_reader.js checks it in real engines).
+assert.strictEqual(typeof page.__cozzle.markdown, "function");
 page.__cozzle.type(text);
 assert.strictEqual(doc.out, text);
 

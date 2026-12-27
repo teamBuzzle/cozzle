@@ -281,6 +281,7 @@ cozzle은 확장을 탭의 엔진에 넘겨요. 자체 확장 API를 더하지 �
 ## 개발자 도구
 
 - 웹 검사기: `cozzle browser devtools`로 열어요.
+- 에이전트는 `cozzle browser markdown`으로 페이지를 마크다운으로 읽어요. 글자를 찾거나 표와 링크를 뽑을 수도 있어요. 지난번 뒤로 바뀐 곳도 볼 수 있어요. 시스템 웹뷰와 Chromium에서 똑같이 동작해요. [페이지 읽기](Cozzle-CLI-ko.md#페이지-읽기)
 - 에이전트는 `cozzle browser console`(console 출력과 JS 오류, 최근 500건), `network`(fetch·XHR, 최근 300건), `storage`, `cookies`, `perf`, `eval`로 페이지를 살펴요. [cozzle 명령](Cozzle-CLI-ko.md#개발자-도구)
 
 ## 페이지 도구 (WebMCP)

@@ -61,6 +61,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--sub",
     "--ask",
     "--choices",
+    "--links",
+    "--from",
 ];
 
 /// What `ssh add` and `ssh edit` change of a login. The secret comes on stdin only.
@@ -128,12 +130,17 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("worktree remove", &["--yes"]),
     ("browser open", &["--split", "--new", "--focus", "--direction"]),
     ("browser goto", &["--split", "--focus", "--direction"]),
-    ("browser snapshot", &["--max", "--limit"]),
+    ("browser snapshot", &["--max", "--limit", "--visible"]),
     ("browser screenshot", &["--full", "--selector"]),
     ("browser text", &["--max"]),
     ("browser html", &["--max"]),
+    ("browser markdown", &["--main", "--links", "--refs", "--max", "--from"]),
+    ("browser find", &["--max"]),
+    ("browser extract", &["--max"]),
+    ("browser changes", &["--max"]),
+    ("browser read", &["--main", "--links", "--max"]),
     ("browser call", &["--max"]),
-    ("browser wait", &["--gone", "--url", "--network-idle"]),
+    ("browser wait", &["--gone", "--url", "--network-idle", "--stable"]),
     ("browser ask", &["--until", "--url", "--gone", "--network-idle", "--done", "--cancel"]),
     ("browser dialog", &["--text"]),
     ("browser login", &["--account", "--submit"]),
@@ -146,8 +153,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("browser login never", &["--site", "--off"]),
     ("browser otp", &["--account", "--submit"]),
     ("browser draw", &["--label", "--color", "--ask", "--choices"]),
-    ("browser console", &["--clear"]),
-    ("browser network", &["--clear"]),
+    ("browser console", &["--errors", "--summary", "--clear"]),
+    ("browser network", &["--failed", "--summary", "--clear"]),
 ];
 
 /// Options every browser command takes.
@@ -158,7 +165,7 @@ const NO_SESSION: &[&str] = &["browser clear-data", "browser session", "browser 
 
 /// Commands whose next word is the user's text, so a single `help` there is text too.
 const TEXT_FIRST: &[&str] =
-    &["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask"];
+    &["search", "notify", "debug eval", "debug watch", "debug unwatch", "browser type", "browser eval", "browser ask", "browser find"];
 
 /// Commands of three words.
 const THIRD_WORD: &[(&str, &[&str])] = &[

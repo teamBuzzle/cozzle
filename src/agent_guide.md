@@ -64,10 +64,14 @@ When you need to see or operate a web page, or the user mentions "the browser", 
 Default target: the browser tab being viewed in this workspace, else the workspace's last browser tab; `open` creates one if none exists. Pick another with `--tab <id>` or `--name <name>`. Slow commands take `--timeout <ms>` (default 15000).
 
 Workflow:
-1. Observe: `snapshot` lists interactive elements with refs (e1, e2...). When layout, color or overlap matters, take a `screenshot` and read the PNG.
+1. Observe: `snapshot` lists interactive elements with refs (e1, e2...); long page: `snapshot <target>` or `--visible`. To read content, use `markdown` (`--main` for an article or docs page), not `html` or `eval`. When layout, color or overlap matters, take a `screenshot` and read the PNG.
 2. Act: target elements by ref or `text:<label>`, not guessed coordinates or long CSS. Use `eval` to read values, not to inject polyfills or patch page APIs, because the page then behaves differently for the user and saved-login filling is blocked on it.
 3. Verify: after an action that changes the page, `wait` (element, URL or network), then check with `snapshot` or `text`. Report what you observed, not what you expect.
 - Refs die on navigation; on "ref not found", take a new `snapshot`. Re-rendering on the same page keeps them.
+- Reading: `markdown` shows headings, lists, tables, code, links, form fields in short (`filled`, never the value), open shadow trees and same-origin frames. Hidden text and cookie banners are left out; `left out` names them. Ends with `more`: rerun with the `--from` it gives. `--refs` marks links, buttons and fields as `{e5}`: act on them, also inside web components that `snapshot` does not list. `--links none` saves tokens.
+- One fact on a long page: `find <text>` (ref, heading above, words around), then `scroll <ref>`. Data: `extract tables|links|meta`. Several public pages: one `read <url> <url>...` instead of a tab each.
+- What did my action change: `changes` before (sets the baseline), act, `wait --stable`, `changes` after. A whole-page `markdown` without options sets the baseline too.
+- Errors: `console --summary` and `network --summary` first, then `--errors` or `--failed` for the rows.
 - Search: `open`, `fill` the box, `press Enter`, `wait --network-idle`, then `snapshot` (link hrefs) or `text`.
 - Infinite scroll: repeat `scroll bottom` and `wait --network-idle` until `atBottom: true` and the height stops changing.
 - SPA navigation: after `click`, `wait --url <pattern>` or `wait <new element>`; with a spinner, `wait --gone <spinner>`.
@@ -133,7 +137,7 @@ When you need to sign in to a site, follow these steps. Pass the same `--tab <id
 6. If no login is saved for the site and the user gave you credentials for it (asking you to sign in or save them), save them first with `printf '%s' "$PASSWORD" | cozzle browser login save --site <origin> --username <username> --password-stdin` (add `--totp-secret-stdin` and put the 2FA secret on a second line if given), then continue with step 3. Otherwise ask the user to sign in with `cozzle browser ask` (see `<browser>`).
 Security rules, because the agent must never hold the user's credentials:
 - You never receive passwords or codes. cozzle fills them in an isolated script world and returns only which field kinds it filled. Never ask the user for a password, read a password field (screen, `eval`, `html`), or `fill`/`type` one yourself.
-- After a fill, only `snapshot`, `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and only with refs or `text:` targets (CSS selectors could probe the password). `eval`, `html`, `storage`, `console`, `network`, `tools`, `call` and `screenshot` are refused. `snapshot` always shows password and code fields as `filled` only.
+- After a fill, only `snapshot`, `text`, `wait`, `ask`, `click`, `hover`, `scroll`, `draw`, `press`, `type`, `select`, `check`, `uncheck`, `drag`, `upload`, `fill` and `perf` run on that page until it navigates away, and only with refs or `text:` targets (CSS selectors could probe the password). `eval`, `html`, `markdown`, `find`, `extract`, `changes`, `storage`, `console`, `network`, `tools`, `call` and `screenshot` are refused. `snapshot` always shows password and code fields as `filled` only.
 - cozzle fills only when the tab's origin (scheme, host, port) exactly matches the saved site; other subdomains or http/https count as other sites (phishing protection), and it checks this again before each step of a multi-step form. It never fills cross-origin iframe forms, pages still loading after `--timeout`, or pages where you ran `eval` (`reload`, then `login`). An error naming an extension or user script: only the user can allow it (Settings › Extensions); ask.
 - Each fill is recorded in the in-app notifications. If the user enabled "Ask before agents use saved logins", each account waits for the user's approval the first time after cozzle starts.
 - On Linux and Windows saved logins sit in a vault the user unlocks with a master password. If `login` or `login save` says they are locked, ask the user with `cozzle notify` to unlock them in Settings > Browser > Logins; never ask for the master password, because only the user may type it. `cozzle settings get browser.loginVaultLock` prints the auto-lock time in use; `settings set` shortens it, and a longer time needs the vault open and the user's approval.
@@ -212,10 +216,15 @@ cozzle browser clear-data                 # all cookies and site data, every ses
 cozzle browser engine [status]           # engine of new tabs: system (default) or chromium (optional download; Apple silicon Macs only), its state, size
 cozzle browser engine use <system|chromium> | install | remove  # only when the user asks; waits for the user's OK on a card; applies after a cozzle restart; each engine has its own sign-ins and cookies
 cozzle browser device <fit|mobile|tablet|pc|tv>  # CSS viewport size, also for a tab not in view; prints the page's CSS width
-cozzle browser snapshot [--max 300]       # visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
+cozzle browser snapshot [<target>] [--visible] [--max 300]  # <target>: only inside it; --visible: only on screen now; visible elements first, offscreen marked; same-origin iframes (frame no.); select options, checked; more; crossOriginFrames; pageTools (WebMCP), savedLogin
 cozzle browser screenshot [--full] [--selector <ref|css>]  # returns a PNG path; --full: whole page up to 16000px
 cozzle browser text [--max 8000]          # page text incl. same-origin iframes
 cozzle browser html [css] [--max 20000]   # outerHTML
+cozzle browser markdown [<target>] [--main] [--links inline|list|none] [--refs] [--max 20000] [--from <n>]  # page, its main part or one element as Markdown; list: numbered links, addresses at the end; --refs: {e5} after what you can act on
+cozzle browser find <text> [--max 20]     # text on the page, any case: total; matches: ref, role, text around, heading above, href, offscreen
+cozzle browser extract tables|links|meta [<target>] [--max 200]  # tables as rows by column name; links once each, full address; meta: description, og:*, canonical, JSON-LD
+cozzle browser changes [--max 100]        # lines added and removed since last `changes` or plain `markdown` of this document; first: true: baseline set
+cozzle browser read <url>... [--main] [--links inline|list|none] [--max 8000] [--session <name>]  # up to 10 pages as Markdown, one after another in a tab it closes; exit 1 only when none could be read
 cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url, asked?} if a window opened, popupBlocked if refused
 cozzle browser hover <target>
 cozzle browser fill <target> <text>       # set a field's value at once
@@ -225,11 +234,12 @@ cozzle browser select <target> <value|label>
 cozzle browser check <target> | uncheck <target>
 cozzle browser drag <from> <to>
 cozzle browser upload <file-input> <file>...  # non-inputs get a drop; 25 MB total
-cozzle browser scroll [up|down|top|bottom|<target>]  # default down; returns y, height, atBottom
+cozzle browser scroll [up|down|top|bottom|<target>]  # default down; text:<words> also finds plain text; returns y, height, atBottom
 cozzle browser wait <target|text:...>     # until shown; all waits return url and title
 cozzle browser wait --gone <target>
 cozzle browser wait --url <pattern>       # with *: full glob match (*/done); without: substring
 cozzle browser wait --network-idle        # loaded and no fetch/XHR for 0.5 s
+cozzle browser wait --stable              # same, and text and elements unchanged for 0.5 s; a page that never rests times out
 cozzle browser ask "<what the user must do>" [--until <target> | --url <pattern> | --gone <target>] [--timeout 600000]  # bar above the page, tab mark, notification; result met|done (0), skipped (1), timeout (2)
 cozzle browser ask --tab <id> --done | --cancel  # end that tab's pending ask yourself (the user answered in the chat)
 cozzle browser dialog [list]              # open dialog and history
@@ -245,7 +255,7 @@ cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label <text>]
 cozzle browser draw text <x> <y> <text>   # any draw: --color '#FF2D55'; document CSS pixels; returns mark (number)
 cozzle browser draw <shape...> --ask "<question>" [--choices "A|B|C"] [--timeout 600000]  # no --label; waits for the user; result answered (0), cancelled|removed|left|cleared (1), timeout (2)
 cozzle browser draw clear [<mark>]        # all marks, or one
-cozzle browser console [--clear] | network [--clear]   # console and JS errors | fetch/XHR (method, url, status, ms)
+cozzle browser console [--errors] [--summary] [--clear] | network [--failed] [--summary] [--clear]   # console and JS errors | fetch/XHR (method, url, status, ms); --summary: counts, most frequent, failed, slowest
 cozzle browser tools                      # WebMCP tools of the page: name, title, description, inputSchema, annotations, frame, origin
 cozzle browser call <tool> [json-object] [--max 65536]  # run a WebMCP tool; returns content (or value); longer results: truncated + full-result file path; waits up to --timeout, cancels after
 cozzle browser eval <js>                  # value as JSON

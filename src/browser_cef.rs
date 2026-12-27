@@ -462,7 +462,7 @@ impl CefPage {
     /// Puts every page script in place, then loads the waiting address. A document that started
     /// without them would lack the passkey gate, so nothing is loaded before the engine answered.
     fn set_up(&self) {
-        let runtime = include_str!("browser_runtime.js").replace("__SECRET_FIELD__", include_str!("secret_field.js"));
+        let runtime = crate::page_reader::runtime();
         let private = super::private_script(super::WORLD_POST);
         let worlds =
             crate::browser_devtools::install(self, &self.0.contexts, &private, include_str!("login_capture.js"));

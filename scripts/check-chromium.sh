@@ -93,6 +93,15 @@ commands() {
   row hover hover '#count'
   row text text '#top'
   row html html '#top'
+  row markdown markdown
+  row markdown-refs markdown --refs --links list
+  row find find 'Second'
+  row extract-links extract links
+  row extract-meta extract meta
+  row changes-first changes
+  row changes changes
+  row wait-stable wait --stable
+  row console-summary console --summary
   row console console
   row network network
   row cookies cookies

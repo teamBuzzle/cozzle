@@ -99,6 +99,10 @@ mod remote;
 #[path = "../cli_usage.rs"]
 #[allow(dead_code)]
 mod cli_usage;
+
+#[path = "../cli_read.rs"]
+mod cli_read;
+
 #[path = "../ssh_askpass.rs"]
 mod ssh_askpass;
 
@@ -312,6 +316,19 @@ fn main() -> ExitCode {
                     || args.get(2).map(String::as_str) == Some("edit") && args.iter().any(|a| a == "--password-stdin")) =>
         {
             request_with_secret(&addr, &token, &args)
+        }
+        Some("browser") if args.get(1).map(String::as_str) == Some("read") => {
+            let pages = cli_read::run(&cli_usage::Args::parse(&args), |line| call_app(&addr, &token, line, None));
+            match pages {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("cozzle: {error}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         // Without a secret option the request goes as it is: an SSH agent or a key needs none.
         Some("ssh") if args.iter().any(|a| a.starts_with("--pass")) => {

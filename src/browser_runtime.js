@@ -601,8 +601,10 @@
       new (viewOf(el).KeyboardEvent)(type, { key, code: codeOf(key), keyCode, which: keyCode, charCode: type === "keypress" ? key.charCodeAt(0) : 0, shiftKey, bubbles: true, cancelable: true, composed: true, ...mods })
     );
   };
+  const reader = (__PAGE_READER__)({ frames, find, missing, viewOf, visible, onScreen, clean, nameOf, roleOf, refOf, secretField, idle: (quiet) => api.idle(quiet) });
   // Fixed, so a page script cannot swap it by accident. The app still treats every answer as page data.
   const api = {
+    ...reader,
     logs: (clear) => {
       const out = logs.slice();
       if (clear) logs.length = 0;
@@ -617,13 +619,17 @@
     // 지금 화면에 보이는 요소를 먼저 담고, 남은 자리에 스크롤해야 보이는 요소(offscreen)를 담는다.
     // `hideValues`: 로그인 정보를 채운 문서라 입력 칸 값을 하나도 내보내지 않는다(앱이 정한다).
     // `savedLogins`: 이 사이트에 저장한 로그인 수(앱이 센다). 끝에 쓸 수 있는 길을 알려 준다.
-    snapshot: (limit = 300, hideValues = false, savedLogins = 0) => {
+    // `within`: only elements inside this target. `inView`: only elements on the screen now.
+    snapshot: (limit = 300, hideValues = false, savedLogins = 0, within = null, inView = false) => {
       const { docs, blocked } = frames();
+      const scope = within ? find(within) : null;
+      if (within && !scope) return missing(within);
+      const wanted = (el) => (!scope || scope.contains(el)) && (!inView || onScreen(el));
       const shown = [];
       const below = [];
       for (const [frame, doc] of docs.entries()) {
         for (const el of doc.querySelectorAll(INTERACTIVE)) {
-          if (!visible(el)) continue;
+          if (!wanted(el) || !visible(el)) continue;
           (onScreen(el) ? shown : below).push([frame, el]);
         }
       }
@@ -651,7 +657,7 @@
       });
       const headings = docs
         .flatMap((doc) => [...doc.querySelectorAll("h1,h2,h3")])
-        .filter(visible)
+        .filter((el) => wanted(el) && visible(el))
         .slice(0, 30)
         .map((h) => h.tagName.toLowerCase() + " " + clean(h.innerText).slice(0, 80));
       const out = { url: location.href, title: document.title, scroll: `${Math.round(scrollY)}/${document.documentElement.scrollHeight}`, headings, elements };
@@ -849,7 +855,8 @@
       else if (where === "up") window.scrollBy(0, -window.innerHeight * 0.8);
       else if (where === "down") window.scrollBy(0, window.innerHeight * 0.8);
       else {
-        const el = find(where);
+        // Text that is no control's name is looked for in the page's own text.
+        const el = find(where) || (where.startsWith("text:") && reader.locate(where.slice(5)));
         if (!el) return missing(where);
         el.scrollIntoView({ block: "center" });
       }
