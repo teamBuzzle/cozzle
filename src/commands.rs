@@ -348,7 +348,7 @@ fn interpret(text: &str) -> Result<Value, String> {
 }
 
 /// `window.__cozzle.이름(인자…)`를 부르는 스크립트.
-fn runtime_call(name: &str, args: &[Value]) -> String {
+pub(super) fn runtime_call(name: &str, args: &[Value]) -> String {
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     format!(
         "(window.__cozzle ? window.__cozzle.{name}({}) : {{ok:false,error:'cozzle 런타임이 없는 페이지입니다(about: 등)'}})",
@@ -357,8 +357,8 @@ fn runtime_call(name: &str, args: &[Value]) -> String {
 }
 
 /// `browser draw` 인자를 런타임의 도형 설명으로 바꾼다.
-fn draw_spec(args: &Args) -> Result<Value, String> {
-    const USAGE: &str = "draw <rect|ellipse|highlight> <x> <y> <w> <h> | draw <box|highlight> <ref|css> | draw <arrow|line> <x1> <y1> <x2> <y2> | draw text <x> <y> <글자> | draw clear  [--color #f00] [--label 글자]";
+pub(super) fn draw_spec(args: &Args) -> Result<Value, String> {
+    const USAGE: &str = "draw <rect|ellipse|highlight> <x> <y> <w> <h> | draw <box|highlight> <ref|css> | draw <arrow|line> <x1> <y1> <x2> <y2> | draw text <x> <y> <글자> | draw clear [<mark>]  [--color #f00] [--label 글자 | --ask \"<question>\" [--choices \"A|B\"]]";
     let shape = args.word(2).ok_or(USAGE)?;
     let number = |i: usize| -> Result<f64, String> {
         args.word(i)
@@ -367,7 +367,11 @@ fn draw_spec(args: &Args) -> Result<Value, String> {
     };
     let mut spec = json!({ "shape": shape });
     match shape {
-        "clear" => {}
+        "clear" => {
+            if let Some(mark) = args.word(3) {
+                spec["mark"] = json!(mark.parse::<u64>().map_err(|_| USAGE)?);
+            }
+        }
         "rect" | "ellipse" | "highlight" | "box"
             if args.word(3).is_some_and(|w| w.parse::<f64>().is_err()) =>
         {
@@ -558,7 +562,11 @@ impl CozzleApp {
                 // A caller that only names its tab could name one whose project asks for less.
                 let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
                 let proved = self.caller_id(me.or(caller.filter(|_| lost_key)));
-                self.browser_command(&args, caller, proved, confirm, reply.clone(), None, window, cx)
+                let reply = self.reply_with_removed_marks(args.word(1), proved, reply.clone(), cx);
+                match self.browser_command(&args, caller, proved, confirm, reply, None, window, cx) {
+                    Answer::Now(result) => Answer::Now(self.with_removed_marks(args.word(1), proved, result, cx)),
+                    later => later,
+                }
             }
             Some("open") => Answer::Now(match args.word(1) {
                 Some(file) => {
@@ -2074,24 +2082,7 @@ impl CozzleApp {
                 cx,
             ),
             "perf" => eval(call("perf", &[]), self, cx),
-            "draw" => match draw_spec(args) {
-                Ok(mut spec) => {
-                    // A drawing on a tab out of view waits unpainted until the tab is seen.
-                    spec["hidden"] = json!(!browser.read(cx).shown());
-                    // The tab keeps what the page drew, to draw it again after a reload or restart.
-                    let js = call("draw", std::slice::from_ref(&spec));
-                    let tab = browser.clone();
-                    let answer = browser.read(cx).eval(&js, cx);
-                    self.answer_then(&browser, answer, timeout, 0, reply.clone(), cx, move |result, _, cx| {
-                        if let Ok(answer) = &result {
-                            tab.update(cx, |b, cx| b.note_drawing(&spec, answer, cx));
-                        }
-                        result
-                    });
-                    Answer::Later
-                }
-                Err(error) => Answer::Now(Err(error)),
-            },
+            "draw" => self.draw_command(args, &browser, tab_id, proved, timeout, reply, cx),
             "wait" => {
                 let target = args.word(2).map(|_| args.rest(2));
                 let Some(js) = wait_condition(args, target) else {
@@ -2128,7 +2119,7 @@ impl CozzleApp {
 
     /// Waits for the answer of a script that was sent, then `settle` ms more, and replies with what `then` makes of it.
     #[allow(clippy::too_many_arguments)]
-    fn answer_then(
+    pub(super) fn answer_then(
         &self,
         browser: &Entity<Browser>,
         answer: smol::channel::Receiver<String>,
@@ -3176,13 +3167,13 @@ fn closed_answer() -> Value {
 }
 
 /// Whether `answer_or_dialog` gave a reason the page cannot answer instead of its answer.
-fn is_interruption(value: &Value) -> bool {
+pub(super) fn is_interruption(value: &Value) -> bool {
     value.get("dialog").is_some() || *value == closed_answer()
 }
 
 /// 웹뷰 스크립트 답을 기다린다. 스크립트가 띄운 대화상자는 답할 때까지 스크립트를 멈추므로,
 /// 그동안 기다리지 않고 대화상자를 알려 준다. `webview`는 `Browser::webview_ptr`(macOS 밖에서는 쓰지 않는다).
-async fn answer_or_dialog(
+pub(super) async fn answer_or_dialog(
     answer: smol::channel::Receiver<String>,
     timeout: u64,
     webview: usize,

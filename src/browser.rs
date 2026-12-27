@@ -32,6 +32,8 @@ pub use browser_cef::spare_layers as spare_chromium_layers;
 #[cfg(any(not(target_os = "macos"), test))]
 #[path = "browser_loads.rs"]
 mod loads;
+#[path = "browser_marks.rs"]
+mod page_marks;
 #[path = "browser_tools.rs"]
 mod page_tools;
 
@@ -1152,6 +1154,7 @@ pub struct Browser {
     passkey_notice: Option<PasskeyBlock>,
     /// WebMCP tools of the page, for the address bar badge.
     page_tools: page_tools::PageTools,
+    page_marks: page_marks::PageMarks,
     /// Agent login requests waiting for the user, oldest first; the card shows the first.
     login_asks: LoginAsks,
     /// 페이지 대화상자 카드에 키 입력을 받는 자리.
@@ -2085,6 +2088,7 @@ impl Browser {
                         }
                         Notice::PageEnded => {
                             this.page_ended = true;
+                            this.leave_question(true, cx);
                             this.page_tools.new_document();
                             if this.shown {
                                 this.restore_lost_page(cx);
@@ -2229,6 +2233,7 @@ impl Browser {
             login_menu: false,
             passkey_notice: None,
             page_tools: page_tools::PageTools::new(cx.focus_handle()),
+            page_marks: page_marks::PageMarks::default(),
             login_asks: LoginAsks::default(),
             #[cfg(page_dialogs)]
             dialog_focus: cx.focus_handle(),
@@ -3282,37 +3287,46 @@ impl Browser {
     }
 
     /// Takes the drawings saved for `url` (a restored tab); they are drawn when that page loads.
-    pub fn restore_drawings(&mut self, url: &str, drawings: Vec<serde_json::Value>) {
+    pub fn restore_drawings(&mut self, url: &str, mut drawings: Vec<serde_json::Value>) {
+        self.page_marks.number(&mut drawings);
         self.drawn_at = url.to_owned();
         self.drawings = drawings;
     }
 
-    /// Notes a `browser draw` the page took, with the page's answer (see `saved_drawing`).
-    pub fn note_drawing(&mut self, spec: &serde_json::Value, answer: &serde_json::Value, cx: &App) {
-        if spec["shape"] == "clear" {
-            self.drawings.clear();
-            return;
-        }
+    /// Notes a `browser draw` of agent `by` that the page took, with the page's answer (see `saved_drawing`).
+    pub fn note_drawing(
+        &mut self,
+        spec: &serde_json::Value,
+        answer: &serde_json::Value,
+        by: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let url = self.url(cx);
         if !same_page(&url, &self.drawn_at) {
             self.drawings.clear();
             self.drawn_at = url;
         }
-        self.drawings.push(saved_drawing(spec, answer));
+        let mut drawing = saved_drawing(spec, answer);
+        drawing["by"] = by.into();
+        self.drawings.push(drawing);
+        self.follow_marks(cx);
+        cx.notify();
     }
 
     /// After the page moved: a new document of the same page gets its drawings again, and another
     /// page drops them (and clears the layer when the move stayed in the document).
-    fn sync_drawings(&mut self, new_document: bool, cx: &App) {
+    fn sync_drawings(&mut self, new_document: bool, cx: &mut Context<Self>) {
+        self.leave_question(new_document, cx);
         if self.drawings.is_empty() {
             return;
         }
         if same_page(&self.url(cx), &self.drawn_at) {
             if new_document {
-                let specs = serde_json::Value::Array(self.drawings.clone());
+                let specs = page_marks::for_page(&self.drawings);
                 // A new document thinks it is shown; a hidden tab tells it first, so it paints nothing yet.
                 let shown = drawings_shown_script(self.shown);
                 drop(self.eval(&format!("{shown}; window.__cozzle && window.__cozzle.redraw({specs})"), cx));
+                self.follow_marks(cx);
             }
             return;
         }
@@ -3701,6 +3715,7 @@ impl Browser {
     /// A tab whose page process ended while hidden reloads its page when shown.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
+            self.unsettle_question(cx);
             if shown {
                 // A login card that comes into view with the tab starts over.
                 self.login_asks.shown_at = Some(Instant::now());
@@ -3779,6 +3794,7 @@ impl Browser {
             "save_offer": self.sign_in.offer.as_ref().map(|o| o.origin.clone()),
             "save_offer_username": self.sign_in.offer.as_ref().map(|o| o.username.to_string()),
             "page_tools": self.page_tools.dump(),
+            "marks": self.marks_dump(cx),
             "address": self.address.read(cx).value().to_string(),
             "url": self.url(cx),
             "panel": self.is_panel,
@@ -4375,7 +4391,8 @@ impl Browser {
 }
 
 impl Render for Browser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_question_focus(window, cx);
         if self.is_panel {
             return self.render_panel(cx);
         }
@@ -4421,6 +4438,7 @@ impl Render for Browser {
         });
 
         let tools_badge = self.page_tools_badge(area_w, cx);
+        let marks_button = self.marks_button(cx);
 
         div()
             .track_focus(&self.focus)
@@ -4553,6 +4571,7 @@ impl Render for Browser {
                                 .child(div().flex_none().mx_auto().children(device_choices)),
                         )
                     })
+                    .children(marks_button)
                     .when(cfg!(script_world), |bar| {
                         bar.child(
                             button(
@@ -4601,6 +4620,8 @@ impl Browser {
             dialog.map(IntoElement::into_any_element),
             self.design_view(cx).map(IntoElement::into_any_element),
             self.page_tools_list(cx).map(IntoElement::into_any_element),
+            self.question_bar(),
+            self.marks_list(cx),
         ];
         bars.into_iter().flatten().collect()
     }
@@ -4669,17 +4690,18 @@ impl Browser {
     fn page_area(&mut self, cx: &mut Context<Self>) -> Div {
         // 기기 크기면 페이지 칸 안에 맞춰 줄이고 가운데 둔다.
         let (area_w, area_h) = self.area.get();
-        let frame = match self.device.size() {
+        let (frame, size) = match self.device.size() {
             Some(device) if area_w > 0. => {
                 let (scale, w, h) = fit(device, (area_w, area_h));
                 self.apply_zoom(scale as f64 * self.base_zoom, cx);
-                self.page_frame().w(px(w)).h(px(h))
+                (self.page_frame().w(px(w)).h(px(h)), (w, h))
             }
             _ => {
                 self.apply_zoom(self.base_zoom, cx);
-                self.page_frame().size_full()
+                (self.page_frame().size_full(), (area_w, area_h))
             }
         };
+        let frame = frame.children(self.marks_above(size, cx));
         // A hitbox cursor never shows here: GPUI's window composition hides every hitbox under
         // the native page from hover, so the app would fall back to an arrow. Ask for the page's
         // cursor window-wide while the mouse is on the page, and redraw when it moves on or off.
@@ -4781,6 +4803,7 @@ impl Browser {
             .border_color(theme::border())
             // Cut at the start, so the part that names the site always shows.
             .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_ellipsis_start().child(origin))
+            .children(self.marks_button(cx))
             .child(
                 toolbar_button("popup-as-tab", "external-link", tr("browser.popup.as_tab"), None)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PopupEvent::OpenAsTab))),
@@ -4807,6 +4830,7 @@ impl Browser {
     pub fn set_panel(&mut self, panel: Option<WeakEntity<Browser>>, cx: &mut Context<Self>) {
         if self.panel != panel {
             self.panel = panel;
+            self.unsettle_question(cx);
             #[cfg(target_os = "windows")]
             self.hide_behind_panel(cx);
             cx.notify();
@@ -7868,6 +7892,11 @@ mod tests {
         node_test("draw_labels.js");
         let js = include_str!("browser_runtime.js");
         assert!(js.contains("placeLabel(w, h, natural, label.view, taken.filter((r) => r !== box))"));
+    }
+
+    #[test]
+    fn marks_are_removed_one_by_one_and_say_where_they_are() {
+        node_test("draw_marks.js");
     }
 
     /// A failed Save or Never keeps the bar and shows why; one that worked closes it.

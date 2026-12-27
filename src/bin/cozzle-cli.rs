@@ -593,10 +593,11 @@ fn call_app(
 const ASK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
 const ASK_RECONNECT_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A `browser ask` that waits for the user (not `--done`/`--cancel`).
+/// A `browser ask` that waits for the user (not `--done`/`--cancel`), or a mark that asks (`browser draw --ask`).
 fn is_waiting_ask(args: &[String]) -> bool {
     let ends_one = args.iter().any(|a| a == "--done" || a == "--cancel");
-    args.get(..2) == Some(&["browser".to_owned(), "ask".to_owned()]) && !ends_one
+    let is = |op: &str| args.first().is_some_and(|a| a == "browser") && args.get(1).is_some_and(|a| a == op);
+    (is("ask") && !ends_one) || (is("draw") && args.iter().any(|a| a == "--ask"))
 }
 
 /// A `browser ask` waits minutes for the user. When the app restarts meanwhile (an update), the
@@ -851,7 +852,7 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
 fn exit_code(args: &[String], value: &Value) -> u8 {
     let is_ask = args.first().map(String::as_str) == Some("browser") && value.get("request").is_some();
     match value["result"].as_str() {
-        Some("skipped" | "cancelled") if is_ask => 1,
+        Some("skipped" | "cancelled" | "removed" | "left" | "cleared") if is_ask => 1,
         Some("timeout") if is_ask => 2,
         _ => 0,
     }
@@ -2271,6 +2272,11 @@ mod tests {
         assert_eq!(exit_code(&ask, &answer("met")), 0);
         assert_eq!(exit_code(&ask, &answer("skipped")), 1);
         assert_eq!(exit_code(&ask, &answer("timeout")), 2);
+        let mark = args(&["browser", "draw", "box", "e1", "--ask", "Here?"]);
+        assert!(is_waiting_ask(&mark) && !is_waiting_ask(&args(&["browser", "draw", "box", "e1"])));
+        for (result, code) in [("answered", 0), ("cancelled", 1), ("removed", 1), ("left", 1), ("cleared", 1), ("timeout", 2)] {
+            assert_eq!(exit_code(&mark, &answer(result)), code, "{result}");
+        }
         // Another command's `result` keeps the plain success code.
         let login = args(&["browser", "login", "--submit"]);
         assert_eq!(exit_code(&login, &json!({ "result": "timeout" })), 0);

@@ -406,6 +406,13 @@
     }
     return out;
   };
+  // The visible rectangle of a drawing; a line has the one of its end, where an arrow points.
+  const areaOf = (drawing) => {
+    const s = resolve(drawing);
+    if (!s) return null;
+    if (s.box) return s.box;
+    return s.line ? { x: s.line.x2, y: s.line.y2, w: 0, h: 0 } : { x: s.label.x, y: s.label.y, w: 0, h: 0 };
+  };
   const paint = () => {
     let svg = document.getElementById("__cozzle_draw");
     if (!drawings.length || !tabShown) {
@@ -887,7 +894,8 @@
     draw: (spec) => {
       if (spec.hidden !== undefined) tabShown = !spec.hidden;
       if (spec.shape === "clear") {
-        drawings.length = 0;
+        const kept = spec.mark ? drawings.filter((d) => d.spec.mark !== spec.mark) : [];
+        drawings.splice(0, drawings.length, ...kept);
         paint();
         return { ok: true, cleared: true };
       }
@@ -899,7 +907,7 @@
       }
       drawings.push({ spec, el });
       startDrawing();
-      const out = { ok: true, shape: spec.shape, count: drawings.length, shown: tabShown };
+      const out = { ok: true, shape: spec.shape, count: drawings.length, shown: tabShown, at: areaOf(drawings[drawings.length - 1]) };
       // The app saves these to draw the shape again after a reload: refs do not survive one.
       if (el) {
         const r = screenBox(el);
@@ -917,6 +925,8 @@
       startDrawing();
       return { ok: true, count: drawings.length, shown: tabShown };
     },
+    // Where the marks are, for the app's own controls to remove them (browser_marks.rs).
+    marks: () => drawings.filter((d) => d.spec.mark).map((d) => ({ mark: d.spec.mark, ...areaOf(d) })).filter((m) => m.x !== undefined),
     // The app calls this when the tab is shown or hidden (Browser::set_shown).
     shown: (on) => {
       tabShown = !!on;

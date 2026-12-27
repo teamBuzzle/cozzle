@@ -188,6 +188,8 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
             let safe = SAFE_FLAGS.contains(&name);
             match value {
                 Some(v) => out.push(format!("--{name}={}", if safe { v } else { REDACTED })),
+                // A sentence after `--` is text, not an option.
+                None if a.contains(char::is_whitespace) => out.push(REDACTED.to_owned()),
                 None => {
                     out.push(a.clone());
                     // A following non-flag word is this flag's value (or, for a switch, a

@@ -79,6 +79,7 @@ Tout tourne sur votre ordinateur. L'app cozzle fonctionne en local, et les agent
       <p>Votre agent vous montre ce dont il parle, directement sur la page. Il dessine des cadres, des flèches et des étiquettes dans l'onglet de navigateur que vous regardez : plus besoin de deviner de quel bouton il s'agit.</p>
       <ul>
         <li>Pour expliquer un bug, commenter un design ou faire une revue : la marque est posée sur l'élément lui-même, avec une explication d'une ligne.</li>
+        <li>Répondez directement sur le repère. Votre agent peut y demander « ce bouton ou l'autre ? », et vous pouvez supprimer les repères inutiles.</li>
         <li>Les marques suivent le défilement de la page et ne bloquent jamais vos clics.</li>
         <li>Elles restent après un rechargement ou un redémarrage, jusqu'à ce que l'onglet change d'adresse ou que l'agent les efface.</li>
       </ul>

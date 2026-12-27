@@ -4,12 +4,18 @@
 //! condition, the user answers on the banner, the tab closes or time runs out.
 //!
 //! The banner is app UI above the web view, never injected into the page, and takes no keyboard focus.
+//!
+//! `cozzle browser draw --ask` waits the same way for the answer to a question on a mark (`marks`).
 
-use super::commands::{Poll, poll};
+use super::commands::{
+    Answer, Args, Poll, answer_or_dialog, draw_spec, is_interruption, poll, runtime_call, webview_key,
+};
 use super::*;
+use crate::ipc::Reply;
+use crate::marks::{MAX_LABEL, Question};
 use crate::notify::Target;
 use crate::settings::NotifyKind;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 /// How long `browser ask` waits without `--timeout`: enough to find a phone for a second factor.
@@ -309,9 +315,15 @@ impl CozzleApp {
         )
     }
 
+    /// What an agent asks of the user in browser tab `tab`: something to do there, or a question on a mark.
+    pub(super) fn asked_of_user(&self, tab: usize) -> Option<&str> {
+        let ask = self.browser_asks.get(&tab).map(|ask| &ask.text);
+        ask.or_else(|| self.mark_asks.get(&tab)).map(String::as_str)
+    }
+
     /// The sidebar row label next to the tab's hand icon.
     pub(super) fn browser_ask_badge(&self, tab: usize) -> Option<AnyElement> {
-        let text = self.browser_asks.get(&tab)?.text.clone();
+        let text = self.asked_of_user(tab)?.to_owned();
         Some(
             div()
                 .id(("browser-ask", tab))
@@ -328,7 +340,7 @@ impl CozzleApp {
     /// its tooltip. An icon, not a dot (`.claude/rules/status-dots.md` §3.2: an icon is no noisier
     /// here), and the tab's unread count already says a notification came.
     pub(super) fn browser_ask_icon(&self, tab: usize, size: f32) -> Option<AnyElement> {
-        let text = self.browser_asks.get(&tab)?.text.clone();
+        let text = self.asked_of_user(tab)?.to_owned();
         Some(
             div()
                 .id(("browser-ask-icon", tab))
@@ -339,6 +351,233 @@ impl CozzleApp {
                 .into_any_element(),
         )
     }
+}
+
+/// How long a page has to draw a mark before its question opens.
+const DRAW_TIMEOUT_MS: u64 = 15_000;
+/// Browser commands whose answer is a value of the page, which must arrive as it is.
+const ANSWERS_WITH_VALUE: &[&str] = &["eval", "call"];
+
+/// The question of a `browser draw`, once its texts are within the limits.
+fn mark_question(args: &Args) -> Result<Option<Question>, String> {
+    let is_long = |text: &str| text.chars().count() > MAX_LABEL;
+    let label = args.flags.get("--label");
+    let has_text = args.word(2) == Some("text");
+    if label.is_some_and(|label| is_long(label)) || (has_text && is_long(&args.rest(5))) {
+        return Err(format!("a mark takes up to {MAX_LABEL} characters of text"));
+    }
+    let choices = args.flags.get("--choices").map(String::as_str);
+    match args.flags.get("--ask") {
+        Some(_) if args.word(2) == Some("clear") => Err("draw clear takes no --ask".into()),
+        Some(_) if label.is_some() || has_text => {
+            Err("a mark with --ask takes no other text: the question is its text".into())
+        }
+        Some(text) => Question::parse(text, choices).map(Some),
+        None if choices.is_some() => Err("--choices needs --ask \"<question>\"".into()),
+        None => Ok(None),
+    }
+}
+
+/// `cozzle browser draw`, and what its agent hears of the marks the user removed.
+impl CozzleApp {
+    /// `proved` is the tab the command proved to come from.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_command(
+        &mut self,
+        args: &Args,
+        browser: &Entity<Browser>,
+        tab: usize,
+        proved: Option<usize>,
+        timeout: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let parsed = draw_spec(args).and_then(|spec| Ok((spec, mark_question(args)?)));
+        let (mut spec, question) = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        if spec["shape"] == "clear" {
+            return match browser.update(cx, |b, cx| b.clear_marks(spec["mark"].as_u64(), cx)) {
+                Ok(answer) => {
+                    self.answer_then(browser, answer, timeout, 0, reply, cx, |result, _, _| result);
+                    Answer::Later
+                }
+                Err(error) => Answer::Now(Err(error)),
+            };
+        }
+        let mark = match browser.update(cx, |b, cx| b.next_mark(question.is_some(), cx)) {
+            Ok(mark) => mark,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        spec["mark"] = json!(mark);
+        // A drawing on a tab out of view waits unpainted until the tab is seen.
+        spec["hidden"] = json!(!browser.read(cx).shown());
+        let drawn = browser.read(cx).eval(&runtime_call("draw", std::slice::from_ref(&spec)), cx);
+        let Some(question) = question else {
+            // The tab keeps what the page drew, to draw it again after a reload or restart.
+            let page = browser.clone();
+            self.answer_then(browser, drawn, timeout, 0, reply, cx, move |result, _, cx| {
+                let mut answer = result?;
+                if is_interruption(&answer) {
+                    return Ok(answer);
+                }
+                page.update(cx, |b, cx| b.note_drawing(&spec, &answer, proved, cx));
+                if let Some(answer) = answer.as_object_mut() {
+                    answer.remove("at");
+                    answer.insert("mark".into(), json!(mark));
+                }
+                Ok(answer)
+            });
+            return Answer::Later;
+        };
+        let (browser, webview) = (browser.clone(), webview_key(browser, cx));
+        let timeout = Duration::from_millis(args.number("--timeout", ASK_TIMEOUT_MS));
+        cx.spawn(async move |this, cx| match answer_or_dialog(drawn, DRAW_TIMEOUT_MS, webview, cx).await {
+            Ok(drawn) if !is_interruption(&drawn) => {
+                this.update(cx, |this, cx| {
+                    this.ask_on_mark((browser, tab), mark, question, &drawn, proved, timeout, reply, cx);
+                })
+                .ok();
+            }
+            other => {
+                reply.try_send(other).ok();
+            }
+        })
+        .detach();
+        Answer::Later
+    }
+
+    /// Opens the question on `mark` and stays with it until it ends.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_on_mark(
+        &mut self,
+        (browser, tab): (Entity<Browser>, usize),
+        mark: u64,
+        question: Question,
+        drawn: &Value,
+        proved: Option<usize>,
+        timeout: Duration,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) {
+        let (who, text) = (self.mark_asker(proved, cx), question.text.clone());
+        let asker = (self.agent_actor(proved, cx), proved);
+        let opened = browser.update(cx, |b, cx| {
+            b.ask_on_mark(mark, question, who.clone(), asker, drawn, reply, cx);
+            b.still_asks(mark, true, false, cx)
+        });
+        if !opened {
+            return;
+        }
+        let title = tr_args("browser.ask.title", &[("name", &who)]);
+        let alert = self.alert_seq;
+        self.alert_full(Some(Target::Tab(tab)), title, text.clone(), false, None, NotifyKind::NeedsInput);
+        self.mark_asks.insert(tab, text);
+        cx.notify();
+        let started = std::time::Instant::now();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ASK_POLL).await;
+                let waits = this.update(cx, |this, cx| {
+                    let is_open = this.find_tab(tab).is_some();
+                    let timed_out = started.elapsed() >= timeout;
+                    let waits = browser.update(cx, |b, cx| b.still_asks(mark, is_open, timed_out, cx));
+                    if !waits {
+                        this.mark_asks.remove(&tab);
+                        this.alerts.retain(|a| a.id != alert);
+                        cx.notify();
+                    }
+                    waits
+                });
+                if !matches!(waits, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The agent and its tab as the card names them. An agent can rename its tab, so the program comes first.
+    fn mark_asker(&self, tab: Option<usize>, cx: &App) -> String {
+        const TAB_NAME: usize = 30;
+        let agent = self.asker(tab, cx);
+        let name = tab.map(|id| one_line(&self.alert_source(id, cx), TAB_NAME)).unwrap_or_default();
+        if name.is_empty() || name == agent { agent } else { format!("{agent} (\u{201c}{name}\u{201d})") }
+    }
+
+    /// Who the audit log names for a command that proved to come from `tab`.
+    fn agent_actor(&self, tab: Option<usize>, cx: &App) -> Value {
+        let Some((w, t)) = tab.and_then(|id| self.find_tab(id)) else {
+            return json!({ "kind": "unknown" });
+        };
+        let terminal = self.workspaces[w].tabs[t].terminal.as_ref();
+        crate::audit::actor(terminal.and_then(|term| Self::terminal_cli(term, cx)).map(|cli| cli.id))
+    }
+
+    fn pages_with_marks_of(&self, by: Option<usize>, cx: &App) -> Vec<Entity<Browser>> {
+        let pages = self.workspaces.iter().flat_map(|ws| &ws.tabs).filter_map(|tab| tab.browser.as_ref());
+        pages.filter(|page| page.read(cx).has_marks_of(by)).cloned().collect()
+    }
+
+    /// Adds the marks of agent `by` that the user removed to the answer of its command `op`, once.
+    pub(super) fn with_removed_marks(
+        &mut self,
+        op: Option<&str>,
+        by: Option<usize>,
+        result: Result<Value, String>,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        if !takes_removed_marks(op, &result) {
+            return result;
+        }
+        let pages = self.pages_with_marks_of(by, cx);
+        let removed = pages.iter().flat_map(|page| page.update(cx, |b, _| b.take_removed_marks(by)));
+        add_removed_marks(result, removed.collect())
+    }
+
+    /// A reply that passes a later answer on through `with_removed_marks`. It closes when `reply` does.
+    pub(super) fn reply_with_removed_marks(
+        &self,
+        op: Option<&str>,
+        by: Option<usize>,
+        reply: Reply,
+        cx: &mut Context<Self>,
+    ) -> Reply {
+        if self.pages_with_marks_of(by, cx).is_empty() {
+            return reply;
+        }
+        let (through, answer) = smol::channel::bounded(1);
+        let op = op.map(str::to_owned);
+        cx.spawn(async move |this, cx| {
+            let answer = smol::future::or(async { answer.recv().await.ok() }, async {
+                reply.closed().await;
+                None
+            });
+            let Some(result) = answer.await else { return };
+            let result = this
+                .update(cx, |this, cx| this.with_removed_marks(op.as_deref(), by, result, cx))
+                .unwrap_or_else(|_| Err("cozzle closed".into()));
+            reply.try_send(result).ok();
+        })
+        .detach();
+        through
+    }
+}
+
+/// Whether an answer has room for `removedMarks`. In another one the note waits for the next command.
+fn takes_removed_marks(op: Option<&str>, result: &Result<Value, String>) -> bool {
+    let is_value = op.is_some_and(|op| ANSWERS_WITH_VALUE.contains(&op));
+    !is_value && matches!(result, Ok(Value::Object(_)))
+}
+
+fn add_removed_marks(mut result: Result<Value, String>, removed: Vec<Value>) -> Result<Value, String> {
+    if !removed.is_empty()
+        && let Ok(Value::Object(answer)) = &mut result
+    {
+        answer.insert("removedMarks".into(), removed.into());
+    }
+    result
 }
 
 /// The icon of a tab that waits for the user, the same one an agent waiting for input gets.
@@ -454,6 +693,37 @@ mod tests {
         let answer = rx.try_recv().expect("answered").expect("not an error");
         assert_eq!(answer["result"], "timeout");
         assert!(!marked(&app, cx, tab));
+    }
+
+    #[test]
+    fn draw_options_that_do_not_fit_together_are_refused() {
+        let question = |line: &[&str]| {
+            super::mark_question(&super::Args::parse(&line.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()))
+        };
+        let draw = ["browser", "draw", "box", "e1"];
+        let with = |more: &[&str]| question(&[&draw[..], more].concat());
+        assert_eq!(with(&["--label", "here"]), Ok(None));
+        assert_eq!(with(&["--ask", "Which?", "--choices", "A|B"]).unwrap().unwrap().choices, ["A", "B"]);
+        assert!(with(&["--choices", "A|B"]).is_err());
+        assert!(with(&["--ask", "Which?", "--label", "here"]).is_err());
+        assert!(with(&["--ask", "Your password?"]).is_err());
+        assert!(with(&["--label", &"a".repeat(201)]).is_err());
+        assert!(question(&["browser", "draw", "text", "1", "2", "hi", "--ask", "Which?"]).is_err());
+        assert!(question(&["browser", "draw", "clear", "--ask", "Which?"]).is_err());
+    }
+
+    /// A page's own value stays as it is, and the note then waits for the next answer.
+    #[test]
+    fn removed_marks_go_into_answers_that_have_room() {
+        use super::{Value, add_removed_marks, json, takes_removed_marks};
+        assert!(takes_removed_marks(Some("snapshot"), &Ok(json!({}))));
+        assert!(!takes_removed_marks(Some("eval"), &Ok(json!({}))));
+        assert!(!takes_removed_marks(Some("tabs"), &Ok(json!([]))));
+        assert!(!takes_removed_marks(Some("click"), &Err("no".into())));
+        let removed = vec![json!({ "mark": 3, "label": "here" })];
+        let answer = add_removed_marks(Ok(json!({ "ok": true })), removed).unwrap();
+        assert_eq!(answer, json!({ "ok": true, "removedMarks": [{ "mark": 3, "label": "here" }] }));
+        assert_eq!(add_removed_marks(Ok(Value::Null), Vec::new()), Ok(Value::Null));
     }
 
     #[test]

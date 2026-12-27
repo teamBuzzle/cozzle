@@ -201,6 +201,7 @@ One JSON object per line:
 | `fanout.start` | `agents`, `started` | **Try with Several Agents…** or `cozzle worktree new --agent` |
 | `editor.agent` | `action` (`fix`, `ask`), `agent`, `route` (`session`, `one-shot`), `file`, `lines` | **Fix with Agent** or **Ask Agent** sends code |
 | `diff.comments` | `file`, `comments` (count), `route` (`session`) | Diff comments are sent to an agent tab |
+| `mark.ask`, `mark.end` | `mark` (number), `result` (`answered`, `cancelled`, `removed`, `left`, `cleared`, `timeout`) | An agent asks on a mark it drew on a page, and the question ends. The question and the answer are never logged |
 | `github.send` | `what` (`checks` or `review`), `route` (`session`) | Failing checks or review comments are sent to an agent tab |
 | `github.create` | `draft`, `issue` | **Create PR** or `cozzle pr create` |
 | `github.merge` | `pr` | A pull request is merged from the Changes panel or with `cozzle pr merge` |

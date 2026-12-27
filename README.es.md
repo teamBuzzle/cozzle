@@ -79,6 +79,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <p>Tu agente te muestra a qué se refiere, directamente en la página. Dibuja recuadros, flechas y etiquetas en la pestaña del navegador que estás mirando, así no tienes que adivinar de qué botón habla.</p>
       <ul>
         <li>Sirve para explicar errores, comentar el diseño y hacer revisiones: la marca está sobre el propio elemento, con una explicación de una línea.</li>
+        <li>Responde en la propia marca. Tu agente puede preguntar ahí «¿este botón o el otro?», y tú puedes quitar las marcas que no necesites.</li>
         <li>Las marcas siguen el desplazamiento de la página y nunca bloquean tus clics.</li>
         <li>Se mantienen al recargar o reiniciar, hasta que la pestaña va a otra dirección o el agente las borra.</li>
       </ul>
