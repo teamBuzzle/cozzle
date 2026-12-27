@@ -230,7 +230,6 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser engine install", Asks),
         ("browser engine remove", Asks),
         ("browser open", Act),
-        // Never arrives here: the CLI sends it as `open`, `wait`, `markdown` and `tab close` (`cli_read`).
         ("browser read", Act),
         ("browser goto", Act),
         ("browser back", Act),

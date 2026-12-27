@@ -69,7 +69,7 @@ Workflow:
 3. Verify: after an action that changes the page, `wait` (element, URL or network), then check with `snapshot` or `text`. Report what you observed, not what you expect.
 - Refs die on navigation; on "ref not found", take a new `snapshot`. Re-rendering on the same page keeps them.
 - Reading: `markdown` shows headings, lists, tables, code, links, form fields in short (`filled`, never the value), open shadow trees and same-origin frames. Hidden text and cookie banners are left out; `left out` names them. Ends with `more`: rerun with the `--from` it gives. `--refs` marks links, buttons and fields as `{e5}`: act on them, also inside web components that `snapshot` does not list. `--links none` saves tokens.
-- One fact on a long page: `find <text>` (ref, heading above, words around), then `scroll <ref>`. Data: `extract tables|links|meta`. Several public pages: one `read <url> <url>...` instead of a tab each.
+- One fact on a long page: `find <text>` (ref, heading above, words around), then `scroll <ref>`. Data: `extract tables|links|meta`. Several pages: one `read --session reader <url> <url>...` instead of a tab each. Give `--session` for public pages: without it `read` opens them with the user's own sign-ins.
 - What did my action change: `changes` before (sets the baseline), act, `wait --stable`, `changes` after. A whole-page `markdown` without options sets the baseline too.
 - Errors: `console --summary` and `network --summary` first, then `--errors` or `--failed` for the rows.
 - Search: `open`, `fill` the box, `press Enter`, `wait --network-idle`, then `snapshot` (link hrefs) or `text`.
@@ -224,7 +224,7 @@ cozzle browser markdown [<target>] [--main] [--links inline|list|none] [--refs] 
 cozzle browser find <text> [--max 20]     # text on the page, any case: total; matches: ref, role, text around, heading above, href, offscreen
 cozzle browser extract tables|links|meta [<target>] [--max 200]  # tables as rows by column name; links once each, full address; meta: description, og:*, canonical, JSON-LD
 cozzle browser changes [--max 100]        # lines added and removed since last `changes` or plain `markdown` of this document; first: true: baseline set
-cozzle browser read <url>... [--main] [--links inline|list|none] [--max 8000] [--session <name>]  # up to 10 pages as Markdown, one after another in a tab it closes; exit 1 only when none could be read
+cozzle browser read <url>... [--session <name>] [--main] [--links inline|list|none] [--max 8000]  # --session: without the user's sign-ins; up to 10 pages as Markdown, one after another in a tab it closes; exit 1 only when none could be read
 cozzle browser click <target>             # target = ref | text:<label> | CSS; returns popup {tab, url, asked?} if a window opened, popupBlocked if refused
 cozzle browser hover <target>
 cozzle browser fill <target> <text>       # set a field's value at once

@@ -1,6 +1,8 @@
 // How agents read a page: `cozzle browser markdown|find|extract|changes` and `wait --stable`.
 // `page_reader::runtime` puts this function into browser_runtime.js, so both engines run the same code.
 // It only reads: no field value leaves the page (a field says `filled`), and nothing is sent anywhere.
+// It runs in the page's own world, so a hostile page can still answer what it likes: the limits, the cleaning and
+// the marks that hold are in page_reader.rs. Here they keep an honest page's answer right and the page responsive.
 ({ frames, find, missing, viewOf, visible, onScreen, clean, nameOf, roleOf, refOf, secretField, idle }) => {
   // A page of any size or shape must not hold up the app.
   const MAX_MS = 4000;
@@ -9,15 +11,19 @@
   const MAX_URL = 2000;
   const MAX_COLUMNS = 100;
   const MAX_TABLE_ROWS = 5000;
-  const SKIP = new Set("script,style,noscript,template,head,meta,link,title,object,embed,datalist,colgroup,param,source,track,rp".split(","));
+  const MAX_CELL = 2000;
+  const MAX_TABLE_TEXT = 500000;
+  const SKIP = new Set("script,style,noscript,template,head,meta,link,title,object,embed,datalist,colgroup,param,source,track,rp,annotation,annotation-xml".split(","));
   // A form field named `childNodes` hides the form's own property, so these come from the prototype.
   const getter = (name) => {
     const own = window.Node && Object.getOwnPropertyDescriptor(Node.prototype, name);
     return own ? (node) => own.get.call(node) : (node) => node[name];
   };
   const childNodes = getter("childNodes");
+  const typeOf = getter("nodeType");
+  const getAttribute = window.Element ? (el, name) => Element.prototype.getAttribute.call(el, name) : (el, name) => el.getAttribute(name);
   const tagOf = (el) => String(el.localName).toLowerCase();
-  const attr = (el, name) => el.getAttribute(name) || "";
+  const attr = (el, name) => getAttribute(el, name) || "";
 
   // ---- Walking what the user sees ----
 
@@ -26,10 +32,15 @@
     if (!b.cut && (++b.nodes > MAX_NODES || (b.nodes % 128 === 0 && Date.now() > b.end))) b.cut = true;
     return b.cut;
   };
+  // For steps that each cost a lot: asks the clock every time.
+  const late = (b) => {
+    if (Date.now() > b.end) b.cut = true;
+    return b.cut;
+  };
   // Children as drawn: an open shadow tree instead of the light one, and what a slot was given.
   const kids = (node) => {
     if (node.shadowRoot) return [...childNodes(node.shadowRoot)];
-    if (node.nodeType === 1 && tagOf(node) === "slot" && node.assignedNodes) {
+    if (typeOf(node) === 1 && tagOf(node) === "slot" && node.assignedNodes) {
       const given = node.assignedNodes({ flatten: true });
       if (given.length) return given;
     }
@@ -48,7 +59,7 @@
   const gone = (el, style, left) => {
     if (style.display === "none" || el.id === "__cozzle_draw") return true;
     if (style.opacity === "0") {
-      if (clean(el.textContent)) left.add("transparent text (some pages show it only after scrolling)");
+      if (clean(el.textContent)) left.add("transparent");
       return true;
     }
     // An open dialog marks the page behind it aria-hidden, so only small decoration goes.
@@ -61,10 +72,18 @@
       if ((isClipped || isOutside) && !el.querySelector("math")) return true;
     }
     if (isConsentBanner(el, style)) {
-      left.add("cookie banner (`cozzle browser snapshot` shows its buttons)");
+      left.add("cookies");
       return true;
     }
     return false;
+  };
+  // Text the user sees only as dots, or a code field built from an editable element. It says `filled`, never what.
+  // Real fields have dots too in some engines, and `control` speaks for them.
+  const isConcealed = (el, style) =>
+    !/^(input|select|textarea)$/.test(tagOf(el)) && ((style.webkitTextSecurity || "none") !== "none" || (el.isContentEditable && secretField(el)));
+  const concealed = (el) => {
+    const name = clean(attr(el, "aria-label") || attr(el, "placeholder") || attr(el, "title")).slice(0, 80).replace(/"/g, "'");
+    return `[hidden text "${name}"${clean(el.textContent) ? ", filled" : ""}]`;
   };
   const styleOf = (el) => viewOf(el).getComputedStyle(el);
   const isBlock = (style) => !/^(inline|contents|ruby)/.test(style.display);
@@ -123,7 +142,7 @@
   const inside = (el, out, c, depth, style) => {
     const mute = style && style.visibility !== "visible";
     for (const kid of kids(el)) {
-      if (kid.nodeType === 3 && mute) continue;
+      if (typeOf(kid) === 3 && mute) continue;
       walk(kid, out, c, depth + 1, style);
     }
   };
@@ -153,13 +172,14 @@
     };
     const go = (node, depth) => {
       if (spent(b) || depth > MAX_DEPTH) return;
-      if (node.nodeType === 3) return add(node.data);
-      if (node.nodeType !== 1) return;
+      if (typeOf(node) === 3) return add(node.data);
+      if (typeOf(node) !== 1) return;
       const tag = tagOf(node);
       if (tag === "br") return add("\n");
       if (SKIP.has(tag) || tag === "button") return;
       const style = styleOf(node);
-      if (style.display === "none" || style.visibility === "hidden") return;
+      if (style.visibility !== "visible" || gone(node, style, new Set())) return;
+      if (isConcealed(node, style)) return add(concealed(node));
       // Line numbers next to the code.
       if ((style.userSelect || style.webkitUserSelect) === "none" && /^[\s\d]*$/.test(node.textContent)) return;
       const block = isBlock(style);
@@ -187,6 +207,13 @@
     out.block(`${fence}${languageOf(el)}\n${text}\n${fence}`, true);
   };
 
+  // The visible text of an element without links or refs.
+  const plain = (node, c) => {
+    const out = writer(true);
+    walk(node, out, { ...c, links: "none", refs: false, inLink: true, naming: true }, 0, null);
+    return oneLine(out.join(true));
+  };
+
   // A form control in short. Values never show: a field only says that it is filled.
   const CONTROL_ROLES = /^(button|tab|switch|checkbox|radio|menuitem|menuitemcheckbox|menuitemradio|combobox|textbox|searchbox|slider|spinbutton)$/;
   const control = (el, c) => {
@@ -195,8 +222,12 @@
     if (type === "hidden") return "";
     const label = tag === "select" && !attr(el, "aria-label") && el.labels && el.labels[0];
     // The text of a label around a list holds every option too.
-    const around = label && label.contains(el) ? clean(label.textContent.replace(el.textContent, "")) : "";
-    const name = (around || nameOf(el)).slice(0, 80).replace(/"/g, "'");
+    const around = label && label.contains(el) ? kids(label).filter((kid) => !kid.contains(el)).map((kid) => plain(kid, c)).join(" ") : "";
+    const isField = /^(input|select|textarea)$/.test(tag);
+    const given = clean(attr(el, "aria-label") || attr(el, "title"));
+    // Not the text as the page holds it, which would name hidden and masked words.
+    const own = isField || attr(el, "aria-labelledby") ? nameOf(el) : given || plain(el, c) || clean(attr(el, "name"));
+    const name = clean(around || own).slice(0, 80).replace(/"/g, "'");
     const role = attr(el, "role");
     const said = (key) => attr(el, "aria-" + key) === "true";
     if (/^(checkbox|radio)$/.test(type) || /^(checkbox|radio|switch)$/.test(role)) {
@@ -224,7 +255,10 @@
     const rows = [];
     const down = [];
     let heads = 0;
+    let size = 0;
     for (const tr of [...table.rows].slice(0, MAX_TABLE_ROWS)) {
+      // Wide and tall cells repeat their text, so a small page can ask for a huge table.
+      if (size > MAX_TABLE_TEXT) c.b.cut = true;
       if (spent(c.b)) break;
       const style = styleOf(tr);
       if (gone(tr, style, c.left)) continue;
@@ -240,7 +274,7 @@
         const cellStyle = styleOf(cell);
         if (cellStyle.display === "none") continue;
         place();
-        const text = flat(cell, c, depth + 1, cellStyle);
+        const text = isConcealed(cell, cellStyle) ? concealed(cell) : flat(cell, c, depth + 1, cellStyle).slice(0, MAX_CELL);
         if (tagOf(cell) !== "th") isHead = false;
         for (let i = 0; i < Math.max(1, cell.colSpan || 1) && row.length < MAX_COLUMNS; i++) {
           const value = i && !repeat ? "" : text;
@@ -252,6 +286,7 @@
       const inHead = tr.parentNode && tagOf(tr.parentNode) === "thead";
       if ((isHead || inHead) && heads === rows.length) heads++;
       rows.push(row);
+      size += row.reduce((sum, text) => sum + text.length + 1, 0);
     }
     const width = Math.max(0, ...rows.map((r) => r.length));
     for (const row of rows) while (row.length < width) row.push("");
@@ -274,7 +309,7 @@
     const items = [];
     let n = tagOf(el) === "ol" ? Number(el.start) || 1 : 0;
     for (const kid of kids(el)) {
-      if (kid.nodeType !== 1 || spent(c.b)) continue;
+      if (typeOf(kid) !== 1 || spent(c.b)) continue;
       const sub = writer();
       if (tagOf(kid) !== "li") {
         walk(kid, sub, c, depth + 1, style);
@@ -297,7 +332,7 @@
     const sub = writer(out.flat);
     inside(el, sub, { ...c, inLink: true }, depth, style);
     sub.end();
-    const url = c.inLink ? "" : address(el, el.getAttribute("href") || el.getAttribute("xlink:href"));
+    const url = c.inLink ? "" : address(el, attr(el, "href") || attr(el, "xlink:href"));
     const label = clean(attr(el, "aria-label") || attr(el, "title"));
     if (!sub.blocks.length && label) sub.blocks.push({ text: label, gap: false });
     // The mark beside a heading that links to itself says nothing.
@@ -321,7 +356,7 @@
 
   const image = (el, c) => {
     if (/^(presentation|none)$/.test(attr(el, "role"))) return "";
-    const alt = el.getAttribute("alt");
+    const alt = getAttribute(el, "alt");
     if (alt !== null && !clean(alt)) return "";
     const r = el.getBoundingClientRect();
     // Without an alt text only a picture of some size is content, and the missing text is worth seeing.
@@ -334,12 +369,12 @@
   const LANDMARKS = /^(navigation|complementary|banner|contentinfo|search)$/;
   const walk = (node, out, c, depth, parentStyle) => {
     if (spent(c.b)) return;
-    if (node.nodeType === 3) {
+    if (typeOf(node) === 3) {
       const keep = parentStyle && /^(pre|break-spaces)/.test(parentStyle.whiteSpace);
       out.line += keep && !out.flat ? node.data : node.data.replace(/[ \t\r\n\f]+/g, " ");
       return;
     }
-    if (node.nodeType !== 1) return;
+    if (typeOf(node) !== 1) return;
     if (depth > MAX_DEPTH) {
       c.b.cut = true;
       return;
@@ -352,6 +387,10 @@
     }
     const style = styleOf(node);
     if (gone(node, style, c.left)) return;
+    if (isConcealed(node, style)) {
+      out.line += ` ${concealed(node)}${refMark(node, c)} `;
+      return;
+    }
     const role = attr(node, "role");
     if (c.main && (/^(nav|aside|footer)$/.test(tag) || LANDMARKS.test(role))) return;
     const heading = /^h[1-6]$/.test(tag) ? Number(tag[1]) : role === "heading" ? Math.min(6, Math.max(1, Number(attr(node, "aria-level")) || 2)) : 0;
@@ -360,10 +399,12 @@
       if (text) out.block(out.flat ? text : "#".repeat(heading) + " " + text, true);
       return;
     }
-    if (CONTROL_ROLES.test(role) || /^(button|input|select|textarea)$/.test(tag)) {
+    // While a control is named, only its text counts, or naming would never end.
+    const isField = /^(input|select|textarea)$/.test(tag);
+    if (isField && c.naming) return;
+    if (!c.naming && (CONTROL_ROLES.test(role) || tag === "button" || isField)) {
       const text = control(node, c);
-      const holdsText = node.isContentEditable && !secretField(node);
-      if (!holdsText && (/^(input|select|textarea)$/.test(tag) || clean(node.innerText).length <= 80)) {
+      if (!node.isContentEditable && (isField || clean(node.innerText).length <= 80)) {
         out.line += text && ` ${text} `;
         return;
       }
@@ -392,11 +433,10 @@
       case "audio":
         out.line += ` [${tag}${clean(attr(node, "aria-label")) && ` "${clean(attr(node, "aria-label"))}"`}] `;
         return;
-      case "math": {
-        const tex = node.querySelector('annotation[encoding="application/x-tex"]');
-        out.line += tex ? ` $${clean(tex.textContent)}$ ` : ` ${clean(attr(node, "alttext") || node.textContent)} `;
+      case "math":
+        // Not the source text kept beside a formula, which nobody sees.
+        out.line += ` ${flat(node, c, depth, style)} `;
         return;
-      }
       case "iframe":
       case "frame": {
         const r = node.getBoundingClientRect();
@@ -417,7 +457,7 @@
       case "samp":
       case "tt": {
         if (!out.flat && isBlock(style) && /^pre/.test(style.whiteSpace)) return codeBlock(node, out, c);
-        const text = clean(node.textContent);
+        const text = clean(codeText(node, c.b));
         if (text) out.line += spaced(node, inlineCode(text));
         return;
       }
@@ -459,7 +499,7 @@
         return markdownTable(node, out, c, depth);
       case "label": {
         const field = node.control;
-        if (!field) break;
+        if (!field || c.naming) break;
         const own = styleOf(field);
         const nested = node.contains(field);
         // The field is named after the label. A styled checkbox hides the real one, so the label stands for it.
@@ -489,8 +529,14 @@
 
   // The element that holds the page's own content, or null.
   const mainPart = () => {
-    const size = (el) => clean(el.textContent).length;
-    const seen = (selector, root = document) => [...root.querySelectorAll(selector)].filter((el) => visible(el) && size(el) > 0);
+    const b = budget();
+    // Sizes are asked for again while sorting.
+    const sizes = new Map();
+    const size = (el) => {
+      if (!sizes.has(el)) sizes.set(el, late(b) ? 0 : clean(el.textContent).length);
+      return sizes.get(el);
+    };
+    const seen = (selector, root = document) => [...root.querySelectorAll(selector)].slice(0, 200).filter((el) => visible(el) && size(el) > 0);
     const main = seen("main,[role=main]").sort((a, b) => size(b) - size(a))[0];
     const articles = seen("article", main || document);
     if (articles.length === 1 && (!main || size(articles[0]) * 2 >= size(main))) return articles[0];
@@ -498,6 +544,7 @@
     // No landmark: the element whose own paragraphs hold the most text.
     const score = new Map();
     for (const p of [...document.querySelectorAll("p,pre,blockquote")].slice(0, 5000)) {
+      if (late(b)) break;
       const length = size(p);
       if (length < 40 || !visible(p)) continue;
       const parent = p.parentElement;
@@ -587,21 +634,23 @@
     const left = new Set();
     let pieces = [];
     let above = "";
+    let inHeading = false;
     let stop = false;
     const flush = () => {
       if (pieces.length) stop = stop || each(pieces, above) === false;
+      if (inHeading) above = clean(above + " " + pieces.map((p) => p.text).join("")).slice(0, 80);
       pieces = [];
     };
     const go = (node, depth) => {
       for (const kid of kids(node)) {
         if (stop || depth > MAX_DEPTH || spent(b)) return;
-        if (kid.nodeType === 3) {
+        if (typeOf(kid) === 3) {
           if (styleOf(kid.parentElement || kid.getRootNode().host).visibility === "visible") pieces.push({ el: kid.parentElement || kid.getRootNode().host, text: kid.data });
           continue;
         }
-        if (kid.nodeType !== 1) continue;
+        if (typeOf(kid) !== 1) continue;
         const tag = tagOf(kid);
-        if (tag === "br") pieces.push({ el: node.nodeType === 1 ? node : kid, text: " " });
+        if (tag === "br") pieces.push({ el: typeOf(node) === 1 ? node : kid, text: " " });
         if (SKIP.has(tag) || /^(br|select|textarea)$/.test(tag)) continue;
         const style = styleOf(kid);
         if (gone(kid, style, left)) continue;
@@ -610,9 +659,15 @@
         const block = isBlock(style) || named || inner;
         if (block) flush();
         if (named) pieces.push({ el: kid, text: named });
-        if (/^h[1-6]$/.test(tag)) above = clean(kid.textContent).slice(0, 80);
+        if (isConcealed(kid, style)) continue;
+        const heading = /^h[1-6]$/.test(tag);
+        if (heading) {
+          above = "";
+          inHeading = true;
+        }
         go(inner ? inner.body : kid, depth + 1);
         if (block) flush();
+        if (heading) inHeading = false;
       }
     };
     go(root, 0);
@@ -676,17 +731,17 @@
       return (root.matches(selector) ? [root] : []).concat([...root.querySelectorAll(selector)]);
     };
     const head = { ok: true, url: location.href, title: document.title };
+    const c = { b: budget(), left: new Set(), numbers: new Map(), main: false, links: "none", refs: false, inLink: false };
     if (kind === "tables") {
-      const c = { b: budget(), left: new Set(), numbers: new Map(), main: false, links: "none", refs: false, inLink: false };
       const tables = [];
       for (const table of all("table")) {
         if (tables.length >= 50 || spent(c.b)) break;
         if (isLayout(table) || !visible(table)) continue;
+        const caption = table.caption ? plain(table.caption, c) : clean(attr(table, "aria-label"));
         const { rows, heads, width } = grid(table, c, 0, true);
         const body = rows.slice(heads);
         const names = Array.from({ length: width }, (_, i) => [...new Set(rows.slice(0, heads).map((r) => r[i]).filter(Boolean))].join(" / "));
         const keyed = names.every(Boolean) && new Set(names).size === width;
-        const caption = table.caption ? clean(table.caption.textContent) : clean(attr(table, "aria-label"));
         const out = { caption: caption.slice(0, 200), total: body.length };
         if (!keyed && heads) out.columns = names;
         out.rows = body.slice(0, max).map((r) => (keyed ? Object.assign(Object.create(null), ...names.map((name, i) => ({ [name]: r[i] }))) : r));
@@ -697,14 +752,16 @@
     if (kind === "links") {
       const seen = new Map();
       for (const a of all("a[href]")) {
+        if (late(c.b)) break;
         const url = address(a, attr(a, "href"));
-        if (url && !seen.has(url) && visible(a)) seen.set(url, nameOf(a));
+        if (url && !seen.has(url) && visible(a)) seen.set(url, clean(plain(a, c) || attr(a, "aria-label")).slice(0, 200));
       }
       const links = [...seen].slice(0, max).map(([url, text]) => ({ text, url }));
-      return { ...head, total: seen.size, links };
+      return { ...head, total: seen.size, links, cut: c.b.cut };
     }
     const meta = [];
     for (const el of document.querySelectorAll("meta[content]")) {
+      if (late(c.b)) break;
       const name = attr(el, "name") || attr(el, "property") || attr(el, "itemprop");
       if (name && !SECRET_NAME.test(name) && meta.length < 100) meta.push({ name: name.slice(0, 100), content: attr(el, "content").slice(0, 500) });
     }
@@ -713,6 +770,7 @@
       .slice(0, 50)
       .map((el) => ({ rel: attr(el, "rel"), type: attr(el, "type") || attr(el, "hreflang"), url: address(el, attr(el, "href")) }));
     const data = [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 20).map((el) => {
+      if (late(c.b)) return { error: "not read: out of time" };
       if (el.textContent.length > 50000) return { error: "over 50000 characters" };
       try {
         return JSON.parse(el.textContent);
@@ -720,7 +778,7 @@
         return { error: "invalid JSON-LD: " + String(error.message).slice(0, 200) };
       }
     });
-    return { ...head, lang: document.documentElement.lang || "", meta, related, jsonLd: data };
+    return { ...head, lang: document.documentElement.lang || "", meta, related, jsonLd: data, cut: c.b.cut };
   };
 
   // ---- Wait until stable ----

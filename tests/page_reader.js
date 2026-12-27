@@ -49,6 +49,22 @@ const STEPS = `
   out.changed = c.changes();
   out.restless = c.stable(300);
   await until(() => c.stable(300));
+  // Every cell reaches down through all rows, so each row repeats all the text.
+  const tall = document.querySelector("#tall");
+  const cells = '<td rowspan="5000">' + "y".repeat(1900) + "</td>";
+  tall.insertAdjacentHTML("beforeend", "<tbody><tr>" + cells.repeat(90) + "</tr>" + "<tr><td>z</td></tr>".repeat(4000) + "</tbody>");
+  const tallTables = c.extract("tables", "#tall");
+  out.tallCaption = tallTables.tables[0].caption;
+  out.tallCut = tallTables.cut;
+  out.tallSize = JSON.stringify(tallTables).length;
+  tall.remove();
+  out.attacks = c.markdown({ target: "#attacks" });
+  // A field with this name hides the form's own method.
+  const form = document.createElement("form");
+  form.innerHTML = '<input name="getAttribute"><input name="nodeType"><p>Inside a clobbered form</p>';
+  document.body.append(form);
+  out.clobbered = c.markdown().text.includes("Inside a clobbered form");
+  form.remove();
   out.scoped = c.snapshot(300, false, 0, "form");
   out.inView = c.snapshot(300, false, 0, null, true).elements.filter((e) => e.offscreen).length;
   const big = document.createElement("div");
@@ -135,9 +151,14 @@ function check(out, site) {
   // `snapshot` has always shown what stands in ordinary fields; the reading commands show no value at all.
   const { scoped, ...reading } = out;
   assert(!JSON.stringify(reading).includes("SECRET-"), JSON.stringify(reading).match(/.{80}SECRET-.{20}/));
-  assert(!/SECRET-(PASSWORD|OTP|HIDDEN)/.test(JSON.stringify(scoped)));
+  assert(!/SECRET-(PASSWORD|OTP|HIDDEN|MASKED)/.test(JSON.stringify(scoped)));
   assert(!/HIDDEN-|We use cookies/.test(out.whole.text), out.whole.text);
-  assert.deepStrictEqual(out.whole.left.map((l) => l.split(" ")[0]).sort(), ["cookie", "transparent"]);
+  assert.deepStrictEqual(out.whole.left.slice().sort(), ["cookies", "transparent"]);
+  for (const line of ['## Attacks', '[hidden text "", filled]', '[hidden text "Verification code", filled]', '[button "Pay"]', "Run `ls`", "[Pay now](SITE/pay)"])
+    assert(text(out.attacks).includes(line), `${line} is not in:\n${out.attacks.text}`);
+  assert.strictEqual(out.tallCaption, "Tall");
+  assert(out.tallCut && out.tallSize < 2000000, `${out.tallSize}`);
+  assert(out.clobbered);
   assert(!out.whole.cut && out.whole.next === null);
 
   assert(out.list.text.endsWith("\n\n[1]: mailto:sales@example.com") && out.list.text.includes("[sales][1]"), out.list.text);

@@ -483,6 +483,8 @@ impl CozzleApp {
             reply.try_send(Err("not allowed from a container".into())).ok();
             return;
         }
+        // `browser read` sends more commands as the same caller.
+        let same_caller = (args.words.len() > 2 && args.words[..2] == ["browser", "read"]).then(|| cli_read::Caller::of(&request));
         let mut secret = request.secret;
         self.sync_split();
         // 셸의 탭 번호는 앱을 다시 켜면 낡는다. 호스트 터미널 번호를 아는 탭이 있으면 그쪽이 맞다.
@@ -558,6 +560,7 @@ impl CozzleApp {
             Some("debug") => self.debug_command(&args, me, &reply, cx),
             // Like `debug`: the card names the asking tab only when it proved itself.
             Some("browser") if args.word(1) == Some("engine") => self.engine_command(&args, me, &reply, window, cx),
+            Some("browser") if args.word(1) == Some("read") => self.read_pages(&args, same_caller, reply.clone(), window, cx),
             Some("browser") => {
                 // A caller that only names its tab could name one whose project asks for less.
                 let confirm = me.is_none_or(|(w, _)| self.settings_for(w).browser.agent_login_confirm);
@@ -1830,8 +1833,8 @@ impl CozzleApp {
                     ],
                 )),
                 "storage" => Some(call("storage", &[])),
-                "console" => Some(call("logs", &[json!(args.has("--clear"))])),
-                _ => Some(call("net", &[json!(args.has("--clear"))])),
+                "console" => Some(crate::page_reader::bounded(&call("logs", &[json!(args.has("--clear"))]))),
+                _ => Some(crate::page_reader::bounded(&call("net", &[json!(args.has("--clear"))]))),
             };
             let js = js.unwrap_or_else(|| {
                 let within = args.word(2).map(|_| args.rest(2));
@@ -1854,7 +1857,10 @@ impl CozzleApp {
                     marked.read(cx).mark_scripted(cx);
                 }
                 match op.as_str() {
-                    "console" | "network" => result.map(|list| crate::page_reader::logs(&op, &options, list)),
+                    "console" | "network" => match result {
+                        Ok(value) if !is_interruption(&value) => crate::page_reader::logs(&op, &options, &value),
+                        other => other,
+                    },
                     _ => result,
                 }
             });
@@ -2038,11 +2044,13 @@ impl CozzleApp {
                     Err(usage) => return Answer::Now(Err(usage)),
                 };
                 let (op, options) = (op.to_owned(), args.clone());
-                let answer = browser.read(cx).eval(&call(name, &values), cx);
-                self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, _| {
-                    let value = result?;
+                let script = crate::page_reader::bounded(&call(name, &values));
+                let answer = browser.read(cx).eval(&script, cx);
+                self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, _| match result {
                     // A dialog or a closed page answers instead of the page.
-                    Ok(if is_interruption(&value) { value } else { crate::page_reader::answer(&op, &options, value) })
+                    Ok(value) if is_interruption(&value) => Ok(crate::page_reader::interrupted(&value)),
+                    Ok(value) => crate::page_reader::answer(&op, &options, &value),
+                    Err(error) => Err(crate::page_reader::quoted(&error)),
                 });
                 Answer::Later
             }

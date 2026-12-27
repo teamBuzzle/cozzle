@@ -1,6 +1,7 @@
 """Local site for scripts/check-chromium.sh and scripts/check-popup.sh. Started twice, on two ports, so one page can
 frame or open another origin."""
 
+import pathlib
 import http.server
 import sys
 import time
@@ -137,6 +138,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             extra = [("Set-Cookie", "secret=2; HttpOnly; Path=/")]
         elif path == "/second":
             body = "<!doctype html><title>Second</title><h1>Second page</h1>"
+        elif path == "/hostile":
+            body = (pathlib.Path(__file__).parent.parent / "page-tools/hostile.html").read_text(encoding="utf-8")
         elif path == "/frame":
             body = FRAME
         elif path == "/passkeys":

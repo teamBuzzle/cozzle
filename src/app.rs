@@ -102,6 +102,8 @@ mod cli_files;
 mod cli_git;
 #[path = "cli_pr.rs"]
 mod cli_pr;
+#[path = "cli_read.rs"]
+mod cli_read;
 #[path = "cli_setup.rs"]
 mod cli_setup;
 #[path = "cli_work.rs"]
@@ -120,7 +122,7 @@ mod subagent_view;
 mod tab_control;
 #[path = "tab_reuse.rs"]
 mod tab_reuse;
-pub(crate) use tab_control::one_line;
+pub(crate) use tab_control::{is_format_char, one_line};
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
