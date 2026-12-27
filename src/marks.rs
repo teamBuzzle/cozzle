@@ -91,6 +91,14 @@ impl Card {
         self.focus.contains_focused(window, cx)
     }
 
+    /// A press on the card before it takes answers was meant for the page, and more of them may follow: the wait starts
+    /// again.
+    fn press(&mut self) {
+        if self.shown_at.is_some_and(|at| at.elapsed() < SETTLE) {
+            self.shown_at = Some(Instant::now());
+        }
+    }
+
     /// The card left the view or came back: answers wait again until it has been seen.
     pub fn unsettle(&mut self) {
         self.shown_at = None;
@@ -199,7 +207,10 @@ impl Render for Card {
             .track_focus(&self.focus)
             // The app's menus use the same: nothing under the card gets its presses, wheel or hover.
             .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.press();
+                cx.stop_propagation();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.end(End::Cancelled, cx);
