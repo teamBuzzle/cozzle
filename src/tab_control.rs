@@ -627,6 +627,9 @@ impl CozzleApp {
                 Gate::Ask => "ask",
                 Gate::Policy => "blocked",
             });
+            if self.is_held_by_draft(tab.id) {
+                value["held_by"] = json!("unsent_message");
+            }
         }
         if let Some(file) = &tab.file {
             value["file"] = json!(file.display().to_string());

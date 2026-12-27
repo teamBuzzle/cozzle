@@ -7202,18 +7202,19 @@ fn tab_id_tip(
     dirty: bool,
     cache_end: Option<u64>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
-    let text = match dirty {
-        true => format!("{label} · {} · {id_tip}", tr("app.tab.unsaved")),
-        false => format!("{label} · {id_tip}"),
-    };
+    let label = label.to_owned();
     move |_, cx| {
-        let text = match is_past(cache_end) {
-            true => format!("{text} · {}", tr("app.tab.cache_cold")),
-            false => text.clone(),
-        };
+        let text = tab_tip_text(&label, id, dirty, is_past(cache_end));
         cx.new(|_| Tip(text.into())).into()
     }
+}
+
+fn tab_tip_text(label: &str, id: usize, dirty: bool, is_cold: bool) -> String {
+    let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
+    let unsaved = dirty.then(|| tr("app.tab.unsaved"));
+    let cold = is_cold.then(|| tr("app.tab.cache_cold"));
+    let parts = [Some(label), unsaved, Some(&id_tip), cold];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// Whether `at` (unix seconds) is known and over.

@@ -126,6 +126,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
   | `agent` | Claude Code, Codex 등 아는 에이전트 |
   | `agent_state` | 에이전트가 알린 상태: working, blocked, idle…. 차례가 끝난 뒤에도 명령이나 서브에이전트가 돌면 `background` |
   | `input` | `allowed`, `ask`, `blocked`(조직 정책이 막음), `waiting`(에이전트가 사용자의 답을 기다림) |
+  | `held_by` | 터미널에 요청이 뜨지 못하는 까닭. 그럴 때만 있어요. `unsent_message`면 입력칸에 보내지 않은 글이 있어요. 글을 보내거나 지우면 요청이 떠요 |
   | `input_method` | macOS의 터미널 탭만. 키를 받는 뷰, 고른 입력 소스, 입력 소스를 막는 제한 |
 
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.

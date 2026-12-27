@@ -944,9 +944,7 @@ fn agent_args(args: &[String]) -> String {
         .then(agent_skill::claude_plugin_dir)
         .flatten()
         .filter(|dir| {
-            std::env::current_exe().is_ok_and(|exe| {
-                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
-            })
+            std::env::current_exe().is_ok_and(|exe| write_plugin(dir, &exe))
         });
     let mut out = vec![program];
     out.extend(
@@ -955,6 +953,10 @@ fn agent_args(args: &[String]) -> String {
             .map(|a| quote(a)),
     );
     out.join(" ")
+}
+
+fn write_plugin(dir: &std::path::Path, exe: &std::path::Path) -> bool {
+    agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
 }
 
 /// The shell text that refuses a host launch when the policy requires containers. Only cozzle's own
@@ -1953,6 +1955,22 @@ mod tests {
         assert!(agent_args(&args(&["codex", "x"])).ends_with("'x'"));
         #[cfg(unix)]
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
+    }
+
+    /// Without `Interrupt` cozzle learns of Esc late. In `--settings` an older version would open a dialog about it.
+    #[test]
+    fn the_plugin_hooks_the_events_of_newer_versions() {
+        let dir = std::env::temp_dir().join(format!("cozzle-plugin-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(write_plugin(&dir, std::path::Path::new("cozzle-cli")));
+        let text = std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
+        let written: Value = serde_json::from_str(&text).unwrap();
+        for event in ["Interrupt", "StopFailure", "Stop"] {
+            let command = written["hooks"][event][0]["hooks"][0]["command"].as_str().unwrap_or_default();
+            assert!(command.contains(" agent-hook "), "{event}: {command}");
+        }
+        assert!(!claude_settings(true).unwrap().contains("Interrupt"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

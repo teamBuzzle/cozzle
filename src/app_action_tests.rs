@@ -832,4 +832,8 @@ fn a_tab_says_when_its_prompt_cache_ran_out(cx: &mut TestAppContext) {
     assert!(row(cx).get("cache").is_none(), "still warm");
     ends(cx, super::unix_now() - 1);
     assert_eq!(row(cx)["cache"], "cold");
+    let (warm, cold) = (super::tab_tip_text("web", 3, true, false), super::tab_tip_text("web", 3, true, true));
+    let words = super::tr("app.tab.cache_cold");
+    assert!(!words.is_empty() && !warm.contains(words), "{warm}");
+    assert_eq!(cold, format!("{warm} · {words}"));
 }
