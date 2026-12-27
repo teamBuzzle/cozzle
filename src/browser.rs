@@ -626,7 +626,7 @@ pub fn downloads_json() -> serde_json::Value {
             .rev()
             .map(|d| {
                 serde_json::json!({
-                    "url": d.url.chars().take(200).collect::<String>(),
+                    "url": crate::app::one_line(&d.url, 200),
                     "path": d.path.display().to_string(),
                     "state": match d.ok { None => "downloading", Some(true) => "done", Some(false) => "failed" },
                 })

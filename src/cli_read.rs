@@ -22,6 +22,8 @@ const SETTLE: &str = "3000";
 const CALLER_CHECK: Duration = Duration::from_millis(250);
 /// The error of a command whose caller is gone.
 const STOPPED: &str = "the command was stopped";
+/// The error once the tab is gone. Another `open` would make a tab nobody closes, outside the session asked for.
+const TAB_CLOSED: &str = "the tab of this read was closed, so nothing more was opened";
 
 /// Who sent the command, to send more in the same name.
 pub(super) struct Caller {
@@ -75,11 +77,20 @@ impl CozzleApp {
                 let request = caller.request(line);
                 let first_new = crate::workspace::Tab::next_id();
                 let sent = this.update_in(cx, |this, window, cx| {
+                    // In the same step as the command, so the tab cannot go in between.
+                    if tab.get().is_some_and(|id| this.find_tab(id).is_none()) {
+                        answer.try_send(Err(TAB_CLOSED.to_owned())).ok();
+                        return;
+                    }
                     this.handle_command(request, answer, window, cx);
                     // Known before the page answers, so a stop at any moment finds it.
                     if tab.get().is_none() {
-                        let mut tabs = this.workspaces.iter().flat_map(|ws| &ws.tabs);
-                        tab.set(tabs.find(|t| first_new <= t.id && t.title.as_deref() == Some(&plan.name)).map(|t| t.id));
+                        let mut tabs = this.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs);
+                        let opened = tabs.find(|t| first_new <= t.id && t.title.as_deref() == Some(&plan.name));
+                        tab.set(opened.map(|t| {
+                            t.temporary = true;
+                            t.id
+                        }));
                     }
                 });
                 sent.map_err(|error| error.to_string())?;
@@ -148,6 +159,10 @@ impl Plan {
             let page = self.read(url, tab, &mut send).await;
             match page {
                 Err(error) if error == STOPPED => return Err(error),
+                Err(error) if error == TAB_CLOSED => {
+                    parts.push(format!("not read: {url} and all after it: {error}"));
+                    break;
+                }
                 Ok(Value::String(text)) => {
                     is_any_read = true;
                     parts.push(text);
@@ -175,7 +190,7 @@ impl Plan {
         let id = tab.get().ok_or("no tab was opened")?.to_string();
         // A page that never rests is read as it is.
         match send(line(&["browser", "wait", "--stable", "--tab", &id, "--timeout", SETTLE])).await {
-            Err(error) if error == STOPPED => return Err(error),
+            Err(error) if error == STOPPED || error == TAB_CLOSED => return Err(error),
             _ => {}
         }
         send([line(&["browser", "markdown", "--tab", &id]), self.reading.clone()].concat()).await
@@ -192,7 +207,8 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Args, Plan, STOPPED};
+    use super::super::test_ui::{self, Repo};
+    use super::{Args, Plan, STOPPED, TAB_CLOSED};
 
     fn plan(command: &str) -> Option<Plan> {
         Plan::of(&Args::parse(&command.split(' ').map(str::to_owned).collect::<Vec<_>>()))
@@ -240,6 +256,38 @@ mod tests {
             });
             assert_eq!(out.unwrap_err(), STOPPED);
             assert!(sent.last().unwrap().starts_with(at), "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_closed_tab_ends_the_read_and_keeps_what_was_read() {
+        for at in ["browser open https://b", "browser wait --stable --tab 7 --timeout 3000 #2", "browser markdown #2"] {
+            let count = Cell::new(0);
+            let (out, sent) = read("browser read https://a.test https://b.test https://c.test", |line| {
+                count.set(count.get() + 1);
+                let is_second = 3 < count.get();
+                let start = at.trim_end_matches(" #2");
+                if is_second && line.starts_with(start) { Err(TAB_CLOSED.into()) } else { Ok(json!("page")) }
+            });
+            assert_eq!(out.unwrap(), format!("page\n\nnot read: https://b.test and all after it: {TAB_CLOSED}"), "{at}");
+            assert!(sent.iter().all(|line| !line.contains("c.test")), "{sent:?}");
+        }
+    }
+
+    /// It can hold a page with the user's sign-ins, so it must not come back after a crash.
+    #[gpui_kit::test]
+    fn a_temporary_tab_is_not_saved(cx: &mut gpui_kit::TestAppContext) {
+        let repo = Repo::new("cli-read");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let saved = |cx: &mut gpui_kit::TestAppContext| app.read(cx, |a, cx| a.snapshot(cx).0.workspaces[0].tabs.len());
+        let before = saved(cx);
+        for (temporary, more) in [(true, 0), (false, 1)] {
+            app.act(cx, move |a, _, _| {
+                let mut tab = crate::workspace::Tab::new(super::TabKind::Browser, a.workspaces[0].root.clone());
+                tab.temporary = temporary;
+                a.workspaces[0].tabs.push(tab);
+            });
+            assert_eq!(saved(cx), before + more, "{temporary}");
         }
     }
 

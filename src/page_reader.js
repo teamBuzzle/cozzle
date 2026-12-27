@@ -48,18 +48,20 @@
   };
   const CONSENT = /\b(uses?|using|accept|store|allow|reject)\b[^.]{0,80}\bcookies?\b|\bcookies?\b[^.]{0,120}\b(accept|consent|allow|reject|preferences|agree)\b|쿠키[^.]{0,80}(사용|동의|허용|거부|수집)/i;
   const AGREE = /accept|agree|allow|reject|decline|got it|^ok|동의|허용|거부|확인|수락/i;
-  const isConsentBanner = (el, style) => {
+  const isConsentBanner = (el, style, b) => {
     const named = /cookie-?(banner|bar|notice|consent|popup|law)|consent-?(banner|bar|manager|popup)/i.test(attr(el, "id") + " " + attr(el, "class"));
     if (!named && style.position !== "fixed" && !/^(alert)?dialog$/.test(attr(el, "role"))) return false;
+    // Reading all the text of many elements inside each other adds up.
+    if (late(b)) return false;
     const text = el.textContent || "";
     if (text.length > 3000 || !CONSENT.test(clean(text)) || el.querySelector("main,article")) return false;
     return [...el.querySelectorAll("button,a,[role=button],input[type=submit]")].some((b) => AGREE.test(clean(b.textContent || b.value)));
   };
   // Whether the element and all in it stay out: not drawn, or no content. `left` collects what an agent should know.
-  const gone = (el, style, left) => {
+  const gone = (el, style, left, b) => {
     if (style.display === "none" || el.id === "__cozzle_draw") return true;
     if (style.opacity === "0") {
-      if (clean(el.textContent)) left.add("transparent");
+      if (!late(b) && clean(el.textContent)) left.add("transparent");
       return true;
     }
     // An open dialog marks the page behind it aria-hidden, so only small decoration goes.
@@ -71,7 +73,7 @@
       const isOutside = r.width > 0 && (r.right + view.scrollX <= 0 || r.bottom + view.scrollY <= 0);
       if ((isClipped || isOutside) && !el.querySelector("math")) return true;
     }
-    if (isConsentBanner(el, style)) {
+    if (isConsentBanner(el, style, b)) {
       left.add("cookies");
       return true;
     }
@@ -178,7 +180,7 @@
       if (tag === "br") return add("\n");
       if (SKIP.has(tag) || tag === "button") return;
       const style = styleOf(node);
-      if (style.visibility !== "visible" || gone(node, style, new Set())) return;
+      if (style.visibility !== "visible" || gone(node, style, new Set(), b)) return;
       if (isConcealed(node, style)) return add(concealed(node));
       // Line numbers next to the code.
       if ((style.userSelect || style.webkitUserSelect) === "none" && /^[\s\d]*$/.test(node.textContent)) return;
@@ -261,7 +263,7 @@
       if (size > MAX_TABLE_TEXT) c.b.cut = true;
       if (spent(c.b)) break;
       const style = styleOf(tr);
-      if (gone(tr, style, c.left)) continue;
+      if (gone(tr, style, c.left, c.b)) continue;
       const row = [];
       const place = () => {
         while (down[row.length] && down[row.length].left > 0) {
@@ -317,9 +319,10 @@
         continue;
       }
       const own = styleOf(kid);
-      if (gone(kid, own, c.left)) continue;
+      if (gone(kid, own, c.left, c.b)) continue;
       if (n && kid.hasAttribute("value")) n = Number(kid.value) || n;
-      inside(kid, sub, c, depth + 1, own);
+      if (isConcealed(kid, own)) sub.line = concealed(kid);
+      else inside(kid, sub, c, depth + 1, own);
       const text = sub.join(true);
       if (!text) continue;
       const mark = n ? `${n++}. ` : "- ";
@@ -386,7 +389,7 @@
       return;
     }
     const style = styleOf(node);
-    if (gone(node, style, c.left)) return;
+    if (gone(node, style, c.left, c.b)) return;
     if (isConcealed(node, style)) {
       out.line += ` ${concealed(node)}${refMark(node, c)} `;
       return;
@@ -503,7 +506,7 @@
         const own = styleOf(field);
         const nested = node.contains(field);
         // The field is named after the label. A styled checkbox hides the real one, so the label stands for it.
-        if (nested || own.display === "none" || gone(field, own, new Set())) out.line += ` ${control(field, c)} `;
+        if (nested || own.display === "none" || gone(field, own, new Set(), c.b)) out.line += ` ${control(field, c)} `;
         for (const a of node.querySelectorAll("a[href]")) walk(a, out, c, depth + 1, style);
         return;
       }
@@ -653,7 +656,7 @@
         if (tag === "br") pieces.push({ el: typeOf(node) === 1 ? node : kid, text: " " });
         if (SKIP.has(tag) || /^(br|select|textarea)$/.test(tag)) continue;
         const style = styleOf(kid);
-        if (gone(kid, style, left)) continue;
+        if (gone(kid, style, left, b)) continue;
         const named = /^(input|img)$/.test(tag) && clean(attr(kid, "aria-label") || attr(kid, "placeholder") || attr(kid, "alt"));
         const inner = /^i?frame$/.test(tag) && innerDocument(kid);
         const block = isBlock(style) || named || inner;

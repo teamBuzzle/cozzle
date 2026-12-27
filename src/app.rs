@@ -9972,7 +9972,7 @@ impl CozzleApp {
                     .tabs
                     .iter()
                     // Container tabs are not restored: the container ends with the tab.
-                    .filter(|tab| tab.leader.is_none() && tab.container.is_none())
+                    .filter(|tab| tab.leader.is_none() && tab.container.is_none() && !tab.temporary)
                     .enumerate()
                     .map(|(t, tab)| {
                         let cwd = tab

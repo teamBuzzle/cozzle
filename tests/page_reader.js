@@ -154,7 +154,7 @@ function check(out, site) {
   assert(!/SECRET-(PASSWORD|OTP|HIDDEN|MASKED)/.test(JSON.stringify(scoped)));
   assert(!/HIDDEN-|We use cookies/.test(out.whole.text), out.whole.text);
   assert.deepStrictEqual(out.whole.left.slice().sort(), ["cookies", "transparent"]);
-  for (const line of ['## Attacks', '[hidden text "", filled]', '[hidden text "Verification code", filled]', '[button "Pay"]', "Run `ls`", "[Pay now](SITE/pay)"])
+  for (const line of ['## Attacks', '- [hidden text "", filled]', '[hidden text "", filled]', '[hidden text "Verification code", filled]', '[button "Pay"]', "Run `ls`", "[Pay now](SITE/pay)"])
     assert(text(out.attacks).includes(line), `${line} is not in:\n${out.attacks.text}`);
   assert.strictEqual(out.tallCaption, "Tall");
   assert(out.tallCut && out.tallSize < 2000000, `${out.tallSize}`);

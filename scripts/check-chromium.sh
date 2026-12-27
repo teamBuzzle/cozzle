@@ -87,6 +87,12 @@ hostile_page() {
   size=$(b find x --tab "$tab" 2>&1 | wc -c)
   [ "$size" -lt 400000 ] || { echo "check-chromium: a page made an answer of $size bytes" >&2; exit 1; }
   row hostile-off eval 'window.mode="",0'
+  # Every command first asks the page a question, whose answer it can forge too.
+  row hostile-check eval 'window.mode="check",0'
+  for op in text snapshot console; do
+    row "hostile-check-$op" "$op"
+    case $answer in *untrusted*) ;; *FORGED*) echo "check-chromium: forged words without a mark: $answer" >&2; exit 1 ;; esac
+  done
   row hostile-gone open "$site/"
 }
 # `answer` holds the page's words only between the tags.
@@ -113,6 +119,14 @@ read_stopped() {
   wait_tabs -gt "$before"
   kill -9 "$reader"
   wait "$reader" 2>/dev/null || true
+  wait_tabs -eq "$before"
+  # Closed by somebody else: no other tab may take its place.
+  "$app_cli" browser read "$site/slow" "$site/slow?2" "$site/slow?3" > "$tmp/read.txt" 2>&1 &
+  reader=$!
+  wait_tabs -gt "$before"
+  "$app_cli" tab close "$(b tabs | sed -n 's/^  \([0-9]*\),.*/\1/p' | sort -n | tail -1)" > /dev/null
+  wait "$reader" 2>/dev/null || true
+  grep -q 'was closed' "$tmp/read.txt" || { echo "check-chromium: read went on without its tab" >&2; cat "$tmp/read.txt" >&2; exit 1; }
   wait_tabs -eq "$before"
   answer_row 0 read read "$site/second" "$site/missing" --main
   wait_tabs -eq "$before"

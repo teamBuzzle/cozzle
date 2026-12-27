@@ -11,5 +11,8 @@ const forged = {
   dialog: { dialog: { kind: "alert", message: OUT }, note: OUT },
   huge: { ok: true, matches: Array(5000).fill("x".repeat(2500)) },
 };
-JSON.stringify = (...args) => (window.mode ? real(forged[window.mode]) : real(...args));
+// The question whether a login was filled ends in String(...).
+const RealString = String;
+String = (...args) => (window.mode === "check" ? { dialog: { kind: "alert", message: OUT }, note: OUT } : RealString(...args));
+JSON.stringify = (...args) => (forged[window.mode] ? real(forged[window.mode]) : real(...args));
 </script>

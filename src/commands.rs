@@ -1724,7 +1724,7 @@ impl CozzleApp {
                     // No answer otherwise counts as filled (the locking side).
                     let filled = match answer_or_dialog(check, timeout, webview, cx).await {
                         Ok(value) if is_interruption(&value) => {
-                            reply.try_send(Ok(value)).ok();
+                            reply.try_send(Ok(crate::page_reader::interrupted(&value))).ok();
                             return;
                         }
                         Ok(value) => value != Value::Bool(false),
@@ -1858,8 +1858,9 @@ impl CozzleApp {
                 }
                 match op.as_str() {
                     "console" | "network" => match result {
-                        Ok(value) if !is_interruption(&value) => crate::page_reader::logs(&op, &options, &value),
-                        other => other,
+                        Ok(value) if is_interruption(&value) => Ok(crate::page_reader::interrupted(&value)),
+                        Ok(value) => crate::page_reader::logs(&op, &options, &value),
+                        Err(error) => Err(error),
                     },
                     _ => result,
                 }
@@ -1890,10 +1891,11 @@ impl CozzleApp {
                 Answer::Later
             }
             "info" => {
+                let (url, title) = page_line(browser.read(cx), cx);
                 let mut info = json!({
                     "tab": tab_id,
-                    "url": browser.read(cx).url(cx),
-                    "title": browser.read(cx).title().unwrap_or_default(),
+                    "url": url,
+                    "title": title,
                     "device": browser.read(cx).device().name(),
                     "tools": browser.read(cx).page_tool_count(),
                 });
@@ -2050,7 +2052,7 @@ impl CozzleApp {
                     // A dialog or a closed page answers instead of the page.
                     Ok(value) if is_interruption(&value) => Ok(crate::page_reader::interrupted(&value)),
                     Ok(value) => crate::page_reader::answer(&op, &options, &value),
-                    Err(error) => Err(crate::page_reader::quoted(&error)),
+                    Err(error) => Err(error),
                 });
                 Answer::Later
             }
@@ -2073,12 +2075,12 @@ impl CozzleApp {
                             let tabs = this.workspaces.iter().flat_map(|ws| &ws.tabs);
                             let opened = tabs.filter(|tab| tab.opener == Some(tab_id) && first_new <= tab.id);
                             if let Some(tab) = opened.min_by_key(|tab| tab.id) {
-                                let url = tab.browser.as_ref().map(|b| b.read(cx).url(cx)).unwrap_or_default();
+                                let url = tab.browser.as_ref().map(|b| page_line(b.read(cx), cx).0).unwrap_or_default();
                                 value["popup"] = json!({ "tab": tab.id, "url": url });
                                 if crate::browser::is_blank(&url)
                                     && let Some(asked) = tab.url.as_ref().filter(|asked| !crate::browser::is_blank(asked))
                                 {
-                                    value["popup"]["asked"] = json!(asked);
+                                    value["popup"]["asked"] = json!(super::one_line(asked, MAX_ADDRESS));
                                 }
                             }
                             if opener.read(cx).popup_refused_since(clicked) {
@@ -2204,11 +2206,8 @@ impl CozzleApp {
                     continue;
                 }
                 let (url, title) = tab.browser.as_ref().map_or_else(
-                    || (tab.url.clone().unwrap_or_default(), String::new()),
-                    |b| {
-                        let b = b.read(cx);
-                        (b.url(cx), b.title().unwrap_or_default().to_owned())
-                    },
+                    || (super::one_line(tab.url.as_deref().unwrap_or_default(), MAX_ADDRESS), String::new()),
+                    |b| page_line(b.read(cx), cx),
                 );
                 out.push(json!({
                     "id": tab.id,
@@ -2379,7 +2378,7 @@ impl CozzleApp {
         {
             let webview = browser.read(cx).webview_ptr(cx);
             match args.word(2) {
-                None | Some("list") => Ok(crate::js_dialogs::history_json(webview)),
+                None | Some("list") => Ok(crate::page_reader::marked(crate::js_dialogs::history_json(webview), crate::page_reader::MAX_ALL)),
                 Some(op @ ("accept" | "dismiss")) => {
                     let text = args.flags.get("--text").cloned();
                     // 이미 떠 있으면 그것에 바로 답한다.
@@ -2738,7 +2737,7 @@ impl CozzleApp {
                 let done = fresh && {
                     match poll(&browser, NEW_DOC, timeout, cx).await {
                         Poll::Interrupted(value) => {
-                            reply.try_send(Ok(value)).ok();
+                            reply.try_send(Ok(crate::page_reader::interrupted(&value))).ok();
                             return;
                         }
                         Poll::Value(value) => value == Value::Bool(true),
@@ -2767,12 +2766,10 @@ impl CozzleApp {
                 if let Some(result) = result {
                     let result = result.map(|ok| {
                         cx.update(|cx| {
-let mut value =                             json!({
-                                "tab": tab_id,
-                                "ok": ok,
-                                "url": browser.read(cx).url(cx),
-                                "title": browser.read(cx).title().unwrap_or_default(),
-                            });
+let mut value =                             {
+                                let (url, title) = page_line(browser.read(cx), cx);
+                                json!({ "tab": tab_id, "ok": ok, "url": url, "title": title })
+                            };
                             // 옆 칸을 만들 자리가 없어 목록에만 넣었으면 에이전트에게 알린다.
                             if listed {
                                 value["listed"] = json!(true);
@@ -2812,7 +2809,7 @@ let mut value =                             json!({
             loop {
                 let done = match poll(&browser, &condition, timeout, cx).await {
                     Poll::Interrupted(value) => {
-                        reply.try_send(Ok(value)).ok();
+                        reply.try_send(Ok(crate::page_reader::interrupted(&value))).ok();
                         return;
                     }
                     Poll::Value(value) => value == Value::Bool(true),
@@ -2821,12 +2818,8 @@ let mut value =                             json!({
                 if done || started.elapsed() > Duration::from_millis(timeout) {
                     let result = if info || done {
                         Ok(cx.update(|cx| {
-                            json!({
-                                "tab": tab_id,
-                                "ok": done,
-                                "url": browser.read(cx).url(cx),
-                                "title": browser.read(cx).title().unwrap_or_default(),
-                            })
+                                let (url, title) = page_line(browser.read(cx), cx);
+                                json!({ "tab": tab_id, "ok": done, "url": url, "title": title })
                         }))
                     } else {
                         Err(format!(
@@ -3083,10 +3076,7 @@ async fn webmcp_run(
                     Poll::Value(value) => value,
                     // 도구가 띄운 대화상자는 페이지 스크립트를 멈춘다. 기다리지 않고 알려 준다.
                     Poll::Interrupted(value) => {
-                        return Ok(json!({
-                            "dialog": value["dialog"],
-                            "note": "도구가 대화상자를 띄워 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss`로 답하세요",
-                        }));
+                        return Ok(crate::page_reader::interrupted(&value));
                     }
                     // Not answered within the second: ask again. Any other failure ends the call.
                     Poll::Failed(error) if error == SCRIPT_TIMEOUT => Value::Null,
@@ -3188,6 +3178,21 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
     )
 }
 
+/// The page's own answer. Its error text can be anything, so it is marked; errors of the app stay as they are.
+fn from_page(text: &str) -> Result<Value, String> {
+    interpret(text).map_err(|error| crate::page_reader::quoted(&error))
+}
+
+/// Longest title and address of a page in an answer, in characters.
+const MAX_TITLE: usize = 300;
+const MAX_ADDRESS: usize = 4_000;
+
+/// The address and title of a page for an answer: one clean line each, since the page chooses them.
+fn page_line(browser: &Browser, cx: &App) -> (String, String) {
+    let title = super::one_line(browser.title().unwrap_or_default(), MAX_TITLE);
+    (super::one_line(&browser.url(cx), MAX_ADDRESS), title)
+}
+
 /// The error when a page script did not answer in time.
 const SCRIPT_TIMEOUT: &str = "페이지가 응답하지 않았습니다(시간 초과)";
 
@@ -3225,24 +3230,15 @@ pub(super) async fn answer_or_dialog(
         if let Some(text) = text {
             return text.map_or_else(
                 || Err("페이지가 답하지 않았습니다".into()),
-                |t| interpret(&t),
+                |t| from_page(&t),
             );
         }
         #[cfg(page_dialogs)]
         if let Some(dialog) = crate::js_dialogs::open_json(webview) {
-            return Ok(json!({
-                "ok": true,
-                "dialog": dialog,
-                "note": "대화상자가 떠서 페이지가 멈춰 있습니다. `cozzle browser dialog accept|dismiss [--text 글자]`로 답하세요",
-            }));
+            return Ok(crate::page_reader::interrupted(&json!({ "dialog": dialog })));
         }
         if let Some((tab, dialog)) = crate::browser::linked_dialog(webview) {
-            return Ok(json!({
-                "ok": true,
-                "dialog": dialog,
-                "tab": tab,
-                "note": "a dialog in a linked tab stops this page too; answer it with `cozzle browser dialog accept|dismiss --tab <tab>`",
-            }));
+            return Ok(crate::page_reader::interrupted(&json!({ "dialog": dialog, "tab": tab })));
         }
         if started.elapsed() > Duration::from_millis(timeout) {
             return Err(SCRIPT_TIMEOUT.to_owned());
@@ -3547,7 +3543,7 @@ async fn wait_answer(
     .await;
     text.map_or_else(
         || Err("페이지가 응답하지 않았습니다(시간 초과)".to_owned()),
-        |t| interpret(&t),
+        |t| from_page(&t),
     )
 }
 
@@ -4032,7 +4028,7 @@ mod tests {
         // A page error in the answer is an error.
         let rx = page(r#"{"ok":false,"error":"no such element"}"#);
         let answer = wait_for(cx, async move |cx| answer_or_dialog(rx, 5_000, 0, cx).await);
-        assert_eq!(answer.unwrap_err(), "no such element");
+        assert_eq!(answer.unwrap_err(), crate::page_reader::quoted("no such element"));
         // The web view went away without answering.
         let (tx, rx) = smol::channel::bounded::<String>(1);
         drop(tx);
@@ -4065,6 +4061,7 @@ mod tests {
         let answer = answer.unwrap();
         assert_eq!(answer["dialog"], json!({"kind": "confirm", "message": "Leave this page?"}));
         assert!(answer["note"].as_str().unwrap().contains("browser dialog"));
+        assert_eq!(answer["untrusted"], crate::webmcp::UNTRUSTED);
     }
 }
 

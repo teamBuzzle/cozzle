@@ -159,6 +159,8 @@ pub struct Tab {
     /// Set for an agent in a container: the terminal runs the container. Not saved; dropping it removes
     /// the container.
     pub container: Option<crate::container::Running>,
+    /// Opened by a command that closes it at its end (`browser read`). Not saved, so it never comes back.
+    pub temporary: bool,
     /// Set for a tab that signs in over SSH and needs more than its workspace says.
     pub ssh: Option<SshTab>,
     /// The sub-workspace (`Workspace::subs`) it is in, by name. None: directly in the workspace. Saved.
@@ -272,6 +274,7 @@ impl Tab {
             run: None,
             env: Vec::new(),
             container: None,
+            temporary: false,
             ssh: None,
             sub: None,
             placed: false,
