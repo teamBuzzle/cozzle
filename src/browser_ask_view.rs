@@ -528,7 +528,7 @@ impl CozzleApp {
         result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        if !takes_removed_marks(op, &result) {
+        if by.is_none() || !takes_removed_marks(op, &result) {
             return result;
         }
         let pages = self.pages_with_marks_of(by, cx);
@@ -544,7 +544,7 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) -> Reply {
-        if self.pages_with_marks_of(by, cx).is_empty() {
+        if by.is_none() || self.pages_with_marks_of(by, cx).is_empty() {
             return reply;
         }
         let (through, answer) = smol::channel::bounded(1);
