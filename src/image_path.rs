@@ -349,6 +349,12 @@ fn is_in_cloud(_: &std::fs::Metadata) -> bool {
     false
 }
 
+/// Whether the folder `dir`, a real path, is on a volume of this computer.
+#[cfg(not(target_os = "macos"))]
+pub fn is_on_local_disk(dir: &Path) -> bool {
+    Volumes::read().is_local(dir)
+}
+
 /// Where each volume is mounted and whether its files are on this computer, as the system lists them
 /// without asking the volumes.
 #[cfg(unix)]

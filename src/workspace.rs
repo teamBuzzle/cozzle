@@ -1,9 +1,10 @@
 //! 워크스페이스·탭·파일 트리·Git 상태.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::i18n::{tr, tr_args};
 
@@ -1218,6 +1219,10 @@ pub fn file_marks(root: &Path) -> FileMarks {
 /// 하위 .gitignore·.git/info/exclude·전역 excludes를 모두 반영한 상태를 한 번에 읽는다.
 /// Git 저장소가 아니면 비어 있다.
 fn repo_marks(root: &Path) -> FileMarks {
+    in_turn(root, || read_marks(root))
+}
+
+fn read_marks(root: &Path) -> FileMarks {
     // 저장소 맨 위를 워크스페이스 경로와 같은 표기로 구한다. 목록의 경로와 그대로 맞춰 보려는 것이다.
     let Some(prefix) = git(root, &["rev-parse", "--show-prefix"]) else {
         return FileMarks::default();
@@ -1455,7 +1460,6 @@ const REPO_JOBS: usize = 4;
 
 /// 찾은 저장소마다 브랜치·앞섬/뒤짐·변경을 읽는다. `REPO_JOBS`개씩 나란히 읽어 기다림을 줄인다.
 pub fn repos(root: &Path) -> Vec<Repo> {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let paths = find_repos(root);
     let next = AtomicUsize::new(0);
@@ -1484,7 +1488,26 @@ pub fn repos(root: &Path) -> Vec<Repo> {
         .collect()
 }
 
+/// The turn to read the status of the repository at `repo`, one for every panel and workspace that shows it.
+fn turn(repo: &Path) -> Arc<Mutex<()>> {
+    static TURNS: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let repo = dunce::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    // ponytail: an entry stays per repository read since the start, a path each.
+    TURNS.lock().unwrap_or_else(PoisonError::into_inner).entry(repo).or_default().clone()
+}
+
+/// Runs `read` when nothing else reads the status of `repo`, so that two panels do not load the disk twice at once.
+fn in_turn<T>(repo: &Path, read: impl FnOnce() -> T) -> T {
+    let turn = turn(repo);
+    let _mine = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    read()
+}
+
 pub fn read_repo(root: &Path, path: PathBuf) -> Repo {
+    in_turn(&path.clone(), || read_status(root, path))
+}
+
+fn read_status(root: &Path, path: PathBuf) -> Repo {
     let status = git(
         &path,
         &[
@@ -2154,6 +2177,32 @@ mod tests {
         // 무시는 시작된 줄에만 I. 그 안은 표시 없이 흐리게만.
         assert_eq!(mark("/r/target", true), Some(('I', false)));
         assert_eq!(mark("/r/target/debug", true), None);
+    }
+
+    /// The Files and the Changes panel, and two workspaces, can show one repository.
+    #[test]
+    fn one_repository_is_read_by_one_panel_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("cozzle-turns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        git_result(&dir, &["init", "-q"]).unwrap();
+        fs::write(dir.join("a.txt"), "x").unwrap();
+        let turn = turn(&dir);
+        let mine = turn.lock().unwrap();
+        std::thread::scope(|s| {
+            let marks = s.spawn(|| file_marks(&dir).status.len());
+            let changes = s.spawn(|| repos(&dir.join("sub"))[0].changes.len());
+            // The list of turns, this test and the two readers hold it.
+            let start = std::time::Instant::now();
+            while Arc::strong_count(&turn) < 4 {
+                assert!(start.elapsed().as_secs() < 60, "a panel reads without waiting for its turn");
+                std::thread::yield_now();
+            }
+            assert!(!marks.is_finished() && !changes.is_finished());
+            drop(mine);
+            assert_eq!((marks.join().unwrap(), changes.join().unwrap()), (1, 1));
+        });
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
