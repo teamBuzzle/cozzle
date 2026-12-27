@@ -586,8 +586,8 @@ mod tests {
             while !rx.recv_timeout(Duration::from_secs(60)).expect("reported").contains(&path) {}
         };
         std::fs::create_dir_all(dir.join("new/inner")).expect("creates");
-        // The folder itself is reported again once the new ones are watched.
-        while !rx.recv_timeout(Duration::from_secs(60)).expect("reported").contains(&dir) {}
+        // The folder itself is reported again once the new ones are watched. Windows watches them from the start.
+        while !cfg!(windows) && !rx.recv_timeout(Duration::from_secs(60)).expect("reported").contains(&dir) {}
         wait_for_file(dir.join("new/inner/a.txt"));
         for file in [".git/index", ".git/HEAD", ".git/refs/heads/main"] {
             wait_for_file(dir.join(file));
