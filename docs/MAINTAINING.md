@@ -201,7 +201,15 @@ Rotate only when the key is lost or exposed. Never commit, paste or log the priv
 
 ### Linux package repositories
 
-A release carries a `.deb` and an `.rpm` per architecture. A second repository, `teamBuzzle/cozzle-packages`, serves them as signed apt and rpm repositories with GitHub Pages (`https://teambuzzle.github.io/cozzle-packages`). A release needs no package signing secret: without the key the repositories are skipped, the release still succeeds, and its `finalize` job prints a notice.
+A release carries a `.deb` and an `.rpm` per architecture. A second repository, `teamBuzzle/cozzle-packages`, serves them as signed apt and rpm repositories with GitHub Pages (`https://teambuzzle.github.io/cozzle-packages`). They have been live since 2026-12-27. A release needs no package signing secret: without the key the repositories are skipped and the release still succeeds. Its `finalize` job prints a notice when the site does not answer.
+
+The signing key:
+
+| | |
+|---|---|
+| Fingerprint | `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B` |
+| Expires | 2031-12-26 |
+| Users see both in | The 8 READMEs, `docs/wiki/Getting-Started.md`, `Getting-Started-ko.md` and the landing pages. Change them with every new key or expiry date |
 
 | Where | What it does |
 |---|---|
@@ -211,10 +219,21 @@ A release carries a `.deb` and an `.rpm` per architecture. A second repository, 
 | `teamBuzzle/cozzle-packages` `.github/workflows/publish.yml` | Hourly: when a newer release exists, runs the two scripts from cozzle `main` and deploys. Its source is `packaging/linux/repository/publish.yml`; copy changes over by hand. Holds the secrets `COZZLE_PACKAGES_GPG_KEY` and `COZZLE_PACKAGES_GPG_PASSPHRASE` |
 | `src/update/install.rs` (`Method::Package`) | The app leaves updates of a package install to apt or dnf |
 
+Why GitHub Pages in a repository of its own:
+
+- It costs nothing and needs no server. apt and dnf only read files over HTTPS, so a static site is enough.
+- The signing key stays out of this repository and its release workflow. No token of one repository opens the other: the publish workflow reads public release files, as the Homebrew tap does.
+- The packages have to be on the site. apt reads the `Filename` of a package [relative to the repository](https://wiki.debian.org/DebianRepository/Format), and dnf looks for `repodata/` below `baseurl`, while the files of a GitHub release have no folders.
+- The [limits of GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) are 1 GB per site and a soft 100 GB of traffic a month. Two releases take about 270 MB. One package is about 34 MB, so 100 GB is about 2,900 installs and updates a month, and each release counts again for everyone who updates. When GitHub writes about the traffic, release less often or move the apt side to a flat repository in release files, which have [no traffic limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+Notes:
+
+- A release reaches the repositories within about an hour. Until then **Update in Terminal** finds no new version. dnf also keeps its copy of the index for up to 48 hours; the app's command has `--refresh`.
+- `yum` on Fedora is dnf. RHEL and its rebuilds are not supported, because nobody has tested cozzle there.
 - The rpm files in the repository are signed copies, so their checksums differ from the release files. The `.deb` files are the release files unchanged.
 - Supported: the images `scripts/check-linux-packages.sh` installs on (Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45). The floor is glibc 2.39, the build system's version. `scripts/package-linux.sh` refuses programs that need a newer one. Change the wiki and READMEs when the list changes.
 - The app offers the upgrade command in a terminal only when the repository file is there under the name in the install steps below (`repository_file` in `src/update/install.rs`). Otherwise it opens the release page.
-- Creating the hosting repository, once, from a cozzle checkout (the `gh` sign-in needs the `workflow` scope):
+- Creating the hosting repository (done; only to set it up again), from a cozzle checkout (the `gh` sign-in needs the `workflow` scope):
 
   ```sh
   dir=$(mktemp -d)
@@ -228,15 +247,23 @@ A release carries a `.deb` and an `.rpm` per architecture. A second repository, 
     --description "apt and dnf repositories of cozzle"
   gh api -X POST repos/teamBuzzle/cozzle-packages/pages -f build_type=workflow
   ```
-- First-time setup, once, by the owner, as an admin of `teamBuzzle/cozzle-packages`: `scripts/package-key-setup.sh <new-backup-dir>` (needs `gpg`, `gh` and `openssl`). It creates the key (RSA 4096, 5 years), stores both secrets and writes the backup. Move the backup offline, delete it from the machine, then `gh workflow run publish.yml -R teamBuzzle/cozzle-packages`. Until then the workflow ends green with a notice.
+- Only organization owners may have write access to `teamBuzzle/cozzle-packages`. Whoever can push a workflow there can use the signing key. Other members read it, which is the organization's default.
+- First-time setup of the key (done), once, by the owner, as an admin of `teamBuzzle/cozzle-packages`: `scripts/package-key-setup.sh <new-backup-dir>` (needs `gpg`, `gh` and `openssl`). It creates the key (RSA 4096, 5 years), stores both secrets and writes the backup. Move the backup offline, delete it from the machine, then `gh workflow run publish.yml -R teamBuzzle/cozzle-packages`. Until then the workflow ends green with a notice.
 - Renewing before expiry (the fingerprint stays the same). On a trusted machine, in a temporary `GNUPGHOME`:
   1. `gpg --import <backup>/private-key.asc`
   2. `gpg --pinentry-mode loopback --passphrase-file <backup>/passphrase --quick-set-expire <fingerprint> 5y`
   3. `gpg --pinentry-mode loopback --passphrase-file <backup>/passphrase --armor --export-secret-keys <fingerprint> | gh secret set COZZLE_PACKAGES_GPG_KEY -R teamBuzzle/cozzle-packages`
   4. Replace `private-key.asc` in the backup with the same export, delete the temporary folder, and run the publish workflow by hand.
-  5. Tell users: apt users download `cozzle.asc` again to `/etc/apt/keyrings/cozzle.asc`; dnf asks to import the key from `gpgkey` again by itself.
-- Rotating after loss or exposure: `scripts/package-key-setup.sh --rotate <new-backup-dir>`, then run the publish workflow by hand. Every user must fetch the new `cozzle.asc` (dnf users also `rpm -e gpg-pubkey-<old id>`); say so in the release notes and the wiki. If the old key was exposed and you still have its backup, publish its revocation certificate.
-- Install steps for users. They go into the wiki, the 8 READMEs and the landing pages only once `https://teambuzzle.github.io/cozzle-packages/VERSION` answers; publish the key's fingerprint next to them.
+  5. Change the expiry date in the places named above. Tell users: apt users download `cozzle.asc` again to `/etc/apt/keyrings/cozzle.asc`; dnf asks to import the key from `gpgkey` again by itself.
+- Rotating after loss or exposure: `scripts/package-key-setup.sh --rotate <new-backup-dir>`, then run the publish workflow by hand and change the fingerprint and the expiry date in the places named above. Every user must fetch the new `cozzle.asc` (dnf users also `rpm -e gpg-pubkey-<old id>`); say so in the release notes and the wiki.
+- If the key leaked:
+  1. Rotate at once, as above. That replaces both secrets and, with the publish run, everything the site serves.
+  2. Find out how it leaked: the workflow runs, the people with write access, and where the backup was.
+  3. Publish a security advisory with the old and the new fingerprint and the steps to replace the key. This step matters most. apt and dnf never look for a revocation, so a computer trusts the old key until its user replaces it.
+  4. Revoke the old key for everyone who checks by hand: delete the colon before `-----BEGIN` in the backup's `revocation-certificate.asc` (gpg puts it there against accidents), import it next to the old public key, and attach the exported key to the advisory.
+
+  The key alone does not reach anyone. Users also have to download from the attacker, who needs control of the site or of their connection. The key does not sign releases: the app, `scripts/install.sh` and the files on GitHub use the update key.
+- Install steps for users, the same as in the wiki. The wiki and the landing pages show the key's fingerprint next to them.
 
   ```sh
   # Ubuntu 24.04 or later, Debian 13
