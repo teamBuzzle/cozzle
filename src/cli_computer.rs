@@ -115,9 +115,25 @@ fn is_pressed_by_person() -> bool {
     return true;
 }
 
+/// Why the press that runs now does not count. One that only turns things off (`is_lowering`) counts also when
+/// something lies over the window, such as the bar of the agent to stop.
+fn hindrance(is_lowering: bool) -> Option<String> {
+    if !is_pressed_by_person() {
+        return Some(tr("computer.set.real_device").to_owned());
+    }
+    #[cfg(test)]
+    let over = IS_COVERED.get().then(|| "X".to_owned());
+    #[cfg(all(not(test), target_os = "macos"))]
+    let over = crate::computer::mac_ui::pressed_window_is_covered_by();
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    let over = None::<String>;
+    over.filter(|_| !is_lowering).map(|name| tr_args("computer.card.covered", &[("app", &name)]))
+}
+
 #[cfg(test)]
 thread_local! {
     static IS_PERSON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static IS_COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl CozzleApp {
@@ -180,15 +196,16 @@ impl CozzleApp {
         let agent = self.asker(Some(session.tab), cx);
         let level = if args.has("--control") { "control" } else { "see" };
         let request = json!({ "agent": agent, "app": args.rest(2), "level": level, "reason": reason });
-        let root = self.find_tab(session.tab).map(|(w, _)| self.workspaces[w].root.clone());
+        let folder = self.find_tab(session.tab).map(|(w, _)| self.workspaces[w].root.clone());
         let (actor, tab) = crate::audit::caller();
         let audit: link::Audit = Arc::new(move |event, detail| {
-            crate::audit::record(root.as_deref(), tab, actor.clone(), event, detail);
+            crate::audit::record(folder.as_deref(), tab, actor.clone(), event, detail);
         });
-        let policy = crate::policy::current().computer_use();
+        let policy = || crate::policy::current().computer_use();
+        let root = self.root_tab(session.tab);
         let asked = session.clone();
         let from = session.tab;
-        let opened = cx.background_spawn(async move { link::open(&*link::system(), policy, request, session, audit, reply) });
+        let opened = cx.background_spawn(async move { link::open(&*link::system(), &policy, request, session, root, audit, reply) });
         cx.spawn(async move |this, cx| {
             // The user does not see what the agent was told, and only they can put this right.
             if opened.await.as_deref() == Some(link::STUCK) {
@@ -198,6 +215,19 @@ impl CozzleApp {
         .detach();
         self.watch_computer(asked, cx);
         Answer::Later
+    }
+
+    /// The tab that opened `tab`, itself or through others it opened, or `tab` itself.
+    fn root_tab(&self, mut tab: usize) -> usize {
+        while let Some((w, t)) = self.find_tab(tab) {
+            let it = &self.workspaces[w].tabs[t];
+            // A tab is always newer than the one that opened it, so this ends.
+            match it.leader.or(it.spawned_by).filter(|parent| *parent < tab) {
+                Some(parent) => tab = parent,
+                None => break,
+            }
+        }
+        tab
     }
 
     /// Keeps the helper alive for as long as the agent and its tab live.
@@ -268,8 +298,8 @@ impl CozzleApp {
 
     /// The user's choice. `mode` counts at once when it is lower; a higher one waits for the switch in macOS.
     fn choose_computer_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if !is_pressed_by_person() {
-            card().error = Some(tr("computer.set.real_device").to_owned());
+        if let Some(why) = hindrance(mode == Mode::Off) {
+            card().error = Some(why);
             return cx.notify();
         }
         {
@@ -280,8 +310,13 @@ impl CozzleApp {
                 return cx.notify();
             }
             card.is_warning = false;
-            card.waits_for = Some(mode).filter(|m| *m != Mode::Off);
         }
+        self.set_computer_mode(mode, cx);
+    }
+
+    /// After every check of the press.
+    fn set_computer_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        card().waits_for = Some(mode).filter(|m| *m != Mode::Off);
         crate::audit::event(None, "computer.setting", json!({ "mode": mode.name() }));
         let still = move || card().waits_for == Some(mode);
         let chosen = cx.background_spawn(async move { link::choose_mode(mode, still) });
@@ -313,8 +348,17 @@ impl CozzleApp {
 
     /// The user lets the agents they stopped ask again.
     fn allow_computer_again(&mut self, cx: &mut Context<Self>) {
-        if !is_pressed_by_person() {
-            return;
+        let found = {
+            let mut card = card();
+            card.error = hindrance(false);
+            if card.error.is_some() {
+                return cx.notify();
+            }
+            card.found
+        };
+        if found.is_some_and(|f| f.chosen == Mode::Bypass && f.mode == Mode::Off) {
+            // The stop took the permission, so this goes on as when the user chose the mode at first.
+            return self.set_computer_mode(Mode::Bypass, cx);
         }
         let allowed = cx.background_spawn(async { link::allow_again() });
         cx.spawn(async move |this, cx| {
@@ -331,8 +375,10 @@ impl CozzleApp {
     }
 
     fn allow_computer_pictures(&mut self, cx: &mut Context<Self>) {
-        if !is_pressed_by_person() {
-            return;
+        let why = hindrance(false);
+        card().error = why.clone();
+        if why.is_some() {
+            return cx.notify();
         }
         let asked = cx.background_spawn(async { link::allow_pictures(|| true) });
         cx.spawn(async move |this, cx| {

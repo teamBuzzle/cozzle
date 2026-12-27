@@ -23,4 +23,4 @@ pub mod rules;
 pub mod serve;
 
 #[cfg(target_os = "macos")]
-pub use crate::computer_mode::Mode;
+pub use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};

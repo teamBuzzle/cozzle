@@ -36,11 +36,13 @@ Example: you ask Claude Code to copy a list from a notes app. The agent asks for
 |---|---|
 | **Off** (default) | Agents can't see or use other apps |
 | **On, ask every time** | You confirm each app for each agent |
-| **On, without asking** | Agents start with any app at once. cozzle shows a warning first |
+| **On, without asking** | Agents start with any app at once. So can any other program that runs as you, through cozzle. cozzle shows a warning first |
 
 3. System Settings opens at **Privacy & Security › Accessibility**. Turn on **cozzle Computer Use**, or **cozzle Computer Use (No Questions)** for the last value.
 
-The value stays after a restart. macOS keeps it, not a cozzle file, so no program can turn it on for you.[^identity] To lower it, choose another value in cozzle. cozzle ends what runs and asks macOS to take the old permission away. If macOS keeps it, cozzle tells you at each start, and no agent can use other apps until you turn that entry off yourself.
+The value stays after a restart. macOS keeps the permission behind it, so no program can turn it on for you.[^identity]
+
+To lower it, choose another value in cozzle. cozzle ends what runs and has macOS take the old permission away. In rare cases macOS keeps it. Then no agent can use other apps, and cozzle tells you at each start. Turn that entry off yourself in System Settings: cozzle remembers your choice in a file, and a program that runs as you could change that file.
 
 **Pictures of windows** is optional. Without it agents read text only. It needs macOS 14 and the **Screen Recording** permission.
 
@@ -52,7 +54,7 @@ A cozzle window comes up above your apps. It says which agent wants which app an
 
 - **Allow** counts for that agent and that app only.
 - It ends after 30 minutes, after 10 minutes without use, when the agent, its tab or the app closes, when the screen locks, or when you press **Stop**.
-- **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count.
+- **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count, and cozzle names the app that covers it. That can be a window you can't see. The same holds for turning computer use on in the settings.
 - Press with your own mouse, trackpad or keyboard. Clicks that programs make don't count, so a remote control tool or a voice tool can't confirm.
 - cozzle asks in every mode of the agent, also when it runs without permission prompts.
 
@@ -63,7 +65,9 @@ Some steps ask again each time: buttons and menu entries that send, publish, buy
 While an agent uses an app, a cozzle bar at the top of the screen says so.
 
 - Press **Stop** in the bar, or `⌃⌥Esc` in any app. The agent can't go on, also when cozzle hangs.
-- A stopped or declined agent can't ask again until you press **Allow Again** in **Settings › Permissions**. With **On, without asking** that holds for every agent.
+- A stopped or declined agent can't ask again until you press **Allow Again** in **Settings › Permissions**. That counts for its tab and the tabs it opened.
+- With **On, ask every time** cozzle forgets this when it restarts. Each app needs your confirmation again then anyway.
+- With **On, without asking** a stop holds for every agent, also after a restart: cozzle has macOS take the permission away. After **Allow Again** you turn the switch in System Settings on once more.
 - If another program already uses `⌃⌥Esc`, the bar shows only **Stop**.
 - Your own hands come first. While you use the app, the agent waits.
 
@@ -89,7 +93,7 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 
 ## How it's protected
 
-- **A helper of its own.** Programs in cozzle's terminals inherit what cozzle may do. That's why a small app inside `cozzle.app` holds the permission. It asks you itself and serves only the cozzle it belongs to.[^identity]
+- **A helper of its own.** Programs in cozzle's terminals inherit what cozzle may do. That's why a small app inside `cozzle.app` holds the permission. It asks you itself, and it doesn't rely on cozzle for any of the limits on this page.[^identity]
 - **No made-up input.** The helper uses the accessibility actions of the confirmed app. It never creates key presses, clicks or pointer moves, so it can't press buttons in other apps or in system windows.
 - **Nothing stored.** Pictures are deleted when the confirmation ends. The [audit log](For-Organizations.md#audit-log) notes the app and the kind of step, not texts, names of buttons or answers.
 - **Not for agents elsewhere.** Agents in containers, remote workspaces and SSH tabs can't use it.
@@ -98,11 +102,12 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 
 - A button can do more than its name says. cozzle can't tell then, so read what an agent plans to do. It knows the words for sending, buying and deleting in the eight languages of cozzle. In an app in another language it can't tell such a button either.
 - Text with a line break can send a message in some chat apps.
-- Another program that runs as you can change cozzle itself or pose as it. It then reaches only what the helper allows: the same closed apps, confirmations, bar and **Stop**. With **On, without asking** it can start with an app like any agent.
+- Another program that runs as you can change cozzle itself or pose as it. It then reaches only what the helper allows: the same closed apps, confirmations, bar and **Stop**. With **On, ask every time** it still needs your **Allow**. With **On, without asking** it can use your apps like any agent, so choose that only when you trust everything you run on this Mac.
 - When a password is shown in plain text, the field looks like any other field.
 - Text on the screen can mislead an agent. **On, without asking** leaves you fewer chances to notice.
 - An app that already has the Accessibility permission can control your Mac without cozzle. Check that list now and then.
 - Agents can't use apps that offer no accessibility, such as most games and drawing surfaces.
+- cozzle takes no picture of a window with parts that another process draws, such as web content. It can't tell there whether a password is in view. Agents still read the text.
 
 ## When it doesn't work
 

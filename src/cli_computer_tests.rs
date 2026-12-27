@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::super::test_ui::{self, AppWindow, Repo};
 // Not a glob: it would bring in the UI library's own `test`.
 use super::super::{Panel, SettingsTab};
-use super::{Args, BEAT, Card, IS_PERSON, Mode, card, link, request};
+use super::{Args, BEAT, Card, IS_COVERED, IS_PERSON, Mode, card, link, request};
 use crate::computer_link::tests::{Fake, in_place};
 
 fn args(line: &[&str]) -> Args {
@@ -150,14 +150,41 @@ fn only_a_real_press_changes_the_setting_and_bypass_warns_first(cx: &mut TestApp
     test_ui::settle(cx, app.window);
     assert!(fake.started.lock().unwrap().is_empty() && !card().is_warning, "a press made by a program");
     IS_PERSON.set(true);
+    IS_COVERED.set(true);
+    app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
+    app.act(cx, |a, _, cx| a.allow_computer_again(cx));
+    app.act(cx, |a, _, cx| a.allow_computer_pictures(cx));
+    test_ui::settle(cx, app.window);
+    assert!(fake.started.lock().unwrap().is_empty() && !card().is_warning, "a click that was meant for what lies over it");
+    assert!(card().error.as_ref().unwrap().contains('X'), "says what lies there");
+    IS_COVERED.set(false);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
     assert!(card().is_warning && fake.started.lock().unwrap().is_empty(), "nothing before the warning");
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
     test_ui::wait_until(cx, app.window, |_| card().found.is_some_and(|f| f.mode == Mode::Bypass));
     assert_eq!(*fake.allowed.lock().unwrap(), [Mode::Bypass], "the one that asks lost its permission");
     assert!(card().waits_for.is_none() && !card().is_warning);
+    // Off counts also below the bar of the agent to stop.
+    IS_COVERED.set(true);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Off, cx));
+    IS_COVERED.set(false);
     test_ui::wait_until(cx, app.window, |_| card().found.is_some_and(|f| f.chosen == Mode::Off));
     assert_eq!(card().found.unwrap().mode, Mode::Off);
     *card() = Card::default();
+}
+
+#[gpui_kit::test]
+fn tabs_that_an_agent_opened_count_as_its_own(cx: &mut TestAppContext) {
+    let (_repo, app, tab) = open(cx, "computer-root");
+    for _ in 0..3 {
+        app.dispatch(cx, crate::shortcuts::NewTerminal);
+    }
+    let ids = app.read(cx, |a, _| a.workspaces[0].tabs.iter().map(|t| t.id).collect::<Vec<_>>());
+    app.act(cx, |a, _, _| {
+        for (at, by) in [(1, 0), (2, 1)] {
+            a.workspaces[0].tabs[at].spawned_by = Some(a.workspaces[0].tabs[by].id);
+        }
+    });
+    let roots = app.read(cx, |a, _| ids.iter().map(|id| a.root_tab(*id)).collect::<Vec<_>>());
+    assert_eq!(roots, [tab, tab, tab, ids[3]]);
 }

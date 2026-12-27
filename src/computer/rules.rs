@@ -259,12 +259,13 @@ pub struct OnScreen {
     pub is_clear: bool,
 }
 
-/// Whether window `number` is covered in part, or not on the screen at all. `windows` come front first. Windows of
-/// `own` and those `is_system` names, such as the pointer, do not count.
-pub fn is_covered(windows: &[OnScreen], number: u32, own: i32, is_system: impl Fn(i32) -> bool) -> bool {
-    let Some(at) = windows.iter().position(|w| w.number == number) else { return true };
+/// The process whose window covers window `number`, also in part; 0 when `number` is not on the screen at all. `windows`
+/// come front first. Windows of `own` and those `is_system` names, such as the pointer, do not count.
+pub fn covering(windows: &[OnScreen], number: u32, own: i32, is_system: impl Fn(i32) -> bool) -> Option<i32> {
+    let Some(at) = windows.iter().position(|w| w.number == number) else { return Some(0) };
     let card = windows[at].frame;
-    windows[..at].iter().any(|w| w.pid != own && !w.is_clear && w.frame.touches(&card) && !is_system(w.pid))
+    let is_over = |w: &&OnScreen| w.pid != own && !w.is_clear && w.frame.touches(&card) && !is_system(w.pid);
+    windows[..at].iter().find(is_over).map(|w| w.pid)
 }
 
 #[cfg(test)]
@@ -376,9 +377,9 @@ mod tests {
         const SYSTEM: i32 = 1;
         let card = OnScreen { pid: ME, number: 70, frame: Rect { x: 100., y: 100., w: 400., h: 200. }, is_clear: false };
         let over = OnScreen { pid: 9, number: 90, frame: Rect { x: 450., y: 250., w: 300., h: 300. }, is_clear: false };
-        let covered = |windows: &[OnScreen]| is_covered(windows, 70, ME, |pid| pid == SYSTEM);
-        assert!(covered(&[over, card]), "a corner is enough");
-        assert!(covered(&[]) && covered(&[over]), "a card that is not on the screen");
+        let covered = |windows: &[OnScreen]| covering(windows, 70, ME, |pid| pid == SYSTEM);
+        assert_eq!(covered(&[over, card]), Some(9), "a corner is enough");
+        assert_eq!((covered(&[]), covered(&[over])), (Some(0), Some(0)), "a card that is not on the screen");
         for fine in [
             vec![card, over],
             vec![OnScreen { frame: Rect { x: 600., ..over.frame }, ..over }, card],
@@ -386,7 +387,7 @@ mod tests {
             vec![OnScreen { pid: SYSTEM, ..over }, card],
             vec![OnScreen { is_clear: true, ..over }, card],
         ] {
-            assert!(!covered(&fine), "{fine:?}");
+            assert_eq!(covered(&fine), None, "{fine:?}");
         }
     }
 

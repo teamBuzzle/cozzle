@@ -84,7 +84,7 @@ is_off() { # what
 }
 is_off "off after a new install"
 # What a program can write turns nothing on: macOS has not given the permission.
-printf '{"limit":"bypass","seen":"off"}\n' > "$tmp/home/.config/cozzle/computer-use.json"
+printf '{"limit":"bypass","seen":"off","stopped":false}\n' > "$tmp/home/.config/cozzle/computer-use.json"
 [ "$(field chosen)" = bypass ] || fail "the limit was not read"
 is_off "a written file does not turn it on"
 for command in "settings set computerUse bypass" "computer on" "computer settings bypass"; do
