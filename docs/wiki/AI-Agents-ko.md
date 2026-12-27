@@ -129,7 +129,7 @@ Claude Code가 Agent(Task) 도구로 띄운 서브에이전트, Codex가 `spawn_
 - Claude Code의 모드(mod)가 꺼져 있음(`disableAllHooks`, `--safe-mode`, 조직 설정)
 - 다른 서브에이전트가 열려 있거나 목록의 줄이 골라져 있음. 동시에 세션에 [아티팩트](https://code.claude.com/docs/en/artifacts)가 있거나, 대화에서 커서를 움직이는 중(`Shift+←`)
 - `keybindings.json`에서 Ctrl+^나 Ctrl+]를 씀. cozzle이 서브에이전트를 열 때 누르는 키예요
-- 누른 바로 뒤에 터미널에서 키를 누름. 또는 Claude Code가 1초쯤 안에 답하지 않음
+- 누른 바로 뒤에 터미널에서 키를 누름. 또는 Claude Code가 답하지 않음. cozzle은 길면 3초 동안 시도해요
 
 cozzle은 Ctrl+^와 Ctrl+]만 눌러요. 화살표 키와 Enter는 누르지 않아요. 두 키는 권한 요청과 질문에서 아무 일도 하지 않아요. 그래서 줄을 눌러도 요청에 답하는 일은 없어요. 다른 플러그인에 Ctrl+] 버튼(`app:openArtifact`)이 있으면 Claude Code가 그 버튼을 누를 수 있어요.
 

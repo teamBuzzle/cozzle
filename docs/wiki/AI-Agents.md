@@ -129,7 +129,7 @@ The last line shows in these cases:
 - Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
 - Another subagent is open or a row of the list is selected, and the session has an [artifact](https://code.claude.com/docs/en/artifacts) or you move a cursor through the conversation (`Shift+Left`).
 - Your `keybindings.json` uses Ctrl+^ or Ctrl+], the keys cozzle opens it with.
-- You pressed a key in the terminal right after the click, or Claude Code didn't answer within about a second.
+- You pressed a key in the terminal right after the click, or Claude Code didn't answer. cozzle tries for up to three seconds.
 
 cozzle presses only Ctrl+^ and Ctrl+], never an arrow key or Enter. In a permission request or a question these two keys do nothing, so a click never answers one. If another plugin has a button for Ctrl+] (`app:openArtifact`), Claude Code may press that one.
 
