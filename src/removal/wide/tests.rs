@@ -189,7 +189,8 @@ mod in_a_shell {
         for name in ["rm", "rmdir", "unlink", "find", "git", "mkdir", "touch", "ln", "mv", "cp"] {
             script += &format!("{name}() {{ note {name} \"$@\"; }}\n");
         }
-        script += &format!("{options}\n{}", r#"for c in "$@"; do printf '\003' >>"$LOG"; (eval "$c"); done"#);
+        // `wait`, or a command after `&` writes into the lines of the next one.
+        script += &format!("{options}\n{}", r#"for c in "$@"; do printf '\003' >>"$LOG"; (eval "$c"; wait); done"#);
         Command::new(shell)
             .args(if shell.ends_with("zsh") { &["-f", "-c"][..] } else { &["-c"] })
             .args([script.as_str(), "shell"])
@@ -243,7 +244,9 @@ mod in_a_shell {
     fn is_removal((name, (_, args)): &Call) -> bool {
         match name.as_str() {
             "git" => args.first().is_some_and(|arg| arg == "clean"),
-            name => ["rm", "rmdir", "unlink", "find"].contains(&name),
+            // With any other word, `find` only prints or fails.
+            "find" => args.iter().any(|arg| arg == "-delete" || arg.starts_with("-exec") || arg.starts_with("-ok")),
+            name => ["rm", "rmdir", "unlink"].contains(&name),
         }
     }
 
