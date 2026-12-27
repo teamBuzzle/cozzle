@@ -1,0 +1,15 @@
+{"t": 0.16, "hook": {"hook_event_name": "SessionStart", "source": "startup"}}
+{"t": 0.22, "file": "idle"}
+{"t": 0.22, "osc": "state=idle:app=claude-code"}
+{"t": 1.7, "osc": "state=working:app=claude-code"}
+{"t": 1.71, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 1.74, "file": "busy"}
+{"t": 2.09, "osc": "state=working:app=claude-code"}
+{"t": 2.11, "hook": {"hook_event_name": "PreToolUse", "tool_name": "Agent"}}
+{"t": 2.12, "osc": "state=working:app=claude-code:id=ad671e405b4f69788:title=TmV2ZXIgYW5zd2Vycw=="}
+{"t": 2.13, "hook": {"hook_event_name": "PostToolUse", "tool_name": "Agent"}}
+{"t": 2.13, "hook": {"hook_event_name": "SubagentStart", "agent_id": "ad671e405b4f69788"}}
+{"t": 2.45, "hook": {"hook_event_name": "Stop", "background_tasks": [{"id": "ad671e405b4f69788", "type": "subagent", "status": "running", "description": "Never answers", "agent_type": "general-purpose"}]}}
+{"t": 2.46, "osc": "state=working:app=claude-code"}
+{"t": 6.21, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 8.26, "hook": {"hook_event_name": "Interrupt", "source": "user", "reason": "stop", "via": "terminal"}}

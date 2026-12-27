@@ -540,7 +540,10 @@ pub fn hook_input(text: &str) -> Option<serde_json::Value> {
         let tasks: Vec<Value> = tasks
             .iter()
             .take(64)
-            .filter_map(|t| Some(serde_json::json!({ "type": short(&t["type"], 32)? })))
+            .filter_map(|t| {
+                let (kind, title) = (short(&t["type"], 32)?, short(&t["description"], 200));
+                Some(serde_json::json!({ "type": kind, "id": id(&t["id"]), "description": title }))
+            })
             .collect();
         out.insert("background_tasks".into(), tasks.into());
     }
@@ -1236,7 +1239,7 @@ mod tests {
             "last_assistant_message": "done\u{1b}[2J",
             "tool_name": "Bash",
             "tool_input": {"command": "ls"},
-            "background_tasks": [{"type": "shell", "command": "x"}],
+            "background_tasks": [{"id": "b1", "type": "shell", "description": "Dev server", "command": "x"}, {"id": "../b2", "type": "shell"}],
         });
         let out = hook_input(&event.to_string()).unwrap();
         assert_eq!(
@@ -1245,7 +1248,10 @@ mod tests {
                 "hook_event_name": "Stop",
                 "session_id": "abc-1",
                 "last_assistant_message": "done[2J",
-                "background_tasks": [{"type": "shell"}],
+                "background_tasks": [
+                    {"type": "shell", "id": "b1", "description": "Dev server"},
+                    {"type": "shell", "id": null, "description": null},
+                ],
             })
         );
         // Tool details only where a card or its settling needs them.
@@ -1269,6 +1275,18 @@ mod tests {
         crate::agent_state::apply_hook(&dir, &start, &[]);
         let report = crate::agent_state::read_only_records(&dir).unwrap();
         assert!(report.hooked && report.state.is_some());
+        // A turn that leaves a command, and the one that its end starts.
+        let turn = |hook: serde_json::Value| {
+            crate::agent_state::apply_hook(&dir, &hook_input(&hook.to_string()).unwrap(), &[]);
+            let report = crate::agent_state::read_only_records(&dir).unwrap().settle(None, None);
+            (report.state.unwrap(), report.tasks.into_iter().map(|task| task.title).collect::<Vec<_>>())
+        };
+        let left = serde_json::json!([{"id": "b1", "type": "shell", "description": "Dev server", "command": "x"}]);
+        let stop = |tasks| serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "background_tasks": tasks});
+        use crate::agent_state::State;
+        assert_eq!(turn(stop(left)), (Some(State::Background), vec!["Dev server".to_owned()]));
+        assert_eq!(turn(start), (Some(State::Busy), vec![]));
+        assert_eq!(turn(stop(serde_json::json!([]))), (None, vec![]));
         std::fs::remove_dir_all(&dir).ok();
     }
 

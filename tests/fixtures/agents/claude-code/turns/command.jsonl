@@ -1,0 +1,20 @@
+{"t": 0.15, "hook": {"hook_event_name": "SessionStart", "source": "startup"}}
+{"t": 0.17, "osc": "state=idle:app=claude-code"}
+{"t": 0.18, "file": "idle"}
+{"t": 1.68, "osc": "state=working:app=claude-code"}
+{"t": 1.69, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 1.73, "file": "busy"}
+{"t": 2.04, "osc": "state=working:app=claude-code"}
+{"t": 2.06, "hook": {"hook_event_name": "PreToolUse", "tool_name": "Bash"}}
+{"t": 2.08, "osc": "state=working:app=claude-code:id=b1br0e6hy:title=U2hvcnQgd2FpdA=="}
+{"t": 2.09, "hook": {"hook_event_name": "PostToolUse", "tool_name": "Bash"}}
+{"t": 2.42, "hook": {"hook_event_name": "Stop", "background_tasks": [{"id": "b1br0e6hy", "type": "shell", "status": "running", "description": "Short wait", "command": "sleep 12"}]}}
+{"t": 2.43, "osc": "state=working:app=claude-code"}
+{"t": 2.47, "file": "shell"}
+{"t": 14.1, "osc": "state=clear:id=b1br0e6hy"}
+{"t": 14.1, "osc": "state=working:app=claude-code"}
+{"t": 14.12, "file": "busy"}
+{"t": 14.12, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 14.44, "hook": {"hook_event_name": "Stop"}}
+{"t": 14.44, "osc": "state=done:app=claude-code"}
+{"t": 14.45, "file": "idle"}
