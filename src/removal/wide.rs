@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::{Places, REDIRECTIONS, has_dots, is_end, is_free, is_pattern, is_plain, is_strictly_inside, may_go, targets};
+use super::{Places, REDIRECTIONS, can_hide_removal, has_dots, is_end, is_free, is_pattern, is_plain, is_strictly_inside, may_go, targets};
 
 /// Entries of a folder tree to look at before the user is asked instead.
 const MOST_ENTRIES: usize = if cfg!(test) { 500 } else { 50_000 };
@@ -24,7 +24,7 @@ pub struct Tools<'a> {
 
 /// Whether all that `command`, for bash or zsh, removes is strictly inside `places`, and it removes something.
 pub fn stays_inside(command: &str, places: &Places, tools: &Tools, on_windows: bool) -> bool {
-    Reader { places, tools, on_windows, vars: HashMap::new(), unsure: Vec::new(), has_assigned: false }.check(command).is_some()
+    Reader { places, tools, on_windows, vars: HashMap::new(), unsure: Vec::new() }.check(command).is_some()
 }
 
 struct Word {
@@ -53,8 +53,6 @@ struct Reader<'a> {
     vars: HashMap<String, String>,
     /// Variables that are set only when an earlier command of the same `&&` chain worked.
     unsure: Vec<String>,
-    /// It has set a variable, also one that `vars` no longer knows.
-    has_assigned: bool,
 }
 
 impl Reader<'_> {
@@ -73,16 +71,11 @@ impl Reader<'_> {
                     self.unsure.push(name.clone());
                 }
                 self.vars.insert(name, value);
-                self.has_assigned = true;
                 end
             } else {
                 let (words, end) = self.simple_command(rest)?;
                 match self.know(&words, &here)? {
-                    Known::Removal => {
-                        // `T=rm; rm -rf dist; $T -rf ../x`: a variable can hide a second removal. zsh also takes `~T`.
-                        let can_hide = self.has_assigned && end.contains(['$', '~']);
-                        return (!can_hide && !(self.tools.names_removal)(end)).then_some(());
-                    }
+                    Known::Removal => return (!(self.tools.names_removal)(end) && !can_hide_removal(end)).then_some(()),
                     Known::Harmless => {}
                     Known::Moves(_) if is_after_or => return None,
                     Known::Moves(to) => {

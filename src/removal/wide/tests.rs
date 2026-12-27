@@ -288,7 +288,7 @@ mod in_a_shell {
             "cd ./sub && git clean -fd",
             "git clean -n",
             "rm -rf dist && git status | cat",
-            "rm -rf dist && echo \"$HOME\"",
+            "[ -d dist ] && rm -rf dist; echo $?",
         ];
         for command in commands {
             assert!(allows(&tree, command), "{command}");
@@ -386,6 +386,12 @@ mod in_a_shell {
             "F=-delete; rm -rf dist; find ../backups -type f $F",
             "true && T=rm; rm -rf dist; \"$T\" -rf ../backups",
             "T=/bin/rm; rm -rf dist; ~T -rf ../backups",
+            "rm -rf dist; D=clean; git $D -fdx ../backups",
+            "ls; rm -rf dist; T=r; ${T}m -rf ../out",
+            "git clean -fd && export F=-delete && find ../out $F",
+            "unlink a.log; for T in r; do ${T}m -rf ../out; done",
+            "find dist -delete; . ./x.sh",
+            "ls; rm -rf dist; r{m,} -rf ../out",
             // `unlink`.
             "unlink",
             "unlink a.log b.log",
@@ -517,6 +523,7 @@ mod in_a_shell {
             ("T=rm", &["$T -rf ../out", "${T} -rf ..", "\"$T\" -f a.log", "echo $T"]),
             ("D=clean", &["git $D -fdx", "git ${D} -ffd", "git \"$D\" -n"]),
             ("F=-delete", &["find ../out -type f $F", "find . -name '*.pyc' ${F}", "ls $F"]),
+            ("ls", &["T=r; ${T}m -rf ../out", "D=clean && git $D -fdx", "printf -v T r; ${T}m -rf ..", "export F=-delete; find ../out $F", "r{m,} -rf ../out"]),
         ];
         // With more risky parts than one, hardly anything is allowed.
         let risky = dice.below(9);

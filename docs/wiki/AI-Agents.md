@@ -347,6 +347,8 @@ In every step, all that goes has to be inside one of these folders:
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
+Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine.
+
 Whatever cozzle can't read for sure gets the card. These examples start in the working folder, on macOS and Linux:
 
 | Command | Plain rm and rmdir | More commands |
@@ -370,9 +372,9 @@ Whatever cozzle can't read for sure gets the card. These examples start in the w
 
 With **Allow more commands**:
 
-- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it. If the command set a variable, nothing after the removal can contain `$` or `~`, because a variable can hide a second removal.
+- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it.
 - `find` needs a folder and ends with `-delete`. It can have `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth` and `-mindepth`, and `-not` before a name or path. You get the card when a name could match Git's own files or the folder has more than 50,000 entries.
-- `git clean` gets the card when another of the session's folders is inside the folder it cleans, or when the agent's environment sets `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_INDEX_FILE`.
+- `git clean` gets the card when another of the session's folders is inside the folder it cleans, or when the agent's environment sets `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_INDEX_FILE`. The same goes when a file that Claude Code runs before each command (`CLAUDE_ENV_FILE`, or one that a hook wrote for the session) contains `GIT_`. cozzle doesn't look into your shell's startup files.
 
 On Windows, these rules apply:
 
