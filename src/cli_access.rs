@@ -206,7 +206,6 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser screenshot", Read),
         ("browser text", Read),
         ("browser html", Read),
-        // `browser read` is missing on purpose: the CLI runs it as `open`, `wait`, `markdown` and `tab close`.
         ("browser markdown", Read),
         ("browser find", Read),
         ("browser extract", Read),
@@ -231,6 +230,8 @@ pub(super) const COMMANDS: &[(&str, Access)] = {
         ("browser engine install", Asks),
         ("browser engine remove", Asks),
         ("browser open", Act),
+        // Never arrives here: the CLI sends it as `open`, `wait`, `markdown` and `tab close` (`cli_read`).
+        ("browser read", Act),
         ("browser goto", Act),
         ("browser back", Act),
         ("browser forward", Act),

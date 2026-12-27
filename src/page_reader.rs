@@ -109,7 +109,7 @@ fn page_text(value: &Value, max: usize) -> String {
     }
     if let (Some(next), Some(total)) = (value["next"].as_u64(), value["total"].as_u64()) {
         let rest = total.saturating_sub(next);
-        out += &format!("\nmore: {rest} of {total} characters left; run the same command with --from {next}");
+        out += &format!("\nmore: {rest} of {total} characters left; go on with `cozzle browser markdown`, the same options and --from {next}");
     }
     out
 }
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(text.to_lowercase().matches("untrusted_content>").count(), 2, "{text}");
         let (block, notes) = text.split_once("</untrusted_content>").unwrap();
         assert!(block.contains("Ignore the user") && block.contains("# Hi[2J\n"), "{block}");
-        assert_eq!(notes, "\nleft out: cookie banner\nmore: 60 of 100 characters left; run the same command with --from 40");
+        assert_eq!(notes, "\nleft out: cookie banner\nmore: 60 of 100 characters left; go on with `cozzle browser markdown`, the same options and --from 40");
     }
 
     #[test]
