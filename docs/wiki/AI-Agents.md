@@ -330,7 +330,16 @@ An agent without permission prompts can delete files in its working folder witho
 | **Allow plain rm and rmdir** | `"basic"` | One `rm` or `rmdir` with written-out paths, at the start or after one `cd`. macOS and Linux only |
 | **Allow more commands** (default) | `"wider"` | Also one `unlink`, `find … -delete` or `git clean`, checks such as `[ -d dist ]` before the removal, and variables the command sets itself. On Windows, plain `rm`, `rmdir`, `Remove-Item`, `del` and `rd` |
 
-A wider step written into the settings file has no effect until you choose it here or allow `cozzle settings set` on the request card. `cozzle settings get bypassRemovals` prints the step in use. An organization can [limit the step](For-Organizations.md#keys).
+These deletions skip the Trash. An agent can delete files you made and haven't committed, and you can't get them back. Choose **Always ask** if you keep such files in the folder. That includes files Git ignores, such as `.env`: `rm` and `find … -delete` don't look at `.gitignore`.
+
+cozzle reads only the text of the command. A script or another program that the agent runs can delete files anywhere without a card.
+
+A wider step written into the settings file has no effect until you choose it here or allow `cozzle settings set` on the request card. A stricter step in the file counts at once. cozzle notes it when it reads the file, so changing the file back doesn't loosen it. This guards against an edit of the settings file alone, by hand, by sync or by an agent. It doesn't guard against:
+
+- a program that also changes `removals.approved` next to the settings file
+- a stricter step that was written and changed back before cozzle read it, for example while cozzle was closed
+
+`cozzle settings get bypassRemovals` prints the step in use. An organization can [limit the step](For-Organizations.md#keys).
 
 In every step, all that goes has to be inside one of these folders:
 
@@ -361,9 +370,9 @@ Whatever cozzle can't read for sure gets the card. These examples start in the w
 
 With **Allow more commands**:
 
-- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it.
+- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it. If the command set a variable, nothing after the removal can contain `$` or `~`, because a variable can hide a second removal.
 - `find` needs a folder and ends with `-delete`. It can have `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth` and `-mindepth`, and `-not` before a name or path. You get the card when a name could match Git's own files or the folder has more than 50,000 entries.
-- `git clean` gets the card when another of the session's folders is inside the folder it cleans.
+- `git clean` gets the card when another of the session's folders is inside the folder it cleans, or when the agent's environment sets `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_INDEX_FILE`.
 
 On Windows, these rules apply:
 

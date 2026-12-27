@@ -288,6 +288,7 @@ mod in_a_shell {
             "cd ./sub && git clean -fd",
             "git clean -n",
             "rm -rf dist && git status | cat",
+            "rm -rf dist && echo \"$HOME\"",
         ];
         for command in commands {
             assert!(allows(&tree, command), "{command}");
@@ -378,6 +379,13 @@ mod in_a_shell {
             "D=dist; rm -rf \"sub/$D한\"",
             "D=dist; find . -name \"*$Dé\" -delete",
             "Dé=dist; rm -rf sub/$Dé",
+            // A variable that hides a second removal.
+            "T=rm; rm -rf dist; $T -rf ../backups",
+            "T=rm && rm -rf dist && ${T} -rf ../backups",
+            "D=clean; rm -rf dist; git $D -fdx ../backups",
+            "F=-delete; rm -rf dist; find ../backups -type f $F",
+            "true && T=rm; rm -rf dist; \"$T\" -rf ../backups",
+            "T=/bin/rm; rm -rf dist; ~T -rf ../backups",
             // `unlink`.
             "unlink",
             "unlink a.log b.log",
@@ -391,6 +399,9 @@ mod in_a_shell {
             "find . -name '*' -delete",
             "find . -name 'HEAD' -delete",
             "find . -name '*.lock' -delete",
+            "find . -name 'MERGE_*' -delete",
+            "find . -name 'tmp_*' -delete",
+            "find . -name '*.pack' -delete",
             "find . -name '.git' -delete",
             "find . -name 'nested' -delete",
             // zsh takes the last part of the value.
@@ -450,6 +461,11 @@ mod in_a_shell {
         // The settings of the repository name another folder, so Git would clean that one.
         git(&tree.home().join("work"), &["config", "core.worktree", tree.home().join("out").to_str().expect("UTF-8")]);
         assert!(!allows(&tree, "git clean -fd") && allows(&tree, "unlink a.log"));
+        // Nobody knows which repository Git would use.
+        let work = tree.home().join("work");
+        let places = Places::new(&work, std::slice::from_ref(&work), &tree.home()).expect("places");
+        let tools = super::Tools { names_removal: &super::names_removal, git_top: &|_| None };
+        assert!(!super::stays_inside("git clean -fd", &places, &tools, false));
     }
 
     /// More entries than anybody wants to wait for.
@@ -496,9 +512,19 @@ mod in_a_shell {
         const BETWEEN: &[&str] = &[" && ", " && ", "; ", "\n", " || "];
         const RISKY_BETWEEN: &[&str] = &[" & ", " | ", ";", "&&", " ;; ", " \\\n", " # ", " ", " |& ", "||", " && \n"];
         const ANY: &[&str] = &[" ", "'", "\"", "\\", "/", ".", "..", "*", "~", "$", ">", "<", "&", "|", ";", "\n", "-", "2", "=", "#", "{", "(", "[", "!", "$D", "$E", "é", "한"];
+        // A variable set first, and used after the removal.
+        const HIDDEN: &[(&str, &[&str])] = &[
+            ("T=rm", &["$T -rf ../out", "${T} -rf ..", "\"$T\" -f a.log", "echo $T"]),
+            ("D=clean", &["git $D -fdx", "git ${D} -ffd", "git \"$D\" -n"]),
+            ("F=-delete", &["find ../out -type f $F", "find . -name '*.pyc' ${F}", "ls $F"]),
+        ];
         // With more risky parts than one, hardly anything is allowed.
-        let risky = dice.below(8);
+        let risky = dice.below(9);
         let mut command = String::new();
+        let (set, uses) = HIDDEN[dice.below(HIDDEN.len())];
+        if risky == 8 {
+            command = format!("{set}{}", dice.one(BETWEEN));
+        }
         for at in 0..dice.below(4) {
             command += if risky == at { dice.one(RISKY_BEFORE) } else { dice.one(BEFORE) };
             command += if risky == 4 { dice.one(RISKY_BETWEEN) } else { dice.one(BETWEEN) };
@@ -522,6 +548,10 @@ mod in_a_shell {
             command += dice.one(BETWEEN);
             command += dice.one(RISKY);
         }
+        if risky == 8 {
+            command += dice.one(BETWEEN);
+            command += dice.one(uses);
+        }
         command
     }
 
@@ -537,6 +567,7 @@ mod in_a_shell {
             "D=..; rm -rf $D/out", "rm -rf /$E", "unlink ../out/f", "find .. -name '*.pyc' -delete", "find . -name 'HEAD' -delete", "find away/ -delete",
             "git clean -fdx", "git clean -ffd", "cd ./sub; false && cd ..; rm -rf ../../out", "rm lnk && mkdir lnk && rm -rf lnk/../../x",
             "rm .gitignore && git clean -fd", "ln -s ../out lnk; rm -rf lnk/x", "D=dist; rm -rf ./sub/../$Dé",
+            "T=rm; rm -rf dist; $T -rf ../out", "D=clean; rm -rf dist; git $D -fdx .", "F=-delete; rm -rf dist; find ../out -type f $F",
         ];
         let runs: Vec<_> = shells().into_iter().map(|shell| run_all(&tree, shell, &escaping)).collect();
         for (at, command) in escaping.iter().enumerate() {

@@ -1905,6 +1905,7 @@ mod tests {
             bypasses: false,
             cwd: None,
             command: None,
+            moves_git: false,
             brief: String::new(),
             rules: String::new(),
         };
@@ -1945,6 +1946,7 @@ mod tests {
             bypasses: false,
             cwd: None,
             command: None,
+            moves_git: false,
             brief: String::new(),
             rules: String::new(),
         };

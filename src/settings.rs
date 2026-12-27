@@ -384,6 +384,17 @@ pub fn approve_removals(step: Removals) -> Result<(), String> {
     fs::write(removals_file(&settings), step.name()).map_err(|e| e.to_string())
 }
 
+/// The app read `settings` from the user's file. A stricter step that somebody wrote there becomes the approved one, so
+/// that a later edit back to a wider step does not count.
+#[allow(dead_code)] // app only
+pub fn note_stricter_removals(settings: &Settings) -> Result<(), String> {
+    let approved = path().map(|settings| approved_removals(&removals_file(&settings)));
+    if approved.is_some_and(|approved| settings.bypass_removals < approved) {
+        return approve_removals(settings.bypass_removals);
+    }
+    Ok(())
+}
+
 /// When the saved-login vault (Linux and Windows) locks itself, shortest first. It also always locks
 /// when cozzle quits, the computer sleeps or the screen locks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -1518,6 +1529,14 @@ mod tests {
         assert_eq!(used(json!("wider")), "wider");
         let file = removals_file(&path().expect("a home"));
         std::fs::write(&file, "anything").expect("writes");
+        assert_eq!(used(json!("wider")), "ask");
+        // A stricter step written by hand stays after an edit back, and a wider one is not noted.
+        let read = |step: &str| note_stricter_removals(&Settings::from_json(&json!({ "bypassRemovals": step }))).expect("writes");
+        approve_removals(Removals::Wider).expect("the test home is writable");
+        read("basic");
+        read("wider");
+        assert_eq!(used(json!("wider")), "basic");
+        read("ask");
         assert_eq!(used(json!("wider")), "ask");
         // A repository cannot choose at all.
         assert!(user_only("bypassRemovals") && !allowed("bypassRemovals", &json!("wider")));

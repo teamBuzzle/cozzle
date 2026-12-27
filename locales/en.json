@@ -359,7 +359,7 @@
   "app.settings.bypass_auto_allow": "Allow agents without permission prompts at once",
   "app.settings.bypass_auto_allow_detail": "Files, Git, pull requests and most Claude Code requests. Questions, logins, the browser and safeguards still ask",
   "app.settings.bypass_removals": "Their deletions inside the working folder",
-  "app.settings.bypass_removals_detail": "Deletions anywhere else always ask",
+  "app.settings.bypass_removals_detail": "Files that aren't in Git yet are gone for good. Deletions elsewhere ask",
   "app.settings.removals_ask": "Always ask",
   "app.settings.removals_basic": "Allow plain rm and rmdir",
   "app.settings.removals_wider": "Allow more commands",

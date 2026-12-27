@@ -797,7 +797,10 @@ impl CozzleApp {
         })
         .detach();
         let (settings, user_file_error) = match Settings::read() {
-            Ok(settings) => (settings, None),
+            Ok(settings) => {
+                let error = settings::note_stricter_removals(&settings).err();
+                (settings, error)
+            }
             Err(error) => (Settings::default(), Some(error)),
         };
         crate::audit::configure(&settings.clone().managed());
@@ -1940,7 +1943,7 @@ impl CozzleApp {
             match Settings::read() {
                 Ok(settings) => {
                     self.user_settings = settings;
-                    self.user_file_error = None;
+                    self.user_file_error = settings::note_stricter_removals(&self.user_settings).err();
                     self.user_file_reported = false;
                     changed = true;
                 }

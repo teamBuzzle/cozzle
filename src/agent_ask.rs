@@ -66,7 +66,18 @@ pub struct Ask {
     pub cwd: Option<String>,
     /// The command of a shell tool as the shell gets it. `detail` is a text to show: the app writes out some characters.
     pub command: Option<String>,
+    /// The agent's environment points Git at another repository or index, or nobody knows (`has_moved_git`).
+    pub moves_git: bool,
 }
+
+/// Whether the environment tells Git which repository, files or index to use. Asked in the agent's hook, whose
+/// environment its shell shares.
+fn has_moved_git() -> bool {
+    GIT_PLACES.iter().any(|name| std::env::var_os(name).is_some())
+}
+
+/// The variables with which Git leaves the repository of its folder.
+pub const GIT_PLACES: &[&str] = &["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"];
 
 /// 사용자의 답.
 #[derive(Clone, Debug, PartialEq)]
@@ -273,6 +284,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
         bypasses: input["permission_mode"] == "bypassPermissions" && input["permission_suggestions"].is_array(),
         cwd: input["cwd"].as_str().map(str::to_owned),
         command,
+        moves_git: has_moved_git(),
     })
 }
 
@@ -309,6 +321,7 @@ impl Ask {
             "bypasses": self.bypasses,
             "cwd": self.cwd,
             "command": self.command,
+            "moves_git": self.moves_git,
         })
     }
 
@@ -365,6 +378,8 @@ impl Ask {
             bypasses: v["bypasses"] == true,
             cwd: v["cwd"].as_str().map(str::to_owned),
             command: v["command"].as_str().map(str::to_owned),
+            // A cozzle-cli from before an update does not say it.
+            moves_git: v["moves_git"] != false,
         };
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");

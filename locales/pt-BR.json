@@ -359,7 +359,7 @@
   "app.settings.bypass_auto_allow": "Permitir na hora agentes sem pedidos de permissão",
   "app.settings.bypass_auto_allow_detail": "Arquivos, Git, PRs e a maioria dos pedidos do Claude Code. Perguntas, logins, navegador e proteções continuam perguntando",
   "app.settings.bypass_removals": "Exclusões deles na pasta de trabalho",
-  "app.settings.bypass_removals_detail": "Excluir em qualquer outro lugar sempre pergunta",
+  "app.settings.bypass_removals_detail": "Arquivos que ainda não estão no Git se perdem para sempre. Excluir em outros lugares pergunta",
   "app.settings.removals_ask": "Sempre perguntar",
   "app.settings.removals_basic": "Permitir rm e rmdir simples",
   "app.settings.removals_wider": "Permitir mais comandos",

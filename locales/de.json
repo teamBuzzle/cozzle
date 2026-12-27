@@ -359,7 +359,7 @@
   "app.settings.bypass_auto_allow": "Agenten ohne Rückfragen sofort erlauben",
   "app.settings.bypass_auto_allow_detail": "Dateien, Git, PRs und die meisten Anfragen von Claude Code. Fragen, Logins, Browser und Schutzfunktionen fragen weiter",
   "app.settings.bypass_removals": "Löschen durch sie im Arbeitsordner",
-  "app.settings.bypass_removals_detail": "Löschen an anderen Orten fragt immer",
+  "app.settings.bypass_removals_detail": "Dateien, die noch nicht in Git sind, sind endgültig weg. Löschen an anderen Orten fragt nach",
   "app.settings.removals_ask": "Immer fragen",
   "app.settings.removals_basic": "Einfaches rm und rmdir erlauben",
   "app.settings.removals_wider": "Mehr Befehle erlauben",

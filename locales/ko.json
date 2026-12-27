@@ -359,7 +359,7 @@
   "app.settings.bypass_auto_allow": "권한 확인 없이 도는 에이전트는 바로 허용",
   "app.settings.bypass_auto_allow_detail": "파일·Git·PR과 Claude Code 요청 대부분이 해당해요. 질문·로그인·브라우저·보호 설정은 계속 물어요",
   "app.settings.bypass_removals": "이 에이전트가 작업 폴더 안을 삭제할 때",
-  "app.settings.bypass_removals_detail": "다른 곳을 삭제할 때는 항상 물어요",
+  "app.settings.bypass_removals_detail": "아직 Git에 없는 파일은 되돌릴 수 없어요. 다른 곳의 삭제는 물어요",
   "app.settings.removals_ask": "항상 묻기",
   "app.settings.removals_basic": "단순한 rm·rmdir만 허용",
   "app.settings.removals_wider": "더 많은 명령 허용",

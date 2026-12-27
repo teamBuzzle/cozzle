@@ -24,7 +24,7 @@ pub struct Tools<'a> {
 
 /// Whether all that `command`, for bash or zsh, removes is strictly inside `places`, and it removes something.
 pub fn stays_inside(command: &str, places: &Places, tools: &Tools, on_windows: bool) -> bool {
-    Reader { places, tools, on_windows, vars: HashMap::new(), unsure: Vec::new() }.check(command).is_some()
+    Reader { places, tools, on_windows, vars: HashMap::new(), unsure: Vec::new(), has_assigned: false }.check(command).is_some()
 }
 
 struct Word {
@@ -53,6 +53,8 @@ struct Reader<'a> {
     vars: HashMap<String, String>,
     /// Variables that are set only when an earlier command of the same `&&` chain worked.
     unsure: Vec<String>,
+    /// It has set a variable, also one that `vars` no longer knows.
+    has_assigned: bool,
 }
 
 impl Reader<'_> {
@@ -71,11 +73,16 @@ impl Reader<'_> {
                     self.unsure.push(name.clone());
                 }
                 self.vars.insert(name, value);
+                self.has_assigned = true;
                 end
             } else {
                 let (words, end) = self.simple_command(rest)?;
                 match self.know(&words, &here)? {
-                    Known::Removal => return (!(self.tools.names_removal)(end)).then_some(()),
+                    Known::Removal => {
+                        // `T=rm; rm -rf dist; $T -rf ../x`: a variable can hide a second removal. zsh also takes `~T`.
+                        let can_hide = self.has_assigned && end.contains(['$', '~']);
+                        return (!can_hide && !(self.tools.names_removal)(end)).then_some(());
+                    }
                     Known::Harmless => {}
                     Known::Moves(_) if is_after_or => return None,
                     Known::Moves(to) => {
@@ -195,8 +202,13 @@ impl Reader<'_> {
 
     /// Whether all that `can_match` in the tree of `folder` may go. The folder can be a whole folder of `places`.
     fn finds_in(&self, folder: &Word, cwd: &Path, can_match: &dyn Fn(&str) -> bool) -> Option<()> {
-        /// Files that Git makes for a moment, so they may not be there now.
-        const GIT_FILES: &[&str] = &["index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "gc.pid"];
+        /// Files and folders that Git makes for a while, so they may not be there now.
+        const GIT_FILES: &[&str] = &[
+            "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "gc.pid", "gc.log", "FETCH_HEAD", "ORIG_HEAD",
+            "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR", "AUTO_MERGE", "SQUASH_MSG", "COMMIT_EDITMSG", "CHERRY_PICK_HEAD",
+            "REVERT_HEAD", "REBASE_HEAD", "BISECT_LOG", "BISECT_START", "rebase-merge", "rebase-apply", "sequencer", "tmp_pack_x",
+            "tmp_idx_x", "tmp_rev_x", "tmp_obj_x", "pack-x.pack", "pack-x.idx", "pack-x.rev",
+        ];
         let text = folder.text.as_str();
         if !folder.is_path || is_pattern(text) || cwd.join(text.trim_end_matches('/')).is_symlink() {
             return None;

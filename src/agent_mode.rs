@@ -151,6 +151,7 @@ fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &A
         (_, POWERSHELL) => cfg!(windows) && wide::powershell_stays_inside(command, &places),
         (Removals::Basic, _) => stays_inside(command, &places, names_removal),
         (Removals::Wider, _) => {
+            let git_top = |dir: &Path| git_top(dir).filter(|_| !ask.moves_git);
             let tools = wide::Tools { names_removal: &names_removal, git_top: &git_top };
             let is_plain = cfg!(not(windows)) && stays_inside(command, &places, names_removal);
             is_plain || wide::stays_inside(command, &places, &tools, cfg!(windows))
@@ -158,9 +159,14 @@ fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &A
     }
 }
 
-/// The top folder of the repository that Git uses in `dir`, also when its settings name another one.
+/// The top folder of the repository that Git uses in `dir`, also when its settings name another one. Without cozzle's
+/// own environment: `Ask::moves_git` speaks for the agent's.
 fn git_top(dir: &Path) -> Option<PathBuf> {
-    let out = crate::workspace::quiet_git(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
+    let mut git = crate::workspace::quiet_git(dir);
+    for name in crate::agent_ask::GIT_PLACES {
+        git.env_remove(name);
+    }
+    let out = git.args(["rev-parse", "--show-toplevel"]).output().ok()?;
     let top = String::from_utf8(out.stdout).ok().filter(|_| out.status.success())?;
     PathBuf::from(top.trim_end_matches(['\r', '\n'])).canonicalize().ok()
 }
