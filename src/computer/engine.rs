@@ -4,6 +4,8 @@
 //! nothing. One helper process serves one confirmation: when it ends, the process ends, and nothing is left to reuse.
 //! `Desktop` is all the engine can do to the computer. It has no pointer, no keys and no way to another app.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -21,6 +23,8 @@ pub const MAX_REASON: usize = 300;
 const MAX_TEXT: usize = 10_000;
 /// Longest value and name in a snapshot, as in the browser's.
 const MAX_VALUE: usize = 80;
+/// Longest name of a step in its question.
+const MAX_STEP: usize = 160;
 /// Most elements read of one app.
 const MAX_NODES: usize = 3_000;
 
@@ -84,7 +88,18 @@ pub struct Entry {
     pub id: NodeId,
     pub name: String,
     pub is_disabled: bool,
+    /// It opens a menu, also when that has no entries yet.
+    pub has_menu: bool,
     pub items: Vec<Entry>,
+}
+
+/// The elements of an app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    /// False when something was left out: too many or too deep, no answer in time, or a part that another process
+    /// draws. Then nobody can say that there is no password field.
+    pub is_whole: bool,
 }
 
 /// What the computer lets the helper do. Everything takes the app, and an implementation leaves out what belongs to
@@ -104,7 +119,7 @@ pub trait Desktop {
     /// Whether this window of the app still exists, also minimized or in another space.
     fn has_window(&self, app: &App, window: u32) -> bool;
     /// The elements of the app's windows in reading order, at most `limit`.
-    fn nodes(&mut self, app: &App, limit: usize) -> Vec<Node>;
+    fn tree(&mut self, app: &App, limit: usize) -> Tree;
     /// The element as it is now. None: gone.
     fn node(&self, app: &App, id: NodeId) -> Option<Node>;
     fn menus(&mut self, app: &App) -> Vec<Entry>;
@@ -176,6 +191,13 @@ pub struct Engine<D> {
     ended: Option<String>,
     refs: Vec<Seen>,
     pub marks: Marks,
+    /// Set from another thread when everything ends. Looked at right before each step, so a step that was being looked
+    /// up at that moment does not run any more.
+    pub halt: Arc<AtomicBool>,
+    /// The person said no to the app.
+    pub is_declined: bool,
+    /// Steps they said no to. Asked once each.
+    declined: Vec<String>,
 }
 
 const NOT_ALLOWED: &str =
@@ -186,11 +208,19 @@ const SECRET: &str =
 
 impl<D: Desktop> Engine<D> {
     pub fn new(desktop: D, is_bypass: bool) -> Self {
-        Self { desktop, is_bypass, grant: None, ended: None, refs: Vec::new(), marks: Marks::default() }
+        Self { desktop, is_bypass, grant: None, ended: None, refs: Vec::new(), marks: Marks::default(), halt: Arc::default(), is_declined: false, declined: Vec::new() }
     }
 
     pub fn desktop(&self) -> &D {
         &self.desktop
+    }
+
+    /// The one way to anything that acts on the app.
+    fn act<R>(&mut self, f: impl FnOnce(&mut D) -> Result<R, String>) -> Result<R, String> {
+        if self.halt.load(Ordering::SeqCst) {
+            return Err("the confirmation ended; nothing was done".into());
+        }
+        f(&mut self.desktop)
     }
 
     /// The confirmed app, how far, and for whom.
@@ -237,6 +267,7 @@ impl<D: Desktop> Engine<D> {
         match said {
             Said::Yes => {}
             Said::No => {
+                self.is_declined = true;
                 self.end("the user declined; do not ask again for this, and tell them what you cannot do");
                 return Err(self.ended.clone().unwrap_or_default());
             }
@@ -314,12 +345,22 @@ impl<D: Desktop> Engine<D> {
     /// Asks about one step and passes `guard_act` again after the answer.
     fn ask_step(&mut self, session: &str, what: &str, person: &dyn Person) -> Result<App, String> {
         let grant = self.grant.as_ref().ok_or(NOT_ALLOWED)?;
-        let what = plain_line(what, MAX_VALUE);
-        let question = Question::Step { agent: grant.agent.clone(), app: grant.app.name.clone(), what };
+        const DECLINED: &str = "the user declined this step; it did not run. Do not try another way";
+        // The end says what happens, so a long one loses its start.
+        let what = plain_line(what, usize::MAX);
+        let extra = what.chars().count().saturating_sub(MAX_STEP);
+        let what = if extra == 0 { what } else { ['…'].into_iter().chain(what.chars().skip(extra + 1)).collect() };
+        if self.declined.contains(&what) {
+            return Err(DECLINED.into());
+        }
+        let question = Question::Step { agent: grant.agent.clone(), app: grant.app.name.clone(), what: what.clone() };
         match person.ask(&question) {
             // Pressing the answer was not using the app.
             Said::Yes => self.guard(session, Level::Control),
-            Said::No => Err("the user declined this step; it did not run. Do not try another way".into()),
+            Said::No => {
+                self.declined.push(what);
+                Err(DECLINED.into())
+            }
             Said::Nothing => Err("the user did not answer; it did not run".into()),
         }
     }
@@ -371,7 +412,7 @@ impl<D: Desktop> Engine<D> {
 
     fn snapshot(&mut self, session: &str, max: u64) -> Result<Value, String> {
         let app = self.guard(session, Level::See)?;
-        let nodes = self.desktop.nodes(&app, MAX_NODES);
+        let nodes = self.desktop.tree(&app, MAX_NODES).nodes;
         let titles: Vec<String> = self.desktop.windows(&app).iter().map(|w| plain_line(&w.title, MAX_VALUE)).collect();
         let max = usize::try_from(max).unwrap_or(MAX_NODES);
         let controls: Vec<&Node> = nodes.iter().filter(|n| n.is_control).collect();
@@ -420,7 +461,7 @@ impl<D: Desktop> Engine<D> {
     fn text(&mut self, session: &str, max: u64) -> Result<Value, String> {
         let app = self.guard(session, Level::See)?;
         let mut lines: Vec<String> = Vec::new();
-        for node in self.desktop.nodes(&app, MAX_NODES).iter().filter(|n| !n.is_secret) {
+        for node in self.desktop.tree(&app, MAX_NODES).nodes.iter().filter(|n| !n.is_secret) {
             for part in [Some(&node.name), node.value.as_ref()].into_iter().flatten() {
                 let part = part.trim();
                 // A label often stands on its element and again in a text inside it.
@@ -447,8 +488,12 @@ impl<D: Desktop> Engine<D> {
     fn screenshot(&mut self, session: &str, window: Option<u64>) -> Result<Value, String> {
         let app = self.guard(session, Level::See)?;
         // "Show password" turns the field into a plain one, so only the hidden kind can be told.
-        if self.desktop.nodes(&app, MAX_NODES).iter().any(|n| n.is_secret) {
+        let tree = self.desktop.tree(&app, MAX_NODES);
+        if tree.nodes.iter().any(|n| n.is_secret) {
             return Err("a password field is in view, so no picture is taken; use `cozzle computer snapshot`".into());
+        }
+        if !tree.is_whole {
+            return Err("cozzle could not read all of the app, so it cannot rule out a password field and takes no picture; use `cozzle computer snapshot`".into());
         }
         let windows = self.desktop.windows(&app);
         let window = match window {
@@ -456,13 +501,13 @@ impl<D: Desktop> Engine<D> {
             None => windows.first(),
         };
         let window = window.ok_or("the app has no such window; list them with `cozzle computer windows`")?.id;
-        Ok(json!({ "path": self.desktop.picture(&app, window)?, "untrusted": UNTRUSTED }))
+        Ok(json!({ "path": self.act(|desktop| desktop.picture(&app, window))?, "untrusted": UNTRUSTED }))
     }
 
     /// The element for a ref or `text:<label>`, as it is now.
     fn find_node(&mut self, app: &App, target: &str) -> Result<Node, String> {
         if let Some(label) = target.strip_prefix("text:") {
-            let nodes = self.desktop.nodes(app, MAX_NODES);
+            let nodes = self.desktop.tree(app, MAX_NODES).nodes;
             let wanted = label.trim().to_lowercase();
             let name = |n: &Node| n.name.trim().to_lowercase();
             // Controls first: the text beside a button often has the same words.
@@ -515,8 +560,8 @@ impl<D: Desktop> Engine<D> {
         const PRESSES: [&str; 3] = ["AXPress", "AXPick", "AXOpen"];
         let (app, node) = self.reach(session, target, person)?;
         match PRESSES.iter().find(|a| node.actions.iter().any(|has| has == *a)) {
-            Some(action) if !node.is_editable => self.desktop.perform(&app, node.id, action)?,
-            _ if node.is_editable => self.desktop.focus(&app, node.id)?,
+            Some(action) if !node.is_editable => self.act(|desktop| desktop.perform(&app, node.id, action))?,
+            _ if node.is_editable => self.act(|desktop| desktop.focus(&app, node.id))?,
             _ => return Err(format!("{target} ({}) cannot be pressed; the app offers no action for it. Ask the user with `cozzle computer ask`", node.role)),
         }
         Ok(json!({ "clicked": self.ref_of(&node), "name": plain_line(&node.name, MAX_VALUE) }))
@@ -550,7 +595,7 @@ impl<D: Desktop> Engine<D> {
         }
         let node = self.find_node(&app, target)?;
         self.check_field(&node, target)?;
-        self.desktop.set_text(&app, node.id, text)?;
+        self.act(|desktop| desktop.set_text(&app, node.id, text))?;
         Ok(json!({ "filled": self.ref_of(&node) }))
     }
 
@@ -569,12 +614,12 @@ impl<D: Desktop> Engine<D> {
         Self::check_text(text)?;
         let node = self.focused(&app)?;
         self.check_field(&node, "the focused element")?;
-        self.desktop.insert_text(&app, node.id, text)?;
+        self.act(|desktop| desktop.insert_text(&app, node.id, text))?;
         Ok(json!({ "typed": text.chars().count(), "ref": self.ref_of(&node) }))
     }
 
     fn focused(&mut self, app: &App) -> Result<Node, String> {
-        let nodes = self.desktop.nodes(app, MAX_NODES);
+        let nodes = self.desktop.tree(app, MAX_NODES).nodes;
         nodes.into_iter().find(|n| n.is_focused).ok_or_else(|| "nothing has the focus; `cozzle computer click <ref>` a field first".into())
     }
 
@@ -603,7 +648,7 @@ impl<D: Desktop> Engine<D> {
         } else {
             app
         };
-        self.desktop.perform(&app, node.id, action)?;
+        self.act(|desktop| desktop.perform(&app, node.id, action))?;
         Ok(json!({ "key": key }))
     }
 
@@ -612,7 +657,7 @@ impl<D: Desktop> Engine<D> {
         let (node, action) = match to {
             "up" | "down" => {
                 let action = if to == "up" { "AXScrollUpByPage" } else { "AXScrollDownByPage" };
-                let nodes = self.desktop.nodes(&app, MAX_NODES);
+                let nodes = self.desktop.tree(&app, MAX_NODES).nodes;
                 let found = nodes.into_iter().find(|n| n.actions.iter().any(|a| a == action));
                 (found.ok_or("nothing in the app scrolls by pages; `scroll <ref>` brings an element into view")?, action)
             }
@@ -621,7 +666,7 @@ impl<D: Desktop> Engine<D> {
         if !node.actions.iter().any(|a| a == action) {
             return Err(format!("{to} cannot be scrolled into view"));
         }
-        self.desktop.perform(&app, node.id, action)?;
+        self.act(|desktop| desktop.perform(&app, node.id, action))?;
         Ok(json!({ "scrolled": to }))
     }
 
@@ -655,8 +700,11 @@ impl<D: Desktop> Engine<D> {
                 let (w, h) = (window.frame.w.round(), window.frame.h.round());
                 return Err(format!("the place is outside the window, which is {w} by {h}"));
             }
-            let nodes = self.desktop.nodes(&app, MAX_NODES);
-            let mut secret = nodes.iter().filter(|n| n.is_secret).filter_map(|n| n.frame);
+            let tree = self.desktop.tree(&app, MAX_NODES);
+            if !tree.is_whole {
+                return Err("cozzle could not read all of the app, so it cannot rule out a password field at that place; draw on a ref instead".into());
+            }
+            let mut secret = tree.nodes.iter().filter(|n| n.is_secret).filter_map(|n| n.frame);
             if secret.any(|frame| area.touches(&inside(&frame, window))) {
                 return Err(OVER_SECRET.into());
             }
@@ -696,26 +744,30 @@ impl<D: Desktop> Engine<D> {
     /// Lists the menus, the entries of one menu, or presses an entry.
     fn menu(&mut self, session: &str, path: &[&str], person: &dyn Person) -> Result<Value, String> {
         let app = self.guard(session, Level::See)?;
-        let menus = self.desktop.menus(&app);
+        let mut menus = self.desktop.menus(&app);
+        // The app's own menu holds the Services, which hand its content to other apps. It has no other submenu, and
+        // the name differs by language, so every submenu there is taken out before anything is looked up.
+        if let Some(own) = menus.first_mut() {
+            own.items.retain(|entry| !entry.has_menu && entry.items.is_empty());
+        }
         let mut level = &menus;
         let mut found: Option<&Entry> = None;
-        for (depth, name) in path.iter().enumerate() {
+        // The entries' own names: what the agent wrote may differ from them.
+        let mut names: Vec<String> = Vec::new();
+        for name in path {
             let same = |e: &&Entry| e.name.trim_end_matches('…').trim().eq_ignore_ascii_case(name.trim_end_matches('…').trim());
             let entry = level.iter().find(same).ok_or_else(|| {
                 let names: Vec<String> = level.iter().map(|e| plain_line(&e.name, MAX_VALUE)).collect();
                 format!("no menu entry \"{name}\"; there are: {}", names.join(", "))
             })?;
-            // The app's own menu holds the Services, which hand its content to other apps. It has no other submenu.
-            if depth == 1 && menus.first().is_some_and(|m| m.name == path[0]) && !entry.items.is_empty() {
-                return Err("this submenu reaches other apps, so it is not available".into());
-            }
+            names.push(entry.name.clone());
             level = &entry.items;
             found = Some(entry);
         }
-        let Some(entry) = found.filter(|e| e.items.is_empty()) else {
+        let Some(entry) = found.filter(|e| e.items.is_empty() && !e.has_menu) else {
             let rows: Vec<Value> = level
                 .iter()
-                .map(|e| json!({ "name": plain_line(&e.name, MAX_VALUE), "disabled": e.is_disabled, "submenu": !e.items.is_empty() }))
+                .map(|e| json!({ "name": plain_line(&e.name, MAX_VALUE), "disabled": e.is_disabled, "submenu": e.has_menu || !e.items.is_empty() }))
                 .collect();
             return Ok(json!({ "untrusted": UNTRUSTED, "menu": rows }));
         };
@@ -724,13 +776,14 @@ impl<D: Desktop> Engine<D> {
         }
         let (id, name) = (entry.id, entry.name.clone());
         let mut app = self.guard_act(session)?;
-        if rules::is_grave(&[&name], false) {
-            app = self.ask_step(session, &path.join(" › "), person)?;
+        // "Everyone" says little without the "Send to" above it.
+        if rules::is_grave(&names.iter().map(String::as_str).collect::<Vec<_>>(), false) {
+            app = self.ask_step(session, &names.join(" › "), person)?;
             // It must still be the entry the person read.
             self.desktop.node(&app, id).filter(|n| n.name == name).ok_or(CHANGED)?;
         }
-        self.desktop.perform(&app, id, "AXPress")?;
-        Ok(json!({ "chose": path }))
+        self.act(|desktop| desktop.perform(&app, id, "AXPress"))?;
+        Ok(json!({ "chose": names }))
     }
 }
 

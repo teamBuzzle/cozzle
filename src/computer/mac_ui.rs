@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,9 +22,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
+use super::mac_desktop::is_covered;
 use super::engine::{Placed, Question, Rect, Said};
 use super::marks::{Anchor, End, MAX_ANSWER, Mark, Shape, place_label};
-use super::rules::{Level, Press, is_by_person};
+use super::rules::{Level, Press, Settled, is_by_person};
 use super::serve::Ui;
 use crate::i18n::{tr, tr_args};
 use crate::marks_rules::SETTLE;
@@ -336,23 +338,50 @@ pub fn card_texts(question: &Question) -> (String, Vec<String>, &'static str) {
     }
 }
 
-fn show_card(question: &Question, said: mpsc::Sender<Said>, mtm: MainThreadMarker) {
-    let panel = new_card(question, said, mtm);
+/// The card on the screen, for the thread that looks whether something lies over it.
+struct Watched {
+    /// 0 until it is shown.
+    number: AtomicU32,
+    settled: Mutex<Settled>,
+}
+
+impl Watched {
+    fn new() -> Self {
+        Self { number: AtomicU32::new(0), settled: Mutex::new(Settled::new(SETTLES)) }
+    }
+
+    /// Whether the card lies in plain view now. Covered, its time starts again.
+    fn look(&self) -> bool {
+        let is_covered = is_covered(self.number.load(Ordering::Relaxed));
+        self.settled.lock().unwrap_or_else(|e| e.into_inner()).look(is_covered, Instant::now());
+        !is_covered
+    }
+
+    fn takes_yes(&self) -> bool {
+        self.settled.lock().unwrap_or_else(|e| e.into_inner()).takes(Instant::now())
+    }
+}
+
+fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched>, mtm: MainThreadMarker) {
+    let panel = new_card(question, said, watched, mtm);
     place_on_top(&panel, 80., mtm);
     panel.orderFrontRegardless();
+    watched.number.store(u32::try_from(panel.windowNumber()).unwrap_or_default(), Ordering::Relaxed);
     if let Some(old) = WINDOWS.with_borrow_mut(|w| w.card.replace(panel)) {
         close(&old);
     }
 }
 
-fn new_card(question: &Question, said: mpsc::Sender<Said>, mtm: MainThreadMarker) -> Retained<Panel> {
+fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched>, mtm: MainThreadMarker) -> Retained<Panel> {
     let (title, lines, yes) = card_texts(question);
     let width = CARD_W - 2. * PAD;
     let (title, title_h) = label(&title, 14., true, false, width, mtm);
     let lines: Vec<_> = lines.iter().map(|line| label(line, 12., false, true, width, mtm)).collect();
-    let (hint, hint_h) = label(tr("computer.card.real_device"), 11., false, true, width, mtm);
-    hint.setHidden(true);
-    let shown = Instant::now();
+    // Room for the longer of the two hints. The person learns from them why nothing happened.
+    let hints = [tr("computer.card.real_device"), tr("computer.card.covered")];
+    let hint_h = hints.iter().map(|hint| label(hint, 11., false, true, width, mtm).1).fold(0., f64::max);
+    let (hint, _) = label("", 11., false, true, width, mtm);
+    let watched = watched.clone();
     let refuse = said.clone();
     let no = button(tr("computer.card.deny"), Rc::new(move |_| {
         refuse.send(Said::No).ok();
@@ -361,10 +390,14 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, mtm: MainThreadMarker
     let yes = button(
         yes,
         Rc::new(move |is_person| {
+            let is_in_view = watched.look();
+            // Asked in any case: a press that does not count starts the time again.
+            let is_settled = watched.takes_yes();
             if !is_person {
-                // The person learns why nothing happened, for example with a remote control program.
-                note.setHidden(false);
-            } else if shown.elapsed() >= SETTLES {
+                note.setStringValue(&NSString::from_str(hints[0]));
+            } else if !is_in_view {
+                note.setStringValue(&NSString::from_str(hints[1]));
+            } else if is_settled {
                 said.send(Said::Yes).ok();
             }
         }),
@@ -400,11 +433,13 @@ pub struct MacUi {
     pub request: Arc<Mutex<Option<bool>>>,
     /// The sign says that agents need not ask.
     is_bypass: bool,
+    /// The system gave the helper ⌃⌥Esc. Another program can have it.
+    pub has_stop_key: Arc<AtomicBool>,
 }
 
 impl MacUi {
     pub fn new(is_bypass: bool) -> Self {
-        Self { pressed: Arc::default(), request: Arc::default(), is_bypass }
+        Self { pressed: Arc::default(), request: Arc::default(), is_bypass, has_stop_key: Arc::new(AtomicBool::new(true)) }
     }
 
     fn act(&self, f: impl FnOnce(&dyn Pressed) + Send + 'static) {
@@ -436,7 +471,9 @@ impl MacUi {
         const WIDTH: f64 = 460.;
         let width = WIDTH - 2. * PAD;
         let (title, title_h) = label(&format!("cozzle · {text}"), 12., true, false, width, mtm);
-        let stop = { let me = self.clone(); button(tr("computer.sign.stop"), Rc::new(move |_| me.act(|p| p.stop())), mtm) };
+        // Never names a key that does nothing.
+        let stop_name = tr(if self.has_stop_key.load(Ordering::Relaxed) { "computer.sign.stop" } else { "computer.sign.stop_only" });
+        let stop = { let me = self.clone(); button(stop_name, Rc::new(move |_| me.act(|p| p.stop())), mtm) };
         let mut buttons = Vec::new();
         if marks > 0 {
             let me = self.clone();
@@ -569,7 +606,9 @@ impl MacUi {
         const WIDTH: f64 = 300.;
         let (number, width) = (mark.number, WIDTH - 2. * PAD);
         let Some(question) = &mark.question else { return self.close_panel(number, mtm) };
-        let shown = Instant::now();
+        // Seen from now on. It lies in the app's window, where a press may just have been on its way.
+        let settled = Rc::new(RefCell::new(Settled::new(SETTLE)));
+        settled.borrow_mut().look(false, Instant::now());
         let send = move |me: &Self, end: End| me.act(move |p| p.answer_mark(number, end));
         let (who, who_h) = label(&tr_args("marks.asks", &[("name", &agent)]), 11., false, true, width, mtm);
         let (text, text_h) = label(&question.text, 13., true, false, width, mtm);
@@ -582,9 +621,10 @@ impl MacUi {
             field.setFrame(rect(0., 0., width, 24.));
             field.setPlaceholderString(Some(&NSString::from_str(tr("marks.placeholder"))));
             let (me, from) = (self.clone(), field.clone());
+            let settled = settled.clone();
             let answer: Action = Rc::new(move |is_person| {
                 let text: String = from.stringValue().to_string().chars().take(MAX_ANSWER).collect();
-                if is_person && shown.elapsed() >= SETTLE && !text.trim().is_empty() {
+                if settled.borrow_mut().takes(Instant::now()) && is_person && !text.trim().is_empty() {
                     send(&me, End::Answered { answer: text, choice: None });
                 }
             });
@@ -603,9 +643,9 @@ impl MacUi {
             rows.push(button_row(&[no, go], width, mtm));
         } else {
             for (at, choice) in question.choices.iter().enumerate() {
-                let (me, text) = (self.clone(), choice.clone());
+                let (me, text, settled) = (self.clone(), choice.clone(), settled.clone());
                 let answer: Action = Rc::new(move |is_person| {
-                    if is_person && shown.elapsed() >= SETTLE {
+                    if settled.borrow_mut().takes(Instant::now()) && is_person {
                         send(&me, End::Answered { answer: text.clone(), choice: Some(at + 1) });
                     }
                 });
@@ -629,15 +669,16 @@ impl MacUi {
 impl Ui for MacUi {
     fn ask(&self, question: &Question, is_gone: &dyn Fn() -> bool) -> Said {
         let (send, wait) = mpsc::channel();
-        let shown = question.clone();
-        on_main(move |mtm| show_card(&shown, send, mtm));
+        let (shown, watched) = (question.clone(), Arc::new(Watched::new()));
+        let card = watched.clone();
+        on_main(move |mtm| show_card(&shown, send, &card, mtm));
         let until = Instant::now() + ASK_FOR;
         let said = loop {
             match wait.recv_timeout(Duration::from_millis(100)) {
                 Ok(said) => break said,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break Said::Nothing,
                 Err(mpsc::RecvTimeoutError::Timeout) if is_gone() || Instant::now() >= until => break Said::Nothing,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => drop(watched.look()),
             }
         };
         on_main(|_| hide_card());
@@ -852,7 +893,7 @@ pub fn draw_samples(folder: &std::path::Path) {
         ("card-see", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::See, reason }),
         ("card-step", Question::Step { agent: agent.clone(), app: app.clone(), what: "File › Send to Everyone".into() }),
     ] {
-        save_panel(name, &new_card(&question, send.clone(), mtm));
+        save_panel(name, &new_card(&question, send.clone(), &Arc::new(Watched::new()), mtm));
     }
     let ui = MacUi::new(true);
     let text = tr_args("computer.sign.control", &[("agent", &agent), ("app", &app)]);

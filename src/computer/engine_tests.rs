@@ -24,6 +24,8 @@ struct Fake {
     is_elsewhere: Rc<Cell<bool>>,
     /// Reads of what the app shows, and changes to it.
     looked: Rc<Cell<usize>>,
+    /// Part of the app could not be read.
+    is_partial: Rc<Cell<bool>>,
     done: Rc<RefCell<Vec<String>>>,
 }
 
@@ -69,6 +71,7 @@ impl Fake {
             windows: Rc::new(RefCell::new(vec![window])),
             is_elsewhere: Rc::default(),
             looked: Rc::default(),
+            is_partial: Rc::default(),
             done: Rc::default(),
         }
     }
@@ -116,9 +119,11 @@ impl Desktop for Fake {
     fn has_window(&self, _: &App, window: u32) -> bool {
         self.windows.borrow().iter().any(|w| w.id == window)
     }
-    fn nodes(&mut self, _: &App, limit: usize) -> Vec<Node> {
+    fn tree(&mut self, _: &App, limit: usize) -> Tree {
         self.look();
-        self.nodes.borrow().iter().take(limit).cloned().collect()
+        let nodes = self.nodes.borrow();
+        let is_whole = !self.is_partial.get() && nodes.len() <= limit;
+        Tree { nodes: nodes.iter().take(limit).cloned().collect(), is_whole }
     }
     fn node(&self, _: &App, id: NodeId) -> Option<Node> {
         self.look();
@@ -126,10 +131,14 @@ impl Desktop for Fake {
     }
     fn menus(&mut self, _: &App) -> Vec<Entry> {
         self.look();
-        let entry = |id, name: &str, items| Entry { id, name: name.into(), is_disabled: false, items };
+        let entry = |id, name: &str, items: Vec<Entry>| Entry { id, name: name.into(), is_disabled: false, has_menu: !items.is_empty(), items };
+        // Its entries are there only once somebody opened it.
+        let closed = Entry { has_menu: true, ..entry(104, "Dienste", vec![]) };
+        let services = entry(102, "Services…", vec![entry(103, "Open in Terminal", vec![])]);
+        let send_to = entry(115, "Send To", vec![entry(3, "Title", vec![])]);
         vec![
-            entry(100, "Notes", vec![entry(101, "About Notes", vec![]), entry(102, "Services", vec![entry(103, "Open in Terminal", vec![])])]),
-            entry(110, "File", vec![entry(1, "Bold", vec![]), entry(2, "Send", vec![]), entry(113, "Recent", vec![entry(114, "One", vec![])])]),
+            entry(100, "Notes", vec![entry(101, "About Notes", vec![]), services, closed]),
+            entry(110, "File", vec![entry(1, "Bold", vec![]), entry(2, "Send", vec![]), entry(113, "Recent", vec![entry(114, "One", vec![])]), send_to]),
         ]
     }
     fn perform(&mut self, app: &App, id: NodeId, action: &str) -> Result<(), String> {
@@ -386,8 +395,8 @@ fn grave_steps_ask_each_time() {
     for (op, args, what, did) in steps {
         let (fake, mut engine) = opened(Level::Control);
         fake.change(3, |n| n.is_focused = true);
-        for said in [Said::No, Said::Nothing] {
-            let person = Asked::says(&[said]);
+        {
+            let person = Asked::says(&[Said::Nothing]);
             assert!(engine.run("tab 1", op, &args, &person).is_err(), "{what}");
             let step = Question::Step { agent: "Claude Code".into(), app: "Notes".into(), what: what.into() };
             assert_eq!(*person.questions.borrow(), [step]);
@@ -525,14 +534,90 @@ fn actions_do_what_they_say() {
 #[test]
 fn menus_that_reach_other_apps_are_closed() {
     let (fake, mut engine) = opened(Level::Control);
-    for path in [json!(["Notes", "Services"]), json!(["Notes", "Services", "Open in Terminal"])] {
-        assert!(engine.run("tab 1", "menu", &json!({ "path": path }), &nobody()).is_err());
+    // However the agent writes the names, and in any language of the app.
+    for own in ["Notes", "notes", "NOTES…", " Notes "] {
+        for path in [vec![own, "Services"], vec![own, "services…"], vec![own, "Dienste"], vec![own, "Services", "Open in Terminal"]] {
+            assert!(engine.run("tab 1", "menu", &json!({ "path": path }), &nobody()).is_err(), "{path:?}");
+        }
+        let list = engine.run("tab 1", "menu", &json!({ "path": [own] }), &nobody()).unwrap();
+        assert_eq!(list["menu"].as_array().unwrap().len(), 1, "not even listed");
     }
     let list = engine.run("tab 1", "menu", &json!({ "path": ["file"] }), &nobody()).unwrap();
     assert_eq!(list["menu"][2], json!({ "name": "Recent", "disabled": false, "submenu": true }));
     let error = engine.run("tab 1", "menu", &json!({ "path": ["File", "Nope"] }), &nobody()).unwrap_err();
-    assert!(error.contains("Bold, Send, Recent"), "{error}");
+    assert!(error.contains("Bold, Send, Recent, Send To"), "{error}");
     assert!(fake.done.borrow().is_empty());
+}
+
+#[test]
+fn a_menu_entry_is_judged_with_the_menus_above_it() {
+    let (fake, mut engine) = opened(Level::Control);
+    let person = Asked::says(&[Said::No]);
+    assert!(engine.run("tab 1", "menu", &json!({ "path": ["file", "send to…", "title"] }), &person).is_err());
+    let step = Question::Step { agent: "Claude Code".into(), app: "Notes".into(), what: "File › Send To › Title".into() };
+    assert_eq!(*person.questions.borrow(), [step], "with the app's own names, not the agent's");
+    assert!(fake.done.borrow().is_empty());
+}
+
+#[test]
+fn a_long_name_keeps_its_end_in_the_question() {
+    let (fake, mut engine) = opened(Level::Control);
+    fake.change(2, |n| n.name = format!("{} and send to all", "x".repeat(MAX_STEP)));
+    engine.run("tab 1", "snapshot", &json!({}), &nobody()).unwrap();
+    let person = Asked::says(&[Said::No]);
+    assert!(engine.run("tab 1", "click", &json!({ "target": "e2" }), &person).is_err());
+    let questions = person.questions.borrow();
+    let Question::Step { what, .. } = &questions[0] else { panic!("a step") };
+    assert!(what.starts_with('…') && what.ends_with("send to all") && what.chars().count() == MAX_STEP, "{what}");
+}
+
+#[test]
+fn a_step_the_person_declined_is_not_asked_again() {
+    let (fake, mut engine) = opened(Level::Control);
+    let send = json!({ "target": "e2" });
+    assert!(engine.run("tab 1", "click", &send, &Asked::says(&[Said::No])).is_err());
+    for _ in 0..3 {
+        assert!(engine.run("tab 1", "click", &send, &nobody()).unwrap_err().contains("declined"));
+    }
+    // Another step is another question.
+    engine.run("tab 1", "click", &json!({ "target": "text:OK" }), &Asked::says(&[Said::Yes])).unwrap();
+    assert_eq!(*fake.done.borrow(), ["AXPress 6"]);
+}
+
+#[test]
+fn a_stop_during_the_look_up_keeps_the_step_from_running() {
+    for (op, args) in commands().into_iter().filter(|(op, _)| ["screenshot", "click", "check", "fill", "type", "press", "scroll", "menu"].contains(op)) {
+        let (fake, mut engine) = opened(Level::Control);
+        fake.change(4, |n| n.is_secret = false);
+        fake.change(3, |n| (n.is_focused, n.actions) = (true, vec!["AXCancel".into()]));
+        engine.halt.store(true, Ordering::SeqCst);
+        assert!(engine.run("tab 1", op, &args, &nobody()).is_err(), "{op}");
+        assert!(fake.done.borrow().is_empty(), "{op}");
+        engine.halt.store(false, Ordering::SeqCst);
+        engine.run("tab 1", op, &args, &nobody()).unwrap_or_else(|e| panic!("{op} would have run: {e}"));
+    }
+}
+
+#[test]
+fn an_app_that_was_not_read_whole_gives_no_picture_and_takes_no_mark_at_a_place() {
+    let place = json!({ "shape": "rect", "x": 1.0, "y": 1.0, "w": 5.0, "h": 5.0 });
+    type Breaks = fn(&Fake);
+    let ways: [Breaks; 2] = [
+        |f| f.is_partial.set(true),
+        |f| f.nodes.borrow_mut().extend((0..MAX_NODES as u64).map(|i| node(1000 + i, "text", "x", &[]))),
+    ];
+    for breaks in ways {
+        let (fake, mut engine) = opened(Level::Control);
+        fake.change(4, |n| n.is_secret = false);
+        engine.run("tab 1", "screenshot", &json!({}), &nobody()).unwrap();
+        engine.run("tab 1", "draw", &place, &nobody()).unwrap();
+        fake.done.borrow_mut().clear();
+        breaks(&fake);
+        assert!(engine.run("tab 1", "screenshot", &json!({}), &nobody()).unwrap_err().contains("could not read all"));
+        assert!(engine.run("tab 1", "draw", &place, &nobody()).is_err());
+        assert!(fake.done.borrow().is_empty());
+        engine.run("tab 1", "draw", &json!({ "shape": "box", "target": "e1" }), &nobody()).unwrap();
+    }
 }
 
 #[test]

@@ -63,6 +63,8 @@ pub struct Server<D> {
     /// The agent ended the request to the person itself: true for done.
     request_end: Mutex<Option<bool>>,
     has_ended: AtomicBool,
+    /// `Engine::halt`: reaches a command that holds the engine.
+    halt: Arc<AtomicBool>,
     /// Ends the process.
     leave: Box<dyn Fn() + Send + Sync>,
 }
@@ -74,6 +76,7 @@ fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
 impl<D: Desktop + Send + 'static> Server<D> {
     pub fn new(engine: Engine<D>, ui: Box<dyn Ui>, out: Box<dyn Write + Send>, leave: Box<dyn Fn() + Send + Sync>) -> Arc<Self> {
         Arc::new(Self {
+            halt: engine.halt.clone(),
             engine: Mutex::new(engine),
             ui,
             out: Mutex::new(out),
@@ -105,6 +108,16 @@ impl<D: Desktop + Send + 'static> Server<D> {
     /// Ends everything: no command starts after this, and the process goes. A command that hangs in an app does not
     /// hold it up.
     pub fn end(&self, why: &str) {
+        self.end_for(why, false);
+    }
+
+    /// The person said no or stop: cozzle starts nothing for this agent again until they allow it.
+    pub fn end_by_person(&self, why: &str) {
+        self.end_for(why, true);
+    }
+
+    fn end_for(&self, why: &str, by_person: bool) {
+        self.halt.store(true, Ordering::SeqCst);
         if self.has_ended.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -112,7 +125,7 @@ impl<D: Desktop + Send + 'static> Server<D> {
         while self.try_engine(|engine| engine.end(why)).is_none() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.say(&json!({ "event": "ended", "why": why }));
+        self.say(&json!({ "event": "ended", "why": why, "by_person": by_person }));
         std::thread::sleep(GOODBYE);
         (self.leave)();
     }
@@ -174,9 +187,10 @@ impl<D: Desktop + Send + 'static> Server<D> {
             Err(error) => json!({ "id": id, "error": error }),
         });
         // One process, one confirmation: a request that got none ends it too.
-        let why = self.try_engine(|e| e.why_ended().map(str::to_owned)).flatten();
+        let ended = self.try_engine(|e| (e.why_ended().map(str::to_owned), e.is_declined));
+        let (why, is_declined) = ended.unwrap_or_default();
         if let Some(why) = why.or_else(|| is_refused.then(|| "not confirmed".to_owned())) {
-            self.end(&why);
+            self.end_for(&why, is_declined);
         }
     }
 
@@ -336,7 +350,7 @@ mod tests {
     use std::io::{BufReader, Read};
     use std::sync::mpsc;
 
-    use super::super::engine::{Entry, Node, NodeId, Rect, Window};
+    use super::super::engine::{Entry, Node, NodeId, Rect, Tree, Window};
     use super::super::rules::{App, Traits};
     use super::*;
 
@@ -372,10 +386,10 @@ mod tests {
         fn has_window(&self, _: &App, window: u32) -> bool {
             window == 1
         }
-        fn nodes(&mut self, app: &App, _: usize) -> Vec<Node> {
+        fn tree(&mut self, app: &App, _: usize) -> Tree {
             let names = if self.has_done.load(Ordering::SeqCst) { vec!["Bold", "Finished"] } else { vec!["Bold"] };
             let node = |(id, name): (usize, &str)| Node { id: id as NodeId, name: name.into(), ..self.node(app, 0).unwrap() };
-            names.into_iter().enumerate().map(node).collect()
+            Tree { nodes: names.into_iter().enumerate().map(node).collect(), is_whole: true }
         }
         fn node(&self, _: &App, id: NodeId) -> Option<Node> {
             Some(Node { id, role: "button".into(), name: "Bold".into(), is_control: true, actions: vec!["AXPress".into()], ..Node::default() })
@@ -528,7 +542,8 @@ mod tests {
             let mut talk = Talk::new(Some(says));
             talk.send(json!({ "id": 1, "op": "open", "session": "s", "agent": "A", "app": "Notes", "level": "control", "reason": "Try" }));
             assert!(talk.read()["error"].is_string());
-            assert_eq!(talk.read()["event"], "ended");
+            let end = talk.read();
+            assert_eq!((&end["event"], &end["by_person"]), (&json!("ended"), &json!(says == Said::No)));
             assert!(talk.screen.sign.lock().unwrap().is_empty());
             talk.has_left();
         }
@@ -538,7 +553,7 @@ mod tests {
     fn it_leaves_when_cozzle_closes_or_is_silent_or_the_person_stops_it() {
         let mut talk = Talk::confirmed();
         talk.to = None;
-        assert_eq!(talk.read(), json!({ "event": "ended", "why": "cozzle closed" }));
+        assert_eq!(talk.read(), json!({ "event": "ended", "why": "cozzle closed", "by_person": false }));
         talk.has_left();
 
         let mut talk = Talk::confirmed();
@@ -566,8 +581,8 @@ mod tests {
         while talk.server.try_engine(|_| ()).is_some() {
             std::thread::sleep(Duration::from_millis(1));
         }
-        talk.server.end("the user pressed Stop");
-        assert_eq!(talk.read()["why"], "the user pressed Stop");
+        talk.server.end_by_person("the user pressed Stop");
+        assert_eq!(talk.read()["by_person"], true);
         assert!(talk.left.load(Ordering::SeqCst), "while the app still hangs");
         talk.desk.hangs.store(false, Ordering::SeqCst);
     }

@@ -40,9 +40,11 @@ Example: you ask Claude Code to copy a list from a notes app. The agent asks for
 
 3. System Settings opens at **Privacy & Security › Accessibility**. Turn on **cozzle Computer Use**, or **cozzle Computer Use (No Questions)** for the last value.
 
-The value stays after a restart. macOS keeps it, not a cozzle file, so no program can turn it on for you.[^identity] To lower it, choose another value in cozzle. That counts at once.
+The value stays after a restart. macOS keeps it, not a cozzle file, so no program can turn it on for you.[^identity] To lower it, choose another value in cozzle. cozzle ends what runs and asks macOS to take the old permission away. If macOS keeps it, cozzle tells you at each start, and no agent can use other apps until you turn that entry off yourself.
 
 **Pictures of windows** is optional. Without it agents read text only. It needs macOS 14 and the **Screen Recording** permission.
+
+A cozzle you built yourself has no certificate, so it offers only **On, ask every time**.
 
 ## Confirm an app
 
@@ -50,6 +52,7 @@ A cozzle window comes up above your apps. It says which agent wants which app an
 
 - **Allow** counts for that agent and that app only.
 - It ends after 30 minutes, after 10 minutes without use, when the agent, its tab or the app closes, when the screen locks, or when you press **Stop**.
+- **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count.
 - Press with your own mouse, trackpad or keyboard. Clicks that programs make don't count, so a remote control tool or a voice tool can't confirm.
 - cozzle asks in every mode of the agent, also when it runs without permission prompts.
 
@@ -60,6 +63,8 @@ Some steps ask again each time: buttons and menu entries that send, publish, buy
 While an agent uses an app, a cozzle bar at the top of the screen says so.
 
 - Press **Stop** in the bar, or `⌃⌥Esc` in any app. The agent can't go on, also when cozzle hangs.
+- A stopped or declined agent can't ask again until you press **Allow Again** in **Settings › Permissions**. With **On, without asking** that holds for every agent.
+- If another program already uses `⌃⌥Esc`, the bar shows only **Stop**.
 - Your own hands come first. While you use the app, the agent waits.
 
 ## Marks in your apps
@@ -80,7 +85,7 @@ Agents can point at things in a confirmed app with boxes, arrows and labels, as 
 | Finder, App Store, Wallet, Activity Monitor | Look only |
 | Other apps | Look, and use with your confirmation |
 
-cozzle decides by the app's signature, not its name.[^rules] Password fields are never read, filled or pictured, and no picture is taken while one is in view.
+cozzle decides by the app's signature, not its name.[^rules] Password fields are never read, filled or pictured, and no picture is taken while one is in view or when cozzle can't read the whole window.
 
 ## How it's protected
 
@@ -91,7 +96,9 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 
 ## Limits
 
-- A button can do more than its name says. cozzle can't tell then, so read what an agent plans to do.
+- A button can do more than its name says. cozzle can't tell then, so read what an agent plans to do. It knows the words for sending, buying and deleting in the eight languages of cozzle. In an app in another language it can't tell such a button either.
+- Text with a line break can send a message in some chat apps.
+- Another program that runs as you can change cozzle itself or pose as it. It then reaches only what the helper allows: the same closed apps, confirmations, bar and **Stop**. With **On, without asking** it can start with an app like any agent.
 - When a password is shown in plain text, the field looks like any other field.
 - Text on the screen can mislead an agent. **On, without asking** leaves you fewer chances to notice.
 - An app that already has the Accessibility permission can control your Mac without cozzle. Check that list now and then.
@@ -102,7 +109,7 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 | Message | What to do |
 |---|---|
 | macOS dropped the permission, as after an update | Choose the value again. This can happen when the signature of cozzle changed, for example in a build you made yourself |
-| macOS kept the old permission | Turn the entry off under **System Settings › Privacy & Security › Accessibility**. cozzle doesn't use it meanwhile |
+| macOS kept a permission above your choice | Turn the **cozzle Computer Use** entries off under **System Settings › Privacy & Security › Accessibility**. Until then no agent can use other apps, not even with your confirmation |
 | cozzle itself has the Accessibility permission | Remove **cozzle** from that list. Otherwise every program in its terminals could use your apps without asking |
 | Managed by your organization | Your organization turned it off with [`computerUse`](For-Organizations.md#keys) |
 

@@ -63,6 +63,11 @@ impl System for Fake {
                 let mut answer = answer;
                 answer["id"] = said["id"].clone();
                 writeln!(to, "{answer}").ok();
+                // The person says no to the app, or presses Stop.
+                if (said["op"] == "open" && declines) || said["command"] == "stop" {
+                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user ended it", "by_person": true })).ok();
+                    break;
+                }
             }
         });
         Ok(here)
@@ -83,6 +88,8 @@ pub struct InPlace(#[allow(dead_code)] MutexGuard<'static, ()>);
 pub fn in_place(fake: &Arc<Fake>, limit: Mode) -> InPlace {
     let turn = lock(&TURN);
     end("a new test");
+    *lock(&CHOSEN) = None;
+    *lock(&HELD) = Stopped::default();
     *lock(&FAKE) = Some(fake.clone());
     keep(file().as_deref(), limit, Mode::Off).unwrap();
     InPlace(turn)
@@ -92,6 +99,8 @@ impl Drop for InPlace {
     fn drop(&mut self) {
         end("the test is over");
         *lock(&FAKE) = None;
+        *lock(&CHOSEN) = None;
+        *lock(&HELD) = Stopped::default();
         if let Some(file) = file() {
             std::fs::remove_file(file).ok();
         }
@@ -163,7 +172,8 @@ fn the_mode_is_what_macos_holds_up_to_the_policy() {
     lock(&fake.started).clear();
     let (records, audit) = recorder();
     ask_for(&fake, Mode::Bypass, audit).unwrap();
-    assert_eq!(*lock(&fake.started), [Mode::Ask]);
+    assert_eq!(*lock(&fake.started), [Mode::Ask, Mode::Bypass]);
+    assert_eq!(in_use().unwrap().1, Mode::Ask);
     assert_eq!(lock(&records)[0].1["decision"], "allowed");
     fake.leaks.store(true, Ordering::SeqCst);
     end("again");
@@ -183,7 +193,16 @@ fn turning_down_counts_also_when_macos_keeps_the_permission() {
         assert!(in_use().is_none(), "what runs ends at once");
         let found = look(&*fake, Mode::Bypass, path.as_deref());
         assert_eq!((found.mode, found.chosen, found.is_stuck), (Mode::Off, lower, true));
-        assert!(ask_for(&fake, Mode::Bypass, recorder().1).is_err());
+        assert_eq!(found.problem(), Some(STUCK), "said loudly");
+        assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STUCK);
+        // The helper that asks does not run either: with the other one still permitted, only the file would tell them apart.
+        lock(&fake.allowed).push(Mode::Ask);
+        assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STUCK);
+        lock(&fake.allowed).retain(|m| *m != Mode::Ask);
+        // A program raises the file.
+        std::fs::write(path.as_ref().unwrap(), r#"{"limit": "bypass", "seen": "bypass"}"#).unwrap();
+        assert_eq!(look(&*fake, Mode::Bypass, path.as_deref()).mode, Mode::Off, "the choice in the window counts");
+        assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), STUCK);
     }
     fake.is_stuck.store(false, Ordering::SeqCst);
     choose(&*fake, Mode::Off, path.as_deref()).unwrap();
@@ -269,10 +288,57 @@ fn a_refusal_and_bypass_are_in_the_log() {
     ask_for(&fake, Mode::Bypass, audit).unwrap();
     assert_eq!(lock(&records)[0].1["decision"], "allowed_without_asking");
     end("again");
+    release(file().as_deref());
     fake.declines.store(true, Ordering::SeqCst);
     let (records, audit) = recorder();
     assert!(ask_for(&fake, Mode::Bypass, audit).is_err());
     assert_eq!(lock(&records)[0].1["decision"], "refused");
+}
+
+fn until_over() {
+    while in_use().is_some() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_no_and_a_stop_last_until_the_user_allows_it_again() {
+    let path = file();
+    for (mode, declines) in [(Mode::Ask, true), (Mode::Ask, false), (Mode::Bypass, false)] {
+        let fake = Fake::with(&[mode]);
+        let turn = in_place(&fake, mode);
+        fake.declines.store(declines, Ordering::SeqCst);
+        let first = ask_for(&fake, mode, recorder().1);
+        assert_eq!(first.is_err(), declines);
+        if !declines {
+            let (reply, _answer) = smol::channel::unbounded();
+            run(&session(1), "stop", &json!({}), reply).unwrap();
+        }
+        until_over();
+        fake.declines.store(false, Ordering::SeqCst);
+        let asked = fake.ops().len();
+        for _ in 0..3 {
+            assert_eq!(ask_for(&fake, mode, recorder().1).unwrap_err(), STOPPED);
+        }
+        assert_eq!(fake.ops().len(), asked, "nobody is asked again");
+        assert!(look(&*fake, mode, path.as_deref()).is_stopped);
+        let (reply, answer) = smol::channel::unbounded();
+        open(&*fake, mode, json!({ "app": "Notes", "level": "see" }), session(2), recorder().1, reply);
+        let other = answer.recv_blocking().unwrap();
+        assert_eq!(other.is_err(), mode == Mode::Bypass, "without questions another session would just go on");
+        end("the next look");
+        if mode == Mode::Bypass {
+            // cozzle starts again.
+            *lock(&HELD) = Stopped::default();
+            *lock(&CHOSEN) = None;
+            assert_eq!(ask_for(&fake, mode, recorder().1).unwrap_err(), STOPPED);
+            assert_eq!(look(&*fake, mode, path.as_deref()).problem(), Some(STOPPED));
+        }
+        release(path.as_deref());
+        assert!(!look(&*fake, mode, path.as_deref()).is_stopped);
+        ask_for(&fake, mode, recorder().1).unwrap();
+        drop(turn);
+    }
 }
 
 #[test]
@@ -298,8 +364,8 @@ fn a_command_nobody_waits_for_is_cancelled_once() {
 fn a_helper_that_says_another_mode_is_not_used() {
     struct Swapped(Arc<Fake>);
     impl System for Swapped {
-        fn start(&self, _: Mode) -> Result<Stream, String> {
-            self.0.start(Mode::Bypass)
+        fn start(&self, mode: Mode) -> Result<Stream, String> {
+            self.0.start(if mode == Mode::Ask { Mode::Bypass } else { Mode::Ask })
         }
         fn reset(&self, _: Mode) {}
         fn has_leak(&self) -> bool {
