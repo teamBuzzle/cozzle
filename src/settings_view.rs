@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::settings::VaultLock;
+use crate::settings::{Removals, VaultLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum SettingsTab {
@@ -137,6 +137,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("bypassPermissions", "app.settings.bypass"),
             ("bypassAutoAllow", "app.settings.bypass_auto_allow"),
+            ("bypassRemovals", "app.settings.bypass_removals"),
             ("keepAwake", "app.settings.keep_awake"),
             ("auditLog", "app.settings.audit_log"),
             (CODEX_SKILL, "app.settings.codex_skill"),
@@ -1211,6 +1212,7 @@ impl CozzleApp {
                 |s| s.bypass_auto_allow = !s.bypass_auto_allow,
                 cx,
             ),
+            "bypassRemovals" => self.removals_choice(title, s.removals_in_use(), cx),
             "auditLog" => self.flip(
                 key,
                 title,
@@ -1748,6 +1750,47 @@ impl CozzleApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Which removals pass without a card. A policy that forbids a step leaves it out and says so.
+    fn removals_choice(&self, title: &'static str, current: Removals, cx: &Context<Self>) -> AnyElement {
+        let key = "bypassRemovals";
+        let name = |step: Removals| match step {
+            Removals::Ask => tr("app.settings.removals_ask"),
+            Removals::Basic => tr("app.settings.removals_basic"),
+            Removals::Wider => tr("app.settings.removals_wider"),
+        };
+        let policy = crate::policy::current();
+        let cap = policy.removals_cap().unwrap_or_default();
+        let is_managed = cap < Removals::Wider;
+        let hint = caption(tr(if is_managed { "policy.managed" } else { "app.settings.bypass_removals_detail" }));
+        let hint = Some(hint.into_any_element());
+        if policy.locks(key) {
+            let value = popup_value(name(current)).opacity(0.5).drawn_as(|| format!("settings-value-{key}"));
+            return self.choice_row(key, None, title, hint, value, cx).into_any_element();
+        }
+        self.choice(key, title, hint, name(current), cx, move |_, _| {
+            let steps = Removals::ALL.into_iter().filter(|step| *step <= cap);
+            steps
+                .map(|step| {
+                    let pick = move |this: &mut CozzleApp, _: &mut Window, cx: &mut Context<CozzleApp>| {
+                        this.set_removals(step, cx)
+                    };
+                    menu::checked(item(name(step), pick), step == current)
+                })
+                .collect()
+        })
+    }
+
+    /// The user chose which removals pass without a card.
+    pub(super) fn set_removals(&mut self, step: Removals, cx: &mut Context<Self>) {
+        match settings::approve_removals(step) {
+            Ok(()) => self.change_settings(cx, |s| s.bypass_removals = step),
+            Err(error) => {
+                self.settings_error = Some(error);
+                cx.notify();
+            }
+        }
     }
 
     /// Hour of the day for the automatic update check, or any time. A policy hour shows dimmed.
@@ -2770,5 +2813,20 @@ mod ui_tests {
         test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| a.settings_error.is_some()));
         assert_eq!(saved("browser.loginVaultLock"), before);
         assert_eq!(app.read(cx, |a, _| a.settings.browser.login_vault_lock), super::VaultLock::Min15);
+    }
+
+    /// What the user picks in the menu counts at once and is saved.
+    #[gpui_kit::test]
+    fn a_step_for_removals_is_picked_from_the_menu(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("settings-removals");
+        let app = settings_on(cx, &repo, SettingsTab::Agent);
+        for step in [super::Removals::Ask, super::Removals::Wider, super::Removals::Basic] {
+            app.act(cx, |a, _, cx| a.set_removals(step, cx));
+            assert_eq!(app.read(cx, |a, _| a.settings.removals_in_use()), step);
+            assert_eq!(saved("bypassRemovals"), step.name());
+        }
+        press(&app, cx, "bypassRemovals", "enter");
+        test_ui::settle(cx, app.window);
+        assert!(app.read(cx, |a, _| a.menu.is_some()));
     }
 }

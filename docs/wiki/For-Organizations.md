@@ -45,13 +45,14 @@ A policy is set by IT. cozzle only reads it and never writes it. The user cannot
 - In Settings, a row the policy fixes shows the enforced value, cannot be changed and says **Managed by your organization**. The Extensions and Saved logins panels say the same when the policy turns them off.
 - `cozzle settings` (no scope) shows the effective values and ends with `managed`: the keys the policy fixed. `cozzle settings --scope policy` shows only the policy.
 - cozzle reads the policy at startup and each time the window becomes active again. A changed policy needs no restart. Turning `extensions` off applies to browser tabs opened afterwards; tabs already open keep their extensions until cozzle restarts.
-- Every key is optional. Unknown keys and invalid values are ignored and logged.
+- Every key is optional. Unknown keys and invalid values are ignored and logged. `bypassRemovals` is the exception: an invalid value counts as `"ask"`, the strictest step.
 
 ### Keys
 
 | Key | Type | Effect |
 |---|---|---|
 | `bypassPermissions` | `false` | **Run without permission prompts** and **Allow agents without permission prompts at once** are forced off. |
+| `bypassRemovals` | `"ask"`, `"basic"` or `"wider"` | The widest step a user may choose for [deletions inside the working folder](AI-Agents.md#removals-in-the-working-folder) by an agent without permission prompts. `"ask"` fixes **Always ask** and locks the row. `"basic"` forbids **Allow more commands**. `"wider"` sets no limit. With `bypassPermissions` set to `false`, no agent counts as running without prompts, so every deletion asks anyway. |
 | `allowedAgents` | list of agent ids | Only these agents are integrated: cozzle adds its guide, the skip-prompts flag and launch variables only for them. Others still run as typed. Ids: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode` (the `id` column of [src/agent_cli.rs](../../src/agent_cli.rs)). |
 | `extensions` | `false` | Browser extensions are not loaded and cannot be installed. |
 | `userScripts` | `false` | User scripts do not run and cannot be installed. |
@@ -97,6 +98,7 @@ cozzle reads managed preferences for its bundle id `tools.buzzle.cozzle` through
       <key>PayloadUUID</key><string>6F1E8C52-3D0B-4B1C-9C2A-1A2B3C4D5E02</string>
       <key>PayloadVersion</key><integer>1</integer>
       <key>bypassPermissions</key><false/>
+      <key>bypassRemovals</key><string>ask</string>
       <key>allowedAgents</key>
       <array><string>claude</string><string>codex</string></array>
       <key>extensions</key><false/>
@@ -124,13 +126,14 @@ cozzle reads `HKLM\Software\Policies\Buzzle\cozzle` (with `reg query`). Set it w
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD` (`0` off, `1` on) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, or `REG_SZ` with ids separated by commas |
-| `auditLogPath`, `agentContainers`, `loginVaultLock` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\Software\Policies\Buzzle\cozzle]
 "bypassPermissions"=dword:00000000
+"bypassRemovals"="ask"
 "updateCheck"=dword:00000000
 "savedLogins"=dword:00000000
 "fanOut"=dword:00000002
@@ -148,6 +151,7 @@ sudo mkdir -p /etc/cozzle
 sudo tee /etc/cozzle/policy.json >/dev/null <<'EOF'
 {
   "bypassPermissions": false,
+  "bypassRemovals": "ask",
   "allowedAgents": ["claude", "codex"],
   "updateCheck": false,
   "fanOut": 2,

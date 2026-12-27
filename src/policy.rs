@@ -15,7 +15,7 @@ use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 
-use crate::settings::VaultLock;
+use crate::settings::{Removals, VaultLock};
 
 /// Bundle id from `assets/macos/Info.plist`; managed preferences are stored under it.
 #[cfg(target_os = "macos")]
@@ -60,7 +60,11 @@ pub const KEYS: &[&str] = &[
     "agentContainers",
     "auditLog",
     "auditLogPath",
+    REMOVALS,
 ];
+/// The widest step for removals in the working folder (`Settings::bypass_removals`) that a user may choose. A value that is there but not
+/// valid counts as `Removals::Ask`, so a typo never leaves the user a wider step.
+const REMOVALS: &str = "bypassRemovals";
 /// Settings rows that a policy key locks: (policy key, settings key).
 const SETTING_KEYS: &[(&str, &str)] = &[
     ("bypassPermissions", "bypassPermissions"),
@@ -94,6 +98,7 @@ impl Policy {
                 "fanOut" => v.as_u64().is_some(),
                 "updateHour" => v.as_u64().is_some_and(|h| h < 24),
                 "loginVaultLock" => VaultLock::parse(v).is_some(),
+                REMOVALS => Removals::parse(v).is_some(),
                 "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
                 "allowedAgents" => v
                     .as_array()
@@ -103,6 +108,9 @@ impl Policy {
             if ok {
                 values.insert(key.clone(), v.clone());
             } else {
+                if key == REMOVALS {
+                    values.insert(key.clone(), Value::from(Removals::Ask.name()));
+                }
                 dropped.push(key.clone());
             }
         }
@@ -187,8 +195,17 @@ impl Policy {
         self.values.get("loginVaultLock").and_then(VaultLock::parse)
     }
 
+    /// `bypassRemovals`: the widest step a user may choose.
+    pub fn removals_cap(&self) -> Option<Removals> {
+        self.values.get(REMOVALS).map(|v| Removals::parse(v).unwrap_or(Removals::Ask))
+    }
+
     /// The settings row `key` (a settings key) is fixed by the policy.
     pub fn locks(&self, key: &str) -> bool {
+        // A cap at the first step leaves nothing to choose.
+        if key == REMOVALS {
+            return self.removals_cap() == Some(Removals::Ask);
+        }
         // A cap at the shortest time leaves nothing to choose.
         if key == "browser.loginVaultLock" {
             return self.vault_lock_cap() == Some(VaultLock::Min15);
@@ -299,6 +316,7 @@ fn parse_reg(text: &str) -> Value {
                 match (name, n) {
                     ("fanOut" | "updateHour", Some(n)) => Value::from(n),
                     (_, Some(n)) => Value::Bool(n != 0),
+                    (REMOVALS, None) => Value::Null,
                     _ => continue,
                 }
             }
@@ -309,6 +327,8 @@ fn parse_reg(text: &str) -> Value {
             "REG_MULTI_SZ" => {
                 Value::Array(data.split("\\0").filter(|s| !s.is_empty()).map(Value::from).collect())
             }
+            // No valid value, but not "no value" either.
+            _ if name == REMOVALS => Value::Null,
             _ => continue,
         };
         out.insert(name.to_owned(), value);
@@ -407,10 +427,9 @@ mod mac {
                     continue;
                 }
                 let raw = CFPreferencesCopyAppValue(k.as_concrete_TypeRef(), app.as_concrete_TypeRef());
-                if raw.is_null() {
-                    continue;
-                }
-                if let Some(v) = to_json(&CFType::wrap_under_create_rule(raw)) {
+                let value = (!raw.is_null()).then(|| to_json(&CFType::wrap_under_create_rule(raw))).flatten();
+                // Forced, but of a type cozzle doesn't know: no valid value, but not "no value" either.
+                if let Some(v) = value.or((*key == super::REMOVALS).then_some(Value::Null)) {
                     out.insert((*key).to_owned(), v);
                 }
             }
@@ -467,6 +486,31 @@ mod tests {
         let (_, dropped) = Policy::from_json(&json!({ "agentLoginConfirm": false }));
         assert_eq!(dropped, ["agentLoginConfirm"]);
         assert_eq!(Policy::default().fan_out_max(4), 4);
+    }
+
+    #[test]
+    fn a_step_for_removals_is_a_cap_and_a_bad_one_is_the_strictest() {
+        let cap = |v: Value| {
+            let (policy, dropped) = Policy::from_json(&json!({ "bypassRemovals": v }));
+            (policy.removals_cap(), policy.locks("bypassRemovals"), dropped.len())
+        };
+        assert_eq!(cap(json!("ask")), (Some(Removals::Ask), true, 0));
+        assert_eq!(cap(json!("basic")), (Some(Removals::Basic), false, 0));
+        assert_eq!(cap(json!("wider")), (Some(Removals::Wider), false, 0));
+        for bad in [json!("Wider"), json!("all"), json!(""), json!(true), json!(2), json!(null), json!(["wider"])] {
+            assert_eq!(cap(bad.clone()), (Some(Removals::Ask), true, 1), "{bad}");
+        }
+        assert_eq!(Policy::default().removals_cap(), None);
+        for (line, expected) in [
+            ("REG_SZ    basic", Removals::Basic),
+            ("REG_SZ    ", Removals::Ask),
+            ("REG_DWORD    0x2", Removals::Ask),
+            ("REG_DWORD    ?", Removals::Ask),
+            ("REG_BINARY    00", Removals::Ask),
+        ] {
+            let (policy, _) = Policy::from_json(&parse_reg(&format!("    bypassRemovals    {line}\r\n")));
+            assert_eq!(policy.removals_cap(), Some(expected), "{line}");
+        }
     }
 
     #[test]

@@ -290,8 +290,8 @@ Claude Code still asks about some tools in that mode, for example about a Bash c
 |---|---|
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
-| A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir`, `unlink`, `git clean` or `-delete`), also inside quotes, except [an `rm` or `rmdir` in the working folder](#removals-in-the-working-folder). On Windows every such command, and one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
+| A PowerShell command, except [a removal in the working folder](#removals-in-the-working-folder) | PowerShell has many other names for a removal, which cozzle doesn't look for |
+| A shell command that names a removal (`rm`, `rmdir`, `unlink`, `git clean` or `-delete`), also inside quotes, except [a removal in the working folder](#removals-in-the-working-folder). On Windows also one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |
@@ -322,25 +322,57 @@ After you leave that mode (for example with Shift+Tab in Claude Code), commands 
 
 ### Removals in the working folder
 
-On macOS and Linux, cozzle allows an `rm` or `rmdir` command at once when every path in it is written out and inside one of these folders:
+An agent without permission prompts can delete files in its working folder without a card. You choose how much in [Settings](Settings.md#agent) → Agent → **Their deletions inside the working folder** (key `bypassRemovals`):
+
+| Step | Value | What cozzle allows at once |
+|---|---|---|
+| **Always ask** | `"ask"` | No deletion |
+| **Allow plain rm and rmdir** | `"basic"` | One `rm` or `rmdir` with written-out paths, at the start or after one `cd`. macOS and Linux only |
+| **Allow more commands** (default) | `"wider"` | Also one `unlink`, `find … -delete` or `git clean`, checks such as `[ -d dist ]` before the removal, and variables the command sets itself. On Windows, plain `rm`, `rmdir`, `Remove-Item`, `del` and `rd` |
+
+A wider step written into the settings file has no effect until you choose it here or allow `cozzle settings set` on the request card. `cozzle settings get bypassRemovals` prints the step in use. An organization can [limit the step](For-Organizations.md#keys).
+
+In every step, all that goes has to be inside one of these folders:
 
 - the folder the session works in
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it, unless they could hide a second removal: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine. For any other removal, you get the card:
+Whatever cozzle can't read for sure gets the card. These examples start in the working folder, on macOS and Linux:
 
-| Command | What happens |
+| Command | Plain rm and rmdir | More commands |
+|---|---|---|
+| `rm -rf dist && npm run build` | Allowed | Allowed |
+| `cd ./app && rm -rf .next` | Allowed | Allowed |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | Allowed | Allowed |
+| `rm -rf dist .cache` | Allowed | Allowed |
+| `[ -d dist ] && rm -rf dist`, `echo Cleaning && rm -rf dist` | Card | Allowed |
+| `OUT=dist; rm -rf "$OUT"` | Card | Allowed |
+| `unlink app.sock` | Card | Allowed |
+| `find . -name '*.pyc' -delete`, `find dist -type f -delete` | Card | Allowed |
+| `git clean -fd`, `git clean -fd dist` | Card | Allowed |
+| `git clean` with `-x`, `-X`, `-i`, `-e` or two `-f` | Card | Card. Nobody gets ignored files such as `.env` back, and two `-f` delete repositories inside the folder |
+| `rm -rf dist; rm -rf .cache` | Card | Card. Only one removal passes. List the paths in one `rm` instead |
+| `mkdir -p tmp && rm -rf dist`, `npm run clean && rm -rf dist` | Card | Card. The first command can change files, and cozzle judges paths by the files that are there now |
+| `rm -rf "$OUT"` with a value from elsewhere, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | Card | Card |
+| `rm -rf .`, or `rm -rf *` in the working folder | Card | Card. It's the whole working folder |
+| `rm -rf .git`, or a folder with its own `.git` | Card | Card |
+| `rm -rf ../other`, or a path that leads outside through a link | Card | Card |
+
+With **Allow more commands**:
+
+- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it.
+- `find` needs a folder and ends with `-delete`. It can have `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth` and `-mindepth`, and `-not` before a name or path. You get the card when a name could match Git's own files or the folder has more than 50,000 entries.
+- `git clean` gets the card when another of the session's folders is inside the folder it cleans.
+
+On Windows, these rules apply:
+
+| Shell | Allowed at once with **Allow more commands** |
 |---|---|
-| `rm -rf dist && npm run build` | Allowed |
-| `cd ./app && rm -rf .next` | Allowed |
-| `rm -f *.log`, `rmdir logs 2>/dev/null` | Allowed |
-| `rm -rf .`, or `rm -rf *` in the working folder | You get the card. It's the whole working folder |
-| `rm -rf .git`, or a folder with its own `.git` | You get the card |
-| `rm -rf ../other`, or a path that leads outside through a link | You get the card |
-| `find … -delete`, `git clean`, `unlink` | You get the card |
-| Variables, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | You get the card |
-| Any other command before the removal | You get the card |
+| Git Bash | `rm` and `rmdir` with a path from the current folder |
+| PowerShell | One `Remove-Item`, `del`, `erase`, `rd`, `rmdir`, `rm` or `ri` with one path and `-Recurse`, `-Force`, `-Path`, `-LiteralPath` or `-ErrorAction`, also after `cd`. Nothing can follow it |
+
+There, patterns, `..`, `cmd /c` and a folder that contains a link get the card.
 
 ## Prevent sleep while working
 

@@ -9,6 +9,7 @@ use super::*;
 use super::term_find::End;
 use crate::agent_ask::{self, Ask, Choice, GoOn, PlanKeys};
 use crate::agent_mode::Why;
+use crate::settings::Removals;
 use serde_json::{Value, json};
 
 pub(super) struct PendingAsk {
@@ -524,10 +525,12 @@ impl CozzleApp {
         };
         let (tab, state, asked) = (pending.tab, pending.by_mode, pending.ask.clone());
         let is_background = asked.background;
+        let at = tab.and_then(|id| self.find_tab(id));
+        let step = at.map_or(Removals::Ask, |(w, _)| self.settings_for(w).removals_in_use());
         cx.spawn(async move |this, cx| {
             let check = async move {
-                let allows = crate::agent_mode::allows(front.0, front.1, &asked);
-                (allows, if allows { None } else { crate::agent_mode::why_it_asks(front.0, front.1, &asked) })
+                let allows = crate::agent_mode::allows(front.0, front.1, &asked, step);
+                (allows, if allows { None } else { crate::agent_mode::why_it_asks(front.0, front.1, &asked, step) })
             };
             let (allows, why) = cx.background_spawn(check).await;
             let seen = match tab.filter(|_| allows) {

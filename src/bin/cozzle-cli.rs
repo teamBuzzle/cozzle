@@ -814,6 +814,7 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
         None => {
             let mut used = user.with_overlay(&overlay).managed();
             used.browser.login_vault_lock = used.vault_lock_in_use();
+            used.bypass_removals = used.removals_in_use();
             used.to_json()
         }
         Some("policy") => managed.to_json(),

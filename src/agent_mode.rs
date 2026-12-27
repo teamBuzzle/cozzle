@@ -17,7 +17,8 @@ use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
-use crate::agent_ask::{Ask, SHELLS};
+use crate::agent_ask::{Ask, POWERSHELL, SHELLS};
+use crate::settings::Removals;
 
 /// How much of the end of a Codex record to read for its newest `turn_context`.
 // ponytail: a turn that wrote more than this after its context reads as "asks"; read further back if that bites.
@@ -71,15 +72,16 @@ pub fn skips_prompts(agent: &str, pid: u32) -> bool {
 /// Whether the tool request `ask`, sent while `agent` ran as `pid` in front of its terminal, is allowed without a card.
 /// Claude Code asks about some tools in every mode. While it runs without permission prompts that only adds a click,
 /// unless the user has to decide (`needs_user`) or their settings say to ask. Any program in the terminal can send a
-/// request, so it has to be of the session of `pid`. Codex sends none. `is_still_on` has to say so too.
-pub fn allows(agent: &str, pid: u32, ask: &Ask) -> bool {
+/// request, so it has to be of the session of `pid`. Codex sends none. `is_still_on` has to say so too. `step` says which
+/// removals pass (`Settings::removals_in_use`).
+pub fn allows(agent: &str, pid: u32, ask: &Ask, step: Removals) -> bool {
     if agent != crate::agent_cli::CLAUDE || needs_user(ask) {
         return false;
     }
     claude_session(pid).is_some_and(|session| {
         let asks: Says = |settings| turns_sandbox_on(settings) || asks_in_every_mode(settings);
         is_of(&session, ask)
-            && (!removes(ask) || removes_only_inside(pid, &session, ask))
+            && (!removes(ask) || removes_only_inside(pid, &session, ask, step))
             && session_skips(pid, &session, asks)
     })
 }
@@ -93,16 +95,19 @@ pub fn is_still_on(agent: &str, pid: u32, seen: Seen) -> bool {
 /// Whether only the user can answer `ask`: they or their hook want to be asked (`Ask::bypasses`), they have to choose,
 /// an MCP server may not take the hook's answer, or some of the request is missing.
 fn needs_user(ask: &Ask) -> bool {
-    /// A question, a plan, and a shell that has other names for a removal.
-    const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode", "PowerShell"];
+    /// A question and a plan.
+    const TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
     let tool = ask.tool.as_str();
     let may_its_mode_answer = ask.bypasses && !ask.release;
     !may_its_mode_answer || ask.truncated || TOOLS.contains(&tool) || tool.starts_with("mcp__")
 }
 
 /// Whether `ask` names a removal. The agent runs an ordinary one without asking, so one it asks about may take a whole
-/// root, home or working folder.
+/// root, home or working folder. Any command of PowerShell counts: it has many other names for a removal.
 fn removes(ask: &Ask) -> bool {
+    if ask.tool == POWERSHELL {
+        return true;
+    }
     let texts = [Some(&ask.detail), ask.command.as_ref()];
     SHELLS.contains(&ask.tool.as_str()) && texts.into_iter().flatten().any(|text| names_removal(text, cfg!(windows)))
 }
@@ -111,28 +116,53 @@ fn removes(ask: &Ask) -> bool {
 /// app writes out, and it is not judged.
 fn command_as_shown(ask: &Ask) -> Option<&str> {
     let command = ask.command.as_deref()?;
+    if ask.tool == POWERSHELL {
+        let shown = format!("command: {command}");
+        return ask.detail.lines().any(|line| line == shown).then_some(command);
+    }
     // The other fields of the request follow in lines of their own.
     let rest = ask.detail.strip_prefix(command.trim_end())?;
     (rest.is_empty() || rest.starts_with('\n')).then_some(command)
 }
 
-/// Whether all that `ask` removes is for sure inside the folders of its session. Never on Windows, whose shells write
-/// paths in several ways.
-fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &Ask) -> bool {
-    let Some((home, at)) = crate::sessions::home_dir().zip(ask.cwd.as_deref()).filter(|_| cfg!(not(windows))) else {
+/// Whether all that `ask` removes is for sure inside the folders of its session, in a form that `step` allows. On
+/// Windows, whose shells write paths in several ways, only the last step allows any.
+fn removes_only_inside(pid: u32, (cwd, transcript): &(PathBuf, PathBuf), ask: &Ask, step: Removals) -> bool {
+    use crate::removal::{Places, stays_inside, wide};
+    let least = if cfg!(windows) { Removals::Wider } else { Removals::Basic };
+    let Some((home, at)) = crate::sessions::home_dir().zip(ask.cwd.as_deref()).filter(|_| step >= least) else {
         return false;
     };
     let Some(command) = command_as_shown(ask) else {
         return false;
     };
     let mut folders = vec![cwd.clone()];
-    // Not `launch_args`, whose words could come from inside a start prompt.
+    // Not `launch_args`, whose words could come from inside a start prompt. Windows gives none, so added folders ask.
     let args = i32::try_from(pid).ok().and_then(crate::process_info::describe).map(|(_, args, _)| args);
     folders.extend(added_folders(&args.unwrap_or_default(), cwd));
     folders.extend(settings_folders(&crate::sessions::claude_dir(&home).join("settings.json"), &home));
     folders.extend(scratchpad(transcript));
-    let places = crate::removal::Places::new(Path::new(at), &folders, &home);
-    places.is_some_and(|places| crate::removal::stays_inside(command, &places, |text| names_removal(text, false)))
+    let Some(places) = Places::new(Path::new(at), &folders, &home) else {
+        return false;
+    };
+    let names_removal = |text: &str| names_removal(text, cfg!(windows));
+    match (step, ask.tool.as_str()) {
+        (Removals::Ask, _) => false,
+        (_, POWERSHELL) => cfg!(windows) && wide::powershell_stays_inside(command, &places),
+        (Removals::Basic, _) => stays_inside(command, &places, names_removal),
+        (Removals::Wider, _) => {
+            let tools = wide::Tools { names_removal: &names_removal, git_top: &git_top };
+            let is_plain = cfg!(not(windows)) && stays_inside(command, &places, names_removal);
+            is_plain || wide::stays_inside(command, &places, &tools, cfg!(windows))
+        }
+    }
+}
+
+/// The top folder of the repository that Git uses in `dir`, also when its settings name another one.
+fn git_top(dir: &Path) -> Option<PathBuf> {
+    let out = crate::workspace::quiet_git(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
+    let top = String::from_utf8(out.stdout).ok().filter(|_| out.status.success())?;
+    PathBuf::from(top.trim_end_matches(['\r', '\n'])).canonicalize().ok()
 }
 
 /// The folder after each `--add-dir` in the whole arguments of a process. Only the first one: what follows can be the
@@ -199,13 +229,15 @@ pub enum Why {
 
 /// The reason for a request that `allows` refused. None when the session does not run without permission prompts, and
 /// for a question or a plan, which are plainly the user's.
-pub fn why_it_asks(agent: &str, pid: u32, ask: &Ask) -> Option<Why> {
+pub fn why_it_asks(agent: &str, pid: u32, ask: &Ask, step: Removals) -> Option<Why> {
     let is_choice = matches!(ask.tool.as_str(), "AskUserQuestion" | "ExitPlanMode");
     if agent != crate::agent_cli::CLAUDE || !ask.bypasses || is_choice {
         return None;
     }
     let session = claude_session(pid).filter(|session| is_of(session, ask))?;
-    let is_removal = removes(ask) && !removes_only_inside(pid, &session, ask);
+    // With the first step every removal asks, wherever it leads.
+    let may_reach_out = step > Removals::Ask && ask.tool != POWERSHELL;
+    let is_removal = may_reach_out && removes(ask) && !removes_only_inside(pid, &session, ask, step);
     let why = if is_removal { Why::Removal } else { Why::Other };
     if session_skips(pid, &session, turns_sandbox_on) { Some(why) } else { why_it_stopped(agent, pid) }
 }
@@ -531,10 +563,11 @@ mod tests {
 
     use super::{
         Seen, added_folders, asks_in_every_mode, bound_to, claude_skips, codex_skips, command_as_shown, file_says,
-        launch_says, left_mode_by, mode_line, names_removal, needs_user, newest_mode, project_settings, removes, settings_folders,
-        text_says, turns_sandbox_on,
+        launch_says, left_mode_by, mode_line, names_removal, needs_user, newest_mode, project_settings, removes, removes_only_inside,
+        settings_folders, text_says, turns_sandbox_on,
     };
     use crate::agent_ask::{Ask, summarize};
+    use crate::settings::Removals;
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
@@ -903,6 +936,36 @@ mod tests {
         }
         assert_eq!(command_as_shown(&Ask { command: None, ..ask("rm a", "rm a") }), None, "an older hook");
         assert!(removes(&ask("rm a", "ls")) && removes(&ask("ls", "rm a")));
+        let event = json!({"tool_name": "PowerShell", "tool_input": {"command": "del a", "description": "x"}});
+        let ask = summarize(&event, true).expect("a tool");
+        assert_eq!(command_as_shown(&ask), Some("del a"), "{}", ask.detail);
+        assert_eq!(command_as_shown(&Ask { detail: "command: del b".into(), ..ask }), None);
+    }
+
+    #[test]
+    fn each_step_allows_more_removals_in_the_working_folder() {
+        let root = std::env::temp_dir().join(format!("cozzle-removal-steps-{}", std::process::id()));
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("dist")).expect("the temp folder is writable");
+        let session = (work.clone(), root.join("session.jsonl"));
+        let narrowest = |tool: &str, command: &str| {
+            let event = json!({"tool_name": tool, "tool_input": {"command": command}, "cwd": work});
+            let ask = summarize(&event, true).expect("a tool");
+            assert!(removes(&ask), "{command}");
+            let is_allowed = |step: &Removals| removes_only_inside(std::process::id(), &session, &ask, *step);
+            let steps: Vec<_> = Removals::ALL.into_iter().filter(is_allowed).collect();
+            // What one step allows, the wider ones allow too.
+            assert!(Removals::ALL.ends_with(&steps), "{command}: {steps:?}");
+            steps.first().copied()
+        };
+        let plain = if cfg!(windows) { Removals::Wider } else { Removals::Basic };
+        assert_eq!(narrowest("Bash", "rm -rf dist"), Some(plain));
+        assert_eq!(narrowest("Bash", "D=dist; rm -rf \"$D\"; ls"), Some(Removals::Wider));
+        assert_eq!(narrowest("Bash", "find dist -delete"), cfg!(not(windows)).then_some(Removals::Wider));
+        assert_eq!(narrowest("Bash", "rm -rf ../work"), None);
+        assert_eq!(narrowest("PowerShell", "Remove-Item -Recurse dist"), cfg!(windows).then_some(Removals::Wider));
+        assert_eq!(narrowest("PowerShell", "Get-Date"), None);
+        std::fs::remove_dir_all(&root).expect("the test wrote it");
     }
 
     #[test]

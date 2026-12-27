@@ -301,8 +301,8 @@ Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 
 |---|---|
 | 질문, 계획 승인, MCP 서버의 도구 | 내가 골라야 하거나, Claude Code가 내 답만 받아요 |
 | 너무 길어서 cozzle에 다 오지 못한 요청 | 전체를 볼 수 없어요 |
-| PowerShell 명령 | PowerShell은 삭제 명령의 이름이 달라요. cozzle은 그 이름을 찾지 않아요 |
-| 삭제(`rm`, `rmdir`, `unlink`, `git clean`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안의 `rm`과 `rmdir`](#작업-폴더-안-삭제)은 빼요. Windows에서는 그런 명령도 물어요. `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
+| PowerShell 명령. [작업 폴더 안 삭제](#작업-폴더-안-삭제)는 빼요 | PowerShell에는 삭제 명령의 이름이 많아요. cozzle은 그 이름을 다 찾지 않아요 |
+| 삭제(`rm`, `rmdir`, `unlink`, `git clean`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안 삭제](#작업-폴더-안-삭제)는 빼요. Windows에서는 `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
 | `PreToolUse` 훅이 물어보라고 한 모든 도구(`permissionDecision`이 `ask`) | 나나 플러그인, 조직이 내 답을 받으려고 건 훅이에요 |
 | 세션 설정 가운데 하나라도 `permissions.ask` 규칙이 있거나 `permissions.blockReadsOutsideWorkingDirectories`, `isolatePeerMachines`를 켰을 때의 모든 도구 | 이 설정을 쓰면 Claude Code가 어느 모드에서나 물어요 |
 | [컨테이너](Agent-Containers-ko.md) 안 에이전트의 모든 도구 | 컨테이너 밖에서는 모드를 확인할 수 없어요 |
@@ -333,25 +333,62 @@ Windows에서는 어떤 프로그램이 터미널 앞에 있는지 cozzle이 알
 
 ### 작업 폴더 안 삭제
 
-macOS와 Linux에서는 작업 폴더 안의 `rm`과 `rmdir`을 바로 허용해요. 명령에 경로가 모두 그대로 적혀 있어야 해요. 그 경로가 모두 아래 폴더 안에 있어야 해요.
+권한 확인 없이 도는 에이전트는 작업 폴더 안의 파일을 카드 없이 지울 수 있어요. 어디까지 허용할지는 [설정](Settings-ko.md#에이전트) → 에이전트 → **이 에이전트가 작업 폴더 안을 삭제할 때**에서 골라요. 키는 `bypassRemovals`예요.
+
+| 단계 | 값 | 바로 허용하는 것 |
+|---|---|---|
+| **항상 묻기** | `"ask"` | 없음 |
+| **단순한 rm·rmdir만 허용** | `"basic"` | 경로를 그대로 적은 `rm`이나 `rmdir` 하나. 맨 앞이나 `cd` 하나 뒤에 있어야 해요. macOS와 Linux만 |
+| **더 많은 명령 허용**(기본값) | `"wider"` | `unlink`, `find … -delete`, `git clean` 하나까지. 삭제 앞에 `[ -d dist ]` 같은 확인이 와도 돼요. 명령 안에서 정한 변수도 돼요. Windows에서는 단순한 `rm`, `rmdir`, `Remove-Item`, `del`, `rd` |
+
+설정 파일에 더 넓은 단계를 적어도 바로 적용하지 않아요. 여기서 고르거나 `cozzle settings set` 요청을 카드에서 허용해야 적용해요. `cozzle settings get bypassRemovals`는 실제로 적용되는 단계를 보여줘요. 조직은 [단계의 상한](For-Organizations-ko.md#키)을 정할 수 있어요.
+
+어느 단계에서나 지우는 것이 모두 아래 폴더 안에 있어야 해요.
 
 - 세션이 일하는 폴더
 - `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
 - 세션의 스크래치패드 폴더. 경로에 세션 ID가 있어야 해요. 나만 쓸 수 있는 폴더여야 해요
 
-삭제 앞에는 `/`나 `./`로 시작하는 폴더로 가는 `cd`만 올 수 있어요. 뒤에는 다른 명령이 와도 돼요. 두 번째 삭제가 숨을 수 있는 명령은 안 돼요. 변수, `$(…)`, 백틱, `~`, `eval`, `source`, `.`을 쓴 명령이 그래요. 명령 이름에 패턴이 있어도 그래요. `$?`는 써도 돼요. 그 밖의 삭제는 카드가 떠요.
+cozzle이 뜻을 확실히 읽지 못한 명령은 카드가 떠요. 아래는 macOS와 Linux의 작업 폴더에서 실행한 예예요.
 
-| 명령 | 결과 |
+| 명령 | 단순한 rm·rmdir만 | 더 많은 명령 |
+|---|---|---|
+| `rm -rf dist && npm run build` | 허용 | 허용 |
+| `cd ./app && rm -rf .next` | 허용 | 허용 |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | 허용 | 허용 |
+| `rm -rf dist .cache` | 허용 | 허용 |
+| `[ -d dist ] && rm -rf dist`, `echo Cleaning && rm -rf dist` | 카드 | 허용 |
+| `OUT=dist; rm -rf "$OUT"` | 카드 | 허용 |
+| `unlink app.sock` | 카드 | 허용 |
+| `find . -name '*.pyc' -delete`, `find dist -type f -delete` | 카드 | 허용 |
+| `git clean -fd`, `git clean -fd dist` | 카드 | 허용 |
+| `-x`, `-X`, `-i`, `-e`나 `-f` 두 개를 쓴 `git clean` | 카드 | 카드. `.env`처럼 Git이 무시하는 파일은 되돌릴 수 없어요. `-f` 두 개는 폴더 안의 다른 저장소까지 지워요 |
+| `rm -rf dist; rm -rf .cache` | 카드 | 카드. 삭제는 하나만 허용해요. 경로를 `rm` 하나에 모아 적으세요 |
+| `mkdir -p tmp && rm -rf dist`, `npm run clean && rm -rf dist` | 카드 | 카드. 앞 명령이 파일을 바꿀 수 있어요. cozzle은 지금 있는 파일을 보고 경로를 판단해요 |
+| 값을 다른 곳에서 정한 `rm -rf "$OUT"`, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드 | 카드 |
+| `rm -rf .`, 작업 폴더에서 `rm -rf *` | 카드 | 카드. 작업 폴더 전체를 지워요 |
+| `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드 | 카드 |
+| `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드 | 카드 |
+
+**더 많은 명령 허용**에는 이런 규칙이 있어요.
+
+- 삭제 앞에는 파일을 바꾸지 않는 아래 명령만 올 수 있어요. 뒤에는 삭제가 아닌 명령이면 무엇이든 와도 돼요.
+  - `/`나 `./`로 시작하는 폴더로 가는 `cd`
+  - `echo`, `ls`, `pwd`, `true`
+  - `test -d`, `test -e`, `test -f`
+  - 흔한 이름에 값을 정하는 명령(`OUT=dist`, `BUILD_DIR=build`)
+- `find`에는 폴더를 적어야 해요. `-delete`로 끝나야 해요. `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth`, `-mindepth`를 쓸 수 있어요. 이름과 경로 앞에는 `-not`도 돼요.
+- `find`의 이름이 Git의 파일과 맞을 수 있으면 카드가 떠요. 폴더 안 항목이 50,000개를 넘어도 카드가 떠요.
+- `git clean`이 정리할 폴더 안에 세션의 다른 폴더가 있으면 카드가 떠요.
+
+Windows에서는 이렇게 달라요.
+
+| 셸 | **더 많은 명령 허용**일 때 바로 허용하는 것 |
 |---|---|
-| `rm -rf dist && npm run build` | 바로 허용해요 |
-| `cd ./app && rm -rf .next` | 바로 허용해요 |
-| `rm -f *.log`, `rmdir logs 2>/dev/null` | 바로 허용해요 |
-| `rm -rf .`, 작업 폴더에서 `rm -rf *` | 카드가 떠요. 작업 폴더 전체를 지워요 |
-| `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드가 떠요 |
-| `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드가 떠요 |
-| `find … -delete`, `git clean`, `unlink` | 카드가 떠요 |
-| 변수, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드가 떠요 |
-| 삭제 앞에 다른 명령이 있을 때 | 카드가 떠요 |
+| Git Bash | 지금 폴더에서 시작하는 경로를 적은 `rm`과 `rmdir` |
+| PowerShell | 경로 하나를 적은 `Remove-Item`, `del`, `erase`, `rd`, `rmdir`, `rm`, `ri` 가운데 하나. `-Recurse`, `-Force`, `-Path`, `-LiteralPath`, `-ErrorAction`을 쓸 수 있어요. `cd` 뒤에 와도 돼요. 그 뒤에는 아무 명령도 올 수 없어요 |
+
+Windows에서 패턴, `..`, `cmd /c`는 카드가 떠요. 안에 링크가 있는 폴더도 카드가 떠요.
 
 ## 작업 중 잠자기 막기
 

@@ -108,6 +108,9 @@ fn clip(text: &str) -> String {
 /// Shell tools. They ignore the `description` the agent writes next to its command.
 pub const SHELLS: &[&str] = &["Bash", "Monitor", "run_shell_command", "bash"];
 
+/// The PowerShell tool of Claude Code. Its command has names of its own for a removal, so it is not one of `SHELLS`.
+pub const POWERSHELL: &str = "PowerShell";
+
 /// The field of a known tool that says most, shown first and without its name. Claude Code names first,
 /// then other agents' tools (Qwen Code's own names, GitHub Copilot CLI's runtime arguments under Claude
 /// names, OpenCode's `pattern`).
@@ -249,7 +252,8 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let rules = whole(&rules(&input["permission_suggestions"]), max, &mut truncated);
     // Without its input nobody knows what the tool would do.
     truncated |= tool_input.is_null();
-    let command = tool_input["command"].as_str().filter(|_| SHELLS.contains(&tool.as_str()));
+    let is_shell = SHELLS.contains(&tool.as_str()) || tool == POWERSHELL;
+    let command = tool_input["command"].as_str().filter(|_| is_shell);
     let command = command.filter(|text| text.len() <= TEXT_MAX).map(str::to_owned);
     Some(Ask {
         key,

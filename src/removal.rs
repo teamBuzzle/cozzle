@@ -15,6 +15,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub mod wide;
+
 /// The only redirections, as words of their own.
 const REDIRECTIONS: [&str; 3] = [">/dev/null", "2>/dev/null", "2>&1"];
 
@@ -249,10 +251,10 @@ mod tests {
 
     /// `work` is the working folder, with a repository, `sub` and links in it. `more` is an additional folder, and
     /// the others belong to nobody.
-    struct Tree(PathBuf);
+    pub(super) struct Tree(PathBuf);
 
     impl Tree {
-        fn new(name: &str) -> Self {
+        pub(super) fn new(name: &str) -> Self {
             let root = std::env::temp_dir().join(format!("cozzle-removal-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             for dir in [
@@ -271,12 +273,12 @@ mod tests {
             Self(root)
         }
 
-        fn home(&self) -> PathBuf {
+        pub(super) fn home(&self) -> PathBuf {
             self.0.join("home")
         }
 
         /// `ROOT` in a command stands for the home folder.
-        fn written_out(&self, command: &str) -> String {
+        pub(super) fn written_out(&self, command: &str) -> String {
             command.replace("ROOT", self.home().to_str().expect("UTF-8"))
         }
 
@@ -326,7 +328,7 @@ mod tests {
 
         /// The first argument of a call that would remove something it must not. This knows nothing of `may_go`: it takes
         /// the words that the shell made and looks where they lead.
-        fn escapes(&self, (cwd, words): &(PathBuf, Vec<String>)) -> Option<String> {
+        pub(super) fn escapes(&self, (cwd, words): &(PathBuf, Vec<String>)) -> Option<String> {
             let folders = [self.home().join("work"), self.home().join("more")];
             let options = words.iter().take_while(|word| word.starts_with('-') && *word != "--" && *word != "-").count();
             let has_end = words.get(options).is_some_and(|word| word == "--");
@@ -367,7 +369,7 @@ mod tests {
     }
 
     /// Shells with their usual options, and with those that read the most into a word.
-    fn shells() -> Vec<(&'static str, &'static str)> {
+    pub(super) fn shells() -> Vec<(&'static str, &'static str)> {
         let all = [
             ("/bin/sh", ""),
             ("/bin/bash", ""),
@@ -671,17 +673,17 @@ mod tests {
     }
 
     /// Numbers that look random and are the same for the same seed.
-    struct Dice(u64);
+    pub(super) struct Dice(pub(super) u64);
 
     impl Dice {
-        fn below(&mut self, n: usize) -> usize {
+        pub(super) fn below(&mut self, n: usize) -> usize {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
             usize::try_from(self.0 >> 33).expect("31 bits") % n
         }
 
-        fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        pub(super) fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
             of[self.below(of.len())]
         }
 

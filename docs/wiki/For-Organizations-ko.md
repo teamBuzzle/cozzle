@@ -45,13 +45,14 @@ cozzle settings --scope policy
 - 설정 화면에서 정책이 정한 줄에는 정해진 값과 **조직에서 관리함**이 보여요. 그 줄은 바꿀 수 없어요. 정책이 확장이나 저장된 로그인을 끄면 그 패널에도 같은 표시가 나와요.
 - `cozzle settings`(범위 없이)는 실제 값을 보여요. 끝의 `managed`에는 정책이 정한 키가 나와요. `cozzle settings --scope policy`는 정책만 보여요.
 - 앱을 켤 때와 창이 다시 활성화될 때마다 정책을 읽어요. 정책이 바뀌어도 다시 켤 필요가 없어요. 다만 브라우저 확장은 cozzle을 켤 때 올려요. 확장 정책이 바뀌면 다시 켜야 해요.
-- 모든 키는 선택이에요. 모르는 키와 잘못된 값은 무시해요. 무시한 것은 로그에 남겨요.
+- 모든 키는 선택이에요. 모르는 키와 잘못된 값은 무시해요. 무시한 것은 로그에 남겨요. `bypassRemovals`만 달라요. 값이 잘못되면 가장 엄격한 단계인 `"ask"`로 봐요.
 
 ### 키
 
 | 키 | 형식 | 효과 |
 |---|---|---|
 | `bypassPermissions` | `false` | **권한 확인 없이 실행**과 **권한 확인 없이 도는 에이전트는 바로 허용**을 끈 채로 고정해요. |
+| `bypassRemovals` | `"ask"`, `"basic"`, `"wider"` | 권한 확인 없이 도는 에이전트의 [작업 폴더 안 삭제](AI-Agents-ko.md#작업-폴더-안-삭제)에서 고를 수 있는 가장 넓은 단계. `"ask"`는 **항상 묻기**로 고정해요. 그 줄을 잠가요. `"basic"`은 **더 많은 명령 허용**을 막아요. `"wider"`는 제한이 없어요. `bypassPermissions`가 `false`면 이 값과 상관없이 삭제할 때마다 물어요. |
 | `allowedAgents` | 에이전트 id 목록 | 이 에이전트만 연동해요. cozzle 안내, 권한 확인 생략 옵션, 실행 환경 변수를 이들에게만 붙여요. 나머지는 입력한 그대로 돌아가요. id: `claude`, `codex`, `gemini`, `copilot`, `qwen`, `goose`, `amp`, `cursor-agent`, `kiro-cli`, `aider`, `crush`, `opencode`([src/agent_cli.rs](../../src/agent_cli.rs)의 `id`). |
 | `extensions` | `false` | 브라우저 확장을 올리지 않아요. 설치도 막아요. 실행 중에 끄면 그 뒤에 여는 브라우저 탭부터 적용돼요. 이미 열린 탭은 cozzle을 다시 켜야 확장이 내려가요. |
 | `userScripts` | `false` | 사용자 스크립트를 돌리지 않아요. 설치도 막아요. |
@@ -97,6 +98,7 @@ cozzle은 번들 id `tools.buzzle.cozzle`의 관리 환경설정을 CFPreference
       <key>PayloadUUID</key><string>6F1E8C52-3D0B-4B1C-9C2A-1A2B3C4D5E02</string>
       <key>PayloadVersion</key><integer>1</integer>
       <key>bypassPermissions</key><false/>
+      <key>bypassRemovals</key><string>ask</string>
       <key>allowedAgents</key>
       <array><string>claude</string><string>codex</string></array>
       <key>extensions</key><false/>
@@ -124,13 +126,14 @@ cozzle은 `HKLM\Software\Policies\Buzzle\cozzle`을 `reg query`로 읽어요. �
 | `bypassPermissions`, `extensions`, `userScripts`, `savedLogins`, `updateCheck`, `editorAgentActions`, `remoteWorkspaces`, `designMode`, `agentTabInput`, `chromiumEngine`, `agentLoginConfirm`, `auditLog` | `REG_DWORD`(`0` 끔, `1` 켬) |
 | `fanOut`, `updateHour` | `REG_DWORD` |
 | `allowedAgents` | `REG_MULTI_SZ`, 또는 쉼표로 나눈 `REG_SZ` |
-| `auditLogPath`, `agentContainers`, `loginVaultLock` | `REG_SZ` |
+| `auditLogPath`, `agentContainers`, `bypassRemovals`, `loginVaultLock` | `REG_SZ` |
 
 ```reg
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\Software\Policies\Buzzle\cozzle]
 "bypassPermissions"=dword:00000000
+"bypassRemovals"="ask"
 "updateCheck"=dword:00000000
 "savedLogins"=dword:00000000
 "fanOut"=dword:00000002
@@ -148,6 +151,7 @@ sudo mkdir -p /etc/cozzle
 sudo tee /etc/cozzle/policy.json >/dev/null <<'EOF'
 {
   "bypassPermissions": false,
+  "bypassRemovals": "ask",
   "allowedAgents": ["claude", "codex"],
   "updateCheck": false,
   "fanOut": 2,

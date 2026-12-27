@@ -39,6 +39,8 @@ enum Guard {
     Higher,
     /// For `VAULT_LOCK`: only a longer time asks.
     Shorter,
+    /// For `REMOVALS`: only a wider step asks.
+    Stricter,
     /// Decides what runs or where the app goes, so every value asks.
     Always,
 }
@@ -52,6 +54,9 @@ const HOST_KINDS: &[&str] = &["github", "gitlab", "bitbucket", "gitea", "forgejo
 /// How long the saved-login vault stays open.
 const VAULT_LOCK: &str = "browser.loginVaultLock";
 const VAULT_LOCKS: &[&str] = &["15m", "1h", "4h", "quit"];
+/// Which removals pass without a card.
+const REMOVALS: &str = "bypassRemovals";
+const REMOVAL_STEPS: &[&str] = &["ask", "basic", "wider"];
 /// Longest value, so reading all of it on the card stays easy.
 const MAX_VALUE: usize = 500;
 
@@ -84,6 +89,7 @@ const RULES: &[(&str, Kind, Guard)] = {
         ("editorAgentTimeout", Whole(st::EDITOR_AGENT_TIMEOUT.1, st::EDITOR_AGENT_TIMEOUT.2), Free),
         ("bypassPermissions", Switch, Safer(false)),
         ("bypassAutoAllow", Switch, Safer(false)),
+        (REMOVALS, OneOf(REMOVAL_STEPS), Stricter),
         ("keepAwake", Switch, Free),
         ("persistentTerminals", Switch, Free),
         // Lowering it deletes older checkpoints.
@@ -170,6 +176,7 @@ impl Guard {
                 Guard::SaferChoice(safe) => new.as_str() != Some(safe),
                 Guard::Higher => new.as_u64() < old.as_u64(),
                 Guard::Shorter => st::VaultLock::parse(new) > st::VaultLock::parse(old),
+                Guard::Stricter => st::Removals::parse(new) > st::Removals::parse(old),
                 Guard::Always => true,
             }
     }
@@ -181,6 +188,7 @@ impl Guard {
             Guard::SaferChoice(safe) => format!("unless {safe}"),
             Guard::Higher => "when lowered".into(),
             Guard::Shorter => "when longer".into(),
+            Guard::Stricter => "when wider".into(),
             Guard::Always => "yes".into(),
         }
     }
@@ -364,6 +372,14 @@ impl CozzleApp {
             change.old = json!(self.user_settings.clone().managed().vault_lock_in_use().name());
             change.asks = Guard::Shorter.asks(&change.old, &change.new);
         }
+        if change.key == REMOVALS {
+            // The file may name a wider step than the one that applies.
+            change.old = json!(self.user_settings.clone().managed().removals_in_use().name());
+            change.asks = Guard::Stricter.asks(&change.old, &change.new);
+            if policy.removals_cap().is_some_and(|cap| st::Removals::parse(&change.new) > Some(cap)) {
+                return Err(format!("{key}: the organization's policy does not allow that step"));
+            }
+        }
         if change.key == VAULT_LOCK && change.asks {
             let cap = policy.vault_lock_cap();
             if cap.is_some_and(|cap| st::VaultLock::parse(&change.new) > Some(cap)) {
@@ -420,6 +436,10 @@ impl CozzleApp {
     ) -> Result<Value, String> {
         let w = self.ws_index(root).ok_or("the workspace was closed")?;
         let before = self.user_settings.clone();
+        // A wider step got here only over the card.
+        if let Some(step) = st::Removals::parse(&change.new).filter(|_| change.key == REMOVALS) {
+            st::approve_removals(step)?;
+        }
         match (change.unset, change.project) {
             (true, true) => {
                 let ws = &mut self.workspaces[w];
@@ -463,6 +483,7 @@ impl CozzleApp {
         let settings = self.settings_for(w);
         let in_use = match change.key {
             VAULT_LOCK => json!(settings.vault_lock_in_use().name()),
+            REMOVALS => json!(settings.removals_in_use().name()),
             key => st::flat(&settings.to_json())[key].clone(),
         };
         let mut out = json!({
@@ -488,6 +509,7 @@ impl CozzleApp {
         let settings = self.settings_for(w);
         let mut in_use = st::flat(&settings.to_json());
         in_use.insert(VAULT_LOCK.into(), json!(settings.vault_lock_in_use().name()));
+        in_use.insert(REMOVALS.into(), json!(settings.removals_in_use().name()));
         let rows = RULES
             .iter()
             .filter(|(k, ..)| key.is_none_or(|key| key == *k))
@@ -657,6 +679,11 @@ mod tests {
             assert_eq!(asks(&lock, super::VAULT_LOCK, value), longer, "{value:?}");
         }
         assert_eq!(super::VAULT_LOCKS, st::VaultLock::ALL.map(st::VaultLock::name));
+        assert_eq!(super::REMOVAL_STEPS, st::Removals::ALL.map(st::Removals::name));
+        for (from, to, wider) in [("basic", Some("wider"), true), ("ask", Some("basic"), true), ("ask", None, true)] {
+            assert_eq!(asks(&json!({"bypassRemovals": from}), "bypassRemovals", to), wider, "{from} {to:?}");
+        }
+        assert!(!asks(&none, "bypassRemovals", Some("ask")) && !asks(&none, "bypassRemovals", Some("basic")));
         assert!(!asks(&none, "terminalPasteWarning", Some("true")), "no change, no card");
         // Removing a project's stricter value brings the user's weaker one back.
         let (user, project) = (json!({"bypassPermissions": true}), json!({"bypassPermissions": false}));
