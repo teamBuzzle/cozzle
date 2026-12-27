@@ -424,7 +424,8 @@ cozzle browser draw highlight <ref|css> [--label text]
 cozzle browser draw rect|ellipse|highlight|box <x> <y> <w> <h> [--label text]
 cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label text]
 cozzle browser draw text <x> <y> <text>
-cozzle browser draw clear
+cozzle browser draw clear [<mark>]   # all marks, or the one with that number
+cozzle browser draw <shape ...> --ask "<question>" [--choices "A|B|C"] [--timeout 600000]
   Common: --color '#FF2D55'   Coordinates are CSS pixels relative to the document
 ```
 
@@ -434,7 +435,26 @@ A `--label` always shows its full text: a long label wraps onto several lines (a
 
 Drawings belong to their tab. A drawing made on a tab that is not in view (`--tab`) appears only when you open that tab; it never shows over another tab.
 
-Drawings stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
+Every drawing answers with `mark`, its number in the tab. When the user removes marks, the agent's next `cozzle browser` answer has `removedMarks` with the `mark` and `label` of each. Values from `eval` and `call` stay as they are, and the note waits for the next command. A page takes up to 100 marks, with up to 200 characters of text each.
+
+With `--ask`, the user answers at the mark (see [Browser](Browser.md#answer-a-question-on-a-mark)). The command waits, 10 minutes by default. It keeps waiting through a restart of cozzle, as `browser ask` does.
+
+| `result` | Meaning | Exit code |
+|---|---|---|
+| `answered` | `answer` has the text or the choice, and `choice` its number from 1 | 0 |
+| `cancelled` | The user clicked **Cancel** or pressed `Esc` | 1 |
+| `removed` | The user removed the mark | 1 |
+| `left` | The page moved, reloaded or closed | 1 |
+| `cleared` | `draw clear` ended it | 1 |
+| `timeout` | No answer in time | 2 |
+
+- A question has up to 200 characters. `--choices` takes 2 to 6 different answers of up to 40 characters. An answer has up to 500.
+- A tab shows one question at a time. A second one fails.
+- `--ask` doesn't go with `--label` or `draw text`: the question is the text of the mark.
+- Questions that seem to ask for passwords, codes, keys or card numbers are refused.
+- An answer is never a permission. Commands that ask the user still ask.
+
+Drawings without a question stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
 
 ### Developer tools
 

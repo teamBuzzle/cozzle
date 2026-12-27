@@ -79,6 +79,7 @@ Alles läuft auf deinem Rechner. Die cozzle-App läuft lokal, und die Agenten, d
       <p>Dein Agent zeigt dir direkt auf der Seite, was er meint. Er zeichnet Rahmen, Pfeile und Beschriftungen in den Browser-Tab, den du gerade ansiehst. So musst du nicht raten, um welchen Button es geht.</p>
       <ul>
         <li>Für Fehlerbeschreibungen, Design-Feedback und Reviews: Die Markierung sitzt auf dem Element selbst, mit einer einzeiligen Erklärung.</li>
+        <li>Antworte direkt an der Markierung. Dein Agent kann dort fragen: „Dieser Button oder der andere?“ Markierungen, die du nicht brauchst, entfernst du selbst.</li>
         <li>Markierungen scrollen mit der Seite mit und blockieren nie deine Klicks.</li>
         <li>Sie bleiben nach einem Neuladen oder Neustart erhalten, bis der Tab zu einer anderen Adresse wechselt oder der Agent sie löscht.</li>
       </ul>

@@ -336,6 +336,8 @@ pub struct CozzleApp {
     pages: Vec<WeakEntity<Browser>>,
     /// Browser tabs where an agent waits for the user to act (`cozzle browser ask`), by tab id.
     browser_asks: std::collections::HashMap<usize, browser_ask_view::BrowserAsk>,
+    /// The question on a mark (`cozzle browser draw --ask`), by browser tab id.
+    mark_asks: std::collections::HashMap<usize, String>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
     hooked_tabs: std::collections::HashSet<usize>,
     /// 탭마다 마지막으로 본 끝난 차례(`Stop` 훅이 적은 때). 같은 차례를 두 번 알리지 않는다.
@@ -908,6 +910,7 @@ impl CozzleApp {
             browser_failed: Default::default(),
             pages: Vec::new(),
             browser_asks: Default::default(),
+            mark_asks: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
             busy_reported: Default::default(),
@@ -6185,7 +6188,7 @@ impl CozzleApp {
 
 /// gpui의 deferred 그림(메뉴·팔레트)이 운영체제 웹뷰 위에 그려지는지. gpui-webview가 창 합성을
 /// 쓰는 경우(gpui-fast, macOS·Linux)다.
-const OVERLAYS_ABOVE_PAGE: bool =
+pub(crate) const OVERLAYS_ABOVE_PAGE: bool =
     gpui_kit::GPUI_FAST && cfg!(any(target_os = "macos", target_os = "linux"));
 
 impl Render for CozzleApp {

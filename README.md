@@ -78,6 +78,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p>Your agent shows you what it means, right on the page. It draws boxes, arrows and labels in the browser tab you are looking at, so you don't have to guess which button it is talking about.</p>
       <ul>
         <li>Use it for bug reports, design feedback and reviews: the mark sits on the element itself, with a one-line explanation.</li>
+        <li>Answer right at the mark. Your agent can ask "this button or that one?" there, and you can remove any mark you don't need.</li>
         <li>Marks follow the page as you scroll and never block your clicks.</li>
         <li>They stay through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
       </ul>

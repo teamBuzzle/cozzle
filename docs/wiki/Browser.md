@@ -286,6 +286,35 @@ cozzle browser draw arrow 100 100 300 220 --label "Here"
 cozzle browser draw clear
 ```
 
+### Remove marks
+
+- On macOS and Linux, click the small **×** at the corner of a mark. It hides while the page scrolls.
+- On every system, click **Marks on this page** in the browser toolbar. It's there only while the page has marks. Remove one mark from the list, or click **Remove all**.
+
+The agent hears about it with its next browser command, and it doesn't draw the mark again unless you ask.
+
+### Answer a question on a mark
+
+An agent can ask you something right at the mark, such as which of two buttons you mean. The tab gets a hand icon, and you get a notification.
+
+1. Read the question on the card. The card says `cozzle` and names the agent that asks.
+2. Type a short answer and click **Send**, or click one of the choices. The card ignores answers for the first half second, so a click meant for the page doesn't count.
+3. To leave it unanswered, click **Cancel** or press `Esc`.
+
+On macOS and Linux the card opens next to the mark. On Windows it opens between the address bar and the page.
+
+| | |
+|---|---|
+| Keyboard | The card never takes the keyboard by itself. Click the field, or press `Tab` from the address bar |
+| The page | The card belongs to cozzle, not to the page. The page can't read the question or your answer, and it can't press the buttons. Neither can the agent |
+| What an answer allows | Nothing. It's only text for the agent. Actions that need your permission still ask on their own card |
+| Passwords | Don't type any. cozzle refuses questions that seem to ask for passwords, codes, keys or card numbers |
+| When it closes | When you answer or remove it, when the page moves, reloads or closes, when the agent stops, or after 10 minutes |
+
+The audit log records that an agent asked and how it ended, not the question or the answer.
+
+### Draw from the command line
+
 Shapes: `box`, `highlight`, `rect`, `ellipse`, `arrow`, `line`, `text` and `clear`. Coordinates are CSS pixels relative to the document. The full syntax is in [cozzle CLI](Cozzle-CLI.md#draw-on-the-page).
 
 ## Design Mode

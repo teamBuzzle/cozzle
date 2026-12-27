@@ -107,6 +107,7 @@ mod login_vault;
 mod logins_view;
 mod linked_pages;
 mod lsp;
+mod marks;
 mod media;
 mod media_edit;
 mod media_edit_heif;

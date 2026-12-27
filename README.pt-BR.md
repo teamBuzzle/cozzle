@@ -79,6 +79,7 @@ Tudo roda no seu computador. O app cozzle roda localmente, e os agentes que voc�
       <p>Seu agente mostra do que está falando, direto na página. Ele desenha caixas, setas e rótulos na aba do navegador que você está vendo, e você não precisa adivinhar de qual botão se trata.</p>
       <ul>
         <li>Serve para explicar bugs, comentar o design e fazer revisões: a marca fica no próprio elemento, com uma explicação de uma linha.</li>
+        <li>Responda na própria marca. Seu agente pode perguntar ali “este botão ou o outro?”, e você pode remover as marcas de que não precisa.</li>
         <li>As marcas acompanham a rolagem da página e nunca bloqueiam seus cliques.</li>
         <li>Elas continuam depois de recarregar ou reiniciar, até a aba ir para outro endereço ou o agente apagá-las.</li>
       </ul>

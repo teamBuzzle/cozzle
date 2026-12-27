@@ -59,6 +59,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--note",
     "--container",
     "--sub",
+    "--ask",
+    "--choices",
 ];
 
 /// What `ssh add` and `ssh edit` change of a login. The secret comes on stdin only.
@@ -143,7 +145,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("browser login delete", &["--site", "--username"]),
     ("browser login never", &["--site", "--off"]),
     ("browser otp", &["--account", "--submit"]),
-    ("browser draw", &["--label", "--color"]),
+    ("browser draw", &["--label", "--color", "--ask", "--choices"]),
     ("browser console", &["--clear"]),
     ("browser network", &["--clear"]),
 ];
