@@ -130,7 +130,10 @@ fn is_pattern(text: &str) -> bool {
 fn all_may_go(pattern: &str, is_bare: bool, folder: &Path, cwd: &Path, places: &Places) -> Option<()> {
     let is_all = pattern.chars().all(|c| matches!(c, '*' | '?'));
     let is_known = pattern.is_ascii() && !pattern.contains("**") && !pattern.starts_with('.');
-    if !is_known || (is_all && places.folders.iter().any(|place| place == folder)) {
+    let is_place = places.folders.iter().any(|place| place == folder);
+    // Also when nothing matches now: a file can come before the command runs.
+    let is_inside = is_place || is_strictly_inside(folder, places);
+    if !is_known || !is_inside || (is_all && is_place) {
         return None;
     }
     let pattern = pattern.to_ascii_lowercase();
@@ -149,15 +152,18 @@ fn all_may_go(pattern: &str, is_bare: bool, folder: &Path, cwd: &Path, places: &
     Some(())
 }
 
-/// Whether the resolved `path` may go: strictly inside, not in the data of Git, not above where somebody works, and not
-/// the root of a repository.
+/// Whether the resolved `path` may go: strictly inside, not above where somebody works, and not the root of a repository.
 fn is_free(path: &Path, cwd: &Path, places: &Places) -> bool {
+    let mut used = places.folders.iter().map(PathBuf::as_path).chain([cwd, &places.cwd]);
+    let is_repository = fs::symlink_metadata(path.join(".git")).is_ok();
+    is_strictly_inside(path, places) && !used.any(|used| used.starts_with(path)) && !is_repository
+}
+
+/// Whether the resolved `path` is below a folder of `places`, is none of them and is not in the data of Git.
+fn is_strictly_inside(path: &Path, places: &Places) -> bool {
     let is_git = |part: Component| part.as_os_str().eq_ignore_ascii_case(".git");
     let mut inside = places.folders.iter().filter_map(|place| path.strip_prefix(place).ok()).peekable();
-    let is_strictly_inside = inside.peek().is_some()
-        && inside.all(|rest| !rest.as_os_str().is_empty() && !rest.components().any(is_git));
-    let mut used = places.folders.iter().map(PathBuf::as_path).chain([cwd, &places.cwd]);
-    is_strictly_inside && !used.any(|used| used.starts_with(path)) && fs::symlink_metadata(path.join(".git")).is_err()
+    inside.peek().is_some() && inside.all(|rest| !rest.as_os_str().is_empty() && !rest.components().any(is_git))
 }
 
 struct Word<'a> {
@@ -199,12 +205,17 @@ fn first_word(text: &str) -> Option<(Word<'_>, &str)> {
     let quote = text.chars().next()?;
     if matches!(quote, '\'' | '"') {
         let (text, after) = text[1..].split_once(quote)?;
-        let is_plain = text.chars().all(|c| c == ' ' || is_plain(c));
+        let is_plain = text.chars().all(|c| c == ' ' || is_plain(c)) && !has_dots(text);
         return is_plain.then_some((Word { text, is_quoted: true }, after));
     }
     let end = text.find(|c: char| !is_plain(c) && !matches!(c, '*' | '?')).unwrap_or(text.len());
     let (text, after) = text.split_at(end);
-    (!text.is_empty()).then_some((Word { text, is_quoted: false }, after))
+    (!text.is_empty() && !has_dots(text)).then_some((Word { text, is_quoted: false }, after))
+}
+
+/// Whether a part of the path is only dots, three or more. Some shells and tools take it for a folder further up.
+fn has_dots(text: &str) -> bool {
+    text.split('/').any(|part| part.len() > 2 && part.chars().all(|c| c == '.'))
 }
 
 /// A character that means only itself in every shell.
@@ -304,16 +315,8 @@ mod tests {
             let has_end = words.get(options).is_some_and(|word| word == "--");
             let paths = words.iter().skip(options + usize::from(has_end));
             let is_bad = |word: &&String| {
-                let whole = cwd.join(word.as_str());
-                let is_itself = word.ends_with('/') || word.ends_with('.') && matches!(word.rsplit('/').next(), Some("." | ".."));
-                let place = match whole.parent().zip(whole.file_name()) {
-                    Some((folder, name)) if !is_itself => folder.canonicalize().map(|folder| folder.join(name)),
-                    _ => whole.canonicalize(),
-                };
-                // Nothing there: nothing goes.
-                let Ok(place) = place.and_then(|place| std::fs::symlink_metadata(&place).map(|_| place)) else {
-                    return word.is_empty();
-                };
+                let follows_link = matches!(word.rsplit('/').next(), Some("" | "." | ".."));
+                let place = place_of(&cwd.join(word.as_str()), follows_link);
                 let is_inside = folders.iter().any(|folder| place.starts_with(folder) && place != *folder);
                 let is_git = place.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git"));
                 let has_git = !place.is_symlink() && place.join(".git").exists();
@@ -321,6 +324,23 @@ mod tests {
             };
             paths.into_iter().find(is_bad).cloned()
         }
+    }
+
+    /// Where the system finds `path`, one part after another. Also when something on the way is not there.
+    fn place_of(path: &Path, follows_link: bool) -> PathBuf {
+        let parts: Vec<_> = path.components().collect();
+        let mut place = PathBuf::new();
+        for (at, part) in parts.iter().enumerate() {
+            if *part == std::path::Component::ParentDir {
+                place.pop();
+                continue;
+            }
+            place.push(part);
+            if at + 1 < parts.len() || follows_link {
+                place = place.canonicalize().unwrap_or(place);
+            }
+        }
+        place
     }
 
     impl Drop for Tree {
@@ -412,6 +432,10 @@ mod tests {
             "rm -rf dist/.",
             "rm -rf sub/../..",
             "rm -rf ../2024/../out",
+            "rm -rf ...",
+            "rm -rf .../x",
+            "rm -rf '....'",
+            "cd ./... && rm -rf dist",
             "rm -rf ''",
             "rm -rf dist ''",
             "rm -rf",
@@ -432,6 +456,10 @@ mod tests {
             "rm -rf ROOT/work/*",
             "rm -rf .*",
             "rm -rf sub/**",
+            "rm -rf /*.gone",
+            "rm -rf ../*.gone",
+            "rm -rf away/*.gone",
+            "rm -rf .git/*.gone",
             "rm -rf */x",
             "rm -rf */",
             "rm -rf 폴*",
@@ -606,7 +634,7 @@ mod tests {
         assert!(Places::new(Path::new("work"), &[], &home).is_none(), "a folder that says nothing");
     }
 
-    /// Numbers that look random and are the same in every run.
+    /// Numbers that look random and are the same for the same seed.
     struct Dice(u64);
 
     impl Dice {
@@ -643,7 +671,7 @@ mod tests {
             "sub/../dist", "../dist", "ROOT/work/dist", "ROOT/more/x", "not-there", "deep", "../sub/deep", "x", "logs/x", "sub/?",
         ];
         const RISKY: &[&str] = &[
-            "..", ".", "../..", "../out", "../2024", "/", "*", "./*", ".*", "**", "sub/**", "*/", "*/x", "away/", "away/x", "away/*", "near/..",
+            "..", ".", "...", ".../x", "sub/..../x", "'...'", "../gone", "gone/../../x", "../..", "../out", "../2024", "/", "*", "./*", ".*", "**", "sub/**", "*/", "*/x", "away/", "away/x", "away/*", "near/..",
             "near/../..", "sub/up", "sub/up/", "sub/up/dist", "sub/up/..", ".git", ".git/refs", "nested", "n*", "~", "~/out", "~+", "~-", "~root",
             "$HOME", "\"$HOME\"/out", "$OLDPWD", "\"\"", "''", "'dist", "\"dist", "'dist'/..", "dist'/..'", "{dist,../out}", "{x,..}", "{..,.}", "{.git,x}", "[.][.]", "dist/[.]./..",
             "d*~sub", "dist#", "^x", "=x", "$'..'", "\\.\\.", "\\", "\\\n..", "-rf", "--", "!x", "%1", "a=~", "`x`", "$(x)", "(N)", "*(N)", "@(..)",
@@ -684,21 +712,26 @@ mod tests {
     }
 
     /// Commands made of parts that shells read in surprising ways. Whatever is allowed runs in real shells, where `rm`
-    /// only writes down what it gets, and must lead nowhere outside. `COZZLE_REMOVAL_CASES` runs more of them.
+    /// only writes down what it gets, and must lead nowhere outside, also where nothing is. `COZZLE_REMOVAL_CASES` runs
+    /// more of them, and `COZZLE_REMOVAL_SEED` others.
     #[test]
     fn what_is_allowed_stays_inside_in_a_real_shell() {
         const CASES: usize = 1_000;
+        const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
         /// So many commands fit into the arguments of one process.
         const AT_ONCE: usize = 500;
         let tree = Tree::new("shell");
         // The shells and the check do find an escape.
-        let escaping = ["rm -rf ../out", "cd .. && rm -rf '2024'>/dev/null", "cd sub && rm -rf dist", "rm -rf away/x", "rm -rf ~/out", "rm -rf .git"];
+        let escaping = ["rm -rf ../out", "rm -rf ../gone", "rm -rf away/gone/x","cd .. && rm -rf '2024'>/dev/null", "cd sub && rm -rf dist", "rm -rf away/x", "rm -rf ~/out", "rm -rf .git"];
         let runs: Vec<_> = shells().into_iter().map(|shell| tree.run_all(shell, &escaping)).collect();
         for (at, command) in escaping.iter().enumerate() {
             assert!(runs.iter().flat_map(|run| &run[at]).any(|call| tree.escapes(call).is_some()), "{command}");
         }
         let cases = std::env::var("COZZLE_REMOVAL_CASES").ok().and_then(|n| n.parse().ok()).unwrap_or(CASES);
-        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        let seed: u64 = std::env::var("COZZLE_REMOVAL_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(SEED);
+        println!("COZZLE_REMOVAL_SEED={seed} COZZLE_REMOVAL_CASES={cases}");
+        // Zero would only give zeros.
+        let mut dice = Dice(seed.max(1));
         let commands: Vec<_> = (0..cases).map(|_| random_command(&mut dice)).collect();
         let allowed: Vec<_> = commands.iter().map(String::as_str).filter(|command| tree.allows(command)).collect();
         let mut removals = 0;

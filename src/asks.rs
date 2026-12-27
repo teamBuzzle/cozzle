@@ -2976,9 +2976,9 @@ mod ui_tests {
     mod by_mode {
         use std::path::Path;
 
-        use super::super::ByMode;
+        use super::super::{ByMode, Duration};
         #[cfg(unix)]
-        use super::super::{Duration, MODE_WAIT, PROMPT_UP};
+        use super::super::{MODE_WAIT, PROMPT_UP};
         use super::*;
         #[cfg(unix)]
         use crate::pty_client::{set_test_prompt, set_test_status};
