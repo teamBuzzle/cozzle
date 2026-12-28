@@ -147,7 +147,7 @@ cairo-rs = { version = "0.18", features = ["png"] }
 gtk = "0.18"
 # Session cookies kept over a restart (`session_cookies`), sealed with a key in the user's keyring over D-Bus
 # (`cookie_key`). Both already in Cargo.lock, through wry and gpui.
-soup3 = "0.5"
+soup3 = "0.9"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
