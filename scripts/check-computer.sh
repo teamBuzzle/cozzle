@@ -27,6 +27,7 @@ for pair in "computer:cozzle Computer Use" "computer-bypass:cozzle Computer Use 
   printf '%s\n' "$signature" | grep -q 'flags=.*runtime' || fail "${pair#*:} has no hardened runtime"
   codesign --verify --strict "$helper" || fail "the signature of ${pair#*:} is broken"
 done
+codesign -dv "$source_app" 2>&1 | grep -q 'flags=.*runtime' || fail "cozzle.app has no hardened runtime"
 [ ! -e "$source_app/Contents/MacOS/cozzle-computer" ] || fail "the helper program is also a part of cozzle itself"
 codesign --verify --deep --strict "$source_app" || fail "the helpers broke the signature of cozzle.app"
 echo "ok the helpers are signed on their own"
