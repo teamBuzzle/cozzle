@@ -594,7 +594,12 @@ mod tests {
         }
         drop(stream);
         while rx.recv_timeout(Duration::from_secs(60)).is_ok() {}
-        assert!(!is_live.load(Ordering::Relaxed), "nothing watches any more");
+        // The thread says so right after it let go of the channel.
+        let start = Instant::now();
+        while is_live.load(Ordering::Relaxed) {
+            assert!(start.elapsed() < Duration::from_secs(60), "nothing watches any more");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         std::fs::remove_dir_all(&dir).expect("removes");
     }
 }
