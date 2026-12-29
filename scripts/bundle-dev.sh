@@ -10,8 +10,11 @@
 #     the normal id it shares cookies and site data with the installed cozzle.
 #     COZZLE_BUNDLE_NO_OPEN=1이면 열지 않는다. COZZLE_BUNDLE_OPEN_ARGS로 open 인자(-g 등)를 더한다.
 #
+#   scripts/bundle-dev.sh sign <cozzle.app> <identity> [codesign options]
+#     Signs every part, from the inside out. Releases without a Developer ID are signed with it too.
+#
 #   scripts/bundle-dev.sh sign-helpers <cozzle.app> <identity> [codesign options]
-#     Signs the helpers for computer use. Before the app, whose signature covers them.
+#     Signs only the helpers for computer use. Before the app, whose signature covers them.
 #
 #   scripts/bundle-dev.sh assemble <cozzle.app> <버전> <실행 파일 폴더>...
 #     폴더마다 있는 cozzle·cozzle-cli를 (여럿이면 lipo로 합쳐) 번들에 넣는다. 서명은 하지 않는다.
@@ -70,6 +73,36 @@ sign_helpers() { # <cozzle.app> <identity> [codesign options]
   done
 }
 
+# Hardened runtime for cozzle itself too, so no other program can load its code into it. The app alone may load a
+# library with another signature: the optional Chromium engine, which cozzle checks against its own hash first. The
+# helpers of that engine compile page scripts while they run, which the hardened runtime forbids, so they go without.
+sign() { # <cozzle.app> <identity> [codesign options]
+  sign_app=$1 sign_as=$2
+  shift 2
+  sign_id=$(plutil -extract CFBundleIdentifier raw "$sign_app/Contents/Info.plist")
+  for helper in "$sign_app/Contents/Frameworks/"*.app; do
+    [ ! -d "$helper" ] || codesign --force --sign "$sign_as" "$@" "$helper"
+  done
+  sign_helpers "$sign_app" "$sign_as" "$@"
+  own=$root/assets/macos/cozzle.entitlements
+  with_engine=$(mktemp)
+  cp "$own" "$with_engine"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$with_engine"
+  # The identifier is the bundle id: macOS ties the permissions the user gave to it, and Notification Center does not
+  # take an app whose identifier is a name with a hash.
+  codesign --force --options runtime --sign "$sign_as" "$@" --identifier "$sign_id.cli" --entitlements "$own" "$sign_app/Contents/MacOS/cozzle-cli"
+  codesign --force --options runtime --sign "$sign_as" "$@" --identifier "$sign_id" --entitlements "$with_engine" "$sign_app"
+  rm "$with_engine"
+  signed=$(codesign -dv "$sign_app" 2>&1)
+  printf '%s\n' "$signed" | grep -qx "Identifier=$sign_id" || fail "서명 식별자가 번들 id와 다릅니다"
+  printf '%s\n' "$signed" | grep -q 'flags=.*runtime' || fail "$sign_app has no hardened runtime"
+}
+
+if [ "${1:-}" = sign ]; then
+  shift
+  sign "$@"
+  exit 0
+fi
 if [ "${1:-}" = assemble ]; then
   shift
   assemble "$@"
@@ -103,15 +136,9 @@ if [ -n "${COZZLE_BUNDLE_ID:-}" ]; then
 fi
 if [ -n "${CEF_PATH:-}" ]; then
   scripts/chromium-runtime.sh helpers "$app" "$target/cozzle-chromium-helper"
-  for helper in "$app/Contents/Frameworks/"*.app; do codesign --force --sign - "$helper"; done
 fi
 # 권한 사용 목적(엔타이틀먼트)까지 넣어 ad-hoc 서명한다. 서명이 바뀌면 macOS가 권한을 다시 물을 수 있다.
-bid=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
-# 서명 식별자를 번들 id로 못 박는다(릴리스와 같게). 식별자가 `이름-해시`(링커 서명)이면 macOS 알림 센터가 앱으로 받지 않는다.
-sign_helpers "$app" -
-codesign --force --sign - --identifier "$bid.cli" --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
-codesign --force --sign - --identifier "$bid" --entitlements assets/macos/cozzle.entitlements "$app"
-codesign -dv "$app" 2>&1 | grep -qx "Identifier=$bid" || fail "서명 식별자가 번들 id와 다릅니다"
+sign "$app" -
 echo "$app"
 if [ -z "${COZZLE_BUNDLE_NO_OPEN:-}" ]; then
   # shellcheck disable=SC2086
