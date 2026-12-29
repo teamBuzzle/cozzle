@@ -291,6 +291,36 @@ mod tests {
         }
     }
 
+    /// The saved numbers count only saved tabs, or another tab would be in front after a restart.
+    #[gpui_kit::test]
+    fn saved_places_skip_a_temporary_tab(cx: &mut gpui_kit::TestAppContext) {
+        let repo = Repo::new("cli-read-places");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        app.act(cx, |a, _, _| {
+            let root = a.workspaces[0].root.clone();
+            a.workspaces[0].tabs.truncate(1);
+            for temporary in [true, false, true] {
+                let mut tab = crate::workspace::Tab::new(super::TabKind::Browser, root.clone());
+                tab.temporary = temporary;
+                a.workspaces[0].tabs.push(tab);
+            }
+        });
+        // Saved, temporary, saved, temporary: the last one has none after it.
+        for (at, place) in [(0, 0), (1, 1), (2, 1), (3, 1)] {
+            app.act(cx, move |a, _, _| a.active_tab = at);
+            let (saved, tabs) = app.read(cx, |a, cx| {
+                let saved = a.snapshot(cx).0;
+                (saved.active_tab, saved.workspaces[0].tabs.len())
+            });
+            assert_eq!((saved, tabs), (place, 2), "tab {at}");
+        }
+        app.act(cx, |a, _, _| {
+            a.active_tab = 0;
+            a.workspaces[0].tabs.retain(|t| t.temporary);
+        });
+        assert_eq!(app.read(cx, |a, cx| a.snapshot(cx).0.active_tab), 0, "no saved tab at all");
+    }
+
     #[test]
     fn wrong_lines_are_refused() {
         let many = format!("browser read{}", " https://a.test".repeat(11));

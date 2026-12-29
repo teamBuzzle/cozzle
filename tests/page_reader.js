@@ -139,10 +139,10 @@ Note in a shadow tree
 Text of a frame
 [end of frame]
 
-[frame of another site: https://other.invalid/ad]`;
+[frame of another site: OTHER/ad]`;
 
 function check(out, site) {
-  const text = (part) => part.text.replaceAll(site, "SITE");
+  const text = (part) => part.text.replaceAll(site, "SITE").replaceAll(site.replace("127.0.0.1", "localhost"), "OTHER");
   assert.strictEqual(text(out.main), ARTICLE);
   assert.strictEqual(out.main.part, "main");
   assert.strictEqual(out.whole.text, out.again.text, "the same page reads the same");
@@ -215,7 +215,7 @@ function check(out, site) {
 
 async function chromium(program, url) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "cozzle-page-tools-"));
-  const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking", "--mute-audio", "--use-mock-keychain", "about:blank"];
+  const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking", "--mute-audio", "--disable-gpu", "--use-mock-keychain", "about:blank"];
   const browser = spawn(program, args, { stdio: ["ignore", "ignore", "pipe"] });
   stop = () => browser.kill();
   try {
@@ -276,7 +276,7 @@ function webkit(program, url) {
   const page = read("tests/fixtures/page-tools/index.html");
   const server = http.createServer((request, response) => {
     const isPage = request.url === "/";
-    response.writeHead(isPage ? 200 : 404, { "content-type": "text/html" }).end(isPage ? page : "");
+    response.writeHead(isPage ? 200 : 404, { "content-type": "text/html" }).end(isPage ? page.replace("OTHER_SITE", `http://localhost:${server.address().port}`) : "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const site = `http://127.0.0.1:${server.address().port}`;

@@ -9950,7 +9950,9 @@ impl CozzleApp {
             Some(leader) => ws.tabs.iter().position(|tab| tab.id == leader).unwrap_or(t),
             None => t,
         };
-        saved_position(ws.tabs.iter().map(|tab| tab.leader.is_some()), t)
+        let last = ws.tabs.iter().filter(|tab| tab.is_saved()).count().saturating_sub(1);
+        // A tab that is not saved gives its place to the next one, or to the last.
+        saved_position(ws.tabs.iter().map(|tab| !tab.is_saved()), t).min(last)
     }
 
     /// The state to restore, without the agent session ids, and the lookups that fill them in
@@ -9967,12 +9969,10 @@ impl CozzleApp {
                 open: ws.open,
                 subs: ws.subs.iter().map(|sub| (sub.name.clone(), sub.open)).collect(),
                 layout: Some(self.saved_layout(w)),
-                // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
                 tabs: ws
                     .tabs
                     .iter()
-                    // Container tabs are not restored: the container ends with the tab.
-                    .filter(|tab| tab.leader.is_none() && tab.container.is_none() && !tab.temporary)
+                    .filter(|tab| tab.is_saved())
                     .enumerate()
                     .map(|(t, tab)| {
                         let cwd = tab

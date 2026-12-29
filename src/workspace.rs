@@ -203,6 +203,12 @@ impl SshTab {
 }
 
 impl Tab {
+    /// Whether the session file keeps it. A teammate lives with its leader, a container ends with its tab, and a
+    /// temporary tab belongs to a command.
+    pub fn is_saved(&self) -> bool {
+        self.leader.is_none() && self.container.is_none() && !self.temporary
+    }
+
     /// The terminal shows another computer: any tab of a remote workspace (`in_remote`), or a tab on a
     /// saved login in any workspace. What it reports, such as its folder, names paths there, not here.
     pub fn shows_server(&self, in_remote: bool) -> bool {

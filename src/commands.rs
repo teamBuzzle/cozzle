@@ -833,7 +833,8 @@ impl CozzleApp {
             "id": tab.id,
             "workspace": w + 1,
             "kind": kind_name(tab.kind),
-            "title": tab_label(tab, cx).to_string(),
+            // Can be the title of a page.
+            "title": super::one_line(&tab_label(tab, cx), MAX_TITLE),
             "cwd": tab.cwd.display().to_string(),
             "active": w == self.active_workspace && t == self.active_tab,
             "visible": self.visibility(w, t),
@@ -1785,7 +1786,10 @@ impl CozzleApp {
         let eval = |js: String, this: &mut Self, cx: &mut Context<Self>| {
             let page = browser.read(cx);
             let answer = if acts_in_page(op) { page.act_in_page(&js, cx) } else { page.eval(&js, cx) };
-            this.answer_then(&browser, answer, timeout, 0, reply.clone(), cx, |result, _, _| result);
+            let op = op.to_owned();
+            this.answer_then(&browser, answer, timeout, 0, reply.clone(), cx, move |result, _, _| {
+                result.map(|value| crate::page_reader::older(&op, value))
+            });
             Answer::Later
         };
         // 페이지가 WebMCP로 내놓은 도구. 로그인 정보를 채운 문서에서는 위에서 막았다.
@@ -1851,7 +1855,9 @@ impl CozzleApp {
                 Some(script) => browser.read(cx).eval_agent(&js, script, cx),
                 None => browser.read(cx).eval(&js, cx),
             };
-            self.answer_then(&browser, answer, timeout, 0, reply, cx, move |result, _, cx| {
+            // What an agent's own script answers keeps every field.
+            let read: ReadAnswer = if op == "eval" { from_script } else { from_page };
+            self.answer_read(read, &browser, answer, timeout, 0, reply, cx, move |result, _, cx| {
                 // 페이지가 바뀌는 사이에 돌았을 수 있어 답이 온 뒤에도 한 번 더 적는다.
                 if scripted {
                     marked.read(cx).mark_scripted(cx);
@@ -1862,7 +1868,7 @@ impl CozzleApp {
                         Ok(value) => crate::page_reader::logs(&op, &options, &value),
                         Err(error) => Err(error),
                     },
-                    _ => result,
+                    _ => result.map(|value| crate::page_reader::older(&op, value)),
                 }
             });
             return Answer::Later;
@@ -2017,7 +2023,9 @@ impl CozzleApp {
                                 let js = runtime_call("upload", &[target, files]);
                                 this.update(cx, |this, cx| {
                                     let answer = browser.read(cx).act_in_page(&js, cx);
-                                    this.answer_then(&browser, answer, timeout, 0, reply, cx, |result, _, _| result);
+                                    this.answer_then(&browser, answer, timeout, 0, reply, cx, |result, _, _| {
+                                        result.map(|value| crate::page_reader::older("upload", value))
+                                    });
                                 })
                                 .ok();
                             }
@@ -2071,7 +2079,7 @@ impl CozzleApp {
                         reply,
                         cx,
                         move |result, this, cx| {
-                            let mut value = result?;
+                            let mut value = crate::page_reader::older("click", result?);
                             let tabs = this.workspaces.iter().flat_map(|ws| &ws.tabs);
                             let opened = tabs.filter(|tab| tab.opener == Some(tab_id) && first_new <= tab.id);
                             if let Some(tab) = opened.min_by_key(|tab| tab.id) {
@@ -2160,9 +2168,26 @@ impl CozzleApp {
         then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
         + 'static,
     ) {
+        self.answer_read(from_page, browser, answer, timeout, settle, reply, cx, then);
+    }
+
+    /// `answer_then` with `read` to make a value of the page's text.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_read(
+        &self,
+        read: ReadAnswer,
+        browser: &Entity<Browser>,
+        answer: smol::channel::Receiver<String>,
+        timeout: u64,
+        settle: u64,
+        reply: Reply,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(Result<Value, String>, &mut Self, &mut Context<Self>) -> Result<Value, String>
+        + 'static,
+    ) {
         let webview = webview_key(browser, cx);
         cx.spawn(async move |this, cx| {
-            let result = answer_or_dialog(answer, timeout, webview, cx).await;
+            let result = answer_or_dialog_read(read, answer, timeout, webview, cx).await;
             if settle > 0 {
                 cx.background_executor()
                     .timer(Duration::from_millis(settle))
@@ -3179,9 +3204,17 @@ fn not_a_repo<'a>(rel: &str, rels: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// The page's own answer. Its error text can be anything, so it is marked; errors of the app stay as they are.
+/// Fields that only the app gives are dropped.
 fn from_page(text: &str) -> Result<Value, String> {
+    from_script(text).map(crate::page_reader::without_app_fields)
+}
+
+/// `from_page` with every field.
+fn from_script(text: &str) -> Result<Value, String> {
     interpret(text).map_err(|error| crate::page_reader::quoted(&error))
 }
+
+type ReadAnswer = fn(&str) -> Result<Value, String>;
 
 /// Longest title and address of a page in an answer, in characters.
 const MAX_TITLE: usize = 300;
@@ -3214,6 +3247,16 @@ pub(super) async fn answer_or_dialog(
     webview: usize,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
+    answer_or_dialog_read(from_page, answer, timeout, webview, cx).await
+}
+
+async fn answer_or_dialog_read(
+    read: ReadAnswer,
+    answer: smol::channel::Receiver<String>,
+    timeout: u64,
+    webview: usize,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
     #[cfg(not(page_dialogs))]
     let _ = webview;
     let started = std::time::Instant::now();
@@ -3230,7 +3273,7 @@ pub(super) async fn answer_or_dialog(
         if let Some(text) = text {
             return text.map_or_else(
                 || Err("페이지가 답하지 않았습니다".into()),
-                |t| from_page(&t),
+                |t| read(&t),
             );
         }
         #[cfg(page_dialogs)]
