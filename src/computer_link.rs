@@ -26,7 +26,7 @@ pub const NOT_HERE: &str = "computer use works on macOS only for now; ask the us
 pub const OFF: &str = "computer use is off. Only the user can turn it on, in Settings > Permissions; `cozzle computer settings` shows it to them";
 const BY_POLICY: &str = "the organization's policy (computerUse) forbids computer use; ask the user to do this step";
 /// macOS gave cozzle itself the permission, and every program in its terminals has it too.
-pub const LEAKS: &str = "cozzle itself has the Accessibility permission, so any program in a cozzle terminal could use the desktop without asking. Computer use stays off until the user removes cozzle under System Settings > Privacy & Security > Accessibility";
+pub const LEAKS: &str = "cozzle itself has the Accessibility permission, so any program in a cozzle terminal could use the desktop without asking. Computer use stays off until the user removes cozzle and cozzle-cli under System Settings > Privacy & Security > Accessibility";
 const NO_CONFIRMATION: &str = "no app is confirmed for you; run `cozzle computer use <app> --reason \"<why>\"` and wait for the user";
 /// How long a helper may take to start and say hello.
 const HELLO: Duration = Duration::from_secs(10);
@@ -61,6 +61,10 @@ pub trait System: Send + Sync {
     fn reset(&self, mode: Mode, with_pictures: bool);
     /// Whether macOS gave cozzle itself, or the host of its terminals, the permission.
     fn has_leak(&self) -> bool;
+    /// The host of the terminals is older than cozzle and does not say whether it has the permission.
+    fn is_host_unknown(&self) -> bool {
+        false
+    }
 }
 
 /// macOS still lists a helper that asks less than the user chose. Only a file would hold it back then, and a file is no
@@ -199,6 +203,8 @@ pub struct Found {
     /// macOS still lists a permission above what the user chose. Nothing runs (`STUCK`).
     pub is_stuck: bool,
     pub has_leak: bool,
+    /// `System::is_host_unknown`. Holds nothing up: after an update that is the normal case until the terminals end.
+    pub is_host_unknown: bool,
     /// The user stopped an agent or said no, and has not allowed it again.
     pub is_stopped: bool,
     /// A helper did not start or answer.
@@ -248,7 +254,7 @@ fn look(system: &dyn System, policy: Mode, path: Option<&Path>) -> Found {
         // Only for the message of a later loss.
         keep(path, chosen, mode).ok();
     }
-    Found { mode, chosen, policy, pictures, is_lost, is_stuck, has_leak: system.has_leak(), is_stopped, is_broken }
+    Found { mode, chosen, policy, pictures, is_lost, is_stuck, has_leak: system.has_leak(), is_host_unknown: system.is_host_unknown(), is_stopped, is_broken }
 }
 
 /// Carries out the user's choice in the settings. Lowering counts at once, whatever macOS says to the rest.
@@ -652,6 +658,7 @@ mod mac {
 
     use super::*;
     use crate::computer::{mac_helper, mac_identity};
+    use crate::pty_client::{Accessibility, host_accessibility};
     use crate::update::succeeds_within;
 
     /// How long a tool of macOS may take to take a permission away. Then the helper still has it, and nothing runs.
@@ -741,7 +748,11 @@ mod mac {
         }
 
         fn has_leak(&self) -> bool {
-            mac_helper::is_trusted() || crate::pty_client::host_has_accessibility()
+            mac_helper::is_trusted() || host_accessibility() == Accessibility::Yes
+        }
+
+        fn is_host_unknown(&self) -> bool {
+            host_accessibility() == Accessibility::Unknown
         }
     }
 }
