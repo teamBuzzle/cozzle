@@ -117,6 +117,11 @@ pub fn look_at_own_windows() {
     OWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().look(&windows, SETTLES, Instant::now());
 }
 
+/// What was seen so far does not count any more: the settings hid the card, or show it anew.
+pub fn forget_own_windows() {
+    *OWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Why the press that runs now does not count yet: the window it landed in is covered, or was a moment ago. The press can
 /// have been meant for what lay over it.
 pub fn why_window_is_not_ready() -> Option<String> {

@@ -59,7 +59,7 @@ pub trait System: Send + Sync {
     /// Asks macOS to take the permission of that helper away, and the one for pictures too when the user chose another
     /// mode. Does not wait for ever: the helper says whether it worked.
     fn reset(&self, mode: Mode, with_pictures: bool);
-    /// Whether macOS gave cozzle itself the permission.
+    /// Whether macOS gave cozzle itself, or the host of its terminals, the permission.
     fn has_leak(&self) -> bool;
 }
 
@@ -741,7 +741,7 @@ mod mac {
         }
 
         fn has_leak(&self) -> bool {
-            mac_helper::is_trusted()
+            mac_helper::is_trusted() || crate::pty_client::host_has_accessibility()
         }
     }
 }

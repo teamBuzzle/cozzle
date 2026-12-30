@@ -76,8 +76,10 @@ sign_helpers() { # <cozzle.app> <identity> [codesign options]
 # Hardened runtime for cozzle itself too, so no other program can load its code into it. The app alone may load a
 # library with another signature: the optional Chromium engine, which cozzle checks against its own hash first. The
 # helpers of that engine compile page scripts while they run, which the hardened runtime forbids, so they go without.
-# So does cozzle-cli: it starts agents, and macOS would take the DYLD_ variables of the user away from them on the way.
-# Its identity opens nothing: the helpers for computer use answer only the app.
+# cozzle-cli starts agents, so it passes the DYLD_ variables of the user on and stands libraries that they name. The
+# runtime still keeps debuggers out while it hands a saved SSH password to ssh. Whoever starts it with a library inside
+# gets nothing by its name: the app gives such a password only to a child of the one ssh it started itself
+# (src/ssh_auth.rs), and macOS takes those variables away on the way through ssh.
 sign() { # <cozzle.app> <identity> [codesign options]
   sign_app=$1 sign_as=$2
   shift 2
@@ -86,15 +88,16 @@ sign() { # <cozzle.app> <identity> [codesign options]
     [ ! -d "$helper" ] || codesign --force --sign "$sign_as" "$@" "$helper"
   done
   sign_helpers "$sign_app" "$sign_as" "$@"
-  own=$root/assets/macos/cozzle.entitlements
-  with_engine=$(mktemp)
-  cp "$own" "$with_engine"
-  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$with_engine"
+  for_app=$(mktemp) for_cli=$(mktemp)
+  cp "$root/assets/macos/cozzle.entitlements" "$for_app"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$for_app"
+  cp "$for_app" "$for_cli"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.allow-dyld-environment-variables bool true" "$for_cli"
   # The identifier is the bundle id: macOS ties the permissions the user gave to it, and Notification Center does not
   # take an app whose identifier is a name with a hash.
-  codesign --force --sign "$sign_as" "$@" --identifier "$sign_id.cli" --entitlements "$own" "$sign_app/Contents/MacOS/cozzle-cli"
-  codesign --force --options runtime --sign "$sign_as" "$@" --identifier "$sign_id" --entitlements "$with_engine" "$sign_app"
-  rm "$with_engine"
+  codesign --force --options runtime --sign "$sign_as" "$@" --identifier "$sign_id.cli" --entitlements "$for_cli" "$sign_app/Contents/MacOS/cozzle-cli"
+  codesign --force --options runtime --sign "$sign_as" "$@" --identifier "$sign_id" --entitlements "$for_app" "$sign_app"
+  rm "$for_app" "$for_cli"
   signed=$(codesign -dv "$sign_app" 2>&1)
   printf '%s\n' "$signed" | grep -qx "Identifier=$sign_id" || fail "서명 식별자가 번들 id와 다릅니다"
   printf '%s\n' "$signed" | grep -q 'flags=.*runtime' || fail "$sign_app has no hardened runtime"
