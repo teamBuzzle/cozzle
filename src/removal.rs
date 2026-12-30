@@ -62,21 +62,164 @@ fn check(command: &str, places: &Places, names_removal: impl Fn(&str) -> bool) -
     }
 }
 
-/// Whether `tail`, which follows a removal, could run another one that its text does not name: `T=r; ${T}m -rf ../x`,
-/// `r{m,} ../x`, or a script that the shell reads. Any `$` counts, set here or not, but for `$?`, which is a number.
+/// Whether `tail`, which follows a removal, could run another one that its text does not name: through a variable, a
+/// pattern or braces that become a name, or a script that the shell reads. When that is not clear, it could.
 fn can_hide_removal(tail: &str) -> bool {
-    /// Words that can stand before the name of a command.
-    const BEFORE: &[&str] = &[
-        "{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "builtin", "exec", "env", "sudo",
+    // Only the shell knows whether a backslash at the end of a line is one, or belongs to another before it.
+    let joined = tail.replace("\\\n", "");
+    [tail, &joined].into_iter().any(|tail| match read_tail(tail, true) {
+        Tail::Commands(commands) => hides_in(&commands, true),
+        Tail::Hides => true,
+        Tail::Unsure => match read_tail(&tail.replace(['\'', '"', '\\'], ""), false) {
+            Tail::Commands(commands) => hides_in(&commands, false),
+            _ => true,
+        },
+    })
+}
+
+enum Tail {
+    Commands(Vec<Vec<TailWord>>),
+    /// It has an expansion.
+    Hides,
+    /// What is in quotes is not certain.
+    Unsure,
+}
+
+#[derive(Default)]
+struct TailWord {
+    /// Without quotes.
+    text: String,
+    /// It has a part in quotes, so it is a word even when empty.
+    is_quoted: bool,
+    /// It has a character of a pattern outside of quotes.
+    is_pattern: bool,
+    /// It has a `{` outside of quotes.
+    has_brace: bool,
+    /// It has a `$` or a backtick in single quotes.
+    has_plain_dollar: bool,
+}
+
+/// The words of each command. `is_sure`: quotes are read, else there are none left in `tail`.
+fn read_tail(tail: &str, is_sure: bool) -> Tail {
+    let mut commands = vec![Vec::new()];
+    let mut word = TailWord::default();
+    let mut before = ' ';
+    let mut chars = tail.chars().peekable();
+    while let Some(c) = chars.next() {
+        let is_start = word.text.is_empty() && !word.is_quoted;
+        let ends_word = |c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')');
+        if ends_word(c) {
+            // `r(m|x)` is a pattern in zsh, `r@(m)` one in bash.
+            let is_group = (c == '(' && !is_start) || (c == ')' && chars.peek().is_some_and(|next| !ends_word(*next)));
+            if is_group {
+                return Tail::Hides;
+            }
+            if !is_start {
+                commands.last_mut().expect("never empty").push(std::mem::take(&mut word));
+            }
+            if !matches!(c, ' ' | '\t') {
+                commands.push(Vec::new());
+            }
+            before = c;
+            continue;
+        }
+        match c {
+            // A number.
+            '$' if chars.next_if_eq(&'?').is_some() => word.text.push('0'),
+            '$' | '`' => return Tail::Hides,
+            // The home folder, or in zsh the value of a variable. Not in `HEAD~1`.
+            '~' if !(before.is_alphanumeric() || matches!(before, '.' | '_' | '-' | '/' | '^')) => return Tail::Hides,
+            '\\' => return Tail::Unsure,
+            // A comment or another text may follow, where a quote is only a letter.
+            '#' if is_start && is_sure => return Tail::Unsure,
+            '<' if is_sure && chars.peek() == Some(&'<') => return Tail::Unsure,
+            '\'' => {
+                word.is_quoted = true;
+                loop {
+                    match chars.next() {
+                        Some('\'') => break,
+                        Some(c) => {
+                            word.has_plain_dollar |= matches!(c, '$' | '`');
+                            word.text.push(c);
+                        }
+                        None => return Tail::Hides,
+                    }
+                }
+            }
+            '"' => {
+                word.is_quoted = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('$') if chars.next_if_eq(&'?').is_some() => word.text.push('0'),
+                        Some('\\') => return Tail::Unsure,
+                        Some('$' | '`') | None => return Tail::Hides,
+                        Some(c) => word.text.push(c),
+                    }
+                }
+            }
+            c => {
+                // zsh can take `^` and `#` for a part of a pattern as well.
+                word.is_pattern |= matches!(c, '*' | '?' | '[' | '^') || (c == '#' && !is_start);
+                word.has_brace |= c == '{';
+                word.text.push(c);
+            }
+        }
+        before = c;
+    }
+    if !word.text.is_empty() || word.is_quoted {
+        commands.last_mut().expect("never empty").push(word);
+    }
+    Tail::Commands(commands)
+}
+
+fn hides_in(commands: &[Vec<TailWord>], is_sure: bool) -> bool {
+    /// Programs that take a `$` in single quotes as a part of a pattern or a field.
+    const READERS: &[&str] = &["grep", "egrep", "rg", "awk", "sed", "jq"];
+    let name_of = |word: &TailWord| word.text.rsplit('/').next().unwrap_or_default().to_lowercase();
+    // One that could run what the others print or get.
+    let runs_text = |word: &TailWord| name_of(word).ends_with("sh") || matches!(name_of(word).as_str(), "xargs" | "eval");
+    let has_shell = commands.iter().flatten().any(runs_text);
+    commands.iter().any(|words| {
+        let (name, hides) = name_in(words, is_sure);
+        let has_plain_dollar = words.iter().any(|word| word.has_plain_dollar);
+        hides || (has_plain_dollar && (has_shell || !name.is_some_and(|name| READERS.contains(&name))))
+    })
+}
+
+/// The name of a command, unless another program runs it, and whether it could be a removal that `words` does not name.
+fn name_in(words: &[TailWord], is_sure: bool) -> (Option<&str>, bool) {
+    const KEYWORDS: &[&str] = &["{", "!", "if", "then", "elif", "else", "while", "until", "do", "time"];
+    /// Programs that run another one. Its name can be any of their words.
+    const RUNNERS: &[&str] = &[
+        "env", "command", "builtin", "exec", "sudo", "doas", "nohup", "nice", "ionice", "taskpolicy", "caffeinate", "timeout", "gtimeout",
+        "xargs", "parallel", "stdbuf", "setsid", "arch", "noglob", "nocorrect", "watch", "chroot", "flock", "script", "-exec", "-execdir",
+        "-ok", "-okdir",
     ];
-    let text = tail.replace("$?", "").replace("\\\n", "").replace(['\'', '"', '\\'], "");
-    let is_before = |word: &&str| BEFORE.contains(word) || word.contains(['=', '<', '>']);
-    let hides = |command: &str| {
-        let name = command.split_whitespace().find(|word| !is_before(word)).unwrap_or_default();
-        let is_replaced = name.contains(['*', '?', '[', '{']) && !matches!(name, "[" | "[[");
-        is_replaced || matches!(name, "eval" | "source" | ".")
-    };
-    text.contains(['$', '`', '~']) || text.split([';', '&', '|', '\n', '(', ')']).any(hides)
+    let is_one = |word: &TailWord, names: &[&str]| names.contains(&word.text.rsplit('/').next().unwrap_or_default());
+    let takes_names = words.iter().any(|word| is_one(word, &["find", "git"]));
+    let (mut name, mut is_run, mut is_target) = (None, false, false);
+    for word in words {
+        let text = word.text.as_str();
+        let could_be_name = name.is_none() || is_run || !is_sure;
+        let could_be_program = could_be_name || text.starts_with('/') || text.starts_with("..");
+        let is_pattern = word.is_pattern && !matches!(text, "[" | "[[");
+        let is_list = word.has_brace && (text.contains(',') || text.contains(".."));
+        let is_script = matches!(text, "eval" | "source") || (text == "." && (name.is_none() || !is_sure));
+        if (could_be_program && (is_pattern || is_list)) || (takes_names && is_list) || (could_be_name && is_script) {
+            return (name, true);
+        }
+        let is_set = text.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        let is_number = text.chars().all(|c| c.is_ascii_digit());
+        if is_one(word, RUNNERS) {
+            is_run = true;
+        } else if std::mem::take(&mut is_target) || text.contains(['<', '>']) {
+            is_target = text.ends_with(['<', '>']);
+        } else if name.is_none() && !(is_set || is_number || text.starts_with('-') || KEYWORDS.contains(&text)) {
+            name = Some(text);
+        }
+    }
+    (name.filter(|_| !is_run), false)
 }
 
 /// The folder after `cd <folder>`, inside of `places`. Only a whole path or one from `./`: the shell can look for any
@@ -401,6 +544,13 @@ mod tests {
             "rm -rf dist\nls -la | head",
             "rm -rf dist; npm run build; echo \"exit $?\"",
             "rm -rf dist && [ -d sub ] && cp -r sub/*.js . && git add .",
+            "rm -rf dist && mkdir -p sub/{a,b} && git diff HEAD~1 -- '*.js'",
+            "rm -rf dist; grep -v 'x$' a.log | awk '{print $1}' >/dev/null 2>&1",
+            "rm -rf dist; sed 's/a$/b/' a.log; echo \"done (really)\"",
+            "rm -rf dist; printf \"done %s\\n\" 'all of it'",
+            "rm -rf dist; if [ -f a.log ]; then cp *.log sub; fi",
+            "rm -rf dist && env CI=1 npm run build -- --base=/x \"it's\"",
+            "rm -rf dist && find sub -name '*.map' | sort",
             "rm -f *.log",
             "rm -rf dist/*",
             "rm -rf dist/a*s",
@@ -592,6 +742,44 @@ mod tests {
             "rm -rf dist && source x.sh",
             "rm -rf dist && X=1 eval x",
             "rm -rf dist && (e''val x)",
+            "rm -rf dist; env -i r{m,} -rf ../out",
+            "rm -rf dist; command -p r? -rf ../out",
+            "rm -rf dist; nohup /bin/r? -rf ../out",
+            "rm -rf dist; some-runner /bin/r? -rf ../out",
+            "rm -rf dist; some-runner ../../bin/r? -rf ../out",
+            "rm -rf dist; echo ../out | xargs -n 1 r{m,} -rf",
+            "rm -rf dist; > /dev/null r{m,} -rf ../out",
+            "rm -rf dist; 2>&1 r{m,} -rf ../out",
+            "rm -rf dist; r{m..m} -rf ../out",
+            "rm -rf dist; git cl{ean,} -fdx",
+            "rm -rf dist; git cle{a..a}n -fdx",
+            "rm -rf dist; find ../out -delet{e,}",
+            "rm -rf dist; find ../out -exec r{m,} {} +",
+            "rm -rf dist; echo x\\\\\nr{m,} -rf ../out",
+            "rm -rf dist; echo x\\\\\neval x",
+            "rm -rf dist; ev\\\nal x",
+            "rm -rf dist; /bin/r(m|x) -rf ../out",
+            "rm -rf dist; /bin/r(m) -rf ../out",
+            "rm -rf dist; /bin/(r)m -rf ../out",
+            "rm -rf dist; /bin/r[m](N) -rf ../out",
+            "rm -rf dist; /bin/r@(m) -rf ../out",
+            "rm -rf dist; /bin/r^x -rf ../out",
+            "rm -rf dist; /bin/r#m -rf ../out",
+            "rm -rf dist; X=~ cp x .",
+            "rm -rf dist; cp x --to=~/y",
+            "rm -rf dist; cp \"$X\" .",
+            "rm -rf dist; echo '$X' | sh",
+            "rm -rf dist; grep '$X' a.log | sh",
+            "rm -rf dist; sudo -u me r{m,} -rf ../out",
+            "rm -rf dist; grep x a.log # it's\n$X -rf ../out # '",
+            "rm -rf dist; grep x <<x\ngrep it's\nx\n$X -rf ../out '",
+            "rm -rf dist; bash -c '$X -rf ../out'",
+            "rm -rf dist; trap '$X' EXIT",
+            "rm -rf dist; $'\\x72m' -rf ../out",
+            "rm -rf dist; echo it # it's\n$X -rf ../out # '",
+            "rm -rf dist; cat <<x\nit's\nx\n$X -rf ../out '",
+            "rm -rf dist; echo \\'$X\\'",
+            "rm -rf dist; grep 'x",
             // `find` always.
             "find dist -delete",
             "find dist -name '*.map' -delete",
@@ -726,6 +914,9 @@ mod tests {
             "; unlink ../out/f", "; git clean -fdx ../out", "; find ../out -delete", " | cat", " & echo x", " &", " ;; x", " }", " )", "\\\n ..", " \\\n..",
             "\n..", " # x", " <<x\n..\nx", "; T=r; ${T}m -rf ../out", "; T=r && \"$T\"m -rf ..", "; for T in r; do ${T}m ../out; done",
             "; r{m,} -rf ../out", "; printf -v T r; ${T}m -rf ../out", "; read T; r${T}m -rf ../out", "; export T=m; r$T -rf ../out", "; echo $?",
+            "; r{m..m} -rf ../out", "; >/dev/null r{m,} -rf ../out", "; > /dev/null r{m,} ..", "; echo x\\\\\nr{m,} -rf ../out", "; echo x\\\nr{m,} ..",
+            "; echo '$T' \"it's\"", "; grep 'x$' a.log", "; awk '{print $1}' a.log", "; echo HEAD~1", "; mkdir -p x/{a,b}", "; echo '\nr{m,} ..'",
+            "; echo it # it's\nr{m,} -rf ../out # '", "; echo \\'; r{m,} -rf ../out; echo \\'", "; \"r\"{m,} -rf ../out", "; X='a b' r{m,} -rf ../out",
         ];
         const ANY: &[&str] = &[" ", "'", "\"", "\\", "/", ".", "..", "*", "~", "$", ">", "<", "&", "|", ";", "\n", "-", "2", "=", "#", "{", "(", "[", "!"];
         // At most one risky part most of the time: with more of them, nothing is allowed.

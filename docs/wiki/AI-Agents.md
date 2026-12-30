@@ -347,7 +347,7 @@ In every step, all that goes has to be inside one of these folders:
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine.
+Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~/…`, `eval`, `source` or `.`, or a pattern or braces where the name of a program could be. A pattern that starts with `/` or `..` gets the card too. `$?`, `HEAD~1` and a `$` in single quotes for `grep`, `rg`, `awk`, `sed` or `jq` are fine.
 
 Whatever cozzle can't read for sure gets the card. These examples start in the working folder, on macOS and Linux:
 
