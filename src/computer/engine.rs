@@ -56,8 +56,10 @@ pub struct Node {
     /// Plain words, such as "button" or "text field".
     pub role: String,
     pub name: String,
-    /// More texts that say what it does: its help text, its description, its identifier.
+    /// More texts that say what it does: its help text, its description.
     pub hints: Vec<String>,
+    /// What programs call it. Says little, and the person never sees it.
+    pub ids: Vec<String>,
     /// None for a password field, whose value is never read.
     pub value: Option<String>,
     pub is_secret: bool,
@@ -546,7 +548,8 @@ impl<D: Desktop> Engine<D> {
         }
         let texts: Vec<&str> = std::iter::once(&node.name).chain(&node.hints).map(String::as_str).collect();
         // Clicking into a field only moves the cursor.
-        if node.is_editable || !rules::is_grave(&texts, node.in_dialog) {
+        let ids: Vec<&str> = node.ids.iter().map(String::as_str).collect();
+        if node.is_editable || !rules::is_grave(&texts, &ids, node.in_dialog) {
             return Ok((app, node));
         }
         let what = if node.name.trim().is_empty() { format!("({})", node.role) } else { node.name.clone() };
@@ -777,7 +780,7 @@ impl<D: Desktop> Engine<D> {
         let (id, name) = (entry.id, entry.name.clone());
         let mut app = self.guard_act(session)?;
         // "Everyone" says little without the "Send to" above it.
-        if rules::is_grave(&names.iter().map(String::as_str).collect::<Vec<_>>(), false) {
+        if rules::is_grave(&names.iter().map(String::as_str).collect::<Vec<_>>(), &[], false) {
             app = self.ask_step(session, &names.join(" › "), person)?;
             // It must still be the entry the person read.
             self.desktop.node(&app, id).filter(|n| n.name == name).ok_or(CHANGED)?;
