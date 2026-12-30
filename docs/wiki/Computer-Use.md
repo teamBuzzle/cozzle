@@ -54,7 +54,7 @@ A cozzle window comes up above your apps. It says which agent wants which app an
 
 - **Allow** counts for that agent and that app only.
 - It ends after 30 minutes, after 10 minutes without use, when the agent, its tab or the app closes, when the screen locks, or when you press **Stop**.
-- **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count, and cozzle names the app that covers it. That can be a window you can't see. The same holds for turning computer use on in the settings.
+- **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count, and cozzle names the app that covers it. That can be a window you can't see. The same second counts in the settings, for everything but turning computer use off.
 - Press with your own mouse, trackpad or keyboard. Clicks that programs make don't count, so a remote control tool or a voice tool can't confirm.
 - cozzle asks in every mode of the agent, also when it runs without permission prompts.
 
@@ -67,7 +67,7 @@ While an agent uses an app, a cozzle bar at the top of the screen says so.
 - Press **Stop** in the bar, or `⌃⌥Esc` in any app. The agent can't go on, also when cozzle hangs.
 - A stopped or declined agent can't ask again until you press **Allow Again** in **Settings › Permissions**. That counts for its tab and the tabs it opened.
 - With **On, ask every time** cozzle forgets this when it restarts. Each app needs your confirmation again then anyway.
-- With **On, without asking** a stop holds for every agent, also after a restart: cozzle has macOS take the permission away. After **Allow Again** you turn the switch in System Settings on once more.
+- With **On, without asking** a stop holds for every agent, also after a restart: cozzle has macOS take the Accessibility permission away. Screen Recording stays, and does nothing alone. After **Allow Again** you turn the switch in System Settings on once more.
 - If another program already uses `⌃⌥Esc`, the bar shows only **Stop**.
 - Your own hands come first. While you use the app, the agent waits.
 

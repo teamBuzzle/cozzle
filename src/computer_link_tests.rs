@@ -19,6 +19,8 @@ pub struct Fake {
     pub heard: Arc<Mutex<Vec<Value>>>,
     /// The person at the helper's window says no.
     pub declines: AtomicBool,
+    /// What macOS was asked to take away, and whether pictures too.
+    pub resets: Mutex<Vec<(Mode, bool)>>,
     /// Runs once, right before the next helper answers: what the user does while cozzle looks.
     pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -82,7 +84,8 @@ impl System for Fake {
         });
         Ok(here)
     }
-    fn reset(&self, mode: Mode) {
+    fn reset(&self, mode: Mode, with_pictures: bool) {
+        lock(&self.resets).push((mode, with_pictures));
         if !self.is_stuck.load(Ordering::SeqCst) {
             lock(&self.allowed).retain(|m| *m != mode);
         }
@@ -380,6 +383,7 @@ fn a_stop_without_questions_outlives_cozzle_and_its_file() {
         return;
     }
     assert!(lock(&fake.allowed).is_empty(), "macOS took the permission back");
+    assert_eq!(*lock(&fake.resets), [(Mode::Bypass, false)], "going on takes one switch, not two");
     let found = look(&*fake, Mode::Bypass, path.as_deref());
     assert_eq!((found.problem(), found.is_lost, found.chosen), (Some(STOPPED), false, Mode::Bypass));
     restart();
@@ -511,7 +515,7 @@ fn a_helper_that_reads_nothing_holds_up_one_beat_only() {
             lock(&self.0).push(there);
             Ok(here)
         }
-        fn reset(&self, _: Mode) {}
+        fn reset(&self, _: Mode, _: bool) {}
         fn has_leak(&self) -> bool {
             false
         }
@@ -556,7 +560,7 @@ fn a_helper_that_says_another_mode_is_not_used() {
         fn start(&self, mode: Mode) -> Result<Stream, String> {
             self.0.start(if mode == Mode::Ask { Mode::Bypass } else { Mode::Ask })
         }
-        fn reset(&self, _: Mode) {}
+        fn reset(&self, _: Mode, _: bool) {}
         fn has_leak(&self) -> bool {
             false
         }

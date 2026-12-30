@@ -1688,6 +1688,8 @@
   "computer.set.failed": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 손쉬운 사용 목록에 예전 항목이 있으면 먼저 꺼 주세요.",
   "computer.card.covered": "{app}의 창이 이 창을 가리고 있어요. 보이지 않는 창일 수도 있어요. 그 창을 닫거나 {app} 앱을 끝낸 뒤 다시 눌러 주세요.",
   "computer.sign.stop_only": "멈춤",
-  "computer.set.stopped": "멈추거나 거절한 에이전트가 있어요. 다시 허용하기 전에는 요청하지 못해요. “켬, 허락 없이”에서는 시스템 설정의 스위치도 다시 켜야 해요.",
+  "computer.set.stopped": "멈추거나 거절한 에이전트가 있어요. 다시 허용하기 전에는 요청하지 못해요.",
+  "computer.set.stopped_bypass": "멈추거나 거절한 에이전트가 있어요. 모든 에이전트가 앱을 못 써요. 다시 허용을 누른 뒤 시스템 설정의 스위치도 다시 켜 주세요.",
+  "computer.set.too_early": "1초 뒤에 다시 눌러 주세요. 이 창이 그동안 가려지지 않고 보여야 해요.",
   "computer.set.allow_again": "다시 허용"
 }

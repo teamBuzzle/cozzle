@@ -1,12 +1,14 @@
 //! `cozzle computer` as an agent sends it, with a made-up system behind it.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 
 use super::super::test_ui::{self, AppWindow, Repo};
 // Not a glob: it would bring in the UI library's own `test`.
 use super::super::{Panel, SettingsTab};
-use super::{Args, BEAT, Card, IS_COVERED, IS_PERSON, Mode, card, link, request};
+use super::{Args, BEAT, Card, IS_COVERED, IS_PERSON, Mode, READS, card, link, request};
 use crate::computer_link::tests::{Fake, in_place};
 
 fn args(line: &[&str]) -> Args {
@@ -148,22 +150,28 @@ fn only_a_real_press_changes_the_setting_and_bypass_warns_first(cx: &mut TestApp
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
     app.act(cx, |a, _, cx| a.allow_computer_pictures(cx));
     test_ui::settle(cx, app.window);
-    assert!(fake.started.lock().unwrap().is_empty() && !card().is_warning, "a press made by a program");
+    assert!(fake.started.lock().unwrap().is_empty() && card().warned_at.is_none(), "a press made by a program");
     IS_PERSON.set(true);
     IS_COVERED.set(true);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
     app.act(cx, |a, _, cx| a.allow_computer_again(cx));
     app.act(cx, |a, _, cx| a.allow_computer_pictures(cx));
     test_ui::settle(cx, app.window);
-    assert!(fake.started.lock().unwrap().is_empty() && !card().is_warning, "a click that was meant for what lies over it");
+    assert!(fake.started.lock().unwrap().is_empty() && card().warned_at.is_none(), "a click that was meant for what lies over it");
     assert!(card().error.as_ref().unwrap().contains('X'), "says what lies there");
     IS_COVERED.set(false);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
-    assert!(card().is_warning && fake.started.lock().unwrap().is_empty(), "nothing before the warning");
+    assert!(card().warned_at.is_some() && fake.started.lock().unwrap().is_empty(), "nothing before the warning");
+    // Far in the future, so a slow machine does not end the wait.
+    card().warned_at = Some(Instant::now() + Duration::from_secs(3600));
+    app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
+    test_ui::settle(cx, app.window);
+    assert!(card().warned_at.is_some() && fake.started.lock().unwrap().is_empty(), "a double click is no choice");
+    card().warned_at = Instant::now().checked_sub(READS);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Bypass, cx));
     test_ui::wait_until(cx, app.window, |_| card().found.is_some_and(|f| f.mode == Mode::Bypass));
     assert_eq!(*fake.allowed.lock().unwrap(), [Mode::Bypass], "the one that asks lost its permission");
-    assert!(card().waits_for.is_none() && !card().is_warning);
+    assert!(card().waits_for.is_none() && card().warned_at.is_none());
     // Off counts also below the bar of the agent to stop.
     IS_COVERED.set(true);
     app.act(cx, |a, _, cx| a.choose_computer_mode(Mode::Off, cx));

@@ -403,10 +403,16 @@ pub fn is_covered(number: u32) -> bool {
     covering(number, is_window_server).is_some()
 }
 
+/// The plain windows of this program on the screen, and whether something covers each.
+pub fn own_windows() -> Vec<(u32, bool)> {
+    let own = i32::try_from(std::process::id()).unwrap_or_default();
+    windows_of(own, true).into_iter().map(|(number, _)| (number, covering(number, is_around_windows).is_some())).collect()
+}
+
 /// The name of the program that lies over window `number` of this program. For a card above everything, and with
 /// `is_app_window` for a plain window, over which the Dock and the menu bar may lie.
 pub fn covering_name(number: u32, is_app_window: bool) -> Option<String> {
-    let pid = covering(number, if is_app_window { is_part_of_macos } else { is_window_server })?;
+    let pid = covering(number, if is_app_window { is_around_windows } else { is_window_server })?;
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid).and_then(|app| app.localizedName());
     let file = || path_of(pid).and_then(|path| path.rsplit('/').next().map(str::to_owned)).unwrap_or_else(|| "macOS".into());
     Some(super::rules::plain_line(&app.map_or_else(file, |name| name.to_string()), 40))
@@ -424,8 +430,13 @@ fn is_window_server(pid: i32) -> bool {
     path_of(pid).is_some_and(|path| path.starts_with("/System/Library/PrivateFrameworks/SkyLight.framework/"))
 }
 
-fn is_part_of_macos(pid: i32) -> bool {
-    path_of(pid).is_some_and(|path| path.starts_with("/System/"))
+/// The parts of macOS that lie around or over plain windows all the time: the Dock, the menu bar and its menus, and the
+/// frames of the window manager. No other app of macOS, because some of them show what a program gives them.
+fn is_around_windows(pid: i32) -> bool {
+    const PARTS: [&str; 5] = ["Dock", "WindowManager", "ControlCenter", "SystemUIServer", "TextInputMenuAgent"];
+    let rest = path_of(pid).and_then(|path| path.strip_prefix("/System/Library/CoreServices/").map(str::to_owned));
+    let is_part = rest.is_some_and(|rest| PARTS.iter().any(|part| rest.starts_with(&format!("{part}.app/"))));
+    is_part || is_window_server(pid)
 }
 
 /// Where the program of a process is.

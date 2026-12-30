@@ -5,7 +5,7 @@
 //! the person once more.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -19,20 +19,23 @@ const USAGE: &str = "computer <status|settings|use|windows|snapshot|text|screens
 /// cozzle tells its helper that it lives, and looks whether the agent does.
 const BEAT: Duration = Duration::from_secs(1);
 
+/// How long the warning before "On, without asking" is up before its button counts.
+const READS: Duration = Duration::from_secs(1);
+
 /// What the settings card shows.
 #[derive(Default)]
 struct Card {
     /// None: not read yet.
     found: Option<Found>,
     is_reading: bool,
-    /// The user pressed "On, without asking" and reads the warning.
-    is_warning: bool,
+    /// The user pressed "On, without asking" and reads the warning, since then.
+    warned_at: Option<Instant>,
     /// macOS asks the user for this mode.
     waits_for: Option<Mode>,
     error: Option<String>,
 }
 
-static CARD: Mutex<Card> = Mutex::new(Card { found: None, is_reading: false, is_warning: false, waits_for: None, error: None });
+static CARD: Mutex<Card> = Mutex::new(Card { found: None, is_reading: false, warned_at: None, waits_for: None, error: None });
 
 fn card() -> std::sync::MutexGuard<'static, Card> {
     CARD.lock().unwrap_or_else(|e| e.into_inner())
@@ -115,19 +118,21 @@ fn is_pressed_by_person() -> bool {
     return true;
 }
 
-/// Why the press that runs now does not count. One that only turns things off (`is_lowering`) counts also when
+/// Why the press that runs now does not count. One that only turns things off (`is_lowering`) counts at once, also when
 /// something lies over the window, such as the bar of the agent to stop.
 fn hindrance(is_lowering: bool) -> Option<String> {
     if !is_pressed_by_person() {
         return Some(tr("computer.set.real_device").to_owned());
     }
+    if is_lowering {
+        return None;
+    }
     #[cfg(test)]
-    let over = IS_COVERED.get().then(|| "X".to_owned());
+    return IS_COVERED.get().then(|| tr_args("computer.card.covered", &[("app", &"X")]));
     #[cfg(all(not(test), target_os = "macos"))]
-    let over = crate::computer::mac_ui::pressed_window_is_covered_by();
+    return crate::computer::mac_ui::why_window_is_not_ready();
     #[cfg(all(not(test), not(target_os = "macos")))]
-    let over = None::<String>;
-    over.filter(|_| !is_lowering).map(|name| tr_args("computer.card.covered", &[("app", &name)]))
+    return None;
 }
 
 #[cfg(test)]
@@ -306,10 +311,20 @@ impl CozzleApp {
             let mut card = card();
             card.error = None;
             // The one plain warning comes before anything changes.
-            if mode == Mode::Bypass && !std::mem::replace(&mut card.is_warning, true) {
-                return cx.notify();
+            if mode == Mode::Bypass {
+                let now = Instant::now();
+                let Some(since) = card.warned_at else {
+                    card.warned_at = Some(now);
+                    return cx.notify();
+                };
+                // The second press of a double click has read nothing.
+                if now.duration_since(since) < READS {
+                    card.warned_at = Some(now);
+                    card.error = Some(tr("computer.set.too_early").to_owned());
+                    return cx.notify();
+                }
             }
-            card.is_warning = false;
+            card.warned_at = None;
         }
         self.set_computer_mode(mode, cx);
     }
@@ -390,6 +405,33 @@ impl CozzleApp {
         .detach();
     }
 
+    fn shows_computer_card(&self) -> bool {
+        matches!(self.panel, Panel::Settings) && self.settings_tab == SettingsTab::Permissions
+    }
+
+    /// Looks whether something covers the settings for as long as they show the card (`hindrance`).
+    #[cfg(any(test, not(target_os = "macos")))]
+    #[allow(clippy::unused_self)]
+    fn watch_own_windows(&self, _: &Context<Self>) {}
+    #[cfg(all(not(test), target_os = "macos"))]
+    #[allow(clippy::unused_self)]
+    fn watch_own_windows(&self, cx: &Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const EVERY: Duration = Duration::from_millis(100);
+        static IS_WATCHING: AtomicBool = AtomicBool::new(false);
+        if IS_WATCHING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            while this.update(cx, |this, _| this.shows_computer_card()).unwrap_or(false) {
+                cx.background_spawn(async { crate::computer::mac_ui::look_at_own_windows() }).await;
+                cx.background_executor().timer(EVERY).await;
+            }
+            IS_WATCHING.store(false, Ordering::SeqCst);
+        })
+        .detach();
+    }
+
     /// The card in Settings > Permissions.
     pub(super) fn render_computer_card(&self, cx: &Context<Self>) -> Div {
         use crate::permissions::{button, row, settings_button};
@@ -398,10 +440,11 @@ impl CozzleApp {
         if !cfg!(target_os = "macos") {
             return page.child(row(tr("computer.set.title"), None, tr("computer.set.only_mac"), None));
         }
+        self.watch_own_windows(cx);
         let page = page.child(row(tr("computer.set.title"), None, tr("computer.set.detail"), None));
         let (found, is_warning, waits_for, error) = {
             let card = card();
-            (card.found, card.is_warning, card.waits_for, card.error.clone())
+            (card.found, card.warned_at.is_some(), card.waits_for, card.error.clone())
         };
         let Some(found) = found else {
             self.read_computer_state(cx);
@@ -412,7 +455,7 @@ impl CozzleApp {
         }
         if is_warning {
             let back = cx.listener(|_, _: &ClickEvent, _, cx| {
-                card().is_warning = false;
+                card().warned_at = None;
                 cx.notify();
             });
             let confirm = cx.listener(|this, _: &ClickEvent, _, cx| this.choose_computer_mode(Mode::Bypass, cx));
@@ -463,7 +506,8 @@ impl CozzleApp {
             .when(found.has_leak, |d| d.child(line(tr("computer.set.leak").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
             .when(found.is_stopped, |d| {
                 let again = cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_again(cx));
-                d.child(line(tr("computer.set.stopped").into(), theme::modified()))
+                let what = if found.chosen == Mode::Bypass { tr("computer.set.stopped_bypass") } else { tr("computer.set.stopped") };
+                d.child(line(what.into(), theme::modified()))
                     .child(div().px(px(10.)).flex().child(button("computer-again", tr("computer.set.allow_again")).on_click(again)))
             })
             .when(found.is_lost && waits_for.is_none(), |d| d.child(line(tr("computer.set.lost").into(), theme::modified())))
@@ -493,8 +537,7 @@ impl CozzleApp {
             })
             .detach();
         }
-        let is_shown = matches!(self.panel, Panel::Settings) && self.settings_tab == SettingsTab::Permissions;
-        if cfg!(target_os = "macos") && is_shown && card().found.is_some() {
+        if cfg!(target_os = "macos") && self.shows_computer_card() && card().found.is_some() {
             self.read_computer_state(cx);
         }
     }

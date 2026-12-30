@@ -1688,6 +1688,8 @@
   "computer.set.failed": "Não foi possível alterar. Reinicie o cozzle e escolha de novo. Se houver uma entrada antiga em Acessibilidade, desative-a primeiro.",
   "computer.card.covered": "{app} cobre esta janela, talvez com uma janela que você não vê. Feche-a ou encerre {app} e pressione de novo.",
   "computer.sign.stop_only": "Parar",
-  "computer.set.stopped": "Você interrompeu ou recusou um agente. Ele não pode pedir de novo até você permitir. Com “Ativado, sem perguntar”, você também liga de novo a chave nos Ajustes do Sistema.",
+  "computer.set.stopped": "Você interrompeu ou recusou um agente. Ele não pode pedir de novo até você permitir.",
+  "computer.set.stopped_bypass": "Você interrompeu ou recusou um agente. Nenhum agente pode usar apps até você permitir e ligar de novo a chave nos Ajustes do Sistema.",
+  "computer.set.too_early": "Pressione de novo em um segundo. Antes, esta janela precisa ficar à vista por esse tempo.",
   "computer.set.allow_again": "Permitir de novo"
 }

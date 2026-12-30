@@ -1688,6 +1688,8 @@
   "computer.set.failed": "That didn't work. Restart cozzle and choose again. If System Settings lists an old entry under Accessibility, turn it off first.",
   "computer.card.covered": "{app} covers this window, maybe with a window you can't see. Close it or quit {app}, then press again.",
   "computer.sign.stop_only": "Stop",
-  "computer.set.stopped": "You stopped or declined an agent. It can't ask again until you allow it. With “On, without asking” you turn the switch in System Settings on again.",
+  "computer.set.stopped": "You stopped or declined an agent. It can't ask again until you allow it.",
+  "computer.set.stopped_bypass": "You stopped or declined an agent. No agent can use apps until you allow it and turn the switch in System Settings on again.",
+  "computer.set.too_early": "Press again in a second. This window must be in plain view for that long first.",
   "computer.set.allow_again": "Allow Again"
 }
