@@ -523,6 +523,7 @@ impl CozzleApp {
                 d.child(line(tr_args("computer.set.waiting", &[("name", &name)]), theme::modified())).child(div().px(px(10.)).child(accessibility()))
             })
             .when(found.has_leak, |d| d.child(line(tr("computer.set.leak").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
+            .when(found.is_host_unknown && !found.has_leak, |d| d.child(line(tr("computer.set.host_unknown").into(), theme::modified())))
             .when(found.is_stopped, |d| {
                 let again = cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_again(cx));
                 let what = if found.chosen == Mode::Bypass { tr("computer.set.stopped_bypass") } else { tr("computer.set.stopped") };

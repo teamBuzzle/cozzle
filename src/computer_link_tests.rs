@@ -14,6 +14,8 @@ pub struct Fake {
     /// macOS keeps what it was asked to take away.
     pub is_stuck: AtomicBool,
     pub leaks: AtomicBool,
+    /// The host of the terminals does not say whether it has the permission.
+    pub is_host_old: AtomicBool,
     pub started: Mutex<Vec<Mode>>,
     /// What the helpers were told, but for pings.
     pub heard: Arc<Mutex<Vec<Value>>>,
@@ -92,6 +94,9 @@ impl System for Fake {
     }
     fn has_leak(&self) -> bool {
         self.leaks.load(Ordering::SeqCst)
+    }
+    fn is_host_unknown(&self) -> bool {
+        self.is_host_old.load(Ordering::SeqCst)
     }
 }
 
@@ -192,6 +197,11 @@ fn the_mode_is_what_macos_holds_up_to_the_policy() {
     assert_eq!(*lock(&fake.started), [Mode::Ask, Mode::Bypass]);
     assert_eq!(in_use().unwrap().1, Mode::Ask);
     assert_eq!(lock(&records)[0].1["decision"], "allowed");
+    end("an old host");
+    fake.is_host_old.store(true, Ordering::SeqCst);
+    let found = look(&*fake, Mode::Bypass, path.as_deref());
+    assert!(found.is_host_unknown && found.problem().is_none(), "told, but nothing is held up");
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
     fake.leaks.store(true, Ordering::SeqCst);
     end("again");
     assert_eq!(ask_for(&fake, Mode::Bypass, recorder().1).unwrap_err(), LEAKS);

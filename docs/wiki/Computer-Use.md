@@ -115,7 +115,8 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 |---|---|
 | macOS dropped the permission, as after an update | Choose the value again. This can happen when the signature of cozzle changed, for example in a build you made yourself |
 | macOS kept a permission above your choice | Turn the **cozzle Computer Use** entries off under **System Settings › Privacy & Security › Accessibility**. Until then no agent can use other apps, not even with your confirmation |
-| cozzle itself has the Accessibility permission | Remove **cozzle** from that list. Otherwise every program in its terminals could use your apps without asking |
+| cozzle itself has the Accessibility permission | Remove **cozzle** and **cozzle-cli** from that list. Otherwise every program in its terminals could use your apps without asking |
+| Terminals from before the update are still running | Computer use works. To let cozzle check those terminals too, quit cozzle completely and open it again. That ends what runs in them |
 | Managed by your organization | Your organization turned it off with [`computerUse`](For-Organizations.md#keys) |
 
 Commands are in [cozzle CLI](Cozzle-CLI.md#other-apps-on-your-computer).
