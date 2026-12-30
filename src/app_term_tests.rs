@@ -985,6 +985,23 @@ fn an_image_command_draws_sent_pixels_but_never_opens_local_files(cx: &mut TestA
     wait_until(cx, app.window, |cx| images(cx) == 1);
 }
 
+/// Recorded with Claude Code 2.1.358 and a stand-in for its API: it read a plain red picture made for this. It sends
+/// the picture once and places it with characters.
+#[gpui_kit::test]
+fn a_picture_of_claude_codes_conversation_is_drawn(cx: &mut TestAppContext) {
+    let dir = Folder::new("term-claude-picture");
+    let (app, id) = open(cx, &dir);
+    shell_says(id, &crate::sessions::fixtures::text("claude-code/picture.txt"));
+    // At least one piece for each of its 8 rows of characters.
+    wait_until(cx, app.window, |cx| {
+        app.read(cx, |a, cx| {
+            let terminal = a.workspaces[0].tabs[0].terminal.as_ref().expect("a terminal");
+            let frame = terminal.read(cx).frame();
+            frame.images.len() >= 8 && !frame.text().contains('\u{10EEEE}')
+        })
+    });
+}
+
 /// A screenshot of a high density display takes more than the engine's own 10 MB once decoded.
 #[gpui_kit::test]
 fn a_large_screenshot_is_drawn(cx: &mut TestAppContext) {
