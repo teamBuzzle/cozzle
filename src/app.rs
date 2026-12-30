@@ -315,6 +315,8 @@ pub struct CozzleApp {
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
     /// Tab id → the background work of its agent.
     agent_tasks: std::collections::HashMap<usize, Vec<crate::agent_state::Task>>,
+    /// Container tabs whose hooks tell of a turn while the title says that nothing works, and since when.
+    title_rests: std::collections::HashMap<usize, std::time::Instant>,
     /// Tabs at rest whose agent still says "working" (a teammate is in its team).
     held_working: std::collections::HashSet<usize>,
     /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
@@ -901,6 +903,7 @@ impl CozzleApp {
             cache_ends: std::collections::HashMap::new(),
             agent_states: Default::default(),
             agent_tasks: Default::default(),
+            title_rests: Default::default(),
             held_working: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
@@ -2475,6 +2478,26 @@ impl CozzleApp {
             .is_some_and(|t| t == self.active_tab || ws.layout.shows(id))
     }
 
+    /// `Report::end_by_title` for a container tab. The title is read after the hooks, so it is never the older one.
+    fn end_turn_by_title(
+        &mut self,
+        tab: usize,
+        report: &mut crate::agent_state::Report,
+        now: std::time::Instant,
+        cx: &App,
+    ) -> bool {
+        let terminal = self.tab_ref(tab).filter(|tab| tab.container.is_some()).and_then(|tab| tab.terminal.as_ref());
+        let says_rest = terminal.is_some_and(|terminal| crate::agent_state::title_rests(terminal.read(cx).title()));
+        let is_busy = report.state == Some(Some(crate::agent_state::State::Busy));
+        let is_asked = self.asks.iter().any(|ask| ask.tab == Some(tab));
+        if !says_rest || !is_busy || is_asked {
+            self.title_rests.remove(&tab);
+            return false;
+        }
+        let since = *self.title_rests.entry(tab).or_insert(now);
+        report.end_by_title(now.duration_since(since))
+    }
+
     fn apply_agent_states(
         &mut self,
         read: Vec<(usize, crate::agent_state::Report, bool, bool, bool)>,
@@ -2512,7 +2535,8 @@ impl CozzleApp {
             }
             self.team_turns.insert(tab.id, turn);
         }
-        for (tab, report, teammate, deep, disowned) in read {
+        self.title_rests.retain(|tab, _| tabs.contains(tab));
+        for (tab, mut report, teammate, deep, disowned) in read {
             // An older Claude Code on a session a newer process owns: that session's events belong
             // to the owner's tab, so this tab shows no state, finished turn or terminal notification.
             if disowned {
@@ -2520,6 +2544,7 @@ impl CozzleApp {
                 self.agent_done.remove(&tab);
                 continue;
             }
+            let is_ended_by_title = self.end_turn_by_title(tab, &mut report, now, cx);
             if !report.tasks.is_empty() {
                 tasks.insert(tab, report.tasks.clone());
             }
@@ -2532,7 +2557,7 @@ impl CozzleApp {
             {
                 self.attention.remove(&tab);
             }
-            let is_certain = report.is_certain();
+            let is_certain = report.is_certain() || is_ended_by_title;
             let reported = if deep || report.exact {
                 report.state
             } else if report.hooked {
@@ -2585,6 +2610,8 @@ impl CozzleApp {
                 && self.agent_states.contains_key(&tab)
                 && (self.busy_reported.contains(&tab) || unreported)
                 && !self.tab_shown(tab)
+                // A command can be left that nothing names, so "finished" could be wrong.
+                && !is_ended_by_title
                 // Its row under the lead says so, and its turn is not news (`turn_is_news`).
                 && !teammate
             {

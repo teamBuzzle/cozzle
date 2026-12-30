@@ -100,6 +100,22 @@ pub struct Report {
     pub stop_lost: bool,
     /// The background work that is left.
     pub tasks: Vec<Task>,
+    /// What the last `Stop` hook listed, also when another turn has started since.
+    pub listed: Vec<Task>,
+    /// The last hook came right before a tool. The prompt of the tool can be up, which a hook tells later.
+    pub before_tool: bool,
+}
+
+/// How long the title says that Claude Code rests before the ring goes. The hook of a new prompt comes a moment
+/// before the title changes.
+const TITLE_SETTLE: Duration = Duration::from_millis(1500);
+/// The same after a hook that came before a tool. The hook about its prompt comes 6 seconds after the prompt.
+const PROMPT_TOLD: Duration = Duration::from_secs(10);
+
+/// Whether the terminal title says that neither Claude Code nor a subagent of it works. Its mark is another one
+/// during a turn and while a subagent is left, but not for a command or a prompt (measured with 2.1.260 to 2.1.358).
+pub fn title_rests(title: &str) -> bool {
+    title.starts_with('✳')
 }
 
 impl Report {
@@ -110,6 +126,7 @@ impl Report {
     pub fn settle(mut self, word: Option<(&str, Option<&str>)>, live: Option<&[Task]>) -> Self {
         let told = word.and_then(|(word, kind)| from_program_status(word, kind));
         let mut known = std::mem::take(&mut self.tasks);
+        self.listed = known.clone();
         if let Some(live) = live {
             let named = |task: &Task| {
                 let hook = known.iter().find(|k| k.id == task.id).cloned().unwrap_or_default();
@@ -138,6 +155,20 @@ impl Report {
             state => state,
         };
         self
+    }
+
+    /// Ends a turn that the hooks still tell of although the title has said for `rested` that nothing works
+    /// (`title_rests`): Esc, or a lost `Stop`. For an agent whose session file and log cozzle cannot read. A command
+    /// can be left that no hook named.
+    pub fn end_by_title(&mut self, rested: Duration) -> bool {
+        let wait = if self.before_tool { PROMPT_TOLD } else { TITLE_SETTLE };
+        if self.state != Some(Some(State::Busy)) || rested < wait {
+            return false;
+        }
+        self.tasks = std::mem::take(&mut self.listed);
+        self.tasks.retain(Task::is_command);
+        self.state = Some((!self.tasks.is_empty()).then_some(State::Background));
+        true
     }
 
     /// The agent itself says whether it works, so that its output says nothing more: at rest it still draws
@@ -218,6 +249,7 @@ pub fn read(pid: u32) -> Report {
         over,
         stop_lost: over && !record.as_ref().is_some_and(is_over),
         tasks: tasks.unwrap_or_default(),
+        ..Report::default()
     }
 }
 
@@ -959,6 +991,7 @@ pub fn read_only_records(dir: &Path) -> Option<Report> {
         failed: has_failed(&record),
         over,
         tasks: tasks_left(dir, &record),
+        before_tool: record["event"] == "PreToolUse",
         ..Report::default()
     })
 }
@@ -1954,6 +1987,36 @@ mod tests {
             assert_eq!((&shown[..], &shown_before[..]), (now, before), "{name}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// Times measured with Claude Code 2.1.358: the mark of the title changes at once with Esc and with the end of the
+    /// turn, and the hook about a prompt comes 6 seconds after it.
+    #[test]
+    fn the_title_ends_a_turn_that_no_hook_ended() {
+        assert!(title_rests("✳ Claude Code"));
+        assert!(!title_rests("◐ Claude Code") && !title_rests("⠂ Claude Code") && !title_rests("Claude Code") && !title_rests(""));
+        let task = |id: &str, kind: &str| Task { id: id.into(), kind: Some(kind.into()), ..Task::default() };
+        let busy = |listed: &[Task], before_tool| Report {
+            state: Some(Some(State::Busy)),
+            hooked: true,
+            tasks: listed.to_vec(),
+            before_tool,
+            ..Report::default()
+        };
+        let ends = |report: Report, secs| {
+            let mut report = report.settle(None, None);
+            let is_ended = report.end_by_title(Duration::from_secs(secs));
+            (is_ended, report.state.unwrap(), report.tasks.len())
+        };
+        assert_eq!(ends(busy(&[], false), 2), (true, None, 0));
+        assert_eq!(ends(busy(&[], false), 1), (false, Some(State::Busy), 0), "a new turn may just begin");
+        assert_eq!(ends(busy(&[], true), 7), (false, Some(State::Busy), 0), "a prompt may be up");
+        assert_eq!(ends(busy(&[], true), 10), (true, None, 0));
+        // A command that ran before this turn is still there. A subagent is not: the title would say so.
+        let listed = [task("b1", "shell"), task("m1", "monitor"), task("a1", "subagent")];
+        assert_eq!(ends(busy(&listed, false), 2), (true, Some(State::Background), 2));
+        let asks = Report { state: Some(waiting(None, Some(true))), ..busy(&[], false) };
+        assert!(matches!(ends(asks, 99), (false, Some(State::Waiting { .. }), 0)));
     }
 
     #[test]

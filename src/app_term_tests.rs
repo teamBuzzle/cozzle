@@ -658,6 +658,49 @@ fn work_left_after_the_turn_gets_a_quiet_mark_and_rows(cx: &mut TestAppContext) 
     assert!(app.read(cx, move |a, cx| !a.agent_states.contains_key(&id) && a.subagent_row_count(id, cx) == 0));
 }
 
+/// Esc, or a lost `Stop`, in an agent container: only the title tells it there.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_ring_of_a_container_ends_with_the_title(cx: &mut TestAppContext) {
+    let dir = Folder::new("agent-container-title");
+    let (app, id) = open(cx, &dir);
+    let running = crate::container::Running {
+        program: "true".into(),
+        name: "box".into(),
+        script: String::new(),
+        token: None,
+        state: None,
+        socket: None,
+    };
+    app.act(cx, move |a, _, _| a.workspaces[0].tabs[0].container = Some(running));
+    let busy = || vec![(id, report(Some(Some(State::Busy)), true, None), false, true, false)];
+    let rings = |cx: &mut TestAppContext| {
+        poll(&app, cx, busy());
+        app.read(cx, |a, _| a.agent_states.get(&id).map(|t| t.state.clone()) == Some(State::Busy))
+    };
+    let title = |cx: &mut TestAppContext, title: &str| {
+        shell_says(id, &format!("\x1b]0;{title}\x07"));
+        wait_until(cx, app.window, |cx| {
+            app.read(cx, |a, cx| a.workspaces[0].tabs[0].terminal.as_ref().expect("a terminal").read(cx).title() == title)
+        });
+    };
+    title(cx, "◐ Claude Code");
+    assert!(rings(cx) && app.read(cx, |a, _| a.title_rests.is_empty()));
+    // A request is up. Its card is there before the hook that tells of it.
+    title(cx, "✳ Claude Code");
+    let ask = serde_json::json!({"key": "s:claude:Bash:1", "tool": "Bash", "detail": "ls", "questions": []});
+    let held = app.command_later(cx, Some(id), &["ask", &ask.to_string()]);
+    wait_until(cx, app.window, |cx| app.read(cx, |a, _| !a.asks.is_empty()));
+    assert!(rings(cx) && app.read(cx, |a, _| a.title_rests.is_empty()));
+    app.act(cx, |a, _, _| a.asks.clear());
+    drop(held);
+    wait_until(cx, app.window, |cx| !rings(cx));
+    assert!(app.read(cx, |a, _| a.agent_done.is_empty()), "a command may be left");
+    // The next turn.
+    title(cx, "◑ Claude Code");
+    assert!(rings(cx));
+}
+
 #[gpui_kit::test]
 fn a_turn_finished_this_run_alerts_once(cx: &mut TestAppContext) {
     let dir = Folder::new("agent-done");
