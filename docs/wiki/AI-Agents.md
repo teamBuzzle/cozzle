@@ -347,7 +347,7 @@ In every step, all that goes has to be inside one of these folders:
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~/…`, a pattern where the name of a program could be, a brace list without `/` (`{a,b}`), or a program that runs a text or another command (`bash`, `eval`, `source`, `xargs`, `env`, `sudo`, `time`, `awk`, `sed`, `python -c`, `find -exec` and the like).
+Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~/…`, a pattern where the name of a program could be, a brace list without `/` (`{a,b}`), or a program that runs a text or another command (`bash`, `eval`, `source`, `xargs`, `env`, `sudo`, `time`, `awk`, `sed`, `python -c`, `find -exec` and the like). A backslash, a comment or a redirection before the name of a program gets the card too. A shell with a script file (`bash scripts/build.sh`) passes when it comes right after the removal.
 
 Whatever cozzle can't read for sure gets the card. These examples start in the working folder, on macOS and Linux:
 
