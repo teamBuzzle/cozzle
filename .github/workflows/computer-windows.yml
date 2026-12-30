@@ -13,6 +13,8 @@ on:
       - Cargo.lock
       - .github/workflows/computer-windows.yml
   workflow_dispatch:
+  push:
+    branches: ["test/244-**"]
 
 permissions:
   contents: read
