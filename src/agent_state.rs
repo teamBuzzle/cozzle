@@ -96,6 +96,8 @@ pub struct Report {
     pub failed: bool,
     /// The hooks told the end of the last turn, and no new one since.
     pub over: bool,
+    /// Only the transcript told that end, so no `Stop` hook listed what is left.
+    pub stop_lost: bool,
     /// The background work that is left.
     pub tasks: Vec<Task>,
 }
@@ -114,7 +116,7 @@ impl Report {
                 Task { kind: hook.kind, command: hook.command, ..task.clone() }
             };
             known = live.iter().map(named).collect();
-        } else if self.session == Some(Session::Idle) || !self.over {
+        } else if self.session == Some(Session::Idle) || !self.over || self.stop_lost {
             // The list of an earlier `Stop`.
             known.clear();
         }
@@ -123,9 +125,11 @@ impl Report {
         let goes_on = is_listed && self.session == Some(Session::Works) && known.iter().all(Task::is_command);
         self.tasks = known.into_iter().filter(|task| !task.is_teammate()).collect();
         let is_shell = self.session == Some(Session::Shell);
-        let rest = (is_shell || !self.tasks.is_empty()).then_some(State::Background);
+        // Something is left that nothing names. It may be only a teammate, but "finished" could be wrong.
+        let is_unnamed = self.stop_lost && live.is_none() && self.session == Some(Session::Works);
+        let rest = (is_shell || is_unnamed || !self.tasks.is_empty()).then_some(State::Background);
         // Nothing listed and not at rest: the same, or a teammate's message leads a turn.
-        let is_over = is_shell || (self.over && !goes_on && (is_listed || self.session == Some(Session::Idle)));
+        let is_over = is_shell || is_unnamed || (self.over && !goes_on && (is_listed || self.session == Some(Session::Idle)));
         self.exact = told.is_some();
         self.failed |= word.is_some_and(|(word, _)| word == "error");
         self.state = match told.or(self.state.take()) {
@@ -203,6 +207,7 @@ pub fn read(pid: u32) -> Report {
     let file = info.as_ref().map(parse);
     let tasks = record.as_ref().zip(dir.as_ref()).map(|(record, dir)| tasks_left(dir, record));
     let turn = record.as_ref().map(|record| turn_of(record, || transcript_tail(record)));
+    let over = turn.as_ref().is_some_and(|(_, over)| *over);
     Report {
         state: merge(turn.as_ref().map(|(state, _)| state.clone()), file),
         hooked: record.is_some(),
@@ -210,7 +215,8 @@ pub fn read(pid: u32) -> Report {
         finished: record.as_ref().and_then(finished),
         session: info.as_ref().and_then(|info| info["status"].as_str()).map(Session::of),
         failed: record.as_ref().is_some_and(has_failed),
-        over: turn.is_some_and(|(_, over)| over),
+        over,
+        stop_lost: over && !record.as_ref().is_some_and(is_over),
         tasks: tasks.unwrap_or_default(),
     }
 }
@@ -684,6 +690,9 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
     } else {
         old["prompt"].as_u64().unwrap_or(0)
     };
+    // When the main agent last did something. A question can come from a subagent, also after a lost `Stop`.
+    let is_question = is_notice && state != "idle";
+    let ended = old["ended"].as_u64().filter(|_| is_question || (is_notice && is_over(&old)));
     let record = serde_json::json!({
         "state": state,
         "event": input["hook_event_name"].as_str(),
@@ -693,7 +702,7 @@ pub fn apply_hook(dir: &Path, input: &Value, pids: &[u32]) {
         "at": at,
         "prompt": prompt,
         "over": state == "idle" || (is_notice && is_over(&old)),
-        "ended": if is_notice && is_over(&old) { old["ended"].as_u64().unwrap_or(at) } else { at },
+        "ended": ended.unwrap_or(at),
         "done": turn_end(input, at).or_else(|| is_notice.then(|| old["done"].clone())),
         // A process that starts has nothing left from the one before.
         "tasks": listed_tasks(input, &old, at).or_else(|| (input["hook_event_name"] != "SessionStart").then(|| old["tasks"].clone())),
@@ -968,35 +977,52 @@ fn hook_state(dir: &Path, pid: u32) -> Option<Option<State>> {
     hook_record(dir, pid).as_ref().map(record_state)
 }
 
-/// The state of a hook record and whether its turn is over. Two things show only at the end of the transcript (`tail`,
-/// read at most once): Esc in a version without the `Interrupt` hook, and a turn that the message of a teammate leads.
-/// No hook starts that turn, and neither OSC 7501 nor the session file changes (measured with 2.1.358).
+/// The state of a hook record and whether its turn is over. Three things show only at the end of the transcript (`tail`,
+/// read at most once): Esc in a version without the `Interrupt` hook, a turn whose `Stop` hook got lost, and a turn that
+/// the message of a teammate leads. No hook starts that turn, and neither OSC 7501 nor the session file changes (measured
+/// with 2.1.358).
 fn turn_of(record: &Value, tail: impl FnOnce() -> Option<String>) -> (Option<State>, bool) {
     let (state, over) = (record_state(record), is_over(record));
-    if state == Some(State::Busy) {
-        let is_stopped = tail().is_some_and(|text| last_turn_interrupted(&text));
-        return if is_stopped { (None, true) } else { (state, over) };
+    let ended = record["ended"].as_u64().unwrap_or(u64::MAX);
+    if !over && state.is_some() {
+        let text = tail().unwrap_or_default();
+        let is_busy = state == Some(State::Busy);
+        if (is_busy && last_turn_interrupted(&text)) || ends_a_turn(&text, ended) {
+            // A subagent can ask after the turn.
+            return (state.filter(|_| !is_busy), true);
+        }
+        return (state, over);
     }
     let is_mate = |task: &Value| task["type"] == "teammate";
     let has_mates = record["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(is_mate));
-    let ended = record["ended"].as_u64().unwrap_or(u64::MAX);
     if over && has_mates && state.is_none() && tail().is_some_and(|text| leads_a_turn(&text, ended)) {
         return (Some(State::Busy), false);
     }
     (state, over)
 }
 
-/// Whether a teammate's message came into the conversation after `ended` (ms) and nobody stopped that turn.
+/// Whether a teammate's message came into the conversation after `ended` (ms) and its turn still goes on.
 fn leads_a_turn(text: &str, ended: u64) -> bool {
-    let is_later = |line: &Value| {
-        let at = line["timestamp"].as_str().and_then(sessions::parse_time);
-        at.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_millis() as u64 > ended)
-    };
     let mut lines = text.lines().rev().filter(|line| line.contains("<teammate-message"));
     lines
         .find_map(|line| serde_json::from_str::<Value>(line).ok().filter(|v| v["type"] == "user"))
-        .is_some_and(|line| is_later(&line))
+        .is_some_and(|line| is_after(&line, ended))
         && !last_turn_interrupted(text)
+        && !ends_a_turn(text, ended)
+}
+
+/// Whether the conversation ends with the last words of a turn, or the API error that ended it, from after `since` (ms).
+/// Before a tool call the `stop_reason` is another one, and a hook that makes the agent go on adds a line.
+fn ends_a_turn(text: &str, since: u64) -> bool {
+    last_message(text).is_some_and(|line| {
+        let is_last = line["message"]["stop_reason"] == "end_turn" || line["isApiErrorMessage"] == true;
+        line["type"] == "assistant" && is_last && is_after(&line, since)
+    })
+}
+
+fn is_after(line: &Value, ms: u64) -> bool {
+    let at = line["timestamp"].as_str().and_then(sessions::parse_time);
+    at.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_millis() as u64 > ms)
 }
 
 /// 훅 기록 하나가 뜻하는 상태.
@@ -1184,19 +1210,19 @@ fn tail(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// 대화 줄(`user`·`assistant`) 중 마지막이 `[Request interrupted by user…]`인지.
-/// 뒤에 붙는 파일 기록·제목 같은 줄은 건너뛴다.
+/// Whether the last line of the conversation is `[Request interrupted by user…]`.
 fn last_turn_interrupted(text: &str) -> bool {
-    text.lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|v| matches!(v["type"].as_str(), Some("user" | "assistant")))
-        .is_some_and(|v| {
-            v["type"] == "user"
-                && v["message"]["content"]
-                    .to_string()
-                    .contains("[Request interrupted by user")
-        })
+    let is_mark = |line: Value| {
+        line["type"] == "user" && line["message"]["content"].to_string().contains("[Request interrupted by user")
+    };
+    last_message(text).is_some_and(is_mark)
+}
+
+/// The last `user` or `assistant` line of the main agent. File records, titles and the like can follow it, and older
+/// versions write the lines of subagents (`isSidechain`) into the same transcript.
+fn last_message(text: &str) -> Option<Value> {
+    let is_message = |v: &Value| matches!(v["type"].as_str(), Some("user" | "assistant")) && v["isSidechain"] != true;
+    text.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok()).find(is_message)
 }
 
 /// `<폴더>/<이름>`에 사용자만 읽게(0600) 원자적으로 쓴다. 폴더는 0700으로 만든다.
@@ -1700,7 +1726,7 @@ mod tests {
             input
         };
         let transcript = std::cell::RefCell::new(String::new());
-        let settled = |hooks: &[Value], file: Session, word: Option<&str>, live: &[&str]| {
+        let settle = |hooks: &[Value], file: Session, word: Option<&str>, live: Option<&[&str]>| {
             let _ = std::fs::remove_dir_all(&dir);
             hooks.iter().for_each(|hook| apply_hook(&dir, hook, &[81]));
             let record = hook_record(&dir, 81).unwrap();
@@ -1708,19 +1734,23 @@ mod tests {
                 Session::Works => Some(State::Busy),
                 _ => None,
             };
-            let live: Vec<Task> = live.iter().map(|id| Task { id: (*id).into(), title: "Long wait".into(), since: 5, ..Task::default() }).collect();
-            let live = word.map(|_| live.as_slice());
+            let task = |id: &&str| Task { id: (*id).into(), title: "Long wait".into(), since: 5, ..Task::default() };
+            let live: Option<Vec<Task>> = live.map(|ids| ids.iter().map(task).collect());
             let (state, over) = turn_of(&record, || Some(transcript.borrow().clone()));
             let read = Report {
                 state: merge(Some(state), Some(status)),
                 session: Some(file),
                 over,
+                stop_lost: over && !is_over(&record),
                 tasks: tasks_left(&dir, &record),
                 ..Report::default()
             };
-            let report = read.settle(word.map(|w| (w, None)), live);
+            let report = read.settle(word.map(|w| (w, None)), live.as_deref());
             (report.state.unwrap(), report.tasks.len())
         };
+        let settled = |hooks: &[Value], file, word: Option<&str>, live: &[&str]| settle(hooks, file, word, word.map(|_| live));
+        // Before 2.1.326 OSC 7501 names no work.
+        let settled_unlisted = |hooks: &[Value], word| settle(hooks, Session::Works, word, None);
         let (prompt, tool) = (event("UserPromptSubmit"), event("PostToolUse"));
         let turn = |end: Value| vec![prompt.clone(), tool.clone(), end];
         let (busy, left, rests) = (Some(State::Busy), Some(State::Background), None);
@@ -1788,6 +1818,60 @@ mod tests {
         // A lost `Stop`.
         assert_eq!(settled(&[prompt.clone(), tool.clone()], Shell, works, &["b1"]), (left.clone(), 1));
         assert_eq!(settled(&[prompt.clone(), tool.clone()], Idle, None, &[]), (rests.clone(), 0));
+        // A lost `Stop` with a subagent or a teammate left: only the transcript tells the end of the turn.
+        let line = |kind: &str, time: &str, reason: &str| {
+            let message = serde_json::json!({"stop_reason": reason, "content": [{"type": "text", "text": "ok"}]});
+            serde_json::json!({"type": kind, "timestamp": time, "message": message}).to_string() + "\n"
+        };
+        let (later, earlier) = ("2099-01-01T00:00:01.000Z", "2020-01-01T00:00:00.000Z");
+        let lost = [prompt.clone(), tool.clone()];
+        let sub = "a1b2c3d4e5f607182";
+        transcript.replace(line("assistant", later, "end_turn"));
+        assert_eq!(settled(&lost, Works, works, &[sub]), (left.clone(), 1));
+        assert_eq!(settled(&lost, Works, works, &["t7k0fh0d1"]), (rests.clone(), 0), "a teammate has its own row");
+        for word in [works, None] {
+            let hooks = [&turn(stop(&[("t1", "teammate")]))[..], &lost].concat();
+            let read = settled_unlisted(&hooks, word);
+            assert_eq!(read, (left.clone(), 0), "nothing names what is left, so it does not look finished");
+        }
+        // The subagent works on, asks, and gets its answer.
+        let mut hooks = lost.to_vec();
+        hooks.push(by_subagent("PostToolUse"));
+        assert_eq!(settled(&hooks, Works, works, &[sub]), (left.clone(), 1));
+        hooks.push(asks());
+        assert!(matches!(settled(&hooks, Session::Other, Some("blocked"), &[sub]).0, Some(State::Waiting { .. })));
+        assert!(matches!(settled(&hooks, Session::Other, None, &[]).0, Some(State::Waiting { .. })));
+        assert_eq!(settled(&hooks, Works, works, &[sub]), (left.clone(), 1));
+        hooks.push(by_subagent("PostToolUse"));
+        assert_eq!(settled(&hooks, Works, works, &[sub]), (left.clone(), 1));
+        // It crashed, so that no `SubagentStop` comes either.
+        for word in [Some("done"), None] {
+            assert_eq!(settled(&lost, Idle, word, &[]), (rests.clone(), 0));
+        }
+        // An API error ended the turn, and `StopFailure` got lost or is not known to this version.
+        let error = line("assistant", later, "stop_sequence").replacen('{', "{\"isApiErrorMessage\":true,", 1);
+        transcript.replace(error);
+        assert_eq!(settled(&lost, Works, works, &[sub]), (left.clone(), 1));
+        // The turn goes on: the end is that of the turn before, a tool runs, a subagent of an older version ended, or
+        // a hook of the user made the agent go on.
+        let end = line("assistant", later, "end_turn");
+        for text in [
+            line("assistant", earlier, "end_turn"),
+            line("assistant", later, "tool_use"),
+            line("assistant", later, "tool_use") + &end.replacen('{', "{\"isSidechain\":true,", 1),
+            end.clone() + &line("user", later, ""),
+        ] {
+            transcript.replace(text);
+            assert_eq!(settled(&lost, Works, works, &[sub]), (busy.clone(), 1));
+            assert_eq!(settled(&lost, Works, None, &[]), (busy.clone(), 0), "without OSC 7501");
+        }
+        // The turn that a teammate's message leads can lose its `Stop` too.
+        let mate = turn(stop(&[("t1", "teammate")]));
+        transcript.replace(message("2099-01-01T00:00:00.000Z") + &line("assistant", later, "tool_use"));
+        assert_eq!(settled(&mate, Works, works, &["t1"]), (busy.clone(), 0));
+        transcript.replace(message("2099-01-01T00:00:00.000Z") + &end);
+        assert_eq!(settled(&mate, Works, works, &["t1"]), (rests.clone(), 0));
+        transcript.take();
         // After the turn it compacts, or a hook of the user makes it go on, also while a command is left.
         assert_eq!(settled(&turn(stop(&[])), Works, works, &[]), (busy.clone(), 0));
         assert_eq!(settled(&turn(stop(&[("b1", "shell")])), Works, works, &["b1"]), (busy, 1));
@@ -1805,6 +1889,71 @@ mod tests {
         hooks.push(reminder);
         assert_eq!(settled(&hooks, Shell, None, &[]), (left, 1));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Turns recorded with Claude Code 2.1.358 and a stand-in for its API, not a user's session: hook events, the status
+    /// of the session file and OSC 7501, each with its time. Compares what the tab shows between them with what it showed
+    /// up to 0.38.0, which took the state from OSC 7501 alone where there is one.
+    #[test]
+    fn recorded_turns_end_although_work_is_left() {
+        use crate::program_status::{Event, Scanner};
+        let (busy, left, rests) = (Some(State::Busy), Some(State::Background), None);
+        let ended = [rests.clone(), left.clone(), rests.clone()];
+        for (name, now, before) in [
+            ("command", &ended[..], &[rests.clone(), busy.clone(), rests.clone()][..]),
+            ("subagent", &ended, &[rests.clone(), busy.clone(), rests.clone()]),
+            // The ring stayed on for as long as the teammate, or the subagent that never answers, was there.
+            ("teammate", std::slice::from_ref(&rests), &[rests.clone(), busy.clone()]),
+            ("esc-with-subagent", &[rests.clone(), left.clone(), busy.clone(), left.clone()], &[rests.clone(), busy.clone()]),
+        ] {
+            let dir = std::env::temp_dir().join(format!("cozzle-hook-replay-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let events = fixtures::json_lines(&format!("claude-code/turns/{name}.jsonl"));
+            let (mut status, mut word) = (None, None);
+            let mut live: Option<Vec<Task>> = None;
+            let (mut shown, mut shown_before) = (Vec::new(), Vec::new());
+            for (i, event) in events.iter().enumerate() {
+                if event["hook"].is_object() {
+                    let mut input = event["hook"].clone();
+                    input["session_id"] = "s-r".into();
+                    apply_hook(&dir, &input, &[82]);
+                }
+                if let Some(file) = event["file"].as_str() {
+                    status = Some(file);
+                }
+                let osc = event["osc"].as_str().map(|body| format!("\x1b]7501;{body}\x07")).unwrap_or_default();
+                for told in Scanner::default().feed(osc.as_bytes()) {
+                    match told {
+                        Event::Status { state, .. } => word = Some(state),
+                        Event::Task { id, is_live: true, .. } => live.get_or_insert_default().push(Task { id, ..Task::default() }),
+                        Event::Task { id, .. } => live.get_or_insert_default().retain(|task| task.id != id),
+                        Event::Query => {}
+                    }
+                }
+                // Events within a second belong together: a poll comes every two.
+                let next = events.get(i + 1).map_or(f64::MAX, |next| next["t"].as_f64().unwrap());
+                if next - event["t"].as_f64().unwrap() < 1. {
+                    continue;
+                }
+                let record = hook_record(&dir, 82).unwrap();
+                let (state, over) = turn_of(&record, || None);
+                let file = status.map(|status| parse(&serde_json::json!({"status": status})));
+                let read = Report {
+                    state: merge(Some(state), file),
+                    session: status.map(Session::of),
+                    over,
+                    tasks: tasks_left(&dir, &record),
+                    ..Report::default()
+                };
+                let word = word.as_deref().unwrap();
+                shown.push(read.settle(Some((word, None)), live.as_deref()).state.unwrap());
+                shown_before.push(from_program_status(word, None).unwrap());
+            }
+            shown.dedup();
+            shown_before.dedup();
+            assert_eq!((&shown[..], &shown_before[..]), (now, before), "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

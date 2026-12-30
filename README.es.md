@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 También puedes descargar el `.dmg` desde [Releases](https://github.com/teamBuzzle/cozzle/releases). La app no está firmada con un Apple Developer ID, así que macOS bloquea el primer inicio, y desde macOS 15 clic derecho → Abrir ya no lo evita. El comando de instalación y Homebrew no tienen este problema porque quitan el atributo de cuarentena de la descarga. Con el `.dmg`, intenta abrir cozzle una vez, luego ve a Ajustes del Sistema → Privacidad y seguridad y haz clic en **Abrir igualmente**, o ejecuta `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 y aarch64; glibc 2.39 o posterior, como Ubuntu 24.04, con WebKitGTK 4.1). El mismo comando instala `cozzle` y `cozzle-cli` en `~/.local/bin` y una entrada de menú en `~/.local/share/applications`. Para actualizar, ejecútalo de nuevo o haz clic en **Actualizar ahora** en la tarjeta de actualización, que reemplaza ambos archivos en su sitio. Para instalarlo para todos los usuarios con tu gestor de paquetes, descarga el `.deb` (Ubuntu 24.04 o posterior, Debian 13) o el `.rpm` (Fedora 44 o posterior) desde [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) y ejecuta `sudo apt install ./cozzle_*.deb` o `sudo dnf install ./cozzle-*.rpm` ([detalles](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
+**Linux** (x86_64 y aarch64; glibc 2.39 o posterior, como Ubuntu 24.04, con WebKitGTK 4.1). El mismo comando instala `cozzle` y `cozzle-cli` en `~/.local/bin` y una entrada de menú en `~/.local/share/applications`. Para actualizar, ejecútalo de nuevo o haz clic en **Actualizar ahora** en la tarjeta de actualización, que reemplaza ambos archivos en su sitio. Para instalarlo para todos los usuarios y actualizarlo con tu gestor de paquetes, añade una vez el repositorio firmado de cozzle ([pasos](docs/wiki/Getting-Started.md#install-with-apt-or-dnf-linux)) y ejecuta `sudo apt install cozzle` (Ubuntu 24.04 o posterior, Debian 13) o `sudo dnf install cozzle` (Fedora 44 o posterior). Su clave de firma es `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B`, válida hasta el 2031-12-26.
 
 **Windows** (x86_64). Descarga `cozzle-v<versión>-windows-x86_64.zip` desde [Releases](https://github.com/teamBuzzle/cozzle/releases), descomprímelo y ejecuta `cozzle.exe`. Los binarios no tienen firma de código, así que SmartScreen puede avisar en el primer inicio (Más información → Ejecutar de todas formas).
 
@@ -79,6 +79,7 @@ Todo se ejecuta en tu equipo. La app cozzle funciona en local, y los agentes que
       <p>Tu agente te muestra a qué se refiere, directamente en la página. Dibuja recuadros, flechas y etiquetas en la pestaña del navegador que estás mirando, así no tienes que adivinar de qué botón habla.</p>
       <ul>
         <li>Sirve para explicar errores, comentar el diseño y hacer revisiones: la marca está sobre el propio elemento, con una explicación de una línea.</li>
+        <li>Responde en la propia marca. Tu agente puede preguntar ahí «¿este botón o el otro?», y tú puedes quitar las marcas que no necesites.</li>
         <li>Las marcas siguen el desplazamiento de la página y nunca bloquean tus clics.</li>
         <li>Se mantienen al recargar o reiniciar, hasta que la pestaña va a otra dirección o el agente las borra.</li>
       </ul>

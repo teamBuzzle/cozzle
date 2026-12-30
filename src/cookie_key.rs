@@ -271,4 +271,33 @@ mod tests {
         assert!(key.open("a", &changed).is_none(), "a changed file");
         assert!(key.open("a", b"").is_none() && key.open("a", b"short").is_none());
     }
+
+    /// RUSTSEC-2026-0724, fixed in zbus 5.19.1: such a message cut the app off from the bus.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_message_with_unknown_header_fields_and_flags_is_read() {
+        use zbus::zvariant::{LE, serialized::{Context, Data}};
+        let signal = zbus::Message::signal("/", "com.example.Test", "Changed").expect("valid names");
+        let mut bytes = signal.endian(LE).build(&()).expect("a message").data().to_vec();
+        let mut end = 16 + u32::from_le_bytes(bytes[12..16].try_into().expect("4 bytes")) as usize;
+        // Each names a file descriptor that did not come with the message: `h`, then `(sah)`, then `a{sv}` with one.
+        let array = b"\x01\0\0\0a\0\0\0\x04\0\0\0\x07\0\0\0";
+        let dict = b"\x10\0\0\0\0\0\0\0\x01\0\0\0a\0\x01h\0\0\0\0\x07\0\0\0";
+        for (signature, value) in [("h", &b"\x07\0\0\0"[..]), ("(sah)", array), ("a{sv}", dict)] {
+            bytes.resize(end.next_multiple_of(8), 0);
+            bytes.extend([200, signature.len() as u8]);
+            bytes.extend(signature.as_bytes());
+            bytes.push(0);
+            let alignment = if signature.starts_with('(') { 8 } else { 4 };
+            bytes.resize(bytes.len().next_multiple_of(alignment), 0);
+            bytes.extend(value);
+            end = bytes.len();
+        }
+        bytes[12..16].copy_from_slice(&((end - 16) as u32).to_le_bytes());
+        bytes.resize(end.next_multiple_of(8), 0);
+        bytes[2] |= 0x80;
+        // SAFETY: a mistake in the bytes only makes reading them fail.
+        let read = unsafe { zbus::Message::from_bytes(Data::new(bytes, Context::new_dbus(LE, 0))) }.expect("it is read");
+        assert_eq!(read.header().member().map(|name| name.as_str()), Some("Changed"));
+    }
 }

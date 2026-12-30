@@ -38,7 +38,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 You can also download the `.dmg` from [Releases](https://github.com/teamBuzzle/cozzle/releases). The app is not signed with an Apple Developer ID, so macOS blocks the first launch, and since macOS 15 right-click → Open no longer gets past it. The install command and Homebrew avoid this because they clear the download quarantine flag. With the `.dmg`, try to open cozzle once, then go to System Settings → Privacy & Security and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/cozzle.app`.
 
-**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place. To install for every user with your package manager instead, download the `.deb` (Ubuntu 24.04 or later, Debian 13) or `.rpm` (Fedora 44 or later) from [Releases](https://github.com/teamBuzzle/cozzle/releases/latest) and run `sudo apt install ./cozzle_*.deb` or `sudo dnf install ./cozzle-*.rpm` ([details](docs/wiki/Getting-Started.md#install-a-deb-or-rpm-linux)).
+**Linux** (x86_64 and aarch64; glibc 2.39 or later, such as Ubuntu 24.04, with WebKitGTK 4.1). The same command puts `cozzle` and `cozzle-cli` in `~/.local/bin` and a menu entry in `~/.local/share/applications`. Run it again to update, or click **Update Now** on the update card, which replaces both files in place. To install for every user and update with your package manager instead, add cozzle's signed repository once ([steps](docs/wiki/Getting-Started.md#install-with-apt-or-dnf-linux)), then run `sudo apt install cozzle` (Ubuntu 24.04 or later, Debian 13) or `sudo dnf install cozzle` (Fedora 44 or later). Its signing key is `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B`, valid until 2031-12-26.
 
 **Windows** (x86_64). Download `cozzle-v<version>-windows-x86_64.zip` from [Releases](https://github.com/teamBuzzle/cozzle/releases), unzip it and run `cozzle.exe`. The binaries are not code-signed, so SmartScreen may warn on first launch (More info → Run anyway).
 
@@ -78,6 +78,7 @@ Everything runs on your computer. The cozzle app runs locally, and the agents yo
       <p>Your agent shows you what it means, right on the page. It draws boxes, arrows and labels in the browser tab you are looking at, so you don't have to guess which button it is talking about.</p>
       <ul>
         <li>Use it for bug reports, design feedback and reviews: the mark sits on the element itself, with a one-line explanation.</li>
+        <li>Answer right at the mark. Your agent can ask "this button or that one?" there, and you can remove any mark you don't need.</li>
         <li>Marks follow the page as you scroll and never block your clicks.</li>
         <li>They stay through a reload or a restart, until the tab goes to another address or the agent clears them.</li>
       </ul>

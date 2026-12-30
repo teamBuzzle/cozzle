@@ -689,6 +689,11 @@ impl CozzleApp {
         self.answer_by_mode(cx);
     }
 
+    /// Whether an unsent message in terminal tab `tab` keeps the prompt of a request from showing.
+    pub(super) fn is_held_by_draft(&self, tab: usize) -> bool {
+        self.asks.iter().any(|a| a.tab == Some(tab) && a.draft == Draft::Unsent)
+    }
+
     /// Reads the terminals of the requests answered with keys for a message the user has not sent
     /// (`agent_ask::held_by_draft`): the answer would be typed into it. Also without a card, since a notification
     /// can still deny.
@@ -1197,7 +1202,9 @@ impl CozzleApp {
                 div()
                     .text_size(px(theme::TEXT_SMALL))
                     .text_color(theme::text_muted())
-                    .child(tr(key)),
+                    .relative()
+                    .child(tr(key))
+                    .children(self.corner_probe(key)),
             );
         }
 
@@ -2687,8 +2694,19 @@ mod ui_tests {
         assert!(!card_shown(&app, cx, seq));
         app.act(cx, move |a, _, cx| a.deny_from_notification(seq, cx));
         assert!(rx.try_recv().is_err() && card_shown(&app, cx, seq), "the card says why it was not denied");
+        test_ui::settle(cx, app.window);
+        let says = |cx: &mut TestAppContext| {
+            app.read(cx, |a, _| a.corner_probes.borrow().iter().any(|(name, _)| name == "app.ask.unsent_message"))
+        };
+        let held_by = |cx: &mut TestAppContext| {
+            app.command(cx, Some(tab), &["tab", "status", "self"]).expect("a status").get("held_by").cloned()
+        };
+        assert!(says(cx));
+        assert_eq!(held_by(cx), Some("unsent_message".into()));
         test_ui::shell_says(tab, "\x1b[H\x1b[2J");
         read_until(&app, cx, Draft::None);
+        test_ui::settle(cx, app.window);
+        assert!(!says(cx) && held_by(cx).is_none());
         app.act(cx, move |a, _, cx| a.deny_from_notification(seq, cx));
         test_ui::wait_until(cx, app.window, |_| typed(tab).contains('\x1b'));
     }

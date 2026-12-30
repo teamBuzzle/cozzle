@@ -126,6 +126,7 @@ cozzle tab rename <id> <이름>           # 이름을 비우면 원래 이름으
   | `agent` | Claude Code, Codex 등 아는 에이전트 |
   | `agent_state` | 에이전트가 알린 상태: working, blocked, idle…. 차례가 끝난 뒤에도 명령이나 서브에이전트가 돌면 `background` |
   | `input` | `allowed`, `ask`, `blocked`(조직 정책이 막음), `waiting`(에이전트가 사용자의 답을 기다림) |
+  | `held_by` | 터미널에 요청이 뜨지 못하는 까닭. 그럴 때만 있어요. `unsent_message`면 입력칸에 보내지 않은 글이 있어요. 글을 보내거나 지우면 요청이 떠요 |
   | `input_method` | macOS의 터미널 탭만. 키를 받는 뷰, 고른 입력 소스, 입력 소스를 막는 제한 |
 
 - 편집 탭: `tab read`는 저장하지 않은 편집까지 담아 `{ file, dirty, text }`를 줘요. `tab reload`와 `tab close`는 저장하지 않은 편집이 있으면 거절해요(사라지기 때문이에요). 파일을 줄에 맞춰 열려면 `cozzle open <파일> --line N`.
@@ -482,7 +483,8 @@ cozzle browser draw highlight <ref|css> [--label 글자]
 cozzle browser draw rect|ellipse|highlight|box <x> <y> <w> <h> [--label 글자]
 cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label 글자]
 cozzle browser draw text <x> <y> <글자>
-cozzle browser draw clear
+cozzle browser draw clear [<mark>]   # 표시 모두, 또는 그 번호의 표시 하나
+cozzle browser draw <모양 …> --ask "<질문>" [--choices "A|B|C"] [--timeout 600000]
   공통: --color '#FF2D55'   좌표는 문서 기준 CSS 픽셀
 ```
 
@@ -492,7 +494,26 @@ cozzle browser draw clear
 
 그림은 그린 탭에만 있어요. 보고 있지 않은 탭(`--tab`)에 그린 그림은 그 탭을 열 때 나타나요. 다른 탭 위에는 보이지 않아요.
 
-그림은 탭에 남아요. 새로 고침하거나 같은 주소로 돌아오거나 cozzle을 닫았다 다시 열면 페이지가 뜬 뒤 다시 그려요. 요소에 그린 그림은 CSS 경로로 요소를 다시 찾아요. 요소가 없으면 그 요소가 있던 자리에 그려요. 다른 주소로 가거나 `draw clear`를 하면 지워져요.
+그림을 그리면 `mark`를 답해요. 탭 안에서 그 표시의 번호예요. 사용자가 표시를 지우면 에이전트의 다음 `cozzle browser` 답에 `removedMarks`가 들어가요. 지운 표시마다 `mark`와 `label`이 있어요. `eval`과 `call`의 값에는 넣지 않아요. 그때는 다음 명령에서 알려요. 한 페이지에 표시를 100개까지 그릴 수 있어요. 글자는 표시마다 200자까지예요.
+
+`--ask`를 쓰면 사용자가 표시 옆에서 답해요([브라우저](Browser-ko.md#표시에-달린-질문에-답하기)). 명령은 기본 10분까지 기다려요. `browser ask`처럼 cozzle을 다시 켜도 이어서 기다려요.
+
+| `result` | 뜻 | 종료 코드 |
+|---|---|---|
+| `answered` | `answer`에 글이나 고른 답이 있어요. `choice`는 1부터 센 번호예요 | 0 |
+| `cancelled` | 사용자가 **취소**나 `Esc`를 눌렀어요 | 1 |
+| `removed` | 사용자가 표시를 지웠어요 | 1 |
+| `left` | 페이지가 이동했거나 새로 고쳐졌거나 닫혔어요 | 1 |
+| `cleared` | `draw clear`로 끝났어요 | 1 |
+| `timeout` | 시간 안에 답이 없었어요 | 2 |
+
+- 질문은 200자까지예요. `--choices`는 서로 다른 답 2~6개를 받아요. 답마다 40자까지예요. 사용자의 답은 500자까지예요.
+- 탭마다 질문은 한 번에 하나예요. 두 번째 질문은 실패해요.
+- `--ask`는 `--label`이나 `draw text`와 함께 쓸 수 없어요. 질문이 표시의 글자예요.
+- 비밀번호, 인증 코드, 키, 카드 번호를 묻는 것으로 보이는 질문은 거절해요.
+- 답은 허락이 아니에요. 사용자에게 묻는 명령은 그대로 물어요.
+
+질문이 없는 그림은 탭에 남아요. 새로 고침하거나 같은 주소로 돌아오거나 cozzle을 닫았다 다시 열면 페이지가 뜬 뒤 다시 그려요. 요소에 그린 그림은 CSS 경로로 요소를 다시 찾아요. 요소가 없으면 그 요소가 있던 자리에 그려요. 다른 주소로 가거나 `draw clear`를 하면 지워져요.
 
 ### 개발자 도구
 

@@ -1,0 +1,21 @@
+{"t": 0.15, "hook": {"hook_event_name": "SessionStart", "source": "startup"}}
+{"t": 0.18, "file": "idle"}
+{"t": 0.18, "osc": "state=idle:app=claude-code"}
+{"t": 1.68, "osc": "state=working:app=claude-code"}
+{"t": 1.7, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 1.73, "file": "busy"}
+{"t": 2.05, "osc": "state=working:app=claude-code"}
+{"t": 2.07, "hook": {"hook_event_name": "PreToolUse", "tool_name": "Agent"}}
+{"t": 2.07, "osc": "state=working:app=claude-code:id=aee1680da625d4d30:title=V2FpdCBhIGJpdA=="}
+{"t": 2.08, "hook": {"hook_event_name": "SubagentStart", "agent_id": "aee1680da625d4d30"}}
+{"t": 2.09, "hook": {"hook_event_name": "PostToolUse", "tool_name": "Agent"}}
+{"t": 2.42, "hook": {"hook_event_name": "PreToolUse", "agent_id": "aee1680da625d4d30", "tool_name": "Bash"}}
+{"t": 2.42, "hook": {"hook_event_name": "Stop", "background_tasks": [{"id": "aee1680da625d4d30", "type": "subagent", "status": "running", "description": "Wait a bit", "agent_type": "general-purpose"}]}}
+{"t": 2.42, "osc": "state=working:app=claude-code"}
+{"t": 14.47, "hook": {"hook_event_name": "PostToolUse", "agent_id": "aee1680da625d4d30", "tool_name": "Bash"}}
+{"t": 14.8, "hook": {"hook_event_name": "SubagentStop", "agent_id": "aee1680da625d4d30", "background_tasks": [{"id": "aee1680da625d4d30", "type": "subagent", "status": "running", "description": "Wait a bit", "agent_type": "general-purpose"}]}}
+{"t": 14.81, "osc": "state=clear:id=aee1680da625d4d30"}
+{"t": 14.83, "hook": {"hook_event_name": "UserPromptSubmit"}}
+{"t": 15.16, "hook": {"hook_event_name": "Stop"}}
+{"t": 15.16, "osc": "state=done:app=claude-code"}
+{"t": 15.19, "file": "idle"}

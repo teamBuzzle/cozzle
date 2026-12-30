@@ -66,7 +66,7 @@ Subcommands such as `claude mcp list`, `claude update`, `codex login`, `--versio
 
 The short note (three sentences) says that the `cozzle` command controls the app, that web pages go through `cozzle browser`, and to read the cozzle skill or `cozzle guide` first. Your own `--append-system-prompt` and `--plugin-dir` are kept and added to it.
 
-The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, and the agent status hooks (`hooks/hooks.json`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
+The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, the agent status hooks (`hooks/hooks.json`), and the module that [opens a subagent](#type-to-a-subagent) (`hooks/open-subagent.js`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
 
 The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md) in the repository. Print it in a terminal with `cozzle guide`. Its main rules:[^agent-guide]
 
@@ -100,7 +100,7 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 - A finish mark written before the log's last turn belongs to an earlier run of the same subagent; when it gets more work, it is working again. A Codex sub-agent likewise works again when a new turn starts.
 - Click the list header to collapse or expand the list. The header shows the count and how many are working.
-- Click a running Claude Code subagent to go to it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
+- Click a running Claude Code subagent to open it in its agent's terminal, where you can [type to it](#type-to-a-subagent).
 - Click any other row to show its log or its tmux pane beside its lead's pane. The first one opens to the right of the lead; when another subagent or teammate of the same lead is already in a pane, the next one stacks below it. Clicking a row whose tab is already shown goes to that pane.
 - Right-click a row for **View Log**, or **Close Log Tab** when its tab is open.
 
@@ -108,28 +108,36 @@ Subagents that Claude Code starts with its Agent (Task) tool, sub-agents that Co
 
 While a Claude Code subagent works, you can open its conversation in the terminal of the agent that started it and send it messages.
 
-1. Click the subagent's row in the sidebar. cozzle goes to the agent's terminal and selects the subagent in the list below the message box.
-2. Press Enter to open it. Its name appears above the message box.
-3. Type your message and press Enter. It goes to this subagent.
-4. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
+1. Click the subagent's row in the sidebar. It opens in the agent's terminal, and its name appears above the message box.
+2. Type your message and press Enter. It goes to this subagent.
+3. To go back, press ↑ or ↓ until **main** is selected in the list, then press Enter.
 
-cozzle presses only the arrow keys. It leaves Enter to you in every session: a permission request or a question could appear at that moment, and a late Enter would answer it.
+A click also opens a subagent that another subagent started, one that is not in the visible part of the list, and one of two with the same name.
 
-cozzle reads the screen before each key and stops when it isn't sure. One line then says what to do:
+If it can't open in the terminal, its live [log](#subagent-view) opens beside the terminal instead. A line says what to do:
 
 | Line | Why | What to do |
 |---|---|---|
-| **Press Enter to open it** | The subagent is selected. For one that another subagent started, its parent is | Press Enter. After opening a parent, click the row again |
-| **Send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
-| **Answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
-| **A request just came up. Check the selected answer before you press Enter** | A request appeared at the same moment as cozzle's ↓, which can move the selected answer. cozzle moves it back when it can | Check the selected line, then answer |
-| **Pick it with ↓ below the message box, then press Enter** | Two subagents have the same name, the list changed, or you pressed a key meanwhile | Press ↓ until the subagent is selected, then press Enter |
+| **Here's its log. To type to it, send or clear your message, then click again** | Your unsent text would go to the subagent with the next Enter | Send or delete the text, then click the row again |
+| **Here's its log. To type to it, answer the request first, then click again** | A permission request or a question waits for you | Answer it, then click the row again |
+| **It didn't open in the terminal, so here's its log. To type to it, pick it with ↓ below the message box, then press Enter** | One of the cases below | Press ↓ until the subagent is selected, then press Enter |
+
+The last line shows in these cases:
+
+- Claude Code is older than 2.1.333.
+- The session runs without cozzle's plugin: you started it before you updated cozzle, with `command claude`, or in a container.
+- Mods are turned off in Claude Code (`disableAllHooks`, `--safe-mode` or your organization's settings).
+- Another subagent is open or a row of the list is selected, and the session has an [artifact](https://code.claude.com/docs/en/artifacts) or you move a cursor through the conversation (`Shift+Left`).
+- Your `keybindings.json` uses Ctrl+^ or Ctrl+], the keys cozzle opens it with.
+- You pressed a key in the terminal right after the click, or Claude Code didn't answer. cozzle tries for up to three seconds.
+
+cozzle presses only Ctrl+^ and Ctrl+], never an arrow key or Enter. In a permission request or a question these two keys do nothing, so a click never answers one. If another plugin has a button for Ctrl+] (`app:openArtifact`), Claude Code may press that one.
 
 - In the list, `x` stops the selected subagent. While a subagent is open, Esc can stop it too.
-- Click another row while cozzle is still on its way, and it goes to that one instead.
-- For about a second, `cozzle tab send` can't type into that terminal.
-- A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead. So does one that Claude Code doesn't list.
-- Checked with Claude Code 2.1.295 to 2.1.358.[^subagents]
+- Click another row right after the first, and the last one opens.
+- For up to a few seconds, `cozzle tab send` can't type into that terminal.
+- A finished subagent, one of a workflow, and one of Codex or another agent show their [log](#subagent-view) instead.
+- Checked with Claude Code 2.1.295 to 2.1.358. Opening with one click was checked with 2.1.339 and 2.1.358.[^subagents]
 
 ### Subagent view
 
@@ -320,7 +328,7 @@ On macOS and Linux, cozzle allows an `rm` or `rmdir` command at once when every 
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it. For any other removal, you get the card:
+Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it, unless they could hide a second removal: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine. For any other removal, you get the card:
 
 | Command | What happens |
 |---|---|
@@ -407,7 +415,9 @@ Claude Code calls itself working for as long as something runs in the background
 
 A tab that shows a background session has the same marks. `claude attach` only passes on the screen of the session, so cozzle reads the hooks and the session file of the process that runs it.
 
-In an [agent container](Agent-Containers.md) cozzle doesn't learn what is left after a turn, so there is no clock and there are no rows, and `Esc` shows only with the next event.
+If the `Stop` hook gets lost, the end of the session log still tells that the turn is over. When nothing names what is left then, you see the gray clock without names.
+
+In an [agent container](Agent-Containers.md) cozzle knows only what the hooks tell. The clock and the rows come from the last `Stop` hook. Work you stop with `/tasks` stays listed until the next turn, and `Esc` or a lost `Stop` hook shows only with the next event.
 
 Claude Code 2.1.295 and later report their state with a terminal sequence (OSC 7501) to terminals that answer its query. The cozzle terminal host answers it, so this state comes first when it is there. Otherwise cozzle uses hooks: the cozzle plugin (or, when the plugin cannot be written, the same `--settings` that sets the [status line](#usage-and-context-display)) adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop` and `PermissionRequest`, and in the plugin also for `Interrupt` (Claude Code 2.1.335 and later; older versions skip it) and `StopFailure` (an API error ended the turn). Claude Code runs these together with your own hooks. Except for answers to permission requests from a background subagent, the hook prints nothing and always succeeds, so it never changes what Claude Code does. The hook state comes before `<config folder>/sessions/<pid>.json`, which stays busy while teammates are alive, with two exceptions: a turn stopped with `Esc` sends no hook before 2.1.335, so a session file that turns idle ends it (cozzle also checks whether the last turn in the session log is an interruption), and a session file that turns busy after a question means you answered in the terminal. `shell` in the session file (only background commands left) means that the turn is over. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]
 

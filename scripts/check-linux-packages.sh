@@ -11,7 +11,8 @@
 #    over HTTP on a private Docker network.
 # 4. On each distribution image: adds the repository the way the user docs say, installs cozzle
 #    with hard dependencies only, runs it, compares the installed files, upgrades to 99.0.0,
-#    removes it, and checks that an index signed by another key is refused.
+#    removes it, and checks that an index signed by another key is refused, and so is one that was
+#    changed after it was signed.
 # A container has no display, so this cannot check that the window opens; it checks that the
 # executables load all their libraries and that the CLI runs.
 # Needs docker. Everything it starts is named cozzle-pkgcheck-<pid>-* and removed on exit.
@@ -146,8 +147,9 @@ cat "$work/rpmlint.out" >> "$log"
 pass "rpmlint: $(tail -n 1 "$work/rpmlint.out" | sed 's/;.*//; s/^ *//')"
 
 # Two throwaway keys: the repository key (with a passphrase, as in production) and a stranger's.
-# Three sites: `one` holds the real version, `two` adds 99.0.0, `bad` is signed by the stranger
-# but still offers the real public key, like a tampered mirror.
+# Four sites: `one` holds the real version, `two` adds 99.0.0, `bad` is signed by the stranger
+# but still offers the real public key, like a tampered mirror. `changed` keeps the real signatures,
+# but its apt package lists and its repomd.xml were changed after signing, at the same size.
 builder <<EOF || fail "could not build the test repositories"
 umask 077
 mkdir /root/key /root/stranger
@@ -165,6 +167,12 @@ GNUPGHOME=/root/key COZZLE_SIGNING_FPR=\$(fpr /root/key) COZZLE_SIGNING_PASSPHRA
   /src/scripts/package-repo.sh /work/both /work/two
 GNUPGHOME=/root/stranger COZZLE_SIGNING_FPR=\$(fpr /root/stranger) /src/scripts/package-repo.sh /work/pkg /work/bad
 cp /work/one/cozzle.asc /work/bad/cozzle.asc
+cp -a /work/one /work/changed
+find /work/changed/apt/dists -type f -path '*/binary-*' > /root/lists
+[ -s /root/lists ]
+while read -r list; do printf tampered | dd of="\$list" bs=1 seek=64 conv=notrunc status=none; done < /root/lists
+sed -i 's/<revision>./<revision>x/' /work/changed/rpm/repodata/repomd.xml
+! cmp -s /work/one/rpm/repodata/repomd.xml /work/changed/rpm/repodata/repomd.xml || exit 1
 ln -s one /work/www
 EOF
 docker exec -d "$id-repo" python3 -m http.server 80 --directory /work/www
@@ -249,13 +257,19 @@ EOF
 apt-get purge -y -q cozzle
 EOF
   check_gone "dpkg-query -W -f '\${Status}' cozzle 2>/dev/null | grep 'ok installed' || true"
-  serve bad
-  refused=$(ask "rm -rf /var/lib/apt/lists/*; apt-get update 2>&1 | grep -m1 -E 'NO_PUBKEY|not signed|BADSIG|Missing key' || true")
-  [ -n "$refused" ] || fail "$image: apt accepted an index signed by another key"
-  ask "apt-get install -y --no-install-recommends cozzle >/dev/null 2>&1 || true" > /dev/null
-  [ -z "$(ask "dpkg-query -W -f '\${Status}' cozzle 2>/dev/null | grep 'ok installed' || true")" ] || fail "$image: apt installed from the badly signed repository"
-  pass "$image: index signed by another key is refused -> $refused"
+  refused_by_apt bad "index signed by another key" 'NO_PUBKEY|not signed|BADSIG|Missing key'
+  # With the address, because a mirror of the distribution in the middle of a sync gives the same error.
+  refused_by_apt changed "package list changed after signing" 'http://repo/.*(Hash Sum mismatch|unexpected size)'
   docker rm -f "$box" >> "$log"
+}
+
+refused_by_apt() { # <site> <what is wrong with it> <what apt says>
+  serve "$1"
+  refused=$(ask "rm -rf /var/lib/apt/lists/*; apt-get update 2>&1 | grep -m1 -E '$3' || true")
+  [ -n "$refused" ] || fail "$image: apt did not refuse: $2"
+  ask "apt-get install -y --no-install-recommends cozzle >/dev/null 2>&1 || true" > /dev/null
+  [ -z "$(ask "dpkg-query -W -f '\${Status}' cozzle 2>/dev/null | grep 'ok installed' || true")" ] || fail "$image: apt installed cozzle: $2"
+  pass "$image: $2 is refused -> $refused"
 }
 
 check_dnf() {
@@ -285,7 +299,13 @@ EOF
 dnf -y remove cozzle
 EOF
   check_gone "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true"
-  serve bad
+  refused_by_dnf bad "index signed by another key"
+  refused_by_dnf changed "index changed after signing"
+  docker rm -f "$box" >> "$log"
+}
+
+refused_by_dnf() { # <site> <what is wrong with it>
+  serve "$1"
   # A slow Fedora mirror can end a try before dnf gets to our index, so no refusal means another try.
   refused=
   for _ in 1 2 3; do
@@ -294,10 +314,9 @@ EOF
     [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || break
     echo "RETRY: $image: dnf ended before it refused the index"
   done
-  [ -n "$refused" ] || fail "$image: dnf did not refuse an index signed by another key"
-  [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || fail "$image: dnf installed from the badly signed repository"
-  pass "$image: index signed by another key is refused -> $refused"
-  docker rm -f "$box" >> "$log"
+  [ -n "$refused" ] || fail "$image: dnf did not refuse: $2"
+  [ -z "$(ask "rpm -q cozzle 2>/dev/null | grep '^cozzle-' || true")" ] || fail "$image: dnf installed cozzle: $2"
+  pass "$image: $2 is refused -> $refused"
 }
 
 for image in $APT_IMAGES; do check_apt "$image"; done

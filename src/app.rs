@@ -133,7 +133,7 @@ mod term_scroll;
 #[path = "terminal_ime.rs"]
 mod terminal_ime;
 #[path = "image_path.rs"]
-mod image_path;
+pub(crate) mod image_path;
 #[path = "term_image.rs"]
 mod term_image;
 #[path = "lsp_view.rs"]
@@ -336,6 +336,8 @@ pub struct CozzleApp {
     pages: Vec<WeakEntity<Browser>>,
     /// Browser tabs where an agent waits for the user to act (`cozzle browser ask`), by tab id.
     browser_asks: std::collections::HashMap<usize, browser_ask_view::BrowserAsk>,
+    /// The question on a mark (`cozzle browser draw --ask`), by browser tab id.
+    mark_asks: std::collections::HashMap<usize, String>,
     /// cozzle 훅이 상태를 알리는 탭. 이 탭의 터미널 알림은 훅과 같은 일이라 버린다.
     hooked_tabs: std::collections::HashSet<usize>,
     /// 탭마다 마지막으로 본 끝난 차례(`Stop` 훅이 적은 때). 같은 차례를 두 번 알리지 않는다.
@@ -508,6 +510,8 @@ pub struct CozzleApp {
     git_poll: crate::git_watch::Poll<(PathBuf, Panel)>,
     /// The workspace `git_poll` follows the changes of.
     git_watched: Option<PathBuf>,
+    /// Whether any part of the window can be seen, as far as the system tells (`WindowVisibility`).
+    is_window_seen: bool,
     /// 끝내는 중. 셸이 끝나도 탭을 닫지 않아 저장 세션에 남는다.
     quitting: bool,
     /// 저장하지 않은 편집 탭이나 프로그램이 도는 터미널을 닫으려 할 때 띄울 확인 창.
@@ -908,6 +912,7 @@ impl CozzleApp {
             browser_failed: Default::default(),
             pages: Vec::new(),
             browser_asks: Default::default(),
+            mark_asks: Default::default(),
             hooked_tabs: Default::default(),
             turns_seen: Default::default(),
             busy_reported: Default::default(),
@@ -1004,6 +1009,7 @@ impl CozzleApp {
             policy_reading: false,
             git_poll: Default::default(),
             git_watched: None,
+            is_window_seen: window.is_visible(),
             quitting: false,
             close_prompt: None,
             close_asks: 0,
@@ -1028,6 +1034,11 @@ impl CozzleApp {
             updater,
         };
         Self::watch_hint_keys(window, cx);
+        cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            this.is_window_seen = visibility.is_visible();
+            this.refresh_git_if_due(cx);
+        })
+        .detach();
         let mut app = app;
         app.settings = app.settings_for(usize::MAX);
         app
@@ -1233,7 +1244,7 @@ impl CozzleApp {
                 }
                 this.refresh_remote_on_focus(window, cx);
                 this.git_poll.changed();
-                this.refresh_git_if_due(window, cx);
+                this.refresh_git_if_due(cx);
                 this.github_stale(None, false);
             }
             // 창이 돌아오면 보이는 탭의 알림·대기 테두리를 본 것으로 칠하게 다시 그린다.
@@ -1288,7 +1299,7 @@ impl CozzleApp {
             loop {
                 let alive = this.update_in(cx, |this, window, cx| {
                     this.follow_vault_lock(cx);
-                    this.refresh_git_if_due(window, cx);
+                    this.refresh_git_if_due(cx);
                     this.reload_settings(cx);
                     this.github_tick(cx);
                     this.run_issue_queue(window, cx);
@@ -1425,23 +1436,35 @@ impl CozzleApp {
         .detach();
     }
 
-    /// Reads the Git status for the panel in view when something changed (`git_watch`). Runs no Git while nobody can
-    /// see it.
-    fn refresh_git_if_due(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Whether the user can see a panel with the Git status. No Git runs for the panels otherwise. The next look at
+    /// them then reads at once, because what was asked for or changed meanwhile was not read.
+    fn check_git_shown(&mut self) -> bool {
+        let has_git = matches!(self.panel, Panel::Files | Panel::SourceControl);
+        let is_shown = has_git && !self.inspector_hidden && self.is_window_seen;
+        if !is_shown {
+            self.git_poll.is_due(None, std::time::Instant::now());
+            if let Some(ws) = self.workspaces.get_mut(self.active_workspace) {
+                ws.remote_files.polled = None;
+            }
+        }
+        is_shown
+    }
+
+    /// Reads the Git status for the panel in view when something changed (`git_watch`).
+    fn refresh_git_if_due(&mut self, cx: &mut Context<Self>) {
+        if !self.check_git_shown() {
+            return;
+        }
         let Some(ws) = self.workspaces.get(self.active_workspace) else {
             return;
         };
-        let has_git = matches!(self.panel, Panel::Files | Panel::SourceControl);
-        let is_shown = has_git && !self.inspector_hidden && crate::git_watch::is_in_view(window);
         let is_due = if ws.remote.is_some() {
             // Read over the network, so less often.
-            is_shown && self.remote_poll_due()
+            self.remote_poll_due()
         } else {
             let (root, panel) = (ws.root.clone(), self.panel);
-            if is_shown {
-                self.watch_git(&root, cx);
-            }
-            self.git_poll.is_due(is_shown.then_some((root, panel)), std::time::Instant::now())
+            self.watch_git(&root, cx);
+            self.git_poll.is_due(Some((root, panel)), std::time::Instant::now())
         };
         if is_due {
             self.refresh_marks(cx);
@@ -1464,7 +1487,7 @@ impl CozzleApp {
             let is_followed = this.update(cx, |this, _| {
                 let is_current = this.git_watched.as_ref() == Some(&root);
                 if is_current {
-                    this.git_poll.follow(dirs, move |dirs| drop(tx.try_send(dirs)));
+                    this.git_poll.follow(dirs, move |paths| drop(tx.try_send(paths)));
                 }
                 is_current
             });
@@ -1472,13 +1495,13 @@ impl CozzleApp {
                 return;
             }
             // Ends when another workspace is followed: that drops the sender.
-            while let Ok(dirs) = changes.recv().await {
+            while let Ok(paths) = changes.recv().await {
                 let noted = this.update(cx, |this, _| {
                     let Some(w) = this.ws_index(&root) else { return };
                     let marks = &this.workspaces[w].marks;
                     let is_ignored =
-                        |dir: &Path| dir.strip_prefix(&real).is_ok_and(|rel| marks.is_ignored(&root.join(rel)));
-                    if dirs.iter().any(|dir| crate::git_watch::matters(dir) && !is_ignored(dir)) {
+                        |path: &Path| path.strip_prefix(&real).is_ok_and(|rel| marks.is_ignored(&root.join(rel)));
+                    if paths.iter().any(|path| crate::git_watch::matters(path) && !is_ignored(path)) {
                         this.git_poll.changed();
                     }
                 });
@@ -1495,9 +1518,12 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::Files || remote_view::waits_for_unlock(ws) {
+        if self.panel != Panel::Files || remote_view::waits_for_unlock(ws) || !self.check_git_shown() {
             return;
         }
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
         if ws.remote.is_some() {
             self.refresh_remote_files(cx);
         }
@@ -1982,9 +2008,12 @@ impl CozzleApp {
         let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
             return;
         };
-        if self.panel != Panel::SourceControl || remote_view::waits_for_unlock(ws) {
+        if self.panel != Panel::SourceControl || remote_view::waits_for_unlock(ws) || !self.check_git_shown() {
             return;
         }
+        let Some(ws) = self.workspaces.get_mut(self.active_workspace) else {
+            return;
+        };
         if ws.repos_busy {
             self.git_poll.changed();
             return;
@@ -2282,6 +2311,7 @@ impl CozzleApp {
                 }
                 if let Some(w) = shown_root.and_then(|root| this.ws_index(&root)) {
                     this.workspaces[w].repos_stale = true;
+                    this.git_poll.changed();
                 }
                 cx.notify();
             })
@@ -5032,6 +5062,7 @@ impl CozzleApp {
             media.update(cx, |media, cx| media.reload(cx));
         }
         self.workspaces[w].repos_stale = true;
+        self.git_poll.changed();
         Ok(None)
     }
 
@@ -6185,7 +6216,7 @@ impl CozzleApp {
 
 /// gpui의 deferred 그림(메뉴·팔레트)이 운영체제 웹뷰 위에 그려지는지. gpui-webview가 창 합성을
 /// 쓰는 경우(gpui-fast, macOS·Linux)다.
-const OVERLAYS_ABOVE_PAGE: bool =
+pub(crate) const OVERLAYS_ABOVE_PAGE: bool =
     gpui_kit::GPUI_FAST && cfg!(any(target_os = "macos", target_os = "linux"));
 
 impl Render for CozzleApp {
@@ -6207,6 +6238,10 @@ impl Render for CozzleApp {
         self.ensure_graph(cx);
         self.ensure_files(window, cx);
         self.watch_graphs(cx);
+        // A panel that just came into view reads now, not at the next tick. A server is asked only by the timer.
+        if self.workspaces.get(self.active_workspace).is_some_and(|ws| ws.remote.is_none()) {
+            self.refresh_git_if_due(cx);
+        }
         self.prepare_source_control(window, cx);
         self.prepare_rules_inputs(window, cx);
         self.ensure_browser(window, cx);
@@ -7202,18 +7237,19 @@ fn tab_id_tip(
     dirty: bool,
     cache_end: Option<u64>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
-    let text = match dirty {
-        true => format!("{label} · {} · {id_tip}", tr("app.tab.unsaved")),
-        false => format!("{label} · {id_tip}"),
-    };
+    let label = label.to_owned();
     move |_, cx| {
-        let text = match is_past(cache_end) {
-            true => format!("{text} · {}", tr("app.tab.cache_cold")),
-            false => text.clone(),
-        };
+        let text = tab_tip_text(&label, id, dirty, is_past(cache_end));
         cx.new(|_| Tip(text.into())).into()
     }
+}
+
+fn tab_tip_text(label: &str, id: usize, dirty: bool, is_cold: bool) -> String {
+    let id_tip = tr_args("app.tab.id_tip", &[("id", &id)]);
+    let unsaved = dirty.then(|| tr("app.tab.unsaved"));
+    let cold = is_cold.then(|| tr("app.tab.cache_cold"));
+    let parts = [Some(label), unsaved, Some(&id_tip), cold];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// Whether `at` (unix seconds) is known and over.

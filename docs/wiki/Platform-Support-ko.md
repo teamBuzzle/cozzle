@@ -31,7 +31,7 @@ CI는 macOS·Linux(x86_64)·Windows(x86_64)에서 cozzle을 빌드한 뒤 테스
 |---|---|---|---|---|
 | 터미널, 에이전트, Git, 파일, 편집기, 찾기, 브라우저 탭, 에이전트 브라우저 명령 | ✓ | ✓ | ✓ | |
 | 관리 정책과 감사 기록 | ✓ | ✓ | ✓ | 구성 프로필, `/etc/cozzle/policy.json`(root 소유), `HKLM\Software\Policies\Buzzle\cozzle` |
-| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를, `.deb`·`.rpm`으로 설치했으면 릴리스 페이지를 열어요 |
+| **지금 업데이트**(서명된 체크섬과 버전 확인) | ✓ | ✓ | ✓ | 앱이나 실행 파일 둘을 바꿔요.[^install] cozzle이 쓸 수 없는 폴더면 내려받기를 열어요. `.deb`·`.rpm`으로 설치했으면 터미널 탭에서 `apt`나 `dnf`를 실행해요. cozzle 저장소를 추가하지 않았으면 릴리스 페이지를 열어요 |
 | 로그인 정보 저장 | ✓ | ✓ | ✓ | macOS는 키체인, 그 밖에는 암호화한 보관함을 써요. 그곳의 비밀번호 저장소는 내가 실행한 어떤 프로그램이든 읽을 수 있기 때문이에요. [보안과 개인정보](Security-and-Privacy-ko.md#linux와-windows의-로그인-정보)를 보세요[^vault] |
 | 사이드바의 Claude Code 백그라운드 세션 | ✓ | ✓ | ✗ | Windows에서는 터미널 앞에 어떤 프로그램이 있는지 cozzle이 볼 수 없어요. [AI 에이전트](AI-Agents-ko.md#백그라운드-세션-보기)를 보세요 |
 | 권한 확인 없이 도는 에이전트는 바로 허용 | ✓ | ✓ | 일부 | Windows에서는 Claude Code의 `cozzle` 명령과, 요청이 cozzle에 온 백그라운드 서브 에이전트만 돼요. [AI 에이전트](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기)를 보세요 |
@@ -63,7 +63,7 @@ CI는 macOS·Linux(x86_64)·Windows(x86_64)에서 cozzle을 빌드한 뒤 테스
 ## 필요한 것
 
 - macOS: 12 이상. 브라우저 별도 세션은 macOS 14, 브라우저 확장은 macOS 15.4부터 돼요.
-- Linux: glibc 2.39 이상과 WebKitGTK 4.1. WebKitGTK가 없으면 앱이 켜지지 않아요. 설치 스크립트가 먼저 확인해요. `.deb`는 Ubuntu 24.04·26.04와 Debian 13에서, `.rpm`은 Fedora 44·45에서 시험해요. [시작하기](Getting-Started-ko.md#deb-rpm으로-설치하기-linux)를 보세요.
+- Linux: glibc 2.39 이상과 WebKitGTK 4.1. WebKitGTK가 없으면 앱이 켜지지 않아요. 설치 스크립트가 먼저 확인해요. `.deb`는 Ubuntu 24.04·26.04와 Debian 13에서, `.rpm`은 Fedora 44·45에서 시험해요. [시작하기](Getting-Started-ko.md#apt-dnf로-설치하기-linux)를 보세요.
 - 에이전트 통합에는 zsh, bash, sh 중 하나가 필요해요.
 
 [^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)

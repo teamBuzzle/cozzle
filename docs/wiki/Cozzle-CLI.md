@@ -105,7 +105,7 @@ Terminal tabs:
 - `--keys` names: `enter`, `tab`, `esc`, `backspace`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`, `ctrl-a` to `ctrl-z` (`ctrl+c` works too). An unknown name fails and nothing is sent.
 - `tab run`, `tab send` and `tab clear` fail when the tab's terminal isn't running. Nothing is typed then.
 - `tab read` prints the last `--lines` lines of the screen. `--scrollback` also reads lines above the screen (the tab scrolls up and back). `--until <regex>` waits until the screen matches (checked every 0.2 s, up to `--timeout` ms, default 10000, at most 600000) and then prints; on timeout it fails with the screen in the message. Use `(?m)^…$` to match a whole line. A tab out of view is read at its end, also when you left it scrolled up; a tab in view is read as you see it.
-- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…; `background` when its turn is over but commands or subagents still run), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). A finished program closes its tab, so there is no exit code to read. On macOS a terminal also has `input_method`: which view gets the keys, the selected input source and what limits it.
+- `tab status` adds to the tab fields: `program` (the command running in front of the shell, null at the prompt), `agent` (Claude Code, Codex and the other known agents), `agent_state` (the state the agent reports: working, blocked, idle…; `background` when its turn is over but commands or subagents still run), and `input`: `allowed`, `ask`, `blocked` (your organization turned it off) or `waiting` (the agent there waits for your answer). `held_by` is there only while something keeps a request from showing in the terminal: `unsent_message` means that the agent's input box has text you haven't sent. Send or clear it, and the request shows. A finished program closes its tab, so there is no exit code to read. On macOS a terminal also has `input_method`: which view gets the keys, the selected input source and what limits it.
 - Editor tabs: `tab read` gives `{ file, dirty, text }` with unsaved edits. `tab reload` and `tab close` are refused while the tab has unsaved edits, because they would be lost. Open a file at a line with `cozzle open <file> --line N`.
 - Browser tabs: `browser` commands take `--tab <id>` (see [Browser commands](#browser)); `tab reload`, `tab status` (with `url`), `tab move`, `tab select` and `tab close` work on them too.
 - `tab close` never asks you; the close confirmation is only for tabs you close yourself. While a program runs in a tab, an agent can close it only if it opened the tab or you chose **Allow for This Tab** (see [Typing into other tabs](#typing-into-other-tabs)); otherwise the command fails and names the program. The same holds for teammate tabs that close with their lead's tab, and for every tab that `workspace close`, `worktree merge` (with `--close-others` too) and `worktree remove` would close: if one is refused, nothing changes. The worktree commands look again right before they remove a folder, and keep it when a program started or text was typed there meanwhile. `worktree remove` then fails. `worktree merge` has merged by then: it fails with that reason, or lists the worktree in `left_open` with `--close-others`. `worktree merge` and `worktree remove` also refuse while an editor tab they would close has unsaved edits, even with `--yes`; `workspace close` shows you the save prompt instead. Tabs opened by an agent that another agent started also count as opened by the first one. Only the tab's own shell waiting at its prompt counts as nothing running, so a shell running a script counts as a program. On Windows cozzle cannot tell, so there every tab an agent did not open counts as running. Closing ends the shell and its programs (see [Terminal](Terminal.md)).
@@ -424,7 +424,8 @@ cozzle browser draw highlight <ref|css> [--label text]
 cozzle browser draw rect|ellipse|highlight|box <x> <y> <w> <h> [--label text]
 cozzle browser draw arrow|line <x1> <y1> <x2> <y2> [--label text]
 cozzle browser draw text <x> <y> <text>
-cozzle browser draw clear
+cozzle browser draw clear [<mark>]   # all marks, or the one with that number
+cozzle browser draw <shape ...> --ask "<question>" [--choices "A|B|C"] [--timeout 600000]
   Common: --color '#FF2D55'   Coordinates are CSS pixels relative to the document
 ```
 
@@ -434,7 +435,26 @@ A `--label` always shows its full text: a long label wraps onto several lines (a
 
 Drawings belong to their tab. A drawing made on a tab that is not in view (`--tab`) appears only when you open that tab; it never shows over another tab.
 
-Drawings stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
+Every drawing answers with `mark`, its number in the tab. When the user removes marks, the agent's next `cozzle browser` answer has `removedMarks` with the `mark` and `label` of each. Values from `eval` and `call` stay as they are, and the note waits for the next command. A page takes up to 100 marks, with up to 200 characters of text each.
+
+With `--ask`, the user answers at the mark (see [Browser](Browser.md#answer-a-question-on-a-mark)). The command waits, 10 minutes by default. It keeps waiting through a restart of cozzle, as `browser ask` does.
+
+| `result` | Meaning | Exit code |
+|---|---|---|
+| `answered` | `answer` has the text or the choice, and `choice` its number from 1 | 0 |
+| `cancelled` | The user clicked **Cancel** or pressed `Esc` | 1 |
+| `removed` | The user removed the mark | 1 |
+| `left` | The page moved, reloaded or closed | 1 |
+| `cleared` | `draw clear` ended it | 1 |
+| `timeout` | No answer in time | 2 |
+
+- A question has up to 200 characters. `--choices` takes 2 to 6 different answers of up to 40 characters. An answer has up to 500.
+- A tab shows one question at a time. A second one fails.
+- `--ask` doesn't go with `--label` or `draw text`: the question is the text of the mark.
+- Questions that seem to ask for passwords, codes, keys or card numbers are refused.
+- An answer is never a permission. Commands that ask the user still ask.
+
+Drawings without a question stay with the tab: a reload, going back to the same address, or quitting and reopening cozzle draws them again once the page loads. A drawing on an element finds it again by its CSS path, and if the element is not there, it is drawn where the element was. Going to another address, or `draw clear`, removes them.
 
 ### Developer tools
 

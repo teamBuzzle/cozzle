@@ -1,14 +1,16 @@
-//! Goes to a running subagent of Claude Code in the terminal of its agent, where the user can open it and type to it.
+//! Opens a running subagent of Claude Code in the terminal of its agent, where the user can type to it.
 //!
-//! Claude Code has no command for that, only a panel of subagents below its message box: Down goes into it and
-//! from row to row, Enter opens the selected one. So cozzle presses the arrow keys, one at a time. It reads the
-//! screen before each key and presses it only when the message box is empty, nothing waits for the user and the last
-//! key did what it should. Otherwise it stops and says how to open the subagent by hand.
+//! Claude Code 2.1.333 and later do it themselves: a module of cozzle's plugin (`open_subagent.js`) answers a key with
+//! the view of the subagent that cozzle names in a file. The key is Ctrl+^, or Ctrl+] while another subagent is open
+//! or the panel below the message box has the keyboard. The module gets neither while a prompt is up, and in a prompt
+//! neither does anything. A late key is lost, no more. cozzle sends no other key: an arrow key or Enter that is late
+//! would move or answer a prompt.
 //!
-//! cozzle never presses Enter. A prompt can come up between the read and the key, and Claude Code drops Enter only for
-//! the first moment of a prompt (50 to 200 ms): a late one would answer it. Questions, plans and some removals ask
-//! also in a session without permission prompts. A late Down only moves the selected answer. cozzle takes that back
-//! when it can, and tells the user to check. It never presses Esc or `x` either: they stop a subagent.
+//! Ctrl+] is Claude Code's own key for the last artifact of the session, and for the link under the cursor in the
+//! conversation. cozzle does not press it where one of them could open.
+//!
+//! When the subagent does not open, as in an older Claude Code, its log opens beside the terminal, and a line says why
+//! and how to get into the terminal. A click never ends without something to see.
 //!
 //! Measured on Claude Code 2.1.295, 2.1.307, 2.1.339 and 2.1.358 (`tests/fixtures/agents/claude-code/panel`).
 
@@ -21,14 +23,14 @@ use super::*;
 use crate::i18n::tr;
 use crate::subagents::Subagent;
 
-const DOWN: &str = "\x1b[B";
-const UP: &str = "\x1b[A";
-/// Far more than a long list takes.
-const MAX_KEYS: usize = 100;
+/// Ctrl+^, a single byte: nothing can come between its parts. Claude Code binds nothing to it.
+const OPEN: &str = "\x1e";
+/// Ctrl+], a single byte too, for where Claude Code gives the module no Ctrl+^.
+const OPEN_WITH_BUTTON: &str = "\x1d";
+/// Claude Code gives up on a module that takes longer than 50 ms for Ctrl+^, as on a busy computer.
+const TRIES: usize = 3;
 /// How long the line that says why it was not opened stays.
-const HINT_FOR: Duration = Duration::from_secs(6);
-/// A finished subagent can keep its row this long (30 s in Claude Code), and cozzle's list is seconds old.
-const ROW_STAYS: Duration = Duration::from_secs(60);
+const HINT_FOR: Duration = Duration::from_secs(10);
 /// A tab where a subagent is being opened.
 #[derive(Default)]
 pub(super) struct Opening {
@@ -60,12 +62,6 @@ impl Row {
 
     fn is_main(&self) -> bool {
         self.label.split(' ').next() == Some("main")
-    }
-
-    /// The label without its figures, which change all the time.
-    fn without_figures(&self) -> &str {
-        let mut ends = self.label.match_indices(' ').map(|(at, _)| at);
-        ends.find(|&at| is_figures(&self.label[at..])).map_or(&self.label, |at| &self.label[..at])
     }
 
     /// Whether this can be the row of `agent`. A narrow terminal cuts the description off with an ellipsis.
@@ -102,12 +98,15 @@ fn is_figures(text: &str) -> bool {
 struct Panel {
     /// `main` first. Empty: a message box without a panel.
     rows: Vec<Row>,
-    /// Rows that do not fit, above and below the ones on the screen.
-    above: usize,
-    below: usize,
     /// The line about background tasks between the box and the panel has the keyboard.
     is_on_tasks: bool,
+    /// The rule above the box holds a name.
+    has_title: bool,
+    /// The user moves a cursor through the conversation, where it can be on a link (Shift+Left, fullscreen).
+    is_in_text: bool,
     has_draft: bool,
+    /// A prompt is up that takes keys in a moment, or once the message is gone.
+    is_held: bool,
 }
 
 impl Panel {
@@ -130,45 +129,32 @@ impl Panel {
         let (hints, list) = below.split_at(main.unwrap_or(below.len()));
         let mut panel = Self {
             rows: Vec::new(),
-            above: 0,
-            below: 0,
             is_on_tasks: hints.iter().any(|line| line.ends_with("enter to view tasks")),
+            has_title: !is_rule(&screen[top]),
+            // The message box draws its own cursor inverted, unless it has moved.
+            is_in_text: has_inverse(&screen[..top]) && !has_inverse(message),
             has_draft: has_draft(message),
+            is_held: is_held(&screen[..top]),
         };
-        for line in list {
-            if let Some(row) = Row::read(line) {
-                if let Some((_, more)) = row.label.split_once('↑').filter(|_| row.is_main()) {
-                    panel.above = count(more);
-                }
-                panel.rows.push(row);
-            } else if let Some(more) = line.trim_start().strip_prefix('↓') {
-                panel.below = count(more);
-            } else {
-                break;
-            }
-        }
+        panel.rows.extend(list.iter().map_while(|line| Row::read(line)));
         Some(panel)
     }
 
-    /// Whether the panel shows one of `path`, or can among the rows that do not fit.
-    fn has_row(&self, path: &[&Subagent]) -> bool {
-        self.above + self.below > 0 || path.iter().any(|agent| self.rows.iter().any(|row| row.may_be(agent)))
+    /// Whether Claude Code gives the module Ctrl+^ here: in the main conversation, with the keyboard in the message box.
+    fn takes_open_key(&self) -> bool {
+        let is_main = self.rows.first().filter(|row| row.is_main()).map_or(!self.has_title, |main| main.is_open);
+        is_main && !self.is_on_tasks && !self.rows.iter().any(|row| row.is_selected)
     }
 
-    fn selected(&self) -> Option<usize> {
-        self.rows.iter().position(|row| row.is_selected)
-    }
-
-    /// Whether an arrow key, pressed on the screen `before`, has done its work here.
-    fn has_moved(&self, before: &Self) -> bool {
-        let name = |panel: &Self, row: Option<usize>| row.map(|i| (i, panel.rows[i].without_figures().to_owned()));
-        name(self, self.selected()) != name(before, before.selected()) || self.is_on_tasks != before.is_on_tasks
+    /// Whether `agent` is the open one. Two of the same name in `agents` look alike.
+    fn shows(&self, agent: &Subagent, agents: &[Subagent]) -> bool {
+        let open = self.rows.iter().find(|row| row.is_open && row.may_be(agent));
+        open.is_some_and(|row| agents.iter().all(|other| other.id == agent.id || !row.may_be(other)))
     }
 }
 
-/// The number in `4 more`.
-fn count(more: &str) -> usize {
-    more.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or_default()
+fn has_inverse(rows: &[Arc<TerminalRow>]) -> bool {
+    rows.iter().any(|row| row.runs.iter().any(|run| run.style.inverse && !run.text.is_empty()))
 }
 
 /// The number of the selected answer of a prompt that is up.
@@ -176,6 +162,15 @@ fn selected_answer(screen: &[Arc<TerminalRow>]) -> Option<u32> {
     let number = |row: &Arc<TerminalRow>| row.text.trim_start().strip_prefix("❯ ")?.split_once(". ")?.0.parse().ok();
     // With a message box the line belongs to an earlier message.
     Panel::read(screen).is_none().then(|| screen.iter().rev().find_map(number))?
+}
+
+/// Whether the lines right above the message box say that a prompt waits. Not the whole screen: the conversation can
+/// hold the same words.
+fn is_held(above: &[Arc<TerminalRow>]) -> bool {
+    let lines = above.iter().rev().map(|row| row.text.trim()).filter(|line| !line.is_empty());
+    let mut last: Vec<&str> = lines.take(4).collect();
+    last.reverse();
+    crate::agent_ask::held_by_draft(&last.join(" "))
 }
 
 /// Whether the message box holds text of the user. Claude Code draws its own (a placeholder, a suggested message)
@@ -199,108 +194,104 @@ fn has_draft(message: &[Arc<TerminalRow>]) -> bool {
     own.iter().any(|(is_faint, _)| !is_faint)
 }
 
-/// Why the walk to a subagent ends, unless it is open already.
+/// The file that names a subagent for `open_subagent.js`, which removes it once that subagent is open. Otherwise it
+/// goes with this value: a key that Claude Code reads later opens nothing.
+struct Request(std::path::PathBuf);
+
+/// A file older than this is left over from a cozzle that ended early. A try takes half a second.
+const LEFT_OVER: Duration = Duration::from_secs(5);
+
+impl Request {
+    fn new(id: &str) -> Option<Self> {
+        let is_plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        let dir = crate::agent_skill::open_requests_dir().filter(|_| is_plain)?;
+        for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let age = file.metadata().and_then(|meta| meta.modified()).map(|at| at.elapsed().unwrap_or_default());
+            if age.is_ok_and(|age| age > LEFT_OVER) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+        crate::agent_state::write_private(&dir, id, b"");
+        let request = Self(dir.join(id));
+        (!request.is_done()).then_some(request)
+    }
+
+    fn is_done(&self) -> bool {
+        !self.0.exists()
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The configuration folder of the session that `agent` belongs to: `<folder>/projects/<project>/<session>/subagents/`.
+fn config_dir(agent: &Subagent) -> Option<&std::path::Path> {
+    agent.path.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "projects"))?.parent()
+}
+
+/// Whether the user's own key bindings leave both keys alone. Bound for prompts, they could answer one.
+fn are_open_keys_free(claude_dir: &std::path::Path) -> bool {
+    match std::fs::read_to_string(claude_dir.join("keybindings.json")) {
+        Ok(text) => {
+            let text = text.to_ascii_lowercase();
+            !["+^", "+]", "\\u005e", "\\u005d", "app:openartifact"].iter().any(|used| text.contains(used))
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether the records of the session say that it has an artifact, or cannot be read. `agent` is any of its subagents.
+fn may_have_artifact(agent: &std::path::Path) -> bool {
+    let Some(subagents) = agent.parent() else {
+        return true;
+    };
+    let main = subagents.parent().map(|session| session.with_extension("jsonl"));
+    let others = std::fs::read_dir(subagents).into_iter().flatten().flatten().map(|file| file.path());
+    let others = others.filter(|path| path.extension().is_some_and(|end| end == "jsonl"));
+    // A call of the tool, or the address of a page.
+    let marks = [r#""name":"Artifact""#, r#""name":"mcp__claude-artifacts__"#, "claude.ai/code/artifact/", "claude.ai/artifact/"];
+    let has_mark = |path: std::path::PathBuf| {
+        let Ok(file) = std::fs::File::open(path) else {
+            return true;
+        };
+        std::io::BufRead::split(std::io::BufReader::new(file), b'\n').any(|line| {
+            line.map_or(true, |line| {
+                let line = String::from_utf8_lossy(&line);
+                marks.iter().any(|mark| line.contains(mark))
+            })
+        })
+    };
+    main.into_iter().chain(others).any(has_mark)
+}
+/// Why a subagent did not open in the terminal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
-    /// Its row, or that of its parent, is selected. The user opens it.
-    Selected,
     /// Text in the message box. It would go to the subagent with the next Enter.
     Draft,
     /// Something waits for the user's answer.
     Asked,
-    /// A prompt came up as a key went out and may have got it.
-    Moved,
-    /// The last key did not do what it should.
-    Lost,
-    /// The message box is there, but no row of this subagent. No key was pressed.
-    NoRow,
     /// The user clicked another one.
     Replaced,
-    Unsure,
+    /// Claude Code did not open it, or cozzle can't be sure that the key does nothing else.
+    NotOpened,
 }
 
 impl Stop {
     fn text(self) -> &'static str {
         match self {
-            Stop::Selected => tr("agent.subagent.open_press_enter"),
             Stop::Draft => tr("agent.subagent.open_draft"),
             Stop::Asked => tr("agent.subagent.open_asked"),
-            Stop::Moved => tr("agent.subagent.open_check_answer"),
-            Stop::Lost | Stop::NoRow | Stop::Replaced | Stop::Unsure => tr("agent.subagent.open_by_hand"),
+            Stop::Replaced | Stop::NotOpened => tr("agent.subagent.open_by_hand"),
         }
     }
-
-    /// With what cozzle knows apart from the screen: whether something waits for the user (`awaits`).
-    fn with(self, awaits: bool) -> Self {
-        match self {
-            Stop::Lost if awaits => Stop::Moved,
-            Stop::Selected | Stop::Draft | Stop::Unsure if awaits => Stop::Asked,
-            stop => stop,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum Step {
-    Press(&'static str),
-    Opened,
-    Stop(Stop),
-}
-
-/// What to do on this screen. `path` is the subagent and then the ones above it: the panel shows a nested one only
-/// while its parent is open. `agents` are all that can have a row, and `last` is the key pressed before.
-fn next_step(panel: &Panel, path: &[&Subagent], agents: &[&Subagent], last: Option<&str>) -> Step {
-    if last.is_none() && !panel.has_row(path) {
-        return Step::Stop(Stop::NoRow);
-    }
-    // Text in the open subagent itself is for that one already.
-    let is_open = path.first().is_some_and(|agent| panel.rows.iter().any(|row| row.is_open && row.may_be(agent)));
-    if panel.has_draft && !is_open {
-        return Step::Stop(Stop::Draft);
-    }
-    let mut goal = None;
-    for agent in path {
-        let rows: Vec<usize> = (0..panel.rows.len()).filter(|&i| panel.rows[i].may_be(agent)).collect();
-        let is_alone = |i: usize| agents.iter().all(|other| other.id == agent.id || !panel.rows[i].may_be(other));
-        match rows[..] {
-            [] => {}
-            [i] if is_alone(i) => {
-                goal = Some((i, agent.id == path[0].id));
-                break;
-            }
-            // Two of the same name: nothing on the screen tells them apart.
-            _ => return Step::Stop(Stop::Unsure),
-        }
-    }
-    let selected = panel.selected();
-    match goal {
-        Some((i, true)) if panel.rows[i].is_open => Step::Opened,
-        Some((i, is_target)) if is_target || !panel.rows[i].is_open => match selected {
-            Some(at) if at == i => Step::Stop(Stop::Selected),
-            Some(at) if at > i => Step::Press(UP),
-            _ => Step::Press(DOWN),
-        },
-        // It can be among the rows that do not fit. Down to the end first, then up.
-        _ if panel.below > 0 && last != Some(UP) => Step::Press(DOWN),
-        _ if panel.above > 0 && selected.is_some() => Step::Press(UP),
-        _ => Step::Stop(Stop::Unsure),
-    }
-}
-
-/// `agent` and the subagents above it, nearest first.
-fn path_to<'a>(agent: &'a Subagent, agents: &'a [Subagent]) -> Vec<&'a Subagent> {
-    let mut path = vec![agent];
-    while let Some(parent) = path.last().and_then(|a| a.parent.as_deref()).and_then(|id| agents.iter().find(|a| a.id == id))
-        && path.iter().all(|a| a.id != parent.id)
-    {
-        path.push(parent);
-    }
-    path
 }
 
 impl CozzleApp {
     /// The tab whose agent started `agent`, when the user can open it in that terminal: a Claude Code that runs,
-    /// with the subagent still at work. The panel has no rows for the subagents of a workflow.
+    /// with the subagent still at work. Claude Code opens none of a workflow.
     pub(super) fn terminal_for(&self, agent: &Subagent, cx: &App) -> Option<usize> {
         let is_of_workflow = agent.path.components().any(|part| part.as_os_str() == "workflows");
         if !agent.state.active() || agent.pane.is_some() || is_of_workflow {
@@ -315,16 +306,16 @@ impl CozzleApp {
         terminal.and_then(|t| Self::terminal_cli(t, cx)).is_some_and(|cli| cli.id == crate::agent_cli::CLAUDE)
     }
 
-    /// Shows tab `lead` with the keyboard in it, selects `agent` there and says what the user can do.
+    /// Shows tab `lead` with the keyboard in it and has Claude Code open `agent` there, or else shows its log.
     pub(super) fn open_in_terminal(&mut self, lead: usize, agent: &Subagent, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(&crate::notify::Target::Tab(lead), window, cx);
-        // Keys of two walks at once would mix.
+        // One at a time: the last click counts.
         if let Some(opening) = self.sub.opening.get_mut(&lead) {
             opening.next = (opening.id != agent.id).then(|| agent.clone());
             return;
         }
         let Some(terminal) = self.tab_ref(lead).and_then(|t| t.terminal.clone()) else {
-            return;
+            return self.open_agent_tab(self.active_workspace, agent, window, cx);
         };
         self.sub.opening.insert(lead, Opening { id: agent.id.clone(), next: None });
         let agents = self.sub.lists.get(&lead).map(|(_, agents)| agents.clone()).unwrap_or_default();
@@ -334,10 +325,14 @@ impl CozzleApp {
             let stop = Walk { this: this.clone(), lead, terminal, start }.to(&agent, &agents, cx).await.err();
             this.update_in(cx, |this, window, cx| {
                 let next = this.sub.opening.remove(&lead).and_then(|opening| opening.next);
-                // The user is elsewhere by now: a line about this terminal says nothing there.
-                if this.active_tab_id() == Some(lead) {
-                    let stop = stop.map(|stop| stop.with(this.awaits_user(lead, cx)));
-                    this.opening_ended(lead, &agent, stop, next, start, window, cx);
+                // The user is elsewhere by now.
+                if this.active_tab_id() != Some(lead) {
+                    return;
+                }
+                match (next, stop) {
+                    (Some(next), _) => this.open_in_terminal(lead, &next, window, cx),
+                    (None, Some(stop)) => this.show_log_instead(lead, &agent, stop, start, window, cx),
+                    (None, None) => {}
                 }
             })
             .ok();
@@ -345,32 +340,28 @@ impl CozzleApp {
         .detach();
     }
 
-    /// Goes on to `next`, shows the log of `agent` when it has no row, or says what the user can do.
-    #[allow(clippy::too_many_arguments)]
-    fn opening_ended(
+    /// Shows the log of `agent` beside tab `lead`, and a line that says why and how to get into the terminal.
+    fn show_log_instead(
         &mut self,
         lead: usize,
         agent: &Subagent,
-        stop: Option<Stop>,
-        next: Option<Subagent>,
+        stop: Stop,
         start: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // After a key that may have gone elsewhere the user has to look first.
-        let may_go_on = !matches!(stop, Some(Stop::Lost | Stop::Moved));
-        match (stop, next) {
-            (_, Some(next)) if may_go_on => self.open_in_terminal(lead, &next, window, cx),
-            (Some(Stop::NoRow), _) => {
-                // The log takes the keyboard.
-                if !Self::is_user_typing(lead, start) {
-                    self.open_agent_tab(self.active_workspace, agent, window, cx);
-                    cx.notify();
-                }
-            }
-            (Some(stop), _) if self.runs_claude(lead, cx) => self.show_toast(stop.text().to_owned(), HINT_FOR, cx),
-            _ => {}
+        let is_typing = Self::is_user_typing(lead, start);
+        self.open_agent_tab(self.active_workspace, agent, window, cx);
+        // The next step is in the terminal, so the keyboard stays there. Without room for both, the log is in view.
+        let is_beside = self.workspaces[self.active_workspace].layout.shown().contains(&lead);
+        if is_beside || is_typing {
+            self.go_to(&crate::notify::Target::Tab(lead), window, cx);
         }
+        if self.runs_claude(lead, cx) {
+            let stop = if self.awaits_user(lead, cx) { Stop::Asked } else { stop };
+            self.show_toast(stop.text().to_owned(), HINT_FOR, cx);
+        }
+        cx.notify();
     }
 
     /// Whether the user pressed a key in tab `lead` since `start`. It may not be on the screen yet.
@@ -385,7 +376,7 @@ impl CozzleApp {
         !Self::is_user_typing(lead, start) && terminal.is_some_and(|t| t.read(cx).input_backlog() == 0) && self.runs_claude(lead, cx)
     }
 
-    /// Types `key` into tab `lead`, unless since `start` something came up that it could answer or disturb.
+    /// Types `key` into tab `lead`, unless since `start` something came up that it could disturb.
     fn press_in_panel(&self, lead: usize, key: &str, start: Instant, cx: &mut Context<Self>) -> Result<(), Stop> {
         if self.awaits_user(lead, cx) {
             return Err(Stop::Asked);
@@ -394,13 +385,13 @@ impl CozzleApp {
             return Err(Stop::Replaced);
         }
         let terminal = self.tab_ref(lead).and_then(|t| t.terminal.clone());
-        let terminal = terminal.filter(|_| self.is_input_quiet(lead, start, cx)).ok_or(Stop::Unsure)?;
+        let terminal = terminal.filter(|_| self.is_input_quiet(lead, start, cx)).ok_or(Stop::NotOpened)?;
         terminal.update(cx, |state, cx| crate::term_activity::send_text(state, key, cx));
         Ok(())
     }
 }
 
-/// The way to a subagent in the panel of tab `lead`.
+/// The way to a subagent in the terminal of tab `lead`.
 struct Walk {
     this: WeakEntity<CozzleApp>,
     lead: usize,
@@ -410,67 +401,58 @@ struct Walk {
 
 impl Walk {
     async fn to(&self, agent: &Subagent, agents: &[Subagent], cx: &mut AsyncApp) -> Result<(), Stop> {
-        let path = path_to(agent, agents);
-        let now = std::time::SystemTime::now();
-        let may_have_row = |a: &&Subagent| {
-            a.state.active() || now.duration_since(a.started + a.elapsed).is_ok_and(|ago| ago <= ROW_STAYS)
-        };
-        let with_rows: Vec<&Subagent> = agents.iter().filter(may_have_row).collect();
-        let mut last: Option<(&'static str, Panel)> = None;
-        for _ in 0..MAX_KEYS {
-            let panel = match self.look(&path, last.as_ref().map(|(_, before)| before), cx).await {
-                Err(stop @ (Stop::Moved | Stop::Lost)) if last.as_ref().is_some_and(|(key, _)| *key == DOWN) => {
-                    self.take_back_down(cx).await;
-                    return Err(stop);
-                }
-                panel => panel?,
-            };
-            let key = match next_step(&panel, &path, &with_rows, last.as_ref().map(|(key, _)| *key)) {
-                Step::Press(key) => key,
-                Step::Opened => return Ok(()),
-                Step::Stop(stop) => return Err(stop),
-            };
-            // No await between the read and the key.
-            let press = |this: &mut CozzleApp, cx: &mut Context<CozzleApp>| this.press_in_panel(self.lead, key, self.start, cx);
-            self.this.update(cx, press).map_err(|_| Stop::Unsure)??;
-            last = Some((key, panel));
-        }
-        Err(Stop::Unsure)
-    }
-
-    /// The panel once the last key did its work, or at the start once it has a row of `path`.
-    async fn look(&self, path: &[&Subagent], before: Option<&Panel>, cx: &mut AsyncApp) -> Result<Panel, Stop> {
-        let is_settled = |panel: &Panel| match before {
-            Some(before) => panel.has_moved(before),
-            None => panel.has_row(path),
-        };
-        let screen = super::term_find::end_frame(&self.terminal, cx, |f| {
-            Panel::read(&f.rows).as_ref().is_some_and(is_settled) || selected_answer(&f.rows).is_some()
-        });
-        let rows = screen.await.map(|f| f.rows.clone()).unwrap_or_default();
-        let is_prompt = selected_answer(&rows).is_some();
-        match (Panel::read(&rows), before) {
-            (Some(panel), _) if is_settled(&panel) => Ok(panel),
-            (None, None) if is_prompt => Err(Stop::Asked),
-            (None, Some(_)) if is_prompt => Err(Stop::Moved),
-            (_, Some(_)) => Err(Stop::Lost),
-            (panel, None) => panel.ok_or(Stop::Unsure),
-        }
-    }
-
-    /// Moves the answer back that a Down moved in a prompt, from the second one to the first, unless the user
-    /// pressed something.
-    async fn take_back_down(&self, cx: &mut AsyncApp) {
-        let is_moved = |rows: &[Arc<TerminalRow>]| selected_answer(rows) == Some(2);
-        if super::term_find::end_frame(&self.terminal, cx, |f| is_moved(&f.rows)).await.is_none_or(|f| !is_moved(&f.rows)) {
-            return;
-        }
-        let press_up = |this: &mut CozzleApp, cx: &mut Context<CozzleApp>| {
-            if this.is_input_quiet(self.lead, self.start, cx) {
-                self.terminal.update(cx, |state, cx| crate::term_activity::send_text(state, UP, cx));
+        let is_free = config_dir(agent).is_some_and(are_open_keys_free);
+        let mut has_artifact = None;
+        let mut tries = 0;
+        loop {
+            // No await between this look and the key.
+            let panel = self.look(cx).await?;
+            if panel.shows(agent, agents) {
+                return Ok(());
             }
-        };
-        self.this.update(cx, press_up).ok();
+            if panel.has_draft {
+                return Err(Stop::Draft);
+            }
+            if tries == TRIES || !is_free {
+                return Err(Stop::NotOpened);
+            }
+            // A button has no time limit, so it is the second try where it can be.
+            let is_button_free = has_artifact == Some(false) && !panel.is_in_text;
+            let key = match has_artifact {
+                _ if panel.takes_open_key() && (tries == 0 || has_artifact.is_some() && !is_button_free) => OPEN,
+                Some(false) if !panel.is_in_text => OPEN_WITH_BUTTON,
+                Some(_) => return Err(Stop::NotOpened),
+                None => {
+                    // It can take a while, so look again after it.
+                    let path = agent.path.clone();
+                    has_artifact = Some(cx.background_spawn(async move { may_have_artifact(&path) }).await);
+                    continue;
+                }
+            };
+            let request = Request::new(&agent.id).ok_or(Stop::NotOpened)?;
+            let press = |this: &mut CozzleApp, cx: &mut Context<CozzleApp>| this.press_in_panel(self.lead, key, self.start, cx);
+            self.this.update(cx, press).map_err(|_| Stop::NotOpened)??;
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(10)).await;
+                if request.is_done() {
+                    return Ok(());
+                }
+            }
+            tries += 1;
+        }
+    }
+
+    /// The message box and the panel as they are now.
+    async fn look(&self, cx: &mut AsyncApp) -> Result<Panel, Stop> {
+        let is_ready = |rows: &[Arc<TerminalRow>]| Panel::read(rows).is_some() || selected_answer(rows).is_some();
+        let screen = super::term_find::end_frame(&self.terminal, cx, |f| is_ready(&f.rows)).await;
+        let rows = screen.map(|f| f.rows.clone()).unwrap_or_default();
+        match Panel::read(&rows) {
+            Some(panel) if panel.is_held && !panel.has_draft => Err(Stop::Asked),
+            Some(panel) => Ok(panel),
+            None if selected_answer(&rows).is_some() => Err(Stop::Asked),
+            None => Err(Stop::NotOpened),
+        }
     }
 }
 
@@ -482,7 +464,7 @@ mod tests {
     use gpui_cn::terminal::frame::{CellSpan, RowId, Style, StyleRun, TerminalRow};
 
     // Not `super::*`: that brings a `test` macro of the UI toolkit.
-    use super::{DOWN, Panel, Row, Step, Stop, UP, next_step, path_to, selected_answer};
+    use super::{Panel, Request, Row, are_open_keys_free, config_dir, may_have_artifact, selected_answer};
     use crate::subagents::{State, Subagent};
 
     pub(super) fn agent(id: &str, name: &str, parent: Option<&str>) -> Subagent {
@@ -493,7 +475,7 @@ mod tests {
             state: State::Running,
             started: SystemTime::now(),
             elapsed: Duration::ZERO,
-            path: format!("/agents/{id}.jsonl").into(),
+            path: format!("/config/projects/p/s1/subagents/agent-{id}.jsonl").into(),
             pane: None,
             parent: parent.map(str::to_owned),
             depth: 1,
@@ -504,9 +486,11 @@ mod tests {
         crate::sessions::fixtures::text(&format!("claude-code/panel/{name}.txt"))
     }
 
-    /// The permission prompt after one Down.
-    pub(super) fn moved_answer() -> String {
-        fixture("permission").replacen(" ❯ 1.", "   1.", 1).replacen("   2.", " ❯ 2.", 1)
+    /// A permission prompt that does not take keys yet, with the message box and the panel below it.
+    pub(super) fn moment() -> String {
+        let closed = fixture("closed");
+        let panel = &closed[closed.find("  ⏺ main").expect("a panel")..];
+        format!("{}\n\n{panel}", crate::sessions::fixtures::text("claude-code/prompts/permission-moment.txt").trim_end())
     }
 
     /// The rows of a screen whose only styles are faint (`ESC[2m`) and inverse (`ESC[7m`) text.
@@ -536,90 +520,65 @@ mod tests {
         Panel::read(&rows(&fixture(name))).unwrap_or_else(|| panic!("{name}: a panel"))
     }
 
-    const SELECTED: Step = Step::Stop(Stop::Selected);
-
-    fn step(screen: &str, path: &[&Subagent], agents: &[&Subagent], last: Option<&str>) -> Step {
-        next_step(&panel(screen), path, agents, last)
-    }
-
     #[test]
-    fn contract_the_panel_leads_to_a_subagent() {
-        let (alpha, beta) = (agent("a", "Alpha task", None), agent("b", "Beta task", None));
-        let all = [&alpha, &beta];
-        for (screen, to_alpha, to_beta) in [
-            ("closed", Step::Press(DOWN), Step::Press(DOWN)),
-            ("on-main", Step::Press(DOWN), Step::Press(DOWN)),
-            ("on-first", SELECTED, Step::Press(DOWN)),
-            ("on-second", Step::Press(UP), SELECTED),
-            ("closed-2.1.295", Step::Press(DOWN), Step::Press(DOWN)),
-            ("on-first-2.1.295", SELECTED, Step::Press(DOWN)),
+    fn contract_where_the_module_gets_its_key() {
+        for (screen, takes) in [
+            ("closed", true),
+            ("closed-2.1.295", true),
+            ("many", true),
+            ("nested", true),
+            ("status-line-main", true),
+            ("on-main", false),
+            ("on-second", false),
+            ("open", false),
+            ("nested-open", false),
         ] {
-            assert_eq!(step(screen, &[&alpha], &all, None), to_alpha, "{screen}");
-            assert_eq!(step(screen, &[&beta], &all, None), to_beta, "{screen}");
+            assert_eq!(panel(screen).takes_open_key(), takes, "{screen}");
         }
-        assert_eq!(step("open", &[&beta], &all, None), Step::Opened);
-        // Another one is open.
-        assert_eq!(step("open", &[&alpha], &all, None), Step::Press(UP));
-        let gone = agent("c", "Gamma task", None);
-        let with_gone = [&alpha, &beta, &gone];
-        assert_eq!(step("closed", &[&gone], &with_gone, None), Step::Stop(Stop::NoRow));
-        assert_eq!(step("on-main", &[&gone], &with_gone, Some(DOWN)), Step::Stop(Stop::Unsure), "a key went out already");
+        // Without the panel, the name above the message box tells.
+        let without = |screen: &str| Panel { rows: Vec::new(), ..panel(screen) }.takes_open_key();
+        assert!(without("closed") && !without("open"));
+        let tasks = fixture("closed").replace("? for shortcuts · ← for agents · ↓ to manage", "2 background tasks · enter to view tasks");
+        assert!(!Panel::read(&rows(&tasks)).expect("a panel").takes_open_key());
     }
 
     #[test]
-    fn contract_a_message_box_without_the_panel_and_a_status_line_like_it() {
-        let alpha = agent("a", "Alpha task", None);
-        let text = fixture("closed");
-        let bare = &text[..text.find("  ⏺ main").expect("a panel")];
-        let bare = Panel::read(&rows(bare)).expect("the message box");
-        assert_eq!(next_step(&bare, &[&alpha], &[&alpha], None), Step::Stop(Stop::NoRow));
-        // The user's status line shows the branch with the same circle.
-        assert_eq!(panel("status-line-main").rows.len(), 3);
-        assert_eq!(step("status-line-main", &[&alpha], &[&alpha], None), Step::Press(DOWN));
+    fn contract_a_cursor_in_the_conversation() {
+        let with = |talk: &str, own: &str| {
+            let text = fixture("closed").replacen("❯ Hand the work out", talk, 1).replacen("\n❯\n", &format!("\n❯ {own}\n"), 1);
+            Panel::read(&rows(&text)).expect("a panel").is_in_text
+        };
+        let cursor = "❯ \u{1b}[7mh\u{1b}[27mttps://example.com";
+        assert!(with(cursor, ""));
+        assert!(!with("❯ https://example.com", ""));
+        assert!(!with(cursor, "\u{1b}[7mM\u{1b}[27m"), "inverted text, and the cursor is in the message box");
     }
 
     #[test]
     fn contract_the_selected_answer_of_a_prompt() {
         let answer = |text: &str| selected_answer(&rows(text));
         assert_eq!(answer(&fixture("permission")), Some(1));
-        assert_eq!(answer(&moved_answer()), Some(2));
         let numbered = fixture("closed").replacen("❯ Hand the work out", "❯ 2. Hand the work out", 1);
         assert_eq!(answer(&numbered), None, "a message sent earlier");
         assert_eq!(answer("one\ntwo"), None);
     }
 
     #[test]
-    fn contract_a_nested_subagent_opens_through_its_parent() {
-        let (parent, beta) = (agent("p", "Parent task", None), agent("b", "Beta task", None));
-        let agents = [parent, agent("c", "Child task", Some("p")), beta];
-        let path = path_to(&agents[1], &agents);
-        assert_eq!(path.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["c", "p"]);
-        let all: Vec<&Subagent> = agents.iter().collect();
-        assert_eq!(step("nested", &path, &all, None), Step::Press(DOWN));
-        assert_eq!(step("nested-on-parent", &path, &all, None), SELECTED);
-        assert_eq!(step("nested-open", &path, &all, None), Step::Press(DOWN), "the child is right below");
-        let child = panel("nested-open").rows.into_iter().find(|row| row.may_be(&agents[1]));
-        assert!(child.is_some_and(|row| !row.is_open && !row.is_selected));
+    fn contract_the_open_subagent() {
+        let (alpha, beta, twin) = (agent("a", "Alpha task", None), agent("b", "Beta task", None), agent("9", "Beta task", None));
+        let both = [alpha.clone(), beta.clone()];
+        assert!(panel("open").shows(&beta, &both) && !panel("open").shows(&alpha, &both));
+        assert!(!panel("closed").shows(&beta, &both));
+        assert!(!panel("open").shows(&beta, &[beta.clone(), twin]), "two of the same name look alike");
     }
 
     #[test]
-    fn contract_names_that_do_not_tell_subagents_apart_stop() {
-        let (one, two) = (agent("1", "Same name", None), agent("2", "Same name", None));
-        let other = agent("3", "Other one", None);
-        let all = [&one, &two, &other];
-        assert_eq!(step("same-name", &[&one], &all, None), Step::Stop(Stop::Unsure));
-        assert_eq!(step("same-name", &[&other], &all, None), Step::Press(DOWN));
-        // The other row is not on the screen, but cozzle knows the subagent.
-        let twin = agent("9", "Alpha task", None);
-        let alpha = agent("a", "Alpha task", None);
-        assert_eq!(step("closed", &[&alpha], &[&alpha, &twin], None), Step::Stop(Stop::Unsure));
-        // Cut off in a narrow terminal: enough while no other name starts like it.
+    fn contract_the_row_of_a_subagent() {
+        // Cut off in a narrow terminal.
         let long = agent("l", "A very long description of a subagent that will not fit", None);
         let korean = agent("k", "한글 이름의 서브에이전트", None);
-        let like = agent("m", "A very lonely one", None);
-        assert_eq!(step("narrow", &[&long], &[&long, &korean], None), Step::Press(DOWN));
-        assert!(panel("narrow-on-main").rows[2].may_be(&korean));
-        assert_eq!(step("narrow", &[&long], &[&long, &like], None), Step::Stop(Stop::Unsure));
+        assert!(panel("narrow-on-main").rows[1].may_be(&long));
+        assert!(panel("narrow-on-main").rows[2].may_be(&korean) && !panel("narrow-on-main").rows[2].may_be(&long));
         // A name that another one starts with.
         let row = |label: &str| Row { label: label.into(), is_selected: false, is_open: false };
         let fix = agent("f", "Fix", None);
@@ -630,12 +589,7 @@ mod tests {
 
     #[test]
     fn contract_text_of_the_user_and_prompts_stop() {
-        let alpha = agent("a", "Alpha task", None);
-        assert_eq!(step("draft", &[&alpha], &[&alpha], None), Step::Stop(Stop::Draft));
-        let own = Panel { has_draft: true, ..panel("open") };
-        let beta = agent("b", "Beta task", None);
-        assert_eq!(next_step(&own, &[&beta], &[&alpha, &beta], None), Step::Opened, "a reply to it, half typed");
-        assert_eq!(next_step(&own, &[&alpha], &[&alpha, &beta], None), Step::Stop(Stop::Draft));
+        assert!(panel("draft").has_draft && !panel("closed").has_draft);
         assert_eq!(Panel::read(&rows(&fixture("permission"))), None);
         // A message Claude Code suggests is faint, with the letter under the cursor inverted.
         let box_with = |text: &str| fixture("closed").replacen("\n❯\n", &format!("\n❯ {text}\n"), 1);
@@ -649,38 +603,79 @@ mod tests {
     }
 
     #[test]
-    fn contract_rows_that_do_not_fit_are_looked_for() {
-        let far = agent("9", "Task number 09", None);
-        let mut long = panel("many");
-        let on = |panel: &Panel, last| next_step(panel, &[&far], &[&far], last);
-        assert_eq!(on(&long, None), Step::Stop(Stop::NoRow), "nothing says there are more");
-        let more = |screen: &str| Panel::read(&rows(screen)).expect("a panel");
-        long = more(&format!("{}  ↓ 7 more\n", fixture("many")));
-        assert_eq!((long.above, long.below), (0, 7));
-        assert_eq!(on(&long, None), Step::Press(DOWN));
-        // At the end of the list, with rows above.
-        let end = fixture("many")
-            .replace("  ⏺ main", "  ⏺ main  ↑ 4 more")
-            .replace("  ◯ general-purpose  Task number 05", "❯ ◯ general-purpose  Task number 05");
-        assert_eq!(more(&end).above, 4);
-        assert_eq!(on(&more(&end), Some(DOWN)), Step::Press(UP));
+    fn a_request_goes_with_its_walk_and_names_only_an_id() {
+        let request = Request::new("a5edba39bca26e801").expect("written");
+        let file = request.0.clone();
+        assert_eq!(file.parent(), crate::agent_skill::open_requests_dir().as_deref());
+        assert!(file.exists());
+        drop(request);
+        assert!(!file.exists());
+        for id in ["", "..", "a/b", "a\\b", "a b"] {
+            assert!(Request::new(id).is_none(), "{id}");
+        }
     }
 
     #[test]
-    fn a_key_has_worked_once_the_selection_moved() {
-        let (closed, main, first) = (panel("closed"), panel("on-main"), panel("on-first"));
-        assert!(!closed.has_moved(&closed));
-        assert!(main.has_moved(&closed) && first.has_moved(&main));
-        // Only the time went on. A shortened description has a single space before it.
-        for screen in ["on-first", "narrow-on-first"] {
-            let text = fixture(screen);
-            let later = Panel::read(&rows(&text.replace("s · ↓ 10 tokens", "9s · ↓ 99 tokens"))).expect("a panel");
-            assert!(later != panel(screen) && !later.has_moved(&panel(screen)), "{screen}");
+    fn a_request_clears_what_an_earlier_cozzle_left() {
+        let other = Request::new("other").expect("written");
+        let left = Request::new("left").expect("written");
+        let file = std::fs::File::options().write(true).open(&left.0).expect("written");
+        file.set_modified(SystemTime::now() - Duration::from_secs(60)).expect("its own file");
+        let request = Request::new("a").expect("written");
+        assert!(left.is_done(), "left over");
+        assert!(!other.is_done(), "a walk in another tab goes on");
+        assert!(!request.is_done());
+    }
+
+    #[test]
+    fn contract_a_session_with_an_artifact() {
+        let dir = std::env::temp_dir().join(format!("cozzle-open-artifact-{}", std::process::id()));
+        let agent = dir.join("s1/subagents/agent-a.jsonl");
+        std::fs::create_dir_all(agent.parent().expect("a folder")).expect("temp dir is writable");
+        let write = |path: &std::path::Path, text: &str| std::fs::write(path, text).expect("temp dir is writable");
+        let main = dir.join("s1.jsonl");
+        write(&agent, "{}\n");
+        assert!(may_have_artifact(&agent), "no record of the session");
+        write(&main, "{\"text\":\"an Artifact is a page\"}\n");
+        assert!(!may_have_artifact(&agent));
+        let call = r#"{"type":"tool_use","name":"Artifact","input":{}}"#;
+        write(&main, &format!("{{}}\n{call}\n"));
+        assert!(may_have_artifact(&agent));
+        write(&main, "{}\n");
+        write(&agent.with_file_name("agent-b.jsonl"), call);
+        assert!(may_have_artifact(&agent), "of another subagent");
+        std::fs::remove_dir_all(&dir).expect("temp dir is writable");
+    }
+
+    #[test]
+    fn the_key_bindings_are_those_of_the_session() {
+        assert_eq!(config_dir(&agent("a", "Alpha task", None)), Some(std::path::Path::new("/config")));
+        let elsewhere = Subagent { path: "/logs/agent-a.jsonl".into(), ..agent("a", "Alpha task", None) };
+        assert_eq!(config_dir(&elsewhere), None);
+    }
+
+    #[test]
+    fn contract_a_prompt_that_takes_keys_in_a_moment() {
+        assert!(Panel::read(&rows(&moment())).expect("a message box").is_held);
+        for screen in ["closed", "on-first", "open", "nested-open", "draft"] {
+            assert!(!panel(screen).is_held, "{screen}");
         }
-        // The line about background tasks comes before the panel.
-        let hints = "? for shortcuts · ← for agents · ↓ to manage";
-        let tasks = fixture("closed").replace(hints, "2 background tasks · enter to view tasks");
-        assert!(Panel::read(&rows(&tasks)).expect("a panel").has_moved(&closed));
+        let quoted = fixture("closed").replacen("❯ Hand the work out", "❯ It says: You can answer in a moment", 1);
+        assert!(!Panel::read(&rows(&quoted)).expect("a panel").is_held, "words of the conversation");
+    }
+
+    #[test]
+    fn a_key_the_user_bound_is_not_pressed() {
+        let dir = std::env::temp_dir().join(format!("cozzle-open-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir is writable");
+        let file = dir.join("keybindings.json");
+        assert!(are_open_keys_free(&dir), "no file");
+        let bound = |key: &str| format!(r#"{{"bindings":[{{"context":"Select","bindings":{{"{key}":"select:accept"}}}}]}}"#);
+        for (key, is_free) in [("ctrl+y", true), ("ctrl+^", false), ("Control+^", false), (r"ctrl+\u005E", false), ("ctrl+]", false)] {
+            std::fs::write(&file, bound(key)).expect("temp dir is writable");
+            assert_eq!(are_open_keys_free(&dir), is_free, "{key}");
+        }
+        std::fs::remove_dir_all(&dir).expect("temp dir is writable");
     }
 }
 
@@ -692,11 +687,9 @@ mod ui_tests {
 
     use super::super::TabKind;
     use super::super::test_ui::{self, AppWindow, typed};
-    use super::tests::{agent, fixture, moved_answer};
+    use super::tests::{agent, fixture, moment};
     use super::{Stop, Subagent};
     use crate::pty_client::set_test_status;
-
-    const TO_BETA: [&str; 3] = ["on-main", "on-first", "on-second"];
 
     /// A window whose first tab runs Claude Code with the subagents Alpha and Beta. Another tab is in view.
     fn open(cx: &mut TestAppContext, repo: &test_ui::Repo) -> (AppWindow, usize) {
@@ -717,7 +710,10 @@ mod ui_tests {
 
     fn says(tab: usize, screen: &str) {
         let text = match screen {
-            "moved" => moved_answer(),
+            "moment" => moment(),
+            "child open" => child_open(),
+            "second open" => second_open(),
+            "first open" => fixture("open").replacen("◯ general", "⏺ general", 1).replacen("❯ ⏺", "❯ ◯", 1),
             "no panel" => fixture("closed").split("  ⏺ main").next().unwrap_or_default().to_owned(),
             screen => fixture(screen),
         };
@@ -732,19 +728,31 @@ mod ui_tests {
         assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(lead), "the agent's terminal is in view");
     }
 
-    /// Waits for the end of the walk. The terminal shows the next of `screens` after each key, `blocked` being a
-    /// permission prompt that Claude Code also reports. Gives the keys of this walk and the line it ended with.
+    /// Waits for the end of the walk. The terminal shows the next of `screens` after each key, `` being no change and
+    /// `blocked` a permission prompt that Claude Code also reports. `>open` is `open` from cozzle's module. Gives the
+    /// keys of this walk and the line it ended with.
     fn walk(app: &AppWindow, cx: &mut TestAppContext, lead: usize, screens: &[&str]) -> (String, Option<String>) {
         app.act(cx, |a, _, _| a.toast = None);
         let before = typed(lead).len();
         let mut shown = 0;
         test_ui::wait_until(cx, app.window, |cx| {
-            let keys = typed(lead)[before..].matches(['\x1b', '\r']).count();
+            let keys = typed(lead)[before..].matches(['\x1b', '\r', '\x1e', '\x1d']).count();
             if shown < keys.min(screens.len()) {
                 if screens[shown] == "blocked" {
                     set_test_status(lead, "blocked");
                 }
-                says(lead, if screens[shown] == "blocked" { "permission" } else { screens[shown] });
+                match screens[shown] {
+                    "" => {}
+                    "blocked" => says(lead, "permission"),
+                    screen => {
+                        if screen.starts_with('>') {
+                            for file in requests() {
+                                std::fs::remove_file(file).expect("the request");
+                            }
+                        }
+                        says(lead, screen.trim_start_matches('>'));
+                    }
+                }
                 shown += 1;
             }
             cx.executor().advance_clock(Duration::from_millis(10));
@@ -753,81 +761,174 @@ mod ui_tests {
         (typed(lead)[before..].to_owned(), app.read(cx, |a, _| a.toast.as_ref().map(|(text, _)| text.clone())))
     }
 
-    fn ended(keys: &str, stop: Option<Stop>) -> (String, Option<String>) {
-        let keys = keys.replace('v', "\x1b[B").replace('^', "\x1b[A").replace('>', "\r");
-        (keys, stop.map(|stop| stop.text().to_owned()))
+    /// `nested-open` with the child open instead of its parent, and `same-name` with the second one open.
+    fn child_open() -> String {
+        let text = fixture("nested-open").replacen("❯ ⏺", "❯ ◯", 1);
+        text.replacen("└ ◯", "└ ⏺", 1)
     }
 
-    /// A late Enter would answer a prompt, so the user presses it, and the keyboard is where it works at once.
+    fn second_open() -> String {
+        let row = "◯ general-purpose  Same name";
+        let text = fixture("same-name").replacen("⏺ main", "◯ main", 1);
+        let at = text.rfind(row).expect("the second row");
+        format!("{}⏺{}", &text[..at], &text[at + '◯'.len_utf8()..])
+    }
+
+    fn requests() -> Vec<std::path::PathBuf> {
+        let dir = crate::agent_skill::open_requests_dir().expect("a home");
+        dir.read_dir().into_iter().flatten().map(|file| file.expect("listed").path()).collect()
+    }
+
+    /// `!` is Ctrl+^ and `]` is Ctrl+]. `log` is whether the log came into view, with the keyboard in the terminal.
+    #[track_caller]
+    fn ends(app: &AppWindow, cx: &mut TestAppContext, lead: usize, screens: &[&str], keys: &str, stop: Option<Stop>) {
+        let (typed, line) = walk(app, cx, lead, screens);
+        assert_eq!(typed, keys.replace('!', super::OPEN).replace(']', super::OPEN_WITH_BUTTON), "{screens:?}");
+        assert_eq!(line.as_deref(), stop.map(Stop::text), "{screens:?}");
+        assert_eq!(has_log(app, cx), stop.is_some(), "{screens:?}");
+        assert_eq!(app.read(cx, |a, _| a.active_tab_id()), Some(lead), "{screens:?}");
+        assert!(requests().is_empty(), "a late key opens nothing");
+        app.act(cx, |a, _, cx| {
+            let logs: Vec<usize> = a.workspaces[0].tabs.iter().filter(|t| t.kind == TabKind::Subagent).map(|t| t.id).collect();
+            a.close_tabs_now(0, |_, id| logs.contains(&id), cx);
+        });
+    }
+
+    /// Whether the log of a subagent is in view.
+    fn has_log(app: &AppWindow, cx: &mut TestAppContext) -> bool {
+        app.read(cx, |a, _| {
+            let shown = a.workspaces[0].layout.shown();
+            a.workspaces[0].tabs.iter().any(|t| t.kind == TabKind::Subagent && shown.contains(&t.id))
+        })
+    }
+
     #[gpui_kit::test]
-    fn a_click_selects_the_row_and_leaves_enter_to_the_user(cx: &mut TestAppContext) {
-        let repo = test_ui::Repo::new("panel-select");
+    fn claude_code_opens_the_subagent_itself(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-direct");
         let (app, lead) = open(cx, &repo);
         says(lead, "closed");
         click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &TO_BETA), ended("vvv", Some(Stop::Selected)));
-        app.keys(cx, "enter");
-        test_ui::wait_until(cx, app.window, |_| typed(lead).ends_with('\r'));
-        // Another click finds it open.
-        says(lead, "open");
+        ends(&app, cx, lead, &[">open"], "!", None);
+        // It is open already.
         click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &[]), ended("", None));
-        assert!(app.read(cx, |a, _| a.workspaces[0].tabs.iter().all(|t| t.kind != TabKind::Subagent)));
-        // A nested one: its parent has to be opened first.
+        ends(&app, cx, lead, &[], "", None);
+        // One that another subagent started, or that the list has no room for, has no row.
         list(&app, cx, lead, vec![agent("p", "Parent task", None), agent("c", "Child task", Some("p"))]);
-        says(lead, "nested");
-        click(&app, cx, lead, "c");
-        assert_eq!(walk(&app, cx, lead, &["nested-on-parent"]), ended("v", Some(Stop::Selected)));
+        for screen in ["nested", "many", "no panel"] {
+            says(lead, screen);
+            click(&app, cx, lead, "c");
+            ends(&app, cx, lead, &[">child open"], "!", None);
+        }
+        list(&app, cx, lead, vec![agent("1", "Same name", None), agent("2", "Same name", None)]);
+        says(lead, "same-name");
+        click(&app, cx, lead, "2");
+        ends(&app, cx, lead, &[">second open"], "!", None);
+        // A busy Claude Code drops the first keys.
+        says(lead, "same-name");
+        click(&app, cx, lead, "1");
+        ends(&app, cx, lead, &["", "", ">second open"], "!!!", None);
+    }
+
+    /// An older Claude Code, a session without the module, or another subagent on the screen: its log, and a line.
+    #[gpui_kit::test]
+    fn a_click_that_opens_nothing_shows_the_log(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-log-instead");
+        let (app, lead) = open(cx, &repo);
+        for screens in [&[][..], &["", "", "same-name"]] {
+            says(lead, "closed");
+            click(&app, cx, lead, "b");
+            ends(&app, cx, lead, screens, "!!!", Some(Stop::NotOpened));
+        }
+        // Neither a message box nor a prompt.
+        test_ui::shell_says(lead, "\x1b[H\x1b[2JSome other view");
+        click(&app, cx, lead, "b");
+        ends(&app, cx, lead, &[], "", Some(Stop::NotOpened));
+        // The key that opens from here would open an artifact, for all cozzle knows.
+        says(lead, "open");
+        click(&app, cx, lead, "a");
+        ends(&app, cx, lead, &[], "", Some(Stop::NotOpened));
+    }
+
+    /// Never a key that a prompt takes, and none at all once one is on the screen, whenever it comes up.
+    #[gpui_kit::test]
+    fn no_key_follows_a_prompt(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-no-key");
+        for prompt in ["blocked", "moment"] {
+            for before in 0..3 {
+                let (app, lead) = open(cx, &repo);
+                says(lead, "closed");
+                click(&app, cx, lead, "b");
+                let screens = [&["", ""][..before], &[prompt]].concat();
+                ends(&app, cx, lead, &screens, &"!".repeat(before + 1), Some(Stop::Asked));
+            }
+        }
+    }
+
+    /// Nothing says what the next key would do.
+    #[gpui_kit::test]
+    fn no_key_goes_out_without_a_new_screen(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-old-screen");
+        let (app, lead) = open(cx, &repo);
+        says(lead, "closed");
+        click(&app, cx, lead, "b");
+        let before = typed(lead).len();
+        test_ui::wait_until(cx, app.window, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            typed(lead).len() > before
+        });
+        test_ui::while_busy(lead, || {
+            test_ui::wait_until(cx, app.window, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(10));
+                app.read(cx, move |a, _| !a.sub.opening.contains_key(&lead))
+            });
+        });
+        let keys = typed(lead)[before..].replace("\x1b[?62;22c", "");
+        assert_eq!(keys, super::OPEN, "apart from the answer to `while_busy`");
+        assert!(has_log(&app, cx));
+    }
+
+    /// From one subagent to another, or with the keyboard in the panel, with the other key.
+    #[gpui_kit::test]
+    fn from_an_open_subagent_to_another(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-other");
+        let (app, lead) = open(cx, &repo);
+        let session = repo.work.join("config/projects/p/s1");
+        std::fs::create_dir_all(session.join("subagents")).expect("temp dir is writable");
+        std::fs::write(session.with_extension("jsonl"), "{}\n").expect("temp dir is writable");
+        let (mut alpha, beta) = (agent("a", "Alpha task", None), agent("b", "Beta task", None));
+        alpha.path = session.join("subagents/agent-a.jsonl");
+        list(&app, cx, lead, vec![alpha, beta]);
+        for screen in ["open", "on-second"] {
+            says(lead, screen);
+            click(&app, cx, lead, "a");
+            ends(&app, cx, lead, &[">first open"], "]", None);
+        }
+        // Also when Ctrl+^ took too long.
+        says(lead, "closed");
+        click(&app, cx, lead, "a");
+        ends(&app, cx, lead, &["", ">first open"], "!]", None);
+        says(lead, "open");
+        click(&app, cx, lead, "a");
+        ends(&app, cx, lead, &["blocked"], "]", Some(Stop::Asked));
     }
 
     #[gpui_kit::test]
     fn nothing_is_typed_into_a_message_or_a_prompt(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("panel-held");
         let (app, lead) = open(cx, &repo);
-        for (screen, stop) in [("draft", Stop::Draft), ("permission", Stop::Asked)] {
+        for (screen, stop) in [("draft", Stop::Draft), ("permission", Stop::Asked), ("moment", Stop::Asked)] {
             says(lead, screen);
             click(&app, cx, lead, "b");
-            assert_eq!(walk(&app, cx, lead, &[]), ended("", Some(stop)), "{screen}");
+            ends(&app, cx, lead, &[], "", Some(stop));
         }
         // Claude Code reports the prompt before it is on the screen.
         says(lead, "closed");
         set_test_status(lead, "blocked");
         click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &[]), ended("", Some(Stop::Asked)));
+        ends(&app, cx, lead, &[], "", Some(Stop::Asked));
     }
 
-    #[gpui_kit::test]
-    fn a_prompt_that_comes_up_on_the_way_gets_no_key(cx: &mut TestAppContext) {
-        let repo = test_ui::Repo::new("panel-race");
-        let (app, lead) = open(cx, &repo);
-        says(lead, "closed");
-        click(&app, cx, lead, "b");
-        let end = ended("vv", Some(Stop::Moved));
-        assert_eq!(walk(&app, cx, lead, &["on-main", "blocked"]), end, "the last key may have moved the answer");
-    }
-
-    /// The Down reached the prompt. One Up puts the first answer back, but not under the user's hands.
-    #[gpui_kit::test]
-    fn an_answer_that_a_down_moved_is_moved_back(cx: &mut TestAppContext) {
-        let repo = test_ui::Repo::new("panel-back");
-        let (app, lead) = open(cx, &repo);
-        says(lead, "closed");
-        click(&app, cx, lead, "b");
-        assert_eq!(walk(&app, cx, lead, &["moved", "permission"]), ended("v^", Some(Stop::Moved)));
-        says(lead, "closed");
-        click(&app, cx, lead, "b");
-        test_ui::wait_until(cx, app.window, |cx| {
-            cx.executor().advance_clock(Duration::from_millis(10));
-            typed(lead).ends_with("\x1b[B")
-        });
-        app.keys(cx, "left");
-        says(lead, "moved");
-        let (keys, line) = walk(&app, cx, lead, &[]);
-        assert!(!keys.contains("\x1b[A"), "{keys:?}");
-        assert_eq!(line.as_deref(), Some(Stop::Moved.text()));
-    }
-
-    /// Their keys may not be on the screen yet when cozzle reads it. Also an arrow key: it selects another row.
+    /// Their keys may not be on the screen yet when cozzle reads it. The keyboard stays with them.
     #[gpui_kit::test]
     fn no_key_goes_out_once_the_user_types(cx: &mut TestAppContext) {
         let repo = test_ui::Repo::new("panel-typing");
@@ -836,8 +937,7 @@ mod ui_tests {
             says(lead, "closed");
             click(&app, cx, lead, "b");
             app.keys(cx, key);
-            let (keys, line) = walk(&app, cx, lead, &TO_BETA);
-            assert_eq!((keys.as_str(), line.as_deref()), ("", Some(Stop::Unsure.text())), "{key}");
+            ends(&app, cx, lead, &[], "", Some(Stop::NotOpened));
         }
     }
 
@@ -847,34 +947,24 @@ mod ui_tests {
         let repo = test_ui::Repo::new("panel-backlog");
         let (app, lead) = open(cx, &repo);
         let press = |cx: &mut TestAppContext| {
-            app.act(cx, move |a, _, cx| a.press_in_panel(lead, super::DOWN, std::time::Instant::now(), cx))
+            app.act(cx, move |a, _, cx| a.press_in_panel(lead, super::OPEN, std::time::Instant::now(), cx))
         };
         test_ui::while_busy(lead, || {
             let terminal = app.read(cx, |a, _| a.workspaces[0].tabs[0].terminal.clone().expect("started"));
             app.act(cx, move |_, _, cx| terminal.update(cx, |s, cx| crate::term_activity::send_text(s, "ls", cx)));
-            assert_eq!(press(cx), Err(Stop::Unsure));
+            assert_eq!(press(cx), Err(Stop::NotOpened));
         });
         test_ui::wait_until(cx, app.window, |cx| press(cx).is_ok());
     }
 
-    /// As with a Claude Code whose panel leaves it out.
     #[gpui_kit::test]
-    fn a_subagent_without_a_row_shows_its_log(cx: &mut TestAppContext) {
-        let repo = test_ui::Repo::new("panel-none");
-        for screen in ["no panel", "same-name"] {
-            // A window of its own: the log takes half of the terminal's.
-            let (app, lead) = open(cx, &repo);
-            says(lead, screen);
-            click(&app, cx, lead, "b");
-            assert_eq!(walk(&app, cx, lead, &[]), ended("", None), "{screen}");
-            let has_log = app.read(cx, |a, _| a.workspaces[0].tabs.iter().any(|t| t.kind == TabKind::Subagent));
-            assert!(has_log, "{screen}");
-        }
+    fn a_subagent_of_a_workflow_shows_its_log(cx: &mut TestAppContext) {
+        let repo = test_ui::Repo::new("panel-workflow");
         let (app, lead) = open(cx, &repo);
         let mut worker = agent("w", "Worker", None);
         worker.path = "/s1/subagents/workflows/run/agent-w.jsonl".into();
         list(&app, cx, lead, vec![worker]);
-        assert_eq!(app.read(cx, |a, cx| a.terminal_for(&a.sub.lists[&lead].1[0], cx)), None, "never in the panel");
+        assert_eq!(app.read(cx, |a, cx| a.terminal_for(&a.sub.lists[&lead].1[0], cx)), None);
     }
 
     #[gpui_kit::test]
@@ -916,7 +1006,7 @@ mod ui_tests {
         says(lead, "closed");
         click(&app, cx, lead, "b");
         click(&app, cx, lead, "a");
-        assert_eq!(walk(&app, cx, lead, &["on-main", "on-first"]), ended("vv", Some(Stop::Selected)), "Alpha's row");
+        ends(&app, cx, lead, &[">first open"], "!", None);
         // The tab went meanwhile: nothing to say.
         says(lead, "closed");
         click(&app, cx, lead, "b");
@@ -925,7 +1015,7 @@ mod ui_tests {
             cx.executor().advance_clock(Duration::from_millis(10));
             app.read(cx, move |a, _| !a.sub.opening.contains_key(&lead))
         });
-        assert!(app.read(cx, |a, _| a.toast.as_ref().is_none_or(|(text, _)| text == Stop::Selected.text())));
+        assert!(app.read(cx, |a, _| a.toast.is_none()));
     }
 
     /// Nothing pulls the user back, and no line about the terminal shows in another tab.
@@ -935,7 +1025,7 @@ mod ui_tests {
         let (app, lead) = open(cx, &repo);
         let state = |app: &AppWindow, cx: &mut TestAppContext| app.read(cx, |a, _| (a.active_tab_id(), a.workspaces[0].tabs.len()));
         let other = app.read(cx, |a, _| a.workspaces[0].tabs[1].id);
-        for (screen, clicks, then) in [("closed", &["b"][..], &TO_BETA[..]), ("no panel", &["b"], &[]), ("closed", &["b", "a"], &[])] {
+        for (screen, clicks, then) in [("closed", &["b"][..], &[">open"][..]), ("closed", &["b"], &[]), ("closed", &["b", "a"], &[])] {
             says(lead, screen);
             for id in clicks {
                 click(&app, cx, lead, id);
@@ -944,12 +1034,6 @@ mod ui_tests {
             assert_eq!(walk(&app, cx, lead, then).1, None, "{screen} {clicks:?}");
             assert_eq!(state(&app, cx), (Some(other), 2), "{screen} {clicks:?}");
         }
-        // Nor does a log take the keyboard from someone who types.
-        says(lead, "no panel");
-        click(&app, cx, lead, "b");
-        app.keys(cx, "h");
-        assert_eq!(walk(&app, cx, lead, &[]).1, None);
-        assert_eq!(state(&app, cx), (Some(lead), 2));
     }
 
     #[gpui_kit::test]

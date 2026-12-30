@@ -470,7 +470,7 @@ fn git_is_read_for_a_change_from_outside_but_not_while_the_panel_is_closed(cx: &
     let marked = |app: &AppWindow, cx: &mut TestAppContext, name: &str| {
         let file = root.join(name);
         test_ui::wait_until(cx, app.window, |cx| {
-            app.act(cx, |a, window, cx| a.refresh_git_if_due(window, cx));
+            app.act(cx, |a, _, cx| a.refresh_git_if_due(cx));
             app.read(cx, |a, _| a.workspaces[0].marks.status(&file) == Some('U') && !a.workspaces[0].marks_busy)
         });
     };
@@ -480,15 +480,76 @@ fn git_is_read_for_a_change_from_outside_but_not_while_the_panel_is_closed(cx: &
     marked(&app, cx, "later.txt");
 
     let reads = |app: &AppWindow, cx: &mut TestAppContext, is_hidden: bool| {
-        app.act(cx, move |a, window, cx| {
+        app.act(cx, move |a, _, cx| {
             a.inspector_hidden = is_hidden;
             a.git_poll.changed();
-            a.refresh_git_if_due(window, cx);
+            a.refresh_git_if_due(cx);
             a.workspaces[0].marks_busy
         })
     };
     assert!(!reads(&app, cx, true), "nobody sees the list");
     assert!(reads(&app, cx, false), "it comes back into view");
+}
+
+/// Every way to a read, with the panel closed and with the window hidden: the timer, a change on disk, a file made
+/// in the list, a saved file, a Git action and drawing.
+#[gpui_kit::test]
+fn no_git_runs_for_a_panel_nobody_sees(cx: &mut TestAppContext) {
+    use gpui_kit::WindowVisibility::{Hidden, Visible};
+    let repo = Repo::new("panel-unseen");
+    repo.commit("a.txt", "one\n", "first");
+    let app = test_ui::open_app(cx, &[&repo.work]);
+    let root = app.read(cx, |a, _| a.workspaces[0].root.clone());
+    let is_busy = |a: &super::CozzleApp| a.workspaces[0].marks_busy || a.workspaces[0].repos_busy;
+    let show = |app: &AppWindow, cx: &mut TestAppContext, by_window: bool, is_shown: bool| {
+        if by_window {
+            cx.simulate_window_visibility_change(app.window, if is_shown { Visible } else { Hidden });
+        } else {
+            app.act(cx, move |a, _, cx| {
+                a.inspector_hidden = !is_shown;
+                cx.notify();
+            });
+        }
+    };
+    for (panel, by_window) in
+        [(Panel::Files, false), (Panel::Files, true), (Panel::SourceControl, false), (Panel::SourceControl, true)]
+    {
+        app.act(cx, move |a, _, cx| a.jump_panel(panel, cx));
+        let has_read = |a: &super::CozzleApp| panel == Panel::Files || !a.workspaces[0].repos.is_empty();
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| !is_busy(a) && has_read(a)));
+        show(&app, cx, by_window, false);
+        test_ui::settle(cx, app.window);
+
+        let name = format!("{}-{by_window}.txt", panel as usize);
+        std::fs::write(root.join(&name), "new\n").unwrap();
+        let at = root.clone();
+        let started = app.act(cx, move |a, window, cx| {
+            let ((), programs) = crate::background::programs_of(|| {
+                a.git_poll.changed();
+                a.refresh_git_if_due(cx);
+                a.refresh_marks(cx);
+                a.refresh_repos(cx);
+                a.after_file_change(&at, Ok(()), cx);
+                a.after_replace(window, cx);
+                a.prepare_source_control(window, cx);
+            });
+            (is_busy(a), programs)
+        });
+        assert_eq!(started, (false, Vec::new()), "{name}");
+        test_ui::settle(cx, app.window);
+        let is_known = |a: &super::CozzleApp| {
+            let ws = &a.workspaces[0];
+            match panel {
+                Panel::Files => ws.marks.status(&root.join(&name)) == Some('U'),
+                _ => ws.repos[0].changes.iter().any(|c| c.path == name),
+            }
+        };
+        assert!(!app.read(cx, |a, _| is_busy(a) || is_known(a)), "{name}: nothing was read");
+
+        // Back in view it is right without waiting for the timer.
+        show(&app, cx, by_window, true);
+        test_ui::wait_until(cx, app.window, |cx| app.read(cx, |a, _| is_known(a)));
+    }
 }
 
 #[gpui_kit::test]

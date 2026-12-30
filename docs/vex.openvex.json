@@ -4,7 +4,7 @@
   "author": "teamBuzzle",
   "role": "Project maintainers",
   "timestamp": "2026-12-07T05:51:15Z",
-  "version": 1,
+  "version": 3,
   "statements": [
     {
       "vulnerability": {
@@ -219,7 +219,7 @@
           "@id": "pkg:github/teamBuzzle/cozzle",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/zvariant@5.15.1"
+              "@id": "pkg:cargo/zvariant@5.15.2"
             }
           ]
         }
@@ -246,5 +246,6 @@
       "justification": "vulnerable_code_not_present",
       "impact_statement": "Unmaintained-crate notice, not a vulnerability; Linux D-Bus stack."
     }
-  ]
+  ],
+  "last_updated": "2026-12-30T00:00:00Z"
 }

@@ -201,6 +201,7 @@ sudo chmod 755 /etc/cozzle && sudo chmod 644 /etc/cozzle/policy.json
 | `fanout.start` | `agents`, `started` | **여러 에이전트로 시도…** 또는 `cozzle worktree new --agent` |
 | `editor.agent` | `action`(`fix`, `ask`), `agent`, `route`(`session`, `one-shot`), `file`, `lines` | **에이전트로 고치기**·**에이전트에게 묻기**가 코드를 보냄 |
 | `diff.comments` | `file`, `comments`(개수), `route`(`session`) | 변경 댓글을 에이전트 탭으로 보냄 |
+| `mark.ask`, `mark.end` | `mark`(번호), `result`(`answered`, `cancelled`, `removed`, `left`, `cleared`, `timeout`) | 에이전트가 페이지에 그린 표시에서 물음. 그 질문이 끝남. 질문과 답은 남기지 않음 |
 | `github.send` | `what`(`checks` 또는 `review`), `route`(`session`) | 실패한 검사나 리뷰 댓글을 에이전트 탭으로 보냄 |
 | `github.create` | `draft`, `issue` | **PR 만들기** 또는 `cozzle pr create` |
 | `github.merge` | `pr` | 변경 사항 패널이나 `cozzle pr merge`로 풀 리퀘스트를 병합함 |

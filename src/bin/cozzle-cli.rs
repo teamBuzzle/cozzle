@@ -593,10 +593,11 @@ fn call_app(
 const ASK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
 const ASK_RECONNECT_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A `browser ask` that waits for the user (not `--done`/`--cancel`).
+/// A `browser ask` that waits for the user (not `--done`/`--cancel`), or a mark that asks (`browser draw --ask`).
 fn is_waiting_ask(args: &[String]) -> bool {
     let ends_one = args.iter().any(|a| a == "--done" || a == "--cancel");
-    args.get(..2) == Some(&["browser".to_owned(), "ask".to_owned()]) && !ends_one
+    let is = |op: &str| args.first().is_some_and(|a| a == "browser") && args.get(1).is_some_and(|a| a == op);
+    (is("ask") && !ends_one) || (is("draw") && args.iter().any(|a| a == "--ask"))
 }
 
 /// A `browser ask` waits minutes for the user. When the app restarts meanwhile (an update), the
@@ -851,7 +852,7 @@ fn settings_command(args: &[String]) -> Result<Value, String> {
 fn exit_code(args: &[String], value: &Value) -> u8 {
     let is_ask = args.first().map(String::as_str) == Some("browser") && value.get("request").is_some();
     match value["result"].as_str() {
-        Some("skipped" | "cancelled") if is_ask => 1,
+        Some("skipped" | "cancelled" | "removed" | "left" | "cleared") if is_ask => 1,
         Some("timeout") if is_ask => 2,
         _ => 0,
     }
@@ -944,9 +945,7 @@ fn agent_args(args: &[String]) -> String {
         .then(agent_skill::claude_plugin_dir)
         .flatten()
         .filter(|dir| {
-            std::env::current_exe().is_ok_and(|exe| {
-                agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
-            })
+            std::env::current_exe().is_ok_and(|exe| write_plugin(dir, &exe))
         });
     let mut out = vec![program];
     out.extend(
@@ -955,6 +954,10 @@ fn agent_args(args: &[String]) -> String {
             .map(|a| quote(a)),
     );
     out.join(" ")
+}
+
+fn write_plugin(dir: &std::path::Path, exe: &std::path::Path) -> bool {
+    agent_skill::write_claude_plugin(dir, &hook_handlers(&quote(&exe.to_string_lossy()), PLUGIN_HOOK_EVENTS))
 }
 
 /// The shell text that refuses a host launch when the policy requires containers. Only cozzle's own
@@ -1955,6 +1958,22 @@ mod tests {
         assert!(agent_args(&args(&["codex", "x"])).starts_with("env -u CLAUDECODE "));
     }
 
+    /// Without `Interrupt` cozzle learns of Esc late. In `--settings` an older version would open a dialog about it.
+    #[test]
+    fn the_plugin_hooks_the_events_of_newer_versions() {
+        let dir = std::env::temp_dir().join(format!("cozzle-plugin-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(write_plugin(&dir, std::path::Path::new("cozzle-cli")));
+        let text = std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
+        let written: Value = serde_json::from_str(&text).unwrap();
+        for event in ["Interrupt", "StopFailure", "Stop"] {
+            let command = written["hooks"][event][0]["hooks"][0]["command"].as_str().unwrap_or_default();
+            assert!(command.contains(" agent-hook "), "{event}: {command}");
+        }
+        assert!(!claude_settings(true).unwrap().contains("Interrupt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_users_agent_rules_follow_cozzles_note() {
         let rules = "<user_rules>\nKeep notes in notes/ (cozzle test).\n</user_rules>\n";
@@ -2253,6 +2272,11 @@ mod tests {
         assert_eq!(exit_code(&ask, &answer("met")), 0);
         assert_eq!(exit_code(&ask, &answer("skipped")), 1);
         assert_eq!(exit_code(&ask, &answer("timeout")), 2);
+        let mark = args(&["browser", "draw", "box", "e1", "--ask", "Here?"]);
+        assert!(is_waiting_ask(&mark) && !is_waiting_ask(&args(&["browser", "draw", "box", "e1"])));
+        for (result, code) in [("answered", 0), ("cancelled", 1), ("removed", 1), ("left", 1), ("cleared", 1), ("timeout", 2)] {
+            assert_eq!(exit_code(&mark, &answer(result)), code, "{result}");
+        }
         // Another command's `result` keeps the plain success code.
         let login = args(&["browser", "login", "--submit"]);
         assert_eq!(exit_code(&login, &json!({ "result": "timeout" })), 0);

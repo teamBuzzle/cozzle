@@ -86,7 +86,7 @@ The working files themselves are repository content the agent can change, the sa
 
 ## Working, waiting and permission cards
 
-Claude Code in a container reports its state through hooks, as on your computer: the tab shows working, waiting and done, and permission requests appear as cards. cozzle mounts a small forwarder program (`/opt/cozzle/cozzle-hook`, a static Linux program that works in any image) and passes it to Claude Code with `--settings`. Hook settings in the repository are not used for this.
+Claude Code in a container reports its state through hooks, as on your computer: the tab shows working, waiting, done and the [background work left after a turn](AI-Agents.md#background-commands-and-monitors), and permission requests appear as cards. cozzle mounts a small forwarder program (`/opt/cozzle/cozzle-hook`, a static Linux program that works in any image) and passes it to Claude Code with `--settings`. Hook settings in the repository are not used for this.
 
 - On Linux, the forwarder talks to cozzle through a socket file mounted only into that container (`/run/cozzle.sock`), so it works with the network off too.
 - On macOS, docker and podman run containers in a virtual machine that cannot pass a socket file through, so the forwarder uses cozzle's local port through the runtime's host name. This needs **Container network › On**.

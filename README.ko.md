@@ -39,7 +39,7 @@ brew install --cask teambuzzle/cozzle/cozzle
 
 [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `.dmg`를 받아도 돼요. 다만 Apple Developer ID 서명이 없어서 처음 열 때 macOS가 막아요. macOS 15부터는 우클릭 → 열기로도 열리지 않아요. `.dmg`로 설치했다면 cozzle을 한 번 열어 본 뒤 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, `xattr -dr com.apple.quarantine /Applications/cozzle.app`을 실행하세요. 위 설치 명령과 Homebrew는 내려받은 파일의 격리 표시를 지워요. 그래서 이 단계가 필요 없어요.
 
-**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치하려면 [Releases](https://github.com/teamBuzzle/cozzle/releases/latest)에서 `.deb`(Ubuntu 24.04 이상, Debian 13)나 `.rpm`(Fedora 44 이상)을 받아 `sudo apt install ./cozzle_*.deb` 또는 `sudo dnf install ./cozzle-*.rpm`을 실행하세요([자세히](docs/wiki/Getting-Started-ko.md#deb-rpm으로-설치하기-linux)).
+**Linux**(x86_64·aarch64, Ubuntu 24.04처럼 glibc 2.39 이상, WebKitGTK 4.1 필요). 같은 명령이 `cozzle`과 `cozzle-cli`를 `~/.local/bin`에, 메뉴 항목을 `~/.local/share/applications`에 넣어요. 업데이트하려면 명령을 다시 실행하거나 업데이트 카드의 **지금 업데이트**를 누르면 두 파일이 제자리에서 바뀌어요. 패키지 관리자로 모든 사용자에게 설치할 수도 있어요. 서명된 cozzle 저장소를 한 번만 추가하세요([방법](docs/wiki/Getting-Started-ko.md#apt-dnf로-설치하기-linux)). 그다음 `sudo apt install cozzle`(Ubuntu 24.04 이상, Debian 13)이나 `sudo dnf install cozzle`(Fedora 44 이상)을 실행하세요. 업데이트도 패키지 관리자로 받아요. 서명 키의 지문은 `8860E4F23953A5690FEEE3F724467D7DF2CC1F4B`예요. 2031-12-26까지 쓸 수 있어요.
 
 **Windows**(x86_64). [Releases](https://github.com/teamBuzzle/cozzle/releases)에서 `cozzle-v<버전>-windows-x86_64.zip`을 받아 푼 뒤 `cozzle.exe`를 실행하세요. 코드 서명이 없어서 처음 켤 때 SmartScreen이 경고할 수 있어요(추가 정보 → 실행).
 
@@ -79,6 +79,7 @@ cozzle 앱은 내 컴퓨터에서만 돌아가요. 연결한 에이전트는 각
       <p>에이전트가 무엇을 말하는지 페이지 위에서 바로 보여 줘요. 내가 보고 있는 브라우저 탭에 상자, 화살표, 이름표를 그려요. 어느 버튼 이야기인지 짐작하지 않아도 돼요.</p>
       <ul>
         <li>버그 설명, 디자인 의견, 검토에 써요. 해당 요소에 바로 표시해요. 한 줄 설명도 붙여요.</li>
+        <li>표시 옆에서 바로 답할 수 있어요. 에이전트가 “이 버튼이에요, 저 버튼이에요?”처럼 물어요. 필요 없는 표시는 직접 지울 수 있어요.</li>
         <li>스크롤하면 표시도 같이 움직여요. 클릭은 막지 않아요.</li>
         <li>새로고침하거나 다시 켜도 남아 있어요. 탭이 다른 주소로 가거나 에이전트가 지우면 사라져요.</li>
       </ul>

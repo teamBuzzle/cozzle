@@ -92,6 +92,8 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [dev-dependencies]
+# The Linux way to watch folders (`git_watch::folders`), tested on macOS too.
+notify = "8.2"
 # Property tests for parsers of outside input: they must never panic. Already in the tree.
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 # Headless gpui windows for UI tests (no display server; the test platform draws nothing).
@@ -137,6 +139,10 @@ embed-resource = "3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 rustix = { version = "1", features = ["fs"] }
+
+# Reports changed files to the Git panels (`git_watch`). Already in Cargo.lock through gpui-component.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify = "8.2"
 
 # Linux script worlds (`browser_world_gtk`), page captures (`page_shot`) and dialog senders
 # (`js_dialogs_gtk`, WebKitGTK 2.40+), in the versions wry already uses; `png` writes the capture and
