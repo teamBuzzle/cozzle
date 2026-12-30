@@ -72,6 +72,8 @@ impl CozzleApp {
         };
         cx.spawn_in(window, async move |this, cx| {
             let tab = Cell::new(None);
+            // The app tells once which marks the user removed, and may do so in an answer that is not printed.
+            let removed = std::cell::RefCell::new(Vec::new());
             let send = async |line: Vec<String>| {
                 let (answer, answered) = smol::channel::bounded(1);
                 let request = caller.request(line);
@@ -101,7 +103,9 @@ impl CozzleApp {
                     Err(STOPPED.to_owned())
                 };
                 let answered = async { answered.recv().await.unwrap_or_else(|_| Err("no answer".into())) };
-                smol::future::or(answered, stopped).await
+                let mut answer = smol::future::or(answered, stopped).await;
+                removed.borrow_mut().extend(take_removed_marks(&mut answer));
+                answer
             };
             let result = plan.run(&tab, send).await;
             if let Some(id) = tab.get() {
@@ -112,6 +116,11 @@ impl CozzleApp {
                 })
                 .ok();
             }
+            let removed = removed.into_inner();
+            let result = result.map(|text| match removed.is_empty() {
+                true => text,
+                false => format!("{text}\n\nremovedMarks: {}", Value::Array(removed)),
+            });
             reply.try_send(result.map(Value::String)).ok();
         })
         .detach();
@@ -194,6 +203,13 @@ impl Plan {
             _ => {}
         }
         send([line(&["browser", "markdown", "--tab", &id]), self.reading.clone()].concat()).await
+    }
+}
+
+fn take_removed_marks(answer: &mut Result<Value, String>) -> Vec<Value> {
+    match answer.as_mut().ok().and_then(Value::as_object_mut).and_then(|fields| fields.remove("removedMarks")) {
+        Some(Value::Array(marks)) => marks,
+        _ => Vec::new(),
     }
 }
 
@@ -319,6 +335,62 @@ mod tests {
             a.workspaces[0].tabs.retain(|t| t.temporary);
         });
         assert_eq!(app.read(cx, |a, cx| a.snapshot(cx).0.active_tab), 0, "no saved tab at all");
+    }
+
+    #[test]
+    fn removed_marks_are_not_lost_in_answers_nobody_sees() {
+        let mark = json!({ "mark": 3, "label": "here" });
+        let mut opened = Ok(json!({ "ok": true, "removedMarks": [mark] }));
+        assert_eq!(super::take_removed_marks(&mut opened), [mark]);
+        assert_eq!(opened, Ok(json!({ "ok": true })));
+        assert!(super::take_removed_marks(&mut Err("no".into())).is_empty());
+        assert!(super::take_removed_marks(&mut Ok(json!("text"))).is_empty());
+    }
+
+    /// In a split, a tab that is not saved must not stand there with its neighbour's number.
+    #[gpui_kit::test]
+    fn a_saved_split_holds_only_saved_tabs(cx: &mut gpui_kit::TestAppContext) {
+        let repo = Repo::new("cli-read-split");
+        let app = test_ui::open_app(cx, &[&repo.work]);
+        let id = app.act(cx, |a, _, cx| {
+            let tab = crate::workspace::Tab::new(super::TabKind::Browser, a.workspaces[0].root.clone());
+            let id = tab.id;
+            a.workspaces[0].tabs.push(tab);
+            a.split_tab(id, false, cx);
+            id
+        });
+        let places = |cx: &mut gpui_kit::TestAppContext| {
+            fn collect(node: &Value, out: &mut Vec<u64>) {
+                match node {
+                    Value::Object(fields) => {
+                        out.extend(node["tabs"].as_array().into_iter().flatten().filter_map(Value::as_u64));
+                        fields.values().for_each(|field| collect(field, out));
+                    }
+                    Value::Array(items) => items.iter().for_each(|item| collect(item, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            collect(&app.read(cx, |a, _| a.saved_layout(0)), &mut out);
+            out.sort_unstable();
+            out
+        };
+        assert_eq!(places(cx), [0, 1], "both saved");
+        app.act(cx, move |a, _, _| a.workspaces[0].tabs.iter_mut().find(|t| t.id == id).expect("the tab").temporary = true);
+        assert_eq!(places(cx), [0], "a temporary tab");
+        app.act(cx, move |a, _, _| {
+            let tab = a.workspaces[0].tabs.iter_mut().find(|t| t.id == id).expect("the tab");
+            tab.temporary = false;
+            tab.container = Some(crate::container::Running {
+                program: "/nonexistent/container".into(),
+                name: "cozzle-test-none".into(),
+                script: String::new(),
+                token: None,
+                state: None,
+                socket: None,
+            });
+        });
+        assert_eq!(places(cx), [0], "a container tab");
     }
 
     #[test]

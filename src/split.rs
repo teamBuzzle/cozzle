@@ -431,10 +431,10 @@ impl CozzleApp {
     /// 세션 파일에 적을 칸 트리. 탭 id는 다시 켜면 바뀌므로 워크스페이스 안의 순서로 적는다.
     pub(super) fn saved_layout(&self, w: usize) -> serde_json::Value {
         let ws = &self.workspaces[w];
-        // 저장하지 않는 에이전트 팀 팀원 탭은 빼고, 나머지는 그 탭을 뺀 자리로 적는다.
+        // Tabs that are not saved are left out, and the others get their place among the saved ones.
         ws.layout.to_json(|id| {
             let t = position(&ws.tabs, id)?;
-            ws.tabs[t].leader.is_none().then(|| self.saved_index(w, t))
+            ws.tabs[t].is_saved().then(|| self.saved_index(w, t))
         })
     }
 
