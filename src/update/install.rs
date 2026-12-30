@@ -107,7 +107,7 @@ const OWNER_WAIT: Duration = Duration::from_secs(10);
 
 /// Runs `command` without input or output and tells whether it succeeded. One that takes longer than `limit`
 /// is ended and did not.
-fn succeeds_within(command: &mut Command, limit: Duration) -> bool {
+pub fn succeeds_within(command: &mut Command, limit: Duration) -> bool {
     let quiet = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let Ok(mut child) = quiet.spawn() else { return false };
     let until = Instant::now() + limit;

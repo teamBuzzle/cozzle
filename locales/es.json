@@ -1692,6 +1692,8 @@
   "computer.set.failed": "No se pudo cambiar. Reinicia cozzle y elige de nuevo. Si Accesibilidad muestra una entrada antigua, desactívala primero.",
   "computer.card.covered": "{app} cubre esta ventana, quizá con una ventana que no se ve. Ciérrala o sal de {app} y vuelve a pulsar.",
   "computer.sign.stop_only": "Detener",
-  "computer.set.stopped": "Detuviste o rechazaste a un agente. No puede volver a pedirlo hasta que lo permitas. Con «Activado, sin preguntar» también vuelves a activar el interruptor en Ajustes del Sistema.",
+  "computer.set.stopped": "Detuviste o rechazaste a un agente. No puede volver a pedirlo hasta que lo permitas.",
+  "computer.set.stopped_bypass": "Detuviste o rechazaste a un agente. Ningún agente puede usar apps hasta que lo permitas y vuelvas a activar el interruptor en Ajustes del Sistema.",
+  "computer.set.too_early": "Vuelve a pulsar en un segundo. Antes, esta ventana debe estar a la vista ese tiempo.",
   "computer.set.allow_again": "Permitir de nuevo"
 }

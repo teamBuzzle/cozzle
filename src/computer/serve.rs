@@ -159,8 +159,9 @@ impl<D: Desktop + Send + 'static> Server<D> {
         }
     }
 
-    /// Reads requests until cozzle closes the socket, which ends the confirmation. `is_cozzle`: whether cozzle is who
-    /// used the other end last. Asked for each line, because a socket can be handed on after the first look at it.
+    /// Reads requests until cozzle closes the socket, which ends the confirmation. `is_cozzle`: whether the
+    /// process that was cozzle at the first look is who used the other end last. Asked for each line, because a socket
+    /// can be handed on, and a process can become another program.
     pub fn listen(self: &Arc<Self>, mut from: impl BufRead, is_cozzle: impl Fn() -> bool) {
         loop {
             let mut line = String::new();

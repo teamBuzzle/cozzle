@@ -1692,6 +1692,8 @@
   "computer.set.failed": "Das hat nicht geklappt. Starte cozzle neu und wähle erneut. Steht unter Bedienungshilfen ein alter Eintrag, schalte ihn zuerst aus.",
   "computer.card.covered": "{app} verdeckt dieses Fenster, vielleicht mit einem unsichtbaren Fenster. Schließe es oder beende {app} und drücke dann noch einmal.",
   "computer.sign.stop_only": "Stopp",
-  "computer.set.stopped": "Du hast einen Agenten gestoppt oder abgelehnt. Er kann erst wieder fragen, wenn du es erlaubst. Bei „Ein, ohne Nachfrage“ schaltest du auch den Schalter in den Systemeinstellungen wieder ein.",
+  "computer.set.stopped": "Du hast einen Agenten gestoppt oder abgelehnt. Er kann erst wieder fragen, wenn du es erlaubst.",
+  "computer.set.stopped_bypass": "Du hast einen Agenten gestoppt oder abgelehnt. Kein Agent kann Apps verwenden, bis du es erlaubst und den Schalter in den Systemeinstellungen wieder einschaltest.",
+  "computer.set.too_early": "Drücke in einer Sekunde noch einmal. So lange muss dieses Fenster zuerst frei zu sehen sein.",
   "computer.set.allow_again": "Wieder erlauben"
 }

@@ -22,10 +22,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
-use super::mac_desktop::{covering_name, is_covered};
+use super::mac_desktop::{covering_name, is_covered, own_windows};
 use super::engine::{Placed, Question, Rect, Said};
 use super::marks::{Anchor, End, MAX_ANSWER, Mark, Shape, place_label};
-use super::rules::{Level, Press, Settled, is_by_person};
+use super::rules::{InView, Level, Press, Settled, is_by_person};
 use super::serve::Ui;
 use crate::i18n::{tr, tr_args};
 use crate::marks_rules::SETTLE;
@@ -109,12 +109,23 @@ pub fn covered_text(name: &str) -> String {
     tr_args("computer.card.covered", &[("app", &name)])
 }
 
-/// What lies over the window that was pressed just now, or a name for "unknown". A click can be meant for the window
-/// that is seen and land on the one below.
-pub fn pressed_window_is_covered_by() -> Option<String> {
+static OWN: Mutex<Option<InView>> = Mutex::new(None);
+
+/// Looks which windows of cozzle are in plain view. Called ten times a second while its settings show computer use.
+pub fn look_at_own_windows() {
+    let windows = own_windows();
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().look(&windows, SETTLES, Instant::now());
+}
+
+/// Why the press that runs now does not count yet: the window it landed in is covered, or was a moment ago. The press can
+/// have been meant for what lay over it.
+pub fn why_window_is_not_ready() -> Option<String> {
     let event = MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent());
     let number = event.and_then(|event| u32::try_from(event.windowNumber()).ok()).unwrap_or_default();
-    covering_name(number, true)
+    let covered = covering_name(number, true).map(|name| covered_text(&name));
+    // Asked in any case: a press that does not count starts the time again.
+    let is_ready = OWN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|own| own.takes(number, Instant::now()));
+    covered.or_else(|| (!is_ready).then(|| tr("computer.set.too_early").to_owned()))
 }
 
 define_class!(

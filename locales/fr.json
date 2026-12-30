@@ -1692,6 +1692,8 @@
   "computer.set.failed": "Échec de la modification. Redémarrez cozzle et choisissez de nouveau. Si Accessibilité affiche une ancienne entrée, désactivez-la d'abord.",
   "computer.card.covered": "{app} recouvre cette fenêtre, peut-être avec une fenêtre invisible. Fermez-la ou quittez {app}, puis appuyez à nouveau.",
   "computer.sign.stop_only": "Arrêter",
-  "computer.set.stopped": "Vous avez arrêté ou refusé un agent. Il ne peut plus rien demander tant que vous ne l'autorisez pas. Avec « Activé, sans demander », vous réactivez aussi l'interrupteur dans Réglages Système.",
+  "computer.set.stopped": "Vous avez arrêté ou refusé un agent. Il ne peut plus rien demander tant que vous ne l'autorisez pas.",
+  "computer.set.stopped_bypass": "Vous avez arrêté ou refusé un agent. Aucun agent ne peut utiliser d'app tant que vous ne l'autorisez pas et ne réactivez pas l'interrupteur dans Réglages Système.",
+  "computer.set.too_early": "Appuyez à nouveau dans une seconde. Cette fenêtre doit d'abord rester bien visible pendant ce temps.",
   "computer.set.allow_again": "Autoriser de nouveau"
 }
