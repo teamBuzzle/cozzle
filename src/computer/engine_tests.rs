@@ -409,12 +409,16 @@ fn grave_steps_ask_each_time() {
         assert_eq!(fake.done.borrow().len(), 1);
     }
     let (fake, mut engine) = opened(Level::Control);
-    fake.change(7, |n| n.hints = vec!["Delete the draft".into()]);
     engine.run("tab 1", "snapshot", &json!({}), &nobody()).unwrap();
-    let person = Asked::says(&[Said::No]);
-    // The button without a name is the sixth control of the snapshot.
-    assert!(engine.run("tab 1", "click", &json!({ "target": "e6" }), &person).is_err());
-    assert_eq!(person.questions.borrow().len(), 1, "a button without a name asks");
+    // The button without a name is the sixth control of the snapshot. What it is called for programs is no name.
+    type Named = fn(&mut Node);
+    let ways: [Named; 2] = [|n| n.hints = vec!["Delete the draft".into()], |n| (n.hints, n.ids) = (vec![], vec!["_NS:42".into()])];
+    for named in ways {
+        fake.change(7, named);
+        let person = Asked::says(&[Said::Nothing]);
+        assert!(engine.run("tab 1", "click", &json!({ "target": "e6" }), &person).is_err());
+        assert_eq!(person.questions.borrow().len(), 1, "a button without a name asks");
+    }
 }
 
 #[test]

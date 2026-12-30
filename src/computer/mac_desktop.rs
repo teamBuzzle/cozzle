@@ -299,7 +299,8 @@ impl MacDesktop {
         Node {
             id,
             role: role.into(),
-            hints: [title, description, help, identifier].into_iter().filter(|t| !t.is_empty() && *t != name).collect(),
+            ids: Some(identifier).into_iter().filter(|id| !id.is_empty()).collect(),
+            hints: [title, description, help].into_iter().filter(|t| !t.is_empty() && *t != name).collect(),
             value: written.or_else(|| number.map(|n| n.to_string())).filter(|v| !is_box && *v != name),
             name,
             is_secret,

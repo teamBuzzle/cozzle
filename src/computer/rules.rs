@@ -180,18 +180,34 @@ const WAY_OUT: &[&str] = &[
     "abbrechen", "schließen", "annuler", "fermer",
 ];
 
+/// An identifier as words: `deleteButton` and `btn_delete` both say "delete".
+fn spaced(id: &str) -> String {
+    let mut out = String::new();
+    let mut was_small = false;
+    for c in id.chars() {
+        if was_small && c.is_uppercase() {
+            out.push(' ');
+        }
+        was_small = c.is_lowercase();
+        out.push(c);
+    }
+    out
+}
+
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
 /// Whether using a control with these texts needs a confirmation of its own. `in_dialog`: it belongs to a question
-/// the app asks, where even "OK" can delete.
-pub fn is_grave(texts: &[&str], in_dialog: bool) -> bool {
+/// the app asks, where even "OK" can delete. `ids` are names for programs: the person never sees them, so they can only
+/// add a reason to ask, never stand for a name that is missing.
+pub fn is_grave(texts: &[&str], ids: &[&str], in_dialog: bool) -> bool {
     let is_blank = texts.iter().all(|t| t.trim().is_empty());
-    let says_grave = texts.iter().any(|text| {
+    let is_said = |text: &str| {
         let low = text.to_lowercase();
         words(&low).any(|w| GRAVE_WORDS.contains(&w)) || GRAVE_PARTS.iter().any(|part| low.contains(part))
-    });
+    };
+    let says_grave = texts.iter().any(|text| is_said(text)) || ids.iter().any(|id| is_said(&spaced(id)));
     let is_way_out = || texts.iter().any(|t| WAY_OUT.contains(&t.trim().to_lowercase().as_str()));
     // Without a name nobody can say what it does.
     is_blank || says_grave || (in_dialog && !is_way_out())
@@ -355,19 +371,31 @@ mod tests {
             "Send", "Send Message…", "Move to Trash", "Buy now", "Place Order", "보내기", "휴지통으로 이동", "결제하기", "削除",
             "送信する", "发送", "Eliminar", "Excluir", "Löschen", "Envoyer", "Sign Out", "Log Out…", "Log Out “Jo”",
         ] {
-            assert!(is_grave(&[label], false), "{label}");
+            assert!(is_grave(&[label], &[], false), "{label}");
         }
         for label in ["Bold", "New Document", "Show Log", "Zoom Out", "Sender name", "Next", "굵게", "Schrift", "Suivant"] {
-            assert!(!is_grave(&[label], false), "{label}");
+            assert!(!is_grave(&[label], &[], false), "{label}");
         }
-        assert!(is_grave(&["", "  "], false), "no name says nothing");
-        assert!(is_grave(&["Icon", "Delete the note"], false), "any of its texts counts");
+        assert!(is_grave(&["", "  "], &[], false), "no name says nothing");
+        assert!(is_grave(&["Icon", "Delete the note"], &[], false), "any of its texts counts");
+    }
+
+    #[test]
+    fn a_name_for_programs_is_no_name_but_can_warn() {
+        for id in ["_NS:42", "1024", "toolbarButton"] {
+            assert!(is_grave(&["", ""], &[id], false), "nobody can say what it does: {id}");
+            assert!(!is_grave(&["Bold"], &[id], false), "{id}");
+        }
+        for id in ["deleteButton", "btn_send", "SubmitOrder", "account.remove"] {
+            assert!(is_grave(&["Go"], &[id], false), "{id}");
+        }
+        assert!(is_grave(&["OK"], &["cancel"], true), "nor is it the way out of a dialog");
     }
 
     #[test]
     fn a_dialog_asks_for_everything_but_the_way_out() {
-        assert!(is_grave(&["OK"], true) && !is_grave(&["OK"], false));
-        assert!(!is_grave(&["Cancel"], true) && !is_grave(&["취소"], true));
+        assert!(is_grave(&["OK"], &[], true) && !is_grave(&["OK"], &[], false));
+        assert!(!is_grave(&["Cancel"], &[], true) && !is_grave(&["취소"], &[], true));
     }
 
     #[test]
