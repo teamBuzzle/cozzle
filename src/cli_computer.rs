@@ -135,8 +135,17 @@ fn hindrance(is_lowering: bool) -> Option<String> {
     return None;
 }
 
+/// `mac_ui::forget_own_windows`. Tests count it.
+fn forget_own_windows() {
+    #[cfg(test)]
+    FORGOT.set(FORGOT.get() + 1);
+    #[cfg(all(not(test), target_os = "macos"))]
+    crate::computer::mac_ui::forget_own_windows();
+}
+
 #[cfg(test)]
 thread_local! {
+    static FORGOT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static IS_PERSON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static IS_COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -405,6 +414,14 @@ impl CozzleApp {
         .detach();
     }
 
+    /// Called for each frame of the window. A card that was hidden, also for a single frame, starts its second again.
+    pub(super) fn note_computer_card(&mut self) {
+        let is_shown = self.shows_computer_card();
+        if std::mem::replace(&mut self.computer_card_shown, is_shown) != is_shown {
+            forget_own_windows();
+        }
+    }
+
     fn shows_computer_card(&self) -> bool {
         matches!(self.panel, Panel::Settings) && self.settings_tab == SettingsTab::Permissions
     }
@@ -423,10 +440,12 @@ impl CozzleApp {
             return;
         }
         cx.spawn(async move |this, cx| {
+            forget_own_windows();
             while this.update(cx, |this, _| this.shows_computer_card()).unwrap_or(false) {
                 cx.background_spawn(async { crate::computer::mac_ui::look_at_own_windows() }).await;
                 cx.background_executor().timer(EVERY).await;
             }
+            forget_own_windows();
             IS_WATCHING.store(false, Ordering::SeqCst);
         })
         .detach();

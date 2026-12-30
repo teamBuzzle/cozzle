@@ -428,6 +428,8 @@ pub struct CozzleApp {
     /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
     ghostty_dark: bool,
     pub(crate) settings_error: Option<String>,
+    /// The last frame showed the settings of computer use.
+    pub(crate) computer_card_shown: bool,
     /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
     settings_notice: Option<SettingsNotice>,
     /// `settings_notice`마다 다른 번호. 늦게 온 지우기가 새 한마디를 지우지 않게 한다.
@@ -967,6 +969,7 @@ impl CozzleApp {
             ghostty: None,
             ghostty_dark: true,
             settings_error: None,
+            computer_card_shown: false,
             settings_notice: None,
             settings_notice_seq: 0,
             confirm_clear_site_data: false,
@@ -6259,6 +6262,7 @@ impl Render for CozzleApp {
         crate::press_watch::drawn();
         self.window_state = Some(saved_window(window.window_bounds()));
         self.sync_settings();
+        self.note_computer_card();
         self.sync_split();
         self.window_active = window.is_window_active();
         self.mark_seen_alerts();

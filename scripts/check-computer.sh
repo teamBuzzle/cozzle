@@ -32,6 +32,29 @@ codesign -dv "$source_app" 2>&1 | grep -q 'flags=.*runtime' || fail "cozzle.app 
 codesign --verify --deep --strict "$source_app" || fail "the helpers broke the signature of cozzle.app"
 echo "ok the helpers are signed on their own"
 
+# cozzle-cli: hardened and without `get-task-allow`, which is how macOS decides that no debugger gets in. Yet an agent
+# it starts still gets the user's DYLD_ variables.
+cli="$source_app/Contents/MacOS/cozzle-cli"
+codesign -dv "$cli" 2>&1 | grep -q 'flags=.*runtime' || fail "cozzle-cli has no hardened runtime"
+rights=$(codesign -d --entitlements - --xml "$cli" 2>/dev/null)
+case $rights in *get-task-allow*) fail "cozzle-cli lets debuggers in" ;; esac
+cat > "$tmp/agent.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) { char *a = getenv("DYLD_LIBRARY_PATH"); fprintf(stderr, "%s\n", a ? a : "gone"); return 0; }
+C
+mkdir "$tmp/shim" "$tmp/real"
+# As `tmux`, the way an agent team starts its panes, it runs the user's program of that name.
+cc -o "$tmp/real/tmux" "$tmp/agent.c"
+ln -s "$cli" "$tmp/shim/tmux"
+got=$(DYLD_LIBRARY_PATH=/kept PATH="$tmp/shim:$tmp/real:$PATH" "$tmp/shim/tmux" 2>&1)
+[ "$got" = /kept ] || fail "DYLD_LIBRARY_PATH does not reach what cozzle-cli starts: $got"
+echo "ok DYLD_ variables reach an agent"
+# The other way: what the system's ssh starts, as it starts cozzle-cli for a password, gets none.
+got=$(DYLD_LIBRARY_PATH=/kept /usr/bin/ssh -F none -o BatchMode=yes -o ProxyCommand="$tmp/real/tmux" nowhere 2>&1 | grep -x -e /kept -e gone)
+[ "$got" = gone ] || fail "ssh passes DYLD_ variables on: $got"
+echo "ok none comes through ssh"
+
 # A program that is not cozzle listens and starts the helper: it hangs up without a word.
 cat > "$tmp/stranger.py" <<'PY'
 import os, socket, subprocess, sys
