@@ -1691,8 +1691,18 @@ fn save_status(dir: &std::path::Path, value: &Value, input: &[u8]) {
     }) else {
         return;
     };
-    agent_state::write_private(dir, &format!("{id}.json"), input);
+    let name = format!("{id}.json");
+    let mut status = value.clone();
+    let before = std::fs::read(dir.join(&name)).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    let saved = std::fs::metadata(dir.join(&name)).and_then(|m| m.modified()).ok().map(unix_secs);
+    sessions::stamp_limits(&mut status, before.as_ref().zip(saved), unix_secs(std::time::SystemTime::now()));
+    let text = if status == *value { input.to_vec() } else { status.to_string().into_bytes() };
+    agent_state::write_private(dir, &name, &text);
     prune_old(dir);
+}
+
+fn unix_secs(at: std::time::SystemTime) -> u64 {
+    at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Removes state and status files older than `STATUSLINE_KEEP`.
@@ -2318,7 +2328,16 @@ mod tests {
         let value: Value = serde_json::from_slice(input).unwrap();
         save_status(&dir, &value, input);
         let path = dir.join("0d6c-aa_1.json");
-        assert_eq!(std::fs::read(&path).unwrap(), input);
+        let saved = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        let first = saved();
+        assert_eq!(first["rate_limits"], value["rate_limits"]);
+        let since = first["cozzle_limits_at"]["five_hour"].as_u64().expect("when the value came");
+        // The same value again, later: it is not a new one.
+        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::write(&path, first.to_string().replace(&since.to_string(), "1000")).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(before).unwrap();
+        save_status(&dir, &value, input);
+        assert_eq!(saved()["cozzle_limits_at"]["five_hour"], 1000);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

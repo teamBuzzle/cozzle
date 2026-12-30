@@ -79,6 +79,21 @@ pub enum LimitKind {
 }
 
 impl Limit {
+    pub fn has_reset(&self, now: u64) -> bool {
+        self.resets_at.is_some_and(|at| at <= now)
+    }
+
+    /// A window that reset is unused until the next report.
+    fn since_reset(mut self, now: u64) -> Self {
+        if self.has_reset(now) {
+            self.left = 100.0;
+            if let LimitKind::Spend { used, .. } = &mut self.kind {
+                *used = 0.0;
+            }
+        }
+        self
+    }
+
     pub fn label(&self) -> String {
         match &self.kind {
             LimitKind::Window(minutes) => window_label(*minutes),
@@ -93,6 +108,12 @@ impl Limit {
                 ],
             ),
         }
+    }
+}
+
+impl LimitKind {
+    fn is_same_window(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Spend { .. }, Self::Spend { .. })) || self == other
     }
 }
 
@@ -133,13 +154,17 @@ pub fn load(
             if usage.context_left.is_none() {
                 let one_m = !one_m_disabled(cwd);
                 if let Some(log) =
-                    session.and_then(|path| from_tail(&path, |text| claude_usage(text, one_m)))
+                    session.as_deref().and_then(|path| from_tail(path, |text| claude_usage(text, one_m)))
                 {
                     usage.context_left = log.context_left;
                     usage.model = usage.model.or(log.model);
                 }
             }
-            (usage.limits, usage.limits_at) = dir.as_deref().map(status_limits).unwrap_or_default();
+            // Another configuration folder can have another account.
+            let config = session.as_deref().and_then(config_dir).map(Path::to_path_buf);
+            let config = config.or_else(|| sessions::home_dir().map(|home| sessions::claude_dir(&home)));
+            (usage.limits, usage.limits_at) =
+                dir.as_deref().map(|dir| status_limits(dir, config.as_deref())).unwrap_or_default();
             usage
         }),
         codex: codex_cwd
@@ -155,21 +180,48 @@ pub fn load(
     }
 }
 
-/// Keeps the plan limits `prev` knew for an agent whose new read has none (a new Codex session
-/// before its first turn), minus those whose window has reset since. Plan limits are per account,
-/// so the last known value is still the best one.
+/// Keeps the plan limits of Codex that `prev` knew and a new read lacks (a new session before its first turn).
+/// Those of Claude Code are all in its status files.
 pub fn keep_known_limits(prev: &Usage, next: &mut Usage, now: u64) {
-    for (prev, next) in [(&prev.claude, &mut next.claude), (&prev.codex, &mut next.codex)] {
-        if next.limits.is_empty() {
-            next.limits = prev
-                .limits
-                .iter()
-                .filter(|l| l.resets_at.is_none_or(|at| at > now))
-                .cloned()
-                .collect();
-            next.limits_at = prev.limits_at.filter(|_| !next.limits.is_empty());
+    let reports = [&next.codex, &prev.codex].into_iter().flat_map(|usage| {
+        let at = usage.limits_at.unwrap_or_default();
+        usage.limits.iter().map(move |limit| Report { limit: limit.clone().since_reset(now), at, seen: at, is_exact: true })
+    });
+    (next.codex.limits, next.codex.limits_at) = newest_limits(reports.collect(), now);
+}
+
+/// A limit as one session reported it.
+struct Report {
+    limit: Limit,
+    /// When the value came (unix seconds). An idle session writes its old values again.
+    at: u64,
+    /// When the session wrote it last.
+    seen: u64,
+    /// `at` is known. Otherwise it is `seen`.
+    is_exact: bool,
+}
+
+/// The best report of each window, with when the oldest of them was written. A window that reset stays, until the
+/// account reports others without it.
+fn newest_limits(reports: Vec<Report>, now: u64) -> (Vec<Limit>, Option<u64>) {
+    let mut best: Vec<Report> = Vec::new();
+    for report in reports {
+        let rank = |r: &Report| (!r.limit.has_reset(now), r.at, r.limit.resets_at);
+        match best.iter_mut().find(|other| other.limit.kind.is_same_window(&report.limit.kind)) {
+            Some(other) if rank(&report) > rank(other) => *other = report,
+            Some(_) => {}
+            None => best.push(report),
         }
     }
+    let answered = best.iter().filter(|r| r.is_exact).map(|r| r.at).max().unwrap_or_default();
+    best.retain(|r| !r.limit.has_reset(now) || r.limit.resets_at.is_some_and(|reset| answered <= reset));
+    best.sort_by_key(|r| match &r.limit.kind {
+        LimitKind::Window(minutes) => (0, *minutes, String::new()),
+        LimitKind::ModelWeekly(model) => (1, 0, model.clone()),
+        LimitKind::Spend { .. } => (2, 0, String::new()),
+    });
+    let seen = best.iter().filter(|r| !r.limit.has_reset(now)).map(|r| r.seen).min();
+    (best.into_iter().map(|r| r.limit).collect(), seen)
 }
 
 fn modified_secs(path: &Path) -> Option<u64> {
@@ -297,13 +349,13 @@ fn codex_usage(text: &str) -> Option<AgentUsage> {
                 let limit = &payload["rate_limits"][key];
                 let resets = limit["resets_at"].as_u64().filter(|at| *at > 0);
                 if let Some(percent) = limit["used_percent"].as_f64()
-                    && resets.is_none_or(|at| at > now)
                 {
-                    usage.limits.push(Limit {
+                    let limit = Limit {
                         kind: LimitKind::Window(number(limit, "/window_minutes")),
                         left: (100.0 - percent).clamp(0.0, 100.0),
                         resets_at: resets,
-                    });
+                    };
+                    usage.limits.push(limit.since_reset(now));
                     found = true;
                 }
             }
@@ -392,34 +444,39 @@ fn status_usage(status: &Value) -> AgentUsage {
     }
 }
 
-/// The plan limits in the newest status file that has any, with when it was written. Plan limits
-/// are per account, so any session's file will do. Claude Code leaves `rate_limits` out of some
-/// payloads (before a session's first answer, API key sign-in), and a busy or idle session can go
-/// minutes without a new one, so neither the newest file nor a recent one is enough.
-fn status_limits(dir: &Path) -> (Vec<Limit>, Option<u64>) {
-    let now = SystemTime::now();
-    let mut files: Vec<(SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
-    files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    files
-        .into_iter()
-        .find_map(|(at, path)| {
-            let status = serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()?;
-            let limits = parse_status_limits(&status, now);
-            let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs();
-            (!limits.is_empty()).then_some((limits, Some(at)))
-        })
-        .unwrap_or_default()
+/// The configuration folder a transcript is in: `<folder>/projects/<project>/<session>.jsonl`.
+fn config_dir(transcript: &Path) -> Option<&Path> {
+    transcript.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "projects"))?.parent()
+}
+
+/// The plan limits of the account in the configuration folder `config`, from the status files of all its sessions.
+/// Each window counts by itself: Claude Code sends none before a session's first answer, may leave out any of them,
+/// and drops one from an idle session once it reset, while another session has a newer value.
+fn status_limits(dir: &Path, config: Option<&Path>) -> (Vec<Limit>, Option<u64>) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut reports = Vec::new();
+    for path in files.filter(|path| path.extension().is_some_and(|x| x == "json")) {
+        let Some(seen) = modified_secs(&path) else {
+            continue;
+        };
+        let Some(status) = std::fs::read(&path).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) else {
+            continue;
+        };
+        let own = status["transcript_path"].as_str().and_then(|path| config_dir(Path::new(path)));
+        if own.zip(config).is_some_and(|(own, config)| own != config) {
+            continue;
+        }
+        reports.extend(status_reports(&status).into_iter().map(|(key, limit)| {
+            let at = status[sessions::LIMITS_AT][&key].as_u64();
+            Report { limit: limit.since_reset(now), at: at.unwrap_or(seen), seen, is_exact: at.is_some() }
+        }));
+    }
+    newest_limits(reports, now)
 }
 
 /// `rate_limits` 아래 한도를 모두: 5시간, 주간, 모델별 주간(`seven_day_<계열>`), 추가 사용(`spend_limit`).
-fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<Limit> {
-    let now = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+fn status_reports(status: &Value) -> Vec<(String, Limit)> {
     let Some(limits) = status["rate_limits"].as_object() else {
         return Vec::new();
     };
@@ -448,16 +505,8 @@ fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<Limit> {
                 LimitKind::Spend { used, limit } if limit > 0.0 => Some(used * 100.0 / limit),
                 _ => None,
             })?;
-            let resets_at = limit["resets_at"].as_u64();
-            // 초기화 시각이 지났으면 그 값은 이미 틀렸다.
-            if resets_at.is_some_and(|at| at <= now) {
-                return None;
-            }
-            Some(Limit {
-                kind,
-                left: (100.0 - used).clamp(0.0, 100.0),
-                resets_at,
-            })
+            let left = (100.0 - used).clamp(0.0, 100.0);
+            Some((key.to_owned(), Limit { kind, left, resets_at: limit["resets_at"].as_u64() }))
         })
         .collect()
 }
@@ -474,6 +523,9 @@ pub fn missing_model_window(usage: &AgentUsage) -> Option<&'static str> {
 
 /// 초기화까지 남은 시간. "3시간 12분 후 초기화".
 pub fn resets_in(at: u64, now: u64) -> String {
+    if at <= now {
+        return tr("usage.resets.done").into();
+    }
     let mins = at.saturating_sub(now).div_ceil(60);
     let (d, h, m) = (mins / 1440, mins / 60 % 24, mins % 60);
     if d > 0 {
@@ -559,6 +611,11 @@ mod tests {
 
     /// Contract: context and limits from both transcripts and from the statusLine JSON, unchanged
     /// when a newer CLI adds fields, records and limit kinds.
+    fn parse_status_limits(status: &Value, now: SystemTime) -> Vec<Limit> {
+        let now = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        status_reports(status).into_iter().map(|(_, limit)| limit.since_reset(now)).collect()
+    }
+
     #[test]
     fn contract_usage_formats() {
         let codex = "codex/rollout-2026-11-30T09-00-00-019a0b1c-2d3e-7f40-8152-6374a5b6c7d8.jsonl";
@@ -762,11 +819,8 @@ mod tests {
         let fast = serde_json::json!({"model": {"id": "claude-opus-5-5"}, "effort": {"level": "medium"}, "fast_mode": true});
         let fast = status_usage(&fast);
         assert_eq!((fast.effort.as_deref(), fast.fast), (Some("medium"), true));
-        // 초기화 시각이 지난 주간 한도는 버린다.
-        assert_eq!(
-            short(&parse_status_limits(&status, SystemTime::now())),
-            ["5시간 77"]
-        );
+        // The weekly one reset: unused until the next report.
+        assert_eq!(short(&parse_status_limits(&status, SystemTime::now())), ["5시간 77", "주간 100"]);
         // 비율이 없으면 현재 사용 토큰과 창 크기로 계산한다.
         let tokens = serde_json::json!({"context_window": {"context_window_size": 200_000, "used_percentage": null,
             "current_usage": {"input_tokens": 50_000, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 0}}});
@@ -802,7 +856,7 @@ mod tests {
         .unwrap();
         let status = session_status(&session, &dir).unwrap();
         assert_eq!(status_usage(&status).context_left, Some(40.0));
-        assert_eq!(short(&status_limits(&dir).0), ["5시간 50"]);
+        assert_eq!(short(&status_limits(&dir, None).0), ["5시간 50"]);
         // 기록이 상태 파일보다 한참 뒤에 바뀌었으면(상태 줄이 멈춤) 기록 쪽을 쓴다.
         let later = SystemTime::now() + Duration::from_secs(10 * 60);
         File::options()
@@ -827,45 +881,151 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
         };
-        assert_eq!(status_limits(&dir), (Vec::new(), None));
+        assert_eq!(status_limits(&dir, None), (Vec::new(), None));
         write("a.json", r#"{"rate_limits":{"five_hour":{"used_percentage":30}}}"#, old);
         write("b.json", r#"{"context_window":{"remaining_percentage":90}}"#, SystemTime::now());
-        let (limits, at) = status_limits(&dir);
+        let (limits, at) = status_limits(&dir, None);
         assert_eq!(short(&limits), ["5시간 70"]);
         assert_eq!(at, old.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()));
         // A newer report wins.
         write("c.json", r#"{"rate_limits":{"five_hour":{"used_percentage":40}}}"#, SystemTime::now());
-        assert_eq!(short(&status_limits(&dir).0), ["5시간 60"]);
+        assert_eq!(short(&status_limits(&dir, None).0), ["5시간 60"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Claude Code drops a window from the status line of an idle session once it reset (#251). That file is the
+    /// newest one until another session answers, so the 5-hour limit came and went.
+    #[test]
+    fn a_window_missing_from_the_newest_report_stays() {
+        let dir = std::env::temp_dir().join(format!("cozzle-limits-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        let later = now.duration_since(UNIX_EPOCH).unwrap().as_secs() + 3_600;
+        let write = |name: &str, limits: Value, ago: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, serde_json::json!({ "rate_limits": limits }).to_string()).unwrap();
+            let at = now - Duration::from_secs(ago);
+            File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        };
+        let week = serde_json::json!({"used_percentage": 10, "resets_at": later + 90_000});
+        write("answers.json", serde_json::json!({"five_hour": {"used_percentage": 30, "resets_at": later}, "seven_day": week}), 60);
+        assert_eq!(short(&status_limits(&dir, None).0), ["5시간 70", "주간 90"]);
+        write("idle.json", serde_json::json!({ "seven_day": week }), 0);
+        assert_eq!(short(&status_limits(&dir, None).0), ["5시간 70", "주간 90"], "the newest file has no 5-hour window");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The 5-hour window ended, and no session has answered since.
+    #[test]
+    fn a_window_that_reset_does_not_disappear() {
+        let dir = std::env::temp_dir().join(format!("cozzle-limits-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let limits = serde_json::json!({"rate_limits": {
+            "five_hour": {"used_percentage": 80, "resets_at": now - 60},
+            "seven_day": {"used_percentage": 10, "resets_at": now + 90_000},
+        }});
+        std::fs::write(dir.join("a.json"), limits.to_string()).unwrap();
+        File::options().write(true).open(dir.join("a.json")).unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(now - 600)).unwrap();
+        assert_eq!(short(&status_limits(&dir, None).0), ["5시간 100", "주간 90"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn keeps_known_limits_until_they_reset() {
         let limit = |left, resets_at| Limit { kind: LimitKind::Window(300), left, resets_at };
+        let week = |left, resets_at| Limit { kind: LimitKind::Window(10_080), left, resets_at };
         let prev = Usage {
             codex: AgentUsage {
-                limits: vec![limit(70.0, Some(2_000)), limit(90.0, Some(500))],
+                limits: vec![limit(70.0, Some(2_000)), week(90.0, Some(4_000))],
                 limits_at: Some(100),
                 ..Default::default()
             },
             ..Default::default()
         };
-        // A new Codex session before its first turn: the old values stay, minus the one that reset.
+        // A new Codex session before its first turn: the old values stay.
         let mut next = Usage::default();
         keep_known_limits(&prev, &mut next, 1_000);
-        assert_eq!(next.codex.limits, vec![limit(70.0, Some(2_000))]);
+        assert_eq!(next.codex.limits, prev.codex.limits);
         assert_eq!(next.codex.limits_at, Some(100));
         assert!(next.claude.limits.is_empty() && next.claude.limits_at.is_none());
-        // A new report replaces them.
+        // A new report replaces its window.
         let mut next = Usage::default();
-        next.codex.limits = vec![limit(50.0, None)];
+        next.codex.limits = vec![limit(50.0, Some(2_000))];
         next.codex.limits_at = Some(900);
         keep_known_limits(&prev, &mut next, 1_000);
-        assert_eq!(next.codex.limits, vec![limit(50.0, None)]);
-        // All reset: nothing is known, and no age is left behind.
+        assert_eq!(next.codex.limits, vec![limit(50.0, Some(2_000)), week(90.0, Some(4_000))]);
+        // One that reset stays, unused, until an answer comes without it.
         let mut next = Usage::default();
-        keep_known_limits(&prev, &mut next, 5_000);
-        assert!(next.codex.limits.is_empty() && next.codex.limits_at.is_none());
+        keep_known_limits(&prev, &mut next, 3_000);
+        assert_eq!(next.codex.limits, vec![limit(100.0, Some(2_000)), week(90.0, Some(4_000))]);
+        let mut next = Usage::default();
+        next.codex.limits = vec![week(80.0, Some(4_000))];
+        next.codex.limits_at = Some(2_500);
+        keep_known_limits(&prev, &mut next, 3_000);
+        assert_eq!(next.codex.limits, vec![week(80.0, Some(4_000))]);
+        // The account of Claude Code is not guessed from what another tab showed.
+        let prev = Usage { claude: prev.codex.clone(), ..Default::default() };
+        let mut next = Usage::default();
+        keep_known_limits(&prev, &mut next, 1_000);
+        assert!(next.claude.limits.is_empty());
+    }
+
+    /// Two sessions of one account take turns (#251): one answers, the other only draws its line again.
+    #[test]
+    fn an_idle_session_does_not_change_the_limits() {
+        let dir = std::env::temp_dir().join(format!("cozzle-limits-turns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        // What cozzle-cli saves for `id` at `at`.
+        let save = |id: &str, home: &str, limits: Value, at: u64| {
+            let path = dir.join(id).with_extension("json");
+            let before = std::fs::read(&path).ok().map(|text| serde_json::from_slice::<Value>(&text).unwrap());
+            let saved = modified_secs(&path).unwrap_or_default();
+            let mut status = serde_json::json!({"transcript_path": format!("{home}/projects/p/{id}.jsonl"), "rate_limits": limits});
+            sessions::stamp_limits(&mut status, before.as_ref().map(|status| (status, saved)), at);
+            std::fs::write(&path, status.to_string()).unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        };
+        let shown = |home: &str| short(&status_limits(&dir, Some(Path::new(home))).0);
+        let window = |used: u64, resets_at: u64| serde_json::json!({"used_percentage": used, "resets_at": resets_at});
+        let both = |five: Value, week: u64| serde_json::json!({"five_hour": five, "seven_day": window(week, now + 90_000)});
+        let old = both(window(80, now - 100), 10);
+        save("idle", "/max", old.clone(), now - 900);
+        save("busy", "/max", old, now - 800);
+        assert_eq!(shown("/max"), ["5시간 100", "주간 90"], "it reset, and nobody has answered since");
+        // The idle one draws its line without the window that reset.
+        save("idle", "/max", serde_json::json!({"seven_day": window(10, now + 90_000)}), now - 90);
+        assert_eq!(shown("/max"), ["5시간 100", "주간 90"]);
+        let fresh = both(window(5, now + 9_000), 11);
+        for turn in 0..3 {
+            save("busy", "/max", fresh.clone(), now - 60 + turn * 10);
+            assert_eq!(shown("/max"), ["5시간 95", "주간 89"], "{turn}");
+            save("idle", "/max", serde_json::json!({"seven_day": window(10, now + 90_000)}), now - 55 + turn * 10);
+            assert_eq!(shown("/max"), ["5시간 95", "주간 89"], "{turn}: the idle one wrote last");
+        }
+        // Another configuration folder has its own account, or none with limits.
+        save("work", "/work", both(window(50, now + 5_000), 60), now);
+        assert_eq!(shown("/max"), ["5시간 95", "주간 89"]);
+        assert_eq!(shown("/work"), ["5시간 50", "주간 40"]);
+        assert!(shown("/api-key").is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A plan without the 5-hour window: it goes with the first answer after its reset, not before.
+    #[test]
+    fn a_window_the_plan_no_longer_has_goes() {
+        let now = 10_000;
+        let report = |minutes, resets_at, at| Report {
+            limit: Limit { kind: LimitKind::Window(minutes), left: 50.0, resets_at: Some(resets_at) }.since_reset(now),
+            at,
+            seen: at,
+            is_exact: true,
+        };
+        let of = |week_at| short(&newest_limits(vec![report(300, 9_000, 8_000), report(10_080, 90_000, week_at)], now).0);
+        assert_eq!(of(8_500), ["5시간 100", "주간 50"]);
+        assert_eq!(of(9_500), ["주간 50"]);
     }
 
     fn short(limits: &[Limit]) -> Vec<String> {

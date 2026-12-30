@@ -1126,6 +1126,7 @@
   "update.title.ready": "Update bereit · Neu starten",
   "update.title.up_to_date": "cozzle ist auf dem neuesten Stand ({version})",
   "usage.resets.days": "Zurückgesetzt in {d} T. {h} Std.",
+  "usage.resets.done": "Zurückgesetzt, neuer Wert mit der nächsten Antwort",
   "usage.resets.hours": "Zurückgesetzt in {h} Std. {m} Min.",
   "usage.resets.mins": "Zurückgesetzt in {m} Min.",
   "usage.window.hours": "{n} Std.",

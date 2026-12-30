@@ -1126,6 +1126,7 @@
   "update.title.ready": "업데이트 준비됨 · 다시 시작",
   "update.title.up_to_date": "최신 버전이에요 (cozzle {version})",
   "usage.resets.days": "{d}일 {h}시간 후 초기화",
+  "usage.resets.done": "초기화됨, 다음 답에서 새 값이 와요",
   "usage.resets.hours": "{h}시간 {m}분 후 초기화",
   "usage.resets.mins": "{m}분 후 초기화",
   "usage.window.hours": "{n}시간",

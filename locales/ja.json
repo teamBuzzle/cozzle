@@ -1126,6 +1126,7 @@
   "update.title.ready": "アップデート準備完了 · 再起動",
   "update.title.up_to_date": "最新の状態です (cozzle {version})",
   "usage.resets.days": "{d}日{h}時間後にリセット",
+  "usage.resets.done": "リセット済み、次の返信で新しい値になります",
   "usage.resets.hours": "{h}時間{m}分後にリセット",
   "usage.resets.mins": "{m}分後にリセット",
   "usage.window.hours": "{n}時間",

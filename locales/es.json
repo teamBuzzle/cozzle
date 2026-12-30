@@ -1126,6 +1126,7 @@
   "update.title.ready": "Actualización lista · Reiniciar",
   "update.title.up_to_date": "Tienes la última versión (cozzle {version})",
   "usage.resets.days": "Se restablece en {d} d {h} h",
+  "usage.resets.done": "Restablecido, nuevo valor con la próxima respuesta",
   "usage.resets.hours": "Se restablece en {h} h {m} min",
   "usage.resets.mins": "Se restablece en {m} min",
   "usage.window.hours": "{n} h",

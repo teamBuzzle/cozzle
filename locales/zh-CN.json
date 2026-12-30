@@ -1126,6 +1126,7 @@
   "update.title.ready": "更新已就绪 · 重新启动",
   "update.title.up_to_date": "已是最新版本（cozzle {version}）",
   "usage.resets.days": "{d} 天 {h} 小时后重置",
+  "usage.resets.done": "已重置，下次回复时更新",
   "usage.resets.hours": "{h} 小时 {m} 分钟后重置",
   "usage.resets.mins": "{m} 分钟后重置",
   "usage.window.hours": "{n} 小时",

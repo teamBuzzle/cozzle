@@ -11245,6 +11245,9 @@ mod tests {
         assert!(!tip(&usage).contains("기준"), "{}", tip(&usage));
         usage.limits_at = Some(now - 20 * 60);
         assert!(tip(&usage).ends_with("20분 전 기준"), "{}", tip(&usage));
+        usage.limits[0].resets_at = Some(now - 1);
+        usage.limits_at = None;
+        assert!(tip(&usage).ends_with("초기화됨, 다음 답에서 새 값이 와요"), "{}", tip(&usage));
     }
 
     #[test]

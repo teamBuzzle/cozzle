@@ -498,6 +498,25 @@ pub fn statusline_dir() -> Option<PathBuf> {
         .map(|d| d.join("cozzle/agents"))
 }
 
+/// Key in a saved status with when each window of `rate_limits` got its value (`stamp_limits`).
+#[allow(dead_code)] // Not every program that shares this module uses it.
+pub const LIMITS_AT: &str = "cozzle_limits_at";
+
+/// Notes in `status`, about to be saved, since when each window has its value. `before` is what the session saved
+/// last, with when. The time of the file does not tell: an idle session saves its old values again.
+#[allow(dead_code)] // Only cozzle-cli uses it.
+pub fn stamp_limits(status: &mut Value, before: Option<(&Value, u64)>, now: u64) {
+    let Some(limits) = status["rate_limits"].as_object() else {
+        return;
+    };
+    let at = |key: &String, limit: &Value| {
+        let (old, saved) = before.filter(|(old, _)| old["rate_limits"][key] == *limit)?;
+        Some(old[LIMITS_AT][key].as_u64().unwrap_or(saved))
+    };
+    let stamps = limits.iter().map(|(key, limit)| (key.clone(), at(key, limit).unwrap_or(now).into()));
+    status[LIMITS_AT] = Value::Object(stamps.collect());
+}
+
 /// Codex 설정·기록 폴더. Codex처럼 `CODEX_HOME`이 있으면 그것을 쓴다.
 pub fn codex_dir(home: &Path) -> PathBuf {
     std::env::var_os("CODEX_HOME")

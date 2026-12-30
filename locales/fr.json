@@ -1126,6 +1126,7 @@
   "update.title.ready": "Mise à jour prête · Redémarrer",
   "update.title.up_to_date": "Vous êtes à jour (cozzle {version})",
   "usage.resets.days": "Réinitialisé dans {d} j {h} h",
+  "usage.resets.done": "Réinitialisé, nouvelle valeur à la prochaine réponse",
   "usage.resets.hours": "Réinitialisé dans {h} h {m} min",
   "usage.resets.mins": "Réinitialisé dans {m} min",
   "usage.window.hours": "{n} h",
