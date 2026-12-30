@@ -395,6 +395,9 @@ mod tests {
         fn is_same(&self, _: &App) -> bool {
             true
         }
+        fn runs_terminal(&self, _: &App) -> bool {
+            false
+        }
         fn is_away(&self) -> bool {
             false
         }

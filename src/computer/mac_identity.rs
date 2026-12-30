@@ -194,6 +194,21 @@ fn declared(info: &NSDictionary<NSString, AnyObject>) -> (bool, bool) {
     (is_browser, dictionaries(info, "CFBundleDocumentTypes").iter().any(runs))
 }
 
+/// Whether the app brings an extension with which the system fills passwords in from it.
+fn has_autofill(app: &Path) -> bool {
+    const POINT: &str = "com.apple.authentication-services-credential-provider-ui";
+    let point_of = |extension: &Path| -> Option<String> {
+        let bundle = NSBundle::bundleWithPath(&NSString::from_str(extension.to_str()?))?;
+        let about = bundle.infoDictionary()?.objectForKey(&NSString::from_str("NSExtension"))?.downcast::<NSDictionary>().ok()?;
+        // SAFETY: `downcast` checked for a dictionary, and a key that is no string is only not found.
+        let about: Retained<NSDictionary<NSString, AnyObject>> = unsafe { Retained::cast_unchecked(about) };
+        let point = about.objectForKey(&NSString::from_str("NSExtensionPointIdentifier"))?.downcast::<NSString>().ok()?;
+        Some(point.to_string())
+    };
+    let folders = ["Contents/PlugIns", "Contents/Extensions"].map(|folder| std::fs::read_dir(app.join(folder)));
+    folders.into_iter().flatten().flatten().flatten().any(|entry| point_of(&entry.path()).as_deref() == Some(POINT))
+}
+
 /// A running app as `rules` judges it.
 pub fn identify(app: &NSRunningApplication) -> Option<App> {
     let pid = app.processIdentifier();
@@ -209,11 +224,12 @@ pub fn identify(app: &NSRunningApplication) -> Option<App> {
     let info = app.bundleURL().and_then(|url| NSBundle::bundleWithURL(&url)).and_then(|b| b.infoDictionary());
     // An app that hides what it opens is treated as one that opens everything.
     let (is_browser, runs_scripts) = info.map_or((true, true), |info| declared(&info));
+    let fills_passwords = app.bundleURL().and_then(|url| url.path()).is_none_or(|path| has_autofill(Path::new(&path.to_string())));
     let name = app.localizedName().map_or_else(|| id.clone(), |n| n.to_string());
     let name = super::rules::plain_line(&name, 60);
     // The same process as at the start of this look.
     (super::mac_desktop::started(pid) == Some(started))
-        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts } })
+        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts, fills_passwords } })
 }
 
 #[cfg(test)]
@@ -269,6 +285,25 @@ mod tests {
         assert!(!has_certificate(), "nor may a test go without asking");
         assert!(!is_own_helper(&here, "tools.buzzle.cozzle.computer"));
         assert!(own_mode().is_none());
+    }
+
+    #[test]
+    fn a_password_manager_is_told_by_its_extension() {
+        let app = std::env::temp_dir().join(format!("cozzle-autofill-{}.app", std::process::id()));
+        let extension = app.join("Contents/PlugIns/Fill.appex/Contents");
+        std::fs::create_dir_all(&extension).unwrap();
+        let write = |point: &str| {
+            let plist = format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>test.cozzle.{point}</string><key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>{point}</string></dict></dict></plist>");
+            std::fs::write(extension.join("Info.plist"), plist).unwrap();
+        };
+        write("com.apple.authentication-services-credential-provider-ui");
+        assert!(has_autofill(&app));
+        // Another path: the system remembers a bundle.
+        let other = app.with_extension("other.app");
+        write("com.apple.widgetkit-extension");
+        std::fs::rename(&app, &other).unwrap();
+        assert!(!has_autofill(&other) && !has_autofill(Path::new("/nowhere.app")));
+        std::fs::remove_dir_all(&other).unwrap();
     }
 
     #[test]

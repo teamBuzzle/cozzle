@@ -85,6 +85,8 @@ Agents can point at things in a confirmed app with boxes, arrows and labels, as 
 |---|---|
 | Password managers, Keychain, System Settings, security windows, cozzle itself | Nothing |
 | Terminals, code editors, browsers, script and automation tools, remote desktops, virtual machines | Nothing |
+| Any app while a terminal or a shell runs inside it, also one that opens later | Nothing |
+| Apps that fill in passwords for the system | Nothing |
 | Apps without a signature from an Apple certificate, such as an app you built yourself | Nothing |
 | Finder, App Store, Wallet, Activity Monitor | Look only |
 | Other apps | Look, and use with your confirmation |
