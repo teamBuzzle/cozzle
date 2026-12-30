@@ -358,11 +358,12 @@ cozzle은 명령의 글만 읽어요. 에이전트가 실행한 스크립트나 
 - `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
 - 세션의 스크래치패드 폴더. 경로에 세션 ID가 있어야 해요. 나만 쓸 수 있는 폴더여야 해요
 
-두 번째 삭제가 숨을 수 있는 명령은 삭제 뒤에 올 수 없어요. 변수, `$(…)`, 백틱, `~/…`, `eval`, `source`, `.`을 쓴 명령이 그래요. 프로그램 이름이 올 자리에 패턴이나 중괄호가 있어도 그래요. `/`나 `..`로 시작하는 패턴도 카드가 떠요. 이런 것은 써도 돼요.
+두 번째 삭제가 숨을 수 있는 명령은 삭제 뒤에 올 수 없어요. 아래가 있는 명령이 그래요.
 
-- `$?`
-- `HEAD~1`
-- `grep`, `rg`, `awk`, `sed`, `jq`에 주는 작은따옴표 안의 `$`
+- 변수, `$(…)`, 백틱, `~/…`
+- 프로그램 이름이 올 자리의 패턴
+- `/`가 없는 중괄호 목록(`{a,b}`)
+- 글이나 다른 명령을 실행하는 프로그램(`bash`, `eval`, `source`, `xargs`, `env`, `sudo`, `time`, `awk`, `sed`, `python -c`, `find -exec` 등)
 
 cozzle이 뜻을 확실히 읽지 못한 명령은 카드가 떠요. 아래는 macOS와 Linux의 작업 폴더에서 실행한 예예요.
 
@@ -394,7 +395,7 @@ cozzle이 뜻을 확실히 읽지 못한 명령은 카드가 떠요. 아래는 m
   - 흔한 이름에 값을 정하는 명령(`OUT=dist`, `BUILD_DIR=build`)
 - `find`에는 폴더를 적어야 해요. `-delete`로 끝나야 해요. `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth`, `-mindepth`를 쓸 수 있어요. 이름과 경로 앞에는 `-not`도 돼요.
 - `find`의 이름이 Git의 파일과 맞을 수 있으면 카드가 떠요. 폴더 안 항목이 50,000개를 넘어도 카드가 떠요.
-- `git clean`이 정리할 폴더 안에 세션의 다른 폴더가 있으면 카드가 떠요. 에이전트의 환경 변수에 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` 가운데 하나가 있어도 카드가 떠요. Claude Code가 명령마다 먼저 실행하는 파일에 `GIT_`이 있어도 카드가 떠요. `CLAUDE_ENV_FILE`과 훅이 세션에 쓴 파일이 그래요. 셸의 시작 파일은 확인하지 않아요.
+- `git clean`이 정리할 폴더 안에 세션의 다른 폴더가 있으면 카드가 떠요. 에이전트의 환경 변수에 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`이나 `GIT_CONFIG`로 시작하는 변수가 있어도 카드가 떠요. Claude Code가 명령마다 먼저 실행하는 파일에 `GIT_`이 있어도 카드가 떠요. `CLAUDE_ENV_FILE`과 훅이 세션에 쓴 파일이 그래요. 셸의 시작 파일은 확인하지 않아요.
 
 Windows에서는 이렇게 달라요.
 

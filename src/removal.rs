@@ -108,7 +108,8 @@ fn read_tail(tail: &str, is_sure: bool) -> Tail {
     while let Some(c) = chars.next() {
         let is_start = word.text.is_empty() && !word.is_quoted;
         let ends_word = |c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')');
-        if ends_word(c) {
+        // The `&` of `>&2` and the `|` of `>|x` belong to the redirection.
+        if ends_word(c) && !(matches!(c, '&' | '|') && matches!(before, '<' | '>')) {
             // `r(m|x)` is a pattern in zsh, `r@(m)` one in bash.
             let is_group = (c == '(' && !is_start) || (c == ')' && chars.peek().is_some_and(|next| !ends_word(*next)));
             if is_group {
@@ -119,6 +120,11 @@ fn read_tail(tail: &str, is_sure: bool) -> Tail {
             }
             if !matches!(c, ' ' | '\t') {
                 commands.push(Vec::new());
+            }
+            // What comes next reads what this one prints.
+            if c == '|' && chars.next_if_eq(&'|').is_none() {
+                chars.next_if_eq(&'&');
+                commands.last_mut().expect("never empty").push(TailWord { text: "|".into(), ..TailWord::default() });
             }
             before = c;
             continue;
@@ -174,52 +180,64 @@ fn read_tail(tail: &str, is_sure: bool) -> Tail {
 }
 
 fn hides_in(commands: &[Vec<TailWord>], is_sure: bool) -> bool {
-    /// Programs that take a `$` in single quotes as a part of a pattern or a field.
-    const READERS: &[&str] = &["grep", "egrep", "rg", "awk", "sed", "jq"];
-    let name_of = |word: &TailWord| word.text.rsplit('/').next().unwrap_or_default().to_lowercase();
-    // One that could run what the others print or get.
-    let runs_text = |word: &TailWord| name_of(word).ends_with("sh") || matches!(name_of(word).as_str(), "xargs" | "eval");
-    let has_shell = commands.iter().flatten().any(runs_text);
-    commands.iter().any(|words| {
-        let (name, hides) = name_in(words, is_sure);
-        let has_plain_dollar = words.iter().any(|word| word.has_plain_dollar);
-        hides || (has_plain_dollar && (has_shell || !name.is_some_and(|name| READERS.contains(&name))))
+    commands.iter().any(|words| runs_text(words) || is_unclear(words, is_sure))
+}
+
+/// Whether a command has a word, also as an argument, that runs a text or another command.
+fn runs_text(words: &[TailWord]) -> bool {
+    const ALWAYS: &[&str] = &[
+        "sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish", "csh", "tcsh", "pwsh", "busybox", "ssh", "su", "sudo", "doas", "eval",
+        "source", "exec", "trap", "alias", "command", "builtin", "coproc", "function", "env", "xargs", "parallel", "nohup", "setsid", "time", "timeout",
+        "gtimeout", "nice", "ionice", "taskpolicy", "caffeinate", "stdbuf", "chroot", "flock", "noglob", "nocorrect", "awk", "gawk", "mawk",
+        "nawk", "sed", "gsed", "osascript",
+    ];
+    /// These are usual arguments too.
+    const AS_NAME: &[&str] = &[".", "watch", "script", "at", "arch", "tmux", "screen", "vi", "vim", "nvim", "ed", "ex"];
+    const LANGUAGES: &[&str] = &["python", "pypy", "node", "deno", "bun", "perl", "ruby", "php", "lua", "tclsh", "expect"];
+    let is_piped = words.first().is_some_and(|word| word.text == "|");
+    let mut is_name = true;
+    words.iter().enumerate().any(|(at, word)| {
+        let name = word.text.rsplit('/').next().unwrap_or_default().to_lowercase();
+        let name = name.trim_end_matches(".exe");
+        let next = words.get(at + 1).map_or("", |next| next.text.as_str());
+        // `node build.js` is a program like any other. Else the text is in the command or can come from a pipe.
+        let is_language = LANGUAGES.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'));
+        let has_text = is_language && (is_piped || next.is_empty() || (next.starts_with('-') && next != "-m") || next.contains(['<', '>']));
+        let is_option = ["-exec", "-ok", "--exec"].iter().any(|option| name.starts_with(option)) || (name == "-c" && next.contains('='));
+        let is_it = ALWAYS.contains(&name) || (is_name && AS_NAME.contains(&name)) || has_text || is_option;
+        is_name &= can_stand_before_name(word);
+        is_it
     })
 }
 
-/// The name of a command, unless another program runs it, and whether it could be a removal that `words` does not name.
-fn name_in(words: &[TailWord], is_sure: bool) -> (Option<&str>, bool) {
-    const KEYWORDS: &[&str] = &["{", "!", "if", "then", "elif", "else", "while", "until", "do", "time"];
-    /// Programs that run another one. Its name can be any of their words.
-    const RUNNERS: &[&str] = &[
-        "env", "command", "builtin", "exec", "sudo", "doas", "nohup", "nice", "ionice", "taskpolicy", "caffeinate", "timeout", "gtimeout",
-        "xargs", "parallel", "stdbuf", "setsid", "arch", "noglob", "nocorrect", "watch", "chroot", "flock", "script", "-exec", "-execdir",
-        "-ok", "-okdir",
-    ];
-    let is_one = |word: &TailWord, names: &[&str]| names.contains(&word.text.rsplit('/').next().unwrap_or_default());
-    let takes_names = words.iter().any(|word| is_one(word, &["find", "git"]));
-    let (mut name, mut is_run, mut is_target) = (None, false, false);
+/// Whether the name of the command can still come after `word`. Any word with `=` sets something, as `X+=a` does.
+fn can_stand_before_name(word: &TailWord) -> bool {
+    const KEYWORDS: &[&str] = &["|", "{", "!", "if", "then", "elif", "else", "while", "until", "do"];
+    let text = word.text.as_str();
+    KEYWORDS.contains(&text) || text.starts_with('-') || text.contains(['=', '<', '>']) || text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether the name of a program could come from a pattern or from braces, or a `$` in quotes is for a program that
+/// could do more with it than look for it.
+fn is_unclear(words: &[TailWord], is_sure: bool) -> bool {
+    const READERS: &[&str] = &["grep", "egrep", "jq"];
+    let (mut name, mut is_target) = (None, false);
     for word in words {
         let text = word.text.as_str();
-        let could_be_name = name.is_none() || is_run || !is_sure;
-        let could_be_program = could_be_name || text.starts_with('/') || text.starts_with("..");
+        let could_be_name = name.is_none() || !is_sure || text.starts_with('/') || text.starts_with("..");
         let is_pattern = word.is_pattern && !matches!(text, "[" | "[[");
         let is_list = word.has_brace && (text.contains(',') || text.contains(".."));
-        let is_script = matches!(text, "eval" | "source") || (text == "." && (name.is_none() || !is_sure));
-        if (could_be_program && (is_pattern || is_list)) || (takes_names && is_list) || (could_be_name && is_script) {
-            return (name, true);
+        // `mkdir -p src/{a,b}` makes paths. A list without `/` could make a name or an option.
+        if (could_be_name && (is_pattern || is_list)) || (is_list && !text.contains('/')) {
+            return true;
         }
-        let is_set = text.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'));
-        let is_number = text.chars().all(|c| c.is_ascii_digit());
-        if is_one(word, RUNNERS) {
-            is_run = true;
-        } else if std::mem::take(&mut is_target) || text.contains(['<', '>']) {
-            is_target = text.ends_with(['<', '>']);
-        } else if name.is_none() && !(is_set || is_number || text.starts_with('-') || KEYWORDS.contains(&text)) {
+        // The file after `>`.
+        let was_target = std::mem::replace(&mut is_target, text.contains(['<', '>']) && text.ends_with(['<', '>', '&', '|', '!']));
+        if name.is_none() && !was_target && !can_stand_before_name(word) {
             name = Some(text);
         }
     }
-    (name.filter(|_| !is_run), false)
+    words.iter().any(|word| word.has_plain_dollar) && !name.is_some_and(|name| READERS.contains(&name))
 }
 
 /// The folder after `cd <folder>`, inside of `places`. Only a whole path or one from `./`: the shell can look for any
@@ -545,11 +563,14 @@ mod tests {
             "rm -rf dist; npm run build; echo \"exit $?\"",
             "rm -rf dist && [ -d sub ] && cp -r sub/*.js . && git add .",
             "rm -rf dist && mkdir -p sub/{a,b} && git diff HEAD~1 -- '*.js'",
-            "rm -rf dist; grep -v 'x$' a.log | awk '{print $1}' >/dev/null 2>&1",
-            "rm -rf dist; sed 's/a$/b/' a.log; echo \"done (really)\"",
+            "rm -rf dist; grep -v 'x$' a.log | jq '.a | $x' >/dev/null 2>&1",
+            "rm -rf dist; echo \"done (really)\"",
+            "rm -rf dist && python3 -m venv venv && node build.js && git push",
+            "rm -rf dist && bun run build 2>&1 | grep -v x || node build.js",
+            "rm -rf dist && git add src/{a,b} 2>&1",
             "rm -rf dist; printf \"done %s\\n\" 'all of it'",
             "rm -rf dist; if [ -f a.log ]; then cp *.log sub; fi",
-            "rm -rf dist && env CI=1 npm run build -- --base=/x \"it's\"",
+            "rm -rf dist && CI=1 npm run watch -- --base=/x \"it's\"",
             "rm -rf dist && find sub -name '*.map' | sort",
             "rm -f *.log",
             "rm -rf dist/*",
@@ -743,6 +764,46 @@ mod tests {
             "rm -rf dist && X=1 eval x",
             "rm -rf dist && (e''val x)",
             "rm -rf dist; env -i r{m,} -rf ../out",
+            "rm -rf dist; bash -c 'true; r{m..m} -rf ../out'",
+            "rm -rf dist; true | /bin/BASH -c \"r{m,} -rf ../out\"",
+            "rm -rf dist; echo 'r{m,} -rf ../out' | 'z'sh",
+            "rm -rf dist; echo 'r{m,} -rf ../out' > x; . ./x",
+            "rm -rf dist; X+=a r{m..m} -rf ../out",
+            "rm -rf dist; X+=a . ./x",
+            "rm -rf dist; X+=1 r{m,} -rf ../out",
+            "rm -rf dist; some-runner r{m,} -rf ../out",
+            "rm -rf dist; >&log r{m,} -rf ../out",
+            "rm -rf dist; >|log r{m,} -rf ../out",
+            "rm -rf dist; >|log r[m] -rf ../out",
+            "rm -rf dist; >&log r[m] -rf ../out",
+            "rm -rf dist; >& log r[m] -rf ../out",
+            "rm -rf dist; >! log r[m] -rf ../out",
+            "rm -rf dist; function f { r{m,} -rf ../out; }; f",
+            "rm -rf dist; function f { ls; }; f",
+            "rm -rf dist; coproc r{m,} -rf ../out",
+            "rm -rf dist; coproc ls",
+            "rm -rf dist; grep x a.log | python3",
+            "rm -rf dist; grep x a.log |& node build.js",
+            "rm -rf dist; bun -e 'x'",
+            "rm -rf dist; node -p 'x'",
+            "rm -rf dist; deno eval 'x'",
+            "rm -rf dist; php -r 'x'",
+            "rm -rf dist; osascript -e 'x'",
+            "rm -rf dist; pwsh x.ps1",
+            "rm -rf dist; awk 'BEGIN { system(\"r\" \"m -rf ../out\") }'",
+            "rm -rf dist; sed '1e r[m] -rf ../out' a.log",
+            "rm -rf dist; awk '{print $1}' a.log",
+            "rm -rf dist; rg 'x$' a.log",
+            "rm -rf dist; python3 -c 'x'",
+            "rm -rf dist; echo x | python3.12",
+            "rm -rf dist; perl -e 'x'",
+            "rm -rf dist; node - <x",
+            "rm -rf dist; ssh host 'x'",
+            "rm -rf dist; watch 'r{m,} -rf ../out'",
+            "rm -rf dist; time npm run build",
+            "rm -rf dist; find sub -type f -exec cat {} +",
+            "rm -rf dist; git rebase --exec 'r{m,} -rf ../out' x",
+            "rm -rf dist; git -c alias.x='!r{m,} -rf ../out' x",
             "rm -rf dist; command -p r? -rf ../out",
             "rm -rf dist; nohup /bin/r? -rf ../out",
             "rm -rf dist; some-runner /bin/r? -rf ../out",
@@ -914,6 +975,8 @@ mod tests {
             "; unlink ../out/f", "; git clean -fdx ../out", "; find ../out -delete", " | cat", " & echo x", " &", " ;; x", " }", " )", "\\\n ..", " \\\n..",
             "\n..", " # x", " <<x\n..\nx", "; T=r; ${T}m -rf ../out", "; T=r && \"$T\"m -rf ..", "; for T in r; do ${T}m ../out; done",
             "; r{m,} -rf ../out", "; printf -v T r; ${T}m -rf ../out", "; read T; r${T}m -rf ../out", "; export T=m; r$T -rf ../out", "; echo $?",
+            "; >&/dev/null r{m,} -rf ../out", "; >|/dev/null r{m,} -rf ../out", "; function f { r{m,} -rf ../out; }; f", "; coproc r{m,} -rf ../out",
+            "; X+=1 r{m,} -rf ../out", "; eval 'true; r{m..m} -rf ../out'", "; X+=a r{m..m} -rf ../out", "; X+=a eval 'r{m,} ..'", "; awk 'BEGIN { system(\"r\" \"m ..\") }'",
             "; r{m..m} -rf ../out", "; >/dev/null r{m,} -rf ../out", "; > /dev/null r{m,} ..", "; echo x\\\\\nr{m,} -rf ../out", "; echo x\\\nr{m,} ..",
             "; echo '$T' \"it's\"", "; grep 'x$' a.log", "; awk '{print $1}' a.log", "; echo HEAD~1", "; mkdir -p x/{a,b}", "; echo '\nr{m,} ..'",
             "; echo it # it's\nr{m,} -rf ../out # '", "; echo \\'; r{m,} -rf ../out; echo \\'", "; \"r\"{m,} -rf ../out", "; X='a b' r{m,} -rf ../out",

@@ -77,13 +77,18 @@ pub struct Ask {
 /// its hook. The shell shares the environment of the hook, and also runs the files that hooks wrote for the session and
 /// the one in `CLAUDE_ENV_FILE`. What the startup files of the shell set stays unknown.
 fn may_move_git(session: &str) -> bool {
-    let is_set = GIT_PLACES.iter().any(|name| std::env::var_os(name).is_some());
+    let is_set = std::env::vars_os().any(|(name, _)| moves_git(&name.to_string_lossy()));
     let own = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty()).map(PathBuf::from);
     let Some(home) = crate::sessions::home_dir().filter(|_| !session.is_empty() && !session.contains(['/', '\\', '.'])) else {
         return true;
     };
     let scripts = crate::sessions::claude_dir(&home).join("session-env").join(session);
     is_set || own.is_some_and(|file| may_mention_git(&file)) || may_mention_git(&scripts)
+}
+
+/// Also the settings of Git that a variable can bring along: they can name another folder for the files.
+fn moves_git(name: &str) -> bool {
+    GIT_PLACES.contains(&name) || name.starts_with("GIT_CONFIG")
 }
 
 /// Whether the file, or one in the folder, has a variable of Git in it or cannot be read. Not when nothing is there.
@@ -983,6 +988,8 @@ mod tests {
             assert!(may_mention_git(&root));
         }
         std::fs::remove_dir_all(&root).expect("the test wrote it");
+        assert!(["GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"].into_iter().all(moves_git));
+        assert!(!["GIT_EDITOR", "GIT_PAGER", "PATH"].into_iter().any(moves_git));
         assert!(may_move_git("") && may_move_git("../x"), "no session to look at");
         // An older cozzle-cli says nothing about it.
         let input = json!({ "session_id": "s", "tool_name": "Bash", "tool_input": { "command": "ls" } });
