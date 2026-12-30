@@ -1,8 +1,7 @@
 # Advisories that OSV-Scanner (and the OpenSSF Scorecard Vulnerabilities check) reports in Cargo.lock
 # but that cozzle cannot fix by updating: each is an unmaintained or unsound crate reached only
 # through gpui, wry or the Linux GTK/D-Bus stack, with no fixed version upstream. cargo-deny in CI
-# (deny.toml) still fails on any real vulnerability. The one exception is fixed in a changed copy in vendor/,
-# whose version number the scanner still reports. Review these when the upstream crates move.
+# (deny.toml) still fails on any real vulnerability. Review these when the upstream crates move.
 # Keep docs/vex.openvex.json (the same list as an OpenVEX document) in step with this file.
 
 [[IgnoredVulns]]
@@ -64,11 +63,3 @@ reason = "zvariant unmaintained; Linux D-Bus stack"
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
 reason = "zvariant_derive unmaintained; Linux D-Bus stack"
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0724"
-reason = "zbus 5 has no fixed release; cozzle builds vendor/zbus, which has the fix of 6.9.0 (review by 2027-03-01)"
-
-[[IgnoredVulns]]
-id = "GHSA-pw6x-mf6v-82h4"
-reason = "Same advisory as RUSTSEC-2026-0724"

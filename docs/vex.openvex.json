@@ -4,7 +4,7 @@
   "author": "teamBuzzle",
   "role": "Project maintainers",
   "timestamp": "2026-12-07T05:51:15Z",
-  "version": 2,
+  "version": 3,
   "statements": [
     {
       "vulnerability": {
@@ -219,7 +219,7 @@
           "@id": "pkg:github/teamBuzzle/cozzle",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/zvariant@5.15.1"
+              "@id": "pkg:cargo/zvariant@5.15.2"
             }
           ]
         }
@@ -245,28 +245,7 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "Unmaintained-crate notice, not a vulnerability; Linux D-Bus stack."
-    },
-    {
-      "vulnerability": {
-        "name": "RUSTSEC-2026-0724",
-        "aliases": [
-          "GHSA-pw6x-mf6v-82h4"
-        ]
-      },
-      "products": [
-        {
-          "@id": "pkg:github/teamBuzzle/cozzle",
-          "subcomponents": [
-            {
-              "@id": "pkg:cargo/zbus@5.19.0"
-            }
-          ]
-        }
-      ],
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_present",
-      "impact_statement": "cozzle builds a changed copy of zbus 5.19.0 (vendor/zbus) that has the fix of 6.9.0; version 5 has no fixed release."
     }
   ],
-  "last_updated": "2026-12-28T00:00:00Z"
+  "last_updated": "2026-12-30T00:00:00Z"
 }

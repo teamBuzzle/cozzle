@@ -239,8 +239,3 @@ gpui-component = { path = "vendor/gpui-component" }
 # gpui-fast-windows with one fix: the window draws below its child windows, not over them, so web views
 # are visible on Windows. Drop this with gpui-fast 0.1.19, which does the same.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
-# zbus 5.19.0 with the fix for RUSTSEC-2026-0724 from 6.9.0: a message with an unknown header field or flag no
-# longer cuts the app off from D-Bus. Version 5 gets no fixed release, and the accessibility and portal crates of
-# gpui need it. cargo-deny skips a vendored copy; the OSV check of Scorecard still reports new zbus advisories
-# (review by 2027-03-01). Drop this when nothing in the tree needs version 5.
-zbus = { path = "vendor/zbus" }

@@ -272,7 +272,7 @@ mod tests {
         assert!(key.open("a", b"").is_none() && key.open("a", b"short").is_none());
     }
 
-    /// `vendor/zbus` carries the fix for RUSTSEC-2026-0724: such a message cut the app off from the bus.
+    /// RUSTSEC-2026-0724, fixed in zbus 5.19.1: such a message cut the app off from the bus.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_message_with_unknown_header_fields_and_flags_is_read() {

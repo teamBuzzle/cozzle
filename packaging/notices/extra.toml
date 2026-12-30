@@ -2,7 +2,7 @@
 #
 # [[crate]]: crates by name (`*` allowed). `files` are the license texts for a crate that ships none, taken from
 # the project's repository. `license` is for a crate that names none. `note` states the changes to a copy in
-# vendor/, as its license asks. `version` limits an entry to one version.
+# vendor/, as its license asks.
 # [[component]]: code in a release that no crate stands for.
 #
 # Three projects publish no text at all (block, objc_exception, mac). Theirs is the MIT text for the license and
@@ -15,11 +15,6 @@ note = "Changed by teamBuzzle: fold ranges are collected with an explicit stack 
 [[crate]]
 names = ["gpui-fast-windows"]
 note = "Changed by teamBuzzle: the window draws below its child windows, not over them."
-
-[[crate]]
-names = ["zbus"]
-version = "5.19.0"
-note = "Changed by teamBuzzle: unknown header fields and flags of a message are ignored."
 
 [[crate]]
 names = ["tree-sitter-graphql"]
