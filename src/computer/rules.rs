@@ -57,6 +57,8 @@ pub struct Traits {
     pub is_vouched: bool,
     /// The team that signed it, ten letters. All zero: none.
     pub team: [u8; 10],
+    /// Another of its names is one of a refused app (`names_a_refused_app`).
+    pub is_refused: bool,
 }
 
 /// Apps that hold secrets, change protections, or can run commands and drive other apps. A `*` at the end takes every
@@ -138,6 +140,18 @@ fn is_listed(id: &str, list: &[&str]) -> bool {
     })
 }
 
+/// Whether any name a program goes by on Windows is one of a refused app: its file, its package, or a text its maker
+/// wrote into it, such as "Example Password Manager". Long names count at the start of a word, short ones as a whole
+/// word: "operating system" is no browser.
+pub fn names_a_refused_app(name: &str) -> bool {
+    const LONG: usize = 6;
+    let low = name.to_lowercase();
+    let says = |word: &str, entry: &&str| {
+        entry.strip_suffix('*').is_some_and(|start| word == start || (start.len() >= LONG && word.starts_with(start)))
+    };
+    is_listed(&low, REFUSED_ON_WINDOWS) || words(&low).any(|word| REFUSED_ON_WINDOWS.iter().any(|entry| says(word, entry)))
+}
+
 /// Why an app stays out of reach. The person is not even asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -171,7 +185,7 @@ impl Refusal {
 
 /// Whether `app` may be used up to `level`, once a person confirms it.
 pub fn check(app: &App, level: Level) -> Result<(), Refusal> {
-    if is_listed(&app.id, REFUSED) || is_listed(&app.id, REFUSED_ON_WINDOWS) || app.traits.is_browser || app.traits.runs_scripts || app.traits.fills_passwords {
+    if is_listed(&app.id, REFUSED) || is_listed(&app.id, REFUSED_ON_WINDOWS) || app.traits.is_browser || app.traits.runs_scripts || app.traits.fills_passwords || app.traits.is_refused {
         return Err(Refusal::Never);
     }
     if !app.traits.is_identified {
@@ -466,6 +480,19 @@ mod tests {
         assert!(with(Process { name: None, ..process(9, 8, 0, "") }));
         // Without the app in it the list is no answer.
         assert!(runs_terminal(7, &[]) && runs_terminal(7, &[process(1, 0, 0, "launchd")]));
+    }
+
+    #[test]
+    fn every_name_of_a_program_counts() {
+        for name in ["KeePassXC.exe", "KeePassXC Password Manager", "8bitSolutionsLLC.bitwardendesktop_h4e712dmw3xyy", "bitwardendesktop",
+            "Opera Internet Browser", "Windows PowerShell", "cozzle"] {
+            assert!(names_a_refused_app(name), "{name}");
+        }
+        for name in ["Microsoft® Windows® Operating System", "Notepad", "NOTEPAD.EXE", "Microsoft.WindowsNotepad_8wekyb3d8bbwe", "Paint", "Calculator"] {
+            assert!(!names_a_refused_app(name), "{name}");
+        }
+        let app = App { traits: Traits { is_identified: true, is_refused: true, ..Traits::default() }, ..app("harmless.exe") };
+        assert_eq!(check(&app, Level::See), Err(Refusal::Never));
     }
 
     #[test]

@@ -15,10 +15,10 @@ use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArr
 use windows::Win32::System::RemoteDesktop::{WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, IsWindowEnabled, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes, GetMenu, GetMenuItemCount,
-    GetMenuItemID, GetMenuState, GetMenuStringW, GetSubMenu, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU,
+    EnumChildWindows, EnumWindows, GW_OWNER, GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes, GetMenu, GetMenuItemCount,
+    GetMenuItemID, GetMenuState, GetMenuStringW, GetSubMenu, GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU,
     IsIconic, IsWindow, IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MF_BYPOSITION, MF_DISABLED, MF_GRAYED,
     PostMessageW, WM_COMMAND,
 };
@@ -37,8 +37,38 @@ const GONE: &str = "ref not found: the app removed it; take a new snapshot";
 /// What a number of the engine stands for.
 enum Known {
     Element(IUIAutomationElement),
-    /// An entry of a classic menu, which is no element until the menu is open: its window, its command, its name.
-    Menu(HWND, u32, String),
+    /// An entry of a classic menu, which is no element until the menu is open.
+    Menu(MenuEntry),
+}
+
+/// Where an entry was and what stood there. The app can change the menu at any time.
+#[derive(Clone, Debug, PartialEq)]
+struct MenuEntry {
+    window: HWND,
+    menu: HMENU,
+    at: u32,
+    command: u32,
+    name: String,
+    is_disabled: bool,
+}
+
+impl MenuEntry {
+    /// What stands there now. None: nothing, or a line between entries.
+    fn read(window: HWND, menu: HMENU, at: u32) -> Option<Self> {
+        let mut text = [0u16; 256];
+        // SAFETY: reads a menu by its handle, with a buffer of a known size. One that is gone has no such entry.
+        let (length, state, command) = unsafe {
+            (GetMenuStringW(menu, at, Some(&mut text), MF_BYPOSITION), GetMenuState(menu, at, MF_BYPOSITION), GetMenuItemID(menu, at.cast_signed()))
+        };
+        let name = menu_name(&String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or_default()]));
+        let is_disabled = state & (MF_DISABLED.0 | MF_GRAYED.0) != 0;
+        (state != u32::MAX && !name.is_empty()).then_some(Self { window, menu, at, command, name, is_disabled })
+    }
+
+    /// Whether the same entry still stands there, in a menu of a window of `app`.
+    fn is_there(&self, app: &App) -> bool {
+        pid_of(self.window) == app.pid && Self::read(self.window, self.menu, self.at).as_ref() == Some(self)
+    }
 }
 
 pub struct WinDesktop {
@@ -72,10 +102,11 @@ fn is_late(error: &windows::core::Error) -> bool {
 
 impl WinDesktop {
     pub fn new(blocked: Option<&'static str>) -> windows::core::Result<Self> {
-        const PROPERTIES: [UIA_PROPERTY_ID; 21] = [
+        const PROPERTIES: [UIA_PROPERTY_ID; 24] = [
             UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_HelpTextPropertyId,
             UIA_AutomationIdPropertyId, UIA_IsEnabledPropertyId, UIA_HasKeyboardFocusPropertyId, UIA_BoundingRectanglePropertyId,
-            UIA_ProcessIdPropertyId, UIA_IsOffscreenPropertyId, UIA_IsDialogPropertyId, UIA_ToggleToggleStatePropertyId,
+            UIA_ProcessIdPropertyId, UIA_IsOffscreenPropertyId, UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId,
+            UIA_ClassNamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_ToggleToggleStatePropertyId,
             UIA_SelectionItemIsSelectedPropertyId, UIA_ScrollVerticallyScrollablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
             UIA_IsTogglePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
             UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsScrollItemPatternAvailablePropertyId,
@@ -160,11 +191,12 @@ impl WinDesktop {
                 _ => None,
             };
             let name = text(element.CachedName());
-            let hints = [text(element.CachedHelpText()), text(element.CachedAutomationId())];
+            let (help, called) = (text(element.CachedHelpText()), text(element.CachedAutomationId()));
             Node {
                 id,
                 role: role.into(),
-                hints: hints.into_iter().filter(|t| !t.is_empty() && *t != name).collect(),
+                hints: Some(help).into_iter().filter(|t| !t.is_empty() && *t != name).collect(),
+                ids: Some(called).into_iter().filter(|t| !t.is_empty()).collect(),
                 value: value.filter(|v| *v != name),
                 name,
                 is_secret,
@@ -186,7 +218,7 @@ impl WinDesktop {
             out.is_whole = false;
             return;
         }
-        let in_dialog = in_dialog || flag(element, UIA_IsDialogPropertyId);
+        let in_dialog = in_dialog || is_dialog(element);
         let id = self.id_of(element);
         let node = self.read(element, id, in_dialog);
         let is_secret = node.is_secret;
@@ -207,13 +239,23 @@ impl WinDesktop {
         }
     }
 
-    /// Whether an element sits in a dialog, from the element up.
+    /// Whether an element sits in a dialog, from the element up. When the way up cannot be read to its end, it does.
     fn is_in_dialog(&self, element: &IUIAutomationElement) -> bool {
         // SAFETY: live COM objects.
         unsafe {
-            let Ok(walker) = self.automation.ControlViewWalker() else { return true };
-            let up = |e: &IUIAutomationElement| walker.GetParentElementBuildCache(e, &self.one).ok();
-            std::iter::successors(Some(element.clone()), up).take(MAX_DEPTH).any(|e| flag(&e, UIA_IsDialogPropertyId))
+            let (Ok(walker), Ok(desktop)) = (self.automation.ControlViewWalker(), self.automation.GetRootElement()) else { return true };
+            let mut at = element.clone();
+            for _ in 0..MAX_DEPTH {
+                if self.automation.CompareElements(&at, &desktop).is_ok_and(|is_same| is_same.as_bool()) {
+                    return false;
+                }
+                if is_dialog(&at) {
+                    return true;
+                }
+                let Ok(parent) = walker.GetParentElementBuildCache(&at, &self.one) else { return true };
+                at = parent;
+            }
+            true
         }
     }
 
@@ -224,27 +266,14 @@ impl WinDesktop {
         // SAFETY: reads a menu by its handle; one that is gone has no entries.
         let count = unsafe { GetMenuItemCount(Some(menu)) }.max(0);
         for at in 0..count.cast_unsigned() {
-            let mut text = [0u16; 256];
-            // SAFETY: as above, with a buffer of a known size.
-            let (length, state, sub, command) = unsafe {
-                (
-                    GetMenuStringW(menu, at, Some(&mut text), MF_BYPOSITION),
-                    GetMenuState(menu, at, MF_BYPOSITION),
-                    GetSubMenu(menu, at.cast_signed()),
-                    GetMenuItemID(menu, at.cast_signed()),
-                )
-            };
-            let name = menu_name(&String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or_default()]));
-            // A line between entries.
-            if name.is_empty() {
-                continue;
-            }
+            let Some(entry) = MenuEntry::read(window, menu, at) else { continue };
+            // SAFETY: as above.
+            let sub = unsafe { GetSubMenu(menu, at.cast_signed()) };
             let has_menu = !sub.is_invalid();
             let items = if has_menu && depth < MOST_LEVELS { self.entries(window, sub, depth + 1) } else { Vec::new() };
-            let is_disabled = state != u32::MAX && state & (MF_DISABLED.0 | MF_GRAYED.0) != 0;
             let id = self.known.len() as NodeId;
-            self.known.push(Known::Menu(window, command, name.clone()));
-            out.push(Entry { id, name, is_disabled, has_menu, items });
+            out.push(Entry { id, name: entry.name.clone(), is_disabled: entry.is_disabled, has_menu, items });
+            self.known.push(Known::Menu(entry));
         }
         out
     }
@@ -285,6 +314,27 @@ fn numbers(array: *mut SAFEARRAY) -> Vec<i32> {
 fn is_of(element: &IUIAutomationElement, app: &App) -> bool {
     // SAFETY: reads a cached property.
     unsafe { element.CachedProcessId() }.is_ok_and(|pid| pid == app.pid)
+}
+
+/// The class of the system's own dialogs.
+const DIALOG: &str = "#32770";
+
+/// Whether this element is a dialog. What does not say counts as one, because then even "OK" is asked about.
+fn is_dialog(element: &IUIAutomationElement) -> bool {
+    let says = |property| {
+        // SAFETY: reads a cached property.
+        let value = unsafe { element.GetCachedPropertyValue(property) };
+        value.is_ok_and(|value| bool::try_from(&value).is_ok_and(|is| !is))
+    };
+    // SAFETY: reads cached properties, and asks about a window by its handle.
+    unsafe {
+        let is_plain = says(UIA_IsDialogPropertyId) && says(UIA_WindowIsModalPropertyId);
+        let is_other_class = element.CachedClassName().is_ok_and(|class| class != DIALOG);
+        // Not every element is a window of its own. One whose owner takes no input stands in front of it, as a question.
+        let holds_owner_up = |window: HWND| GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid() && !IsWindowEnabled(owner).as_bool());
+        let window = element.CachedNativeWindowHandle();
+        !is_plain || !is_other_class || window.is_err() || window.is_ok_and(|window| !window.is_invalid() && holds_owner_up(window))
+    }
 }
 
 /// A yes-or-no property that came with the element. Anything else is no.
@@ -510,8 +560,9 @@ impl Desktop for WinDesktop {
     }
 
     fn node(&self, app: &App, id: NodeId) -> Option<Node> {
-        if let Known::Menu(_, _, name) = self.known(id).ok()? {
-            return Some(Node { id, role: "menu item".into(), name: name.clone(), is_control: true, ..Node::default() });
+        if let Known::Menu(entry) = self.known(id).ok()? {
+            let (name, is_disabled) = (entry.name.clone(), entry.is_disabled);
+            return entry.is_there(app).then(|| Node { id, role: "menu item".into(), name, is_disabled, is_control: true, ..Node::default() });
         }
         let element = self.element(app, id).ok()?;
         Some(self.read(&element, id, self.is_in_dialog(&element)))
@@ -531,13 +582,13 @@ impl Desktop for WinDesktop {
     }
 
     fn perform(&mut self, app: &App, id: NodeId, action: &str) -> Result<(), String> {
-        if let Known::Menu(window, command, _) = self.known(id)? {
-            if pid_of(*window) != app.pid {
+        if let Known::Menu(entry) = self.known(id)? {
+            if !entry.is_there(app) {
                 return Err(GONE.into());
             }
             // What the app gets when somebody chooses the entry. It is no input: it reaches this window alone.
             // SAFETY: posts a number to a window.
-            return unsafe { PostMessageW(Some(*window), WM_COMMAND, WPARAM(*command as usize), LPARAM(0)) }.map_err(failed);
+            return unsafe { PostMessageW(Some(entry.window), WM_COMMAND, WPARAM(entry.command as usize), LPARAM(0)) }.map_err(failed);
         }
         let element = self.element(app, id)?;
         // SAFETY: live COM objects. A pattern the element does not have is an error.

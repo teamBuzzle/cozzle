@@ -24,6 +24,44 @@ fn menu_names_lose_their_shortcut_and_their_mark() {
     }
 }
 
+/// A menu and a window need no desktop that somebody sees.
+#[test]
+fn an_entry_that_changed_is_another_one() {
+    // SAFETY: a window that is never shown, with a menu of this thread.
+    unsafe {
+        let menu = CreateMenu().unwrap();
+        AppendMenuW(menu, MF_STRING, 20, w!("&Save")).unwrap();
+        AppendMenuW(menu, MF_SEPARATOR, 0, None).unwrap();
+        AppendMenuW(menu, MF_STRING, 21, w!("Delete")).unwrap();
+        let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_OVERLAPPED, 0, 0, 10, 10, None, None, None, None).unwrap();
+        let pid = std::process::id().cast_signed();
+        let app = App { pid, started: 0, id: String::new(), name: String::new(), traits: super::super::rules::Traits::default() };
+        let read = |at| MenuEntry::read(window, menu, at);
+        assert!(read(1).is_none() && read(9).is_none(), "a line, and nothing");
+        let save = read(0).unwrap();
+        assert_eq!((save.name.as_str(), save.command, save.is_disabled), ("Save", 20, false));
+        assert!(save.is_there(&app) && !save.is_there(&App { pid: pid + 1, ..app.clone() }));
+        type Change = fn(HMENU);
+        let changes: [(&str, Change); 4] = [
+            ("another name", |m| ModifyMenuW(m, 0, MF_BYPOSITION | MF_STRING, 20, w!("Delete all")).unwrap()),
+            ("another command", |m| ModifyMenuW(m, 0, MF_BYPOSITION | MF_STRING, 21, w!("&Save")).unwrap()),
+            ("disabled", |m| { _ = EnableMenuItem(m, 0, MF_BYPOSITION | MF_GRAYED) }),
+            ("gone", |m| DeleteMenu(m, 0, MF_BYPOSITION).unwrap()),
+        ];
+        for (what, change) in changes {
+            change(menu);
+            assert!(!save.is_there(&app), "{what}");
+            if what != "gone" {
+                _ = EnableMenuItem(menu, 0, MF_BYPOSITION | MF_ENABLED);
+                ModifyMenuW(menu, 0, MF_BYPOSITION | MF_STRING, 20, w!("&Save")).unwrap();
+                assert!(save.is_there(&app), "as before {what}");
+            }
+        }
+        DestroyMenu(menu).unwrap();
+        DestroyWindow(window).unwrap();
+    }
+}
+
 #[test]
 fn an_unknown_kind_is_a_group() {
     assert_eq!(role_of(UIA_ButtonControlTypeId), ("button", true));
@@ -37,6 +75,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lpara
             WM_COMMAND => {
                 let what = match wparam.0 & 0xffff {
                     1 => "pressed",
+                    23 => {
+                        // The question holds this window up until it is answered.
+                        MessageBoxW(Some(hwnd), w!("Really?"), w!("cozzle question"), MB_OKCANCEL);
+                        return LRESULT(0);
+                    }
                     20 => "chose Save",
                     21 => "chose Send",
                     _ => return LRESULT(0),
@@ -67,6 +110,7 @@ fn the_app() {
         let (bar, file, more) = (CreateMenu().unwrap(), CreatePopupMenu().unwrap(), CreatePopupMenu().unwrap());
         AppendMenuW(file, MF_STRING, 20, w!("&Save\tCtrl+S")).unwrap();
         AppendMenuW(file, MF_STRING | MF_GRAYED, 22, w!("Print")).unwrap();
+        AppendMenuW(file, MF_STRING, 23, w!("Ask")).unwrap();
         AppendMenuW(more, MF_STRING, 21, w!("Everyone")).unwrap();
         AppendMenuW(file, MF_POPUP, more.0 as usize, w!("Send to")).unwrap();
         AppendMenuW(bar, MF_POPUP, file.0 as usize, w!("&File")).unwrap();
@@ -83,6 +127,7 @@ fn the_app() {
         control("EDIT", "first", ES_AUTOHSCROLL as u32, 2, 60);
         control("EDIT", "not-for-agents", ES_PASSWORD as u32, 3, 100);
         control("BUTTON", "Bold", BS_AUTOCHECKBOX as u32, 4, 140);
+        control("BUTTON", "", 0, 5, 180);
         let mut message = MSG::default();
         while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
             _ = TranslateMessage(&raw const message);
@@ -190,11 +235,21 @@ fn an_app_is_read_and_used_without_any_input() {
     let file = &menus[0];
     assert_eq!((file.name.as_str(), file.has_menu), ("File", true));
     let names: Vec<(&str, bool, bool)> = file.items.iter().map(|e| (e.name.as_str(), e.is_disabled, e.has_menu)).collect();
-    assert_eq!(names, [("Save", false, false), ("Print", true, false), ("Send to", false, true)]);
-    assert_eq!(file.items[2].items[0].name, "Everyone");
+    assert_eq!(names, [("Save", false, false), ("Print", true, false), ("Ask", false, false), ("Send to", false, true)]);
+    assert_eq!(file.items[3].items[0].name, "Everyone");
     desktop.perform(&app, file.items[0].id, "AXPress").unwrap();
     until("the menu did nothing", || (title(&desktop) == format!("{TITLE}: chose Save")).then_some(()));
 
+    let nameless = tree.nodes.iter().find(|n| n.role == "button" && n.name.is_empty()).expect("the button without a name");
+    assert!(nameless.hints.is_empty() && nameless.ids == ["5"], "its number is no name: {nameless:?}");
+    assert!(!button.in_dialog && desktop.node(&app, button.id).is_some_and(|n| !n.in_dialog));
+    desktop.perform(&app, file.items[2].id, "AXPress").unwrap();
+    let ok = until("no question came up", || desktop.tree(&app, 3_000).nodes.into_iter().find(|n| n.role == "button" && n.name == "OK"));
+    assert!(ok.in_dialog && desktop.node(&app, ok.id).is_some_and(|n| n.in_dialog));
+    desktop.perform(&app, ok.id, "AXPress").unwrap();
+    until("the question stays", || desktop.node(&app, ok.id).is_none().then_some(()));
+
+    // Long enough for an input that Windows would have made up to arrive.
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(INPUTS.load(Ordering::SeqCst), 0, "Windows made up input for one of the actions");
     assert_eq!(unsafe { GetForegroundWindow() }, front, "the person keeps their window and keyboard");

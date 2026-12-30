@@ -270,7 +270,7 @@ pub fn identify(app: &NSRunningApplication) -> Option<App> {
     let name = super::rules::plain_line(&name, 60);
     // The same process as at the start of this look.
     (super::mac_desktop::started(pid) == Some(started))
-        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts, fills_passwords, is_vouched, team } })
+        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts, fills_passwords, is_vouched, team, is_refused: false } })
 }
 
 #[cfg(test)]
