@@ -1,0 +1,45 @@
+# Computer use on Windows against real windows: a small app of the tests and Notepad (src/computer/win_desktop_tests.rs).
+# Runs only when the code behind it changes, and is not a required check.
+name: Computer use on Windows
+
+on:
+  pull_request:
+    paths:
+      - src/computer/**
+      - src/computer_mode.rs
+      - src/marks_rules.rs
+      - src/bin/cozzle-computer.rs
+      # The interfaces of Windows. Their updates often change nothing else.
+      - Cargo.lock
+      - .github/workflows/computer-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. A run started by hand has a group of its own, because
+# GitHub also cancels a run that waits in a shared one.
+concurrency:
+  group: computer-windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_NET_RETRY: 10
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-setup
+      - name: Tests without a desktop
+        run: |
+          cargo test --locked --bin cozzle-computer computer::
+      # One at a time: they share the desktop.
+      - name: Tests on the desktop
+        run: |
+          cargo test --locked --bin cozzle-computer computer:: -- --ignored --test-threads=1 --nocapture

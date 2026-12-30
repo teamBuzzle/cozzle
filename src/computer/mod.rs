@@ -21,6 +21,10 @@ pub mod mac_ui;
 pub mod marks;
 pub mod rules;
 pub mod serve;
+#[cfg(windows)]
+pub mod win_desktop;
+#[cfg(windows)]
+pub mod win_identity;
 
 #[cfg(target_os = "macos")]
 pub use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};

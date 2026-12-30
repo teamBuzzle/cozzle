@@ -90,9 +90,39 @@ const REFUSED: &[&str] = &[
     "com.carriez.rustdesk", "com.p5sys.jump*", "com.edovia.screens*",
 ];
 
+/// The same on Windows, where an id is the name a program was built with, or the package it was installed from.
+const REFUSED_ON_WINDOWS: &[&str] = &[
+    "cozzle*",
+    // Password managers and key stores.
+    "keepass*", "1password*", "agilebits.1password*", "bitwarden*", "8bitsolutionsllc.bitwarden*", "lastpass*", "dashlane*",
+    "enpass*", "nordpass*", "proton pass*", "protonpass*", "keeper*", "roboform*", "authy*", "yubi*", "gpa.exe", "kleopatra*",
+    // System settings, sign-in and permission windows, system screens.
+    "systemsettings*", "windows.immersivecontrolpanel_*", "control.exe", "regedit*", "mmc.exe", "msconfig*", "msiexec*",
+    "rundll32*", "credentialuibroker*", "credwiz*", "consent.exe", "logonui*", "lockapp*", "microsoft.lockapp_*",
+    "microsoft.sechealthui_*", "securityhealth*", "microsoft.windows.shellexperiencehost_*", "shellexperiencehost*",
+    "microsoft.windows.startmenuexperiencehost_*", "startmenuexperiencehost*", "microsoftwindows.client.*", "searchhost*",
+    "searchapp*", "textinputhost*", "microsoft.windows.search_*", "useraccountcontrolsettings*", "netplwiz*", "optionalfeatures*",
+    // Terminals, code editors and anything else with a shell inside.
+    "cmd.exe", "powershell*", "pwsh*", "wt.exe", "windowsterminal*", "microsoft.windowsterminal*", "conhost*", "openconsole*",
+    "wsl*", "bash.exe", "mintty*", "alacritty*", "wezterm*", "hyper*", "tabby*", "putty*", "kitty*", "mobaxterm*", "termius*",
+    "warp*", "code.exe", "code - *", "electron.exe", "vscodium*", "cursor*", "windsurf*", "zed*", "devenv*", "idea*", "rider*",
+    "pycharm*", "webstorm*", "goland*", "clion*", "phpstorm*", "rubymine*", "rustrover*", "datagrip*", "studio64*",
+    "sublime_text*", "notepad++*", "gvim*", "emacs*", "eclipse*", "claude*", "codex*", "docker desktop*", "winscp*",
+    // Script hosts and automation tools.
+    "wscript*", "cscript*", "mshta*", "autohotkey*", "autoit*", "pad.*", "microsoft.powerautomatedesktop_*", "powertoys*",
+    "microsoft.powertoys*", "raycast*", "flow.launcher*", "listary*", "taskschd*", "python*", "node.exe",
+    // Browsers.
+    "chrome*", "chromium*", "msedge*", "firefox*", "mozilla.*", "brave*", "opera*", "vivaldi*", "arc.exe", "iexplore*",
+    "duckduckgo*", "zen.exe", "librewolf*", "waterfox*",
+    // Other computers.
+    "mstsc*", "microsoft.remotedesktop*", "msrdc*", "teamviewer*", "anydesk*", "rustdesk*", "vmware*", "virtualbox*",
+    "vmconnect*", "vncviewer*", "tvnviewer*", "parsec*", "windowssandbox*",
+];
+
 /// Apps an agent may look at but not use: they start other apps, buy, or end programs.
 const SEE_ONLY: &[&str] =
     &["com.apple.finder", "com.apple.appstore*", "com.apple.wallet*", "com.apple.passkit*", "com.apple.activitymonitor"];
+const SEE_ONLY_ON_WINDOWS: &[&str] = &["explorer.exe", "taskmgr*", "microsoft.windowsstore_*"];
 
 fn is_listed(id: &str, list: &[&str]) -> bool {
     let id = id.to_lowercase();
@@ -120,6 +150,9 @@ impl Refusal {
             Refusal::Never => format!(
                 "{name} is never available to computer use: it holds secrets, changes protections, or can run commands or other apps. Do not look for another way; ask the user to do this step"
             ),
+            Refusal::Unidentified if cfg!(windows) => format!(
+                "{name} has no signature of a publisher that Windows trusts, so cozzle cannot tell which app it is; ask the user to do this step"
+            ),
             Refusal::Unidentified => format!(
                 "{name} is not signed with a certificate issued by Apple, so cozzle cannot tell which app it is; ask the user to do this step"
             ),
@@ -132,13 +165,13 @@ impl Refusal {
 
 /// Whether `app` may be used up to `level`, once a person confirms it.
 pub fn check(app: &App, level: Level) -> Result<(), Refusal> {
-    if is_listed(&app.id, REFUSED) || app.traits.is_browser || app.traits.runs_scripts {
+    if is_listed(&app.id, REFUSED) || is_listed(&app.id, REFUSED_ON_WINDOWS) || app.traits.is_browser || app.traits.runs_scripts {
         return Err(Refusal::Never);
     }
     if !app.traits.is_identified {
         return Err(Refusal::Unidentified);
     }
-    if level == Level::Control && is_listed(&app.id, SEE_ONLY) {
+    if level == Level::Control && (is_listed(&app.id, SEE_ONLY) || is_listed(&app.id, SEE_ONLY_ON_WINDOWS)) {
         return Err(Refusal::SeeOnly);
     }
     Ok(())
@@ -316,6 +349,8 @@ mod tests {
             "com.microsoft.VSCode", "com.jetbrains.intellij", "com.apple.dt.Xcode", "com.apple.ScreenSharing",
             "com.apple.dock", "com.apple.loginwindow", "com.macromates.TextMate.preview", "com.barebones.bbedit",
             "com.hicknhacksoftware.MacPass", "com.termius-dmg.mac",
+            "KeePassXC.exe", "cmd.exe", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "regedit.exe", "SystemSettings.exe",
+            "chrome.exe", "AutoHotkey64.exe", "mstsc.exe", "Code - Insiders.exe", "cozzle.exe",
         ] {
             for level in Level::ALL {
                 assert_eq!(check(&app(id), level), Err(Refusal::Never), "{id}");
@@ -327,7 +362,7 @@ mod tests {
 
     #[test]
     fn the_lists_are_lowercase() {
-        let all = [REFUSED, SEE_ONLY, GRAVE_WORDS, GRAVE_PARTS, WAY_OUT];
+        let all = [REFUSED, REFUSED_ON_WINDOWS, SEE_ONLY, SEE_ONLY_ON_WINDOWS, GRAVE_WORDS, GRAVE_PARTS, WAY_OUT];
         for entry in all.iter().flat_map(|list| list.iter()) {
             assert_eq!(*entry, entry.to_lowercase(), "would never match");
         }
@@ -343,7 +378,7 @@ mod tests {
 
     #[test]
     fn some_apps_can_only_be_looked_at() {
-        for id in ["com.apple.finder", "com.apple.AppStore", "com.apple.ActivityMonitor"] {
+        for id in ["com.apple.finder", "com.apple.AppStore", "com.apple.ActivityMonitor", "explorer.exe", "Taskmgr.exe"] {
             assert_eq!(check(&app(id), Level::See), Ok(()), "{id}");
             assert_eq!(check(&app(id), Level::Control), Err(Refusal::SeeOnly), "{id}");
         }
