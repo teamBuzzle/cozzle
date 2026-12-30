@@ -52,7 +52,17 @@ fn echo_shell() -> Value {
 }
 
 fn connect(dir: &Path, token: &str) -> UnixStream {
-    let mut s = UnixStream::connect(dir.join(format!("pty-v{VERSION}.sock"))).unwrap();
+    let path = dir.join(format!("pty-v{VERSION}.sock"));
+    let start = std::time::Instant::now();
+    // The file is there a moment before the host listens.
+    let mut s = loop {
+        match UnixStream::connect(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && start.elapsed() < LIMIT => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            connected => break connected.unwrap(),
+        }
+    };
     s.set_read_timeout(Some(LIMIT)).unwrap();
     write_frame(
         &mut s,
