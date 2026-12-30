@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::super::test_ui::{self, AppWindow, Repo};
 // Not a glob: it would bring in the UI library's own `test`.
 use super::super::{Panel, SettingsTab};
-use super::{Args, BEAT, Card, IS_COVERED, IS_PERSON, Mode, READS, card, link, request};
+use super::{Args, BEAT, Card, FORGOT, IS_COVERED, IS_PERSON, Mode, READS, card, link, request};
 use crate::computer_link::tests::{Fake, in_place};
 
 fn args(line: &[&str]) -> Args {
@@ -195,4 +195,33 @@ fn tabs_that_an_agent_opened_count_as_its_own(cx: &mut TestAppContext) {
     });
     let roots = app.read(cx, |a, _| ids.iter().map(|id| a.root_tab(*id)).collect::<Vec<_>>());
     assert_eq!(roots, [tab, tab, tab, ids[3]]);
+}
+
+/// The second in plain view is one of this visit.
+#[gpui_kit::test]
+fn the_wait_of_the_settings_starts_again_with_each_visit(cx: &mut TestAppContext) {
+    let fake = Fake::with(&[]);
+    let _turn = in_place(&fake, Mode::Off);
+    let (_repo, app, tab) = open(cx, "computer-visit");
+    let frame = |cx: &mut TestAppContext| {
+        let before = FORGOT.get();
+        app.act(cx, |_, _, cx| cx.notify());
+        test_ui::settle(cx, app.window);
+        FORGOT.get() - before
+    };
+    frame(cx);
+    assert_eq!(frame(cx), 0);
+    app.command(cx, Some(tab), &["computer", "settings"]).unwrap();
+    test_ui::settle(cx, app.window);
+    assert_eq!(frame(cx), 0, "nothing changes while it is shown");
+    for hide in [true, false] {
+        let before = FORGOT.get();
+        app.act(cx, move |a, _, cx| {
+            a.settings_tab = if hide { SettingsTab::Shortcuts } else { SettingsTab::Permissions };
+            cx.notify();
+        });
+        test_ui::settle(cx, app.window);
+        assert_eq!(FORGOT.get(), before + 1, "hidden: {hide}");
+    }
+    *card() = Card::default();
 }

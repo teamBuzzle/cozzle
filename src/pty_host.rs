@@ -461,6 +461,24 @@ fn size(value: &Value) -> PtySize {
     }
 }
 
+/// Whether macOS lets this process, and so what runs in its terminals, use other apps. The app asks, because the host can
+/// be older than the app and have a permission of its own (`computer_link`).
+fn has_accessibility() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // Loaded here: linked in, it would slow down every start of `cozzle-cli`.
+        const PATH: &std::ffi::CStr = c"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
+        // SAFETY: a library of the system and a function in it that takes nothing and returns a `Boolean`.
+        unsafe {
+            let library = libc::dlopen(PATH.as_ptr(), libc::RTLD_LAZY);
+            let ask = if library.is_null() { library } else { libc::dlsym(library, c"AXIsProcessTrusted".as_ptr()) };
+            !ask.is_null() && std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u8>(ask)() != 0
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<()> {
     // Windows: only the user (and administrators) can open the socket's folder; the token is checked below.
     #[cfg(unix)]
@@ -477,7 +495,7 @@ fn handle(host: &Arc<Host>, stream: UnixStream, token: &str) -> std::io::Result<
         send(&conn, &Frame::Json(json!({"t": "error", "error": "token"})));
         return Ok(());
     }
-    send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION, "turns": true})));
+    send(&conn, &Frame::Json(json!({"t": "welcome", "v": VERSION, "turns": true, "accessibility": has_accessibility()})));
     let mut session: Option<(Arc<Session>, u64)> = None;
     // The terminal, unless another app took it over: that app's program must not get this one's input.
     let held = |session: &Option<(Arc<Session>, u64)>| {
@@ -1234,6 +1252,7 @@ mod tests {
         (_, messages) = read_until(&from_new, |_, m| has(m, "sessions"));
         assert!(has(&messages, "attached"));
         assert!(has(&messages, "welcome") && messages.iter().any(|v| v["turns"] == true), "{messages:?}");
+        assert!(messages.iter().any(|v| v["accessibility"].is_boolean()), "{messages:?}");
         (_, messages) = read_until(&from_old, |_, m| has(m, "taken"));
         assert!(has(&messages, "taken"), "the old app learns that it lost the terminal");
 

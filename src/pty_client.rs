@@ -23,6 +23,10 @@ pub static DETACH: AtomicBool = AtomicBool::new(false);
 /// Whether the host ignores an app that another one took a terminal from (hosts of 0.30.0 and older do not).
 static HAS_TURNS: AtomicBool = AtomicBool::new(false);
 
+/// Whether macOS lets the terminal host, and so what runs in its terminals, use other apps, as it said last. A host of a
+/// version that does not say so counts as no.
+static HAS_ACCESSIBILITY: AtomicBool = AtomicBool::new(false);
+
 /// The connections of this app's terminals.
 static OPEN: Mutex<Vec<Weak<Outbox>>> = Mutex::new(Vec::new());
 
@@ -382,11 +386,29 @@ fn connect() -> io::Result<UnixStream> {
     )?;
     match read_frame(&mut stream)? {
         Some(Frame::Json(v)) if v["t"] == "welcome" => {
-            HAS_TURNS.store(v["turns"] == true, Ordering::Relaxed);
+            welcomed(&v);
             Ok(stream)
         }
         _ => Err(io::Error::new(io::ErrorKind::ConnectionRefused, "pty host")),
     }
+}
+
+fn welcomed(said: &Value) {
+    HAS_TURNS.store(said["turns"] == true, Ordering::Relaxed);
+    HAS_ACCESSIBILITY.store(said["accessibility"] == true, Ordering::Relaxed);
+}
+
+/// Asks the terminal host, if one runs, whether macOS lets it use other apps. One that does not answer in time counts as
+/// it did before.
+#[cfg(all(not(test), target_os = "macos"))]
+pub fn host_has_accessibility() -> bool {
+    within(Duration::from_secs(1), || {
+        // Never starts one.
+        if pty_proto::socket_path().is_some_and(|socket| std::fs::symlink_metadata(socket).is_ok()) {
+            drop(connect());
+        }
+    });
+    HAS_ACCESSIBILITY.load(Ordering::Relaxed)
 }
 
 /// 앱과 따로 도는 호스트를 띄운다. 새 세션으로 떼어 앱이 끝나도 남는다.
@@ -885,6 +907,15 @@ impl ByteHandle for Handle {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// What the host says at each connection replaces what it said before.
+    #[test]
+    fn the_host_tells_whether_it_may_use_other_apps() {
+        for (said, has) in [(json!({"accessibility": true}), true), (json!({"accessibility": false}), false), (json!({"accessibility": true}), true), (json!({}), false)] {
+            welcomed(&said);
+            assert_eq!(HAS_ACCESSIBILITY.load(Ordering::Relaxed), has, "{said}");
+        }
+    }
 
     #[test]
     fn builds_the_same_environment_as_a_local_terminal() {

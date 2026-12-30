@@ -251,20 +251,30 @@ impl Settled {
 
 /// `Settled` for each plain window of a program, by its number.
 #[derive(Debug, Default)]
-pub struct InView(std::collections::HashMap<u32, Settled>);
+pub struct InView {
+    windows: std::collections::HashMap<u32, Settled>,
+    looked: Option<Instant>,
+}
 
 impl InView {
     /// What was seen just now: each window that is there, and whether something covers it.
     pub fn look(&mut self, windows: &[(u32, bool)], needs: Duration, now: Instant) {
-        self.0.retain(|number, _| windows.iter().any(|(n, _)| n == number));
+        self.looked = Some(now);
+        self.windows.retain(|number, _| windows.iter().any(|(n, _)| n == number));
         for (number, is_covered) in windows {
-            self.0.entry(*number).or_insert_with(|| Settled::new(needs)).look(*is_covered, now);
+            self.windows.entry(*number).or_insert_with(|| Settled::new(needs)).look(*is_covered, now);
         }
     }
 
-    /// `Settled::takes` for window `number`. One that was never looked at takes nothing.
+    /// `Settled::takes` for window `number`. One that was never looked at takes nothing, nor does any when nobody
+    /// looked for a while: what happened meanwhile is not known.
     pub fn takes(&mut self, number: u32, now: Instant) -> bool {
-        self.0.get_mut(&number).is_some_and(|settled| settled.takes(now))
+        /// A few looks (ten a second).
+        const FRESH: Duration = Duration::from_millis(500);
+        if self.looked.is_none_or(|looked| now.duration_since(looked) > FRESH) {
+            *self = Self::default();
+        }
+        self.windows.get_mut(&number).is_some_and(|settled| settled.takes(now))
     }
 }
 
@@ -396,17 +406,30 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut view = InView::default();
         assert!(!view.takes(1, at(0)), "nobody looked");
-        view.look(&[(1, false), (2, true)], needs, at(0));
-        assert!(!view.takes(1, at(500)) && view.takes(1, at(1500)));
-        assert!(!view.takes(2, at(9000)), "covered all the time");
+        let watch = |view: &mut InView, windows: &[(u32, bool)], from: u64, to: u64| {
+            (from..=to).step_by(100).for_each(|ms| view.look(windows, needs, at(ms)));
+        };
+        watch(&mut view, &[(1, false), (2, true)], 0, 500);
+        assert!(!view.takes(1, at(500)));
+        watch(&mut view, &[(1, false), (2, true)], 600, 1500);
+        assert!(view.takes(1, at(1500)));
+        assert!(!view.takes(2, at(1500)), "covered all the time");
         // Covered until right before the press.
         view.look(&[(1, true)], needs, at(2000));
         view.look(&[(1, false)], needs, at(2100));
         assert!(!view.takes(1, at(2200)));
         // Gone for a moment.
         view.look(&[], needs, at(5000));
-        view.look(&[(1, false)], needs, at(5100));
-        assert!(!view.takes(1, at(5200)) && view.takes(1, at(6300)));
+        watch(&mut view, &[(1, false)], 5100, 6300);
+        assert!(view.takes(1, at(6300)));
+        view.look(&[], needs, at(6400));
+        view.look(&[(1, false)], needs, at(6500));
+        assert!(!view.takes(1, at(6600)));
+        // Nobody looked for a while, so the second before that does not count.
+        watch(&mut view, &[(1, false)], 7000, 8500);
+        assert!(!view.takes(1, at(9100)));
+        view.look(&[(1, false)], needs, at(9200));
+        assert!(!view.takes(1, at(9300)), "and starts again");
     }
 
     #[test]
