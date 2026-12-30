@@ -1,0 +1,157 @@
+# Only for the test branch; not for main. Tries what the plan for computer use on Linux takes for granted.
+name: Linux probe
+
+on:
+  push:
+    branches: ["test/244-**"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Programs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            xvfb openbox xdotool xinput x11-utils at-spi2-core gir1.2-atspi-2.0 python3-gi gir1.2-gtk-3.0 dbus-x11 \
+            gnome-shell kwin-wayland sway wayland-utils xdg-desktop-portal xdg-desktop-portal-gnome
+      - name: The probe programs
+        run: |
+          cat > app.py <<'P'
+          import gi
+          gi.require_version("Gtk", "3.0")
+          from gi.repository import Gtk
+          w = Gtk.Window(title="probe app")
+          b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+          button = Gtk.Button(label="Press me")
+          secret = Gtk.Entry(visibility=False, text="not-for-agents")
+          entry = Gtk.Entry(text="first")
+          def pressed(_):
+              e = Gtk.get_current_event()
+              d = e.get_source_device() if e else None
+              print("APP pressed; event", e.type if e else None, "send_event", e.any.send_event if e else None,
+                    "source device", d.get_name() if d else None, flush=True)
+          button.connect("clicked", pressed)
+          for x in (button, entry, secret):
+              b.add(x)
+          w.add(b)
+          w.set_default_size(400, 200)
+          w.connect("destroy", Gtk.main_quit)
+          w.show_all()
+          Gtk.main()
+          P
+          cat > look.py <<'P'
+          import time
+          import gi
+          gi.require_version("Atspi", "2.0")
+          from gi.repository import Atspi
+          Atspi.init()
+          def walk(o, d=0):
+              if o is None or d > 12:
+                  return
+              yield o
+              for i in range(o.get_child_count()):
+                  yield from walk(o.get_child_at_index(i), d + 1)
+          desk = Atspi.get_desktop(0)
+          apps = []
+          for _ in range(20):
+              apps = [a for a in (desk.get_child_at_index(i) for i in range(desk.get_child_count())) if a]
+              if any("app.py" in (a.get_name() or "") for a in apps):
+                  break
+              time.sleep(1)
+          for app in apps:
+              print("SEEN app", repr(app.get_name()), "pid", app.get_process_id(), "toolkit", app.get_toolkit_name())
+              if "app.py" not in (app.get_name() or ""):
+                  continue
+              for o in walk(app):
+                  try:
+                      c = o.get_component_iface()
+                      s = w = None
+                      if c:
+                          e = c.get_extents(Atspi.CoordType.SCREEN)
+                          s = (e.x, e.y, e.width, e.height)
+                          e = c.get_extents(Atspi.CoordType.WINDOW)
+                          w = (e.x, e.y, e.width, e.height)
+                      t = o.get_text_iface()
+                      text = Atspi.Text.get_text(t, 0, -1) if t else None
+                      print("SEEN", o.get_role_name(), repr(o.get_name()), "screen", s, "window", w, "text", repr(text))
+                      if o.get_role_name() == "push button":
+                          a = o.get_action_iface()
+                          print("SEEN action", a.get_action_name(0), "->", a.do_action(0))
+                      if text == "first":
+                          print("SEEN set text ->", o.get_editable_text_iface().set_text_contents("changed"))
+                  except Exception as error:
+                      print("SEEN error", error)
+          time.sleep(1)
+          P
+      - name: X11
+        run: |
+          cat > x.sh <<'P'
+          openbox & sleep 1
+          python3 app.py & sleep 3
+          python3 look.py
+          xinput list
+          timeout 8 xinput test-xi2 --root > xi.txt & sleep 1
+          id=$(xdotool search --name "probe app" | tail -1)
+          eval "$(xdotool getwindowgeometry --shell "$id")"
+          echo "a click of a program (XTEST):"; xdotool mousemove $((X + 60)) $((Y + 15)) click 1; sleep 1
+          echo "an event sent to the window (XSendEvent):"; xdotool click --window "$id" 1; sleep 2
+          grep -A3 "RawButtonPress\|(ButtonPress)" xi.txt | head -20
+          P
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" bash x.sh 2>&1 | grep -v "^$" || true
+      - name: GNOME on Wayland
+        if: always()
+        run: |
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR XDG_SESSION_TYPE=wayland
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cat > g.sh <<'P'
+          gnome-shell --version
+          gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x800 --wayland-display probe > gnome.log 2>&1 & sleep 12
+          export WAYLAND_DISPLAY=probe GDK_BACKEND=wayland
+          wayland-info | grep -E "interface: '(zwlr|zwp_virtual|ext_|org_kde|xdg_)" || true
+          python3 app.py & sleep 4
+          python3 look.py
+          gdbus call --session -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop -m org.freedesktop.DBus.Properties.Get org.freedesktop.portal.GlobalShortcuts version || true
+          gdbus call --session -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime || true
+          tail -5 gnome.log
+          P
+          timeout 120 dbus-run-session -- bash g.sh 2>&1 || true
+      - name: KDE on Wayland
+        if: always()
+        run: |
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR XDG_SESSION_TYPE=wayland QT_QPA_PLATFORM=offscreen
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cat > k.sh <<'P'
+          kwin_wayland --version
+          kwin_wayland --virtual --width 1280 --height 800 --socket probe > kwin.log 2>&1 & sleep 8
+          export WAYLAND_DISPLAY=probe GDK_BACKEND=wayland
+          wayland-info | grep -E "interface: '(zwlr|zwp_virtual|ext_|org_kde|xdg_)" || true
+          python3 app.py & sleep 4
+          python3 look.py
+          tail -5 kwin.log
+          P
+          timeout 90 dbus-run-session -- bash k.sh 2>&1 || true
+      - name: A compositor without a permission for made-up input
+        if: always()
+        run: |
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cat > s.sh <<'P'
+          sway --version
+          echo "output * resolution 1280x800" > sway.conf
+          sway -c sway.conf > sway.log 2>&1 & sleep 5
+          for socket in "$XDG_RUNTIME_DIR"/wayland-?; do WAYLAND_DISPLAY=${socket##*/}; done
+          export WAYLAND_DISPLAY GDK_BACKEND=wayland
+          wayland-info | grep -E "interface: '(zwlr|zwp_virtual|ext_|org_kde|xdg_)" || true
+          python3 app.py & sleep 4
+          python3 look.py
+          tail -5 sway.log
+          P
+          timeout 90 dbus-run-session -- bash s.sh 2>&1 || true
