@@ -51,6 +51,8 @@ pub struct Traits {
     pub is_browser: bool,
     /// Runs shell scripts or programs as its documents.
     pub runs_scripts: bool,
+    /// Offers the system passwords to fill in: a password manager, whatever its name.
+    pub fills_passwords: bool,
 }
 
 /// Apps that hold secrets, change protections, or can run commands and drive other apps. A `*` at the end takes every
@@ -132,7 +134,7 @@ impl Refusal {
 
 /// Whether `app` may be used up to `level`, once a person confirms it.
 pub fn check(app: &App, level: Level) -> Result<(), Refusal> {
-    if is_listed(&app.id, REFUSED) || app.traits.is_browser || app.traits.runs_scripts {
+    if is_listed(&app.id, REFUSED) || app.traits.is_browser || app.traits.runs_scripts || app.traits.fills_passwords {
         return Err(Refusal::Never);
     }
     if !app.traits.is_identified {
@@ -211,6 +213,40 @@ pub fn is_grave(texts: &[&str], ids: &[&str], in_dialog: bool) -> bool {
     let is_way_out = || texts.iter().any(|t| WAY_OUT.contains(&t.trim().to_lowercase().as_str()));
     // Without a name nobody can say what it does.
     is_blank || says_grave || (in_dialog && !is_way_out())
+}
+
+/// A running process, as far as it tells where a terminal is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Process {
+    pub pid: i32,
+    pub parent: i32,
+    /// The app the system holds responsible for it. It stays when the process leaves its parent, as terminal hosts do.
+    pub responsible: i32,
+    /// The terminal that controls it. 0: none.
+    pub terminal: u32,
+    /// Its program's file name.
+    pub name: String,
+}
+
+/// Programs that run commands somebody types or sends.
+const SHELLS: &[&str] =
+    &["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "elvish", "xonsh", "pwsh", "login", "tmux", "screen"];
+
+/// Whether a shell, or anything else in a terminal of its own, runs inside the app. Whoever uses such an app can run
+/// any command, so nothing else that is refused would hold.
+pub fn runs_terminal(app: i32, all: &[Process]) -> bool {
+    let own = all.iter().find(|p| p.pid == app).map_or(0, |p| p.terminal);
+    let mut inside = vec![app];
+    let mut at = 0;
+    while let Some(parent) = inside.get(at).copied() {
+        let is_new = |p: &&Process| (p.parent == parent || p.responsible == parent) && !inside.contains(&p.pid);
+        let more: Vec<i32> = all.iter().filter(is_new).map(|p| p.pid).collect();
+        inside.extend(more);
+        at += 1;
+    }
+    // An app that somebody started in a terminal shares that one with its parts.
+    let has_terminal = |p: &Process| p.terminal != 0 && p.terminal != own;
+    all.iter().filter(|p| p.pid != app && inside.contains(&p.pid)).any(|p| has_terminal(p) || SHELLS.contains(&p.name.as_str()))
 }
 
 /// What an input event says about where it came from.
@@ -352,9 +388,29 @@ mod tests {
     #[test]
     fn what_an_app_can_do_counts_when_it_is_not_on_the_list() {
         let with = |traits: Traits| check(&App { traits, ..app("com.example.new") }, Level::See);
-        assert_eq!(with(Traits { is_identified: true, is_browser: true, runs_scripts: false }), Err(Refusal::Never));
-        assert_eq!(with(Traits { is_identified: true, is_browser: false, runs_scripts: true }), Err(Refusal::Never));
+        assert_eq!(with(Traits { is_identified: true, is_browser: true, ..Traits::default() }), Err(Refusal::Never));
+        assert_eq!(with(Traits { is_identified: true, runs_scripts: true, ..Traits::default() }), Err(Refusal::Never));
+        assert_eq!(with(Traits { is_identified: true, fills_passwords: true, ..Traits::default() }), Err(Refusal::Never));
         assert_eq!(with(Traits::default()), Err(Refusal::Unidentified));
+    }
+
+    #[test]
+    fn an_app_with_a_shell_inside_runs_a_terminal() {
+        let process = |pid: i32, parent: i32, terminal: u32, name: &str| Process { pid, parent, responsible: pid, terminal, name: name.into() };
+        let plain = vec![process(1, 0, 0, "launchd"), process(7, 1, 0, "App"), process(8, 7, 0, "App Helper"), process(30, 1, 5, "zsh")];
+        assert!(!runs_terminal(7, &plain), "a shell of somebody else");
+        let with = |more: Process| runs_terminal(7, &[plain.clone(), vec![more]].concat());
+        assert!(with(process(9, 8, 0, "bash")), "a shell of a part");
+        assert!(with(process(9, 8, 6, "vim")), "any program in a terminal of its own");
+        assert!(!with(process(9, 8, 0, "worker")));
+        assert!(with(Process { responsible: 7, ..process(9, 1, 0, "zsh") }), "one that left its parent");
+        assert!(with(Process { responsible: 7, ..process(9, 1, 6, "host") }));
+        // Started from a terminal, which it shares with its parts.
+        let started = [process(7, 30, 5, "App"), process(8, 7, 5, "App Helper"), process(30, 1, 5, "zsh")];
+        assert!(!runs_terminal(7, &started));
+        // A broken list can report a circle.
+        assert!(!runs_terminal(7, &[process(7, 8, 0, "App"), process(8, 7, 0, "Part")]));
+        assert!(!runs_terminal(7, &[]));
     }
 
     #[test]

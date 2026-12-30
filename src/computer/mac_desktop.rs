@@ -16,7 +16,7 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
 use super::engine::{Desktop, Entry, Node, NodeId, Rect, Tree, Window};
-use super::rules::{App, OnScreen};
+use super::rules::{App, OnScreen, Process};
 
 type Element = CFTypeRef;
 type AXError = i32;
@@ -370,13 +370,42 @@ impl MacDesktop {
     }
 }
 
+/// Every process of the user that the system tells about.
+fn processes() -> Vec<Process> {
+    // The app that macOS names in its own questions about a process. Not in the headers; without it the parents have to do.
+    // SAFETY: looks a name up among the loaded libraries. The function takes and returns a process number.
+    let responsible = unsafe {
+        let found = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        (!found.is_null()).then(|| std::mem::transmute::<*mut c_void, extern "C" fn(i32) -> i32>(found))
+    };
+    let mut pids = vec![0i32; 16 * 1024];
+    let size = i32::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(i32::MAX);
+    // SAFETY: a buffer of the size the call is told. It answers with the number of processes.
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+    pids.truncate(usize::try_from(count).unwrap_or_default());
+    let read = |pid: i32| -> Option<Process> {
+        /// No terminal.
+        const NONE: u32 = u32::MAX;
+        let info = info_of(pid)?;
+        let name = info.pbi_comm.iter().map(|c| c.cast_unsigned()).take_while(|c| *c != 0).collect::<Vec<u8>>();
+        let terminal = if info.e_tdev == NONE { 0 } else { info.e_tdev };
+        let parent = i32::try_from(info.pbi_ppid).ok()?;
+        Some(Process { pid, parent, responsible: responsible.map_or(pid, |ask| ask(pid)), terminal, name: String::from_utf8_lossy(&name).into_owned() })
+    };
+    pids.into_iter().filter(|pid| *pid > 0).filter_map(read).collect()
+}
+
 /// When the process started, in microseconds.
 pub fn started(pid: i32) -> Option<u64> {
+    info_of(pid).map(|info| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+fn info_of(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: a plain struct of numbers, for which all zeroes is valid, with its own size.
     let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (got == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    (got == size).then_some(info)
 }
 
 fn session_flag(name: &str) -> Option<bool> {
@@ -519,6 +548,10 @@ impl Desktop for MacDesktop {
         started(app.pid) == Some(app.started)
     }
 
+    fn runs_terminal(&self, app: &App) -> bool {
+        super::rules::runs_terminal(app.pid, &processes())
+    }
+
     fn is_away(&self) -> bool {
         session_flag("CGSSessionScreenIsLocked") == Some(true) || session_flag("kCGSSessionOnConsoleKey") != Some(true)
     }
@@ -629,6 +662,19 @@ mod tests {
         let me = i32::try_from(std::process::id()).unwrap();
         assert!(started(me).is_some_and(|at| at > 0) && started(me) == started(me));
         assert_eq!(started(-1), None);
+    }
+
+    /// The test as the app: it starts a shell, which waits for input that never comes.
+    #[test]
+    fn a_shell_that_opens_later_is_seen() {
+        use super::super::rules::runs_terminal;
+        let me = i32::try_from(std::process::id()).unwrap();
+        assert!(processes().iter().any(|p| p.pid == me) && !runs_terminal(me, &processes()));
+        let mut shell = std::process::Command::new("/bin/sh").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let has_shell = runs_terminal(me, &processes());
+        shell.kill().unwrap();
+        shell.wait().unwrap();
+        assert!(has_shell && !runs_terminal(me, &processes()));
     }
 
     /// Reads only the windows of the test itself, which has none.

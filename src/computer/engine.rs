@@ -112,6 +112,8 @@ pub trait Desktop {
     fn find(&self, name: &str) -> Result<App, String>;
     /// Whether it is still the same process with the same valid signature.
     fn is_same(&self, app: &App) -> bool;
+    /// Whether a shell runs inside the app (`rules::runs_terminal`). A pane can open at any time.
+    fn runs_terminal(&self, app: &App) -> bool;
     /// The screen is locked, asleep or shows another user.
     fn is_away(&self) -> bool;
     /// The person uses this app right now: it is in front and they just typed, clicked or moved the pointer.
@@ -204,6 +206,7 @@ pub struct Engine<D> {
 
 pub const NOT_ALLOWED: &str =
     "no app is confirmed for you; run `cozzle computer use <app> --reason \"<why>\"` and wait for the user";
+const RUNS_TERMINAL: &str = "the app runs a terminal, where anything could be done, so it is not available to computer use. Do not look for another way; ask the user to do this step";
 const CHANGED: &str = "it changed since the snapshot; take a new `cozzle computer snapshot`";
 const SECRET: &str =
     "this is a password field: it is never read or filled. Ask the user to type it themselves with `cozzle computer ask`";
@@ -258,6 +261,9 @@ impl<D: Desktop> Engine<D> {
         }
         let app = self.desktop.find(&open.app)?;
         rules::check(&app, open.level).map_err(|refusal| refusal.text(&app.name))?;
+        if self.desktop.runs_terminal(&app) {
+            return Err(RUNS_TERMINAL.into());
+        }
         let question = Question::Use {
             agent: open.agent.clone(),
             app: app.name.clone(),
@@ -277,6 +283,10 @@ impl<D: Desktop> Engine<D> {
                 self.end("the user did not answer; nothing was done");
                 return Err(self.ended.clone().unwrap_or_default());
             }
+        }
+        if self.desktop.runs_terminal(&app) {
+            self.end(RUNS_TERMINAL);
+            return Err(RUNS_TERMINAL.into());
         }
         // Another program can have taken its place while the question was up.
         if !self.desktop.is_same(&app) || self.desktop.is_away() {
@@ -310,6 +320,8 @@ impl<D: Desktop> Engine<D> {
             "the app closed, so the confirmation ended"
         } else if self.desktop.is_away() {
             "the screen is locked, so the confirmation ended"
+        } else if self.desktop.runs_terminal(&grant.app) {
+            RUNS_TERMINAL
         } else {
             return Ok(());
         };

@@ -17,6 +17,7 @@ struct Fake {
     app: Rc<RefCell<App>>,
     is_same: Rc<Cell<bool>>,
     is_away: Rc<Cell<bool>>,
+    runs_terminal: Rc<Cell<bool>>,
     is_in_use: Rc<Cell<bool>>,
     nodes: Rc<RefCell<Vec<Node>>>,
     windows: Rc<RefCell<Vec<Window>>>,
@@ -66,6 +67,7 @@ impl Fake {
             app: Rc::new(RefCell::new(app)),
             is_same: Rc::new(Cell::new(true)),
             is_away: Rc::default(),
+            runs_terminal: Rc::default(),
             is_in_use: Rc::default(),
             nodes: Rc::new(RefCell::new(nodes)),
             windows: Rc::new(RefCell::new(vec![window])),
@@ -105,6 +107,9 @@ impl Desktop for Fake {
     }
     fn is_same(&self, app: &App) -> bool {
         self.is_same.get() && *app == *self.app.borrow()
+    }
+    fn runs_terminal(&self, _: &App) -> bool {
+        self.runs_terminal.get()
     }
     fn is_away(&self) -> bool {
         self.is_away.get()
@@ -272,7 +277,7 @@ fn a_refused_app_is_not_even_asked_about() {
         ("com.apple.Terminal", Traits { is_identified: true, ..Traits::default() }),
         ("tools.buzzle.cozzle", Traits { is_identified: true, ..Traits::default() }),
         ("com.example.notes", Traits::default()),
-        ("com.example.notes", Traits { is_identified: true, is_browser: true, runs_scripts: false }),
+        ("com.example.notes", Traits { is_identified: true, is_browser: true, ..Traits::default() }),
     ] {
         for is_bypass in [false, true] {
             let fake = Fake::new();
@@ -421,10 +426,26 @@ fn grave_steps_ask_each_time() {
     }
 }
 
+/// Before anybody is asked, while they are asked, and at any time after.
+#[test]
+fn an_app_that_runs_a_terminal_is_refused() {
+    let (fake, mut engine) = opened(Level::Control);
+    fake.runs_terminal.set(true);
+    for (op, args) in [("click", json!({ "target": "text:Bold" })), ("snapshot", json!({}))] {
+        let error = engine.run("tab 1", op, &args, &nobody()).unwrap_err();
+        assert!(error.contains("runs a terminal"), "{op}: {error}");
+    }
+    assert!(fake.done.borrow().is_empty() && engine.in_use().is_none());
+    // Closing the pane does not bring the confirmation back.
+    fake.runs_terminal.set(false);
+    assert!(engine.run("tab 1", "snapshot", &json!({}), &nobody()).is_err());
+}
+
 #[test]
 fn what_changed_while_the_person_was_asked_does_not_run() {
     type Breaks = fn(&Fake);
-    let ways: [Breaks; 4] = [
+    let ways: [Breaks; 5] = [
+        |f| f.runs_terminal.set(true),
         |f| f.change(2, |n| n.name = "Send to all".into()),
         |f| f.nodes.borrow_mut().retain(|n| n.id != 2),
         |f| f.is_same.set(false),
