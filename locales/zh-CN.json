@@ -1692,6 +1692,8 @@
   "computer.set.failed": "未能更改。请重启 cozzle 后重新选择。如果辅助功能列表中有旧条目，请先将其关闭。",
   "computer.card.covered": "{app} 的窗口遮住了此窗口，它可能是看不见的窗口。请关闭该窗口或退出 {app}，然后再按一次。",
   "computer.sign.stop_only": "停止",
-  "computer.set.stopped": "你停止或拒绝过某个智能体。在你再次允许之前，它无法提出请求。使用“开启，不询问”时，还需要在系统设置中重新打开开关。",
+  "computer.set.stopped": "你停止或拒绝过某个智能体。在你再次允许之前，它无法提出请求。",
+  "computer.set.stopped_bypass": "你停止或拒绝过某个智能体。在你再次允许并在系统设置中重新打开开关之前，所有智能体都无法使用应用。",
+  "computer.set.too_early": "请在一秒后再按一次。在此期间，此窗口必须完整可见。",
   "computer.set.allow_again": "重新允许"
 }

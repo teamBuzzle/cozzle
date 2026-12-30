@@ -249,6 +249,25 @@ impl Settled {
     }
 }
 
+/// `Settled` for each plain window of a program, by its number.
+#[derive(Debug, Default)]
+pub struct InView(std::collections::HashMap<u32, Settled>);
+
+impl InView {
+    /// What was seen just now: each window that is there, and whether something covers it.
+    pub fn look(&mut self, windows: &[(u32, bool)], needs: Duration, now: Instant) {
+        self.0.retain(|number, _| windows.iter().any(|(n, _)| n == number));
+        for (number, is_covered) in windows {
+            self.0.entry(*number).or_insert_with(|| Settled::new(needs)).look(*is_covered, now);
+        }
+    }
+
+    /// `Settled::takes` for window `number`. One that was never looked at takes nothing.
+    pub fn takes(&mut self, number: u32, now: Instant) -> bool {
+        self.0.get_mut(&number).is_some_and(|settled| settled.takes(now))
+    }
+}
+
 /// A window on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OnScreen {
@@ -369,6 +388,25 @@ mod tests {
         assert!(!card.takes(at(9000)));
         card.look(false, at(9000));
         assert!(!card.takes(at(9500)) && card.takes(at(10_500)));
+    }
+
+    #[test]
+    fn a_window_of_the_settings_takes_a_press_only_after_a_while_in_plain_view() {
+        let (needs, start) = (Duration::from_secs(1), Instant::now());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut view = InView::default();
+        assert!(!view.takes(1, at(0)), "nobody looked");
+        view.look(&[(1, false), (2, true)], needs, at(0));
+        assert!(!view.takes(1, at(500)) && view.takes(1, at(1500)));
+        assert!(!view.takes(2, at(9000)), "covered all the time");
+        // Covered until right before the press.
+        view.look(&[(1, true)], needs, at(2000));
+        view.look(&[(1, false)], needs, at(2100));
+        assert!(!view.takes(1, at(2200)));
+        // Gone for a moment.
+        view.look(&[], needs, at(5000));
+        view.look(&[(1, false)], needs, at(5100));
+        assert!(!view.takes(1, at(5200)) && view.takes(1, at(6300)));
     }
 
     #[test]

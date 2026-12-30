@@ -56,8 +56,9 @@ pub struct Helper {
 pub trait System: Send + Sync {
     /// Starts the helper that stands for `mode` and connects to it.
     fn start(&self, mode: Mode) -> Result<Stream, String>;
-    /// Asks macOS to take the permissions of that helper away.
-    fn reset(&self, mode: Mode);
+    /// Asks macOS to take the permission of that helper away, and the one for pictures too when the user chose another
+    /// mode. Does not wait for ever: the helper says whether it worked.
+    fn reset(&self, mode: Mode, with_pictures: bool);
     /// Whether macOS gave cozzle itself the permission.
     fn has_leak(&self) -> bool;
 }
@@ -165,7 +166,7 @@ fn ask_both(system: &dyn System, path: Option<&Path>) -> [(Mode, Result<Helper, 
         let mut said = hello(system, mode);
         // The limit is read after the answer: the user may have raised it meanwhile.
         if said.as_ref().is_ok_and(|helper| helper.hello.allowed) && mode > ceiling(path) {
-            system.reset(mode);
+            system.reset(mode, false);
             said = hello(system, mode);
         }
         (mode, said)
@@ -269,7 +270,7 @@ fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), St
     let others = [Mode::Ask, Mode::Bypass].into_iter().filter(|m| *m != mode);
     // macOS reports a failure also for a helper that never had the permission, so the helper itself says how it is.
     let is_reset = |other: Mode| {
-        system.reset(other);
+        system.reset(other, true);
         hello(system, other).is_ok_and(|helper| !helper.hello.allowed)
     };
     // Each of them, also after one that stayed.
@@ -638,7 +639,7 @@ impl System for Nothing {
     fn start(&self, _: Mode) -> Result<Stream, String> {
         Err(NOT_HERE.into())
     }
-    fn reset(&self, _: Mode) {}
+    fn reset(&self, _: Mode, _: bool) {}
     fn has_leak(&self) -> bool {
         false
     }
@@ -651,6 +652,10 @@ mod mac {
 
     use super::*;
     use crate::computer::{mac_helper, mac_identity};
+    use crate::update::succeeds_within;
+
+    /// How long a tool of macOS may take to take a permission away. Then the helper still has it, and nothing runs.
+    const TOOL: Duration = Duration::from_secs(5);
 
     pub struct Mac;
 
@@ -700,8 +705,9 @@ mod mac {
                 listener.set_nonblocking(true).map_err(|e| e.to_string())?;
                 // Through Launch Services, so that macOS holds the helper and not cozzle responsible for what it does.
                 // Never as a child: then the permission would be cozzle's, and every terminal's.
-                let started = crate::background::command("/usr/bin/open").args(["-g", "-n"]).args(log()).arg("-a").arg(&helper).arg("--args").arg(&socket).arg(crate::i18n::current()).status();
-                if !started.is_ok_and(|s| s.success()) {
+                let mut open = crate::background::command("/usr/bin/open");
+                open.args(["-g", "-n"]).args(log()).arg("-a").arg(&helper).arg("--args").arg(&socket).arg(crate::i18n::current());
+                if !succeeds_within(&mut open, HELLO) {
                     return Err("macOS did not start the computer use helper".to_owned());
                 }
                 let until = Instant::now() + HELLO;
@@ -726,9 +732,12 @@ mod mac {
             result
         }
 
-        fn reset(&self, mode: Mode) {
+        fn reset(&self, mode: Mode, with_pictures: bool) {
             let Some(id) = own_app().and_then(|(_, id)| mac_identity::helper_id(&id, mode)) else { return };
-            mac_identity::reset(&id, |command| drop(command.output()));
+            succeeds_within(&mut mac_identity::reset(&id, mac_identity::ACCESSIBILITY), TOOL);
+            if with_pictures {
+                succeeds_within(&mut mac_identity::reset(&id, mac_identity::PICTURES), TOOL);
+            }
         }
 
         fn has_leak(&self) -> bool {

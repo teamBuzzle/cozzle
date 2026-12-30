@@ -101,9 +101,7 @@ fn serve() -> Result<(), &'static str> {
     let socket = std::env::args_os().nth(1).map(PathBuf::from).ok_or("cozzle starts it, with a socket")?;
     let folder = private_folder(&socket).ok_or("others can look into the folder of the socket")?;
     let stream = UnixStream::connect(&socket).map_err(|_| "nobody listens")?;
-    if !mac_identity::is_own_cozzle(&stream, &app_id) {
-        return Err("the other end is not the cozzle it is a part of");
-    }
+    let cozzle = mac_identity::own_cozzle(&stream, &app_id).ok_or("the other end is not the cozzle it is a part of")?;
     // A cozzle that hangs must not hang the helper too.
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
     let is_void = mode == Mode::Bypass && !mac_identity::has_certificate();
@@ -125,7 +123,7 @@ fn serve() -> Result<(), &'static str> {
         if by_person && mode == Mode::Bypass && STOP_TAKES_PERMISSION {
             // Here and not only in cozzle, which can end at the same moment. Not waited for: cozzle looks whether it
             // worked, and nothing may keep this process.
-            own_id.iter().for_each(|id| mac_identity::reset(id, |command| drop(command.spawn())));
+            own_id.iter().for_each(|id| drop(mac_identity::reset(id, mac_identity::ACCESSIBILITY).spawn()));
         }
         // Pictures of the app do not outlive the confirmation.
         std::fs::remove_dir_all(&folder).ok();
@@ -145,7 +143,7 @@ fn serve() -> Result<(), &'static str> {
     ui.has_stop_key.store(has_stop_key, std::sync::atomic::Ordering::Relaxed);
     server.say(&json!({ "hello": { "mode": mode.name(), "allowed": is_trusted() && !is_void, "pictures": mac_picture::is_allowed(), "stopKey": has_stop_key } }));
 
-    { let server = server.clone(); std::thread::spawn(move || server.listen(BufReader::new(from), || mac_identity::is_own_cozzle(&stream, &app_id))) };
+    { let server = server.clone(); std::thread::spawn(move || server.listen(BufReader::new(from), || mac_identity::peer_token(&stream) == Some(cozzle))) };
     { let server = server.clone(); std::thread::spawn(move || {
         let mut was_trusted = is_trusted();
         loop {

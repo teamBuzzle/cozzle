@@ -91,11 +91,15 @@ pub fn helper_id(app: &str, mode: Mode) -> Option<String> {
     }
 }
 
-/// Has macOS take the permissions of the helper `id` away.
-pub fn reset(id: &str, run: impl Fn(&mut std::process::Command)) {
-    for service in ["Accessibility", "ScreenCapture"] {
-        run(crate::background::command("/usr/bin/tccutil").args(["reset", service, id]));
-    }
+/// Without this one a helper does nothing, whatever else it may.
+pub const ACCESSIBILITY: &str = "Accessibility";
+pub const PICTURES: &str = "ScreenCapture";
+
+/// The command that has macOS take the permission `service` of the helper `id` away.
+pub fn reset(id: &str, service: &str) -> std::process::Command {
+    let mut command = crate::background::command("/usr/bin/tccutil");
+    command.args(["reset", service, id]);
+    command
 }
 
 /// Where the helper that stands for `mode` is in `cozzle.app`.
@@ -108,19 +112,23 @@ pub fn helper_path(app: &Path, mode: Mode) -> Option<PathBuf> {
     Some(app.join("Contents/Helpers").join(name))
 }
 
-/// The running process at the other end of a socket.
-fn peer(stream: &UnixStream) -> Option<SecCode> {
+/// Names one run of one program: a process that starts another program in its place gets a new one.
+pub type Token = [u32; 8];
+
+/// Who used the other end of a socket last.
+pub fn peer_token(stream: &UnixStream) -> Option<Token> {
     const SOL_LOCAL: i32 = 0;
     const LOCAL_PEERTOKEN: i32 = 6;
     // An audit token: a process number alone can be used again by another process.
-    let mut token = [0u32; 8];
+    let mut token: Token = [0; 8];
     let mut size = std::mem::size_of_val(&token) as libc::socklen_t;
     let into: *mut c_void = token.as_mut_ptr().cast();
     // SAFETY: an open socket and a buffer of the size the call is told.
     let error = unsafe { libc::getsockopt(stream.as_raw_fd(), SOL_LOCAL, LOCAL_PEERTOKEN, into, &raw mut size) };
-    if error != 0 || size as usize != std::mem::size_of_val(&token) {
-        return None;
-    }
+    (error == 0 && size as usize == std::mem::size_of_val(&token)).then_some(token)
+}
+
+fn code_of(token: &Token) -> Option<SecCode> {
     let bytes: Vec<u8> = token.iter().flat_map(|n| n.to_ne_bytes()).collect();
     let data = CFData::from_buffer(&bytes);
     let mut attributes = GuestAttributes::new();
@@ -136,24 +144,20 @@ pub fn has_certificate() -> bool {
 
 /// Whether the other end is the live cozzle that this helper is a part of: its identity, the same certificate, and
 /// this helper inside its bundle. So a copy of the helper elsewhere serves nobody.
-pub fn is_own_cozzle(stream: &UnixStream, app_id: &str) -> bool {
-    let Some(own) = own_requirement() else { return false };
-    let (requirement, _) = requirement_for(app_id, &own);
-    let Some(code) = peer(stream).filter(|code| fits(code, &requirement)) else {
-        return false;
-    };
+/// Its token, which every later request must come with too.
+pub fn own_cozzle(stream: &UnixStream, app_id: &str) -> Option<Token> {
+    let (requirement, _) = requirement_for(app_id, &own_requirement()?);
+    let token = peer_token(stream)?;
+    let code = code_of(&token).filter(|code| fits(code, &requirement))?;
     let bundle = code.path(Flags::NONE).ok().and_then(|url| url.to_path());
     let me = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
-    match (bundle.and_then(|b| b.canonicalize().ok()), me) {
-        (Some(bundle), Some(me)) => is_part_of(&me, &bundle),
-        _ => false,
-    }
+    is_part_of(&me?, &bundle?.canonicalize().ok()?).then_some(token)
 }
 
 /// For cozzle: whether the other end is its own helper.
 pub fn is_own_helper(stream: &UnixStream, helper_id: &str) -> bool {
     let Some(own) = own_requirement() else { return false };
-    peer(stream).is_some_and(|code| fits(&code, &requirement_for(helper_id, &own).0))
+    peer_token(stream).as_ref().and_then(code_of).is_some_and(|code| fits(&code, &requirement_for(helper_id, &own).0))
 }
 
 /// Whether the program `me` is a helper inside the app `bundle`.
@@ -259,8 +263,9 @@ mod tests {
     /// The test program is neither cozzle nor its helper, whatever it says.
     #[test]
     fn any_other_program_is_turned_away() {
-        let (here, _there) = UnixStream::pair().unwrap();
-        assert!(!is_own_cozzle(&here, "tools.buzzle.cozzle"));
+        let (here, there) = UnixStream::pair().unwrap();
+        assert!(own_cozzle(&here, "tools.buzzle.cozzle").is_none());
+        assert_eq!(peer_token(&here), peer_token(&there), "one program at both ends");
         assert!(!has_certificate(), "nor may a test go without asking");
         assert!(!is_own_helper(&here, "tools.buzzle.cozzle.computer"));
         assert!(own_mode().is_none());
