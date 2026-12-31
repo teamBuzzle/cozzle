@@ -8081,7 +8081,8 @@ mod tests {
         assert_eq!(list[0]["state"], "downloading");
         assert_eq!(list[28]["state"], "done");
         assert_eq!(list[29]["state"], "failed");
-        assert_eq!(list[29]["url"].as_str().unwrap().chars().count(), 200);
+        let long = list[29]["url"].as_str().unwrap();
+        assert!(long.ends_with('…') && long.chars().count() == 201, "{long}");
         assert_eq!(list[0]["path"], std::path::Path::new("/dl/2").display().to_string());
     }
 
