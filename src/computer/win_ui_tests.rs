@@ -7,8 +7,10 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncr
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomationInvokePattern, UIA_InvokePatternId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-    SendInput, VIRTUAL_KEY, VK_CONTROL, VK_MENU,
+    SendInput, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_TAB,
 };
+
+use windows::Win32::UI::Input::IMO_INJECTED;
 
 use super::*;
 
@@ -67,14 +69,24 @@ fn click((x, y): (i32, i32)) {
     send(&[button(MOUSEEVENTF_LEFTDOWN), button(MOUSEEVENTF_LEFTUP)]);
 }
 
-fn press_stop_key() {
+/// Presses keys together, as a program does.
+fn press_keys(keys: &[VIRTUAL_KEY]) {
     let key = |key: VIRTUAL_KEY, is_up: bool| {
         let flags = if is_up { KEYEVENTF_KEYUP } else { Default::default() };
         INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: flags, ..Default::default() } } }
     };
-    let keys = [VK_CONTROL, VK_MENU, VK_ESCAPE];
-    let inputs: Vec<INPUT> = keys.into_iter().map(|k| key(k, false)).chain(keys.into_iter().rev().map(|k| key(k, true))).collect();
+    let inputs: Vec<INPUT> = keys.iter().map(|k| key(*k, false)).chain(keys.iter().rev().map(|k| key(*k, true))).collect();
     send(&inputs);
+}
+
+/// Where Windows says the input came from that gave a button the keyboard, each time.
+static FOCUSED_BY: Mutex<Vec<INPUT_MESSAGE_SOURCE>> = Mutex::new(Vec::new());
+
+pub fn note_focus() {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    // SAFETY: room for the answer.
+    unsafe { GetCurrentInputMessageSource(&raw mut source) }.ok();
+    lock(&FOCUSED_BY).push(source);
 }
 
 /// Not a test of its own: a window of another program over a place, above all others.
@@ -131,10 +143,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     // Each kind of press on its own card text: the hint is taken away before the next one.
     let real_device = tr("computer.card.real_device");
     let refused = |what: &str, press: &dyn Fn(isize, (i32, i32))| {
-        on_windows(|w| {
-            // SAFETY: a label of this thread.
-            unsafe { SetWindowTextW(w.hint.unwrap(), w!("")) }.unwrap();
-        });
+        on_windows(|w| set_text(w.hint.unwrap(), ""));
         let (number, at) = on_card("Allow").expect("the card is still there");
         press(number, at);
         wait_for(what, || on_card(real_device).is_some());
@@ -168,6 +177,44 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
         }
     });
 
+    // Windows names the source also inside of the click and the key that move the keyboard. Did it not, the space bar of a
+    // person would never count.
+    let is_made_up = |source: &INPUT_MESSAGE_SOURCE| source.originId == IMO_INJECTED;
+    lock(&FOCUSED_BY).clear();
+    on_windows(|w| {
+        // SAFETY: the card of this thread.
+        unsafe { SetFocus(w.card) }.ok();
+    });
+    click(on_card("Allow").unwrap().1);
+    wait_for("the keyboard on the button", || !lock(&FOCUSED_BY).is_empty());
+    assert!(lock(&FOCUSED_BY).iter().all(is_made_up), "{:?}", lock(&FOCUSED_BY));
+    lock(&FOCUSED_BY).clear();
+    press_keys(&[VK_TAB]);
+    wait_for("the keyboard on the next button", || !lock(&FOCUSED_BY).is_empty());
+    assert!(lock(&FOCUSED_BY).iter().all(is_made_up), "{:?}", lock(&FOCUSED_BY));
+
+    // Another program changes the card.
+    let watched = on_windows(|w| w.watched.clone().unwrap());
+    let card = watched.shown.get().unwrap();
+    let as_shown = || parts(window(card.window), card.hint) == card.parts;
+    assert!(as_shown() && watched.covered_by().is_none());
+    // SAFETY: windows of this process, asked from another thread as another program would.
+    unsafe {
+        for part in &card.parts {
+            _ = SetWindowTextW(window(part.number), w!("Nothing to see"));
+        }
+        assert!(as_shown(), "no text changes");
+        _ = SetWindowPos(window(card.window), None, 5, 5, 50, 50, SWP_NOACTIVATE | SWP_NOZORDER);
+        assert!(as_shown(), "it stays where it is");
+        // Around the message that asks for the place.
+        SetWindowPos(window(card.window), None, 5, 5, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOSENDCHANGING).unwrap();
+        assert_eq!(watched.covered_by(), Some(0), "elsewhere it does not count");
+        let [left, top, ..] = card.parts[0].frame;
+        SetWindowPos(window(card.window), None, left, top, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOSENDCHANGING).unwrap();
+        assert!(as_shown() && watched.covered_by().is_none());
+        assert!(!lock(&watched.settled).takes(Instant::now()), "and its time starts again");
+    }
+
     // A window of another program over the card.
     let (_, (x, y)) = on_card("Allow").unwrap();
     let mut over = Command::new(std::env::current_exe().unwrap())
@@ -194,11 +241,12 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     assert!(on_sign("Claude Code is using Notes").unwrap().0.contains("without asking"));
     let stop = on_sign("Stop").unwrap();
     assert!(stop.0.contains("Ctrl+Alt+Esc"));
+    let front = in_front();
     click(stop.1);
     stopped.recv_timeout(LIMIT).expect("the button stops");
-    press_stop_key();
+    press_keys(&[VK_CONTROL, VK_MENU, VK_ESCAPE]);
     stopped.recv_timeout(LIMIT).expect("the key stops");
-    assert_eq!(in_front(), before, "a press on the sign takes nothing either");
+    assert_eq!(in_front(), front, "a press on the sign takes nothing either");
 
     ui.show_request("Claude Code", "Pick a file");
     wait_for("the request", || on_sign("Pick a file").is_some());

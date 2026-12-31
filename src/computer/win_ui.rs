@@ -1,13 +1,15 @@
 //! What the person sees of the helper on Windows: the confirmation and the sign with its Stop button.
 //!
 //! Saying yes needs a press on a real device: Windows tells for each input message whether a program made it up
-//! (`is_from_device`). Saying no or stop does not. Plain windows and controls of the system, so that screen readers read
+//! (`is_from_device`), from its start to its end. Any program of the user may move the windows, change their texts and
+//! put the pointer or the keyboard elsewhere, so the card counts only as it was
+//! shown. Saying no or stop needs none of this. Plain windows and controls of the system, so that screen readers read
 //! them, and none of them takes the keyboard by itself.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -18,16 +20,16 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_ESCAPE, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_ESCAPE, VK_SPACE};
 use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMO_HARDWARE, INPUT_MESSAGE_SOURCE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::card::card_texts;
 use super::engine::{Question, Said};
-use super::rules::{Level, Settled, covering};
+use super::rules::{InView, Level, OnScreen, POINTER_RESTS, Settled, covering};
 use super::serve::Ui;
-use super::win_desktop::top_windows;
+use super::win_desktop::{TopWindow, top_windows};
 use super::win_identity::name_of;
 use crate::i18n::{tr, tr_args};
 
@@ -50,7 +52,18 @@ const CARD_W: i32 = 420;
 const SIGN_W: i32 = 460;
 const BUTTON_H: i32 = 30;
 
-type Action = Rc<dyn Fn(bool)>;
+/// Who presses a button, from the start of the press to its end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    /// A program, or nobody can tell.
+    Program,
+    /// A mouse, a pen or a finger.
+    Click,
+    /// The keyboard, which a device gave to that button.
+    Key,
+}
+
+type Action = Rc<dyn Fn(Press)>;
 type Job = Box<dyn FnOnce() + Send>;
 
 /// The window that receives `WAKE`. 0: the windows are not set up yet.
@@ -66,6 +79,7 @@ struct Windows {
     /// Where the card says why a press did not count.
     hint: Option<HWND>,
     refuse: Option<Action>,
+    watched: Option<Arc<Watched>>,
     sign: Option<HWND>,
     sign_text: String,
     request: Option<(String, String)>,
@@ -75,10 +89,17 @@ struct Windows {
 
 thread_local! {
     static WINDOWS: RefCell<Windows> = RefCell::default();
-    /// Whether the press that runs now came from a device. False outside of one.
-    static IS_DEVICE: Cell<bool> = const { Cell::new(false) };
-    /// The procedure that all buttons of the system share.
+    /// Who makes the press that runs now.
+    static PRESS: Cell<Press> = const { Cell::new(Press::Program) };
+    /// The button on which a device began a press, and how.
+    static BEGUN: Cell<Option<(isize, Press)>> = const { Cell::new(None) };
+    /// The button that a device gave the keyboard to. 0: none, or a program did.
+    static FOCUS: Cell<isize> = const { Cell::new(0) };
+    /// This file changes a text now.
+    static IS_OWN_CHANGE: Cell<bool> = const { Cell::new(false) };
+    /// The procedures that all buttons and all labels of the system share.
     static OLD_BUTTON: Cell<WNDPROC> = const { Cell::new(None) };
+    static OLD_LABEL: Cell<WNDPROC> = const { Cell::new(None) };
 }
 
 fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -193,12 +214,17 @@ fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<P
             match row {
                 Row::Text(text, font) => {
                     let height = text_height(&text, fonts[font], inner);
-                    child(w!("STATIC"), &text, label, 0, [pad, y, inner, height], font);
+                    if let Some(label) = child(w!("STATIC"), &text, label, 0, [pad, y, inner, height], font) {
+                        watch(label, &OLD_LABEL, label_proc);
+                    }
                     y += height + gap;
                 }
                 Row::Hint(longest) => {
                     let height = longest.iter().map(|text| text_height(text, fonts[SMALL], inner)).max().unwrap_or_default();
                     hint = child(w!("STATIC"), "", label, 0, [pad, y, inner, height], SMALL);
+                    if let Some(label) = hint {
+                        watch(label, &OLD_LABEL, label_proc);
+                    }
                     y += height + gap;
                 }
                 Row::Buttons(buttons) => {
@@ -214,7 +240,7 @@ fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<P
                         });
                         let title = title.replace('&', "&&");
                         if let Some(button) = child(w!("BUTTON"), &title, WS_TABSTOP, number, [x, y, width, height], PLAIN) {
-                            watch_button(button);
+                            watch(button, &OLD_BUTTON, button_proc);
                         }
                         x -= gap;
                     }
@@ -236,27 +262,90 @@ fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<P
     }
 }
 
-/// Notes for each press on this button whether a device made it.
-fn watch_button(button: HWND) {
-    // SAFETY: a button of this thread. The old procedure is the one all buttons share, and it still handles everything.
+type Procedure = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+/// Puts a procedure of this file in front of the one that the system has for this kind of control.
+fn watch(control: HWND, before: &'static std::thread::LocalKey<Cell<WNDPROC>>, now: Procedure) {
+    // SAFETY: a control of this thread. The old procedure is the one its whole kind shares, and it still handles everything
+    // else.
     unsafe {
-        let old = SetWindowLongPtrW(button, GWLP_WNDPROC, button_proc as *const () as isize);
-        OLD_BUTTON.set(std::mem::transmute::<isize, WNDPROC>(old));
+        let old = SetWindowLongPtrW(control, GWLP_WNDPROC, now as *const () as isize);
+        before.set(std::mem::transmute::<isize, WNDPROC>(old));
     }
 }
 
-unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let is_press = message == WM_LBUTTONUP || (message == WM_KEYUP && wparam.0 == usize::from(VK_SPACE.0));
-    // The button tells its window about the press before this returns. Told at another time, no device was behind it.
-    IS_DEVICE.set(is_press && is_from_device());
+/// Whether a program changes what the control says: any program of the user may send it this.
+fn is_change(message: u32) -> bool {
+    [WM_SETTEXT, WM_SETFONT, STM_SETIMAGE, STM_SETICON, BM_SETIMAGE].contains(&message) && !IS_OWN_CHANGE.get()
+}
+
+unsafe extern "system" fn label_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if is_change(message) {
+        return LRESULT(0);
+    }
     // SAFETY: passes the message on to the procedure that was there before.
+    unsafe { CallWindowProcW(OLD_LABEL.get(), hwnd, message, wparam, lparam) }
+}
+
+unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if is_change(message) {
+        return LRESULT(0);
+    }
+    let own = hwnd.0 as isize;
+    let is_space = wparam.0 == usize::from(VK_SPACE.0);
+    let begins = |press: Press| BEGUN.set(is_from_device().then_some((own, press)));
+    let ends = match message {
+        WM_LBUTTONUP => Some(Press::Click),
+        WM_KEYUP if is_space && FOCUS.get() == own => Some(Press::Key),
+        _ => None,
+    };
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => begins(Press::Click),
+        WM_KEYDOWN if is_space => begins(Press::Key),
+        WM_SETFOCUS => {
+            #[cfg(test)]
+            tests::note_focus();
+            FOCUS.set(if is_from_device() { own } else { 0 });
+        }
+        WM_KILLFOCUS => FOCUS.set(0),
+        _ => {}
+    }
+    // The button tells its window about the press before this returns. Told at another time, no device was behind it.
+    let is_whole = |press: &Press| BEGUN.take() == Some((own, *press)) && is_from_device();
+    PRESS.set(ends.filter(is_whole).unwrap_or(Press::Program));
+    // SAFETY: as above.
     let result = unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
-    IS_DEVICE.set(false);
+    PRESS.set(Press::Program);
     result
 }
 
+/// Something happened to the card that the person may not have seen yet: its time in plain view starts again.
+fn disturbed() {
+    if let Some(watched) = WINDOWS.with_borrow(|w| w.watched.clone()) {
+        lock(&watched.settled).look(true, Instant::now());
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let is_card = || WINDOWS.with_borrow(|w| w.card == Some(hwnd));
     match message {
+        WM_SETTEXT => {}
+        // Only this file places the card, before it is known as the card. Moved under the pointer, it would take a click
+        // meant for something else.
+        WM_WINDOWPOSCHANGING if is_card() => {
+            // SAFETY: Windows hands over this structure with the message, also when another program asks for the change.
+            let place = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+            if !(place.flags.contains(SWP_NOMOVE) && place.flags.contains(SWP_NOSIZE)) {
+                place.flags |= SWP_NOMOVE | SWP_NOSIZE;
+                disturbed();
+            }
+        }
+        // The keyboard came without a click into the card. What the person types may be meant for the window before.
+        WM_ACTIVATE if wparam.0 & 0xffff == WA_ACTIVE as usize && is_card() => {
+            disturbed();
+            // SAFETY: the default for the rest.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
         WAKE => {
             let jobs = std::mem::take(&mut *lock(&TODO));
             jobs.into_iter().for_each(|job| job());
@@ -267,7 +356,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             let action = WINDOWS.with_borrow(|w| w.actions.get(&((wparam.0 & 0xffff) as u16)).cloned());
             // Not borrowed any more: the action may change the windows.
             if let Some(action) = action {
-                action(IS_DEVICE.get());
+                action(PRESS.get());
             }
         }
         // The person closes the card from the keyboard or the task manager.
@@ -278,6 +367,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             let place = unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
             return if place.0 == HTCLIENT as isize { LRESULT(HTCAPTION as isize) } else { place };
         }
+        // The card stays where it is, so its title is nothing to drag it by.
+        WM_NCHITTEST if is_card() => return LRESULT(HTCLIENT as isize),
         WM_HOTKEY if wparam.0 == STOP_KEY as usize => {
             if let Some(stop) = WINDOWS.with_borrow(|w| w.stop.clone()) {
                 stop();
@@ -292,7 +383,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
 /// A no, when `window` is the card.
 fn refuse(window: HWND) {
     if let Some(refuse) = WINDOWS.with_borrow(|w| w.refuse.clone().filter(|_| w.card == Some(window))) {
-        refuse(false);
+        refuse(Press::Program);
     }
 }
 
@@ -310,20 +401,82 @@ fn close(window: HWND) {
     }
 }
 
+/// What a window or one of its controls looks like, as far as any program can change it.
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    number: isize,
+    /// From the left, the top, the right and the bottom of the screen.
+    frame: [i32; 4],
+    style: isize,
+    text: String,
+}
+
+/// The window and its controls as they are now, `hint` without its text.
+fn parts(window: HWND, hint: isize) -> Vec<Part> {
+    /// The kind of a button changes with the keyboard: the one that has it gets a darker border.
+    const BUTTON_KIND: isize = 0xf;
+    let read = |at: HWND| {
+        let (mut text, mut frame) = ([0u16; 1024], RECT::default());
+        // SAFETY: looks at a window of this process, with room for the answers.
+        let (length, style) = unsafe {
+            GetWindowRect(at, &raw mut frame).ok();
+            (GetWindowTextW(at, &mut text) as usize, GetWindowLongPtrW(at, GWL_STYLE) & !BUTTON_KIND)
+        };
+        let number = at.0 as isize;
+        let text = if number == hint { String::new() } else { String::from_utf16_lossy(&text[..length]) };
+        Part { number, frame: [frame.left, frame.top, frame.right, frame.bottom], style, text }
+    };
+    let mut out = vec![read(window)];
+    // SAFETY: walks the controls of a window; one that is gone has no next.
+    unsafe {
+        let mut next = GetWindow(window, GW_CHILD).ok();
+        while let Some(at) = next {
+            out.push(read(at));
+            next = GetWindow(at, GW_HWNDNEXT).ok();
+        }
+    }
+    out
+}
+
+/// The card as it was shown.
+struct Shown {
+    window: isize,
+    hint: isize,
+    parts: Vec<Part>,
+    /// Where the button that says yes is on the screen.
+    yes: [i32; 4],
+}
+
 /// The card on the screen, for the thread that looks whether something lies over it.
 struct Watched {
-    /// 0 until it is shown.
-    number: AtomicU32,
+    /// Empty until it is shown.
+    shown: OnceLock<Shown>,
     settled: Mutex<Settled>,
+    /// Since when the pointer rests on the button that says yes.
+    pointer: Mutex<Settled>,
 }
 
 impl Watched {
-    /// What lies over the card now. Covered, its time starts again.
+    fn new() -> Self {
+        Self { shown: OnceLock::new(), settled: Mutex::new(Settled::new(SETTLES)), pointer: Mutex::new(Settled::new(POINTER_RESTS)) }
+    }
+
+    /// What lies over the card now; 0 when it is not there as it was shown. Then its time starts again.
     fn covered_by(&self) -> Option<i32> {
+        let Some(shown) = self.shown.get() else { return Some(0) };
         let windows: Vec<_> = top_windows().into_iter().map(|w| w.shown).collect();
         let own = std::process::id().cast_signed();
-        let over = covering(&windows, self.number.load(Ordering::Relaxed), own, |_| false);
-        lock(&self.settled).look(over.is_some(), Instant::now());
+        let over = covering(&windows, shown.window as usize as u32, own, |_| false);
+        let is_as_shown = || parts(HWND(shown.window as *mut std::ffi::c_void), shown.hint) == shown.parts;
+        let over = over.or_else(|| (!is_as_shown()).then_some(0));
+        let now = Instant::now();
+        lock(&self.settled).look(over.is_some(), now);
+        let mut at = POINT::default();
+        // SAFETY: room for the place.
+        let is_known = unsafe { GetCursorPos(&raw mut at) }.is_ok();
+        let [left, top, right, bottom] = shown.yes;
+        let is_there = is_known && (left..right).contains(&at.x) && (top..bottom).contains(&at.y);
+        lock(&self.pointer).look(!is_there, now);
         over
     }
 }
@@ -333,16 +486,18 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
     let mut rows = vec![Row::Text(title, BOLD)];
     rows.extend(lines.into_iter().map(|line| Row::Text(line, PLAIN)));
     // The person learns from it why nothing happened.
-    rows.push(Row::Hint(vec![tr("computer.card.real_device").to_owned(), covered_text(&"m".repeat(40))]));
+    rows.push(Row::Hint(vec![tr("computer.card.real_device").to_owned(), tr("computer.card.pointer").to_owned(), covered_text(&"m".repeat(40))]));
     let refuse: Action = { let said = said.clone(); Rc::new(move |_| _ = said.send(Said::No)) };
     let card = watched.clone();
-    let allow: Action = Rc::new(move |is_device| {
+    let allow: Action = Rc::new(move |press| {
         let over = card.covered_by();
         // Asked in any case: a press that does not count starts the time again.
         let is_settled = lock(&card.settled).takes(Instant::now());
+        let is_meant = press != Press::Click || lock(&card.pointer).takes(Instant::now());
         let hint = match over {
-            _ if !is_device => tr("computer.card.real_device").to_owned(),
+            _ if press == Press::Program => tr("computer.card.real_device").to_owned(),
             Some(pid) => covered_text(&name_of(pid)),
+            None if !is_meant => tr("computer.card.pointer").to_owned(),
             None if is_settled => {
                 said.send(Said::Yes).ok();
                 return;
@@ -350,26 +505,76 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
             None => return,
         };
         if let Some(label) = WINDOWS.with_borrow(|w| w.hint) {
-            // SAFETY: a label of this thread.
-            unsafe { SetWindowTextW(label, &HSTRING::from(hint)) }.ok();
+            set_text(label, &hint);
         }
     });
     rows.push(Row::Buttons(vec![(tr("computer.card.deny").to_owned(), refuse.clone()), (yes.to_owned(), allow)]));
     let Some((window, hint)) = show(rows, CARD_W, 80, true, None) else { return };
+    let hint_number = hint.map_or(0, |hint| hint.0 as isize);
+    let parts = parts(window, hint_number);
+    // The buttons come last, the one that says yes before the other.
+    let title = yes.replace('&', "&&");
+    let Some(yes) = parts.iter().find(|part| part.text == title && part.number != window.0 as isize).map(|part| part.frame) else { return close(window) };
+    watched.shown.set(Shown { window: window.0 as isize, hint: hint_number, parts, yes }).ok();
     let old = WINDOWS.with_borrow_mut(|w| {
-        (w.hint, w.refuse) = (hint, Some(refuse));
+        (w.hint, w.refuse, w.watched) = (hint, Some(refuse), Some(watched.clone()));
         w.card.replace(window)
     });
     old.into_iter().for_each(close);
-    watched.number.store(window.0 as usize as u32, Ordering::Relaxed);
+}
+
+fn set_text(label: HWND, text: &str) {
+    IS_OWN_CHANGE.set(true);
+    // SAFETY: a label of this thread.
+    unsafe { SetWindowTextW(label, &HSTRING::from(text)) }.ok();
+    IS_OWN_CHANGE.set(false);
 }
 
 fn hide_card() {
     let card = WINDOWS.with_borrow_mut(|w| {
-        (w.hint, w.refuse) = (None, None);
+        (w.hint, w.refuse, w.watched) = (None, None, None);
         w.card.take()
     });
     card.into_iter().for_each(close);
+}
+
+/// The windows on the screen without the task bar, which lies over plain windows all the time.
+fn windows_without_task_bar() -> Vec<OnScreen> {
+    let mut desktop = 0u32;
+    // SAFETY: the window of the desktop, and room for its process. Without one it stays 0.
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&raw mut desktop)) };
+    let is_task_bar = |w: &TopWindow| w.shown.pid == desktop.cast_signed() && ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&w.class.as_str());
+    top_windows().into_iter().filter(|w| !is_task_bar(w)).map(|w| w.shown).collect()
+}
+
+static OWN: Mutex<Option<InView>> = Mutex::new(None);
+
+/// Whether the control that runs now was pressed on a real device. cozzle's own settings ask it.
+pub fn is_pressed_by_person() -> bool {
+    is_from_device()
+}
+
+/// Looks which windows of cozzle are in plain view. Called ten times a second while its settings show computer use.
+pub fn look_at_own_windows() {
+    let (windows, own) = (windows_without_task_bar(), std::process::id().cast_signed());
+    let own_windows: Vec<_> = windows.iter().filter(|w| w.pid == own).map(|w| (w.number, covering(&windows, w.number, own, |_| false).is_some())).collect();
+    lock(&OWN).get_or_insert_default().look(&own_windows, SETTLES, Instant::now());
+}
+
+/// What was seen so far does not count any more: the settings hid the card, or show it anew.
+pub fn forget_own_windows() {
+    *lock(&OWN) = None;
+}
+
+/// Why the press that runs now does not count yet: the window it landed in is covered, or was a moment ago. The press can
+/// have been meant for what lay over it.
+pub fn why_window_is_not_ready() -> Option<String> {
+    // SAFETY: takes nothing. The window of this thread that has the keyboard, as after a click into it.
+    let number = unsafe { GetActiveWindow() }.0 as usize as u32;
+    let covered = covering(&windows_without_task_bar(), number, std::process::id().cast_signed(), |_| false);
+    // Asked in any case: a press that does not count starts the time again.
+    let is_ready = lock(&OWN).as_mut().is_some_and(|own| own.takes(number, Instant::now()));
+    covered.map(|pid| covered_text(&name_of(pid))).or_else(|| (!is_ready).then(|| tr("computer.set.too_early").to_owned()))
 }
 
 type Stop = Arc<dyn Fn() + Send + Sync>;
@@ -470,7 +675,7 @@ impl WinUi {
 impl Ui for WinUi {
     fn ask(&self, question: &Question, is_gone: &dyn Fn() -> bool) -> Said {
         let (send, wait) = mpsc::channel();
-        let watched = Arc::new(Watched { number: AtomicU32::new(0), settled: Mutex::new(Settled::new(SETTLES)) });
+        let watched = Arc::new(Watched::new());
         let (shown, card) = (question.clone(), watched.clone());
         on_main(move || show_card(&shown, send, &card));
         let until = Instant::now() + ASK_FOR;

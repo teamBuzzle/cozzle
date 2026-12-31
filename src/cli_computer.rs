@@ -128,9 +128,9 @@ fn missing_here(command: &str) -> Option<&'static str> {
 fn is_pressed_by_person() -> bool {
     #[cfg(test)]
     return IS_PERSON.get();
-    #[cfg(all(not(test), target_os = "macos"))]
-    return crate::computer::mac_ui::is_pressed_by_person();
-    #[cfg(all(not(test), not(target_os = "macos")))]
+    #[cfg(all(not(test), any(target_os = "macos", windows)))]
+    return crate::computer::own_ui::is_pressed_by_person();
+    #[cfg(all(not(test), not(any(target_os = "macos", windows))))]
     return true;
 }
 
@@ -145,18 +145,18 @@ fn hindrance(is_lowering: bool) -> Option<String> {
     }
     #[cfg(test)]
     return IS_COVERED.get().then(|| tr_args("computer.card.covered", &[("app", &"X")]));
-    #[cfg(all(not(test), target_os = "macos"))]
-    return crate::computer::mac_ui::why_window_is_not_ready();
-    #[cfg(all(not(test), not(target_os = "macos")))]
+    #[cfg(all(not(test), any(target_os = "macos", windows)))]
+    return crate::computer::own_ui::why_window_is_not_ready();
+    #[cfg(all(not(test), not(any(target_os = "macos", windows))))]
     return None;
 }
 
-/// `mac_ui::forget_own_windows`. Tests count it.
+/// `own_ui::forget_own_windows`. Tests count it.
 fn forget_own_windows() {
     #[cfg(test)]
     FORGOT.set(FORGOT.get() + 1);
-    #[cfg(all(not(test), target_os = "macos"))]
-    crate::computer::mac_ui::forget_own_windows();
+    #[cfg(all(not(test), any(target_os = "macos", windows)))]
+    crate::computer::own_ui::forget_own_windows();
 }
 
 #[cfg(test)]
@@ -461,10 +461,10 @@ impl CozzleApp {
     }
 
     /// Looks whether something covers the settings for as long as they show the card (`hindrance`).
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(any(test, not(any(target_os = "macos", windows))))]
     #[allow(clippy::unused_self)]
     fn watch_own_windows(&self, _: &Context<Self>) {}
-    #[cfg(all(not(test), target_os = "macos"))]
+    #[cfg(all(not(test), any(target_os = "macos", windows)))]
     #[allow(clippy::unused_self)]
     fn watch_own_windows(&self, cx: &Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -476,7 +476,7 @@ impl CozzleApp {
         cx.spawn(async move |this, cx| {
             forget_own_windows();
             while this.update(cx, |this, _| this.shows_computer_card()).unwrap_or(false) {
-                cx.background_spawn(async { crate::computer::mac_ui::look_at_own_windows() }).await;
+                cx.background_spawn(async { crate::computer::own_ui::look_at_own_windows() }).await;
                 cx.background_executor().timer(EVERY).await;
             }
             forget_own_windows();

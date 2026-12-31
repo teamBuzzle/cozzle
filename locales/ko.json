@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "컴퓨터 제어를 막아 뒀어요. 고른 값보다 높은 권한이 남아 있어요. 관리자가 /var/lib/cozzle-computer-use 폴더를 지워야 해요.",
   "computer.set.failed_linux": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 접근성 서비스 at-spi2-core가 필요해요. 마지막 값에는 pkexec도 필요해요.",
   "computer.set.warn_body_linux": "내 계정으로 실행된 모든 프로그램이 cozzle을 통해 열린 앱을 읽고 누르고 입력할 수 있어요. cozzle의 에이전트만이 아니에요. 메일과 메모도 포함돼요. 에이전트가 화면 속 글에 속을 수도 있어요. 켤 때 관리자 확인을 한 번 받아요.",
-  "computer.set.bypass_detail_windows": "Windows와 Microsoft Store의 앱은 바로 써요. 다른 앱은 처음에만 물어요",
+  "computer.set.bypass_detail_windows": "Windows에 들어 있는 프로그램은 바로 써요. 다른 앱은 처음에만 물어요",
   "computer.set.why_system_windows": "Windows에서는 cozzle 없이도 프로그램이 앱을 조작할 수 있어요. 이 설정은 cozzle을 거치는 에이전트에만 통해요.",
   "computer.set.stuck_windows": "컴퓨터 제어를 막아 뒀어요. 고른 값보다 높은 권한이 남아 있어요. 관리자가 레지스트리에서 HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse를 지워야 해요.",
   "computer.set.failed_windows": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 마지막 값에는 사용자 계정 컨트롤이 켜져 있어야 해요. cozzle을 관리자 권한으로 실행하면 안 돼요.",

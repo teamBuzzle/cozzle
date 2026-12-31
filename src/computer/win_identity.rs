@@ -1,13 +1,12 @@
 //! Who a running program is on Windows, by what the user cannot change: its signature, the package Windows installed it
 //! from, or a place among the parts of Windows itself.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, GENERIC_EXECUTE, GENERIC_READ, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, GENERIC_EXECUTE, GENERIC_READ, HANDLE, HWND, UNICODE_STRING};
 use windows::Win32::Security::WinTrust::{
     WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
     WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
@@ -247,6 +246,31 @@ fn browsers() -> Vec<String> {
     [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER].into_iter().flat_map(commands).collect()
 }
 
+/// What a process was started with. The system tells it for every process of the user.
+fn command_line(pid: i32) -> Option<String> {
+    /// `ProcessCommandLineInformation`: a `UNICODE_STRING` with its text behind it.
+    const COMMAND_LINE: PROCESSINFOCLASS = PROCESSINFOCLASS(60);
+    let process = Process::open(pid)?;
+    // Numbers, so that it is aligned. As long as Windows lets a command be.
+    let mut answer = vec![0u64; 9 * 1024];
+    let size = std::mem::size_of_val(answer.as_slice()) as u32;
+    // SAFETY: a buffer of the size the call is told. The text lies inside it, as long as the structure in front says.
+    unsafe {
+        NtQueryInformationProcess(process.0.0, COMMAND_LINE, answer.as_mut_ptr().cast(), size, std::ptr::null_mut()).ok().ok()?;
+        let text = &*answer.as_ptr().cast::<UNICODE_STRING>();
+        if text.Buffer.is_null() {
+            return None;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(text.Buffer.0, usize::from(text.Length) / 2)))
+    }
+}
+
+/// Whether the process is a terminal without a window of its own, which an app starts to show one itself. The console that
+/// Windows gives any other program without a window is the same program, started another way.
+fn is_pseudo_console(pid: i32, name: &str) -> bool {
+    ["conhost.exe", "openconsole.exe"].contains(&name) && command_line(pid).is_none_or(|line| line.contains("--headless"))
+}
+
 /// Every process, by its program's name without `.exe`. The console that a program brings along says nothing here: many
 /// apps run a tool with one that nobody sees.
 pub fn processes() -> Vec<super::rules::Process> {
@@ -264,7 +288,7 @@ pub fn processes() -> Vec<super::rules::Process> {
                 pid,
                 parent: entry.th32ParentProcessID.cast_signed(),
                 responsible: pid,
-                terminal: 0,
+                terminal: u32::from(is_pseudo_console(pid, &name)),
                 age: None,
                 name: Some(name.strip_suffix(".exe").unwrap_or(&name).to_owned()),
             }));
@@ -272,18 +296,15 @@ pub fn processes() -> Vec<super::rules::Process> {
         }
     }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    let starts: HashMap<i32, u64> = out.iter().filter_map(|(start, p)| Some((p.pid, (*start)?))).collect();
     let read = |(start, mut process): (Option<u64>, super::rules::Process)| {
         /// Tenths of a microsecond from 1601, where Windows starts to count, to 1970.
         const TO_1970: u64 = 116_444_736_000_000_000;
         let since = start.and_then(|start| start.checked_sub(TO_1970)).map(|ticks| Duration::from_micros(ticks / 10));
         process.age = since.and_then(|since| now.checked_sub(since));
-        // Windows keeps the number of a parent that ended, which another process may have by now. That one is younger.
-        if starts.get(&process.parent).zip(start).is_some_and(|(parent, own)| *parent > own) {
-            process.parent = 0;
-        }
         process
     };
+    // Windows keeps the number of a parent that ended, which another process may have by now. That one then counts as the
+    // parent: the clock that would tell can be set back, and an app refused by mistake works again after its restart.
     out.into_iter().map(read).collect()
 }
 
@@ -294,7 +315,7 @@ fn has_console(pid: i32) -> bool {
 }
 
 /// The folder of Windows, from Windows: the variable `SystemRoot` can say anything.
-fn windows_folder() -> Option<PathBuf> {
+pub fn windows_folder() -> Option<PathBuf> {
     let mut path = [0u16; 512];
     // SAFETY: a buffer of a known size.
     let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut path)) } as usize;
@@ -330,15 +351,16 @@ pub fn identify(pid: i32) -> Option<App> {
     let program = Program::of(pid);
     let made = made_names(&path);
     let package = process.package();
-    // Vouched for: a part of Windows, or from the Store, so somebody else than its maker looked at it.
+    // Vouched for: a part of Windows. Nothing here says whether another app fills in passwords (`Traits::fills_passwords`),
+    // also not of one from the Store, so the person is asked about it at least once.
     let mut team = [0; 10];
     let (id, is_identified, is_vouched) = match (&package, &program) {
         (_, None) => (file.clone(), false, false),
         // A package names its publisher itself. The organization that manages this computer can bring one too, a developer
         // cannot.
         (Some((package, origin)), _) => {
-            let is_vouched = [PackageOrigin_Inbox, PackageOrigin_Store].contains(origin);
-            (package.to_lowercase(), is_vouched || *origin == PackageOrigin_LineOfBusiness, is_vouched)
+            let is_identified = [PackageOrigin_Inbox, PackageOrigin_Store, PackageOrigin_LineOfBusiness].contains(origin);
+            (package.to_lowercase(), is_identified, *origin == PackageOrigin_Inbox)
         }
         (None, Some(program)) => {
             let is_of_windows = windows_folder().is_some_and(|windows| is_of_windows(&program.path, &windows));
@@ -431,6 +453,33 @@ mod tests {
         assert!(has_shell && ran && started(pid).is_none());
         drop(shell);
         assert!(!runs_terminal(me, &processes()));
+    }
+
+    /// A terminal without a window, as an app with a terminal inside starts it, and the console of a tool.
+    #[test]
+    fn a_terminal_inside_is_told_from_the_console_of_a_tool() {
+        use std::os::windows::process::CommandExt as _;
+        let me = std::process::id().cast_signed();
+        assert!(command_line(me).is_some_and(|line| line.contains("cozzle")), "{:?}", command_line(me));
+        let quiet = |command: &mut std::process::Command| command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).creation_flags(0x0800_0000).spawn().unwrap();
+        let until = |what: &str, is_so: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while !is_so() {
+                assert!(std::time::Instant::now() < end, "never: {what}; {:?}", processes());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let consoles = |parent: i32| processes().into_iter().filter(|p| p.parent == parent && p.name.as_deref() == Some("conhost")).map(|p| p.terminal).collect::<Vec<_>>();
+        let mut tool = quiet(std::process::Command::new("cmd.exe").arg("/k"));
+        let own = tool.id().cast_signed();
+        until("the console of a tool", &|| consoles(own) == [0]);
+        tool.kill().unwrap();
+        tool.wait().unwrap();
+        let mut terminal = quiet(std::process::Command::new("conhost.exe").args(["--headless", "cmd.exe", "/k"]));
+        let own = terminal.id().cast_signed();
+        until("the terminal", &|| processes().iter().any(|p| p.pid == own && p.terminal != 0));
+        terminal.kill().unwrap();
+        terminal.wait().unwrap();
     }
 
     /// Windows' own programs carry no signature in the file; one of the runner does, when it is there.

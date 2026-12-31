@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "L'utilisation de l'ordinateur est désactivée. Une autorisation supérieure à votre choix existe encore. Demandez à un administrateur de supprimer le dossier /var/lib/cozzle-computer-use.",
   "computer.set.failed_linux": "Cela n'a pas marché. Redémarrez cozzle et choisissez à nouveau. Il faut le service d'accessibilité at-spi2-core et, pour la dernière valeur, pkexec.",
   "computer.set.warn_body_linux": "Tout programme lancé sous votre compte pourra alors passer par cozzle pour lire, cliquer et écrire dans vos apps ouvertes, comme les e-mails et les notes, pas seulement les agents de cozzle. Le texte à l'écran peut tromper un agent. Un administrateur doit le confirmer une fois.",
-  "computer.set.bypass_detail_windows": "Les agents utilisent tout de suite les apps de Windows et du Microsoft Store. Les autres demandent la première fois",
+  "computer.set.bypass_detail_windows": "Les agents utilisent tout de suite les programmes de Windows. Les autres apps demandent la première fois",
   "computer.set.why_system_windows": "Windows n'empêche pas les programmes d'utiliser vos apps sans cozzle. Ces choix valent pour les agents qui passent par cozzle.",
   "computer.set.stuck_windows": "Le contrôle de l'ordinateur est désactivé. Une autorisation supérieure à votre choix existe encore. Demandez à un administrateur de supprimer HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse dans le registre.",
   "computer.set.failed_windows": "Échec. Redémarrez cozzle et choisissez à nouveau. La dernière valeur exige le contrôle de compte d'utilisateur, et cozzle ne doit pas être lancé en administrateur.",

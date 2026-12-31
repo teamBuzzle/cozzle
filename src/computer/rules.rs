@@ -291,6 +291,18 @@ pub struct Process {
 const SHELLS: &[&str] =
     &["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "elvish", "xonsh", "pwsh", "login", "tmux", "screen", "cmd", "powershell", "wsl", "openconsole"];
 
+/// More of them on Windows, where a process does not tell which terminal it is in: programs that run a script, or a shell
+/// on another computer.
+const SHELLS_ON_WINDOWS: &[&str] = &[
+    "bash", "python", "python3", "pythonw", "py", "node", "deno", "bun", "ruby", "perl", "wscript", "cscript", "mshta",
+    "ssh", "plink", "telnet", "wslhost", "wslrelay", "winrs", "psexec",
+];
+
+fn is_shell(name: &str, on_windows: bool) -> bool {
+    let name = name.trim_start_matches('-');
+    SHELLS.contains(&name) || (on_windows && SHELLS_ON_WINDOWS.contains(&name))
+}
+
 /// Whether a shell, or anything else in a terminal of its own, runs inside the app. Whoever uses such an app can run
 /// any command, so nothing else that is refused would hold. A list without the app itself says nothing: then it does.
 pub fn runs_terminal(app: i32, all: &[Process]) -> bool {
@@ -307,10 +319,9 @@ pub fn runs_terminal(app: i32, all: &[Process]) -> bool {
     }
     // An app that somebody started in a terminal shares that one with its parts.
     let has_terminal = |p: &Process| p.terminal != 0 && p.terminal != own;
-    let is_shell = |name: &str| SHELLS.contains(&name.trim_start_matches('-'));
     let counts = |p: &Process| match &p.name {
         None => true,
-        Some(name) => has_terminal(p) || (is_shell(name) && p.age.is_none_or(|age| age >= STAYS)),
+        Some(name) => has_terminal(p) || (is_shell(name, cfg!(windows)) && p.age.is_none_or(|age| age >= STAYS)),
     };
     all.iter().filter(|p| p.pid != app && inside.contains(&p.pid)).any(counts)
 }
@@ -643,6 +654,14 @@ mod tests {
         }
         assert_eq!(Level::parse("always"), None);
         assert!(Level::See < Level::Control);
+    }
+
+    #[test]
+    fn windows_knows_more_names_that_run_commands() {
+        assert!(is_shell("-zsh", false) && is_shell("cmd", true));
+        for name in ["python", "node", "ssh", "wscript"] {
+            assert!(is_shell(name, true) && !is_shell(name, false), "{name}");
+        }
     }
 
     /// The pointer lands on the button just before a click: that click was meant for another place.

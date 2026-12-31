@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "O uso do computador está desligado. Ainda existe uma permissão acima da sua escolha. Peça a um administrador para apagar a pasta /var/lib/cozzle-computer-use.",
   "computer.set.failed_linux": "Não funcionou. Reinicie o cozzle e escolha de novo. É preciso o serviço de acessibilidade at-spi2-core e, para o último valor, o pkexec.",
   "computer.set.warn_body_linux": "Qualquer programa que rode com o seu usuário poderá usar o cozzle para ler, clicar e digitar nos seus apps abertos, como e-mail e notas, não só os agentes do cozzle. O texto na tela pode enganar um agente. Um administrador precisa confirmar isso uma vez.",
-  "computer.set.bypass_detail_windows": "Os agentes usam na hora os apps do Windows e da Microsoft Store. Os outros perguntam na primeira vez",
+  "computer.set.bypass_detail_windows": "Os agentes usam na hora os programas do próprio Windows. Os outros apps perguntam na primeira vez",
   "computer.set.why_system_windows": "O Windows não impede que programas usem seus apps sem o cozzle. Estas opções valem para os agentes que passam pelo cozzle.",
   "computer.set.stuck_windows": "O controle do computador está desativado. Ainda existe uma permissão acima da sua escolha. Peça a um administrador para excluir HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse no registro.",
   "computer.set.failed_windows": "Não funcionou. Reinicie o cozzle e escolha de novo. O último valor precisa do Controle de Conta de Usuário, e o cozzle não pode ser executado como administrador.",

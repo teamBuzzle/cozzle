@@ -179,7 +179,7 @@ The rest of this page applies here too, except for the points below.
 Choose the value in **Settings › Permissions › Computer use**. There's no switch in the Windows settings.
 
 - **On, ask every time** needs nothing else.
-- **On, without asking** makes Windows ask for an administrator once. The question names Windows PowerShell, which cozzle uses to note your choice. A stop takes that permission away, also for the next start. After **Allow Again** the administrator confirms once more.
+- **On, without asking** makes Windows ask for an administrator once. The question names Windows Command Processor, which cozzle uses to note your choice. A stop takes that permission away, also for the next start. After **Allow Again** the administrator confirms once more.
 - **On, without asking** needs User Account Control. You can't choose it when that is off, when Windows doesn't ask administrators, or while cozzle runs as administrator.
 
 ### Apps agents can use in Windows
@@ -188,8 +188,8 @@ cozzle goes by who signed the program and by the names its maker gave it.[^windo
 
 | App | Agents can |
 |---|---|
-| Apps that come with Windows, and apps from the Microsoft Store | Look, and use with your confirmation. **On, without asking** starts with them at once |
-| Other apps with a signature that Windows trusts | The same, but **On, without asking** asks the first time |
+| Programs that are a part of Windows | Look, and use with your confirmation. **On, without asking** starts with them at once |
+| Apps from the Microsoft Store, also those that come with Windows such as Notepad, and other apps with a signature that Windows trusts | The same, but **On, without asking** asks the first time |
 | Apps without a signature | Nothing |
 | Password managers, Windows Settings, terminals, code editors, browsers, automation tools, remote desktops | Nothing |
 | File Explorer, Task Manager, Microsoft Store | Look only |
@@ -198,6 +198,7 @@ cozzle goes by who signed the program and by the names its maker gave it.[^windo
 ### What differs in Windows
 
 - The stop key is `Ctrl+Alt+Esc`. When another program has it, the button in the bar says only **Stop**.
+- You can't move the confirmation. Click **Allow** only after the pointer rested on it for a moment.
 - There are no marks and no pictures of windows yet.
 - cozzle tells your clicks from made-up ones by what Windows says about them. A program that has more rights than cozzle, such as some screen readers and remote control tools, can press **Allow** too.
 

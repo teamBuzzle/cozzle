@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "コンピュータ操作はオフです。選んだ値より強い許可が残っています。管理者に /var/lib/cozzle-computer-use フォルダーの削除を頼んでください。",
   "computer.set.failed_linux": "変更できませんでした。cozzle を再起動してもう一度選んでください。アクセシビリティサービス at-spi2-core が必要です。最後の値には pkexec も必要です。",
   "computer.set.warn_body_linux": "自分のアカウントで動くすべてのプログラムが、cozzle を使って開いているアプリ（メールやメモなど）を読み、クリックし、入力できるようになります。cozzle のエージェントだけではありません。画面の文章がエージェントを惑わすこともあります。オンにするとき、管理者の確認が一度必要です。",
-  "computer.set.bypass_detail_windows": "WindowsとMicrosoft Storeのアプリはすぐに使います。ほかのアプリは最初だけ確認します",
+  "computer.set.bypass_detail_windows": "Windowsの一部であるプログラムはすぐに使います。ほかのアプリは最初だけ確認します",
   "computer.set.why_system_windows": "Windowsでは、cozzleがなくてもプログラムがアプリを操作できます。この設定はcozzleを通すエージェントにだけ効きます。",
   "computer.set.stuck_windows": "コンピューター操作は止まっています。選んだ値より上の権限が残っています。管理者にレジストリの HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse を削除してもらってください。",
   "computer.set.failed_windows": "変更できませんでした。cozzleを再起動してもう一度選んでください。最後の値にはユーザーアカウント制御が必要です。cozzleを管理者として実行しないでください。",

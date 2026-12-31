@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "Computer use is off. A permission above your choice is still there. Ask an administrator to delete the folder /var/lib/cozzle-computer-use.",
   "computer.set.failed_linux": "That didn't work. Restart cozzle and choose again. It needs the accessibility service at-spi2-core, and pkexec for the last value.",
   "computer.set.warn_body_linux": "Any program that runs as you on this computer can then use cozzle to read, click and type in your open apps, such as mail and notes, not only agents in cozzle. Text on the screen can mislead an agent. An administrator has to confirm this once.",
-  "computer.set.bypass_detail_windows": "Agents start with apps from Windows and the Microsoft Store at once. Others ask the first time",
+  "computer.set.bypass_detail_windows": "Agents start with parts of Windows at once. Other apps ask the first time",
   "computer.set.why_system_windows": "Windows doesn't stop programs from using your apps without cozzle. These choices count for agents that go through cozzle.",
   "computer.set.stuck_windows": "Computer use is off. A permission above your choice is still there. Ask an administrator to delete HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse in the registry.",
   "computer.set.failed_windows": "That didn't work. Restart cozzle and choose again. The last value needs User Account Control, and cozzle must not run as administrator.",

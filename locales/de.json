@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "Die Computersteuerung ist aus. Eine Berechtigung über deiner Auswahl ist noch da. Bitte einen Administrator, den Ordner /var/lib/cozzle-computer-use zu löschen.",
   "computer.set.failed_linux": "Das hat nicht geklappt. Starte cozzle neu und wähle noch einmal. Nötig ist der Dienst für Barrierefreiheit at-spi2-core, für den letzten Wert auch pkexec.",
   "computer.set.warn_body_linux": "Jedes Programm, das unter deinem Konto läuft, kann dann über cozzle in deinen offenen Apps lesen, klicken und tippen, etwa in Mail und Notizen, nicht nur Agenten in cozzle. Text auf dem Bildschirm kann einen Agenten täuschen. Ein Administrator muss das einmal bestätigen.",
-  "computer.set.bypass_detail_windows": "Agenten nutzen Apps von Windows und aus dem Microsoft Store sofort. Bei anderen wird beim ersten Mal gefragt",
+  "computer.set.bypass_detail_windows": "Agenten nutzen Programme von Windows sofort. Bei anderen Apps wird beim ersten Mal gefragt",
   "computer.set.why_system_windows": "Windows hindert Programme nicht daran, deine Apps ohne cozzle zu benutzen. Diese Auswahl gilt für Agenten, die über cozzle gehen.",
   "computer.set.stuck_windows": "Die Computersteuerung ist aus. Eine Berechtigung über deiner Auswahl besteht noch. Bitte einen Administrator, HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse in der Registrierung zu löschen.",
   "computer.set.failed_windows": "Das hat nicht geklappt. Starte cozzle neu und wähle noch einmal. Der letzte Wert braucht die Benutzerkontensteuerung, und cozzle darf nicht als Administrator laufen.",

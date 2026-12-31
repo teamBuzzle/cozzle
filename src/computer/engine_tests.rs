@@ -717,7 +717,7 @@ fn without_questions_an_app_only_its_maker_vouches_for_asks_the_first_time() {
     let of = |team: &[u8; 10], is_vouched| App { traits: Traits { team: *team, is_vouched, ..base.traits }, ..base.clone() };
     let app = of(b"AAAAAAAAAA", false);
     let (is_asked, known) = open(&app, vec![], &Asked::says(&[Said::Yes])).unwrap();
-    assert!(is_asked && known == "com.example.notes AAAAAAAAAA");
+    assert!(is_asked && known == "com.example.notes 41414141414141414141");
     let known = |level| vec![(known.clone(), level)];
     assert!(!open(&app, known(Level::See), &nobody()).unwrap().0, "never again");
     // An answer about looking says nothing about using.
@@ -759,4 +759,16 @@ fn a_nameless_button_must_stay_the_one_that_was_shown() {
     engine.run("tab 1", "snapshot", &json!({}), &nobody()).unwrap();
     engine.run("tab 1", "click", &json!({ "target": "e6" }), &Asked::says(&[Said::Yes])).unwrap();
     assert_eq!(fake.done.borrow().len(), 1, "unchanged, it runs");
+}
+
+/// A hash is no text: read as one, all of these would look the same.
+#[test]
+fn two_signers_are_never_the_same_app() {
+    let app = |first: u8, last: u8| {
+        let mut team = [0xff; 10];
+        (team[0], team[9]) = (first, last);
+        App { pid: 1, started: 1, id: "app".into(), name: "App".into(), traits: Traits { team, ..Traits::default() } }
+    };
+    let names: std::collections::HashSet<_> = [(0x80, 0), (0x81, 0), (0x80, 1), (0xfe, 0)].map(|(a, b)| identity(&app(a, b))).into();
+    assert_eq!(names.len(), 4);
 }

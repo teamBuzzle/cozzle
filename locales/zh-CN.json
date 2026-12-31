@@ -1707,7 +1707,7 @@
   "computer.set.stuck_linux": "电脑控制已关闭。仍有高于你所选的权限。请让管理员删除 /var/lib/cozzle-computer-use 文件夹。",
   "computer.set.failed_linux": "未能更改。请重启 cozzle 后再选。需要无障碍服务 at-spi2-core，最后一项还需要 pkexec。",
   "computer.set.warn_body_linux": "之后，这台电脑上以你的身份运行的任何程序，都能通过 cozzle 在你打开的应用（如邮件和备忘录）中读取、点击和输入，而不仅是 cozzle 中的智能体。屏幕上的文字可能误导智能体。开启时需要管理员确认一次。",
-  "computer.set.bypass_detail_windows": "代理可直接使用 Windows 自带和 Microsoft Store 的应用。其他应用首次使用时会询问",
+  "computer.set.bypass_detail_windows": "代理可直接使用 Windows 自带的程序。其他应用首次使用时会询问",
   "computer.set.why_system_windows": "在 Windows 上，程序不经过 cozzle 也能操作您的应用。这些选项只对通过 cozzle 的代理有效。",
   "computer.set.stuck_windows": "电脑控制已停用。仍有一项权限高于您的选择。请让管理员在注册表中删除 HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse。",
   "computer.set.failed_windows": "更改失败。请重启 cozzle 后重新选择。最后一项需要开启用户帐户控制，并且不能以管理员身份运行 cozzle。",

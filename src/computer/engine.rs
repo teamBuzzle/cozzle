@@ -183,7 +183,8 @@ fn is_as_shown(now: &Node, asked: &Node) -> bool {
 /// Names an app for "asked before": its id and the team that signed it, so a program that only has the same id is a new
 /// one.
 pub fn identity(app: &App) -> String {
-    format!("{} {}", app.id, String::from_utf8_lossy(&app.traits.team).trim_end_matches('\0'))
+    // Bytes and not text: on Windows they are a hash, and two signers must never read the same.
+    app.traits.team.iter().fold(format!("{} ", app.id), |name, byte| format!("{name}{byte:02x}"))
 }
 
 struct Grant {

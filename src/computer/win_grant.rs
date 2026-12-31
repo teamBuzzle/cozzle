@@ -12,15 +12,15 @@ use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_WOW64_64KEY, RRF_RT_REG_DWORD, RegCloseKey, RegDeleteKeyExW, RegGetValueW, RegOpenKeyExW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_WOW64_64KEY, REG_SAM_FLAGS, RRF_RT_REG_DWORD, RegCloseKey, RegDeleteKeyExW, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_HIDE};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::Mode;
+use super::win_identity::windows_folder;
 
 const ROOT: &str = "SOFTWARE\\cozzle\\ComputerUse";
 /// How long the tool of the administrator may take once they confirmed it.
@@ -56,7 +56,7 @@ pub fn give(mode: Mode) -> Result<(), String> {
             // An older one may not be the user's to delete.
             take(mode);
             let user = user().ok_or("Windows did not say who the user is")?;
-            run_as_administrator(&format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{}\"", script(&user)));
+            run_as_administrator(&user);
             if has(mode) { Ok(()) } else { Err("no administrator confirmed it".into()) }
         }
     }
@@ -80,11 +80,13 @@ fn key_of(user: &str) -> String {
     format!("{ROOT}\\{user}")
 }
 
+/// Whether the key is there and the user may delete it. One they could not take back does not count.
 fn is_there(key: &str) -> bool {
+    const DELETE: REG_SAM_FLAGS = REG_SAM_FLAGS(0x0001_0000);
     let mut open = HKEY::default();
     // SAFETY: a name that outlives the call and room for the key, which is closed here.
     unsafe {
-        let found = RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), None, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &raw mut open) == ERROR_SUCCESS;
+        let found = RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), None, KEY_QUERY_VALUE | DELETE | KEY_WOW64_64KEY, &raw mut open) == ERROR_SUCCESS;
         if found {
             _ = RegCloseKey(open);
         }
@@ -92,30 +94,31 @@ fn is_there(key: &str) -> bool {
     }
 }
 
-/// What the administrator runs: makes the key of `user`, which everybody may read and the user may delete, and nothing
-/// else. It names every type in full and calls no cmdlet, so it loads no module: the user's variables say where those lie.
-// ponytail: variables of the user can still make .NET load a profiler into it, as into every .NET program that the user lets
-// run as an administrator. A signed program of our own in a folder of the administrator would end that.
-fn script(user: &str) -> String {
-    /// Owner and full rights: the administrators. Others only read. Nothing comes from the key above.
-    const CLOSED: &str = "O:BAG:BAD:P(A;;KA;;;BA)(A;;KA;;;SY)(A;;KR;;;BU)";
-    let make = |key: &str, more: &str| {
-        format!("$s=[Security.AccessControl.RegistrySecurity]::new();$s.SetSecurityDescriptorSddlForm('{CLOSED}{more}');[void][Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('{key}','ReadWriteSubTree',$s);")
-    };
-    // 0x30019: read and delete.
-    make("SOFTWARE\\cozzle", "") + &make(ROOT, "") + &make(&key_of(user), &format!("(A;;0x30019;;;{user})"))
+/// What the administrator runs, as arguments of the system's `cmd.exe`: makes the key of `user`, which everybody may read
+/// and the user may delete. Only programs of the system that read no settings of the user and load no code that those name:
+/// `/d` leaves out the commands that the user's registry starts with, every program is named in full, and the variables
+/// they look at are set anew. The rights are written to a file in a folder where only an administrator writes.
+fn commands(user: &str, windows: &str) -> String {
+    /// The administrators own it and have full rights. Others only read. Nothing comes from the key above.
+    const CLOSED: &str = "O:BAD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)";
+    let (system, folder, key) = (format!("{windows}\\System32"), format!("{windows}\\cozzle-computer-use"), key_of(user));
+    let rights = [("SOFTWARE\\cozzle", String::new()), (ROOT, String::new()), (key.as_str(), format!("(A;;KRSD;;;{user})"))];
+    let rights: String = rights.iter().map(|(key, more)| format!("&echo \"MACHINE\\{key}\",0,\"{CLOSED}{more}\"")).collect();
+    let run = [
+        format!("set \"windir={windows}\"&set \"SystemRoot={windows}\"&set \"PATH={system}\"&set \"TEMP={folder}\"&set \"TMP={folder}\""),
+        format!("&mkdir \"{folder}\"&cd /d \"{folder}\"&&(echo [Version]&echo signature=\"$CHICAGO$\"&echo Revision=1&echo [Registry Keys]{rights})>rights.inf"),
+        format!("&&\"{system}\\reg.exe\" add \"HKLM\\{key}\" /f /reg:64"),
+        format!("&&\"{system}\\secedit.exe\" /configure /db rights.sdb /cfg rights.inf /areas REGKEYS /quiet"),
+        format!("&cd /d \"{windows}\"&rmdir /s /q \"{folder}\""),
+    ];
+    format!("/d /s /v:off /c \"{}\"", run.concat())
 }
 
-/// Runs the system's PowerShell after an administrator confirmed it, and waits for its end.
-fn run_as_administrator(arguments: &str) {
-    let mut folder = [0u16; 512];
-    // SAFETY: a buffer of a known size.
-    let length = unsafe { GetSystemDirectoryW(Some(&mut folder)) } as usize;
-    if length == 0 || length >= folder.len() {
-        return;
-    }
-    let folder = String::from_utf16_lossy(&folder[..length]);
-    let (program, folder, arguments) = (HSTRING::from(format!("{folder}\\WindowsPowerShell\\v1.0\\powershell.exe")), HSTRING::from(folder), HSTRING::from(arguments));
+/// Runs `commands` after an administrator confirmed it, and waits for the end.
+fn run_as_administrator(user: &str) {
+    let Some(windows) = windows_folder().map(|path| path.to_string_lossy().into_owned()) else { return };
+    let system = format!("{windows}\\System32");
+    let (program, folder, arguments) = (HSTRING::from(format!("{system}\\cmd.exe")), HSTRING::from(system), HSTRING::from(commands(user, &windows)));
     // SAFETY: the structure says its size and its texts outlive the call. The process it hands over is closed here.
     unsafe {
         let is_ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
@@ -228,11 +231,12 @@ mod tests {
     }
 
     #[test]
-    fn the_command_holds_nothing_but_the_users_number() {
+    fn the_administrator_runs_only_programs_of_the_system() {
         let user = user().expect("everybody has one");
-        let script = script(&user);
-        assert!(!script.contains('"') && !script.contains('`') && script.contains(&key_of(&user)), "{script}");
-        assert_eq!(script.matches("CreateSubKey").count(), 3);
+        let commands = commands(&user, "C:\\Windows");
+        assert!(commands.starts_with("/d ") && commands.contains(&key_of(&user)) && !commands.contains('%'), "{commands}");
+        let named = commands.match_indices(".exe").map(|(at, _)| commands[..at].rsplit('"').next().unwrap());
+        assert_eq!(named.collect::<Vec<_>>(), ["C:\\Windows\\System32\\reg", "C:\\Windows\\System32\\secedit"]);
     }
 
     /// Does `f` as the same user without the rights of an administrator.
@@ -275,8 +279,11 @@ mod tests {
         assert!(std::env::var_os("CI").is_some() && is_elevated(), "only on a runner");
         let key = key_of(&user().unwrap());
         assert!(!is_there(&key));
-        let done = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script(&user().unwrap())]).status();
-        assert!(done.unwrap().success() && is_there(&key));
+        let windows = windows_folder().unwrap();
+        let commands = commands(&user().unwrap(), &windows.to_string_lossy());
+        let done = std::os::windows::process::CommandExt::raw_arg(&mut std::process::Command::new(windows.join("System32\\cmd.exe")), commands).output();
+        assert!(is_there(&key), "{done:?}");
+        assert!(!windows.join("cozzle-computer-use").exists(), "nothing stays behind");
         as_plain_user(|| {
             assert!(is_there(&key), "the user sees it");
             assert!(!makes(&format!("{key}\\more")) && !makes(&key), "changes it");

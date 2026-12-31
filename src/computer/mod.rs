@@ -48,5 +48,14 @@ pub mod win_identity;
 #[cfg(windows)]
 pub mod win_ui;
 
+/// What cozzle's own settings ask about a press and their window.
+/// The helper app has no settings, and tests ask made-up answers.
+#[cfg(target_os = "macos")]
+#[allow(unused_imports)]
+pub use mac_ui as own_ui;
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use win_ui as own_ui;
+
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};
