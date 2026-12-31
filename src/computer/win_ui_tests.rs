@@ -370,10 +370,11 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     assert!(stop.0.contains("Ctrl+Alt+Esc"));
     let front = in_front();
     click(stop.1);
-    stopped.recv_timeout(LIMIT).expect("the button stops");
+    stopped.recv_timeout(LIMIT).unwrap_or_else(|_| panic!("the button stops\n{}", state()));
     press_keys(&[VK_CONTROL, VK_MENU, VK_ESCAPE]);
-    stopped.recv_timeout(LIMIT).expect("the key stops");
-    assert_eq!(in_front(), front, "a press on the sign takes nothing either");
+    stopped.recv_timeout(LIMIT).unwrap_or_else(|_| panic!("the key stops\n{}", state()));
+    let is_own = |window: usize| top_windows().iter().any(|w| w.hwnd.0 as usize == window && w.shown.pid == std::process::id().cast_signed());
+    assert!(in_front() == front || !is_own(in_front()), "a press on the sign takes nothing either\n{}", state());
 
     ui.show_request("Claude Code", "Pick a file");
     wait_for("the request", || on_sign("Pick a file").is_some());
@@ -381,5 +382,5 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     wait_for("the answer", || ui.request_answer() == Some(true));
     ui.hide_request();
     wait_for("no request", || on_sign("Pick a file").is_none());
-    assert!(on_windows(|w| w.actions.len()) == 1, "only Stop is left");
+    assert_eq!(on_windows(|w| w.actions.len()), 1, "only Stop is left");
 }

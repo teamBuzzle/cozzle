@@ -91,8 +91,8 @@ struct Windows {
 
 thread_local! {
     static WINDOWS: RefCell<Windows> = RefCell::default();
-    /// Who makes the press that runs now.
-    static PRESS: Cell<Press> = const { Cell::new(Press::Program) };
+    /// The press that ends now: its button, and who made it. None outside of one.
+    static PRESS: Cell<Option<(isize, Press)>> = const { Cell::new(None) };
     /// The input of a device that the thread handles now: its window and its message. Asked where the message is taken from
     /// the queue. What Windows sends meanwhile, such as the keyboard moving to a button, says nothing of its own about it.
     static INPUT: Cell<Option<(isize, u32)>> = const { Cell::new(None) };
@@ -327,18 +327,23 @@ unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         _ => {}
     }
     // The button tells its window about the press before this returns. Told at another time, no device was behind it.
+    // While it handles one message it sends itself others, which say nothing about the press.
+    let Some(end) = ends else {
+        // SAFETY: passes the message on to the procedure that was there before.
+        return unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
+    };
     let is_whole = |press: &Press| BEGUN.take() == Some((own, *press)) && is_device;
-    let mut press = ends.filter(is_whole).unwrap_or(Press::Program);
+    let mut press = Some(end).filter(is_whole).unwrap_or(Press::Program);
     if press == Press::Key && FOCUS.get().is_none_or(|(_, since)| since.elapsed() < SETTLES) {
         press = Press::EarlyKey;
         FOCUS.set(Some((own, Instant::now())));
     }
     #[cfg(test)]
-    tests::trace(|| format!("button {own:x} got {message:#x}: device {is_device}, focus {:?}, {press:?}", FOCUS.get().map(|(button, _)| button)));
-    PRESS.set(press);
+    tests::trace(|| format!("button {own:x} pressed by {message:#x}: device {is_device}, focus {:x?}, {press:?}", FOCUS.get().map(|(button, _)| button)));
+    PRESS.set(Some((own, press)));
     // SAFETY: as above.
     let result = unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
-    PRESS.set(Press::Program);
+    PRESS.set(None);
     result
 }
 
@@ -376,10 +381,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         // Escape.
         WM_COMMAND if wparam.0 == IDCANCEL.0 as usize => refuse(hwnd),
         WM_COMMAND => {
-            let action = WINDOWS.with_borrow(|w| w.actions.get(&((wparam.0 & 0xffff) as u16)).cloned());
+            let number = (wparam.0 & 0xffff) as u16;
+            let action = WINDOWS.with_borrow(|w| w.actions.get(&number).cloned());
+            // The press counts once, and only for the button it was made on.
+            // SAFETY: asks a window for its number; 0 for one that is none.
+            let is_own = |button: isize| unsafe { GetDlgCtrlID(HWND(button as *mut std::ffi::c_void)) } == i32::from(number);
+            let press = PRESS.take().filter(|(button, _)| is_own(*button)).map_or(Press::Program, |(_, press)| press);
             // Not borrowed any more: the action may change the windows.
             if let Some(action) = action {
-                action(PRESS.get());
+                action(press);
             }
         }
         // The person closes the card from the keyboard or the task manager.
