@@ -64,11 +64,11 @@ impl System for Fake {
                 }
                 // The person says no to the app: the end is the answer.
                 if said["op"] == "open" && declines {
-                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user declined", "by_person": true })).ok();
+                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user declined", "by_person": true, "stopped": false })).ok();
                     break;
                 }
                 let answer = match (said["op"].as_str(), said["command"].as_str()) {
-                    (Some("open"), _) => json!({ "ok": { "id": "com.example.notes", "level": said["level"], "asked": mode == Mode::Ask } }),
+                    (Some("open"), _) => json!({ "ok": { "id": "com.example.notes", "identity": "com.example.notes TEAM", "level": said["level"], "asked": mode == Mode::Ask || said["app"] == "New" } }),
                     // Waits for the person.
                     (_, Some("wait")) => continue,
                     (_, Some("draw")) => json!({ "ok": { "mark": 1, "result": "answered", "answer": "my secret" } }),
@@ -79,7 +79,7 @@ impl System for Fake {
                 writeln!(to, "{answer}").ok();
                 // The person presses Stop.
                 if said["command"] == "stop" {
-                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user ended it", "by_person": true })).ok();
+                    writeln!(to, "{}", json!({ "event": "ended", "why": "the user ended it", "by_person": true, "stopped": true })).ok();
                     break;
                 }
             }
@@ -367,7 +367,7 @@ fn a_no_and_a_stop_last_until_the_user_allows_it_again() {
         let (reply, answer) = smol::channel::unbounded();
         open(&*fake, &|| mode, json!({ "app": "Notes", "level": "see" }), session(2), 2, recorder().1, reply);
         let other = answer.recv_blocking().unwrap();
-        assert_eq!(other.is_err(), mode == Mode::Bypass, "without questions another tab would just go on");
+        assert_eq!(other.is_err(), mode == Mode::Bypass && !declines, "without questions another tab would just go on after a stop");
         end("the next look");
         if mode == Mode::Ask {
             release(path.as_deref());
@@ -376,6 +376,26 @@ fn a_no_and_a_stop_last_until_the_user_allows_it_again() {
         }
         drop(turn);
     }
+}
+
+/// The answer to the first question about an app counts from then on, in this run of cozzle.
+#[test]
+fn an_app_the_user_allowed_once_is_told_to_the_next_helper() {
+    let fake = Fake::with(&[Mode::Bypass]);
+    let _turn = in_place(&fake, Mode::Bypass);
+    lock(&KNOWN).clear();
+    let known = |fake: &Fake| lock(&fake.heard).last().map(|h| h["known"].clone());
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+    assert_eq!(known(&fake), Some(json!([])));
+    assert!(lock(&KNOWN).is_empty(), "nobody was asked about that one");
+    end("the next one");
+    let (reply, answer) = smol::channel::unbounded();
+    open(&*fake, &|| Mode::Bypass, json!({ "app": "New", "level": "see" }), session(1), 1, recorder().1, reply);
+    answer.recv_blocking().unwrap().unwrap();
+    end("the next one");
+    ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
+    assert_eq!(known(&fake), Some(json!(["com.example.notes TEAM"])));
+    lock(&KNOWN).clear();
 }
 
 /// Which of the two a stop does is one constant, so this follows it.

@@ -36,13 +36,15 @@ Example: you ask Claude Code to copy a list from a notes app. The agent asks for
 |---|---|
 | **Off** (default) | Agents can't see or use other apps |
 | **On, ask every time** | You confirm each app for each agent |
-| **On, without asking** | Agents start with any app at once. So can any other program that runs as you, through cozzle. cozzle shows a warning first |
+| **On, without asking** | Agents start with apps from Apple and the App Store at once. Any other app asks the first time. Any other program that runs as you can use apps through cozzle too. cozzle shows a warning first |
 
 3. System Settings opens at **Privacy & Security › Accessibility**. Turn on **cozzle Computer Use**, or **cozzle Computer Use (No Questions)** for the last value.
 
 The value stays after a restart. macOS keeps the permission behind it, so no program can turn it on for you.[^identity]
 
 To lower it, choose another value in cozzle. cozzle ends what runs and has macOS take the old permission away. In rare cases macOS keeps it. Then no agent can use other apps, and cozzle tells you at each start. Turn that entry off yourself in System Settings: cozzle remembers your choice in a file, and a program that runs as you could change that file.
+
+With **On, without asking**, cozzle remembers an app you allowed by its name and the team that signed it, until you quit cozzle. It writes that nowhere, because any program that runs as you could change such a record.
 
 **Pictures of windows** is optional. Without it agents read text only. It needs macOS 14 and the **Screen Recording** permission.
 
@@ -103,6 +105,7 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 ## Limits
 
 - A button can do more than its name says. cozzle can't tell then, so read what an agent plans to do. It knows the words for sending, buying and deleting in the eight languages of cozzle. In an app in another language it can't tell such a button either.
+- cozzle finds a terminal inside an app by the programs that run in it. It can't see one that keeps running apart from its app, an SSH app that needs no program of its own, or a shell under another name.
 - Text with a line break can send a message in some chat apps.
 - Another program that runs as you can change cozzle itself or pose as it. It then reaches only what the helper allows: the same closed apps, confirmations, bar and **Stop**. With **On, ask every time** it still needs your **Allow**. With **On, without asking** it can use your apps like any agent, so choose that only when you trust everything you run on this Mac.
 - When a password is shown in plain text, the field looks like any other field.

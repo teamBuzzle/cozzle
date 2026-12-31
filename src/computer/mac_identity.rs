@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use core_foundation::base::{CFTypeRef, TCFType};
 use core_foundation::data::CFData;
+use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::{CFString, CFStringRef};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -29,6 +30,7 @@ const BYPASS: &str = ".computer-bypass";
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
     fn SecCodeCopyDesignatedRequirement(code: CFTypeRef, flags: u32, requirement: *mut CFTypeRef) -> i32;
+    fn SecCodeCopySigningInformation(code: CFTypeRef, flags: u32, information: *mut CFTypeRef) -> i32;
     fn SecRequirementCopyString(requirement: CFTypeRef, flags: u32, text: *mut CFStringRef) -> i32;
 }
 
@@ -194,7 +196,22 @@ fn declared(info: &NSDictionary<NSString, AnyObject>) -> (bool, bool) {
     (is_browser, dictionaries(info, "CFBundleDocumentTypes").iter().any(runs))
 }
 
-/// Whether the app brings an extension with which the system fills passwords in from it.
+/// The team in the signature of a running app.
+fn team_of(code: &SecCode) -> Option<[u8; 10]> {
+    const SIGNING: u32 = 1 << 1;
+    let mut about: CFTypeRef = std::ptr::null();
+    // SAFETY: a live code object (the call takes running code too) and room for one reference, which is ours. The answer
+    // is a dictionary with string keys.
+    let about: CFDictionary<CFString, core_foundation::base::CFType> = unsafe {
+        if SecCodeCopySigningInformation(code.as_CFTypeRef(), SIGNING, &raw mut about) != 0 || about.is_null() {
+            return None;
+        }
+        CFDictionary::wrap_under_create_rule(about.cast())
+    };
+    about.find(CFString::new("teamid"))?.downcast::<CFString>()?.to_string().into_bytes().try_into().ok()
+}
+
+/// Whether the app brings an extension with which the system fills passwords in from it. What cannot be read may be one.
 fn has_autofill(app: &Path) -> bool {
     const POINT: &str = "com.apple.authentication-services-credential-provider-ui";
     let point_of = |extension: &Path| -> Option<String> {
@@ -205,8 +222,28 @@ fn has_autofill(app: &Path) -> bool {
         let point = about.objectForKey(&NSString::from_str("NSExtensionPointIdentifier"))?.downcast::<NSString>().ok()?;
         Some(point.to_string())
     };
-    let folders = ["Contents/PlugIns", "Contents/Extensions"].map(|folder| std::fs::read_dir(app.join(folder)));
-    folders.into_iter().flatten().flatten().flatten().any(|entry| point_of(&entry.path()).as_deref() == Some(POINT))
+    // None: there is no such folder.
+    let entries = |folder: PathBuf| -> Option<Vec<std::io::Result<PathBuf>>> {
+        match std::fs::read_dir(folder) {
+            Ok(entries) => Some(entries.map(|entry| entry.map(|e| e.path())).collect()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => Some(vec![Err(error)]),
+        }
+    };
+    // Apps for other devices lie in a wrapper, without the usual folders of a Mac app.
+    let mut apps = vec![Ok(app.to_owned())];
+    apps.extend(entries(app.join("Wrapper")).into_iter().flatten());
+    let is_autofill = |extension: std::io::Result<PathBuf>| {
+        let Ok(extension) = extension else { return true };
+        extension.extension().is_some_and(|e| e == "appex") && point_of(&extension).is_none_or(|point| point == POINT)
+    };
+    apps.into_iter().any(|app| {
+        let Ok(app) = app else { return true };
+        let named = NSBundle::bundleWithPath(&NSString::from_str(&app.to_string_lossy())).and_then(|b| b.builtInPlugInsPath());
+        let usual = ["Contents/PlugIns", "Contents/Extensions", "PlugIns", "Extensions"].map(|folder| app.join(folder));
+        let folders = usual.into_iter().chain(named.map(|path| PathBuf::from(path.to_string())));
+        folders.filter_map(entries).flatten().any(is_autofill)
+    })
 }
 
 /// A running app as `rules` judges it.
@@ -219,8 +256,12 @@ pub fn identify(app: &NSRunningApplication) -> Option<App> {
     let code = SecCode::copy_guest_with_attribues(None, &attributes, Flags::NONE);
     // An id with other characters could change the requirement.
     let is_plain = id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    let is_identified =
-        is_plain && code.is_ok_and(|code| fits(&code, &format!("anchor apple generic and identifier \"{id}\"")));
+    let code = code.ok().filter(|_| is_plain);
+    let is_identified = code.as_ref().is_some_and(|code| fits(code, &format!("anchor apple generic and identifier \"{id}\"")));
+    // Signed by Apple as a part of the system, or by its store.
+    const VOUCHED: &str = "anchor apple or (anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] exists)";
+    let is_vouched = is_identified && code.as_ref().is_some_and(|code| fits(code, VOUCHED));
+    let team = code.as_ref().and_then(team_of).unwrap_or_default();
     let info = app.bundleURL().and_then(|url| NSBundle::bundleWithURL(&url)).and_then(|b| b.infoDictionary());
     // An app that hides what it opens is treated as one that opens everything.
     let (is_browser, runs_scripts) = info.map_or((true, true), |info| declared(&info));
@@ -229,7 +270,7 @@ pub fn identify(app: &NSRunningApplication) -> Option<App> {
     let name = super::rules::plain_line(&name, 60);
     // The same process as at the start of this look.
     (super::mac_desktop::started(pid) == Some(started))
-        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts, fills_passwords } })
+        .then_some(App { pid, started, id, name, traits: Traits { is_identified, is_browser, runs_scripts, fills_passwords, is_vouched, team } })
 }
 
 #[cfg(test)]
@@ -292,6 +333,16 @@ mod tests {
         let app = std::env::temp_dir().join(format!("cozzle-autofill-{}.app", std::process::id()));
         let extension = app.join("Contents/PlugIns/Fill.appex/Contents");
         std::fs::create_dir_all(&extension).unwrap();
+        // One that tells nothing, in a folder of its own: the system remembers a bundle.
+        let silent = app.with_extension("silent.app");
+        std::fs::create_dir_all(silent.join("Wrapper/Phone.app/PlugIns/Any.appex")).unwrap();
+        assert!(has_autofill(&silent), "in the wrapper too");
+        std::fs::remove_dir_all(&silent).unwrap();
+        // A folder that cannot be listed.
+        std::fs::create_dir_all(&silent).unwrap();
+        std::fs::write(silent.join("Extensions"), "no folder").unwrap();
+        assert!(has_autofill(&silent));
+        std::fs::remove_dir_all(&silent).unwrap();
         let write = |point: &str| {
             let plist = format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>test.cozzle.{point}</string><key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>{point}</string></dict></dict></plist>");
             std::fs::write(extension.join("Info.plist"), plist).unwrap();

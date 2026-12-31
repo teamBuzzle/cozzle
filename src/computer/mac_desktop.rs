@@ -383,16 +383,52 @@ fn processes() -> Vec<Process> {
     // SAFETY: a buffer of the size the call is told. It answers with the number of processes.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
     pids.truncate(usize::try_from(count).unwrap_or_default());
-    let read = |pid: i32| -> Option<Process> {
+    let responsible = |pid: i32| responsible.map_or(pid, |ask| ask(pid));
+    let text = |name: &[libc::c_char]| {
+        let name: Vec<u8> = name.iter().map(|c| c.cast_unsigned()).take_while(|c| *c != 0).collect();
+        String::from_utf8_lossy(&name).into_owned()
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let read = |pid: i32| -> Process {
         /// No terminal.
         const NONE: u32 = u32::MAX;
-        let info = info_of(pid)?;
-        let name = info.pbi_comm.iter().map(|c| c.cast_unsigned()).take_while(|c| *c != 0).collect::<Vec<u8>>();
-        let terminal = if info.e_tdev == NONE { 0 } else { info.e_tdev };
-        let parent = i32::try_from(info.pbi_ppid).ok()?;
-        Some(Process { pid, parent, responsible: responsible.map_or(pid, |ask| ask(pid)), terminal, name: String::from_utf8_lossy(&name).into_owned() })
+        let number = |n: u32| i32::try_from(n).unwrap_or_default();
+        if let Some(info) = info_of(pid) {
+            let started = Duration::from_secs(info.pbi_start_tvsec) + Duration::from_micros(info.pbi_start_tvusec);
+            let terminal = if info.e_tdev == NONE { 0 } else { info.e_tdev };
+            // A clock that was set back makes it young, so then its age is not known.
+            let age = now.checked_sub(started);
+            return Process { pid, parent: number(info.pbi_ppid), responsible: responsible(pid), terminal, age, name: Some(text(&info.pbi_comm)) };
+        }
+        // Of another user, such as the `login` of a terminal.
+        let short = short_info_of(pid);
+        let name = short.as_ref().map(|info| text(&info.pbsi_comm));
+        Process { pid, parent: short.map_or(0, |info| number(info.pbsi_ppid)), responsible: responsible(pid), terminal: 0, age: None, name }
     };
-    pids.into_iter().filter(|pid| *pid > 0).filter_map(read).collect()
+    pids.into_iter().filter(|pid| *pid > 0).map(read).collect()
+}
+
+/// `struct proc_bsdshortinfo` of `sys/proc_info.h`, which the system also gives for processes of other users.
+#[repr(C)]
+struct ShortInfo {
+    pbsi_pid: u32,
+    pbsi_ppid: u32,
+    pbsi_pgid: u32,
+    pbsi_status: u32,
+    pbsi_comm: [libc::c_char; 16],
+    pbsi_flags: u32,
+    pbsi_ids: [u32; 6],
+    pbsi_rfu: u32,
+}
+
+fn short_info_of(pid: i32) -> Option<ShortInfo> {
+    const PROC_PIDT_SHORTBSDINFO: i32 = 13;
+    // SAFETY: a plain struct of numbers, for which all zeroes is valid.
+    let mut info: ShortInfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<ShortInfo>() as i32;
+    // SAFETY: the buffer has the size the call is told.
+    let got = unsafe { libc::proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (got == size).then_some(info)
 }
 
 /// When the process started, in microseconds.
@@ -671,10 +707,18 @@ mod tests {
         let me = i32::try_from(std::process::id()).unwrap();
         assert!(processes().iter().any(|p| p.pid == me) && !runs_terminal(me, &processes()));
         let mut shell = std::process::Command::new("/bin/sh").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        while !runs_terminal(me, &processes()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let has_shell = runs_terminal(me, &processes());
         shell.kill().unwrap();
         shell.wait().unwrap();
         assert!(has_shell && !runs_terminal(me, &processes()));
+        // The first process belongs to another user and still tells its name.
+        let first = processes().into_iter().find(|p| p.pid == 1).expect("runs");
+        assert_eq!((first.name.as_deref(), first.parent), (Some("launchd"), 0));
+        assert!(runs_terminal(-1, &processes()), "an app that is not there");
     }
 
     /// Reads only the windows of the test itself, which has none.

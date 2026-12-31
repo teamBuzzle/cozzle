@@ -119,8 +119,8 @@ fn serve() -> Result<(), &'static str> {
     let ui = MacUi::new(mode == Mode::Bypass);
     let Ok((out, from)) = stream.try_clone().and_then(|out| Ok((out, stream.try_clone()?))) else { return Err("the socket failed") };
     let own_id = mac_identity::helper_id(&app_id, mode);
-    let leave = move |by_person: bool| {
-        if by_person && mode == Mode::Bypass && STOP_TAKES_PERMISSION {
+    let leave = move |has_stopped: bool| {
+        if has_stopped && mode == Mode::Bypass && STOP_TAKES_PERMISSION {
             // Here and not only in cozzle, which can end at the same moment. Not waited for: cozzle looks whether it
             // worked, and nothing may keep this process.
             own_id.iter().for_each(|id| drop(mac_identity::reset(id, mac_identity::ACCESSIBILITY).spawn()));

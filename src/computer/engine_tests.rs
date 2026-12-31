@@ -198,7 +198,7 @@ fn nobody() -> Asked {
 }
 
 fn request(level: Level) -> Open {
-    Open { session: "tab 1".into(), agent: "Claude Code".into(), app: "Notes".into(), level, reason: "To fix the title".into() }
+    Open { session: "tab 1".into(), agent: "Claude Code".into(), app: "Notes".into(), level, reason: "To fix the title".into(), known: Vec::new() }
 }
 
 fn opened(level: Level) -> (Fake, Engine<Fake>) {
@@ -295,6 +295,7 @@ fn a_refused_app_is_not_even_asked_about() {
 #[test]
 fn bypass_skips_only_the_question_about_the_app() {
     let fake = Fake::new();
+    fake.app.borrow_mut().traits.is_vouched = true;
     let mut engine = Engine::new(fake.clone(), true);
     let answer = engine.open(request(Level::Control), &nobody()).unwrap();
     assert_eq!(answer["asked"], false, "for the audit log");
@@ -701,4 +702,23 @@ fn removed_marks_are_told_with_the_next_answer() {
     assert_eq!(next["removedMarks"], json!([{ "mark": 1, "label": "here" }]));
     let next = engine.run("tab 1", "exists", &json!({ "target": "e1" }), &nobody()).unwrap();
     assert!(next["removedMarks"].is_null());
+}
+
+#[test]
+fn without_questions_an_app_only_its_maker_vouches_for_asks_the_first_time() {
+    let open = |app: &App, known: Vec<String>, person: &Asked| {
+        let fake = Fake::new();
+        *fake.app.borrow_mut() = app.clone();
+        let mut engine = Engine::new(fake, true);
+        engine.open(Open { known, ..request(Level::See) }, person).map(|answer| (answer["asked"] == true, answer["identity"].as_str().unwrap().to_owned()))
+    };
+    let base = Fake::new().app.borrow().clone();
+    let of = |team: &[u8; 10], is_vouched| App { traits: Traits { team: *team, is_vouched, ..base.traits }, ..base.clone() };
+    let app = of(b"AAAAAAAAAA", false);
+    let (is_asked, known) = open(&app, vec![], &Asked::says(&[Said::Yes])).unwrap();
+    assert!(is_asked && known == "com.example.notes AAAAAAAAAA");
+    assert!(!open(&app, vec![known.clone()], &nobody()).unwrap().0, "never again");
+    assert!(open(&of(b"BBBBBBBBBB", false), vec![known], &Asked::says(&[Said::Yes])).unwrap().0, "another maker is another app");
+    assert!(!open(&of(b"AAAAAAAAAA", true), vec![], &nobody()).unwrap().0, "from the system or its store");
+    assert!(open(&app, vec![], &Asked::says(&[Said::No])).is_err());
 }
