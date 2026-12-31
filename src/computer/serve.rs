@@ -71,7 +71,7 @@ pub struct Server<D> {
     has_stopped: AtomicBool,
     /// `open` succeeded. Before that no command reaches the engine.
     is_open: AtomicBool,
-    /// Ends the process. True: the person ended the confirmation.
+    /// Ends the process. True: the person pressed Stop. A no to one app says nothing about the others.
     leave: Leave,
 }
 
@@ -124,14 +124,14 @@ impl<D: Desktop + Send + 'static> Server<D> {
             return;
         }
         // First of all: cozzle must know of a stop before the agent can do anything about the end.
-        self.say(&json!({ "event": "ended", "why": why, "by_person": self.is_by_person() }));
+        self.say(&json!({ "event": "ended", "why": why, "by_person": self.is_by_person(), "stopped": self.has_stopped.load(Ordering::SeqCst) }));
         let until = Instant::now() + GOODBYE;
         while self.try_engine(|engine| engine.end(why)).is_none() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(GOODBYE);
         // Asked again: Stop can also be pressed during the goodbye.
-        (self.leave)(self.is_by_person());
+        (self.leave)(self.has_stopped.load(Ordering::SeqCst));
     }
 
     /// The person pressed Stop: cozzle starts nothing for this agent again until they allow it. Noted before anything
@@ -226,7 +226,8 @@ impl<D: Desktop + Send + 'static> Server<D> {
             "open" => {
                 let level = Level::parse(&text("level")).ok_or("no such level")?;
                 let agent = plain_line(&text("agent"), 60);
-                let open = Open { session, agent, app: text("app"), level, reason: text("reason") };
+                let known = request["known"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_owned)).collect();
+                let open = Open { session, agent, app: text("app"), level, reason: text("reason"), known };
                 self.engine(|engine| {
                     let answer = engine.open(open, &person)?;
                     // Before the agent knows that it may start.
@@ -577,7 +578,7 @@ mod tests {
             assert!(end["why"].as_str().unwrap().starts_with("the user "), "{end}");
             assert!(talk.screen.sign.lock().unwrap().is_empty());
             talk.has_left();
-            assert_eq!(talk.by_person.load(Ordering::SeqCst), says == Said::No);
+            assert!(!talk.by_person.load(Ordering::SeqCst), "no stop");
         }
     }
 
@@ -585,7 +586,7 @@ mod tests {
     fn it_leaves_when_cozzle_closes_or_is_silent_or_the_person_stops_it() {
         let mut talk = Talk::confirmed();
         talk.to = None;
-        assert_eq!(talk.read(), json!({ "event": "ended", "why": "cozzle closed", "by_person": false }));
+        assert_eq!(talk.read(), json!({ "event": "ended", "why": "cozzle closed", "by_person": false, "stopped": false }));
         talk.has_left();
 
         let mut talk = Talk::confirmed();
@@ -638,7 +639,7 @@ mod tests {
         let end = talk.read();
         assert_eq!((&end["event"], &end["by_person"]), (&json!("ended"), &json!(true)));
         talk.has_left();
-        assert!(talk.by_person.load(Ordering::SeqCst));
+        assert!(!talk.by_person.load(Ordering::SeqCst), "no stop");
         is_over.store(true, Ordering::SeqCst);
         busy.join().unwrap();
     }

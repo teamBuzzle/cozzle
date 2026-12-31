@@ -53,6 +53,10 @@ pub struct Traits {
     pub runs_scripts: bool,
     /// Offers the system passwords to fill in: a password manager, whatever its name.
     pub fills_passwords: bool,
+    /// A part of the system or from its store: somebody else than its maker looked at it.
+    pub is_vouched: bool,
+    /// The team that signed it, ten letters. All zero: none.
+    pub team: [u8; 10],
 }
 
 /// Apps that hold secrets, change protections, or can run commands and drive other apps. A `*` at the end takes every
@@ -222,10 +226,12 @@ pub struct Process {
     pub parent: i32,
     /// The app the system holds responsible for it. It stays when the process leaves its parent, as terminal hosts do.
     pub responsible: i32,
-    /// The terminal that controls it. 0: none.
+    /// The terminal that controls it. 0: none, or it belongs to another user, whose terminal the system does not tell.
     pub terminal: u32,
-    /// Its program's file name.
-    pub name: String,
+    /// How long it runs. None: not known.
+    pub age: Option<Duration>,
+    /// Its program's file name. None: the system tells nothing about it.
+    pub name: Option<String>,
 }
 
 /// Programs that run commands somebody types or sends.
@@ -233,9 +239,11 @@ const SHELLS: &[&str] =
     &["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "elvish", "xonsh", "pwsh", "login", "tmux", "screen"];
 
 /// Whether a shell, or anything else in a terminal of its own, runs inside the app. Whoever uses such an app can run
-/// any command, so nothing else that is refused would hold.
+/// any command, so nothing else that is refused would hold. A list without the app itself says nothing: then it does.
 pub fn runs_terminal(app: i32, all: &[Process]) -> bool {
-    let own = all.iter().find(|p| p.pid == app).map_or(0, |p| p.terminal);
+    /// Many apps run a short script now and then.
+    const STAYS: Duration = Duration::from_secs(1);
+    let Some(own) = all.iter().find(|p| p.pid == app).map(|p| p.terminal) else { return true };
     let mut inside = vec![app];
     let mut at = 0;
     while let Some(parent) = inside.get(at).copied() {
@@ -246,7 +254,12 @@ pub fn runs_terminal(app: i32, all: &[Process]) -> bool {
     }
     // An app that somebody started in a terminal shares that one with its parts.
     let has_terminal = |p: &Process| p.terminal != 0 && p.terminal != own;
-    all.iter().filter(|p| p.pid != app && inside.contains(&p.pid)).any(|p| has_terminal(p) || SHELLS.contains(&p.name.as_str()))
+    let is_shell = |name: &str| SHELLS.contains(&name.trim_start_matches('-'));
+    let counts = |p: &Process| match &p.name {
+        None => true,
+        Some(name) => has_terminal(p) || (is_shell(name) && p.age.is_none_or(|age| age >= STAYS)),
+    };
+    all.iter().filter(|p| p.pid != app && inside.contains(&p.pid)).any(counts)
 }
 
 /// What an input event says about where it came from.
@@ -396,7 +409,7 @@ mod tests {
 
     #[test]
     fn an_app_with_a_shell_inside_runs_a_terminal() {
-        let process = |pid: i32, parent: i32, terminal: u32, name: &str| Process { pid, parent, responsible: pid, terminal, name: name.into() };
+        let process = |pid: i32, parent: i32, terminal: u32, name: &str| Process { pid, parent, responsible: pid, terminal, age: Some(Duration::from_secs(5)), name: Some(name.into()) };
         let plain = vec![process(1, 0, 0, "launchd"), process(7, 1, 0, "App"), process(8, 7, 0, "App Helper"), process(30, 1, 5, "zsh")];
         assert!(!runs_terminal(7, &plain), "a shell of somebody else");
         let with = |more: Process| runs_terminal(7, &[plain.clone(), vec![more]].concat());
@@ -410,7 +423,14 @@ mod tests {
         assert!(!runs_terminal(7, &started));
         // A broken list can report a circle.
         assert!(!runs_terminal(7, &[process(7, 8, 0, "App"), process(8, 7, 0, "Part")]));
-        assert!(!runs_terminal(7, &[]));
+        // A script that just started is no terminal yet, but a program in one is at once.
+        let young = |p: Process| Process { age: Some(Duration::from_millis(100)), ..p };
+        assert!(!with(young(process(9, 8, 0, "sh"))) && with(young(process(9, 8, 6, "sh"))));
+        // One of another user, such as `login`, and one that tells nothing.
+        assert!(with(Process { age: None, ..process(9, 8, 0, "login") }));
+        assert!(with(Process { name: None, ..process(9, 8, 0, "") }));
+        // Without the app in it the list is no answer.
+        assert!(runs_terminal(7, &[]) && runs_terminal(7, &[process(1, 0, 0, "launchd")]));
     }
 
     #[test]

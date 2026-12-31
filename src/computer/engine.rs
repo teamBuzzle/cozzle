@@ -166,6 +166,14 @@ pub struct Open {
     pub app: String,
     pub level: Level,
     pub reason: String,
+    /// `identity` of the apps the person allowed before where agents need not ask. Only cozzle says so, never an agent.
+    pub known: Vec<String>,
+}
+
+/// Names an app for "asked before": its id and the team that signed it, so a program that only has the same id is a new
+/// one.
+pub fn identity(app: &App) -> String {
+    format!("{} {}", app.id, String::from_utf8_lossy(&app.traits.team).trim_end_matches('\0'))
 }
 
 struct Grant {
@@ -222,6 +230,8 @@ impl<D: Desktop> Engine<D> {
 
     /// The one way to anything that acts on the app.
     fn act<R>(&mut self, f: impl FnOnce(&mut D) -> Result<R, String>) -> Result<R, String> {
+        // Looking the element up took a moment, in which everything can have changed.
+        self.check()?;
         if self.halt.load(Ordering::SeqCst) {
             return Err("the confirmation ended; nothing was done".into());
         }
@@ -271,7 +281,10 @@ impl<D: Desktop> Engine<D> {
             level: open.level,
             reason,
         };
-        let said = if self.is_bypass { Said::Yes } else { person.ask(&question) };
+        // Without questions, an app that nobody but its maker vouches for still asks the first time.
+        let is_known = app.traits.is_vouched || open.known.contains(&identity(&app));
+        let is_asked = !self.is_bypass || !is_known;
+        let said = if is_asked { person.ask(&question) } else { Said::Yes };
         match said {
             Said::Yes => {}
             Said::No => {
@@ -298,7 +311,8 @@ impl<D: Desktop> Engine<D> {
             "app": app.name,
             "id": app.id,
             "level": open.level.name(),
-            "asked": !self.is_bypass,
+            "asked": is_asked,
+            "identity": identity(&app),
             "minutes": LONGEST.as_secs() / 60,
         });
         self.grant =
@@ -564,7 +578,12 @@ impl<D: Desktop> Engine<D> {
         if node.is_editable || !rules::is_grave(&texts, &ids, node.in_dialog) {
             return Ok((app, node));
         }
-        let what = if node.name.trim().is_empty() { format!("({})", node.role) } else { node.name.clone() };
+        let what = match node.ids.first() {
+            _ if !node.name.trim().is_empty() => node.name.clone(),
+            // The person cannot see this name in the app, so it says what it is.
+            Some(id) => crate::i18n::tr_args("computer.card.no_name", &[("role", &node.role), ("id", id)]),
+            None => format!("({})", node.role),
+        };
         let app = self.ask_step(session, &what, person)?;
         // It must be what the person read.
         let now = self.desktop.node(&app, node.id).filter(|n| n.role == node.role && n.name == node.name);
