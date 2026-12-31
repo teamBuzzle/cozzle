@@ -129,7 +129,7 @@ The rest of this page applies here too, except for the points below.
 
 It needs an X11 session. On Wayland, also with GNOME or KDE, it can't be used: cozzle can't be sure there that a press on **Allow** is yours.
 
-**Linux itself doesn't guard your apps.** Any program that runs as you can use your apps without cozzle. The confirmation, the closed apps and **Stop** count for agents that go through cozzle.
+**Linux itself doesn't guard your apps.** Any program that runs as you can use your apps without cozzle. It can also interfere with the cozzle window that asks you. The confirmation, the closed apps and **Stop** count for agents that go through cozzle.
 
 ### Turn it on in Linux
 

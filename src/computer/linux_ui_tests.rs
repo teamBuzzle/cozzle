@@ -170,6 +170,23 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     watched.look();
     assert!(!watched.takes_click(), "on the other button");
 
+    // A card inside the window of another program, and one whose window manager is not the one of the first look.
+    let (one, other) = (X11::connect().unwrap(), X11::connect().unwrap());
+    let root = one.root();
+    let (card, holder) = (one.put_inside(root), other.put_inside(root));
+    other.show(holder, false);
+    let look = X11::connect().unwrap();
+    assert!(!look.is_covered(card));
+    one.move_into(card, holder);
+    other.show(holder, true);
+    assert!(look.is_covered(card), "inside the window of a stranger");
+    one.move_into(card, root);
+    other.show(holder, false);
+    assert!(!look.is_covered(card));
+    look.saw_manager(holder);
+    assert!(look.is_covered(card), "another window manager");
+    one.take_away(card);
+
     ui.show_sign("Claude Code", "Notes", Level::Control);
     let on_sign = |text: &'static str| on_windows(move |w| w.sign.as_ref().and_then(|sign| labels(sign).into_iter().find(|(own, _)| own.contains(text))));
     assert!(on_sign("Claude Code is using Notes").unwrap().0.contains("without asking"));

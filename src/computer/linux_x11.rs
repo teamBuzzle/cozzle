@@ -1,6 +1,7 @@
 //! What the helper asks an X server: whether something lies over its window, the stop key, and how long nobody touched
 //! the mouse or the keyboard.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use x11rb::connection::Connection as _;
@@ -23,6 +24,8 @@ const SERVER: Client = 0;
 pub struct X11 {
     conn: RustConnection,
     root: Window,
+    /// The window that stood for the window manager at the first look (`over`).
+    manager: Cell<Option<Window>>,
 }
 
 impl X11 {
@@ -30,7 +33,7 @@ impl X11 {
     pub fn connect() -> Option<Self> {
         let (conn, screen) = x11rb::connect(None).ok()?;
         let root = conn.setup().roots.get(screen)?.root;
-        Some(Self { conn, root })
+        Some(Self { conn, root, manager: Cell::new(None) })
     }
 
     /// Whether this server draws into a Wayland desktop.
@@ -77,13 +80,12 @@ impl X11 {
         Some(self.conn.query_tree(window).ok()?.reply().ok()?.parent).filter(|parent| *parent != x11rb::NONE)
     }
 
-    /// The program that manages the windows, by the selection that only one can hold: a program that takes it ends the
-    /// window manager. The property that names it on the root is no proof, because anybody can write there.
-    fn manager(&self) -> Option<Client> {
+    /// The window that stands for the window manager, by the selection that only one program can hold. Zero: there is
+    /// none. The property that names it on the root is no proof, because anybody can write there.
+    fn manager_window(&self) -> Option<Window> {
         let screen = self.conn.setup().roots.iter().position(|screen| screen.root == self.root)?;
         let name = self.conn.intern_atom(false, format!("WM_S{screen}").as_bytes()).ok()?.reply().ok()?.atom;
-        let owner = self.conn.get_selection_owner(name).ok()?.reply().ok()?.owner;
-        (owner != x11rb::NONE).then(|| self.client_of(owner))
+        Some(self.conn.get_selection_owner(name).ok()?.reply().ok()?.owner)
     }
 
     /// The process behind a connection, as the server knows it.
@@ -101,11 +103,8 @@ impl X11 {
 
     /// Where a window is in the one around it. Some(None): it is gone.
     fn frame(&self, window: Window) -> Option<Option<Rect>> {
-        let read = |g: x11rb::protocol::xproto::GetGeometryReply| {
-            let edge = 2 * g.border_width;
-            Rect { x: g.x.into(), y: g.y.into(), w: (g.width + edge).into(), h: (g.height + edge).into() }
-        };
-        Some(if_there(self.conn.get_geometry(window).ok()?.reply())?.map(read))
+        let said = if_there(self.conn.get_geometry(window).ok()?.reply())?;
+        Some(said.map(|g| with_border((g.x, g.y), (g.width, g.height), g.border_width)))
     }
 
     /// The first program that shows something in `window` and is none of `fine`: the window itself, or one inside of a
@@ -187,7 +186,13 @@ impl X11 {
         if let Some(stranger) = self.stranger_in(window, &|client| client == own, 0)? {
             return Some(Some(stranger));
         }
-        let manager = self.manager();
+        // Another window manager than at the first look: nothing says any more whose frames are around the card.
+        let keeper = self.manager_window()?;
+        if self.manager.get().is_some_and(|first| first != keeper) {
+            return None;
+        }
+        self.manager.set(Some(keeper));
+        let manager = (keeper != x11rb::NONE).then(|| self.client_of(keeper));
         let manager_pid = manager.and_then(|manager| self.pid_of(manager));
         // A window manager can have more than one connection, as for what it draws.
         let is_manager = |client: Client| Some(client) == manager || (manager_pid.is_some() && self.pid_of(client) == manager_pid);
@@ -195,6 +200,9 @@ impl X11 {
         let mut at = window;
         while at != self.root {
             let (parent, frame) = (self.parent(at)?, self.frame(at)??);
+            if parent != self.root && !is_fine(self.client_of(parent)) {
+                return Some(Some(self.client_of(parent)));
+            }
             let around = self.children(parent)?;
             let place = around.iter().position(|child| *child == at)?;
             for above in &around[place + 1..] {
@@ -223,6 +231,29 @@ impl X11 {
     #[cfg(test)]
     pub fn take_away(&self, window: Window) {
         self.conn.destroy_window(window).unwrap().check().unwrap();
+    }
+
+    /// Puts a window into another one.
+    #[cfg(test)]
+    pub fn move_into(&self, window: Window, parent: Window) {
+        self.conn.reparent_window(window, parent, 0, 0).unwrap().check().unwrap();
+    }
+
+    /// As if the first look had seen this one stand for the window manager.
+    #[cfg(test)]
+    pub fn saw_manager(&self, window: Window) {
+        self.manager.set(Some(window));
+    }
+
+    #[cfg(test)]
+    pub fn root(&self) -> Window {
+        self.root
+    }
+
+    #[cfg(test)]
+    pub fn show(&self, window: Window, is_shown: bool) {
+        let done = if is_shown { self.conn.map_window(window) } else { self.conn.unmap_window(window) };
+        done.unwrap().check().unwrap();
     }
 
     /// The frame around a window. None: it has none.
@@ -260,6 +291,12 @@ impl X11 {
         }
         Some(())
     }
+}
+
+/// The place of a window with its border, which goes around it. Each number can be as large as its type holds.
+fn with_border((x, y): (i16, i16), (width, height): (u16, u16), border: u16) -> Rect {
+    let edge = 2. * f64::from(border);
+    Rect { x: x.into(), y: y.into(), w: f64::from(width) + edge, h: f64::from(height) + edge }
 }
 
 /// Some(None): the window is gone, which is an answer too. None: there was no answer.
@@ -358,6 +395,13 @@ fn client_of(window: Window, mask: u32) -> Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_border_of_any_size_counts() {
+        let huge = with_border((i16::MIN, 0), (u16::MAX, 1), u16::MAX);
+        assert_eq!(huge, Rect { x: -32_768., y: 0., w: 196_605., h: 131_071. });
+        assert_eq!(with_border((5, 6), (10, 20), 1), Rect { x: 5., y: 6., w: 12., h: 22. });
+    }
 
     #[test]
     fn a_window_with_a_hole_does_not_show_all() {
