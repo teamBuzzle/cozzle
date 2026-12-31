@@ -1,14 +1,16 @@
 //! Who a running program is on Windows, by what the user cannot change: its signature, the package Windows installed it
 //! from, or a place among the parts of Windows itself.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, GENERIC_EXECUTE, GENERIC_READ, HANDLE, HWND};
 use windows::Win32::Security::WinTrust::{
     WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
-    WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
+    WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, GetFileVersionInfoSizeW, GetFileVersionInfoW, OPEN_EXISTING, VerQueryValueW,
@@ -16,6 +18,9 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::Storage::Packaging::Appx::{
     GetPackageFamilyName, GetPackageFullName, GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox, PackageOrigin_LineOfBusiness,
     PackageOrigin_Store,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyW, RegGetValueW, RegOpenKeyExW,
@@ -56,9 +61,11 @@ impl Process {
 
     fn started(&self) -> Option<u64> {
         let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
-        // SAFETY: an open process and room for the four times.
+        // SAFETY: an open process and room for the four times. The end is zero for as long as it runs: a process that ended
+        // stays known while anybody holds it open.
         unsafe { GetProcessTimes(self.0.0, &raw mut start, &raw mut end, &raw mut kernel, &raw mut user) }.ok()?;
-        Some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
+        let has_ended = end.dwHighDateTime != 0 || end.dwLowDateTime != 0;
+        (!has_ended).then_some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
     }
 
     fn program(&self) -> Option<PathBuf> {
@@ -69,10 +76,8 @@ impl Process {
         Some(PathBuf::from(String::from_utf16(&path[..length as usize]).ok()?))
     }
 
-    /// The package of the app, such as `Microsoft.WindowsNotepad_8wekyb3d8bbwe`, and whether Windows vouches for where it
-    /// came from: a part of Windows, the Store, or the organization that manages this computer. One that a developer put
-    /// there is not.
-    fn package(&self) -> Option<(String, bool)> {
+    /// The package of the app, such as `Microsoft.WindowsNotepad_8wekyb3d8bbwe`, and where Windows had it from.
+    fn package(&self) -> Option<(String, PackageOrigin)> {
         let text = |name: &[u16], length: u32| String::from_utf16_lossy(&name[..(length as usize).saturating_sub(1).min(name.len())]);
         let (mut family, mut full) = ([0u16; 256], [0u16; 512]);
         let (mut family_length, mut full_length) = (family.len() as u32, full.len() as u32);
@@ -83,9 +88,11 @@ impl Process {
                 return None;
             }
             let has_full = GetPackageFullName(self.0.0, &raw mut full_length, Some(PWSTR(full.as_mut_ptr()))) == ERROR_SUCCESS;
-            let is_known = has_full && GetStagedPackageOrigin(&HSTRING::from(text(&full, full_length)), &raw mut origin) == ERROR_SUCCESS;
-            let is_trusted = [PackageOrigin_Inbox, PackageOrigin_Store, PackageOrigin_LineOfBusiness].contains(&origin);
-            Some((text(&family, family_length), is_known && is_trusted))
+            // An error leaves `PackageOrigin_Unknown`.
+            if has_full && GetStagedPackageOrigin(&HSTRING::from(text(&full, full_length)), &raw mut origin) != ERROR_SUCCESS {
+                origin = PackageOrigin(0);
+            }
+            Some((text(&family, family_length), origin))
         }
     }
 }
@@ -126,8 +133,9 @@ impl Program {
     }
 }
 
-/// Whether the program has a signature of a publisher that Windows trusts, and is unchanged since.
-fn is_signed(program: &Program) -> bool {
+/// Names the publisher that signed the program, by the start of the hash of their certificate. None: nobody Windows
+/// trusts signed it, or it changed since.
+fn signer(program: &Program) -> Option<[u8; 10]> {
     let path = HSTRING::from(program.path.as_path());
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -150,10 +158,28 @@ fn is_signed(program: &Program) -> bool {
     // SAFETY: both structures name their size, and the path and the open file outlive the calls. The second one frees what the first kept.
     unsafe {
         let error = WinVerifyTrust(HWND::default(), &raw mut action, (&raw mut data).cast::<c_void>());
+        let signer = (error == 0).then(|| certificate(data.hWVTStateData)).flatten();
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(HWND::default(), &raw mut action, (&raw mut data).cast::<c_void>());
-        error == 0
+        signer
     }
+}
+
+/// The start of the hash of the certificate that signed, from an open check.
+///
+/// # Safety
+/// `state` is what `WinVerifyTrust` left in its data, not closed yet.
+unsafe fn certificate(state: HANDLE) -> Option<[u8; 10]> {
+    use sha2::Digest as _;
+    // SAFETY: each of these lies in the state, which the caller keeps. The first certificate of a chain is the signer's own.
+    let hash = unsafe {
+        let provider = WTHelperProvDataFromStateData(state);
+        let signer = (!provider.is_null()).then(|| WTHelperGetProvSignerFromChain(provider, 0, false, 0)).filter(|s| !s.is_null())?;
+        let chain = ((*signer).csCertChain > 0 && !(*signer).pasCertChain.is_null()).then_some((*signer).pasCertChain)?;
+        let own = (!(*chain).pCert.is_null()).then_some((*chain).pCert)?;
+        sha2::Sha256::digest(std::slice::from_raw_parts((*own).pbCertEncoded, (*own).cbCertEncoded as usize))
+    };
+    hash[..10].try_into().ok()
 }
 
 /// Whether the program lies among the parts of Windows itself, where only its installer writes. Those carry no signature
@@ -221,6 +247,46 @@ fn browsers() -> Vec<String> {
     [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER].into_iter().flat_map(commands).collect()
 }
 
+/// Every process, by its program's name without `.exe`. The console that a program brings along says nothing here: many
+/// apps run a tool with one that nobody sees.
+pub fn processes() -> Vec<super::rules::Process> {
+    let mut out = Vec::new();
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: the entry says its size, and `Owned` closes the snapshot.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map(Owned) else { return Vec::new() };
+        let mut more = Process32FirstW(snapshot.0, &raw mut entry);
+        while more.is_ok() {
+            let length = entry.szExeFile.iter().position(|unit| *unit == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase();
+            let pid = entry.th32ProcessID.cast_signed();
+            out.push((started(pid), super::rules::Process {
+                pid,
+                parent: entry.th32ParentProcessID.cast_signed(),
+                responsible: pid,
+                terminal: 0,
+                age: None,
+                name: Some(name.strip_suffix(".exe").unwrap_or(&name).to_owned()),
+            }));
+            more = Process32NextW(snapshot.0, &raw mut entry);
+        }
+    }
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let starts: HashMap<i32, u64> = out.iter().filter_map(|(start, p)| Some((p.pid, (*start)?))).collect();
+    let read = |(start, mut process): (Option<u64>, super::rules::Process)| {
+        /// Tenths of a microsecond from 1601, where Windows starts to count, to 1970.
+        const TO_1970: u64 = 116_444_736_000_000_000;
+        let since = start.and_then(|start| start.checked_sub(TO_1970)).map(|ticks| Duration::from_micros(ticks / 10));
+        process.age = since.and_then(|since| now.checked_sub(since));
+        // Windows keeps the number of a parent that ended, which another process may have by now. That one is younger.
+        if starts.get(&process.parent).zip(start).is_some_and(|(parent, own)| *parent > own) {
+            process.parent = 0;
+        }
+        process
+    };
+    out.into_iter().map(read).collect()
+}
+
 /// Window classes of programs with a command line inside.
 fn has_console(pid: i32) -> bool {
     const CLASSES: [&str; 6] = ["consolewindowclass", "cascadia_hosting_window_class", "pseudoconsolewindow", "mintty", "virtualconsoleclass", "putty"];
@@ -257,13 +323,22 @@ pub fn identify(pid: i32) -> Option<App> {
     let program = Program::of(pid);
     let made = made_names(&path);
     let package = process.package();
-    let (id, is_identified) = match (&package, &program) {
-        (_, None) => (file.clone(), false),
-        (Some((package, is_trusted)), _) => (package.to_lowercase(), *is_trusted),
+    // Vouched for: a part of Windows, or from the Store, so somebody else than its maker looked at it.
+    let mut team = [0; 10];
+    let (id, is_identified, is_vouched) = match (&package, &program) {
+        (_, None) => (file.clone(), false, false),
+        // A package names its publisher itself. The organization that manages this computer can bring one too, a developer
+        // cannot.
+        (Some((package, origin)), _) => {
+            let is_vouched = [PackageOrigin_Inbox, PackageOrigin_Store].contains(origin);
+            (package.to_lowercase(), is_vouched || *origin == PackageOrigin_LineOfBusiness, is_vouched)
+        }
         (None, Some(program)) => {
             let is_of_windows = windows_folder().is_some_and(|windows| is_of_windows(&program.path, &windows));
             // A signature without a name in it says who made the program, but not which one it is.
-            (made.first().unwrap_or(&file).clone(), is_of_windows || (!made.is_empty() && is_signed(program)))
+            let signer = signer(program);
+            team = signer.unwrap_or_default();
+            (made.first().unwrap_or(&file).clone(), is_of_windows || (!made.is_empty() && signer.is_some()), is_of_windows)
         }
     };
     let title = version_text(&path, "FileDescription");
@@ -274,7 +349,7 @@ pub fn identify(pid: i32) -> Option<App> {
     let name = plain_line(&title.unwrap_or(stem), 60);
     let low = path.to_string_lossy().to_lowercase();
     let is_browser = browsers().iter().any(|command| command.contains(&low));
-    let traits = Traits { is_identified, is_browser, runs_scripts: has_console(pid), is_refused };
+    let traits = Traits { is_identified, is_browser, runs_scripts: has_console(pid), is_refused, is_vouched, team, ..Traits::default() };
     // The same process as at the start of this look.
     (self::started(pid) == Some(started)).then_some(App { pid, started, id, name, traits })
 }
@@ -328,6 +403,39 @@ mod tests {
         drop(other);
         std::fs::rename(&path, path.with_extension("old")).expect("free again");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The test as the app: it starts a shell that waits for input.
+    #[test]
+    fn a_shell_inside_is_seen_and_an_ended_process_is_gone() {
+        use super::super::rules::runs_terminal;
+        let me = std::process::id().cast_signed();
+        assert!(!runs_terminal(me, &processes()), "{:?}", processes().iter().filter(|p| p.parent == me).collect::<Vec<_>>());
+        let mut shell = std::process::Command::new("cmd.exe").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let pid = shell.id().cast_signed();
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !runs_terminal(me, &processes()) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (has_shell, ran) = (runs_terminal(me, &processes()), started(pid).is_some());
+        shell.kill().unwrap();
+        shell.wait().unwrap();
+        // `shell` still holds the ended process open.
+        assert!(has_shell && ran && started(pid).is_none());
+        drop(shell);
+        assert!(!runs_terminal(me, &processes()));
+    }
+
+    /// Windows' own programs carry no signature in the file; one of the runner does, when it is there.
+    #[test]
+    fn a_publisher_is_told_by_the_certificate() {
+        let own = Program::open(&std::env::current_exe().unwrap()).expect("opens");
+        assert_eq!(signer(&own), None, "nobody signed the test");
+        let signed = Path::new("C:\\Program Files\\Git\\cmd\\git.exe");
+        if let Some(program) = Program::open(signed) {
+            let first = signer(&program).expect("signed");
+            assert!(first != [0; 10] && signer(&program) == Some(first));
+        }
     }
 
     /// The program moves away and another file takes its place.

@@ -523,6 +523,10 @@ impl Desktop for WinDesktop {
         win_identity::started(app.pid) == Some(app.started)
     }
 
+    fn runs_terminal(&self, app: &App) -> bool {
+        super::rules::runs_terminal(app.pid, &win_identity::processes())
+    }
+
     fn is_away(&self) -> bool {
         is_locked()
     }

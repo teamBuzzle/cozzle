@@ -289,7 +289,7 @@ pub struct Process {
 
 /// Programs that run commands somebody types or sends.
 const SHELLS: &[&str] =
-    &["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "elvish", "xonsh", "pwsh", "login", "tmux", "screen"];
+    &["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "elvish", "xonsh", "pwsh", "login", "tmux", "screen", "cmd", "powershell", "wsl", "openconsole"];
 
 /// Whether a shell, or anything else in a terminal of its own, runs inside the app. Whoever uses such an app can run
 /// any command, so nothing else that is refused would hold. A list without the app itself says nothing: then it does.
