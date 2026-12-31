@@ -208,13 +208,18 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
         }
     });
     let card = window.downgrade();
-    yes.connect_size_allocate(move |yes, size| {
+    let note_place = move |yes: &gtk::Button| {
         let Some((x, y)) = card.upgrade().and_then(|card| yes.translate_coordinates(&card, 0, 0)) else { return };
+        let size = yes.allocation();
         // GTK counts in larger points on a dense screen.
         let points = |n: i32| f64::from(n * yes.scale_factor());
         let place = Rect { x: points(x), y: points(y), w: points(size.width()), h: points(size.height()) };
         *shown.yes.lock().unwrap_or_else(|e| e.into_inner()) = place;
-    });
+    };
+    // GTK gives the first size before the button has a place in the card. It has one once it is shown.
+    let on_show = note_place.clone();
+    yes.connect_map(on_show);
+    yes.connect_size_allocate(move |yes, _| note_place(yes));
     rows.add(&hint);
     rows.add(&button_row(&[no, yes]));
     window.add(&rows);

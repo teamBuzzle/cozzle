@@ -50,6 +50,26 @@ fn click((x, y): (i32, i32)) {
     assert!(done.unwrap().success());
 }
 
+/// Tells the state of the windows when the test fails.
+struct Tells {
+    x11: X11,
+    cards: RefCell<Vec<Arc<Watched>>>,
+}
+
+impl Drop for Tells {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        for card in &*self.cards.borrow() {
+            let number = card.number.load(Ordering::Relaxed);
+            let yes = card.yes.lock().map(|yes| *yes);
+            eprintln!("card {number:#x}: covered {}, by {:?}, Allow at {yes:?}", self.x11.is_covered(number), self.x11.covering_name(number));
+        }
+        eprintln!("{}", self.x11.tell());
+    }
+}
+
 /// One test: the windows belong to one thread of the process.
 #[test]
 #[ignore = "needs the desktop of scripts/check-computer-linux.sh"]
@@ -62,6 +82,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
         gtk::main();
     });
     crate::i18n::set("en");
+    let tells = Tells { x11: X11::connect().unwrap(), cards: RefCell::default() };
     let ui = LinuxUi::new(true);
     let (stops, stopped) = mpsc::channel();
     let stops = Mutex::new(stops);
@@ -152,12 +173,15 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
 
     // A click counts only where the pointer rested for a while.
     let watched = Arc::new(Watched::new().unwrap());
+    tells.cards.borrow_mut().push(watched.clone());
     let (card, shown) = (watched.clone(), question.clone());
     on_main(move || show_card(&shown, mpsc::channel().0, &card));
     wait_for("the card", || on_card("Allow").is_some() && watched.look());
     let point_at = |(x, y): (i32, i32)| {
         assert!(Command::new("xdotool").args(["mousemove", "--sync", &x.to_string(), &y.to_string()]).status().unwrap().success());
     };
+    // Known from the start: else the first click of the person never counts.
+    assert_ne!(*watched.yes.lock().unwrap(), Rect::default(), "the place of the button");
     point_at((2, 2));
     watched.look();
     assert!(!watched.takes_click(), "the pointer is somewhere else");

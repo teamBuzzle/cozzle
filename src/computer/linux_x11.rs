@@ -233,6 +233,26 @@ impl X11 {
         self.conn.destroy_window(window).unwrap().check().unwrap();
     }
 
+    /// What a failed test needs to know: the windows from the top down with their programs, the keyboard and the pointer.
+    #[cfg(test)]
+    pub fn tell(&self) -> String {
+        const DEEPEST: usize = 4;
+        fn walk(x11: &X11, window: Window, depth: usize, out: &mut String) {
+            let pid = x11.pid_of(x11.client_of(window));
+            let name = pid.and_then(|pid| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()).unwrap_or_default();
+            let (shown, frame) = (x11.is_shown(window), x11.frame(window));
+            out.push_str(&format!("{}{window:#x} {:?} shown {shown:?} {frame:?}\n", "  ".repeat(depth), name.trim_end()));
+            if depth < DEEPEST {
+                x11.children(window).unwrap_or_default().into_iter().rev().for_each(|child| walk(x11, child, depth + 1, out));
+            }
+        }
+        let focus = self.conn.get_input_focus().ok().and_then(|asked| asked.reply().ok()).map(|said| said.focus);
+        let pointer = self.conn.query_pointer(self.root).ok().and_then(|asked| asked.reply().ok()).map(|p| (p.root_x, p.root_y));
+        let mut out = format!("keyboard {focus:#x?}, pointer {pointer:?}, window manager {:#x?}\n", self.manager_window());
+        walk(self, self.root, 0, &mut out);
+        out
+    }
+
     /// Puts a window into another one.
     #[cfg(test)]
     pub fn move_into(&self, window: Window, parent: Window) {
