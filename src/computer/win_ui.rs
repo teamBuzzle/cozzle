@@ -93,6 +93,9 @@ thread_local! {
     static WINDOWS: RefCell<Windows> = RefCell::default();
     /// Who makes the press that runs now.
     static PRESS: Cell<Press> = const { Cell::new(Press::Program) };
+    /// The input message that the thread handles now came from a device. What follows from it, such as the keyboard moving to
+    /// a button, says nothing of its own about that.
+    static IS_DEVICE_INPUT: Cell<bool> = const { Cell::new(false) };
     /// The button on which a device began a press, and how.
     static BEGUN: Cell<Option<(isize, Press)>> = const { Cell::new(None) };
     /// The button that a device gave the keyboard to, and since when no other key was pressed there. None: a program
@@ -122,7 +125,12 @@ fn on_main(job: impl FnOnce() + Send + 'static) {
 fn is_from_device() -> bool {
     let mut source = INPUT_MESSAGE_SOURCE::default();
     // SAFETY: room for the answer.
-    unsafe { GetCurrentInputMessageSource(&raw mut source) }.is_ok() && source.originId == IMO_HARDWARE
+    let is_told = unsafe { GetCurrentInputMessageSource(&raw mut source) }.is_ok();
+    #[cfg(test)]
+    if tests::counts_as_device(&source) {
+        return true;
+    }
+    is_told && source.originId == IMO_HARDWARE
 }
 
 fn covered_text(name: &str) -> String {
@@ -233,9 +241,15 @@ fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<P
                 Row::Buttons(buttons) => {
                     let mut x = pad + inner;
                     let height = scaled(BUTTON_H);
+                    let mut placed = Vec::new();
                     for (title, action) in buttons.into_iter().rev() {
                         let width = text_width(&title, fonts[PLAIN]) + 2 * pad;
                         x -= width;
+                        placed.push((title, action, x, width));
+                        x -= gap;
+                    }
+                    // Made from the left, which is the way that Tab goes: the one that says no comes first.
+                    for (title, action, x, width) in placed.into_iter().rev() {
                         let number = WINDOWS.with_borrow_mut(|w| {
                             w.last = w.last.wrapping_add(1).max(FIRST_BUTTON);
                             w.actions.insert(w.last, action);
@@ -245,7 +259,6 @@ fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<P
                         if let Some(button) = child(w!("BUTTON"), &title, WS_TABSTOP, number, [x, y, width, height], PLAIN) {
                             watch(button, &OLD_BUTTON, button_proc);
                         }
-                        x -= gap;
                     }
                     y += height + gap;
                 }
@@ -308,11 +321,7 @@ unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         WM_KEYDOWN if is_space => begins(Press::Key),
         // The person types, and not for this button.
         WM_KEYDOWN if has_focus() => FOCUS.set(Some((own, Instant::now()))),
-        WM_SETFOCUS => {
-            #[cfg(test)]
-            tests::note_focus();
-            FOCUS.set(is_from_device().then(|| (own, Instant::now())));
-        }
+        WM_SETFOCUS => FOCUS.set(IS_DEVICE_INPUT.get().then(|| (own, Instant::now()))),
         WM_KILLFOCUS => FOCUS.set(None),
         _ => {}
     }
@@ -530,7 +539,6 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
     let Some((window, hint)) = show(rows, CARD_W, 80, true, None) else { return };
     let hint_number = hint.map_or(0, |hint| hint.0 as isize);
     let parts = parts(window, hint_number);
-    // The buttons come last, the one that says yes before the other.
     let title = yes.replace('&', "&&");
     let Some(yes) = parts.iter().find(|part| part.text == title && part.number != window.0 as isize).map(|part| part.frame) else { return close(window) };
     watched.shown.set(Shown { window: window.0 as isize, hint: hint_number, parts, yes }).ok();
@@ -678,12 +686,14 @@ impl WinUi {
             on_main(|| {});
             let mut message = MSG::default();
             while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
+                IS_DEVICE_INPUT.set([WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK].contains(&message.message) && is_from_device());
                 // Tab and the space bar work in the card once the person clicked into it.
                 let root = GetAncestor(message.hwnd, GA_ROOT);
                 if root.is_invalid() || !IsDialogMessageW(root, &raw const message).as_bool() {
                     _ = TranslateMessage(&raw const message);
                     DispatchMessageW(&raw const message);
                 }
+                IS_DEVICE_INPUT.set(false);
             }
         }
         Ok(())

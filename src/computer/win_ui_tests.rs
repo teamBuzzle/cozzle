@@ -7,7 +7,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncr
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomationInvokePattern, UIA_InvokePatternId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-    SendInput, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_TAB,
+    GetFocus, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_TAB,
 };
 
 use windows::Win32::Foundation::COLORREF;
@@ -81,14 +81,12 @@ fn press_keys(keys: &[VIRTUAL_KEY]) {
     send(&inputs);
 }
 
-/// Where Windows says the input came from that gave a button the keyboard, each time.
-static FOCUSED_BY: Mutex<Vec<INPUT_MESSAGE_SOURCE>> = Mutex::new(Vec::new());
+/// The presses of this test stand for those of a person. Windows tells what the test made up from what a device did, so
+/// all but that last difference is tried.
+static IS_PERSON: AtomicBool = AtomicBool::new(false);
 
-pub fn note_focus() {
-    let mut source = INPUT_MESSAGE_SOURCE::default();
-    // SAFETY: room for the answer.
-    unsafe { GetCurrentInputMessageSource(&raw mut source) }.ok();
-    lock(&FOCUSED_BY).push(source);
+pub fn counts_as_device(source: &INPUT_MESSAGE_SOURCE) -> bool {
+    IS_PERSON.load(Ordering::SeqCst) && source.originId == IMO_INJECTED
 }
 
 /// Not a test of its own: a window of another program over a place, above all others.
@@ -179,22 +177,6 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
         }
     });
 
-    // Windows names the source also inside of the click and the key that move the keyboard. Did it not, the space bar of a
-    // person would never count.
-    let is_made_up = |source: &INPUT_MESSAGE_SOURCE| source.originId == IMO_INJECTED;
-    lock(&FOCUSED_BY).clear();
-    on_windows(|w| {
-        // SAFETY: the card of this thread.
-        unsafe { SetFocus(w.card) }.ok();
-    });
-    click(on_card("Allow").unwrap().1);
-    wait_for("the keyboard on the button", || !lock(&FOCUSED_BY).is_empty());
-    assert!(lock(&FOCUSED_BY).iter().all(is_made_up), "{:?}", lock(&FOCUSED_BY));
-    lock(&FOCUSED_BY).clear();
-    press_keys(&[VK_TAB]);
-    wait_for("the keyboard on the next button", || !lock(&FOCUSED_BY).is_empty());
-    assert!(lock(&FOCUSED_BY).iter().all(is_made_up), "{:?}", lock(&FOCUSED_BY));
-
     // Another program changes the card.
     let watched = on_windows(|w| w.watched.clone().unwrap());
     let card = watched.shown.get().unwrap();
@@ -245,6 +227,47 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     click(on_card("Don't Allow").unwrap().1);
     assert_eq!(asked.join().unwrap(), Said::No);
     wait_for("no card", || on_windows(|w| w.card.is_none()));
+
+    // What the person does says yes. First the click, which counts only after the pointer rested there.
+    IS_PERSON.store(true, Ordering::SeqCst);
+    let point = |(x, y): (i32, i32)| {
+        // SAFETY: plain numbers.
+        unsafe { SetCursorPos(x, y) }.unwrap();
+    };
+    let asked = ask();
+    wait_for("the card to click", || on_card("Allow").is_some() && is_covered().is_none());
+    point((1, 1));
+    std::thread::sleep(SETTLES * 2);
+    click(on_card("Allow").unwrap().1);
+    wait_for("the word about the pointer", || on_card(tr("computer.card.pointer")).is_some());
+    assert!(!asked.is_finished(), "the pointer just came");
+    std::thread::sleep(SETTLES * 2);
+    click(on_card("Allow").unwrap().1);
+    assert_eq!(asked.join().unwrap(), Said::Yes, "a click");
+    wait_for("no card after the click", || on_windows(|w| w.card.is_none()));
+
+    // Then the keyboard: a click into the card, Tab to the button, a while there, and the space bar.
+    let asked = ask();
+    wait_for("the card to type in", || on_card("Allow").is_some() && is_covered().is_none());
+    let (_, title) = on_windows(|w| controls(w.card.unwrap()).into_iter().next().map(|(text, _, at)| (text, at))).unwrap();
+    click(title);
+    let has_keyboard = || on_windows(|w| {
+        // SAFETY: takes nothing.
+        let focus = unsafe { GetFocus() }.0 as isize;
+        w.card.and_then(|card| controls(card).into_iter().find(|(_, number, _)| *number == focus)).map(|(text, ..)| text)
+    });
+    press_keys(&[VK_TAB]);
+    wait_for("the keyboard on the button that says no", || has_keyboard().as_deref() == Some("Don't Allow"));
+    press_keys(&[VK_TAB]);
+    wait_for("the keyboard on the button that says yes", || has_keyboard().as_deref() == Some("Allow"));
+    press_keys(&[VK_SPACE]);
+    wait_for("the word about the time", || on_card(tr("computer.set.too_early")).is_some());
+    assert!(!asked.is_finished(), "the keyboard just came");
+    std::thread::sleep(SETTLES * 2);
+    press_keys(&[VK_SPACE]);
+    assert_eq!(asked.join().unwrap(), Said::Yes, "a key");
+    wait_for("no card after the key", || on_windows(|w| w.card.is_none()));
+    IS_PERSON.store(false, Ordering::SeqCst);
 
     let asked = ask();
     wait_for("the next card", || on_card("Allow").is_some());

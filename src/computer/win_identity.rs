@@ -442,9 +442,13 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// The two tests below look at the processes that this one started, so they take turns.
+    static STARTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The test as the app: it starts a shell that waits for input.
     #[test]
     fn a_shell_inside_is_seen_and_an_ended_process_is_gone() {
+        let _turn = STARTS.lock().unwrap_or_else(|e| e.into_inner());
         use super::super::rules::runs_terminal;
         let me = std::process::id().cast_signed();
         assert!(!runs_terminal(me, &processes()), "{:?}", processes().iter().filter(|p| p.parent == me).collect::<Vec<_>>());
@@ -467,6 +471,7 @@ mod tests {
     #[test]
     fn a_terminal_inside_is_told_from_the_console_of_a_tool() {
         use std::os::windows::process::CommandExt as _;
+        let _turn = STARTS.lock().unwrap_or_else(|e| e.into_inner());
         let me = std::process::id().cast_signed();
         assert!(command_line(me).is_some_and(|line| line.contains("cozzle")), "{:?}", command_line(me));
         let quiet = |command: &mut std::process::Command| command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).creation_flags(0x0800_0000).spawn().unwrap();
