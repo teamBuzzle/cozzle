@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: git-cliff
       - id: next
@@ -179,7 +179,6 @@ jobs:
         run: |
           app=dist/cozzle.app
           dmg="dist/cozzle-$TAG-macos-universal.dmg"
-          bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")
           notarized=false
           # Zips that are the same bytes for the same app: sorted entries, no extra fields (owner, extra
           # timestamps), and every file dated at the commit time in UTC, so a rebuild can be compared.
@@ -211,15 +210,8 @@ jobs:
             # shellcheck disable=SC2046
             security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           }
-          # 안쪽 실행 파일부터 서명하고, 앱의 서명 식별자는 번들 id로 고정한다(권한이 이 식별자에 붙는다).
-          # 하드닝 런타임은 공증할 때만 필요하므로 켜지 않는다(ad-hoc 서명과 같은 동작).
-          sign_plain() {
-            for helper in "$1/Contents/Frameworks/"*.app; do
-              [ ! -d "$helper" ] || codesign --force --timestamp=none --sign "$identity" "$helper"
-            done
-            codesign --force --timestamp=none --sign "$identity" -i "$bundle_id.cli" --entitlements assets/macos/cozzle.entitlements "$1/Contents/MacOS/cozzle-cli"
-            codesign --force --timestamp=none --sign "$identity" -i "$bundle_id" --entitlements assets/macos/cozzle.entitlements "$1"
-          }
+          # The same signing as a development app: every part with the bundle id and the hardened runtime.
+          sign_plain() { scripts/bundle-dev.sh sign "$1" "$identity" --timestamp=none; }
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ]; then
             resign=true
             identity=-
@@ -278,6 +270,7 @@ jobs:
             # The helpers of the optional engine would need JIT entitlements here, and a notarized app
             # cannot take the engine in later, so such a release goes without them.
             rm -rf "$app/Contents/Frameworks"
+            scripts/bundle-dev.sh sign-helpers "$app" "$identity" --timestamp
             sign --entitlements assets/macos/cozzle.entitlements "$app/Contents/MacOS/cozzle-cli"
             sign --entitlements "$app_entitlements" "$app"
             codesign --verify --strict --verbose=2 "$app"
@@ -311,9 +304,9 @@ jobs:
             rm -rf "$RUNNER_TEMP/thin-$arch"
             mkdir -p "$RUNNER_TEMP/thin-$arch"
             ditto "$app" "$thin"
-            for exe in cozzle cozzle-cli; do
-              lipo "$thin/Contents/MacOS/$exe" -thin "$arch" -output "$thin/Contents/MacOS/$exe.thin"
-              mv "$thin/Contents/MacOS/$exe.thin" "$thin/Contents/MacOS/$exe"
+            for exe in "$thin/Contents/MacOS/cozzle" "$thin/Contents/MacOS/cozzle-cli" "$thin/Contents/Helpers/"*.app/Contents/MacOS/cozzle-computer; do
+              lipo "$exe" -thin "$arch" -output "$exe.thin"
+              mv "$exe.thin" "$exe"
             done
             # The helpers of the optional engine are for Apple silicon only.
             if [ "$arch" = x86_64 ] && [ "$resign" = true ]; then rm -rf "$thin/Contents/Frameworks"; fi
@@ -461,7 +454,7 @@ jobs:
         with:
           ref: ${{ inputs.trial && github.sha || needs.version.outputs.tag }}
           persist-credentials: false
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny
       - name: cargo deny
@@ -496,7 +489,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.tag }}
           fetch-depth: 0
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: git-cliff,cargo-cyclonedx@0.5.10
       # 올라온 모든 작업의 파일을 한 폴더에 받는다(실패한 작업의 파일은 없다).

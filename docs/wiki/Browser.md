@@ -249,6 +249,7 @@ User scripts run on every row of this table.
 ## Developer tools
 
 - Web inspector: open it with `cozzle browser devtools`.
+- Agents read a page as Markdown with `cozzle browser markdown`, find text in it, take out its tables and links, and see what changed since their last look, in the system web view and in Chromium. See [Read a page](Cozzle-CLI.md#read-a-page).
 - Agents inspect the page with `cozzle browser console` (console output and JS errors, latest 500), `network` (fetch and XHR, latest 300), `storage`, `cookies`, `perf` and `eval`. See [cozzle CLI](Cozzle-CLI.md#developer-tools).
 
 ## Page tools (WebMCP)

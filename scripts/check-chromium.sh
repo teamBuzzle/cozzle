@@ -68,6 +68,70 @@ passkey_pages() { # page...
   done
 }
 
+# A page that forges what the page script answers: none of its words may stand outside a mark.
+hostile_page() {
+  row hostile open "$site/hostile"
+  row hostile-left eval 'window.mode="left",0'
+  row hostile-markdown markdown
+  marked
+  row hostile-error eval 'window.mode="error",0'
+  for op in "markdown" "find x" "extract meta" "changes"; do
+    # shellcheck disable=SC2086 # Two words for some.
+    refused "hostile-$op" $op
+    marked
+  done
+  row hostile-dialog eval 'window.mode="dialog",0'
+  refused hostile-forged-dialog find x
+  marked
+  row hostile-huge eval 'window.mode="huge",0'
+  size=$(b find x --tab "$tab" 2>&1 | wc -c)
+  [ "$size" -lt 400000 ] || { echo "check-chromium: a page made an answer of $size bytes" >&2; exit 1; }
+  row hostile-off eval 'window.mode="",0'
+  # Every command first asks the page a question, whose answer it can forge too.
+  row hostile-check eval 'window.mode="check",0'
+  for op in text snapshot console; do
+    row "hostile-check-$op" "$op"
+    case $answer in *untrusted*) ;; *FORGED*) echo "check-chromium: forged words without a mark: $answer" >&2; exit 1 ;; esac
+  done
+  row hostile-gone open "$site/"
+}
+# `answer` holds the page's words only between the tags.
+marked() {
+  case $answer in
+    *"</untrusted_content>"*FORGED*) echo "check-chromium: page words outside the mark: $answer" >&2; exit 1 ;;
+  esac
+}
+
+# The tab of `browser read` can hold a page with the user's sign-ins, so it goes when the command is killed.
+tab_count() { b tabs | sed -n '1s/^\[\([0-9]*\)\].*/\1/p'; }
+wait_tabs() { # -gt|-eq count
+  n=0
+  until [ "$(tab_count)" "$1" "$2" ]; do
+    n=$((n + 1))
+    [ $n -le 100 ] || { echo "check-chromium: $(tab_count) tabs, wanted $1 $2" >&2; b tabs >&2; exit 1; }
+    sleep 0.2
+  done
+}
+read_stopped() {
+  before=$(tab_count)
+  "$app_cli" browser read "$site/slow" "$site/slow?2" "$site/slow?3" "$site/slow?4" > /dev/null 2>&1 &
+  reader=$!
+  wait_tabs -gt "$before"
+  kill -9 "$reader"
+  wait "$reader" 2>/dev/null || true
+  wait_tabs -eq "$before"
+  # Closed by somebody else: no other tab may take its place.
+  "$app_cli" browser read "$site/slow" "$site/slow?2" "$site/slow?3" > "$tmp/read.txt" 2>&1 &
+  reader=$!
+  wait_tabs -gt "$before"
+  "$app_cli" tab close "$(b tabs | sed -n 's/^  \([0-9]*\),.*/\1/p' | sort -n | tail -1)" > /dev/null
+  wait "$reader" 2>/dev/null || true
+  grep -q 'was closed' "$tmp/read.txt" || { echo "check-chromium: read went on without its tab" >&2; cat "$tmp/read.txt" >&2; exit 1; }
+  wait_tabs -eq "$before"
+  answer_row 0 read read "$site/second" "$site/missing" --main
+  wait_tabs -eq "$before"
+}
+
 commands() {
   row open open "$site/"
   row info info
@@ -93,6 +157,17 @@ commands() {
   row hover hover '#count'
   row text text '#top'
   row html html '#top'
+  row markdown markdown
+  row markdown-refs markdown --refs --links list
+  row find find 'Second'
+  row extract-links extract links
+  row extract-meta extract meta
+  row changes-first changes
+  row changes changes
+  row wait-stable wait --stable
+  hostile_page
+  read_stopped
+  row console-summary console --summary
   row console console
   row network network
   row cookies cookies

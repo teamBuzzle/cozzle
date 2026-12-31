@@ -34,7 +34,7 @@ sources:
 
 cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요.
 
-오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 열어요. 왼쪽에 **일반**, **에이전트**, **터미널**, **브라우저**, **언어 서버**, **확장**, **단축키**, **권한** 분류가 있어요. 오른쪽 패널이 좁으면 아이콘만 보여요. 마우스를 올리면 이름이 나와요. 바꾸는 즉시 저장돼요.[^app] 단축키·확장·언어 서버 설정은 모든 프로젝트에 적용돼요.
+오른쪽 패널 위의 톱니 버튼이나 `⌘,`(macOS 밖 `Ctrl+Shift+,`)로 열어요. 왼쪽에 **일반**, **에이전트**, **터미널**, **브라우저**, **언어 서버**, **확장**, **단축키**, **권한** 분류가 있어요. 오른쪽 패널이 좁으면 아이콘만 보여요. 마우스를 올리면 이름이 나와요. 바꾸는 즉시 저장돼요.[^app] 단축키·확장·언어 서버 설정은 모든 프로젝트에 적용돼요. **권한**에는 [컴퓨터 제어](Computer-Use-ko.md)도 있어요. 이 값은 macOS가 보관해요. 그래서 `settings.json`에 없어요. 명령으로도 바꿀 수 없어요.
 
 - 맨 위 **설정 찾기**에 입력하면 모든 분류에서 맞는 설정을 모아 보여 줘요. 이름과 `terminalFontSize` 같은 `settings.json` 키로 찾아요. 설정에 포커스가 있을 때 `⌘F`를 누르면 찾기 칸으로 가요.
 - 잘 바꾸지 않는 설정은 분류 끝 **고급** 아래 접혀 있어요. 누르면 펼쳐져요.
@@ -103,6 +103,7 @@ cozzle 설정 항목과 기본값, 설정 파일을 정리한 레퍼런스예요
 | 에이전트 규칙 | 비어 있음 | cozzle이 시작하는 모든 에이전트에 넣는 규칙: **모든 워크스페이스**, 그 뒤에 **이 워크스페이스**. 바꾸면 다음에 시작하는 에이전트부터 받아요. 사용자 파일에만 저장돼요. 키 `agentRules`, `workspaceAgentRules`. [AI 에이전트](AI-Agents-ko.md#모든-에이전트에-규칙-주기) |
 | 권한 확인 없이 실행 | 꺼짐 | cozzle 터미널에서 직접 입력한 Claude Code·Codex를 권한 확인 없이 돌려요. 열린 터미널에서도 다음 실행부터 적용. [AI 에이전트](AI-Agents-ko.md#권한-확인-없이-실행) |
 | 권한 확인 없이 도는 에이전트는 바로 허용 | 켜짐 | 에이전트가 권한 확인 없이 도는 동안 파일·Git·PR 요청을 카드 없이 허용해요. 그래도 Claude Code가 묻는 요청도 대부분 허용해요. 허용한 것은 알림에 남겨요. [AI 에이전트](AI-Agents-ko.md#그-모드에서는-cozzle-카드-건너뛰기) |
+| 이 에이전트가 작업 폴더 안을 삭제할 때 | 더 많은 명령 허용 | 권한 확인 없이 도는 에이전트가 카드 없이 지울 수 있는 범위: **항상 묻기**, **단순한 rm·rmdir만 허용**, **더 많은 명령 허용**. 아직 Git에 없는 파일은 되돌릴 수 없어요. 명령에 다른 곳의 삭제가 보이면 물어요. 키 `bypassRemovals`(`"ask"`, `"basic"`, `"wider"`). 모든 프로젝트에서만. 파일에 더 넓은 단계를 적어도 여기서 고르거나 `cozzle settings set` 요청을 카드에서 허용하기 전에는 적용하지 않아요. [AI 에이전트](AI-Agents-ko.md#작업-폴더-안-삭제) |
 | Codex 스킬 | — | **설치**·**업데이트**를 누르면 cozzle 안내 스킬을 `~/.codex/skills/cozzle`에 넣어요. cozzle이 만든 폴더만 고쳐요. [AI 에이전트](AI-Agents-ko.md#자동으로-붙는-것) |
 | Gemini CLI 확장 | — | **설치**·**업데이트**·**제거**로 `~/.gemini/extensions/cozzle`의 cozzle 안내를 다뤄요. cozzle이 만든 폴더만 고쳐요. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |
 | 에이전트 | — | cozzle이 알아보는 에이전트마다 지원하는 것(상태, 알림, 이어 열기, cozzle 안내, 확인 생략)과 설치 여부. [AI 에이전트](AI-Agents-ko.md#다른-터미널-에이전트) |
@@ -257,6 +258,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 더할 �
   "terminalShell": null,
   "bypassPermissions": false,
   "bypassAutoAllow": true,
+  "bypassRemovals": "wider",
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",
@@ -288,6 +290,7 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 더할 �
 | `~/.config/cozzle/browser-session-cookies.plist` 또는 `.sealed` | 브라우저 세션 쿠키(macOS는 권한 600, Windows·Linux는 암호화) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
+| `~/.config/cozzle/computer-use.json` | [컴퓨터 제어](Computer-Use-ko.md)에서 마지막으로 고른 값. macOS가 허락한 것을 낮추기만 해요 |
 | `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | cozzle 터미널용 `cozzle` 명령 링크 |
 

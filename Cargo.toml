@@ -181,7 +181,7 @@ security-framework = "3.7"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSGraphics", "NSResponder", "NSTextField", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAlert", "NSApplication", "NSBezierPath", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSGraphics", "NSMenu", "NSMenuItem", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextField", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSLocale", "NSObject", "NSSet", "NSString", "NSURL", "NSURLRequest", "NSUserNotification"] }
 # 번들로 돌 때 운영체제 알림 센터에 알림을 띄운다.
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

@@ -61,7 +61,7 @@ pub(crate) fn one_line(text: &str, max: usize) -> String {
 }
 
 /// Unicode format characters (category Cf) that can hide or reorder text.
-fn is_format_char(c: char) -> bool {
+pub(crate) fn is_format_char(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

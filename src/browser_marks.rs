@@ -282,9 +282,7 @@ impl Browser {
 
     /// The marks of agent `by` that the user removed. Told once.
     pub fn take_removed_marks(&mut self, by: Option<usize>) -> Vec<Value> {
-        let (told, kept) = std::mem::take(&mut self.page_marks.removed).into_iter().partition(|r| r.by == by);
-        self.page_marks.removed = kept;
-        let told: Vec<Removed> = told;
+        let told = take_told(&mut self.page_marks.removed, by);
         told.into_iter().map(|r| json!({ "mark": r.mark, "label": r.label })).collect()
     }
 
@@ -515,8 +513,29 @@ fn remove_label(name: &str) -> String {
     format!("{}: {name}", tr("marks.remove"))
 }
 
+/// Takes out what tab `by` drew. A command that did not prove its tab has none and is told nothing, also not about
+/// marks whose tab is not known any more.
+fn take_told(removed: &mut Vec<Removed>, by: Option<usize>) -> Vec<Removed> {
+    let (told, kept) = std::mem::take(removed).into_iter().partition(|r| by.is_some() && r.by == by);
+    *removed = kept;
+    told
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn removed_marks_are_told_once_and_only_to_the_tab_that_drew_them() {
+        use super::{Removed, take_told};
+        let mark = |by, mark| Removed { by, mark, label: "here".into() };
+        let mut removed = vec![mark(Some(1), 1), mark(Some(2), 2), mark(None, 3), mark(Some(1), 4)];
+        let mut told = |by| take_told(&mut removed, by).iter().map(|r| r.mark).collect::<Vec<_>>();
+        assert_eq!(told(None), [0; 0], "no proven tab");
+        assert_eq!(told(Some(3)), [0; 0], "another tab");
+        assert_eq!(told(Some(1)), [1, 4]);
+        assert_eq!(told(Some(1)), [0; 0], "once");
+        assert_eq!(removed.iter().map(|r| r.mark).collect::<Vec<_>>(), [2, 3], "the others wait for their tab");
+    }
+
     use super::{Area, PageMarks, card_place, for_page, json, marks, places};
 
     #[test]

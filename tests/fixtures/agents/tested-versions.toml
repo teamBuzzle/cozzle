@@ -38,8 +38,8 @@ changelog = "https://github.com/sst/opencode/releases"
 [amp]
 registry = "npm"
 package = "@sourcegraph/amp"
-version = "0.0.1797998449-g2bdac0"
-checked = 2026-12-23
+version = "0.0.1798632045-gdea413"
+checked = 2026-12-30
 every_days = 7
 changelog = "https://ampcode.com/news"
 
@@ -58,7 +58,7 @@ changelog = "https://github.com/github/copilot-cli/releases"
 [qwen]
 registry = "npm"
 package = "@qwen-code/qwen-code"
-version = "0.32.0"
+version = "0.35.0"
 changelog = "https://github.com/QwenLM/qwen-code/releases"
 
 [goose]

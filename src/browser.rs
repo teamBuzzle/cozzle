@@ -626,7 +626,7 @@ pub fn downloads_json() -> serde_json::Value {
             .rev()
             .map(|d| {
                 serde_json::json!({
-                    "url": d.url.chars().take(200).collect::<String>(),
+                    "url": crate::app::one_line(&d.url, 200),
                     "path": d.path.display().to_string(),
                     "state": match d.ok { None => "downloading", Some(true) => "done", Some(false) => "failed" },
                 })
@@ -1245,8 +1245,7 @@ impl Links {
             // took the keyboard from the user's pane whenever an agent opened a tab.
             .with_focused(false)
             .with_initialization_script(
-                include_str!("browser_runtime.js")
-                    .replace("__SECRET_FIELD__", include_str!("secret_field.js")),
+                crate::page_reader::runtime(),
             )
             // 패스키 문지기는 iframe에도 넣는다. 에이전트가 프레임을 빌려 건너뛰지 못하게.
             .with_initialization_script_for_main_only(
@@ -7373,6 +7372,7 @@ mod tests {
         assert!(js.contains("if (a.mode !== \"probe\" && window.__cozzleScripted)"));
         for op in [
             "eval", "html", "storage", "console", "network", "tools", "call", "screenshot",
+            "markdown", "find", "extract", "changes",
             "some-new-command",
         ] {
             assert!(super::allowed_after_fill(op, &[]).is_err(), "{op}");
@@ -8081,7 +8081,8 @@ mod tests {
         assert_eq!(list[0]["state"], "downloading");
         assert_eq!(list[28]["state"], "done");
         assert_eq!(list[29]["state"], "failed");
-        assert_eq!(list[29]["url"].as_str().unwrap().chars().count(), 200);
+        let long = list[29]["url"].as_str().unwrap();
+        assert!(long.ends_with('…') && long.chars().count() == 201, "{long}");
         assert_eq!(list[0]["path"], std::path::Path::new("/dl/2").display().to_string());
     }
 

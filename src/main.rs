@@ -67,6 +67,11 @@ mod cef_runtime;
 mod cef_store;
 mod chromium_engine;
 mod code_editor;
+// cozzle passes commands on; the helper app (`src/bin/cozzle-computer.rs`) uses the rest.
+#[allow(dead_code)]
+mod computer;
+mod computer_mode;
+mod computer_link;
 mod dap;
 mod editor_agent;
 mod conflicts;
@@ -108,6 +113,7 @@ mod logins_view;
 mod linked_pages;
 mod lsp;
 mod marks;
+mod marks_rules;
 mod media;
 mod media_edit;
 mod media_edit_heif;
@@ -122,6 +128,7 @@ mod menu;
 mod menubar;
 mod motion;
 mod notify;
+mod page_reader;
 mod page_shot;
 mod pane_tree;
 mod permissions;

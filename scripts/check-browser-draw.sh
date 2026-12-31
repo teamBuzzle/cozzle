@@ -20,7 +20,7 @@ server=$!
 
 echo "cd \"$tmp/out\"; port=$port" > "$tmp/run.sh"
 cat >> "$tmp/run.sh" <<'RUN'
-js() { cozzle browser eval "$1" 2>&1; }
+js() { cozzle browser eval "$1" 2>/dev/null; }
 # 이름, 확인식, draw 인자: 지우고 그린 뒤 차이를 적는다.
 check() {
   name=$1 expr=$2
@@ -89,12 +89,12 @@ sleep 0.3
 layer='!!document.querySelector("#__cozzle_draw text")'
 {
   echo "drawn $(grep -E -o '^"?shown"?: *[a-z]+' hidden-draw.txt | grep -o '[a-z]*$')"
-  echo "hidden-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>&1)"
-  echo "seen-label $(cozzle browser eval '[...document.querySelectorAll("#__cozzle_layer text")].some((t) => t.textContent === "hidden-tab")' --tab "$seen" 2>&1)"
+  echo "hidden-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>/dev/null)"
+  echo "seen-label $(cozzle browser eval '[...document.querySelectorAll("#__cozzle_layer text")].some((t) => t.textContent === "hidden-tab")' --tab "$seen" 2>/dev/null)"
 } > hidden.txt
 cozzle browser info --tab "$hidden" --focus > /dev/null 2>&1
 frame
-echo "shown-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>&1)" >> hidden.txt
+echo "shown-layer $(cozzle browser eval "$layer" --tab "$hidden" 2>/dev/null)" >> hidden.txt
 touch done
 RUN
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.

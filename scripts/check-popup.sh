@@ -120,7 +120,7 @@ until_state() {
 # until_js <tab> <script> <answer> <what>
 until_js() {
   n=0
-  until [ "$(cli browser eval "$2" --tab "$1" 2>&1)" = "$3" ]; do
+  until [ "$(cli browser eval "$2" --tab "$1" 2>/dev/null)" = "$3" ]; do
     n=$((n + 1))
     [ $n -le 60 ] || fail "$4: $(cli browser eval "$2" --tab "$1" 2>&1)"
     sleep 0.5
@@ -380,7 +380,7 @@ cli browser eval 'w.location = "http://127.0.0.1:1/bank"; 1' --tab "$page" > /de
 sleep 2
 dump
 header=$(jq -r "$defs page($popup).header" "$tmp/out/state.json")
-is_old=$(cli browser eval 'document.getElementById("made") !== null' --tab "$popup" 2>&1)
+is_old=$(cli browser eval 'document.getElementById("made") !== null' --tab "$popup" 2>/dev/null)
 case "$header $is_old" in
   "about:blank true" | "http://127.0.0.1:1"*" false") ok "e: a failed address does not stand over it ($header)" ;;
   *) fail "header $header, text of the page before: $is_old" ;;

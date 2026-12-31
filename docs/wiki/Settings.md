@@ -34,7 +34,7 @@ English | [한국어](Settings-ko.md)
 
 This reference lists every cozzle setting, its default value, and the settings file.
 
-Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). The categories are on the left: **General**, **Agent**, **Terminal**, **Browser**, **Language Servers**, **Extensions**, **Shortcuts** and **Permissions**. In a narrow right panel the list shows only icons; point at one to see its name. Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects.
+Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). The categories are on the left: **General**, **Agent**, **Terminal**, **Browser**, **Language Servers**, **Extensions**, **Shortcuts** and **Permissions**. In a narrow right panel the list shows only icons; point at one to see its name. Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects. **Permissions** also has [Computer use](Computer-Use.md). macOS keeps that value, so it isn't in `settings.json`, and no command can change it.
 
 - **Search settings** at the top lists matching settings from every category. It matches the name and the `settings.json` key, such as `terminalFontSize`. Press `⌘F` while Settings has focus to jump to it.
 - Settings you rarely change are under **Advanced** at the end of a category. Click it to show them.
@@ -101,6 +101,7 @@ Agents read and change settings with `cozzle settings`. A change that weakens a 
 |---|---|---|
 | Run without permission prompts | Off | Runs Claude Code and Codex typed in cozzle terminals without permission prompts. Applies from the next start, also in open terminals. See [AI agents](AI-Agents.md#skip-permission-prompts) |
 | Allow agents without permission prompts at once | On | While an agent runs without permission prompts, cozzle allows its file, Git and pull request requests without a card, and most requests Claude Code itself still raises. Notifications lists them. See [AI agents](AI-Agents.md#skip-cozzles-cards-in-that-mode) |
+| Their deletions inside the working folder | Allow more commands | What an agent without permission prompts may delete there without a card: **Always ask**, **Allow plain rm and rmdir** or **Allow more commands**. Files that aren't in Git yet are gone for good. When cozzle sees a deletion elsewhere in a command, it asks. Key `bypassRemovals` (`"ask"`, `"basic"`, `"wider"`). All projects only; a wider step written into the file has no effect until you choose it here or allow `cozzle settings set` on the request card. See [AI agents](AI-Agents.md#removals-in-the-working-folder) |
 | Codex skill | — | **Install** or **Update** puts the cozzle guide skill in `~/.codex/skills/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#what-cozzle-adds) |
 | Gemini CLI extension | — | **Install**, **Update** or **Remove** the cozzle note in `~/.gemini/extensions/cozzle`. Only a folder cozzle created is changed. See [AI agents](AI-Agents.md#other-terminal-agents) |
 | Agents | — | Each agent cozzle recognizes, what it supports for it (Status, Notifications, Resume, cozzle guide, Skip prompts) and whether it is installed. See [AI agents](AI-Agents.md#other-terminal-agents) |
@@ -253,6 +254,7 @@ User settings are in `~/.config/cozzle/settings.json` (`%USERPROFILE%\.config\co
   "terminalShell": null,
   "bypassPermissions": false,
   "bypassAutoAllow": true,
+  "bypassRemovals": "wider",
   "keepAwake": true,
   "systemNotifications": true,
   "language": "system",
@@ -284,6 +286,7 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.config/cozzle/browser-session-cookies.plist` or `.sealed` | Browser session cookies (macOS: mode 600; Windows and Linux: encrypted) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
+| `~/.config/cozzle/computer-use.json` | The value you last chose for [computer use](Computer-Use.md). It can only lower what macOS allows |
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 

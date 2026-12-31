@@ -12,7 +12,7 @@ use crate::notify;
 use crate::theme;
 
 /// 시스템 설정 > 개인정보 보호 및 보안의 각 칸.
-const PRIVACY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
+pub(crate) const PRIVACY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_";
 const NOTIFICATIONS: &str = "x-apple.systempreferences:com.apple.preference.notifications";
 
 /// 한 권한의 상태. `None`은 macOS가 알려 주지 않아 모른다.
@@ -119,7 +119,7 @@ fn capture_action(id: &'static str, camera: bool, url: String) -> Option<Statefu
     }
 }
 
-fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
+pub(crate) fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex_shrink_0()
@@ -175,12 +175,12 @@ fn copy_command_button(id: &'static str, primary: bool) -> Stateful<Div> {
     })
 }
 
-fn settings_button(id: &'static str, url: String) -> Stateful<Div> {
+pub(crate) fn settings_button(id: &'static str, url: String) -> Stateful<Div> {
     button(id, tr("perm.open_settings")).on_click(move |_, _, cx| cx.open_url(&url))
 }
 
 /// 한 줄: 이름·상태·설명, 오른쪽 버튼.
-fn row(
+pub(crate) fn row(
     title: &'static str,
     state: Option<(&'static str, Rgba)>,
     detail: &'static str,

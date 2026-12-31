@@ -372,10 +372,22 @@ fn mark_question(args: &Args) -> Result<Option<Question>, String> {
         Some(_) if label.is_some() || has_text => {
             Err("a mark with --ask takes no other text: the question is its text".into())
         }
-        Some(text) => Question::parse(text, choices).map(Some),
+        Some(text) => Question::parse(text, choices, "cozzle browser ask").map(Some),
         None if choices.is_some() => Err("--choices needs --ask \"<question>\"".into()),
         None => Ok(None),
     }
+}
+
+/// What the agent gets for the page's answer to a drawing. `note` sees it whole, with the path that finds the element
+/// again after a reload; only then its texts are cut. The number is the app's.
+fn drawn_answer(answer: Value, mark: u64, note: impl FnOnce(&Value)) -> Value {
+    note(&answer);
+    let mut answer = crate::page_reader::older("draw", answer);
+    if let Some(answer) = answer.as_object_mut() {
+        answer.remove("at");
+        answer.insert("mark".into(), json!(mark));
+    }
+    answer
 }
 
 /// `cozzle browser draw`, and what its agent hears of the marks the user removed.
@@ -400,7 +412,9 @@ impl CozzleApp {
         if spec["shape"] == "clear" {
             return match browser.update(cx, |b, cx| b.clear_marks(spec["mark"].as_u64(), cx)) {
                 Ok(answer) => {
-                    self.answer_then(browser, answer, timeout, 0, reply, cx, |result, _, _| result);
+                    self.answer_then(browser, answer, timeout, 0, reply, cx, |result, _, _| {
+                        result.map(|answer| crate::page_reader::older("draw", answer))
+                    });
                     Answer::Later
                 }
                 Err(error) => Answer::Now(Err(error)),
@@ -418,16 +432,13 @@ impl CozzleApp {
             // The tab keeps what the page drew, to draw it again after a reload or restart.
             let page = browser.clone();
             self.answer_then(browser, drawn, timeout, 0, reply, cx, move |result, _, cx| {
-                let mut answer = result?;
+                let answer = result?;
                 if is_interruption(&answer) {
                     return Ok(answer);
                 }
-                page.update(cx, |b, cx| b.note_drawing(&spec, &answer, proved, cx));
-                if let Some(answer) = answer.as_object_mut() {
-                    answer.remove("at");
-                    answer.insert("mark".into(), json!(mark));
-                }
-                Ok(answer)
+                Ok(drawn_answer(answer, mark, |answer| {
+                    page.update(cx, |b, cx| b.note_drawing(&spec, answer, proved, cx));
+                }))
             });
             return Answer::Later;
         };
@@ -528,7 +539,7 @@ impl CozzleApp {
         result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        if !takes_removed_marks(op, &result) {
+        if by.is_none() || !takes_removed_marks(op, &result) {
             return result;
         }
         let pages = self.pages_with_marks_of(by, cx);
@@ -544,7 +555,7 @@ impl CozzleApp {
         reply: Reply,
         cx: &mut Context<Self>,
     ) -> Reply {
-        if self.pages_with_marks_of(by, cx).is_empty() {
+        if by.is_none() || self.pages_with_marks_of(by, cx).is_empty() {
             return reply;
         }
         let (through, answer) = smol::channel::bounded(1);
@@ -713,6 +724,18 @@ mod tests {
     }
 
     /// A page's own value stays as it is, and the note then waits for the next answer.
+    #[test]
+    fn a_drawing_is_noted_before_its_answer_is_cut() {
+        use super::{drawn_answer, json};
+        let path = "#main > ".repeat(200);
+        let page = json!({ "ok": true, "selector": path, "at": { "x": 1 }, "mark": 99 });
+        let mut noted = json!(null);
+        let answer = drawn_answer(page.clone(), 4, |whole| noted = whole.clone());
+        assert_eq!(noted, page, "the tab keeps the whole path");
+        assert!(answer["selector"].as_str().unwrap().chars().count() <= 301);
+        assert_eq!((&answer["mark"], answer.get("at")), (&json!(4), None), "the number is the app's");
+    }
+
     #[test]
     fn removed_marks_go_into_answers_that_have_room() {
         use super::{Value, add_removed_marks, json, takes_removed_marks};

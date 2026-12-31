@@ -73,6 +73,7 @@ dmg로 설치하려면:
 **에이전트**
 - [AI 에이전트](AI-Agents-ko.md): Claude Code·Codex 연동, 서브에이전트, 권한
 - [컨테이너 안의 에이전트](Agent-Containers-ko.md): 워크스페이스만 보이는 docker·podman 컨테이너에서 에이전트 실행
+- [컴퓨터 제어](Computer-Use-ko.md): 에이전트에게 다른 앱 맡기기(기본은 꺼짐)
 - [cozzle 명령](Cozzle-CLI-ko.md): `cozzle` 명령 레퍼런스
 
 **참고**

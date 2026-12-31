@@ -6,7 +6,8 @@
 //!
 //! - the caller is a direct child of that one ssh process. The app knows the process because it started
 //!   it, and compares the kernel's peer pid, parent pid and start time; a token alone opens nothing,
-//!   and no other process (such as the terminal host) is asked which one it is;
+//!   and no other process (such as the terminal host) is asked which one it is. That `cozzle-cli` is the
+//!   caller is not enough either: anybody can start it, on macOS also with a library of their own inside;
 //! - that ssh runs without any config file (`-F none`), with options the app chose, so nothing in a
 //!   config can start another child (`ProxyCommand`, `Match exec`, `LocalCommand`) that asks in its
 //!   place, or point the host elsewhere (`HostName`, `HostKeyAlias`), and with `/bin/sh` as the shell

@@ -157,6 +157,8 @@ pub struct Settings {
     /// Allows at once cozzle's requests an agent could carry out from its own shell anyway, while that agent
     /// runs without permission prompts (`approval::Approval::shell`).
     pub bypass_auto_allow: bool,
+    /// What the file says. `removals_in_use` says what applies. User file only.
+    pub bypass_removals: Removals,
     /// 에이전트가 돌고 있는 동안 화면이 꺼지거나 잠자지 않게 한다.
     pub keep_awake: bool,
     /// 터미널을 앱과 따로 도는 호스트에 띄워 앱을 다시 켜도(업데이트·충돌) 셸과 프로그램이 살아 있게 한다. 화면에 없는 설정.
@@ -324,6 +326,73 @@ impl SearchEngine {
             SearchEngine::Uol => "https://busca.uol.com.br/result.html?term=",
         }
     }
+}
+
+/// Which removals in the working folder pass without a card while Claude Code runs without permission prompts
+/// (`removal::stays_inside`), strictest first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Removals {
+    /// None.
+    Ask,
+    /// `rm` and `rmdir` in one plain form.
+    Basic,
+    /// Also `find -delete`, `git clean`, `unlink`, checks and variables before the removal, and Windows.
+    #[default]
+    Wider,
+}
+
+#[allow(dead_code)] // cozzle-cli uses only part of it
+impl Removals {
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Basic, Self::Wider];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Basic => "basic",
+            Self::Wider => "wider",
+        }
+    }
+
+    pub fn parse(value: &Value) -> Option<Self> {
+        Self::ALL.into_iter().find(|step| value == step.name())
+    }
+}
+
+/// The file beside the settings file with the step for removals the user last chose in the app. A wider one that
+/// somebody wrote into the settings file does not count (`Settings::removals_in_use`). Whoever may write both files
+/// can still change it: this keeps an edit of the settings from doing so on its own.
+fn removals_file(settings: &Path) -> PathBuf {
+    settings.with_file_name("removals.approved")
+}
+
+/// The step in `file`, the default without the file, and the strictest when it cannot be read.
+fn approved_removals(file: &Path) -> Removals {
+    match fs::read_to_string(file) {
+        Ok(text) => Removals::parse(&Value::from(text.trim())).unwrap_or(Removals::Ask),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Removals::default(),
+        Err(_) => Removals::Ask,
+    }
+}
+
+/// The user chose `step`, in Settings or on a card.
+#[allow(dead_code)] // app only
+pub fn approve_removals(step: Removals) -> Result<(), String> {
+    let settings = path().ok_or(tr("settings.error.no_home"))?;
+    if let Some(dir) = settings.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(removals_file(&settings), step.name()).map_err(|e| e.to_string())
+}
+
+/// The app read `settings` from the user's file. A stricter step that somebody wrote there becomes the approved one, so
+/// that a later edit back to a wider step does not count.
+#[allow(dead_code)] // app only
+pub fn note_stricter_removals(settings: &Settings) -> Result<(), String> {
+    let approved = path().map(|settings| approved_removals(&removals_file(&settings)));
+    if approved.is_some_and(|approved| settings.bypass_removals < approved) {
+        return approve_removals(settings.bypass_removals);
+    }
+    Ok(())
 }
 
 /// When the saved-login vault (Linux and Windows) locks itself, shortest first. It also always locks
@@ -1017,6 +1086,9 @@ impl Settings {
         if let Some(cap) = policy.vault_lock_cap() {
             self.browser.login_vault_lock = self.browser.login_vault_lock.min(cap);
         }
+        if let Some(cap) = policy.removals_cap() {
+            self.bypass_removals = self.bypass_removals.min(cap);
+        }
         self
     }
 
@@ -1025,6 +1097,13 @@ impl Settings {
     pub fn vault_lock_in_use(&self) -> VaultLock {
         let approved = path().map(|p| approved_vault_lock(&p.with_file_name("logins.vault")));
         self.browser.login_vault_lock.min(approved.unwrap_or_default())
+    }
+
+    /// The step for removals that really applies: a wider one than the user chose in the app (`approve_removals`) does
+    /// not count. Call it on `managed` settings.
+    pub fn removals_in_use(&self) -> Removals {
+        let approved = path().map(|settings| approved_removals(&removals_file(&settings)));
+        self.bypass_removals.min(approved.unwrap_or_default())
     }
 
     /// 이 설정 위에 워크스페이스 값을 덮어쓴 실제 값.
@@ -1103,6 +1182,10 @@ impl Settings {
             scrollback: pick(&value["terminalScrollback"], SCROLLBACK),
             bypass_permissions: flag("bypassPermissions", false),
             bypass_auto_allow: flag("bypassAutoAllow", true),
+            bypass_removals: match &value["bypassRemovals"] {
+                Value::Null => Removals::default(),
+                step => Removals::parse(step).unwrap_or(Removals::Ask),
+            },
             keep_awake: flag("keepAwake", true),
             persistent_terminals: flag("persistentTerminals", true),
             container_image: text(&value["containerImage"]),
@@ -1291,6 +1374,7 @@ impl Settings {
         let mut more = json!({
             "browserSafeRendering": self.browser_safe_rendering,
             "bypassAutoAllow": self.bypass_auto_allow,
+            "bypassRemovals": self.bypass_removals.name(),
             "editorVimMode": self.editor_vim_mode,
             "gitHosts": self.git_hosts,
             "agentRules": self.agent_rules,
@@ -1431,6 +1515,35 @@ mod tests {
     }
 
     #[test]
+    fn a_wider_step_for_removals_counts_only_once_the_user_chose_it() {
+        let test = concat!(module_path!(), "::a_wider_step_for_removals_counts_only_once_the_user_chose_it");
+        let Some(_home) = crate::test_home::isolated(test) else { return };
+        let used = |file: Value| Settings::from_json(&json!({ "bypassRemovals": file })).removals_in_use().name();
+        // Nothing chosen yet: the default, and whatever the file tightens. A word nobody knows is the strictest.
+        assert_eq!((used(json!(null)), used(json!("basic")), used(json!("all"))), ("wider", "basic", "ask"));
+        approve_removals(Removals::Ask).expect("the test home is writable");
+        assert_eq!((used(json!("wider")), used(json!(null))), ("ask", "ask"), "only the file changed");
+        approve_removals(Removals::Basic).expect("the test home is writable");
+        assert_eq!((used(json!("wider")), used(json!("ask"))), ("basic", "ask"));
+        approve_removals(Removals::Wider).expect("the test home is writable");
+        assert_eq!(used(json!("wider")), "wider");
+        let file = removals_file(&path().expect("a home"));
+        std::fs::write(&file, "anything").expect("writes");
+        assert_eq!(used(json!("wider")), "ask");
+        // A stricter step written by hand stays after an edit back, and a wider one is not noted.
+        let read = |step: &str| note_stricter_removals(&Settings::from_json(&json!({ "bypassRemovals": step }))).expect("writes");
+        approve_removals(Removals::Wider).expect("the test home is writable");
+        read("basic");
+        read("wider");
+        assert_eq!(used(json!("wider")), "basic");
+        read("ask");
+        assert_eq!(used(json!("wider")), "ask");
+        // A repository cannot choose at all.
+        assert!(user_only("bypassRemovals") && !allowed("bypassRemovals", &json!("wider")));
+        assert_eq!(Overlay::parse(r#"{"bypassRemovals": "wider"}"#).ignored, ["bypassRemovals"]);
+    }
+
+    #[test]
     fn policy_beats_user_and_project() {
         let user = Settings::from_json(&json!({ "updateCheck": true, "bypassPermissions": true }));
         let mut overlay = Overlay::default();
@@ -1470,6 +1583,18 @@ mod tests {
         }
         let (_, dropped) = crate::policy::Policy::from_json(&json!({ "loginVaultLock": "never" }));
         assert_eq!(dropped, ["loginVaultLock"]);
+        // bypassRemovals caps the step the same way.
+        for (cap, user, used) in [
+            ("ask", "wider", "ask"),
+            ("basic", "wider", "basic"),
+            ("basic", "ask", "ask"),
+            ("wider", "basic", "basic"),
+            ("everything", "wider", "ask"),
+        ] {
+            let user = Settings::from_json(&json!({ "bypassRemovals": user }));
+            let (policy, _) = crate::policy::Policy::from_json(&json!({ "bypassRemovals": cap }));
+            assert_eq!(user.with_policy(&policy).bypass_removals.name(), used, "{cap}");
+        }
         // agentLoginConfirm forces the saved-login prompt on over a user who turned it off.
         let off = Settings::from_json(&json!({ "browser": { "agentLoginConfirm": false } }));
         let (ask, _) = crate::policy::Policy::from_json(&json!({ "agentLoginConfirm": true }));

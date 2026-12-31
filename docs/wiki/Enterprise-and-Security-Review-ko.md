@@ -108,6 +108,7 @@ cozzle이 절대 보내지 않는 것:
 | `updateCheck` | 자동·수동 업데이트 확인을 꺼요. 버전은 자체 도구로 배포해요 |
 | `updateHour` | 자동 업데이트 확인을 하루 중 한 시(`0`~`23`, 현지 시각)로 옮겨요 |
 | `bypassPermissions` | **권한 확인 없이 실행**과 **권한 확인 없이 도는 에이전트는 바로 허용**을 강제로 꺼요 |
+| `bypassRemovals` | 권한 확인 없이 도는 에이전트가 작업 폴더 안에서 카드 없이 지울 수 있는 범위의 상한을 정해요 |
 | `allowedAgents` | cozzle이 연동할 에이전트를 제한해요 |
 | `extensions`, `userScripts` | 브라우저 확장과 사용자 스크립트를 꺼요 |
 | `savedLogins`, `agentLoginConfirm` | 저장된 로그인을 끄거나, 에이전트가 쓰기 전에 묻도록 강제해요 |
@@ -115,6 +116,7 @@ cozzle이 절대 보내지 않는 것:
 | `editorAgentActions`, `designMode` | 코드나 페이지 선택을 에이전트에게 보내는 기능을 꺼요 |
 | `remoteWorkspaces` | 원격 폴더를 꺼요 |
 | `agentTabInput` | 에이전트가 자기가 만들지 않은 터미널 탭에 입력하지 못하게 해요 |
+| `computerUse` | 에이전트가 다른 앱을 보고 쓰는 [컴퓨터 제어](Computer-Use-ko.md)를 제한하거나 금지해요. `"off"`나 `"ask"`를 권해요 |
 | `chromiumEngine` | 브라우저 탭을 시스템 웹뷰로만 써요. 선택 설치하는 Chromium 엔진을 내려받거나 켤 수 없어요 |
 | `agentContainers` | `"off"`, 또는 `"required"`로 worktree 에이전트를 컨테이너에서 시작하게 해요 |
 | `fanOut` | 한 번에 띄울 수 있는 에이전트 수를 제한해요(`0`이면 끔) |

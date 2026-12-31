@@ -66,7 +66,7 @@ cozzle 터미널(셸이 zsh·bash·sh일 때)에는 `claude`·`codex` 셸 함수
 
 짧은 안내(세 문장)의 내용은 세 가지예요. 앱은 `cozzle` 명령으로 움직이기, 웹은 `cozzle browser`로 보기, 먼저 cozzle 스킬이나 `cozzle guide` 읽기예요. 사용자가 준 `--append-system-prompt`·`--plugin-dir`도 그대로 함께 붙어요.
 
-긴 안내는 스킬이에요. cozzle은 버전마다 Claude Code 플러그인을 `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`에 써요(폴더 권한 700, 파일 600). 안에는 `cozzle` 스킬(`skills/cozzle/SKILL.md`, 세션은 본문이 필요할 때까지 짧은 설명만 읽어요), 에이전트 상태 훅(`hooks/hooks.json`), [서브에이전트를 여는](#서브에이전트에게-메시지-보내기) 모듈(`hooks/open-subagent.js`)이 있어요. 사용자 `~/.claude` 설정은 고치지 않아요. 스킬 안에서는 읽기 명령(`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify`, `cozzle browser press`(`Enter`, `Meta+A` 같은 키와 단축키)만 권한을 묻지 않아요. `press Enter`는 포커스된 양식을 제출할 수 있어요. 명령·스크립트를 돌리거나 페이지 요소를 고르거나 로그인하는 명령은 사용자 권한 설정대로 물어요. Codex는 **설정 → 에이전트 → Codex 스킬 → 설치**를 누르면 같은 스킬을 `~/.codex/skills/cozzle`(`CODEX_HOME`이 있으면 그 아래)에 넣어요. cozzle이 만들어 `.cozzle-managed` 파일로 표시한 폴더만 고쳐요.
+긴 안내는 스킬이에요. cozzle은 버전마다 Claude Code 플러그인을 `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<버전>/`에 써요(폴더 권한 700, 파일 600). 안에는 `cozzle` 스킬(`skills/cozzle/SKILL.md`, 세션은 본문이 필요할 때까지 짧은 설명만 읽어요), 에이전트 상태 훅(`hooks/hooks.json`), [서브에이전트를 여는](#서브에이전트에게-메시지-보내기) 모듈(`hooks/open-subagent.js`)이 있어요. 사용자 `~/.claude` 설정은 고치지 않아요. 스킬 안에서는 읽기 명령(`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `markdown`, `find`, `extract`, `changes`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify`, `cozzle browser press`(`Enter`, `Meta+A` 같은 키와 단축키)만 권한을 묻지 않아요. `press Enter`는 포커스된 양식을 제출할 수 있어요. 명령·스크립트를 돌리거나 페이지 요소를 고르거나 로그인하는 명령은 사용자 권한 설정대로 물어요. Codex는 **설정 → 에이전트 → Codex 스킬 → 설치**를 누르면 같은 스킬을 `~/.codex/skills/cozzle`(`CODEX_HOME`이 있으면 그 아래)에 넣어요. cozzle이 만들어 `.cozzle-managed` 파일로 표시한 폴더만 고쳐요.
 
 cozzle 안내는 레포의 [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md)와 같아요. 터미널에서 `cozzle guide`로 볼 수 있어요. 주요 내용:[^agent-guide]
 
@@ -301,8 +301,8 @@ Claude Code는 그 모드에서도 몇몇 도구는 물어요. 뜻을 확실히 
 |---|---|
 | 질문, 계획 승인, MCP 서버의 도구 | 내가 골라야 하거나, Claude Code가 내 답만 받아요 |
 | 너무 길어서 cozzle에 다 오지 못한 요청 | 전체를 볼 수 없어요 |
-| PowerShell 명령 | PowerShell은 삭제 명령의 이름이 달라요. cozzle은 그 이름을 찾지 않아요 |
-| 삭제(`rm`, `rmdir`, `unlink`, `git clean`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안의 `rm`과 `rmdir`](#작업-폴더-안-삭제)은 빼요. Windows에서는 그런 명령도 물어요. `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
+| PowerShell 명령. [작업 폴더 안 삭제](#작업-폴더-안-삭제)는 빼요 | PowerShell에는 삭제 명령의 이름이 많아요. cozzle은 그 이름을 다 찾지 않아요 |
+| 삭제(`rm`, `rmdir`, `unlink`, `git clean`, `-delete`)가 적힌 셸 명령. 따옴표 안에 있어도 해당해요. [작업 폴더 안 삭제](#작업-폴더-안-삭제)는 빼요. Windows에서는 `cmd`, `powershell`, `pwsh`가 적힌 명령도 물어요 | Claude Code는 그 모드에서 삭제를 보통 묻지 않아요. 그래도 묻는 삭제는 루트, 홈, 최상위 폴더, 작업 폴더를 통째로 지울 수 있어요. cozzle은 명령의 글만 봐요. 실수를 막는 장치예요. 보안 경계는 아니에요 |
 | `PreToolUse` 훅이 물어보라고 한 모든 도구(`permissionDecision`이 `ask`) | 나나 플러그인, 조직이 내 답을 받으려고 건 훅이에요 |
 | 세션 설정 가운데 하나라도 `permissions.ask` 규칙이 있거나 `permissions.blockReadsOutsideWorkingDirectories`, `isolatePeerMachines`를 켰을 때의 모든 도구 | 이 설정을 쓰면 Claude Code가 어느 모드에서나 물어요 |
 | [컨테이너](Agent-Containers-ko.md) 안 에이전트의 모든 도구 | 컨테이너 밖에서는 모드를 확인할 수 없어요 |
@@ -333,25 +333,81 @@ Windows에서는 어떤 프로그램이 터미널 앞에 있는지 cozzle이 알
 
 ### 작업 폴더 안 삭제
 
-macOS와 Linux에서는 작업 폴더 안의 `rm`과 `rmdir`을 바로 허용해요. 명령에 경로가 모두 그대로 적혀 있어야 해요. 그 경로가 모두 아래 폴더 안에 있어야 해요.
+권한 확인 없이 도는 에이전트는 작업 폴더 안의 파일을 카드 없이 지울 수 있어요. 어디까지 허용할지는 [설정](Settings-ko.md#에이전트) → 에이전트 → **이 에이전트가 작업 폴더 안을 삭제할 때**에서 골라요. 키는 `bypassRemovals`예요.
+
+| 단계 | 값 | 바로 허용하는 것 |
+|---|---|---|
+| **항상 묻기** | `"ask"` | 없음 |
+| **단순한 rm·rmdir만 허용** | `"basic"` | 경로를 그대로 적은 `rm`이나 `rmdir` 하나. 맨 앞이나 `cd` 하나 뒤에 있어야 해요. macOS와 Linux만 |
+| **더 많은 명령 허용**(기본값) | `"wider"` | `unlink`, `find … -delete`, `git clean` 하나까지. 삭제 앞에 `[ -d dist ]` 같은 확인이 와도 돼요. 명령 안에서 정한 변수도 돼요. Windows에서는 단순한 `rm`, `rmdir`, `Remove-Item`, `del`, `rd` |
+
+이 삭제는 휴지통을 거치지 않아요. 에이전트는 내가 만들고 아직 커밋하지 않은 파일도 지울 수 있어요. 지운 파일은 되돌릴 수 없어요. 폴더에 그런 파일을 둔다면 **항상 묻기**를 고르세요. `.env`처럼 Git이 무시하는 파일도 해당해요. `rm`과 `find … -delete`는 `.gitignore`를 보지 않아요.
+
+cozzle은 명령의 글만 읽어요. 에이전트가 실행한 스크립트나 다른 프로그램은 어디서든 카드 없이 파일을 지울 수 있어요.
+
+설정 파일에 더 넓은 단계를 적어도 바로 적용하지 않아요. 여기서 고르거나 `cozzle settings set` 요청을 카드에서 허용해야 적용해요. 파일에 더 엄격한 단계를 적으면 바로 적용해요. cozzle은 파일을 읽을 때 그 단계를 기록해요. 그래서 파일을 되돌려도 느슨해지지 않아요. 이 장치는 설정 파일만 바뀌는 경우를 막아요. 손으로 고친 것, 동기화, 에이전트의 수정이 모두 해당해요. 이런 경우는 막지 못해요.
+
+- 설정 파일 옆의 `removals.approved`까지 바꾸는 프로그램
+- cozzle이 읽기 전에 엄격한 단계를 적었다가 되돌린 경우. cozzle을 꺼 둔 동안이 그래요
+
+`cozzle settings get bypassRemovals`는 실제로 적용되는 단계를 보여줘요. 조직은 [단계의 상한](For-Organizations-ko.md#키)을 정할 수 있어요.
+
+어느 단계에서나 지우는 것이 모두 아래 폴더 안에 있어야 해요.
 
 - 세션이 일하는 폴더
 - `--add-dir`로 더한 폴더, 또는 내 `~/.claude/settings.json`의 `permissions.additionalDirectories`에 절대 경로로 적은 폴더
 - 세션의 스크래치패드 폴더. 경로에 세션 ID가 있어야 해요. 나만 쓸 수 있는 폴더여야 해요
 
-삭제 앞에는 `/`나 `./`로 시작하는 폴더로 가는 `cd`만 올 수 있어요. 뒤에는 다른 명령이 와도 돼요. 두 번째 삭제가 숨을 수 있는 명령은 안 돼요. 변수, `$(…)`, 백틱, `~`, `eval`, `source`, `.`을 쓴 명령이 그래요. 명령 이름에 패턴이 있어도 그래요. `$?`는 써도 돼요. 그 밖의 삭제는 카드가 떠요.
+두 번째 삭제가 숨을 수 있는 명령은 삭제 뒤에 올 수 없어요. 아래가 있는 명령이 그래요.
 
-| 명령 | 결과 |
+- 변수, `$(…)`, 백틱, `~/…`
+- 프로그램 이름이 올 자리의 패턴
+- `/`가 없는 중괄호 목록(`{a,b}`)
+- 글이나 다른 명령을 실행하는 프로그램(`bash`, `eval`, `source`, `xargs`, `env`, `sudo`, `time`, `awk`, `sed`, `python -c`, `find -exec` 등)
+- 백슬래시, 주석, 프로그램 이름 앞의 리다이렉션
+
+스크립트 파일을 실행하는 셸(`bash scripts/build.sh`)은 삭제 바로 뒤에 오면 허용해요.
+
+cozzle이 뜻을 확실히 읽지 못한 명령은 카드가 떠요. 아래는 macOS와 Linux의 작업 폴더에서 실행한 예예요.
+
+| 명령 | 단순한 rm·rmdir만 | 더 많은 명령 |
+|---|---|---|
+| `rm -rf dist && npm run build` | 허용 | 허용 |
+| `cd ./app && rm -rf .next` | 허용 | 허용 |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | 허용 | 허용 |
+| `rm -rf dist .cache` | 허용 | 허용 |
+| `[ -d dist ] && rm -rf dist`, `echo Cleaning && rm -rf dist` | 카드 | 허용 |
+| `OUT=dist; rm -rf "$OUT"` | 카드 | 허용 |
+| `unlink app.sock` | 카드 | 허용 |
+| `find . -name '*.pyc' -delete`, `find dist -type f -delete` | 카드 | 허용 |
+| `git clean -fd`, `git clean -fd dist` | 카드 | 허용 |
+| `-x`, `-X`, `-i`, `-e`나 `-f` 두 개를 쓴 `git clean` | 카드 | 카드. `.env`처럼 Git이 무시하는 파일은 되돌릴 수 없어요. `-f` 두 개는 폴더 안의 다른 저장소까지 지워요 |
+| `rm -rf dist; rm -rf .cache` | 카드 | 카드. 삭제는 하나만 허용해요. 경로를 `rm` 하나에 모아 적으세요 |
+| `mkdir -p tmp && rm -rf dist`, `npm run clean && rm -rf dist` | 카드 | 카드. 앞 명령이 파일을 바꿀 수 있어요. cozzle은 지금 있는 파일을 보고 경로를 판단해요 |
+| 값을 다른 곳에서 정한 `rm -rf "$OUT"`, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드 | 카드 |
+| `rm -rf .`, 작업 폴더에서 `rm -rf *` | 카드 | 카드. 작업 폴더 전체를 지워요 |
+| `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드 | 카드 |
+| `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드 | 카드 |
+
+**더 많은 명령 허용**에는 이런 규칙이 있어요.
+
+- 삭제 앞에는 파일을 바꾸지 않는 아래 명령만 올 수 있어요. 뒤에는 삭제가 아닌 명령이면 무엇이든 와도 돼요.
+  - `/`나 `./`로 시작하는 폴더로 가는 `cd`
+  - `echo`, `ls`, `pwd`, `true`
+  - `test -d`, `test -e`, `test -f`
+  - 흔한 이름에 값을 정하는 명령(`OUT=dist`, `BUILD_DIR=build`)
+- `find`에는 폴더를 적어야 해요. `-delete`로 끝나야 해요. `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth`, `-mindepth`를 쓸 수 있어요. 이름과 경로 앞에는 `-not`도 돼요.
+- `find`의 이름이 Git의 파일과 맞을 수 있으면 카드가 떠요. 폴더 안 항목이 50,000개를 넘어도 카드가 떠요.
+- `git clean`이 정리할 폴더 안에 세션의 다른 폴더가 있으면 카드가 떠요. 에이전트의 환경 변수에 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`이나 `GIT_CONFIG`로 시작하는 변수가 있어도 카드가 떠요. Claude Code가 명령마다 먼저 실행하는 파일에 `GIT_`이 있어도 카드가 떠요. `CLAUDE_ENV_FILE`과 훅이 세션에 쓴 파일이 그래요. 셸의 시작 파일은 확인하지 않아요.
+
+Windows에서는 이렇게 달라요.
+
+| 셸 | **더 많은 명령 허용**일 때 바로 허용하는 것 |
 |---|---|
-| `rm -rf dist && npm run build` | 바로 허용해요 |
-| `cd ./app && rm -rf .next` | 바로 허용해요 |
-| `rm -f *.log`, `rmdir logs 2>/dev/null` | 바로 허용해요 |
-| `rm -rf .`, 작업 폴더에서 `rm -rf *` | 카드가 떠요. 작업 폴더 전체를 지워요 |
-| `rm -rf .git`, 또는 안에 `.git`이 있는 폴더 | 카드가 떠요 |
-| `rm -rf ../other`, 또는 링크를 거쳐 밖으로 나가는 경로 | 카드가 떠요 |
-| `find … -delete`, `git clean`, `unlink` | 카드가 떠요 |
-| 변수, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, 반복문 | 카드가 떠요 |
-| 삭제 앞에 다른 명령이 있을 때 | 카드가 떠요 |
+| Git Bash | 지금 폴더에서 시작하는 경로를 적은 `rm`과 `rmdir` |
+| PowerShell | 경로 하나를 적은 `Remove-Item`, `del`, `erase`, `rd`, `rmdir`, `rm`, `ri` 가운데 하나. `-Recurse`, `-Force`, `-Path`, `-LiteralPath`, `-ErrorAction`을 쓸 수 있어요. `cd` 뒤에 와도 돼요. 그 뒤에는 아무 명령도 올 수 없어요 |
+
+Windows에서 패턴, `..`, `cmd /c`는 카드가 떠요. 안에 링크가 있는 폴더도 카드가 떠요.
 
 ## 작업 중 잠자기 막기
 
@@ -475,7 +531,7 @@ Claude Code는 백그라운드 일이 남아 있거나 팀원이 팀에 있는 �
 
 `Stop` 훅이 사라져도 세션 기록 끝을 보고 차례가 끝난 것을 알아요. 이때 남은 일의 이름을 모르면 이름 없는 회색 시계가 보여요.
 
-[에이전트 컨테이너](Agent-Containers-ko.md)에서는 훅이 알린 것만 알아요. 시계와 줄은 마지막 `Stop` 훅을 따라요. `/tasks`로 멈춘 일은 다음 차례까지 목록에 남아요. `Esc`나 사라진 `Stop` 훅은 다음 이벤트가 와야 반영돼요.
+[에이전트 컨테이너](Agent-Containers-ko.md)에서는 훅이 알린 것만 알아요. 시계와 줄은 마지막 `Stop` 훅을 따라요. `/tasks`로 멈춘 일은 다음 차례까지 목록에 남아요. `Esc`를 누르거나 `Stop` 훅이 사라지면 Claude Code가 붙인 터미널 제목을 보고 몇 초 안에 고리를 멈춰요. 도구를 실행하기 직전이었으면 12초쯤 걸려요. 이때 **마침**은 표시하지 않아요. cozzle이 모르는 명령이 남아 있을 수 있기 때문이에요. `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`을 켜면 다음 이벤트까지 고리가 돌아요.
 
 상태는 아래 순서로 읽어요. 위에 있는 것이 앞서요.
 
@@ -535,6 +591,10 @@ Claude는 상태 줄에 있는 한도를 모두 보여요: 5시간, 주간, 모�
 |---|---|
 | 다음 값이 아직 오지 않음 | 마지막 값을 그대로 보여요. 5분보다 오래된 값이면 도움말 풍선에 언제 값인지(`12분 전 기준`) 붙어요. 그사이 다른 세션이 더 썼을 수 있기 때문이에요 |
 | 한도가 한 번도 오지 않음(API 키, 옛 Claude Code, `claude -p`, 직접 준 `--settings`) | 0% 배터리도 보이지 않아요. 에이전트 이름에 마우스를 올리면 까닭이 나와요 |
+| 초기화 시각이 지남 | 한도가 사라지지 않아요. 쓰지 않은 상태로 보여요. 도움말 풍선에 초기화됐다고 적혀요. 다음 답이 오면 새 값으로 바뀌어요 |
+| 초기화된 뒤 Claude Code가 그 한도만 빼고 알림(요금제를 바꿨을 때 등) | 그 한도는 보이지 않아요 |
+| 설정 폴더(`CLAUDE_CONFIG_DIR`)가 다른 세션 | 계정이 다를 수 있어요. 그 폴더의 한도만 보여요 |
+| cozzle 터미널에서 도는 Claude Code가 없음 | **Claude** 칸이 통째로 보이지 않아요 |
 | Fable처럼 상태 줄에 아직 주간 한도가 오지 않는 모델 | 모델 이름만 보여요. 도움말 풍선에 Claude Code에서 `/usage`로 확인하라고 적혀요 |
 
 Claude Code는 마지막 요청 뒤 5분이나 1시간 동안 대화를 [프롬프트 캐시](https://code.claude.com/docs/en/prompt-caching)에 둬요. 그 시간이 지나면 탭의 도움말 풍선에 **프롬프트 캐시 만료, 다음 메시지는 사용량이 더 들어요**가 붙어요. Claude Code가 대화 전체를 다시 보내 캐시에 넣기 때문이에요. cozzle은 이 시각을 상태 줄의 `prompt_cache` 필드(2.1.251부터)에서 읽어요. 필드가 없으면 아무것도 보이지 않아요. 에이전트는 `cozzle tab list`의 `cache`로 봐요.
@@ -543,7 +603,7 @@ Claude Code는 마지막 요청 뒤 5분이나 1시간 동안 대화를 [프롬�
 |---|---|
 | 모델 | Claude Code 상태 줄(아래 설명)의 모델 이름, 노력 단계, 빠른 모드면 ⚡. 없거나 기록보다 오래됐으면 그 터미널 작업 폴더의 최신 세션 기록의 모델 ID |
 | 남은 컨텍스트 | Claude Code 상태 줄. 없으면 같은 기록의 마지막 응답 토큰 수. Claude는 창 크기를 200K로 봐요. 모델 이름에 `[1m]`이 있거나 200K를 넘었으면 1M으로 봐요(어림값) |
-| Claude 남은 한도 | `rate_limits`가 담긴 Claude Code 상태 줄 중 가장 새것(세션 무관, 오래돼도 씀. 상태 파일은 7일 동안 남음). 초기화 시각이 지난 한도는 빼요 |
+| Claude 남은 한도 | 설정 폴더가 같은 모든 세션의 Claude Code 상태 줄에 있는 `rate_limits`(오래돼도 씀. 상태 파일은 7일 동안 남음). 한도마다 가장 나중에 온 값을 써요. 쉬는 세션이 상태 줄만 다시 그리면 값은 바뀌지 않아요 |
 | Codex 한도 | Codex 세션 기록의 `rate_limits` 값(`primary`, `secondary`)과 초기화 시각. 새 세션은 첫 값이 올 때까지 마지막 값을 써요 |
 
 cozzle 터미널에서 `claude`를 실행하면, cozzle이 상태 줄 명령을 `cozzle-cli statusline`으로 정하는 `--settings`를 붙여요. 이 명령은 세션마다 상태 줄 JSON을 `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`에 저장해요. 사용자가 정해 둔 상태 줄 명령이 있으면 그것도 돌려 출력을 보여 줘요. 로그인 토큰은 읽지 않아요. 사용량을 묻는 요청도 보내지 않아요.[^cli]

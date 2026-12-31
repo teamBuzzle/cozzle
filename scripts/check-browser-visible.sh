@@ -24,19 +24,19 @@ cat > "$tmp/run.sh" <<RUN
 cd "$tmp/out"
 cozzle browser open "http://127.0.0.1:$port/index.html" --split > open.txt 2>&1
 sleep 1
-cozzle browser eval 'state()' > before.txt 2>&1
-cozzle browser eval 'probe()' > probe.txt 2>&1
+cozzle browser eval 'state()' > before.txt 2>/dev/null
+cozzle browser eval 'probe()' > probe.txt 2>/dev/null
 sleep 1
-cozzle browser eval 'state()' > after.txt 2>&1
+cozzle browser eval 'state()' > after.txt 2>/dev/null
 cozzle browser device mobile > device.txt 2>&1
-cozzle browser eval innerWidth > mobile.txt 2>&1
+cozzle browser eval innerWidth > mobile.txt 2>/dev/null
 cozzle browser device fit >> device.txt 2>&1
-cozzle browser eval innerWidth > fit.txt 2>&1
+cozzle browser eval innerWidth > fit.txt 2>/dev/null
 cozzle browser open "http://127.0.0.1:$port/index.html" --new --name bg > bg-open.txt 2>&1
 sleep 1
-cozzle browser eval 'state()' --name bg > bg-before.txt 2>&1
+cozzle browser eval 'state()' --name bg > bg-before.txt 2>/dev/null
 sleep 1
-cozzle browser eval 'state()' --name bg > bg-after.txt 2>&1
+cozzle browser eval 'state()' --name bg > bg-after.txt 2>/dev/null
 touch done
 RUN
 # 첫 cozzle 터미널(COZZLE_ADDR가 있는 셸)에서 한 번만 돌린다.

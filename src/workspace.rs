@@ -159,6 +159,8 @@ pub struct Tab {
     /// Set for an agent in a container: the terminal runs the container. Not saved; dropping it removes
     /// the container.
     pub container: Option<crate::container::Running>,
+    /// Opened by a command that closes it at its end (`browser read`). Not saved, so it never comes back.
+    pub temporary: bool,
     /// Set for a tab that signs in over SSH and needs more than its workspace says.
     pub ssh: Option<SshTab>,
     /// The sub-workspace (`Workspace::subs`) it is in, by name. None: directly in the workspace. Saved.
@@ -201,6 +203,12 @@ impl SshTab {
 }
 
 impl Tab {
+    /// Whether the session file keeps it. A teammate lives with its leader, a container ends with its tab, and a
+    /// temporary tab belongs to a command.
+    pub fn is_saved(&self) -> bool {
+        self.leader.is_none() && self.container.is_none() && !self.temporary
+    }
+
     /// The terminal shows another computer: any tab of a remote workspace (`in_remote`), or a tab on a
     /// saved login in any workspace. What it reports, such as its folder, names paths there, not here.
     pub fn shows_server(&self, in_remote: bool) -> bool {
@@ -272,6 +280,7 @@ impl Tab {
             run: None,
             env: Vec::new(),
             container: None,
+            temporary: false,
             ssh: None,
             sub: None,
             placed: false,

@@ -23,8 +23,8 @@ cd "$tmp/out"
 # 이름: info의 url | location.href | 본문 id
 state() {
   info=\$(cozzle browser info \$2 2>&1 | tr -d '\n')
-  href=\$(cozzle browser eval 'location.href' \$2 2>&1 | tr -d '\n')
-  body=\$(cozzle browser eval 'document.body && document.body.id' \$2 2>&1 | tr -d '\n')
+  href=\$(cozzle browser eval 'location.href' \$2 2>/dev/null | tr -d '\n')
+  body=\$(cozzle browser eval 'document.body && document.body.id' \$2 2>/dev/null | tr -d '\n')
   echo "\$info|\$href|\$body" > "\$1.state"
 }
 cozzle browser open "$u/page/a" > open-a.txt 2>&1; echo \$? > open-a.code

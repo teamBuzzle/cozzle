@@ -7,6 +7,9 @@
 //! - 백그라운드 서브 에이전트(`requestNonInteractive`)는 터미널에 프롬프트가 없고 훅에만 묻는다.
 //!   키를 치면 사용자 입력칸에 들어가므로 이때만 훅의 decision으로 답한다(`decision`).
 
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
 use serde_json::{Value, json};
 
 /// 앱이 요청 하나를 붙잡는 최대 시간. 넘으면 훅이 같은 열쇠로 다시 묻는다.
@@ -66,7 +69,41 @@ pub struct Ask {
     pub cwd: Option<String>,
     /// The command of a shell tool as the shell gets it. `detail` is a text to show: the app writes out some characters.
     pub command: Option<String>,
+    /// The shell of the agent may use Git with another repository or index than its folder's (`may_move_git`).
+    pub moves_git: bool,
 }
+
+/// Whether the shell of Claude Code may get a variable that tells Git which repository, files or index to use. Asked in
+/// its hook. The shell shares the environment of the hook, and also runs the files that hooks wrote for the session and
+/// the one in `CLAUDE_ENV_FILE`. What the startup files of the shell set stays unknown.
+fn may_move_git(session: &str) -> bool {
+    let is_set = std::env::vars_os().any(|(name, _)| moves_git(&name.to_string_lossy()));
+    let own = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty()).map(PathBuf::from);
+    let Some(home) = crate::sessions::home_dir().filter(|_| !session.is_empty() && !session.contains(['/', '\\', '.'])) else {
+        return true;
+    };
+    let scripts = crate::sessions::claude_dir(&home).join("session-env").join(session);
+    is_set || own.is_some_and(|file| may_mention_git(&file)) || may_mention_git(&scripts)
+}
+
+/// Also the settings of Git that a variable can bring along: they can name another folder for the files.
+fn moves_git(name: &str) -> bool {
+    GIT_PLACES.contains(&name) || name.starts_with("GIT_CONFIG")
+}
+
+/// Whether the file, or one in the folder, has a variable of Git in it or cannot be read. Not when nothing is there.
+fn may_mention_git(path: &Path) -> bool {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return false,
+        // Not a folder.
+        Err(_) => return std::fs::read(path).map_or(true, |text| text.windows(4).any(|part| part == b"GIT_")),
+    };
+    entries.into_iter().any(|entry| entry.map_or(true, |entry| may_mention_git(&entry.path())))
+}
+
+/// The variables with which Git leaves the repository of its folder.
+pub const GIT_PLACES: &[&str] = &["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"];
 
 /// 사용자의 답.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +144,9 @@ fn clip(text: &str) -> String {
 
 /// Shell tools. They ignore the `description` the agent writes next to its command.
 pub const SHELLS: &[&str] = &["Bash", "Monitor", "run_shell_command", "bash"];
+
+/// The PowerShell tool of Claude Code. Its command has names of its own for a removal, so it is not one of `SHELLS`.
+pub const POWERSHELL: &str = "PowerShell";
 
 /// The field of a known tool that says most, shown first and without its name. Claude Code names first,
 /// then other agents' tools (Qwen Code's own names, GitHub Copilot CLI's runtime arguments under Claude
@@ -249,7 +289,8 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
     let rules = whole(&rules(&input["permission_suggestions"]), max, &mut truncated);
     // Without its input nobody knows what the tool would do.
     truncated |= tool_input.is_null();
-    let command = tool_input["command"].as_str().filter(|_| SHELLS.contains(&tool.as_str()));
+    let is_shell = SHELLS.contains(&tool.as_str()) || tool == POWERSHELL;
+    let command = tool_input["command"].as_str().filter(|_| is_shell);
     let command = command.filter(|text| text.len() <= TEXT_MAX).map(str::to_owned);
     Some(Ask {
         key,
@@ -269,6 +310,7 @@ pub fn summarize(input: &Value, background: bool) -> Option<Ask> {
         bypasses: input["permission_mode"] == "bypassPermissions" && input["permission_suggestions"].is_array(),
         cwd: input["cwd"].as_str().map(str::to_owned),
         command,
+        moves_git: may_move_git(input["session_id"].as_str().unwrap_or_default()),
     })
 }
 
@@ -305,6 +347,7 @@ impl Ask {
             "bypasses": self.bypasses,
             "cwd": self.cwd,
             "command": self.command,
+            "moves_git": self.moves_git,
         })
     }
 
@@ -361,6 +404,8 @@ impl Ask {
             bypasses: v["bypasses"] == true,
             cwd: v["cwd"].as_str().map(str::to_owned),
             command: v["command"].as_str().map(str::to_owned),
+            // A cozzle-cli from before an update does not say it.
+            moves_git: v["moves_git"] != false,
         };
         // Picking an option skips the approval checks, so only the question tool has options.
         ask.truncated |= bad.get() || (ask.is_question() && ask.tool != "AskUserQuestion");
@@ -922,5 +967,37 @@ mod tests {
             decision(false)["hookSpecificOutput"]["hookEventName"],
             "PermissionRequest"
         );
+    }
+
+    #[test]
+    fn a_file_for_the_shell_that_names_a_variable_of_git_counts() {
+        let root = std::env::temp_dir().join(format!("cozzle-session-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!may_mention_git(&root), "nothing there");
+        std::fs::create_dir_all(root.join("one")).expect("the temp folder is writable");
+        let file = root.join("one/hook-0.sh");
+        std::fs::write(&file, "export PATH=x").expect("writes");
+        assert!(!may_mention_git(&root) && !may_mention_git(&file));
+        std::fs::write(&file, "export GIT_DIR=/x").expect("writes");
+        assert!(may_mention_git(&root) && may_mention_git(&file));
+        #[cfg(unix)]
+        {
+            // A link to itself cannot be read, by nobody.
+            std::fs::remove_file(&file).expect("the test wrote it");
+            std::os::unix::fs::symlink(&file, &file).expect("links");
+            assert!(may_mention_git(&root));
+        }
+        std::fs::remove_dir_all(&root).expect("the test wrote it");
+        assert!(["GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"].into_iter().all(moves_git));
+        assert!(!["GIT_EDITOR", "GIT_PAGER", "PATH"].into_iter().any(moves_git));
+        assert!(may_move_git("") && may_move_git("../x"), "no session to look at");
+        // An older cozzle-cli says nothing about it.
+        let input = json!({ "session_id": "s", "tool_name": "Bash", "tool_input": { "command": "ls" } });
+        let mut sent = summarize(&input, true).expect("a request").to_json();
+        assert!(sent["moves_git"].is_boolean());
+        for (says, expected) in [(json!(false), false), (json!(true), true), (Value::Null, true)] {
+            sent["moves_git"] = says;
+            assert_eq!(Ask::from_json(&sent).expect("a request").moves_git, expected);
+        }
     }
 }

@@ -104,6 +104,7 @@ IT sets a managed policy that users cannot override: a configuration profile for
 | `updateCheck` | Turns off the automatic and the manual update check. Deploy versions with your own tools |
 | `updateHour` | Moves the automatic update check to one hour of the day (`0` to `23`, local time) |
 | `bypassPermissions` | Forces **Run without permission prompts** and **Allow agents without permission prompts at once** off |
+| `bypassRemovals` | Caps which deletions inside the working folder an agent without permission prompts may run without a card |
 | `allowedAgents` | Limits which agents cozzle integrates with |
 | `extensions`, `userScripts` | Turn off browser extensions and user scripts |
 | `savedLogins`, `agentLoginConfirm` | Turn off saved logins, or force a question before agents use them |
@@ -111,6 +112,7 @@ IT sets a managed policy that users cannot override: a configuration profile for
 | `editorAgentActions`, `designMode` | Turn off sending code or page picks to agents |
 | `remoteWorkspaces` | Turns off remote folders |
 | `agentTabInput` | Stops agents from typing into terminal tabs they did not create |
+| `computerUse` | Limits or forbids [computer use](Computer-Use.md): agents that look at and use other apps. Recommended: `"off"`, or `"ask"` |
 | `chromiumEngine` | Keeps browser tabs on the system web view; the optional Chromium engine cannot be downloaded or started |
 | `agentContainers` | `"off"`, or `"required"` so worktree agents start in a container |
 | `fanOut` | Limits how many agents one run may start (`0` turns it off) |

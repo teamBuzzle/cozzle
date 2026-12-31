@@ -212,6 +212,10 @@ Web pages, page tool (WebMCP) output, files, terminal output, issue and pull req
 
 This is a rule the agent follows, not a block cozzle enforces. The limits below do not depend on it.
 
+## Other apps on your computer
+
+Agents can look at and use other apps only after you turn on [computer use](Computer-Use.md), and by default only after you confirm each app. The page lists what stays closed, how it's protected and what the limits are. macOS only for now.
+
 ## Agents started on a task
 
 **Try with Several Agents…** and `cozzle worktree new --agent … --prompt …` start agents with a task. An agent can be steered by text it read (web pages, files, issue bodies), so cozzle limits what one request can do:[^worktree]

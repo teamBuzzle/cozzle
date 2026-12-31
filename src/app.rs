@@ -96,12 +96,16 @@ mod search_view;
 mod cli_actions;
 #[path = "cli_browser.rs"]
 mod cli_browser;
+#[path = "cli_computer.rs"]
+mod cli_computer;
 #[path = "cli_files.rs"]
 mod cli_files;
 #[path = "cli_git.rs"]
 mod cli_git;
 #[path = "cli_pr.rs"]
 mod cli_pr;
+#[path = "cli_read.rs"]
+mod cli_read;
 #[path = "cli_setup.rs"]
 mod cli_setup;
 #[path = "cli_work.rs"]
@@ -120,7 +124,7 @@ mod subagent_view;
 mod tab_control;
 #[path = "tab_reuse.rs"]
 mod tab_reuse;
-pub(crate) use tab_control::one_line;
+pub(crate) use tab_control::{is_format_char, one_line};
 #[path = "tab_motion.rs"]
 mod tab_motion;
 use tab_motion::DraggedTab;
@@ -315,6 +319,8 @@ pub struct CozzleApp {
     agent_states: std::collections::HashMap<usize, crate::agent_state::Tracked>,
     /// Tab id → the background work of its agent.
     agent_tasks: std::collections::HashMap<usize, Vec<crate::agent_state::Task>>,
+    /// Container tabs whose hooks tell of a turn while the title says that nothing works, and since when.
+    title_rests: std::collections::HashMap<usize, std::time::Instant>,
     /// Tabs at rest whose agent still says "working" (a teammate is in its team).
     held_working: std::collections::HashSet<usize>,
     /// 에이전트 탭의 터미널 출력 흐름. 상태를 알리지 않는 에이전트의 작업 중을 가늠한다.
@@ -422,6 +428,8 @@ pub struct CozzleApp {
     /// Ghostty 설정을 읽을 때 앱이 어두운 모양이었는지. 바뀌면 `light:X,dark:Y` 테마를 다시 고른다.
     ghostty_dark: bool,
     pub(crate) settings_error: Option<String>,
+    /// The last frame showed the settings of computer use.
+    pub(crate) computer_card_shown: bool,
     /// 설정을 바꾼 뒤 몇 초 보이는 한마디.
     settings_notice: Option<SettingsNotice>,
     /// `settings_notice`마다 다른 번호. 늦게 온 지우기가 새 한마디를 지우지 않게 한다.
@@ -795,7 +803,10 @@ impl CozzleApp {
         })
         .detach();
         let (settings, user_file_error) = match Settings::read() {
-            Ok(settings) => (settings, None),
+            Ok(settings) => {
+                let error = settings::note_stricter_removals(&settings).err();
+                (settings, error)
+            }
             Err(error) => (Settings::default(), Some(error)),
         };
         crate::audit::configure(&settings.clone().managed());
@@ -901,6 +912,7 @@ impl CozzleApp {
             cache_ends: std::collections::HashMap::new(),
             agent_states: Default::default(),
             agent_tasks: Default::default(),
+            title_rests: Default::default(),
             held_working: Default::default(),
             agent_streams: Default::default(),
             agent_done: Default::default(),
@@ -957,6 +969,7 @@ impl CozzleApp {
             ghostty: None,
             ghostty_dark: true,
             settings_error: None,
+            computer_card_shown: false,
             settings_notice: None,
             settings_notice_seq: 0,
             confirm_clear_site_data: false,
@@ -1239,6 +1252,7 @@ impl CozzleApp {
             // 창이 다시 앞에 오면 보이는 그래프를 가져온다(너무 잦으면 그래프 쪽에서 건너뛴다).
             if window.is_window_active() {
                 this.reread_policy(cx);
+                this.refresh_computer_card(cx);
                 for view in this.visible_graphs() {
                     view.update(cx, |v, cx| v.auto_fetch(cx));
                 }
@@ -1937,7 +1951,7 @@ impl CozzleApp {
             match Settings::read() {
                 Ok(settings) => {
                     self.user_settings = settings;
-                    self.user_file_error = None;
+                    self.user_file_error = settings::note_stricter_removals(&self.user_settings).err();
                     self.user_file_reported = false;
                     changed = true;
                 }
@@ -2475,6 +2489,26 @@ impl CozzleApp {
             .is_some_and(|t| t == self.active_tab || ws.layout.shows(id))
     }
 
+    /// `Report::end_by_title` for a container tab. The title is read after the hooks, so it is never the older one.
+    fn end_turn_by_title(
+        &mut self,
+        tab: usize,
+        report: &mut crate::agent_state::Report,
+        now: std::time::Instant,
+        cx: &App,
+    ) -> bool {
+        let terminal = self.tab_ref(tab).filter(|tab| tab.container.is_some()).and_then(|tab| tab.terminal.as_ref());
+        let says_rest = terminal.is_some_and(|terminal| crate::agent_state::title_rests(terminal.read(cx).title()));
+        let is_busy = report.state == Some(Some(crate::agent_state::State::Busy));
+        let is_asked = self.asks.iter().any(|ask| ask.tab == Some(tab));
+        if !says_rest || !is_busy || is_asked {
+            self.title_rests.remove(&tab);
+            return false;
+        }
+        let since = *self.title_rests.entry(tab).or_insert(now);
+        report.end_by_title(now.duration_since(since))
+    }
+
     fn apply_agent_states(
         &mut self,
         read: Vec<(usize, crate::agent_state::Report, bool, bool, bool)>,
@@ -2512,7 +2546,8 @@ impl CozzleApp {
             }
             self.team_turns.insert(tab.id, turn);
         }
-        for (tab, report, teammate, deep, disowned) in read {
+        self.title_rests.retain(|tab, _| tabs.contains(tab));
+        for (tab, mut report, teammate, deep, disowned) in read {
             // An older Claude Code on a session a newer process owns: that session's events belong
             // to the owner's tab, so this tab shows no state, finished turn or terminal notification.
             if disowned {
@@ -2520,6 +2555,7 @@ impl CozzleApp {
                 self.agent_done.remove(&tab);
                 continue;
             }
+            let is_ended_by_title = self.end_turn_by_title(tab, &mut report, now, cx);
             if !report.tasks.is_empty() {
                 tasks.insert(tab, report.tasks.clone());
             }
@@ -2532,7 +2568,7 @@ impl CozzleApp {
             {
                 self.attention.remove(&tab);
             }
-            let is_certain = report.is_certain();
+            let is_certain = report.is_certain() || is_ended_by_title;
             let reported = if deep || report.exact {
                 report.state
             } else if report.hooked {
@@ -2585,6 +2621,8 @@ impl CozzleApp {
                 && self.agent_states.contains_key(&tab)
                 && (self.busy_reported.contains(&tab) || unreported)
                 && !self.tab_shown(tab)
+                // A command can be left that nothing names, so "finished" could be wrong.
+                && !is_ended_by_title
                 // Its row under the lead says so, and its turn is not news (`turn_is_news`).
                 && !teammate
             {
@@ -6224,6 +6262,7 @@ impl Render for CozzleApp {
         crate::press_watch::drawn();
         self.window_state = Some(saved_window(window.window_bounds()));
         self.sync_settings();
+        self.note_computer_card();
         self.sync_split();
         self.window_active = window.is_window_active();
         self.mark_seen_alerts();
@@ -9918,7 +9957,9 @@ impl CozzleApp {
             Some(leader) => ws.tabs.iter().position(|tab| tab.id == leader).unwrap_or(t),
             None => t,
         };
-        saved_position(ws.tabs.iter().map(|tab| tab.leader.is_some()), t)
+        let last = ws.tabs.iter().filter(|tab| tab.is_saved()).count().saturating_sub(1);
+        // A tab that is not saved gives its place to the next one, or to the last.
+        saved_position(ws.tabs.iter().map(|tab| !tab.is_saved()), t).min(last)
     }
 
     /// The state to restore, without the agent session ids, and the lookups that fill them in
@@ -9935,12 +9976,10 @@ impl CozzleApp {
                 open: ws.open,
                 subs: ws.subs.iter().map(|sub| (sub.name.clone(), sub.open)).collect(),
                 layout: Some(self.saved_layout(w)),
-                // 에이전트 팀 팀원 탭은 리더와 함께 사는 것이라 저장하지 않는다.
                 tabs: ws
                     .tabs
                     .iter()
-                    // Container tabs are not restored: the container ends with the tab.
-                    .filter(|tab| tab.leader.is_none() && tab.container.is_none())
+                    .filter(|tab| tab.is_saved())
                     .enumerate()
                     .map(|(t, tab)| {
                         let cwd = tab
@@ -11245,6 +11284,9 @@ mod tests {
         assert!(!tip(&usage).contains("기준"), "{}", tip(&usage));
         usage.limits_at = Some(now - 20 * 60);
         assert!(tip(&usage).ends_with("20분 전 기준"), "{}", tip(&usage));
+        usage.limits[0].resets_at = Some(now - 1);
+        usage.limits_at = None;
+        assert!(tip(&usage).ends_with("초기화됨, 다음 답에서 새 값이 와요"), "{}", tip(&usage));
     }
 
     #[test]

@@ -2,3 +2,6 @@
 docs/wiki/log.md merge=union
 # Recorded output of the agents. Git for Windows would turn the line ends into CRLF, which no agent wrote.
 tests/fixtures/agents/** -text
+# Built into the programs as it is, and cozzle looks for parts of it by their lines. Git for Windows would turn the line
+# ends into CRLF.
+src/agent_guide.md text eol=lf

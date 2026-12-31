@@ -66,7 +66,7 @@ Subcommands such as `claude mcp list`, `claude update`, `codex login`, `--versio
 
 The short note (three sentences) says that the `cozzle` command controls the app, that web pages go through `cozzle browser`, and to read the cozzle skill or `cozzle guide` first. Your own `--append-system-prompt` and `--plugin-dir` are kept and added to it.
 
-The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, the agent status hooks (`hooks/hooks.json`), and the module that [opens a subagent](#type-to-a-subagent) (`hooks/open-subagent.js`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
+The full guide is a skill. cozzle writes a Claude Code plugin for each cozzle version to `${XDG_DATA_HOME:-~/.local/share}/cozzle/claude-plugin/<version>/` (folders mode 700, files mode 600): the `cozzle` skill (`skills/cozzle/SKILL.md`), whose short description is all a session loads until it needs the body, the agent status hooks (`hooks/hooks.json`), and the module that [opens a subagent](#type-to-a-subagent) (`hooks/open-subagent.js`). Your `~/.claude` settings are not changed. Inside the skill, read-only commands (`cozzle guide`, `status`, `tab list`, `tab read`, `browser snapshot`, `text`, `markdown`, `find`, `extract`, `changes`, `info`, `tabs`, `screenshot`, `console`, `network`, `git status`, `git log`, `agents`, `agent config`, `settings`), `cozzle notify` and `cozzle browser press` (keys and shortcuts such as `Enter` or `Meta+A`) run without a permission prompt; `press Enter` can submit the focused form. Commands that run commands or scripts, pick page elements or sign in still follow your permission settings. For Codex, **Settings → Agent → Codex skill → Install** puts the same skill in `~/.codex/skills/cozzle` (or under `CODEX_HOME`). It changes only a folder that cozzle created, which it marks with a `.cozzle-managed` file.
 
 The cozzle guide is the same as [`src/agent_guide.md`](https://github.com/teamBuzzle/cozzle/blob/main/src/agent_guide.md) in the repository. Print it in a terminal with `cozzle guide`. Its main rules:[^agent-guide]
 
@@ -290,8 +290,8 @@ Claude Code still asks about some tools in that mode, for example about a Bash c
 |---|---|
 | A question, a plan approval or a tool of an MCP server | You have to choose, or Claude Code takes the answer only from you |
 | A request that is too long to reach cozzle whole | Nobody can see all of it |
-| A PowerShell command | PowerShell has other names for a removal, which cozzle doesn't look for |
-| A shell command that names a removal (`rm`, `rmdir`, `unlink`, `git clean` or `-delete`), also inside quotes, except [an `rm` or `rmdir` in the working folder](#removals-in-the-working-folder). On Windows every such command, and one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
+| A PowerShell command, except [a removal in the working folder](#removals-in-the-working-folder) | PowerShell has many other names for a removal, which cozzle doesn't look for |
+| A shell command that names a removal (`rm`, `rmdir`, `unlink`, `git clean` or `-delete`), also inside quotes, except [a removal in the working folder](#removals-in-the-working-folder). On Windows also one that names `cmd`, `powershell` or `pwsh` | Claude Code runs an ordinary removal without asking in that mode. One it still asks about may delete a whole root, home, top-level or working folder. cozzle looks only at the text of the command: this guards against accidents and is no security boundary |
 | Any tool that a `PreToolUse` hook asks about (`permissionDecision` is `ask`) | You, a plugin or your organization set the hook up to get your answer |
 | Any tool, when one of the session's settings has a `permissions.ask` rule or turns on `permissions.blockReadsOutsideWorkingDirectories` or `isolatePeerMachines` | These settings make Claude Code ask you in every mode |
 | Any tool of an agent in a [container](Agent-Containers.md) | cozzle can't check the mode from outside the container |
@@ -322,25 +322,68 @@ After you leave that mode (for example with Shift+Tab in Claude Code), commands 
 
 ### Removals in the working folder
 
-On macOS and Linux, cozzle allows an `rm` or `rmdir` command at once when every path in it is written out and inside one of these folders:
+An agent without permission prompts can delete files in its working folder without a card. You choose how much in [Settings](Settings.md#agent) → Agent → **Their deletions inside the working folder** (key `bypassRemovals`):
+
+| Step | Value | What cozzle allows at once |
+|---|---|---|
+| **Always ask** | `"ask"` | No deletion |
+| **Allow plain rm and rmdir** | `"basic"` | One `rm` or `rmdir` with written-out paths, at the start or after one `cd`. macOS and Linux only |
+| **Allow more commands** (default) | `"wider"` | Also one `unlink`, `find … -delete` or `git clean`, checks such as `[ -d dist ]` before the removal, and variables the command sets itself. On Windows, plain `rm`, `rmdir`, `Remove-Item`, `del` and `rd` |
+
+These deletions skip the Trash. An agent can delete files you made and haven't committed, and you can't get them back. Choose **Always ask** if you keep such files in the folder. That includes files Git ignores, such as `.env`: `rm` and `find … -delete` don't look at `.gitignore`.
+
+cozzle reads only the text of the command. A script or another program that the agent runs can delete files anywhere without a card.
+
+A wider step written into the settings file has no effect until you choose it here or allow `cozzle settings set` on the request card. A stricter step in the file counts at once. cozzle notes it when it reads the file, so changing the file back doesn't loosen it. This guards against an edit of the settings file alone, by hand, by sync or by an agent. It doesn't guard against:
+
+- a program that also changes `removals.approved` next to the settings file
+- a stricter step that was written and changed back before cozzle read it, for example while cozzle was closed
+
+`cozzle settings get bypassRemovals` prints the step in use. An organization can [limit the step](For-Organizations.md#keys).
+
+In every step, all that goes has to be inside one of these folders:
 
 - the folder the session works in
 - a folder you added with `--add-dir`, or with an absolute path in `permissions.additionalDirectories` of your own `~/.claude/settings.json`
 - the session's own scratchpad folder, when its path has the session's ID and only you can write in it
 
-Only `cd` to a folder that starts with `/` or `./` can come before it. Other commands can follow it, unless they could hide a second removal: with a variable, `$(…)`, a backtick, `~`, `eval`, `source` or `.`, or a pattern in the name of the command. `$?` is fine. For any other removal, you get the card:
+Commands that could hide a second removal can't follow it: with a variable, `$(…)`, a backtick, `~/…`, a pattern where the name of a program could be, a brace list without `/` (`{a,b}`), or a program that runs a text or another command (`bash`, `eval`, `source`, `xargs`, `env`, `sudo`, `time`, `awk`, `sed`, `python -c`, `find -exec` and the like). A backslash, a comment or a redirection before the name of a program gets the card too. A shell with a script file (`bash scripts/build.sh`) passes when it comes right after the removal.
 
-| Command | What happens |
+Whatever cozzle can't read for sure gets the card. These examples start in the working folder, on macOS and Linux:
+
+| Command | Plain rm and rmdir | More commands |
+|---|---|---|
+| `rm -rf dist && npm run build` | Allowed | Allowed |
+| `cd ./app && rm -rf .next` | Allowed | Allowed |
+| `rm -f *.log`, `rmdir logs 2>/dev/null` | Allowed | Allowed |
+| `rm -rf dist .cache` | Allowed | Allowed |
+| `[ -d dist ] && rm -rf dist`, `echo Cleaning && rm -rf dist` | Card | Allowed |
+| `OUT=dist; rm -rf "$OUT"` | Card | Allowed |
+| `unlink app.sock` | Card | Allowed |
+| `find . -name '*.pyc' -delete`, `find dist -type f -delete` | Card | Allowed |
+| `git clean -fd`, `git clean -fd dist` | Card | Allowed |
+| `git clean` with `-x`, `-X`, `-i`, `-e` or two `-f` | Card | Card. Nobody gets ignored files such as `.env` back, and two `-f` delete repositories inside the folder |
+| `rm -rf dist; rm -rf .cache` | Card | Card. Only one removal passes. List the paths in one `rm` instead |
+| `mkdir -p tmp && rm -rf dist`, `npm run clean && rm -rf dist` | Card | Card. The first command can change files, and cozzle judges paths by the files that are there now |
+| `rm -rf "$OUT"` with a value from elsewhere, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | Card | Card |
+| `rm -rf .`, or `rm -rf *` in the working folder | Card | Card. It's the whole working folder |
+| `rm -rf .git`, or a folder with its own `.git` | Card | Card |
+| `rm -rf ../other`, or a path that leads outside through a link | Card | Card |
+
+With **Allow more commands**:
+
+- Before the removal, only commands that change no file can come: `cd` to a folder that starts with `/` or `./`, `echo`, `ls`, `pwd`, `true`, `test -d`, `-e` or `-f`, and an assignment to a common name (`OUT=dist`, `BUILD_DIR=build`). Any command that isn't a removal can come after it.
+- `find` needs a folder and ends with `-delete`. It can have `-name`, `-iname`, `-type`, `-empty`, `-size`, `-mtime`, `-mmin`, `-maxdepth` and `-mindepth`, and `-not` before a name or path. You get the card when a name could match Git's own files or the folder has more than 50,000 entries.
+- `git clean` gets the card when another of the session's folders is inside the folder it cleans, or when the agent's environment sets `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or a variable that starts with `GIT_CONFIG`. The same goes when a file that Claude Code runs before each command (`CLAUDE_ENV_FILE`, or one that a hook wrote for the session) contains `GIT_`. cozzle doesn't look into your shell's startup files.
+
+On Windows, these rules apply:
+
+| Shell | Allowed at once with **Allow more commands** |
 |---|---|
-| `rm -rf dist && npm run build` | Allowed |
-| `cd ./app && rm -rf .next` | Allowed |
-| `rm -f *.log`, `rmdir logs 2>/dev/null` | Allowed |
-| `rm -rf .`, or `rm -rf *` in the working folder | You get the card. It's the whole working folder |
-| `rm -rf .git`, or a folder with its own `.git` | You get the card |
-| `rm -rf ../other`, or a path that leads outside through a link | You get the card |
-| `find … -delete`, `git clean`, `unlink` | You get the card |
-| Variables, `$(…)`, `~`, `{a,b}`, `xargs rm`, `sudo rm`, `bash -c '…'`, loops | You get the card |
-| Any other command before the removal | You get the card |
+| Git Bash | `rm` and `rmdir` with a path from the current folder |
+| PowerShell | One `Remove-Item`, `del`, `erase`, `rd`, `rmdir`, `rm` or `ri` with one path and `-Recurse`, `-Force`, `-Path`, `-LiteralPath` or `-ErrorAction`, also after `cd`. Nothing can follow it |
+
+There, patterns, `..`, `cmd /c` and a folder that contains a link get the card.
 
 ## Prevent sleep while working
 
@@ -417,7 +460,7 @@ A tab that shows a background session has the same marks. `claude attach` only p
 
 If the `Stop` hook gets lost, the end of the session log still tells that the turn is over. When nothing names what is left then, you see the gray clock without names.
 
-In an [agent container](Agent-Containers.md) cozzle knows only what the hooks tell. The clock and the rows come from the last `Stop` hook. Work you stop with `/tasks` stays listed until the next turn, and `Esc` or a lost `Stop` hook shows only with the next event.
+In an [agent container](Agent-Containers.md) cozzle knows only what the hooks tell. The clock and the rows come from the last `Stop` hook. Work you stop with `/tasks` stays listed until the next turn. After `Esc` or a lost `Stop` hook, the title that Claude Code gives the terminal ends the ring within a few seconds, or within about 12 when it happens right before a tool runs. The tab then doesn't say **Done**, since a command cozzle doesn't know of may still run. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set, the ring stays until the next event.
 
 Claude Code 2.1.295 and later report their state with a terminal sequence (OSC 7501) to terminals that answer its query. The cozzle terminal host answers it, so this state comes first when it is there. Otherwise cozzle uses hooks: the cozzle plugin (or, when the plugin cannot be written, the same `--settings` that sets the [status line](#usage-and-context-display)) adds a `cozzle-cli agent-hook` hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`, `SubagentStop` and `PermissionRequest`, and in the plugin also for `Interrupt` (Claude Code 2.1.335 and later; older versions skip it) and `StopFailure` (an API error ended the turn). Claude Code runs these together with your own hooks. Except for answers to permission requests from a background subagent, the hook prints nothing and always succeeds, so it never changes what Claude Code does. The hook state comes before `<config folder>/sessions/<pid>.json`, which stays busy while teammates are alive, with two exceptions: a turn stopped with `Esc` sends no hook before 2.1.335, so a session file that turns idle ends it (cozzle also checks whether the last turn in the session log is an interruption), and a session file that turns busy after a question means you answered in the terminal. `shell` in the session file (only background commands left) means that the turn is over. A `SessionStart` after a compaction keeps the current state. The status is checked every 2 seconds.[^cli]
 
@@ -435,7 +478,15 @@ The status bar shows this only while an agent runs in a cozzle terminal. It refr
 
 Each limit and the context get a short name and a small battery with the percent inside it. The **Usage gauge** setting chooses what the battery shows: **Remaining** (the default) fills by the part left, and **Used** fills by the part used. The fill color always follows the part left: green, orange at 20% or less left, red at 10% or less left. Hold the pointer on one to see its full name, the percent with the shown mode (`5h 40% left` or `5h 60% used`) and when it resets, such as `Resets in 3h 12m`. The fill moves to a new value in 200 ms, or at once when the system reduce motion setting is on.
 
-Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Limits stay at their last reported value between reports, and a value older than 5 minutes adds when it was reported to its tooltip (`as of 12m ago`), because other sessions may have used more since. When no limits were ever reported, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, no battery shows instead of a 0% one; hold the pointer on the agent name to see why. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
+Claude shows every limit the status line has: 5-hour, weekly, a weekly limit per model (`seven_day_opus` becomes **Opus weekly**), and extra usage (`spend_limit`, shown as **Extra usage $used/$limit**). Model keys cozzle does not know are left out. Limits stay at their last reported value between reports, also when Claude Code leaves one out of a session's status line, and a value older than 5 minutes adds when it was reported to its tooltip (`as of 12m ago`), because other sessions may have used more since. After its reset time, a limit doesn't disappear: it shows as unused, and its tooltip says that it reset, until Claude Code reports the new value with its next reply.
+
+Limits don't show in these cases:
+
+- No Claude Code runs in a cozzle terminal. The whole **Claude** entry is hidden then.
+- Claude Code has reported no limits for this configuration folder (`CLAUDE_CONFIG_DIR`) in the last 7 days. Another folder can belong to another account, so its limits don't show.
+- A limit reset, and Claude Code then reported your other limits without it, as after a change of plan.
+
+When no limits were ever reported, for example with an API key, an older Claude Code, `claude -p` or your own `--settings`, no battery shows instead of a 0% one; hold the pointer on the agent name to see why. Some models, such as Fable, have a weekly limit that the status line does not include yet. cozzle then shows only the model name, and its tooltip says to check the limit with `/usage` in Claude Code.
 
 Claude Code keeps a conversation in a [prompt cache](https://code.claude.com/docs/en/prompt-caching) for five minutes or an hour after its last request. When that time is over, the tooltip of the tab adds **Prompt cache expired, next message uses more**, because Claude Code then sends the whole conversation to be cached again. cozzle takes the time from the `prompt_cache` field of the status line (2.1.251 and later) and shows nothing when the field is missing. Agents see it as `cache` in `cozzle tab list`.
 
@@ -443,7 +494,7 @@ Claude Code keeps a conversation in a [prompt cache](https://code.claude.com/doc
 |---|---|
 | Model | The Claude Code status line (see below): its model name, effort level and ⚡ for fast mode. If it is missing or older than the log, the model ID from the latest session log in that terminal's working folder |
 | Remaining context | The Claude Code status line. Otherwise, the token count of the last response in the same log. For Claude, the window is taken as 200K, or 1M when the model name contains `[1m]` or the count is over 200K (an estimate) |
-| Claude limits | The newest Claude Code status line that has `rate_limits`, from any session, however old (status files are kept 7 days). A limit whose reset time has passed is dropped |
+| Claude limits | `rate_limits` in the Claude Code status lines of all sessions with the same configuration folder, however old (status files are kept 7 days). For each limit, the value that came last counts. An idle session that only draws its status line again changes nothing |
 | Codex limits | The `rate_limits` values (`primary`, `secondary`) in the Codex session log, with their reset times. A new session keeps the last values until its first report |
 
 For Claude Code, cozzle starts `claude` with `--settings` that sets its status line command to `cozzle-cli statusline`. That command saves the status line JSON of each session to `${XDG_STATE_HOME:-~/.local/state}/cozzle/agents/`, then runs your own status line command, if you set one, and shows its output. cozzle reads no sign-in token and sends no request for usage.[^cli]

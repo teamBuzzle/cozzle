@@ -164,7 +164,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     // Commands whose second word is a subcommand; for the others it is already user text.
     const WITH_SUB: &[&str] = &[
         "browser", "tab", "worktree", "settings", "git", "workspace", "panel", "agent", "debug", "files", "language",
-        "update", "notifications", "action",
+        "update", "notifications", "action", "computer",
     ];
     let with_sub = args.first().is_some_and(|c| WITH_SUB.contains(&c.as_str()));
     let opens = args.first().map(String::as_str) == Some("browser")
@@ -174,6 +174,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     const TEXT_SUBS: &[&str] = &[
         "fill", "type", "press", "eval", "call", "select", "dialog", "find", "send", "run",
         "rename", "new", "ask", "watch", "unwatch", "break", "copy", "move", "trash", "reveal", "replace",
+        "use", "menu", "wait", "click", "check", "uncheck", "draw",
     ];
     let free_text = !with_sub || args.get(1).is_some_and(|s| TEXT_SUBS.contains(&s.as_str()));
     let mut out = Vec::with_capacity(args.len());
@@ -332,6 +333,15 @@ mod tests {
             ["tab", "rename", "4", "redacted"]
         );
         assert_eq!(redact_args(&argv(&["search", "sk-live"])), ["search", "redacted"]);
+        for (line, kept) in [
+            (&["computer", "use", "Notes", "--reason", "my secret"][..], &["computer", "use", "redacted", "--reason", "redacted"][..]),
+            (&["computer", "fill", "e3", "482913"], &["computer", "fill", "e3", "redacted"]),
+            (&["computer", "type", "hunter2"], &["computer", "type", "redacted"]),
+            (&["computer", "click", "text:Bank 1234"], &["computer", "click", "redacted"]),
+            (&["computer", "draw", "box", "e3", "--ask", "Which account?"], &["computer", "draw", "redacted", "e3", "--ask", "redacted"]),
+        ] {
+            assert_eq!(redact_args(&argv(line)), kept);
+        }
         // A numeric code typed or sent as text is a secret, not a count.
         assert_eq!(
             redact_args(&argv(&["browser", "fill", "e3", "482913"])),

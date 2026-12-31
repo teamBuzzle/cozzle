@@ -18,6 +18,8 @@ use crate::theme;
 
 mod install;
 pub use install::finish_cut_off_update;
+#[cfg(all(not(test), target_os = "macos"))]
+pub use install::succeeds_within;
 
 actions!(cozzle, [CheckForUpdates]);
 

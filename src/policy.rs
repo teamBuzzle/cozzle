@@ -15,7 +15,8 @@ use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 
-use crate::settings::VaultLock;
+use crate::computer_mode::Mode;
+use crate::settings::{Removals, VaultLock};
 
 /// Bundle id from `assets/macos/Info.plist`; managed preferences are stored under it.
 #[cfg(target_os = "macos")]
@@ -58,9 +59,15 @@ pub const KEYS: &[&str] = &[
     "agentLoginConfirm",
     "loginVaultLock",
     "agentContainers",
+    COMPUTER_USE,
     "auditLog",
     "auditLogPath",
+    REMOVALS,
 ];
+/// The widest step for removals in the working folder (`Settings::bypass_removals`) that a user may choose. A value that is there but not
+/// valid counts as `Removals::Ask`, so a typo never leaves the user a wider step.
+const REMOVALS: &str = "bypassRemovals";
+const COMPUTER_USE: &str = "computerUse";
 /// Settings rows that a policy key locks: (policy key, settings key).
 const SETTING_KEYS: &[(&str, &str)] = &[
     ("bypassPermissions", "bypassPermissions"),
@@ -94,7 +101,10 @@ impl Policy {
                 "fanOut" => v.as_u64().is_some(),
                 "updateHour" => v.as_u64().is_some_and(|h| h < 24),
                 "loginVaultLock" => VaultLock::parse(v).is_some(),
+                REMOVALS => Removals::parse(v).is_some(),
                 "agentContainers" => matches!(v.as_str(), Some("off" | "required")),
+                // An invalid value stays: it means "off" (`computer_use`), not "no rule".
+                COMPUTER_USE => true,
                 "allowedAgents" => v
                     .as_array()
                     .is_some_and(|a| a.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty()))),
@@ -103,6 +113,9 @@ impl Policy {
             if ok {
                 values.insert(key.clone(), v.clone());
             } else {
+                if key == REMOVALS {
+                    values.insert(key.clone(), Value::from(Removals::Ask.name()));
+                }
                 dropped.push(key.clone());
             }
         }
@@ -165,6 +178,14 @@ impl Policy {
         self.values.get("agentContainers").and_then(Value::as_str) == Some("required")
     }
 
+    /// `computerUse`: the most a user may choose for computer use, "off", "ask" or "bypass". Anything else means "off".
+    pub fn computer_use(&self) -> Mode {
+        match self.values.get(COMPUTER_USE) {
+            None => Mode::Bypass,
+            Some(value) => value.as_str().and_then(Mode::parse).unwrap_or_default(),
+        }
+    }
+
     /// Whether cozzle integrates this agent (guide injection, skip-prompts flag, launch environment).
     #[allow(dead_code)] // cozzle-cli only
     pub fn agent_allowed(&self, id: &str) -> bool {
@@ -187,8 +208,17 @@ impl Policy {
         self.values.get("loginVaultLock").and_then(VaultLock::parse)
     }
 
+    /// `bypassRemovals`: the widest step a user may choose.
+    pub fn removals_cap(&self) -> Option<Removals> {
+        self.values.get(REMOVALS).map(|v| Removals::parse(v).unwrap_or(Removals::Ask))
+    }
+
     /// The settings row `key` (a settings key) is fixed by the policy.
     pub fn locks(&self, key: &str) -> bool {
+        // A cap at the first step leaves nothing to choose.
+        if key == REMOVALS {
+            return self.removals_cap() == Some(Removals::Ask);
+        }
         // A cap at the shortest time leaves nothing to choose.
         if key == "browser.loginVaultLock" {
             return self.vault_lock_cap() == Some(VaultLock::Min15);
@@ -299,6 +329,7 @@ fn parse_reg(text: &str) -> Value {
                 match (name, n) {
                     ("fanOut" | "updateHour", Some(n)) => Value::from(n),
                     (_, Some(n)) => Value::Bool(n != 0),
+                    (REMOVALS, None) => Value::Null,
                     _ => continue,
                 }
             }
@@ -309,6 +340,8 @@ fn parse_reg(text: &str) -> Value {
             "REG_MULTI_SZ" => {
                 Value::Array(data.split("\\0").filter(|s| !s.is_empty()).map(Value::from).collect())
             }
+            // No valid value, but not "no value" either.
+            _ if [REMOVALS, COMPUTER_USE].contains(&name) => Value::Null,
             _ => continue,
         };
         out.insert(name.to_owned(), value);
@@ -407,10 +440,9 @@ mod mac {
                     continue;
                 }
                 let raw = CFPreferencesCopyAppValue(k.as_concrete_TypeRef(), app.as_concrete_TypeRef());
-                if raw.is_null() {
-                    continue;
-                }
-                if let Some(v) = to_json(&CFType::wrap_under_create_rule(raw)) {
+                let value = (!raw.is_null()).then(|| to_json(&CFType::wrap_under_create_rule(raw))).flatten();
+                // Forced, but of a type cozzle doesn't know: no valid value, but not "no value" either.
+                if let Some(v) = value.or([super::REMOVALS, super::COMPUTER_USE].contains(key).then_some(Value::Null)) {
                     out.insert((*key).to_owned(), v);
                 }
             }
@@ -470,6 +502,31 @@ mod tests {
     }
 
     #[test]
+    fn a_step_for_removals_is_a_cap_and_a_bad_one_is_the_strictest() {
+        let cap = |v: Value| {
+            let (policy, dropped) = Policy::from_json(&json!({ "bypassRemovals": v }));
+            (policy.removals_cap(), policy.locks("bypassRemovals"), dropped.len())
+        };
+        assert_eq!(cap(json!("ask")), (Some(Removals::Ask), true, 0));
+        assert_eq!(cap(json!("basic")), (Some(Removals::Basic), false, 0));
+        assert_eq!(cap(json!("wider")), (Some(Removals::Wider), false, 0));
+        for bad in [json!("Wider"), json!("all"), json!(""), json!(true), json!(2), json!(null), json!(["wider"])] {
+            assert_eq!(cap(bad.clone()), (Some(Removals::Ask), true, 1), "{bad}");
+        }
+        assert_eq!(Policy::default().removals_cap(), None);
+        for (line, expected) in [
+            ("REG_SZ    basic", Removals::Basic),
+            ("REG_SZ    ", Removals::Ask),
+            ("REG_DWORD    0x2", Removals::Ask),
+            ("REG_DWORD    ?", Removals::Ask),
+            ("REG_BINARY    00", Removals::Ask),
+        ] {
+            let (policy, _) = Policy::from_json(&parse_reg(&format!("    bypassRemovals    {line}\r\n")));
+            assert_eq!(policy.removals_cap(), Some(expected), "{line}");
+        }
+    }
+
+    #[test]
     fn a_policy_that_cannot_be_read_again_stays_in_force() {
         let test = concat!(module_path!(), "::a_policy_that_cannot_be_read_again_stays_in_force");
         if crate::test_home::isolated(test).is_none() {
@@ -497,6 +554,24 @@ mod tests {
             let (p, dropped) = Policy::from_json(&json!({ "agentContainers": bad }));
             assert!(p.is_empty() && dropped == ["agentContainers"]);
         }
+    }
+
+    #[test]
+    fn computer_use_has_a_highest_value_and_an_invalid_one_forbids_it() {
+        assert_eq!(Policy::default().computer_use(), Mode::Bypass, "no rule");
+        for mode in Mode::ALL {
+            assert_eq!(Policy::from_json(&json!({ "computerUse": mode.name() })).0.computer_use(), mode);
+        }
+        for bad in [json!(true), json!(false), json!(1), json!("on"), json!("Ask"), json!(null), json!(["ask"])] {
+            let (p, dropped) = Policy::from_json(&json!({ "computerUse": bad }));
+            assert!(p.computer_use() == Mode::Off && dropped.is_empty() && !p.is_empty(), "{bad}");
+        }
+        for line in ["REG_DWORD    0x1", "REG_BINARY    00", "REG_SZ    yes"] {
+            let policy = Policy::from_json(&parse_reg(&format!("    computerUse    {line}\r\n"))).0;
+            assert_eq!(policy.computer_use(), Mode::Off, "{line}");
+        }
+        let policy = Policy::from_json(&parse_reg("    computerUse    REG_SZ    ask\r\n")).0;
+        assert_eq!(policy.computer_use(), Mode::Ask);
     }
 
     #[test]

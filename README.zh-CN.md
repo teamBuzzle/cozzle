@@ -245,6 +245,7 @@ Answer in my language.
 - **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和“更改”面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **SSH 登录**（设置 → 终端）保存后，终端和文件标签页无需输入即可登录。点击**测试**可以知道服务器支持 Shell、SFTP 还是两者都支持。文件标签页通过 SFTP 上传和下载：拖入文件、查看进度，并选择遇到同名文件时如何处理。密码和密钥口令只保存在 macOS 钥匙串或加密保管库中，代理使用前需要你批准（[详情](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
+- **电脑控制**（macOS，默认关闭）让代理查看并使用备忘录、邮件等其他应用。每个应用都由您确认，状态条会显示代理在做什么，按 `⌃⌥Esc` 即可停止。代理还能在应用上做标记并当场提问（[详情](docs/wiki/Computer-Use.md)）。
 
 **搜索**（[详情](docs/wiki/Side-Panels.md#search)）
 - 边输入边搜索整个工作区，支持区分大小写、全字匹配、正则表达式以及包含或排除过滤。可以替换一处、一个文件或全部。
@@ -330,7 +331,7 @@ cozzle 发出的每个网络请求都列在[安全与发布验证](#security)中
 
 **cozzle 从不把已保存的密码交给代理。** 在 macOS 上，密码保存在钥匙串中，条目归保存它的应用所有。在 Linux 和 Windows 上，以同一用户身份运行的任何程序都能读取系统的密码存储，所以 cozzle 把登录信息放在自己的保险库里，加密保存，用主密码解锁。代理可以在完全匹配的网站上填入登录信息，但不会拿到密码；通行密钥请求只有你能发起。你允许的扩展或用户脚本可以读取其运行页面上填入的内容，代理请求你添加的也不例外。（[详情](docs/wiki/Browser.md#saved-logins)）
 
-**代理权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）代理这样运行时，它自己的 shell 本来就能做的文件、Git 和拉取请求操作，cozzle 不再重复询问，并逐条记在通知里。Claude Code 在该模式下仍会提出的请求，大多也由 cozzle 直接允许。含有提问、计划批准，或删除文件的命令（工作文件夹内的 `rm` 和 `rmdir` 除外）的请求，仍会等你答复。设置、已保存的登录信息和浏览器数据仍会询问。（[详情](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode)）
+**代理权限由你掌控。** 跳过权限确认默认关闭，只有你能在设置中开启。项目自带的设置文件可以把它关掉，但永远不能打开。（[详情](docs/wiki/AI-Agents.md#skip-permission-prompts)）代理这样运行时，它自己的 shell 本来就能做的文件、Git 和拉取请求操作，cozzle 不再重复询问，并逐条记在通知里。Claude Code 在该模式下仍会提出的请求，大多也由 cozzle 直接允许。含有提问、计划批准，或删除文件的命令的请求，仍会等你答复。能确定只删除工作文件夹内内容的命令除外，允许哪些由你在设置中选择。这类删除不经过废纸篓，未提交的文件无法恢复。设置、已保存的登录信息和浏览器数据仍会询问。（[详情](docs/wiki/AI-Agents.md#skip-cozzles-cards-in-that-mode)）
 
 **代理读到的内容一律当作数据。** 网页、文件、终端输出和其他代理的输出里，可能藏着为操纵代理而写的文字。cozzle 的指南要求代理只听你的指示，遇到来自内容的请求，先问你再行动。（[详情](docs/wiki/Security-and-Privacy.md#content-that-agents-read)）
 

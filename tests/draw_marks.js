@@ -4,7 +4,9 @@ const assert = require("assert");
 const fs = require("fs");
 const vm = require("vm");
 
-const runtime = fs.readFileSync(process.argv[2], "utf8").replaceAll("__SECRET_FIELD__", "(() => false)");
+const runtime = fs.readFileSync(process.argv[2], "utf8")
+  .replaceAll("__PAGE_READER__", () => fs.readFileSync(require("path").join(process.argv[2], "../page_reader.js"), "utf8"))
+  .replaceAll("__SECRET_FIELD__", "(() => false)");
 const doc = { body: {}, documentElement: { style: {} }, querySelectorAll: () => [], getElementById: () => null, addEventListener() {} };
 const page = { location: { href: "file:///x" }, XMLHttpRequest: function () {}, addEventListener() {}, console, document: doc, performance: {}, scrollX: 10, scrollY: 100 };
 page.XMLHttpRequest.prototype = { open() {}, send() {} };
