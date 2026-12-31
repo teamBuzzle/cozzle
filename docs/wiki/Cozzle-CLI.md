@@ -516,7 +516,7 @@ cozzle browser design [on|off]     # Design Mode: the user clicks an element to 
 
 ## Other apps on your computer
 
-macOS, and as an experiment Linux and Windows (without `draw` and `screenshot`). It's off until you turn it on, and you confirm each app. See [Computer use](Computer-Use.md).
+macOS, and as an experiment Linux with X11 and Windows (both without `draw` and `screenshot`). It's off until you turn it on, and you confirm each app. See [Computer use](Computer-Use.md).
 
 ```
 cozzle computer status

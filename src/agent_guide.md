@@ -128,7 +128,7 @@ Extensions: when a page looks unexpected (borders, banners, blocked ads) or a sc
 </browser>
 
 <computer>
-`cozzle computer`: look at, mark and use one other app on the user's computer. macOS; Linux and Windows experimental, without `draw` and `screenshot` (say where something is in words). Works like `cozzle browser`: snapshot, act, verify.
+`cozzle computer`: look at, mark and use one other app on the user's computer. macOS; Linux (X11 only) and Windows experimental, without `draw` and `screenshot` (say where something is in words). Works like `cozzle browser`: snapshot, act, verify.
 - Last choice. First try a file, a command line tool or API; for a web page `cozzle browser`. Use `computer` only when the task needs an app without those.
 - `cozzle computer status` first. `mode: off`: tell the user that they can turn it on in Settings > Permissions (`cozzle computer settings` shows the page), then stop. You cannot turn it on: no command, file or setting does. Do not look for another way to control the desktop (`osascript`, `cliclick`, `xdotool`, AT-SPI, PowerShell, UI Automation, screen capture).
 1. Ask: `cozzle computer use <app name or bundle id> --reason "<why, in the user's language>"`. Add `--control` only when you need to click or type. cozzle asks the user in a window of its own, also when you run without permission prompts. The command waits. The app must be running already.

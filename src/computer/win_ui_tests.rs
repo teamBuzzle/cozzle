@@ -10,6 +10,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_TAB,
 };
 
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::Input::IMO_INJECTED;
 
 use super::*;
@@ -211,6 +213,18 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
         assert_eq!(watched.covered_by(), Some(0), "elsewhere it does not count");
         let [left, top, ..] = card.parts[0].frame;
         SetWindowPos(window(card.window), None, left, top, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOSENDCHANGING).unwrap();
+        assert!(as_shown() && watched.covered_by().is_none());
+        // Almost clear: there, in front, and not to be seen.
+        let style = GetWindowLongPtrW(window(card.window), GWL_EXSTYLE);
+        SetWindowLongPtrW(window(card.window), GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        SetLayeredWindowAttributes(window(card.window), COLORREF(0), 1, LWA_ALPHA).unwrap();
+        assert_eq!(watched.covered_by(), Some(0), "a clear card does not count");
+        SetWindowLongPtrW(window(card.window), GWL_EXSTYLE, style);
+        assert!(as_shown() && watched.covered_by().is_none());
+        // Cut away.
+        SetWindowRgn(window(card.window), Some(CreateRectRgn(0, 0, 9, 9)), true);
+        assert_eq!(watched.covered_by(), Some(0), "a cut card does not count");
+        SetWindowRgn(window(card.window), None, true);
         assert!(as_shown() && watched.covered_by().is_none());
         assert!(!lock(&watched.settled).takes(Instant::now()), "and its time starts again");
     }

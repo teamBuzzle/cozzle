@@ -194,7 +194,7 @@ cozzle goes by who signed the program and by the names its maker gave it.[^windo
 ### What differs in Windows
 
 - The stop key is `Ctrl+Alt+Esc`. When another program has it, the button in the bar says only **Stop**.
-- You can't move the confirmation. Click **Allow** only after the pointer rested on it for a moment.
+- You can't move the confirmation. From the keyboard, move to **Allow** with `Tab`, wait a second and press the space bar.
 - There are no marks and no pictures of windows yet.
 - cozzle tells your clicks from made-up ones by what Windows says about them. A program that has more rights than cozzle, such as some screen readers and remote control tools, can press **Allow** too.
 
