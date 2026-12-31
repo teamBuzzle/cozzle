@@ -226,7 +226,8 @@ impl<D: Desktop + Send + 'static> Server<D> {
             "open" => {
                 let level = Level::parse(&text("level")).ok_or("no such level")?;
                 let agent = plain_line(&text("agent"), 60);
-                let known = request["known"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_owned)).collect();
+                let known = request["known"].as_array().into_iter().flatten();
+                let known = known.filter_map(|k| Some((k["app"].as_str()?.to_owned(), Level::parse(k["level"].as_str()?)?))).collect();
                 let open = Open { session, agent, app: text("app"), level, reason: text("reason"), known };
                 self.engine(|engine| {
                     let answer = engine.open(open, &person)?;

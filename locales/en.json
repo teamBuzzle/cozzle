@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "It can read what the app shows, click, type and use its menus. It never sees password fields.",
   "computer.card.see_detail": "It can read what the app shows and mark things in it. It cannot click or type.",
   "computer.card.end": "For this agent only. It ends after 30 minutes, when you press Stop, or when the agent or the app closes.",
+  "computer.card.end_all": "Counts for every agent until you quit cozzle, press Stop or change the setting. Each use ends after 30 minutes.",
   "computer.card.step": "{agent} wants to use “{what}” in {app}",
   "computer.card.step_detail": "This can send, buy or delete something.",
   "computer.card.allow": "Allow",

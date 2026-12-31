@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "アプリの表示を読み、クリック、入力、メニュー操作ができます。パスワード欄は見えません。",
   "computer.card.see_detail": "アプリの表示を読み、印を付けられます。クリックや入力はできません。",
   "computer.card.end": "このエージェントだけに許可します。30分後、「停止」を押したとき、エージェントかアプリが閉じたときに終わります。",
+  "computer.card.end_all": "すべてのエージェントに有効です。cozzleの終了、停止、設定の変更で無効になります。1回の利用は30分までです。",
   "computer.card.step": "{agent}が{app}で「{what}」を実行しようとしています",
   "computer.card.step_detail": "送信、購入、削除が行われることがあります。",
   "computer.card.allow": "許可",
