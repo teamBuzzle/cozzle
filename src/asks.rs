@@ -3148,7 +3148,7 @@ mod ui_tests {
             ] {
                 let mut removal = bash(command, true);
                 removal["cwd"] = json!(root);
-                if is_inside && cfg!(unix) {
+                if is_inside {
                     assert_eq!(answer(&decided(&app, cx, tab, &removal)), "allow", "{command}");
                 } else {
                     assert_waits(&app, cx, tab, &removal, command);

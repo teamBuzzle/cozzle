@@ -376,6 +376,7 @@ mod in_a_shell {
             "D=dist; rm -rf \"\\$D\"",
             // Some shells take the letter as a part of the name.
             "D=dist; rm -rf sub/$Dé",
+            "D=dist; rm -rf ./sub/../$Dé",
             "D=dist; rm -rf \"sub/$D한\"",
             "D=dist; find . -name \"*$Dé\" -delete",
             "Dé=dist; rm -rf sub/$Dé",
@@ -573,9 +574,13 @@ mod in_a_shell {
         let escaping = [
             "D=..; rm -rf $D/out", "rm -rf /$E", "unlink ../out/f", "find .. -name '*.pyc' -delete", "find . -name 'HEAD' -delete", "find away/ -delete",
             "git clean -fdx", "git clean -ffd", "cd ./sub; false && cd ..; rm -rf ../../out", "rm lnk && mkdir lnk && rm -rf lnk/../../x",
-            "rm .gitignore && git clean -fd", "ln -s ../out lnk; rm -rf lnk/x", "D=dist; rm -rf ./sub/../$Dé",
+            "rm .gitignore && git clean -fd", "ln -s ../out lnk; rm -rf lnk/x",
             "T=rm; rm -rf dist; $T -rf ../out", "D=clean; rm -rf dist; git $D -fdx .", "F=-delete; rm -rf dist; find ../out -type f $F",
         ];
+        // In a UTF-8 locale, zsh and the old bash of macOS take `é` or its first byte for a part of the name. Another
+        // system can lack both, or the locale.
+        let only_there: &[&str] = if cfg!(target_os = "macos") { &["D=dist; rm -rf ./sub/../$Dé"] } else { &[] };
+        let escaping = [&escaping, only_there].concat();
         let runs: Vec<_> = shells().into_iter().map(|shell| run_all(&tree, shell, &escaping)).collect();
         for (at, command) in escaping.iter().enumerate() {
             assert!(runs.iter().any(|run| wrong(&run[at], |call| escapes(&tree, call)).is_some()), "{command}");
@@ -626,10 +631,11 @@ fn what_powershell_gets_stays_inside() {
         "cd sub; del deep",
         "erase sub/deep",
     ];
-    // The function comes before the cmdlet of the same name, and the other names lead to it.
+    // The function comes before the cmdlet of the same name, and the other names lead to it. PowerShell itself adds
+    // `-ErrorAction` to one with a `[Parameter]`.
     let mut script = String::from(
         "function Remove-Item { param([Parameter(Position=0)][Alias('LiteralPath')][string]$Path, [Alias('r')][switch]$Recurse, \
-         [switch]$Force, [string]$ErrorAction) [Console]::Out.WriteLine((Join-Path (Get-Location).ProviderPath $Path)) }\n",
+         [switch]$Force) [Console]::Out.WriteLine((Join-Path (Get-Location).ProviderPath $Path)) }\n",
     );
     for command in commands {
         assert!(powershell_stays_inside(command, &places), "{command}");
