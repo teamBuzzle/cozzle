@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use dispatch2::DispatchQueue;
@@ -23,10 +23,10 @@ use objc2_app_kit::{
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
 use super::card::card_texts;
-use super::mac_desktop::{covering_name, is_covered, own_windows};
+use super::mac_desktop::{covering_name, is_covered, is_pointer_over, own_windows};
 use super::engine::{Placed, Question, Rect, Said};
 use super::marks::{Anchor, End, MAX_ANSWER, Mark, Shape, place_label};
-use super::rules::{InView, Level, Press, Settled, is_by_person};
+use super::rules::{InView, Level, POINTER_RESTS, Press, Settled, is_by_person};
 use super::serve::Ui;
 use crate::i18n::{tr, tr_args};
 use crate::marks_rules::SETTLE;
@@ -82,9 +82,16 @@ pub fn on_main(f: impl FnOnce(MainThreadMarker) + Send + 'static) {
     });
 }
 
+/// `NSEventTypeLeftMouseUp`
+const MOUSE_UP: usize = 2;
+
+/// Whether the control that runs now was clicked, and not pressed from the keyboard.
+fn is_click(mtm: MainThreadMarker) -> bool {
+    NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|event| event.r#type().0 == MOUSE_UP)
+}
+
 /// What a press on a control tells about who made it.
 fn press(mtm: MainThreadMarker) -> Option<Press> {
-    const MOUSE_UP: usize = 2;
     const KEY_DOWN: usize = 10;
     let event = NSApplication::sharedApplication(mtm).currentEvent()?;
     let kind: usize = event.r#type().0;
@@ -349,18 +356,35 @@ struct Watched {
     /// 0 until it is shown.
     number: AtomicU32,
     settled: Mutex<Settled>,
+    /// Where the button that says yes is in the card, from the top left.
+    yes: OnceLock<Rect>,
+    /// Since when the pointer rests on it.
+    pointer: Mutex<Settled>,
 }
 
 impl Watched {
     fn new() -> Self {
-        Self { number: AtomicU32::new(0), settled: Mutex::new(Settled::new(SETTLES)) }
+        Self {
+            number: AtomicU32::new(0),
+            settled: Mutex::new(Settled::new(SETTLES)),
+            yes: OnceLock::new(),
+            pointer: Mutex::new(Settled::new(POINTER_RESTS)),
+        }
     }
 
     /// Whether the card lies in plain view now. Covered, its time starts again.
     fn look(&self) -> bool {
-        let is_covered = is_covered(self.number.load(Ordering::Relaxed));
+        let number = self.number.load(Ordering::Relaxed);
+        let is_covered = is_covered(number);
+        let is_there = self.yes.get().is_some_and(|yes| is_pointer_over(number, yes));
+        self.pointer.lock().unwrap_or_else(|e| e.into_inner()).look(!is_there, Instant::now());
         self.settled.lock().unwrap_or_else(|e| e.into_inner()).look(is_covered, Instant::now());
         !is_covered
+    }
+
+    /// A click where the pointer just appeared was meant for another place.
+    fn takes_click(&self) -> bool {
+        self.pointer.lock().unwrap_or_else(|e| e.into_inner()).takes(Instant::now())
     }
 
     fn takes_yes(&self) -> bool {
@@ -383,11 +407,12 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
     let width = CARD_W - 2. * PAD;
     let (title, title_h) = label(&title, 14., true, false, width, mtm);
     let lines: Vec<_> = lines.iter().map(|line| label(line, 12., false, true, width, mtm)).collect();
-    // Room for the longer of the two hints. The person learns from them why nothing happened.
+    // Room for the longest of the hints. The person learns from them why nothing happened.
     let real_device = tr("computer.card.real_device");
-    let hints = [real_device.to_owned(), covered_text(&"m".repeat(40))];
+    let hints = [real_device.to_owned(), tr("computer.card.pointer").to_owned(), covered_text(&"m".repeat(40))];
     let hint_h = hints.iter().map(|hint| label(hint, 11., false, true, width, mtm).1).fold(0., f64::max);
     let (hint, _) = label("", 11., false, true, width, mtm);
+    let shown = watched.clone();
     let watched = watched.clone();
     let refuse = said.clone();
     let no = button(tr("computer.card.deny"), Rc::new(move |_| {
@@ -400,24 +425,31 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
             let is_in_view = watched.look();
             // Asked in any case: a press that does not count starts the time again.
             let is_settled = watched.takes_yes();
+            let is_meant = !is_click(mtm) || watched.takes_click();
             if !is_person {
                 note.setStringValue(&NSString::from_str(real_device));
             } else if !is_in_view {
                 let name = covering_name(watched.number.load(Ordering::Relaxed), false);
                 note.setStringValue(&NSString::from_str(&covered_text(name.as_deref().unwrap_or("macOS"))));
+            } else if !is_meant {
+                note.setStringValue(&NSString::from_str(tr("computer.card.pointer")));
             } else if is_settled {
                 said.send(Said::Yes).ok();
             }
         }),
         mtm,
     );
-    let (buttons, buttons_h) = button_row(&[no, yes], width, mtm);
+    let (buttons, buttons_h) = button_row(&[no, yes.clone()], width, mtm);
     let (panel, view) = new_panel(NSSize::new(CARD_W, 10.), TOP, true, mtm);
     let mut rows: Vec<(&NSView, f64)> = vec![(&title, title_h)];
     rows.extend(lines.iter().map(|(line, h)| (&***line as &NSView, *h)));
     rows.extend([(&*hint as &NSView, hint_h), (&*buttons, buttons_h)]);
     let height = stack(&view, &rows);
     panel.setContentSize(NSSize::new(CARD_W, height));
+    // AppKit counts from the bottom.
+    let at = yes.convertRect_toView(yes.bounds(), None);
+    let top = panel.frame().size.height - at.origin.y - at.size.height;
+    shown.yes.set(Rect { x: at.origin.x, y: top, w: at.size.width, h: at.size.height }).ok();
     panel
 }
 
@@ -901,7 +933,12 @@ pub fn draw_samples(folder: &std::path::Path) {
         ("card-see", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::See, reason, for_all: true }),
         ("card-step", Question::Step { agent: agent.clone(), app: app.clone(), what: "File › Send to Everyone".into() }),
     ] {
-        save_panel(name, &new_card(&question, send.clone(), &Arc::new(Watched::new()), mtm));
+        let watched = Arc::new(Watched::new());
+        let card = new_card(&question, send.clone(), &watched, mtm);
+        // Were the place wrong, no click would ever say yes.
+        let (yes, size) = (watched.yes.get().expect("placed"), card.frame().size);
+        assert!((yes.x + yes.w + PAD - size.width).abs() < 1. && (yes.y + yes.h + PAD - size.height).abs() < 12., "{yes:?} in {size:?}");
+        save_panel(name, &card);
     }
     let ui = MacUi::new(true);
     let text = tr_args("computer.sign.control", &[("agent", &agent), ("app", &app)]);

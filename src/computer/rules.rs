@@ -367,6 +367,16 @@ impl Settled {
     }
 }
 
+/// How long the pointer rests on a button before a click on it says yes. Any program can put the pointer elsewhere, and so
+/// borrow a click that the person was about to make at another place. Longer than it takes to notice that and to stop.
+pub const POINTER_RESTS: Duration = Duration::from_millis(300);
+
+/// Whether a place on the screen lies in `part` of a window, which counts from the top left of the window.
+pub fn is_over(window: &Rect, part: &Rect, x: f64, y: f64) -> bool {
+    let (x, y) = (x - window.x - part.x, y - window.y - part.y);
+    0. <= x && x < part.w && 0. <= y && y < part.h
+}
+
 /// `Settled` for each plain window of a program, by its number.
 #[derive(Debug, Default)]
 pub struct InView {
@@ -633,5 +643,26 @@ mod tests {
         }
         assert_eq!(Level::parse("always"), None);
         assert!(Level::See < Level::Control);
+    }
+
+    /// The pointer lands on the button just before a click: that click was meant for another place.
+    #[test]
+    fn a_click_right_after_the_pointer_came_does_not_count() {
+        let (window, button) = (Rect { x: 100., y: 50., w: 400., h: 200. }, Rect { x: 300., y: 150., w: 80., h: 30. });
+        assert!(is_over(&window, &button, 400., 200.) && is_over(&window, &button, 479., 229.));
+        for (x, y) in [(399., 210.), (480., 210.), (410., 199.), (410., 230.), (310., 160.)] {
+            assert!(!is_over(&window, &button, x, y), "{x} {y}");
+        }
+        let start = Instant::now();
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        let mut rest = Settled::new(POINTER_RESTS);
+        rest.look(true, start);
+        assert!(!rest.takes(after(10)), "never there");
+        rest.look(false, after(100));
+        assert!(!rest.takes(after(250)) && !rest.takes(after(500)), "too early, twice");
+        assert!(rest.takes(after(800)));
+        rest.look(true, after(900));
+        rest.look(false, after(950));
+        assert!(!rest.takes(after(1000)), "it went away and came back");
     }
 }

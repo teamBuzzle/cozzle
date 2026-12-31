@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use objc2::encode::{Encoding, RefEncode};
 use objc2::msg_send;
 use objc2_app_kit::NSEvent;
+use objc2_foundation::NSPoint as CGPoint;
 
 #[repr(C)]
 struct CGEvent([u8; 0]);
@@ -17,6 +18,22 @@ unsafe impl RefEncode for CGEvent {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventGetIntegerValueField(event: *const CGEvent, field: u32) -> i64;
+    fn CGEventCreate(source: *const c_void) -> *const CGEvent;
+    fn CGEventGetLocation(event: *const CGEvent) -> CGPoint;
+}
+
+/// Where the pointer is, counted from the top left of the first screen. Needs no permission.
+pub fn pointer() -> Option<(f64, f64)> {
+    // SAFETY: an empty event, which tells the place of the pointer and is never sent. It is freed here.
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let at = CGEventGetLocation(event);
+        core_foundation::base::CFRelease(event.cast());
+        Some((at.x, at.y))
+    }
 }
 
 /// Stands for "not known", which is no person.

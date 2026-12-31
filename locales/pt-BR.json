@@ -1692,6 +1692,7 @@
   "computer.set.real_device": "Pressione com seu próprio mouse, trackpad ou teclado.",
   "computer.set.in_use": "{agent} está usando um app",
   "computer.set.failed": "Não foi possível alterar. Reinicie o cozzle e escolha de novo. Se houver uma entrada antiga em Acessibilidade, desative-a primeiro.",
+  "computer.card.pointer": "Deixe o ponteiro um momento sobre o botão e pressione de novo.",
   "computer.card.covered": "{app} cobre esta janela, talvez com uma janela que você não vê. Feche-a ou encerre {app} e pressione de novo.",
   "computer.sign.stop_only": "Parar",
   "computer.set.stopped": "Você interrompeu ou recusou um agente. Ele não pode pedir de novo até você permitir.",

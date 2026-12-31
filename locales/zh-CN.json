@@ -1692,6 +1692,7 @@
   "computer.set.real_device": "请用自己的鼠标、触控板或键盘按下。",
   "computer.set.in_use": "{agent} 正在使用应用",
   "computer.set.failed": "未能更改。请重启 cozzle 后重新选择。如果辅助功能列表中有旧条目，请先将其关闭。",
+  "computer.card.pointer": "请将指针在按钮上停留片刻，然后再按一次。",
   "computer.card.covered": "{app} 的窗口遮住了此窗口，它可能是看不见的窗口。请关闭该窗口或退出 {app}，然后再按一次。",
   "computer.sign.stop_only": "停止",
   "computer.set.stopped": "你停止或拒绝过某个智能体。在你再次允许之前，它无法提出请求。",

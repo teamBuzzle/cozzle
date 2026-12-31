@@ -1692,6 +1692,7 @@
   "computer.set.real_device": "Appuyez avec votre souris, trackpad ou clavier.",
   "computer.set.in_use": "{agent} utilise une app",
   "computer.set.failed": "Échec de la modification. Redémarrez cozzle et choisissez de nouveau. Si Accessibilité affiche une ancienne entrée, désactivez-la d'abord.",
+  "computer.card.pointer": "Laissez le pointeur un instant sur le bouton, puis appuyez à nouveau.",
   "computer.card.covered": "{app} recouvre cette fenêtre, peut-être avec une fenêtre invisible. Fermez-la ou quittez {app}, puis appuyez à nouveau.",
   "computer.sign.stop_only": "Arrêter",
   "computer.set.stopped": "Vous avez arrêté ou refusé un agent. Il ne peut plus rien demander tant que vous ne l'autorisez pas.",

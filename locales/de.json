@@ -1692,6 +1692,7 @@
   "computer.set.real_device": "Drücke selbst mit Maus, Trackpad oder Tastatur.",
   "computer.set.in_use": "{agent} nutzt eine App",
   "computer.set.failed": "Das hat nicht geklappt. Starte cozzle neu und wähle erneut. Steht unter Bedienungshilfen ein alter Eintrag, schalte ihn zuerst aus.",
+  "computer.card.pointer": "Lass den Zeiger kurz auf dem Button und drücke dann noch einmal.",
   "computer.card.covered": "{app} verdeckt dieses Fenster, vielleicht mit einem unsichtbaren Fenster. Schließe es oder beende {app} und drücke dann noch einmal.",
   "computer.sign.stop_only": "Stopp",
   "computer.set.stopped": "Du hast einen Agenten gestoppt oder abgelehnt. Er kann erst wieder fragen, wenn du es erlaubst.",
