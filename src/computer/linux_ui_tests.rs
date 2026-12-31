@@ -214,6 +214,8 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     ui.show_sign("Claude Code", "Notes", Level::Control);
     let on_sign = |text: &'static str| on_windows(move |w| w.sign.as_ref().and_then(|sign| labels(sign).into_iter().find(|(own, _)| own.contains(text))));
     assert!(on_sign("Claude Code is using Notes").unwrap().0.contains("without asking"));
+    // The window manager puts it somewhere first, and a click there would miss it.
+    wait_for("the sign at the top", || on_windows(|w| w.sign.as_ref().is_some_and(|sign| sign.position().1 == GAP)));
     click(on_sign("Stop").unwrap().1);
     stopped.recv_timeout(LIMIT).expect("the button stops");
     let by_key = ui.clone();
@@ -224,8 +226,11 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
 
     ui.show_request("Claude Code", "Pick a file");
     wait_for("the request", || on_sign("Pick a file").is_some());
-    click(on_sign("Done").unwrap().1);
-    wait_for("the answer", || ui.request_answer() == Some(true));
+    // The sign grows for it, so the first click can come too early.
+    wait_for("the answer", || {
+        click(on_sign("Done").unwrap().1);
+        ui.request_answer() == Some(true)
+    });
     ui.hide_request();
     wait_for("no request", || on_sign("Pick a file").is_none());
 }
