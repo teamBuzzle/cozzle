@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Computer use"
-description: "How to let agents look at and use other apps on your computer: turn it on, confirm an app, stop an agent, answer its marks, what stays closed to it, and what differs on Linux."
-tags: [agents, security, macos, linux]
+description: "How to let agents look at and use other apps on your computer: turn it on, confirm an app, stop an agent, answer its marks, what stays closed to it, and what differs on Linux and Windows."
+tags: [agents, security, macos, linux, windows]
 generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-27T12:00:00Z" }
 sources:
   - id: engine
@@ -17,6 +17,9 @@ sources:
   - id: linux
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/linux_identity.rs
     title: "src/computer/linux_identity.rs"
+  - id: windows
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/win_identity.rs
+    title: "src/computer/win_identity.rs"
   - id: link
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer_link.rs
     title: "src/computer_link.rs"
@@ -26,7 +29,7 @@ English | [한국어](Computer-Use-ko.md)
 
 # Computer use
 
-This page shows how to let an agent look at and use another app on your Mac, and how to stop it. It's off until you turn it on. On Linux it's experimental: read [On Linux](#on-linux) too. Windows doesn't have it yet.
+This page shows how to let an agent look at and use another app on your Mac, and how to stop it. It's off until you turn it on. On Linux and Windows it's experimental: read [On Linux](#on-linux) or [On Windows](#on-windows) too.
 
 Example: you ask Claude Code to copy a list from a notes app. The agent asks for that app, you press **Allow**, and it reads the list while you keep working.
 
@@ -162,6 +165,41 @@ Linux apps have no signature. cozzle goes by the program file instead.[^linux]
 - On KDE with Wayland, an agent can't use the app you have in front. Click another window first.
 - It needs `at-spi2-core`, which most desktops install. **On, without asking** also needs `pkexec`.
 
+## On Windows
+
+Computer use on Windows is experimental. We test it on test machines, but nobody has checked it on a real computer yet. If you try it, [tell us](Feedback-and-Issues.md) what works and what doesn't.
+
+The rest of this page applies here too, except for the points below.
+
+**Windows itself doesn't guard your apps.** Any program that runs as you can use your apps without cozzle. The confirmation, the closed apps and **Stop** count for agents that go through cozzle.
+
+### Turn it on in Windows
+
+Choose the value in **Settings › Permissions › Computer use**. There's no switch in the Windows settings.
+
+- **On, ask every time** needs nothing else.
+- **On, without asking** makes Windows ask for an administrator once. The question names Windows PowerShell, which cozzle uses to note your choice. A stop takes that permission away, also for the next start. After **Allow Again** the administrator confirms once more.
+- **On, without asking** needs User Account Control. You can't choose it when that is off, when Windows doesn't ask administrators, or while cozzle runs as administrator.
+
+### Apps agents can use in Windows
+
+cozzle goes by who signed the program and by the names its maker gave it.[^windows]
+
+| App | Agents can |
+|---|---|
+| Apps that come with Windows, and apps from the Microsoft Store | Look, and use with your confirmation. **On, without asking** starts with them at once |
+| Other apps with a signature that Windows trusts | The same, but **On, without asking** asks the first time |
+| Apps without a signature | Nothing |
+| Password managers, Windows Settings, terminals, code editors, browsers, automation tools, remote desktops | Nothing |
+| File Explorer, Task Manager, Microsoft Store | Look only |
+| Apps that run as administrator | Nothing. Windows keeps other programs out of them |
+
+### What differs in Windows
+
+- The stop key is `Ctrl+Alt+Esc`. When another program has it, the button in the bar says only **Stop**.
+- There are no marks and no pictures of windows yet.
+- cozzle tells your clicks from made-up ones by what Windows says about them. A program that has more rights than cozzle, such as some screen readers and remote control tools, can press **Allow** too.
+
 ## When it doesn't work
 
 | Message | What to do |
@@ -177,3 +215,4 @@ Commands are in [cozzle CLI](Cozzle-CLI.md#other-apps-on-your-computer).
 [^identity]: [src/computer/mac_identity.rs](../../src/computer/mac_identity.rs), [src/computer_link.rs](../../src/computer_link.rs)
 [^rules]: [src/computer/rules.rs](../../src/computer/rules.rs)
 [^linux]: [src/computer/linux_identity.rs](../../src/computer/linux_identity.rs), [src/computer/linux_rules.rs](../../src/computer/linux_rules.rs), [src/computer/linux_grant.rs](../../src/computer/linux_grant.rs)
+[^windows]: [src/computer/win_identity.rs](../../src/computer/win_identity.rs), [src/computer/win_ui.rs](../../src/computer/win_ui.rs), [src/computer/win_grant.rs](../../src/computer/win_grant.rs)

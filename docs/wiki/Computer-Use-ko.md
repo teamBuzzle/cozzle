@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "컴퓨터 제어"
-description: "에이전트가 컴퓨터의 다른 앱을 보고 쓰게 하는 법. 켜기, 앱 허락하기, 멈추기, 표시에 답하기, 막아 둔 것, Linux에서 다른 점을 다뤄요."
-tags: [agents, security, macos, linux]
+description: "에이전트가 컴퓨터의 다른 앱을 보고 쓰게 하는 법. 켜기, 앱 허락하기, 멈추기, 표시에 답하기, 막아 둔 것, Linux와 Windows에서 다른 점을 다뤄요."
+tags: [agents, security, macos, linux, windows]
 generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-27T12:00:00Z" }
 sources:
   - id: engine
@@ -17,6 +17,9 @@ sources:
   - id: linux
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/linux_identity.rs
     title: "src/computer/linux_identity.rs"
+  - id: windows
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/win_identity.rs
+    title: "src/computer/win_identity.rs"
   - id: link
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer_link.rs
     title: "src/computer_link.rs"
@@ -26,7 +29,7 @@ sources:
 
 # 컴퓨터 제어
 
-에이전트에게 Mac의 다른 앱을 맡기는 법과 멈추는 법을 알려 드려요. 직접 켜기 전에는 꺼져 있어요. Linux에서는 실험 기능이에요. [Linux에서 쓰기](#linux에서-쓰기)도 읽어 주세요. Windows에서는 아직 쓸 수 없어요.
+에이전트에게 Mac의 다른 앱을 맡기는 법과 멈추는 법을 알려 드려요. 직접 켜기 전에는 꺼져 있어요. Linux와 Windows에서는 실험 기능이에요. [Linux에서 쓰기](#linux에서-쓰기)나 [Windows에서 쓰기](#windows에서-쓰기)도 읽어 주세요.
 
 예: Claude Code에게 메모 앱의 목록을 옮겨 달라고 해요. 에이전트가 그 앱을 요청해요. **허용**을 누르면 목록을 읽어요. 그동안 하던 일을 계속할 수 있어요.
 
@@ -169,6 +172,42 @@ Linux 앱에는 서명이 없어요. 그래서 cozzle은 프로그램 파일을 
 - KDE의 Wayland에서는 맨 앞에 있는 앱을 에이전트가 쓰지 못해요. 다른 창을 먼저 누르세요.
 - `at-spi2-core`가 필요해요. 대부분의 데스크톱에 이미 있어요. **켬, 허락 없이**에는 `pkexec`도 필요해요.
 
+## Windows에서 쓰기
+
+Windows에서는 실험 기능이에요. 시험용 서버에서만 확인했어요. 실제 컴퓨터에서는 아직 확인하지 않았어요. 써 보셨다면 [알려 주세요](Feedback-and-Issues-ko.md).
+
+이 문서의 나머지 내용은 Windows에도 통해요. 다른 점만 아래에 적었어요.
+
+**Windows는 앱을 직접 지켜 주지 않아요.** 내 계정으로 도는 프로그램은 cozzle 없이도 앱을 조작할 수 있어요. 허락, 막아 둔 앱, **멈춤**은 cozzle을 거치는 에이전트에만 통해요.
+
+### Windows에서 켜기
+
+**설정 › 권한 › 컴퓨터 제어**에서 값을 고르세요. Windows 설정에는 스위치가 없어요.
+
+- **켬, 매번 허락**은 고르기만 하면 돼요.
+- **켬, 허락 없이**를 고르면 Windows가 관리자 확인을 한 번 물어요. 이 창에는 Windows PowerShell이라고 나와요. cozzle이 고른 값을 적을 때 쓰는 프로그램이에요.
+- 에이전트를 멈추면 이 권한이 사라져요. cozzle을 다시 켜도 마찬가지예요. **다시 허용**을 누르면 관리자 확인을 한 번 더 받아요.
+- **켬, 허락 없이**에는 사용자 계정 컨트롤이 필요해요. 꺼져 있으면 고를 수 없어요. Windows가 관리자에게 묻지 않게 바꿨을 때도 고를 수 없어요. cozzle을 관리자 권한으로 실행했을 때도 마찬가지예요.
+
+### Windows에서 쓸 수 있는 앱
+
+cozzle은 프로그램에 서명한 곳과 만든 곳이 붙인 이름을 봐요.[^windows]
+
+| 앱 | 에이전트가 할 수 있는 일 |
+|---|---|
+| Windows에 들어 있는 앱, Microsoft Store의 앱 | 보기. 허락하면 쓰기도. **켬, 허락 없이**에서는 바로 써요 |
+| Windows가 믿는 서명이 있는 다른 앱 | 위와 같아요. **켬, 허락 없이**에서도 처음 한 번은 물어요 |
+| 서명이 없는 앱 | 없음 |
+| 비밀번호 관리자, Windows 설정, 터미널, 코드 편집기, 브라우저, 자동화 도구, 원격 데스크톱 | 없음 |
+| 파일 탐색기, 작업 관리자, Microsoft Store | 보기만 |
+| 관리자 권한으로 실행한 앱 | 없음. Windows가 다른 프로그램을 막아요 |
+
+### Windows에서 다른 점
+
+- 멈춤 키는 `Ctrl+Alt+Esc`예요. 다른 프로그램이 이 키를 쓰면 막대의 버튼에 **멈춤**만 나와요.
+- 표시와 창 그림은 아직 없어요.
+- cozzle은 Windows가 알려 주는 정보로 직접 누른 클릭을 구별해요. cozzle보다 권한이 높은 프로그램은 **허용**도 누를 수 있어요. 일부 화면 읽기 프로그램과 원격 조종 도구가 그래요.
+
 ## 안 될 때
 
 | 메시지 | 할 일 |
@@ -184,3 +223,4 @@ Linux 앱에는 서명이 없어요. 그래서 cozzle은 프로그램 파일을 
 [^identity]: [src/computer/mac_identity.rs](../../src/computer/mac_identity.rs), [src/computer_link.rs](../../src/computer_link.rs)
 [^rules]: [src/computer/rules.rs](../../src/computer/rules.rs)
 [^linux]: [src/computer/linux_identity.rs](../../src/computer/linux_identity.rs), [src/computer/linux_rules.rs](../../src/computer/linux_rules.rs), [src/computer/linux_grant.rs](../../src/computer/linux_grant.rs)
+[^windows]: [src/computer/win_identity.rs](../../src/computer/win_identity.rs), [src/computer/win_ui.rs](../../src/computer/win_ui.rs), [src/computer/win_grant.rs](../../src/computer/win_grant.rs)

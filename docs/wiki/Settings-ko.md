@@ -291,8 +291,9 @@ cozzle에는 앱 코드를 넓히는 플러그인 체계가 없어요. 더할 �
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | 설치한 확장·사용자 스크립트, 꺼 둔 목록, 허용한 파일의 지문 |
 | `~/.config/cozzle/language.json` | 언어 서버를 띄울 신뢰한 폴더, 워크스페이스 안 서버 허용, 서버 경로 |
 | `~/.config/cozzle/computer-use.json` | [컴퓨터 제어](Computer-Use-ko.md)에서 마지막으로 고른 값. 시스템이 허락한 것을 낮추기만 해요 |
-| `~/.config/cozzle/computer-use-ask` | Linux: 컴퓨터 제어를 매번 허락으로 켰어요 |
+| `~/.config/cozzle/computer-use-ask` | Linux, Windows: 컴퓨터 제어를 매번 허락으로 켰어요 |
 | `/var/lib/cozzle-computer-use/` | Linux: 관리자가 컴퓨터 제어를 허락 없이 쓰게 했어요 |
+| 레지스트리 `HKEY_LOCAL_MACHINE\SOFTWARE\cozzle\ComputerUse` | Windows: 관리자가 컴퓨터 제어를 허락 없이 쓰게 했어요 |
 | `~/.cache/cozzle/avatars-v2/` | 커밋 작성자 프로필 이미지 캐시 |
 | `~/.cache/cozzle/bin-<번호>/` | cozzle 터미널용 `cozzle` 명령 링크 |
 

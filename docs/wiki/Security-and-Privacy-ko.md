@@ -244,7 +244,7 @@ Gemini CLI, Qwen Code, GitHub Copilot CLI, OpenCode도 같은 종류의 훅을 �
 
 ## 컴퓨터의 다른 앱
 
-에이전트는 [컴퓨터 제어](Computer-Use-ko.md)를 켠 뒤에만 다른 앱을 보거나 써요. 기본으로는 앱마다 직접 허락해요. 막아 둔 앱, 지키는 방법, 한계는 그 문서에 있어요. macOS에서 돼요. Linux에서는 실험 기능이에요. Linux는 [앱을 직접 지켜 주지 않아요](Computer-Use-ko.md#linux에서-쓰기).
+에이전트는 [컴퓨터 제어](Computer-Use-ko.md)를 켠 뒤에만 다른 앱을 보거나 써요. 기본으로는 앱마다 직접 허락해요. 막아 둔 앱, 지키는 방법, 한계는 그 문서에 있어요. macOS에서 돼요. Linux와 Windows에서는 실험 기능이에요. 두 운영체제는 앱을 직접 지켜 주지 않아요([Linux](Computer-Use-ko.md#linux에서-쓰기), [Windows](Computer-Use-ko.md#windows에서-쓰기)).
 
 ## 에이전트가 읽는 내용
 

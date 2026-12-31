@@ -34,7 +34,7 @@ const DESCRIPTION: &str = "Control the cozzle app this terminal runs in (COZZLE_
 
 /// A skill of its own for other apps: an agent that needs one finds it by what it is about to do.
 const COMPUTER_NAME: &str = "computer";
-const COMPUTER_DESCRIPTION: &str = "Look at, mark and use another app on the user's computer (macOS, Linux) with `cozzle computer`. Use when a task needs a desktop app that has no file, command line tool, API or web page for it, or when the user asks to see, click, type or be shown something in an app. The user turns it on and confirms each app; it may be off. For web pages use `cozzle browser` instead. Read before the first `cozzle computer` command.";
+const COMPUTER_DESCRIPTION: &str = "Look at, mark and use another app on the user's computer (macOS, Linux, Windows) with `cozzle computer`. Use when a task needs a desktop app that has no file, command line tool, API or web page for it, or when the user asks to see, click, type or be shown something in an app. The user turns it on and confirms each app; it may be off. For web pages use `cozzle browser` instead. Read before the first `cozzle computer` command.";
 
 /// The part of the guide about other apps, so there is one text for both skills.
 pub fn computer_skill_md() -> String {

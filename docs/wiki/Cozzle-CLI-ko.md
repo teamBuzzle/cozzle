@@ -575,7 +575,7 @@ cozzle browser design [on|off]     # 디자인 모드: 사용자가 요소를 �
 
 ## 컴퓨터의 다른 앱
 
-macOS에서 돼요. Linux에서는 실험 기능이에요. Linux에는 `draw`와 `screenshot`이 없어요. 직접 켜기 전에는 꺼져 있어요. 앱마다 직접 허락해요. [컴퓨터 제어](Computer-Use-ko.md)를 보세요.
+macOS에서 돼요. Linux와 Windows에서는 실험 기능이에요. 두 곳에는 `draw`와 `screenshot`이 없어요. 직접 켜기 전에는 꺼져 있어요. 앱마다 직접 허락해요. [컴퓨터 제어](Computer-Use-ko.md)를 보세요.
 
 ```
 cozzle computer status

@@ -287,8 +287,9 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
 | `~/.config/cozzle/computer-use.json` | The value you last chose for [computer use](Computer-Use.md). It can only lower what the system allows |
-| `~/.config/cozzle/computer-use-ask` | Linux: computer use is on and asks every time |
+| `~/.config/cozzle/computer-use-ask` | Linux, Windows: computer use is on and asks every time |
 | `/var/lib/cozzle-computer-use/` | Linux: an administrator confirmed computer use without asking |
+| Registry `HKEY_LOCAL_MACHINE\SOFTWARE\cozzle\ComputerUse` | Windows: an administrator confirmed computer use without asking |
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 
