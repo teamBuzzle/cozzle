@@ -22,6 +22,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
+use super::card::card_texts;
 use super::mac_desktop::{covering_name, is_covered, own_windows};
 use super::engine::{Placed, Question, Rect, Said};
 use super::marks::{Anchor, End, MAX_ANSWER, Mark, Shape, place_label};
@@ -341,30 +342,6 @@ fn place_on_top(panel: &NSWindow, from_top: f64, mtm: MainThreadMarker) {
     let (area, size) = (screen.visibleFrame(), panel.frame().size);
     let x = area.origin.x + (area.size.width - size.width) / 2.;
     panel.setFrameOrigin(NSPoint::new(x, area.origin.y + area.size.height - size.height - from_top));
-}
-
-/// The texts of the confirmation: its title, its lines and what "yes" is called.
-pub fn card_texts(question: &Question) -> (String, Vec<String>, &'static str) {
-    match question {
-        Question::Use { agent, app, id, level, reason, for_all } => {
-            let uses = *level == Level::Control;
-            let title = tr_args(
-                if uses { "computer.card.control" } else { "computer.card.see" },
-                &[("agent", agent), ("app", app)],
-            );
-            let lines = vec![
-                tr_args("computer.card.reason", &[("reason", reason)]),
-                tr(if uses { "computer.card.control_detail" } else { "computer.card.see_detail" }).to_owned(),
-                tr(if *for_all { "computer.card.end_all" } else { "computer.card.end" }).to_owned(),
-                id.clone(),
-            ];
-            (title, lines, tr("computer.card.allow"))
-        }
-        Question::Step { agent, app, what } => {
-            let title = tr_args("computer.card.step", &[("agent", agent), ("app", app), ("what", what)]);
-            (title, vec![tr("computer.card.step_detail").to_owned()], tr("computer.card.allow_once"))
-        }
-    }
 }
 
 /// The card on the screen, for the thread that looks whether something lies over it.
@@ -963,27 +940,6 @@ pub fn draw_samples(folder: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The confirmation says who, what and why in every language, and what "yes" is.
-    #[test]
-    fn the_card_names_the_agent_the_app_and_the_reason() {
-        for language in ["en", "ko", "ja", "zh-CN", "es", "pt-BR", "de", "fr"] {
-            crate::i18n::set(language);
-            for level in [Level::See, Level::Control] {
-                let question = Question::Use { agent: "Claude Code".into(), app: "Notes".into(), id: "com.example.notes".into(), level, reason: "To fix the title".into(), for_all: false };
-                let (title, lines, yes) = card_texts(&question);
-                assert!(title.contains("Claude Code") && title.contains("Notes"), "{language}: {title}");
-                assert!(lines[0].contains("To fix the title") && lines.contains(&"com.example.notes".to_owned()), "{language}");
-                assert!(!yes.is_empty());
-            }
-            let step = Question::Step { agent: "Claude Code".into(), app: "Notes".into(), what: "File › Send".into() };
-            let (title, ..) = card_texts(&step);
-            for part in ["Claude Code", "Notes", "File › Send"] {
-                assert!(title.contains(part), "{language}: {title}");
-            }
-        }
-        crate::i18n::set("en");
-    }
 
     /// Measures and places labels without any window.
     #[test]

@@ -5,7 +5,23 @@
 //! everything here: it asks the person, checks each command and shows the sign. cozzle only passes commands on
 //! (`cli_computer`).
 
+pub mod card;
 pub mod engine;
+#[cfg(target_os = "linux")]
+pub mod linux_desktop;
+#[cfg(target_os = "linux")]
+pub mod linux_grant;
+#[cfg(target_os = "linux")]
+pub mod linux_helper;
+#[cfg(target_os = "linux")]
+pub mod linux_identity;
+pub mod linux_rules;
+#[cfg(target_os = "linux")]
+pub mod linux_session;
+#[cfg(target_os = "linux")]
+pub mod linux_ui;
+#[cfg(target_os = "linux")]
+pub mod linux_x11;
 #[cfg(target_os = "macos")]
 pub mod mac_desktop;
 #[cfg(target_os = "macos")]
@@ -26,5 +42,5 @@ pub mod win_desktop;
 #[cfg(windows)]
 pub mod win_identity;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};

@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "컴퓨터 제어"
-description: "에이전트가 Mac의 다른 앱을 보고 쓰게 하는 법. 켜기, 앱 허락하기, 멈추기, 표시에 답하기, 막아 둔 것을 다뤄요."
-tags: [agents, security, macos]
+description: "에이전트가 컴퓨터의 다른 앱을 보고 쓰게 하는 법. 켜기, 앱 허락하기, 멈추기, 표시에 답하기, 막아 둔 것, Linux에서 다른 점을 다뤄요."
+tags: [agents, security, macos, linux]
 generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-27T12:00:00Z" }
 sources:
   - id: engine
@@ -14,6 +14,9 @@ sources:
   - id: identity
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/mac_identity.rs
     title: "src/computer/mac_identity.rs"
+  - id: linux
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/linux_identity.rs
+    title: "src/computer/linux_identity.rs"
   - id: link
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer_link.rs
     title: "src/computer_link.rs"
@@ -23,7 +26,7 @@ sources:
 
 # 컴퓨터 제어
 
-에이전트에게 Mac의 다른 앱을 맡기는 법과 멈추는 법을 알려 드려요. 직접 켜기 전에는 꺼져 있어요. Linux와 Windows에서는 아직 쓸 수 없어요.
+에이전트에게 Mac의 다른 앱을 맡기는 법과 멈추는 법을 알려 드려요. 직접 켜기 전에는 꺼져 있어요. Linux에서는 실험 기능이에요. [Linux에서 쓰기](#linux에서-쓰기)도 읽어 주세요. Windows에서는 아직 쓸 수 없어요.
 
 예: Claude Code에게 메모 앱의 목록을 옮겨 달라고 해요. 에이전트가 그 앱을 요청해요. **허용**을 누르면 목록을 읽어요. 그동안 하던 일을 계속할 수 있어요.
 
@@ -121,6 +124,51 @@ cozzle은 앱의 이름이 아니라 서명을 봐요.[^rules] 비밀번호 칸�
 - 손쉬운 사용을 지원하지 않는 앱은 쓸 수 없어요. 게임과 그림판이 대부분 그래요.
 - 다른 프로세스가 일부를 그리는 창은 그림을 찍지 않아요. 웹 내용이 든 창이 그래요. 그곳에 비밀번호가 보이는지 알 수 없기 때문이에요. 글자는 읽을 수 있어요.
 
+## Linux에서 쓰기
+
+Linux에서는 실험 기능이에요. 시험용 서버에서만 확인했어요. 실제 컴퓨터에서는 아직 확인하지 않았어요. 써 보셨다면 [알려 주세요](Feedback-and-Issues-ko.md).
+
+이 문서의 나머지 내용은 Linux에도 통해요. 다른 점만 아래에 적었어요.
+
+| 데스크톱 | 컴퓨터 제어 |
+|---|---|
+| X11 | 돼요 |
+| GNOME이나 KDE의 Wayland | 돼요 |
+| 다른 Wayland 데스크톱 | 쓸 수 없어요. 어떤 프로그램이든 클릭을 만들 수 있어요. 그래서 **허용**을 눌러도 확인이 되지 않아요 |
+
+**Linux는 앱을 직접 지켜 주지 않아요.** 내 계정으로 도는 프로그램은 cozzle 없이도 앱을 조작할 수 있어요. 허락, 막아 둔 앱, **멈춤**은 cozzle을 거치는 에이전트에만 통해요.
+
+### Linux에서 켜기
+
+**설정 › 권한 › 컴퓨터 제어**에서 값을 고르세요. 시스템 설정에는 스위치가 없어요.
+
+- **켬, 매번 허락**은 고르기만 하면 돼요.
+- **켬, 허락 없이**는 관리자 암호를 한 번 물어요. 에이전트를 멈추면 이 권한이 사라져요. cozzle을 다시 켜도 마찬가지예요. **다시 허용**을 누르면 관리자 확인을 한 번 더 받아요.
+- cozzle이 데스크톱의 접근성 서비스를 켜요. 미리 열어 둔 앱은 다시 여세요. 그러지 않으면 에이전트가 찾지 못할 수 있어요.
+
+### Linux에서 쓸 수 있는 앱
+
+Linux 앱에는 서명이 없어요. 그래서 cozzle은 프로그램 파일을 봐요.[^linux]
+
+| 앱 | 에이전트가 할 수 있는 일 |
+|---|---|
+| 설치된 패키지의 앱(apt, dnf, pacman) | 보기. 허락하면 쓰기도. **켬, 허락 없이**에서는 바로 써요 |
+| 시스템 폴더에 있지만 패키지에 없는 앱(snap 등) | 위와 같아요. **켬, 허락 없이**에서도 처음 한 번은 물어요 |
+| 홈 폴더처럼 관리자가 아니어도 바꿀 수 있는 곳의 앱 | 없음 |
+| Flatpak 앱. Python, JavaScript, Java, Wine으로 도는 앱 | 없음. 어떤 앱인지 확실히 알 수 없어요 |
+| 비밀번호 관리자, 시스템 설정, 터미널, 코드 편집기, 브라우저, 자동화 도구, 원격 데스크톱 | 없음 |
+| 파일 관리자, 소프트웨어 센터, 시스템 모니터 | 보기만 |
+
+### Linux에서 다른 점
+
+- 멈춤 키는 `Ctrl+Alt+Esc`예요. X11에서만 돼요.
+- Wayland에서는 확인 창과 막대가 보통 창이에요. 다른 창에 가려질 수 있어요. 막대와 함께 **멈춤**이 있는 알림도 떠요. 막대를 닫아도 에이전트가 멈춰요.
+- Wayland에서는 확인 창이 가려졌는지 cozzle이 알 수 없어요. 대신 프로그램도 창의 자리를 정하지 못해요.
+- Wayland에서 이미 허락한 원격 조종 도구는 **허용**도 누를 수 있어요.
+- 표시와 창 그림은 아직 없어요.
+- KDE의 Wayland에서는 맨 앞에 있는 앱을 에이전트가 쓰지 못해요. 다른 창을 먼저 누르세요.
+- `at-spi2-core`가 필요해요. 대부분의 데스크톱에 이미 있어요. **켬, 허락 없이**에는 `pkexec`도 필요해요.
+
 ## 안 될 때
 
 | 메시지 | 할 일 |
@@ -135,3 +183,4 @@ cozzle은 앱의 이름이 아니라 서명을 봐요.[^rules] 비밀번호 칸�
 
 [^identity]: [src/computer/mac_identity.rs](../../src/computer/mac_identity.rs), [src/computer_link.rs](../../src/computer_link.rs)
 [^rules]: [src/computer/rules.rs](../../src/computer/rules.rs)
+[^linux]: [src/computer/linux_identity.rs](../../src/computer/linux_identity.rs), [src/computer/linux_rules.rs](../../src/computer/linux_rules.rs), [src/computer/linux_grant.rs](../../src/computer/linux_grant.rs)

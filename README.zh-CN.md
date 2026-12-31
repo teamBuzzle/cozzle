@@ -245,7 +245,7 @@ Answer in my language.
 - **打开远程文件夹…** 通过系统的 `ssh` 打开 `user@host:/path`。终端和代理在该主机上运行，重启后重新连接；文件、搜索和“更改”面板、文件编辑器和 Git 图也通过同一连接在服务器上工作（[详情](docs/wiki/Workspaces-and-Tabs.md#remote-folders-over-ssh)）。
 - **SSH 登录**（设置 → 终端）保存后，终端和文件标签页无需输入即可登录。点击**测试**可以知道服务器支持 Shell、SFTP 还是两者都支持。文件标签页通过 SFTP 上传和下载：拖入文件、查看进度，并选择遇到同名文件时如何处理。密码和密钥口令只保存在 macOS 钥匙串或加密保管库中，代理使用前需要你批准（[详情](docs/wiki/Security-and-Privacy.md#saved-ssh-logins)）。
 - **在容器中新建智能体** 在 `docker` 或 `podman` 中运行 Claude Code 或 Codex，只挂载工作区文件夹：不挂主目录、SSH 密钥或其他仓库，去掉所有 capability，登录状态保存在卷中（[详情](docs/wiki/Agent-Containers.md)）。
-- **电脑控制**（macOS，默认关闭）让代理查看并使用备忘录、邮件等其他应用。每个应用都由您确认，状态条会显示代理在做什么，按 `⌃⌥Esc` 即可停止。代理还能在应用上做标记并当场提问（[详情](docs/wiki/Computer-Use.md)）。
+- **电脑控制**（macOS，Linux 为实验性，默认关闭）让代理查看并使用备忘录、邮件等其他应用。每个应用都由您确认，状态条会显示代理在做什么，按 `⌃⌥Esc` 即可停止。代理还能在应用上做标记并当场提问（[详情](docs/wiki/Computer-Use.md)）。
 
 **搜索**（[详情](docs/wiki/Side-Panels.md#search)）
 - 边输入边搜索整个工作区，支持区分大小写、全字匹配、正则表达式以及包含或排除过滤。可以替换一处、一个文件或全部。

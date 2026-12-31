@@ -155,6 +155,9 @@ gtk = "0.18"
 # (`cookie_key`). Both already in Cargo.lock, through wry and gpui.
 soup3 = "0.5"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
+# Computer use on X11 (`computer::linux_x11`): what lies over the confirmation, the stop key and how long nobody typed.
+# Already in Cargo.lock through gpui.
+x11rb = { version = "0.13", features = ["res", "screensaver"] }
 
 # Windows file identity for the agent edit log (`ai_edits::file_id`), and the terminal host's
 # process checks (`pty_proto::alive`, `pty_host::front`). Already in the dependency tree.

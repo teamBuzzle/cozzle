@@ -107,6 +107,8 @@ pub struct Tree {
 /// What the computer lets the helper do. Everything takes the app, and an implementation leaves out what belongs to
 /// another process, such as a panel the system draws in the app's window.
 pub trait Desktop {
+    /// The first menu of an app is about the app itself, with entries of the system in it.
+    const HAS_OWN_MENU: bool = cfg!(target_os = "macos");
     fn now(&self) -> Instant;
     /// The running app of this bundle id or name, whoever may use it.
     fn find(&self, name: &str) -> Result<App, String>;
@@ -790,7 +792,7 @@ impl<D: Desktop> Engine<D> {
         let mut menus = self.desktop.menus(&app);
         // The app's own menu holds the Services, which hand its content to other apps. It has no other submenu, and
         // the name differs by language, so every submenu there is taken out before anything is looked up.
-        if let Some(own) = menus.first_mut() {
+        if let Some(own) = menus.first_mut().filter(|_| D::HAS_OWN_MENU) {
             own.items.retain(|entry| !entry.has_menu && entry.items.is_empty());
         }
         let mut level = &menus;

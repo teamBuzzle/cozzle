@@ -1,0 +1,142 @@
+//! The confirmation and the sign on a real display (`scripts/check-computer-linux.sh`), with presses that programs make.
+//! A press on a real mouse cannot be tried there.
+
+use std::process::Command;
+
+use super::*;
+
+const LIMIT: Duration = Duration::from_secs(60);
+
+fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
+    let until = Instant::now() + LIMIT;
+    while !is_so() {
+        assert!(Instant::now() < until, "never: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs `f` on the thread of the windows and waits for its answer.
+fn on_windows<R: Send + 'static>(f: impl FnOnce(&Windows) -> R + Send + 'static) -> R {
+    let (send, wait) = mpsc::channel();
+    on_main(move || drop(send.send(WINDOWS.with_borrow(f))));
+    wait.recv_timeout(LIMIT).expect("the windows answer")
+}
+
+fn labels(window: &gtk::Window) -> Vec<(String, (i32, i32))> {
+    fn walk(widget: &gtk::Widget, window: &gtk::Window, out: &mut Vec<(String, (i32, i32))>) {
+        let text = widget.downcast_ref::<gtk::Button>().and_then(|b| b.label()).or_else(|| widget.downcast_ref::<gtk::Label>().map(|l| l.text()));
+        let size = widget.allocation();
+        let middle = widget.translate_coordinates(window, size.width() / 2, size.height() / 2);
+        if let (Some(text), Some(middle)) = (text, middle) {
+            let (_, x, y) = window.window().map(|w| w.origin()).unwrap_or_default();
+            out.push((text.to_string(), (x + middle.0, y + middle.1)));
+        }
+        if let Some(inside) = widget.downcast_ref::<gtk::Container>() {
+            inside.children().iter().for_each(|child| walk(child, window, out));
+        }
+    }
+    let mut out = Vec::new();
+    walk(window.upcast_ref(), window, &mut out);
+    out
+}
+
+fn on_card(text: &'static str) -> Option<(i32, i32)> {
+    on_windows(move |w| w.card.as_ref().and_then(|card| labels(card).into_iter().find(|(own, _)| own == text)).map(|(_, at)| at))
+}
+
+/// A click that a program makes, through the test extension of X.
+fn click((x, y): (i32, i32)) {
+    let done = Command::new("xdotool").args(["mousemove", "--sync", &x.to_string(), &y.to_string(), "click", "1"]).status();
+    assert!(done.unwrap().success());
+}
+
+/// One test: the windows belong to one thread of the process.
+#[test]
+#[ignore = "needs the desktop of scripts/check-computer-linux.sh"]
+fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
+    std::thread::spawn(|| {
+        assert!(init(Place::X11));
+        gtk::main();
+    });
+    crate::i18n::set("en");
+    let ui = LinuxUi::new(Place::X11, true);
+    let (stops, stopped) = mpsc::channel();
+    let stops = Mutex::new(stops);
+    assert!(ui.stop.set(Arc::new(move || _ = stops.lock().unwrap().send(()))).is_ok());
+    let question = Question::Use { agent: "Claude Code".into(), app: "Notes".into(), id: "notes".into(), level: Level::Control, reason: "To try".into(), for_all: true };
+    let is_gone = Arc::new(AtomicBool::new(false));
+    let ask = || {
+        let (ui, question, is_gone) = (ui.clone(), question.clone(), is_gone.clone());
+        std::thread::spawn(move || ui.ask(&question, &|| is_gone.load(Ordering::SeqCst)))
+    };
+
+    let asked = ask();
+    wait_for("the card", || on_card("Allow").is_some());
+    let number = on_windows(|w| {
+        let own = w.card.as_ref().and_then(|card| card.window()).expect("shown");
+        // SAFETY: a live window of the X11 backend.
+        u32::try_from(unsafe { gdk_x11_window_get_xid(own.to_glib_none().0) }).unwrap()
+    });
+    let x11 = X11::connect().unwrap();
+    wait_for("a card in plain view", || !x11.is_covered(number));
+    assert!(x11.is_covered(u32::MAX >> 4), "a window that is not there");
+    // Long after the second in plain view, so only the kind of the press counts.
+    std::thread::sleep(SETTLES * 2);
+    wait_for("the hint", || {
+        click(on_card("Allow").expect("the card is still there"));
+        on_card(tr("computer.card.real_device")).is_some()
+    });
+    // A press without any event, as accessibility makes it.
+    on_main(|| WINDOWS.with_borrow(|w| {
+        fn press(widget: &gtk::Widget) {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>().filter(|b| b.label().is_some_and(|l| l == "Allow")) {
+                button.clicked();
+            }
+            if let Some(inside) = widget.downcast_ref::<gtk::Container>() {
+                inside.children().iter().for_each(press);
+            }
+        }
+        press(w.card.as_ref().unwrap().upcast_ref());
+    }));
+    assert!(on_card("Allow").is_some() && !asked.is_finished(), "no program says yes");
+
+    // A window of another program over the card.
+    let (x, y) = on_card("Allow").unwrap();
+    let mut over = Command::new("/usr/bin/python3")
+        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/computer-linux-app.py"), "--over", &x.to_string(), &y.to_string()])
+        .spawn()
+        .unwrap();
+    wait_for("a covered card", || x11.is_covered(number));
+    assert!(x11.covering_name(number).is_some_and(|name| name.contains("python")));
+    over.kill().unwrap();
+    over.wait().unwrap();
+    wait_for("a card in plain view again", || !x11.is_covered(number));
+
+    // Saying no needs no real device.
+    click(on_card("Don't Allow").unwrap());
+    assert_eq!(asked.join().unwrap(), Said::No);
+    wait_for("no card", || on_windows(|w| w.card.is_none()));
+
+    let asked = ask();
+    wait_for("the next card", || on_card("Allow").is_some());
+    is_gone.store(true, Ordering::SeqCst);
+    assert_eq!(asked.join().unwrap(), Said::Nothing);
+
+    ui.show_sign("Claude Code", "Notes", Level::Control);
+    let on_sign = |text: &'static str| on_windows(move |w| w.sign.as_ref().and_then(|sign| labels(sign).into_iter().find(|(own, _)| own.contains(text))));
+    assert!(on_sign("Claude Code is using Notes").unwrap().0.contains("without asking"));
+    click(on_sign("Stop").unwrap().1);
+    stopped.recv_timeout(LIMIT).expect("the button stops");
+    let by_key = ui.clone();
+    assert!(X11::connect().unwrap().on_stop_key(move || by_key.press_stop()));
+    assert!(!X11::connect().unwrap().on_stop_key(|| ()), "another program has the key");
+    assert!(Command::new("xdotool").args(["key", "ctrl+alt+Escape"]).status().unwrap().success());
+    stopped.recv_timeout(LIMIT).expect("the key stops");
+
+    ui.show_request("Claude Code", "Pick a file");
+    wait_for("the request", || on_sign("Pick a file").is_some());
+    click(on_sign("Done").unwrap().1);
+    wait_for("the answer", || ui.request_answer() == Some(true));
+    ui.hide_request();
+    wait_for("no request", || on_sign("Pick a file").is_none());
+}

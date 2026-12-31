@@ -22,7 +22,8 @@ pub type Stream = std::os::unix::net::UnixStream;
 pub type Stream = std::net::TcpStream;
 
 /// For agents, where the desktop cannot be used.
-pub const NOT_HERE: &str = "computer use works on macOS only for now; ask the user to do this step, or use `cozzle browser` for a page";
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
+pub const NOT_HERE: &str = "computer use does not work on this system yet; ask the user to do this step, or use `cozzle browser` for a page";
 pub const OFF: &str = "computer use is off. Only the user can turn it on, in Settings > Permissions; `cozzle computer settings` shows it to them";
 const BY_POLICY: &str = "the organization's policy (computerUse) forbids computer use; ask the user to do this step";
 /// macOS gave cozzle itself the permission, and every program in its terminals has it too.
@@ -69,7 +70,11 @@ pub trait System: Send + Sync {
 
 /// macOS still lists a helper that asks less than the user chose. Only a file would hold it back then, and a file is no
 /// guard: nothing runs until the user removes the entry.
-pub const STUCK: &str = "computer use stays off: macOS kept a permission above what the user chose. Only the user can remove it, under System Settings > Privacy & Security > Accessibility";
+pub const STUCK: &str = if cfg!(target_os = "linux") {
+    "computer use stays off: a permission above what the user chose is still in /var/lib/cozzle-computer-use. Only an administrator can remove it"
+} else {
+    "computer use stays off: macOS kept a permission above what the user chose. Only the user can remove it, under System Settings > Privacy & Security > Accessibility"
+};
 /// The user said no or stop. An agent that asks again and again would wear them down.
 pub const STOPPED: &str = "the user stopped or declined computer use for you. It stays that way until they press Allow Again in Settings > Permissions; do not ask for it, and tell them what is left to do";
 const SILENT: &str = "the computer use helper did not answer; ask the user to restart cozzle, and to install it again if that does not help";
@@ -536,7 +541,7 @@ fn connect(system: &dyn System, policy: Policy, path: Option<&Path>, session: &S
         return Ok((line, helper.from));
     }
     Err(if chosen != Mode::Off && seen != Mode::Off {
-        "macOS no longer accepts the permission for computer use, as after an update. The user has to choose it again in Settings > Permissions".into()
+        "the system no longer has the permission for computer use, as after an update. The user has to choose it again in Settings > Permissions".into()
     } else {
         OFF.into()
     })
@@ -648,15 +653,17 @@ pub fn system() -> Arc<dyn System> {
     return lock(&FAKE).clone().unwrap_or_else(|| Arc::new(Nothing));
     #[cfg(all(not(test), target_os = "macos"))]
     return Arc::new(mac::Mac);
-    #[cfg(all(not(test), not(target_os = "macos")))]
+    #[cfg(all(not(test), target_os = "linux"))]
+    return Arc::new(linux::Linux);
+    #[cfg(all(not(test), not(any(target_os = "macos", target_os = "linux"))))]
     return Arc::new(Nothing);
 }
 
 /// No helper: other systems, and tests that did not make one up.
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
 struct Nothing;
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
 impl System for Nothing {
     fn start(&self, _: Mode) -> Result<Stream, String> {
         Err(NOT_HERE.into())
@@ -769,6 +776,51 @@ mod mac {
 
         fn is_host_unknown(&self) -> bool {
             host_accessibility() == Accessibility::Unknown
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::os::fd::OwnedFd;
+    use std::process::Stdio;
+
+    use super::*;
+    use crate::computer::{linux_grant, linux_helper, linux_session};
+
+    pub struct Linux;
+
+    /// What the helper needs to find the desktop, the buses and the user's folders. Nothing that loads code into it or
+    /// changes how its windows look.
+    const KEPT: [&str; 12] = [
+        "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
+        "DBUS_SESSION_BUS_ADDRESS", "HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE",
+    ];
+
+    impl System for Linux {
+        /// The helper is this program once more, on a socket that nobody else can reach: it has no name.
+        fn start(&self, mode: Mode) -> Result<Stream, String> {
+            linux_session::here().map_err(linux_session::Unfit::text)?;
+            let (own, its) = Stream::pair().map_err(|e| e.to_string())?;
+            // The app's main thread writes here. A helper that hangs must not hang it.
+            own.set_write_timeout(Some(Duration::from_millis(500))).ok();
+            // The file of this very process, also when an update put another in its place.
+            let mut helper = crate::background::command("/proc/self/exe");
+            helper.args([linux_helper::ARG, mode.name(), crate::i18n::current()]).env_clear();
+            helper.env("PATH", "/usr/bin:/bin").envs(KEPT.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
+            helper.stdin(Stdio::from(OwnedFd::from(its))).stdout(Stdio::null());
+            let mut helper = helper.spawn().map_err(|e| format!("the computer use helper did not start: {e}"))?;
+            std::thread::spawn(move || helper.wait());
+            Ok(own)
+        }
+
+        fn reset(&self, mode: Mode, _: bool) {
+            linux_grant::take(mode);
+        }
+
+        /// Linux has no permission that a program in a terminal could inherit.
+        fn has_leak(&self) -> bool {
+            false
         }
     }
 }

@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::engine::Rect;
+use super::linux_rules;
 pub use crate::marks_rules::{asks_for_secret, plain_line};
 
 /// How far a confirmation goes. Each level includes the ones before it.
@@ -132,7 +133,7 @@ const SEE_ONLY: &[&str] =
     &["com.apple.finder", "com.apple.appstore*", "com.apple.wallet*", "com.apple.passkit*", "com.apple.activitymonitor"];
 const SEE_ONLY_ON_WINDOWS: &[&str] = &["explorer.exe", "taskmgr*", "microsoft.windowsstore_*"];
 
-fn is_listed(id: &str, list: &[&str]) -> bool {
+pub fn is_listed(id: &str, list: &[&str]) -> bool {
     let id = id.to_lowercase();
     list.iter().any(|entry| match entry.strip_suffix('*') {
         Some(start) => id.starts_with(start),
@@ -173,6 +174,9 @@ impl Refusal {
             Refusal::Unidentified if cfg!(windows) => format!(
                 "{name} has no signature of a publisher that Windows trusts, so cozzle cannot tell which app it is; ask the user to do this step"
             ),
+            Refusal::Unidentified if cfg!(target_os = "linux") => format!(
+                "cozzle cannot tell for sure which app {name} is: it is not a program that only an administrator can change, or it runs through another one (a script, a sandbox); ask the user to do this step"
+            ),
             Refusal::Unidentified => format!(
                 "{name} is not signed with a certificate issued by Apple, so cozzle cannot tell which app it is; ask the user to do this step"
             ),
@@ -185,13 +189,15 @@ impl Refusal {
 
 /// Whether `app` may be used up to `level`, once a person confirms it.
 pub fn check(app: &App, level: Level) -> Result<(), Refusal> {
-    if is_listed(&app.id, REFUSED) || is_listed(&app.id, REFUSED_ON_WINDOWS) || app.traits.is_browser || app.traits.runs_scripts || app.traits.fills_passwords || app.traits.is_refused {
+    let is_refused = app.traits.is_refused || [REFUSED, REFUSED_ON_WINDOWS].iter().any(|list| is_listed(&app.id, list)) || linux_rules::is_refused(&app.id);
+    if is_refused || app.traits.is_browser || app.traits.runs_scripts || app.traits.fills_passwords {
         return Err(Refusal::Never);
     }
     if !app.traits.is_identified {
         return Err(Refusal::Unidentified);
     }
-    if level == Level::Control && (is_listed(&app.id, SEE_ONLY) || is_listed(&app.id, SEE_ONLY_ON_WINDOWS)) {
+    let is_see_only = [SEE_ONLY, SEE_ONLY_ON_WINDOWS].iter().any(|list| is_listed(&app.id, list)) || linux_rules::is_see_only(&app.id);
+    if level == Level::Control && is_see_only {
         return Err(Refusal::SeeOnly);
     }
     Ok(())
@@ -430,6 +436,7 @@ mod tests {
             "com.hicknhacksoftware.MacPass", "com.termius-dmg.mac",
             "KeePassXC.exe", "cmd.exe", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "regedit.exe", "SystemSettings.exe",
             "chrome.exe", "AutoHotkey64.exe", "mstsc.exe", "Code - Insiders.exe", "cozzle.exe",
+            "keepassxc", "gnome-terminal-server",
         ] {
             for level in Level::ALL {
                 assert_eq!(check(&app(id), level), Err(Refusal::Never), "{id}");
@@ -453,6 +460,7 @@ mod tests {
         assert_eq!(with(Traits { is_identified: true, is_browser: true, ..Traits::default() }), Err(Refusal::Never));
         assert_eq!(with(Traits { is_identified: true, runs_scripts: true, ..Traits::default() }), Err(Refusal::Never));
         assert_eq!(with(Traits { is_identified: true, fills_passwords: true, ..Traits::default() }), Err(Refusal::Never));
+        assert_eq!(with(Traits { is_identified: true, is_refused: true, ..Traits::default() }), Err(Refusal::Never));
         assert_eq!(with(Traits::default()), Err(Refusal::Unidentified));
     }
 
@@ -497,7 +505,7 @@ mod tests {
 
     #[test]
     fn some_apps_can_only_be_looked_at() {
-        for id in ["com.apple.finder", "com.apple.AppStore", "com.apple.ActivityMonitor", "explorer.exe", "Taskmgr.exe"] {
+        for id in ["com.apple.finder", "com.apple.AppStore", "com.apple.ActivityMonitor", "explorer.exe", "Taskmgr.exe", "nautilus"] {
             assert_eq!(check(&app(id), Level::See), Ok(()), "{id}");
             assert_eq!(check(&app(id), Level::Control), Err(Refusal::SeeOnly), "{id}");
         }

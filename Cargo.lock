@@ -1485,6 +1485,7 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
  "windows-sys 0.101.0",
+ "x11rb",
  "zbus 5.19.2",
  "zeroize",
 ]

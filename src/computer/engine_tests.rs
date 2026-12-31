@@ -98,6 +98,7 @@ impl Fake {
 }
 
 impl Desktop for Fake {
+    const HAS_OWN_MENU: bool = true;
     fn now(&self) -> Instant {
         self.start + self.after.get()
     }

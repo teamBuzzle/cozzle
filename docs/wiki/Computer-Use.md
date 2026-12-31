@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: "Computer use"
-description: "How to let agents look at and use other apps on your Mac: turn it on, confirm an app, stop an agent, answer its marks, and what stays closed to it."
-tags: [agents, security, macos]
+description: "How to let agents look at and use other apps on your computer: turn it on, confirm an app, stop an agent, answer its marks, what stays closed to it, and what differs on Linux."
+tags: [agents, security, macos, linux]
 generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-27T12:00:00Z" }
 sources:
   - id: engine
@@ -14,6 +14,9 @@ sources:
   - id: identity
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/mac_identity.rs
     title: "src/computer/mac_identity.rs"
+  - id: linux
+    resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer/linux_identity.rs
+    title: "src/computer/linux_identity.rs"
   - id: link
     resource: https://github.com/teamBuzzle/cozzle/blob/main/src/computer_link.rs
     title: "src/computer_link.rs"
@@ -23,7 +26,7 @@ English | [한국어](Computer-Use-ko.md)
 
 # Computer use
 
-This page shows how to let an agent look at and use another app on your Mac, and how to stop it. It's off until you turn it on. Linux and Windows don't have it yet.
+This page shows how to let an agent look at and use another app on your Mac, and how to stop it. It's off until you turn it on. On Linux it's experimental: read [On Linux](#on-linux) too. Windows doesn't have it yet.
 
 Example: you ask Claude Code to copy a list from a notes app. The agent asks for that app, you press **Allow**, and it reads the list while you keep working.
 
@@ -114,6 +117,51 @@ cozzle decides by the app's signature, not its name.[^rules] Password fields are
 - Agents can't use apps that offer no accessibility, such as most games and drawing surfaces.
 - cozzle takes no picture of a window with parts that another process draws, such as web content. It can't tell there whether a password is in view. Agents still read the text.
 
+## On Linux
+
+Computer use on Linux is experimental. We test it on test machines, but nobody has checked it on a real computer yet. If you try it, [tell us](Feedback-and-Issues.md) what works and what doesn't.
+
+The rest of this page applies here too, except for the points below.
+
+| Desktop | Computer use |
+|---|---|
+| X11 | Works |
+| Wayland with GNOME or KDE | Works |
+| Other Wayland desktops | Can't be used. They let any program make up clicks, so a press on **Allow** would prove nothing |
+
+**Linux itself doesn't guard your apps.** Any program that runs as you can use your apps without cozzle. The confirmation, the closed apps and **Stop** count for agents that go through cozzle.
+
+### Turn it on in Linux
+
+Choose the value in **Settings › Permissions › Computer use**. There's no switch in the system settings.
+
+- **On, ask every time** needs nothing else.
+- **On, without asking** asks for an administrator's password once. A stop takes that permission away, also for the next start. After **Allow Again** the administrator confirms once more.
+- cozzle turns on the accessibility service of your desktop. Restart apps that were open before, or agents may not find them.
+
+### Apps agents can use in Linux
+
+Linux apps have no signature. cozzle goes by the program file instead.[^linux]
+
+| App | Agents can |
+|---|---|
+| From an installed package (apt, dnf or pacman) | Look, and use with your confirmation. **On, without asking** starts with them at once |
+| In a system folder, but from no package, such as a snap | The same, but **On, without asking** asks the first time |
+| In your home folder, or anywhere you can change it without an administrator | Nothing |
+| Flatpak apps, and apps that run through Python, JavaScript, Java or Wine | Nothing. cozzle can't tell for sure which app it is |
+| Password managers, system settings, terminals, code editors, browsers, automation tools, remote desktops | Nothing |
+| File managers, software centers, system monitors | Look only |
+
+### What differs in Linux
+
+- The stop key is `Ctrl+Alt+Esc`. It works on X11 only.
+- On Wayland the confirmation and the bar are plain windows that another window can cover. A notification with **Stop** stands beside the bar. Closing the bar stops the agent too.
+- On Wayland cozzle can't tell whether another window covers the confirmation. Programs can't place windows there either.
+- If your remote control tool already may control the desktop on Wayland, it can press **Allow** too.
+- There are no marks and no pictures of windows yet.
+- On KDE with Wayland, an agent can't use the app you have in front. Click another window first.
+- It needs `at-spi2-core`, which most desktops install. **On, without asking** also needs `pkexec`.
+
 ## When it doesn't work
 
 | Message | What to do |
@@ -128,3 +176,4 @@ Commands are in [cozzle CLI](Cozzle-CLI.md#other-apps-on-your-computer).
 
 [^identity]: [src/computer/mac_identity.rs](../../src/computer/mac_identity.rs), [src/computer_link.rs](../../src/computer_link.rs)
 [^rules]: [src/computer/rules.rs](../../src/computer/rules.rs)
+[^linux]: [src/computer/linux_identity.rs](../../src/computer/linux_identity.rs), [src/computer/linux_rules.rs](../../src/computer/linux_rules.rs), [src/computer/linux_grant.rs](../../src/computer/linux_grant.rs)

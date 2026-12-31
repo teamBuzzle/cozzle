@@ -108,6 +108,22 @@ fn status_json(found: &Found) -> Value {
     })
 }
 
+/// Why nothing works on this computer, for agents.
+fn why_not_here() -> Option<&'static str> {
+    #[cfg(any(test, target_os = "macos"))]
+    return None;
+    #[cfg(all(not(test), target_os = "linux"))]
+    return crate::computer::linux_session::here().err().map(crate::computer::linux_session::Unfit::text);
+    #[cfg(not(any(test, target_os = "macos", target_os = "linux")))]
+    return Some(link::NOT_HERE);
+}
+
+/// What an agent cannot do on this system, where the rest works.
+fn missing_here(command: &str) -> Option<&'static str> {
+    let is_missing = cfg!(all(target_os = "linux", not(test))) && ["draw", "clear", "screenshot"].contains(&command);
+    is_missing.then_some("marks and pictures of windows are not available on Linux yet; describe the place in words, or use `cozzle computer snapshot`")
+}
+
 /// Whether the press that runs now came from a person's own mouse, trackpad or keyboard.
 fn is_pressed_by_person() -> bool {
     #[cfg(test)]
@@ -150,12 +166,25 @@ thread_local! {
     static IS_COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// The text for Linux where macOS has a System Settings of its own.
+fn on_this_system(other: &'static str, linux: &'static str) -> &'static str {
+    if cfg!(target_os = "linux") { linux } else { other }
+}
+
+fn failed_text() -> &'static str {
+    on_this_system("computer.set.failed", "computer.set.failed_linux")
+}
+
+fn stuck_text() -> &'static str {
+    on_this_system("computer.set.stuck", "computer.set.stuck_linux")
+}
+
 impl CozzleApp {
     /// `me` is the tab the caller proved to be. A command that only names one has none here.
     pub(super) fn computer_command(&mut self, args: &Args, me: Option<(usize, usize)>, reply: Reply, cx: &mut Context<Self>) -> Answer {
-        if !cfg!(target_os = "macos") {
+        if let Some(why) = why_not_here() {
             let is_status = matches!(args.word(1), Some("status") | None);
-            return Answer::Now(if is_status { Ok(json!({ "mode": "off", "problem": link::NOT_HERE })) } else { Err(link::NOT_HERE.into()) });
+            return Answer::Now(if is_status { Ok(json!({ "mode": "off", "problem": why })) } else { Err(why.into()) });
         }
         match args.word(1) {
             Some("status") | None => {
@@ -183,6 +212,7 @@ impl CozzleApp {
                 Answer::Now(Ok(json!({ "done": true })))
             }
             _ => match request(args) {
+                Ok((command, _)) if missing_here(command).is_some() => Answer::Now(Err(missing_here(command).unwrap_or_default().into())),
                 Ok((command, args)) => match link::run(&session, command, &args, reply) {
                     Ok(()) => Answer::Later,
                     Err(error) => Answer::Now(Err(error)),
@@ -355,7 +385,7 @@ impl CozzleApp {
                 match result {
                     Ok(found) => card.found = Some(found),
                     // The reason is for agents, in English.
-                    Err(_) => card.error = Some(tr("computer.set.failed").to_owned()),
+                    Err(_) => card.error = Some(tr(failed_text()).to_owned()),
                 }
             }
             this.update(cx, |this, cx| {
@@ -394,7 +424,7 @@ impl CozzleApp {
 
     fn warn_computer_stuck(&mut self, tab: Option<usize>, cx: &mut Context<Self>) {
         let title = tr("computer.set.title").to_owned();
-        self.alert_at(tab.map(crate::notify::Target::Tab), title, tr("computer.set.stuck"), true);
+        self.alert_at(tab.map(crate::notify::Target::Tab), title, tr(stuck_text()), true);
         cx.notify();
     }
 
@@ -456,11 +486,13 @@ impl CozzleApp {
         use crate::permissions::{button, row, settings_button};
         let page = div().flex().flex_col().pt(px(12.));
         let line = |text: String, color: Rgba| div().px(px(10.)).py(px(4.)).text_size(px(12.)).text_color(color).child(text);
-        if !cfg!(target_os = "macos") {
-            return page.child(row(tr("computer.set.title"), None, tr("computer.set.only_mac"), None));
+        if why_not_here().is_some() {
+            let why = if cfg!(target_os = "linux") { "computer.set.not_this_desktop" } else { "computer.set.only_mac" };
+            return page.child(row(tr("computer.set.title"), None, tr(why), None));
         }
         self.watch_own_windows(cx);
         let page = page.child(row(tr("computer.set.title"), None, tr("computer.set.detail"), None));
+        let page = if cfg!(target_os = "linux") { page.child(line(tr("computer.set.untested").into(), theme::modified())) } else { page };
         let (found, is_warning, waits_for, error) = {
             let card = card();
             (card.found, card.warned_at.is_some(), card.waits_for, card.error.clone())
@@ -481,7 +513,7 @@ impl CozzleApp {
             return page.child(
                 div().px(px(10.)).py(px(8.)).flex().flex_col().gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("computer.set.warn_title")))
-                    .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(tr("computer.set.warn_body")))
+                    .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(tr(on_this_system("computer.set.warn_body", "computer.set.warn_body_linux"))))
                     .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(tr("computer.set.warn_ask")))
                     .child(div().flex().gap(px(8.))
                         .child(button("computer-back", tr("computer.set.warn_back")).on_click(back))
@@ -515,10 +547,13 @@ impl CozzleApp {
         page.child(choice("computer-off", Mode::Off, tr("computer.set.off"), None))
             .child(choice("computer-ask", Mode::Ask, tr("computer.set.ask"), Some(tr("computer.set.ask_detail"))))
             .when(found.policy == Mode::Bypass, |d| {
-                d.child(choice("computer-bypass", Mode::Bypass, tr("computer.set.bypass"), Some(tr("computer.set.bypass_detail"))))
+                d.child(choice("computer-bypass", Mode::Bypass, tr("computer.set.bypass"), Some(tr(on_this_system("computer.set.bypass_detail", "computer.set.bypass_detail_linux")))))
             })
-            .child(line(tr("computer.set.why_system").into(), theme::text_muted()))
+            .child(line(tr(on_this_system("computer.set.why_system", "computer.set.why_system_linux")).into(), theme::text_muted()))
             .when_some(waits_for, |d, mode| {
+                if cfg!(target_os = "linux") {
+                    return d.child(line(tr("computer.set.waiting_linux").into(), theme::modified()));
+                }
                 let name = if mode == Mode::Bypass { "cozzle Computer Use (No Questions)" } else { "cozzle Computer Use" };
                 d.child(line(tr_args("computer.set.waiting", &[("name", &name)]), theme::modified())).child(div().px(px(10.)).child(accessibility()))
             })
@@ -526,14 +561,17 @@ impl CozzleApp {
             .when(found.is_host_unknown && !found.has_leak, |d| d.child(line(tr("computer.set.host_unknown").into(), theme::modified())))
             .when(found.is_stopped, |d| {
                 let again = cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_again(cx));
-                let what = if found.chosen == Mode::Bypass && found.mode == Mode::Off { tr("computer.set.stopped_bypass") } else { tr("computer.set.stopped") };
+                let what = if found.chosen == Mode::Bypass && found.mode == Mode::Off { tr(on_this_system("computer.set.stopped_bypass", "computer.set.stopped_bypass_linux")) } else { tr("computer.set.stopped") };
                 d.child(line(what.into(), theme::modified()))
                     .child(div().px(px(10.)).flex().child(button("computer-again", tr("computer.set.allow_again")).on_click(again)))
             })
-            .when(found.is_lost && waits_for.is_none(), |d| d.child(line(tr("computer.set.lost").into(), theme::modified())))
-            .when(found.is_broken, |d| d.child(line(tr("computer.set.failed").into(), theme::deleted())))
-            .when(found.is_stuck, |d| d.child(line(tr("computer.set.stuck").into(), theme::deleted())).child(div().px(px(10.)).child(accessibility())))
-            .when(found.mode != Mode::Off, |d| {
+            .when(found.is_lost && waits_for.is_none(), |d| d.child(line(tr(on_this_system("computer.set.lost", "computer.set.lost_linux")).into(), theme::modified())))
+            .when(found.is_broken, |d| d.child(line(tr(failed_text()).into(), theme::deleted())))
+            .when(found.is_stuck, |d| {
+                let d = d.child(line(tr(stuck_text()).into(), theme::deleted()));
+                if cfg!(target_os = "linux") { d } else { d.child(div().px(px(10.)).child(accessibility())) }
+            })
+            .when(found.mode != Mode::Off && !cfg!(target_os = "linux"), |d| {
                 let allow = (!found.pictures).then(|| {
                     button("computer-pictures", tr("perm.notify.request")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.allow_computer_pictures(cx)))
                 });
@@ -547,7 +585,7 @@ impl CozzleApp {
     pub(super) fn refresh_computer_card(&self, cx: &Context<Self>) {
         static LOOKED: std::sync::Once = std::sync::Once::new();
         // Said again at each start of cozzle, for as long as it is so.
-        if cfg!(all(target_os = "macos", not(test))) && !LOOKED.is_completed() {
+        if cfg!(all(any(target_os = "macos", target_os = "linux"), not(test))) && !LOOKED.is_completed() {
             LOOKED.call_once(|| {});
             let found = cx.background_spawn(async { link::is_known().then(link::found) });
             cx.spawn(async move |this, cx| {
@@ -557,12 +595,12 @@ impl CozzleApp {
             })
             .detach();
         }
-        if cfg!(target_os = "macos") && self.shows_computer_card() && card().found.is_some() {
+        if why_not_here().is_none() && self.shows_computer_card() && card().found.is_some() {
             self.read_computer_state(cx);
         }
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 #[path = "cli_computer_tests.rs"]
 mod tests;

@@ -214,7 +214,7 @@ This is a rule the agent follows, not a block cozzle enforces. The limits below 
 
 ## Other apps on your computer
 
-Agents can look at and use other apps only after you turn on [computer use](Computer-Use.md), and by default only after you confirm each app. The page lists what stays closed, how it's protected and what the limits are. macOS only for now.
+Agents can look at and use other apps only after you turn on [computer use](Computer-Use.md), and by default only after you confirm each app. The page lists what stays closed, how it's protected and what the limits are. It works on macOS, and as an experiment on Linux, which [doesn't guard your apps itself](Computer-Use.md#on-linux).
 
 ## Agents started on a task
 

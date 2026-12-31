@@ -34,7 +34,7 @@ English | [한국어](Settings-ko.md)
 
 This reference lists every cozzle setting, its default value, and the settings file.
 
-Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). The categories are on the left: **General**, **Agent**, **Terminal**, **Browser**, **Language Servers**, **Extensions**, **Shortcuts** and **Permissions**. In a narrow right panel the list shows only icons; point at one to see its name. Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects. **Permissions** also has [Computer use](Computer-Use.md). macOS keeps that value, so it isn't in `settings.json`, and no command can change it.
+Open Settings with the gear button at the top of the right panel, or press `⌘,` (`Ctrl+Shift+,` outside macOS). The categories are on the left: **General**, **Agent**, **Terminal**, **Browser**, **Language Servers**, **Extensions**, **Shortcuts** and **Permissions**. In a narrow right panel the list shows only icons; point at one to see its name. Changes are saved at once.[^app] Shortcuts, extensions and language server settings apply to all projects. **Permissions** also has [Computer use](Computer-Use.md). The system keeps that value, so it isn't in `settings.json`, and no command can change it.
 
 - **Search settings** at the top lists matching settings from every category. It matches the name and the `settings.json` key, such as `terminalFontSize`. Press `⌘F` while Settings has focus to jump to it.
 - Settings you rarely change are under **Advanced** at the end of a category. Click it to show them.
@@ -286,7 +286,9 @@ This is an excerpt. The file also holds every terminal setting: `terminalFont`, 
 | `~/.config/cozzle/browser-session-cookies.plist` or `.sealed` | Browser session cookies (macOS: mode 600; Windows and Linux: encrypted) |
 | `~/.config/cozzle/extensions/`, `userscripts/`, `extensions.json`, `extension-consents.json` | Installed extensions and user scripts, the list of turned-off items, and the fingerprints you allowed |
 | `~/.config/cozzle/language.json` | Trusted folders for language servers, the workspace server switch and server paths |
-| `~/.config/cozzle/computer-use.json` | The value you last chose for [computer use](Computer-Use.md). It can only lower what macOS allows |
+| `~/.config/cozzle/computer-use.json` | The value you last chose for [computer use](Computer-Use.md). It can only lower what the system allows |
+| `~/.config/cozzle/computer-use-ask` | Linux: computer use is on and asks every time |
+| `/var/lib/cozzle-computer-use/` | Linux: an administrator confirmed computer use without asking |
 | `~/.cache/cozzle/avatars-v2/` | Commit author avatar cache |
 | `~/.cache/cozzle/bin-<id>/` | The `cozzle` command link for cozzle terminals |
 
