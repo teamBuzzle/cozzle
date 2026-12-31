@@ -1660,6 +1660,8 @@
   "computer.card.allow_once": "Allow Once",
   "computer.card.deny": "Don't Allow",
   "computer.card.real_device": "Press with your own mouse, trackpad or keyboard. Presses made by programs don't count.",
+  "computer.card.click_only": "Click Allow. Keys can only decline.",
+  "computer.card.real_mouse": "Click with your own mouse or trackpad. Clicks made by programs don't count.",
   "computer.sign.control": "{agent} is using {app}",
   "computer.sign.see": "{agent} is looking at {app}",
   "computer.sign.bypass": "without asking",

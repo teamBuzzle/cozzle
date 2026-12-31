@@ -217,7 +217,7 @@ mod tests {
     fn a_program_that_runs_others_says_nothing() {
         let Some(child) = waits(Path::new("/usr/bin/python3")) else { return };
         let app = identify(child.id().cast_signed()).unwrap();
-        assert_eq!(check(&app, Level::See), Err(Refusal::Unidentified), "{}", app.id);
+        assert!(!app.traits.is_identified && check(&app, Level::See).is_err(), "{}", app.id);
         end(child);
     }
 

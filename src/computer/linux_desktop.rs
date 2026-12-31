@@ -288,7 +288,7 @@ impl LinuxDesktop {
         let written = if kind.role == role::PASSWORD || !has(TEXT) { None } else { self.text_of(at) };
         let is_secret = kind.role == role::PASSWORD || (is_field && written.as_deref().is_some_and(is_masked));
         let (role, is_control) = if is_secret { ("password field", true) } else { role_of(kind.role) };
-        let number = || self.property::<f64>(at, VALUE, "CurrentValue").filter(|_| has(VALUE)).map(|n| n.to_string());
+        let number = || has(VALUE).then(|| self.property::<f64>(at, VALUE, "CurrentValue")).flatten().map(|n| n.to_string());
         let value = written.or_else(number).filter(|value| !is_secret && *value != kind.name);
         let mut actions = Vec::new();
         if is_field {
@@ -323,7 +323,7 @@ impl LinuxDesktop {
             is_focused: self.cursor.map_or_else(|| kind.is(state::FOCUSED), |cursor| cursor == id),
             checked,
             in_dialog,
-            frame: self.frame_of(at).filter(|_| has(COMPONENT)),
+            frame: has(COMPONENT).then(|| self.frame_of(at)).flatten(),
             actions,
             name: kind.name,
         }

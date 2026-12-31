@@ -1660,6 +1660,8 @@
   "computer.card.allow_once": "Autoriser une fois",
   "computer.card.deny": "Ne pas autoriser",
   "computer.card.real_device": "Appuyez avec votre souris, trackpad ou clavier. Les clics faits par des programmes ne comptent pas.",
+  "computer.card.click_only": "Autoriser ne prend que les clics. Le clavier permet seulement de refuser.",
+  "computer.card.real_mouse": "Cliquez avec votre souris ou trackpad. Les clics faits par des programmes ne comptent pas.",
   "computer.sign.control": "{agent} utilise {app}",
   "computer.sign.see": "{agent} regarde {app}",
   "computer.sign.bypass": "sans demander",

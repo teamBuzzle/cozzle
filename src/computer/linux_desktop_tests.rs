@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::engine::{Engine, Open, Person, Question, Said};
 use super::super::linux_session::fit;
-use super::super::rules::{Level, Refusal, Traits, check};
+use super::super::rules::{Level, Traits, check};
 use super::*;
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -294,7 +294,8 @@ fn apps_are_found_by_name_and_told_by_their_file() {
     let desktop = desktop();
     wait_for("the test app", || desktop.find("cozzle-test-app").is_ok());
     let found = desktop.find("cozzle-test-app").unwrap();
-    assert_eq!((found.pid, check(&found, Level::See)), (app.pid(), Err(Refusal::Unidentified)));
+    assert_eq!((found.pid, found.traits.is_identified), (app.pid(), false));
+    assert!(check(&found, Level::See).is_err());
     assert!(desktop.find("No Such App").unwrap_err().contains("not running"));
 
     let mut child = Command::new("/usr/bin/gnome-calculator").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();

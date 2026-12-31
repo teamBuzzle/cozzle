@@ -1660,6 +1660,8 @@
   "computer.card.allow_once": "今回だけ許可",
   "computer.card.deny": "許可しない",
   "computer.card.real_device": "ご自身のマウス、トラックパッド、キーボードで押してください。プログラムによるクリックは無効です。",
+  "computer.card.click_only": "許可はクリックだけです。キーでできるのは拒否だけです。",
+  "computer.card.real_mouse": "ご自身のマウスかトラックパッドで押してください。プログラムによるクリックは無効です。",
   "computer.sign.control": "{agent}が{app}を操作中",
   "computer.sign.see": "{agent}が{app}を表示中",
   "computer.sign.bypass": "確認なし",

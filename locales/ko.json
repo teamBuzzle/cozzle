@@ -1660,6 +1660,8 @@
   "computer.card.allow_once": "이번만 허용",
   "computer.card.deny": "허용 안 함",
   "computer.card.real_device": "마우스, 트랙패드, 키보드로 직접 누르세요. 프로그램이 만든 클릭은 인정하지 않아요.",
+  "computer.card.click_only": "허용은 클릭으로만 돼요. 거절은 키로도 돼요.",
+  "computer.card.real_mouse": "마우스나 트랙패드로 직접 누르세요. 프로그램이 만든 클릭은 인정하지 않아요.",
   "computer.sign.control": "{agent}: {app} 조작 중",
   "computer.sign.see": "{agent}: {app} 보는 중",
   "computer.sign.bypass": "묻지 않고 실행",

@@ -1,11 +1,11 @@
 //! What the person sees of the helper on Linux: the confirmation, and the sign with its Stop button. Both are plain
 //! windows titled "cozzle" that stay above the others.
 //!
-//! Saying yes needs a press on a real device; saying no or stop does not. A program can press a button through
-//! accessibility, but then no event comes with it.
+//! Saying yes needs a click on a real device; saying no or stop does not. A program can press a button through
+//! accessibility, but then no event comes with it. A key never says yes: any program can put the keyboard on the button,
+//! and so borrow a key that the person was typing elsewhere.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -53,14 +53,14 @@ fn on_main(f: impl FnOnce() + Send + 'static) {
     glib::idle_add_once(f);
 }
 
-/// Whether an event is a press on a real device: not one that a program sent to the window, nor one from the device
+/// Whether an event is a click on a real device: not one that a program sent to the window, nor one from the device
 /// that X keeps for programs. Its name always ends so, whatever a program calls it.
 fn is_by_person(event: Option<&gdk::Event>) -> bool {
     const FOR_PROGRAMS: &str = "XTEST";
     let Some(event) = event else { return false };
-    let is_press = matches!(event.event_type(), gdk::EventType::ButtonRelease | gdk::EventType::KeyPress | gdk::EventType::TouchEnd);
+    let is_click = matches!(event.event_type(), gdk::EventType::ButtonRelease | gdk::EventType::TouchEnd);
     let device = event.source_device().and_then(|device| device.name());
-    is_press && !event.is_send_event() && device.is_some_and(|name| !name.contains(FOR_PROGRAMS))
+    is_click && !event.is_send_event() && device.is_some_and(|name| !name.contains(FOR_PROGRAMS))
 }
 
 /// The card on the screen, for the thread that looks whether something lies over it.
@@ -186,19 +186,19 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
     let (window, rows) = (new_window(), stack());
     rows.add(&label(&title, true, false));
     lines.iter().for_each(|line| rows.add(&label(line, false, true)));
+    rows.add(&label(tr("computer.card.click_only"), false, true));
     // The person learns here why nothing happened.
     let hint = label("", false, false);
     let refuse = said.clone();
     let no = button(tr("computer.card.deny"), move || _ = refuse.send(Said::No));
     let (note, shown, watched) = (hint.clone(), watched.clone(), watched.clone());
-    let confirm = Rc::new(move |event: Option<&gdk::Event>| {
+    let yes = button(yes, move || {
         let is_in_view = watched.look();
         // Asked in any case: a press that does not count starts the time again.
         let is_settled = watched.takes_yes();
-        let is_key = event.is_some_and(|event| event.event_type() == gdk::EventType::KeyPress);
-        let is_meant = is_key || watched.takes_click();
-        if !is_by_person(event) {
-            note.set_text(tr("computer.card.real_device"));
+        let is_meant = watched.takes_click();
+        if !is_by_person(gtk::current_event().as_ref()) {
+            note.set_text(tr("computer.card.real_mouse"));
         } else if !is_in_view {
             note.set_text(&tr_args("computer.card.covered", &[("app", &watched.covering_name().unwrap_or_else(|| "?".into()))]));
         } else if !is_meant {
@@ -206,18 +206,6 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
         } else if is_settled {
             said.send(Said::Yes).ok();
         }
-    });
-    let by_pointer = confirm.clone();
-    let yes = button(yes, move || by_pointer(gtk::current_event().as_ref()));
-    // GTK presses a button for a key only after a moment, when the event is gone.
-    yes.connect_key_press_event(move |_, key| {
-        use gdk::keys::constants::{KP_Enter, Return, space};
-        if ![Return, KP_Enter, space].contains(&key.keyval()) {
-            return Propagation::Proceed;
-        }
-        let event: &gdk::Event = key;
-        confirm(Some(event));
-        Propagation::Stop
     });
     let card = window.downgrade();
     yes.connect_size_allocate(move |yes, size| {

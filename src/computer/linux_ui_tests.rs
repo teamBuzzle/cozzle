@@ -87,7 +87,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     std::thread::sleep(SETTLES * 2);
     wait_for("the hint", || {
         click(on_card("Allow").expect("the card is still there"));
-        on_card(tr("computer.card.real_device")).is_some()
+        on_card(tr("computer.card.real_mouse")).is_some()
     });
     // A press without any event, as accessibility makes it.
     on_main(|| WINDOWS.with_borrow(|w| {
@@ -115,8 +115,33 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     over.wait().unwrap();
     wait_for("a card in plain view again", || !x11.is_covered(number));
 
-    // Saying no needs no real device.
-    click(on_card("Don't Allow").unwrap());
+    // A window of another program inside the card, and beside it in the frame of the window manager.
+    let frame = x11.frame_around(number).expect("the window manager put a frame around it");
+    for place in [number, frame] {
+        let other = x11.put_inside(place);
+        wait_for("a card with a stranger in it", || x11.is_covered(number));
+        x11.take_away(other);
+        wait_for("the card alone", || !x11.is_covered(number));
+    }
+
+    // Another program makes the card clear.
+    let opacity = |args: &[&str]| {
+        let id = number.to_string();
+        assert!(Command::new("xprop").args(["-id", &id]).args(args).status().unwrap().success());
+    };
+    opacity(&["-f", "_NET_WM_WINDOW_OPACITY", "32c", "-set", "_NET_WM_WINDOW_OPACITY", "1000"]);
+    wait_for("a card that is clear", || x11.is_covered(number));
+    opacity(&["-remove", "_NET_WM_WINDOW_OPACITY"]);
+    wait_for("a solid card", || !x11.is_covered(number));
+
+    // Saying no needs no real device and takes a key too.
+    on_main(|| WINDOWS.with_borrow(|w| {
+        let card = w.card.as_ref().unwrap();
+        card.present();
+        card.child_focus(gtk::DirectionType::TabForward);
+    }));
+    wait_for("the keyboard in the card", || on_windows(|w| w.card.as_ref().is_some_and(|card| card.has_toplevel_focus())));
+    assert!(Command::new("xdotool").args(["key", "space"]).status().unwrap().success());
     assert_eq!(asked.join().unwrap(), Said::No);
     wait_for("no card", || on_windows(|w| w.card.is_none()));
 

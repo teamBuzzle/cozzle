@@ -1660,6 +1660,8 @@
   "computer.card.allow_once": "仅允许这次",
   "computer.card.deny": "不允许",
   "computer.card.real_device": "请用自己的鼠标、触控板或键盘按下。程序产生的点击无效。",
+  "computer.card.click_only": "允许只能点击。按键只能拒绝。",
+  "computer.card.real_mouse": "请用自己的鼠标或触控板点击。程序产生的点击无效。",
   "computer.sign.control": "{agent} 正在操作 {app}",
   "computer.sign.see": "{agent} 正在查看 {app}",
   "computer.sign.bypass": "不询问",

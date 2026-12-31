@@ -155,6 +155,7 @@ Linux apps have no signature. cozzle goes by the program file instead.[^linux]
 ### What differs in Linux
 
 - The stop key is `Ctrl+Alt+Esc`.
+- **Allow** takes only a click. Keys can decline and stop. If you only use a keyboard, you can't confirm an app here yet.
 - Closing the bar stops the agent too.
 - cozzle needs a lock screen that says whether it's open, as those of GNOME, KDE, Cinnamon, MATE and Xfce do. Without one, computer use stays off.
 - Linux has no signature that proves cozzle to its helper. That's why cozzle doesn't remember apps you allowed.
