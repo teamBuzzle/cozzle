@@ -21,6 +21,10 @@ pub fn card_texts(question: &Question) -> (String, Vec<String>, &'static str) {
             ];
             (title, lines, tr("computer.card.allow"))
         }
+        Question::Setting => {
+            let title = format!("{}: {}", tr("computer.set.title"), tr("computer.set.ask"));
+            (title, vec![tr("computer.set.detail").to_owned(), tr("computer.set.ask_detail").to_owned()], tr("computer.card.allow"))
+        }
         Question::Step { agent, app, what } => {
             let title = tr_args("computer.card.step", &[("agent", agent), ("app", app), ("what", what)]);
             (title, vec![tr("computer.card.step_detail").to_owned()], tr("computer.card.allow_once"))

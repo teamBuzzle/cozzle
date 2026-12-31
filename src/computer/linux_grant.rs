@@ -7,6 +7,7 @@
 
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::Mode;
 
@@ -21,8 +22,15 @@ fn me() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// cozzle's settings folder, for the helper, which knows no home.
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn use_folder(folder: PathBuf) {
+    FOLDER.set(folder).ok();
+}
+
 fn ask_file() -> Option<PathBuf> {
-    Some(crate::settings::config_dir()?.join("computer-use-ask"))
+    Some(FOLDER.get().cloned().or_else(crate::settings::config_dir)?.join("computer-use-ask"))
 }
 
 /// Whether the user turned this mode on.

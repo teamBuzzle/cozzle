@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use serde_json::{Value, json};
 
 use super::super::engine::{Engine, Open, Person, Question, Said};
-use super::super::linux_session::here;
+use super::super::linux_session::fit;
 use super::super::rules::{Level, Refusal, Traits, check};
 use super::*;
 
@@ -23,6 +23,14 @@ fn roles_say_what_they_are_and_a_password_field_wins() {
 fn the_clock_goes_on() {
     let first = since_boot();
     assert!(first > Duration::ZERO && since_boot() >= first);
+}
+
+#[test]
+fn only_an_open_lock_screen_says_that_somebody_is_there() {
+    assert!(!is_away(Some(false), Some(false)) && !is_away(None, Some(false)));
+    assert!(is_away(Some(false), None), "the login service alone does not know");
+    assert!(is_away(None, None));
+    assert!(is_away(Some(true), Some(false)) && is_away(Some(false), Some(true)) && is_away(None, Some(true)));
 }
 
 /// The test app. Python runs it, so nothing says which app it is: the tests of what an app offers say so themselves.
@@ -71,7 +79,7 @@ fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
 }
 
 fn desktop() -> LinuxDesktop {
-    LinuxDesktop::new(here().expect("a desktop that is fit"), None).expect("an accessibility bus")
+    LinuxDesktop::new(fit().map(|()| None).expect("a desktop that is fit")).expect("an accessibility bus")
 }
 
 /// The desktop with the test app as one that nothing speaks against.
@@ -297,6 +305,6 @@ fn apps_are_found_by_name_and_told_by_their_file() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(!desktop.is_same(&found));
-    let blocked = LinuxDesktop::new(here().unwrap(), Some("not now")).unwrap();
+    let blocked = LinuxDesktop::new(Some("not now")).unwrap();
     assert_eq!(blocked.find("Calculator"), Err("not now".into()));
 }

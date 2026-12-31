@@ -11,7 +11,7 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, GrabMode, MapState, 
 use x11rb::rust_connection::RustConnection;
 
 use super::engine::Rect;
-use super::rules::{OnScreen, covering};
+use super::rules::{OnScreen, covering, is_over};
 
 /// The connection of a program counts as `pid` here: X tells it for sure, a process number only sometimes.
 type Client = i32;
@@ -41,6 +41,24 @@ impl X11 {
     pub fn idle(&self) -> Option<Duration> {
         let info = self.conn.screensaver_query_info(self.root).ok()?.reply().ok()?;
         Some(Duration::from_millis(info.ms_since_user_input.into()))
+    }
+
+    /// Whether the settings of the desktop tell apps to load a library from a place they name. The desktop's own ones
+    /// have a name alone, which GTK looks up where the system keeps them. True too when the settings cannot be read.
+    pub fn names_a_library_by_path(&self) -> bool {
+        const LONGEST: u32 = 64 * 1024;
+        let atom = |name: &str| self.conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok().map(|said| said.atom);
+        let screen = self.conn.setup().roots.iter().position(|screen| screen.root == self.root).unwrap_or_default();
+        let read = || {
+            let keeper = self.conn.get_selection_owner(atom(&format!("_XSETTINGS_S{screen}"))?).ok()?.reply().ok()?.owner;
+            if keeper == x11rb::NONE {
+                return Some(false);
+            }
+            let settings = atom("_XSETTINGS_SETTINGS")?;
+            let said = self.conn.get_property(false, keeper, settings, AtomEnum::ANY, 0, LONGEST).ok()?.reply().ok()?;
+            (said.bytes_after == 0).then(|| modules_in(&said.value).is_none_or(|modules| modules.contains('/')))
+        };
+        read().unwrap_or(true)
     }
 
     fn client_of(&self, window: Window) -> Client {
@@ -90,6 +108,16 @@ impl X11 {
     /// True too when nothing can tell.
     pub fn is_covered(&self, window: Window) -> bool {
         self.over(window) != Some(None)
+    }
+
+    /// Whether the pointer is over `part` of `window`, counted from the top left of the window.
+    pub fn is_pointer_over(&self, window: Window, part: &Rect) -> bool {
+        let places = || {
+            let corner = self.conn.translate_coordinates(window, self.root, 0, 0).ok()?.reply().ok()?;
+            let pointer = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+            Some((Rect { x: corner.dst_x.into(), y: corner.dst_y.into(), ..Rect::default() }, pointer))
+        };
+        places().is_some_and(|(corner, pointer)| is_over(&corner, part, pointer.root_x.into(), pointer.root_y.into()))
     }
 
     /// The name of the program whose window lies over `window`.
@@ -153,6 +181,24 @@ impl X11 {
     }
 }
 
+/// `Gtk/Modules` in the settings that a desktop hands to its apps (the XSETTINGS specification). Empty: not there.
+/// None: something else stands there than a text.
+fn modules_in(settings: &[u8]) -> Option<String> {
+    const NAME: &[u8] = b"Gtk/Modules";
+    /// One byte to fill four, and the serial number.
+    const TO_LENGTH: usize = 1 + 4;
+    let Some(at) = settings.windows(NAME.len()).position(|part| part == NAME) else { return Some(String::new()) };
+    // The kind stands four bytes before the name. 1: a text.
+    if at < 4 || settings[at - 4] != 1 {
+        return None;
+    }
+    let length = settings.get(at + NAME.len() + TO_LENGTH..)?;
+    let bytes: [u8; 4] = length.get(..4)?.try_into().ok()?;
+    let is_big = settings.first() == Some(&1);
+    let size = if is_big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) };
+    Some(String::from_utf8_lossy(length.get(4..)?.get(..usize::try_from(size).ok()?)?).into_owned())
+}
+
 /// The upper part of a window's number is that of its program's connection.
 fn client_of(window: Window, mask: u32) -> Client {
     /// X gives programs 29 bits. The server marks its own above them.
@@ -163,6 +209,27 @@ fn client_of(window: Window, mask: u32) -> Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libraries_in_the_settings_of_the_desktop_are_read() {
+        let settings = |kind: u8, value: &str, is_big: bool| {
+            let number = |n: u32| if is_big { n.to_be_bytes() } else { n.to_le_bytes() };
+            let mut out = vec![u8::from(is_big), 0, 0, 0];
+            out.extend([number(7), number(1)].concat());
+            out.extend([kind, 0, 0, 0]);
+            out.extend(b"Gtk/Modules\0");
+            out.extend([number(3), number(value.len() as u32)].concat());
+            out.extend(value.as_bytes());
+            out
+        };
+        for is_big in [false, true] {
+            let value = "canberra-gtk-module:/home/a/x.so";
+            assert_eq!(modules_in(&settings(1, value, is_big)).as_deref(), Some(value));
+        }
+        assert_eq!(modules_in(&settings(0, "", false)), None, "not a text");
+        assert_eq!(modules_in(&settings(1, "abc", false)[..34]), None, "cut off");
+        assert_eq!(modules_in(b"\0\0\0\0").as_deref(), Some(""));
+    }
 
     #[test]
     fn a_window_tells_its_connection() {

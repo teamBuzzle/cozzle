@@ -113,7 +113,7 @@ fn why_not_here() -> Option<&'static str> {
     #[cfg(any(test, target_os = "macos", windows))]
     return None;
     #[cfg(all(not(test), target_os = "linux"))]
-    return crate::computer::linux_session::here().err().map(crate::computer::linux_session::Unfit::text);
+    return crate::computer::linux_session::fit().err().map(crate::computer::linux_session::Unfit::text);
     #[cfg(not(any(test, target_os = "macos", target_os = "linux", windows)))]
     return Some(link::NOT_HERE);
 }
@@ -136,6 +136,9 @@ fn is_pressed_by_person() -> bool {
 
 /// Why the press that runs now does not count. One that only turns things off (`is_lowering`) counts at once, also when
 /// something lies over the window, such as the bar of the agent to stop.
+///
+/// On Linux this window cannot tell who pressed, nor what lies over it. There a press here only brings up the card of the
+/// helper, or the system's question for an administrator (`computer::linux_helper`).
 fn hindrance(is_lowering: bool) -> Option<String> {
     if !is_pressed_by_person() {
         return Some(tr("computer.set.real_device").to_owned());
@@ -414,6 +417,10 @@ impl CozzleApp {
             }
             card.found
         };
+        if let Some(found) = found.filter(|f| cfg!(target_os = "linux") && f.chosen != Mode::Off) {
+            // Nothing here tells who pressed, so the helper or the system asks (`linux_helper::permit`).
+            return self.set_computer_mode(found.chosen, cx);
+        }
         if found.is_some_and(|f| f.chosen == Mode::Bypass && f.mode == Mode::Off) {
             // The stop took the permission, so this goes on as when the user chose the mode at first.
             return self.set_computer_mode(Mode::Bypass, cx);
@@ -555,7 +562,9 @@ impl CozzleApp {
             .child(line(tr(on_this_system("computer.set.why_system", "computer.set.why_system_linux", "computer.set.why_system_windows")).into(), theme::text_muted()))
             .when_some(waits_for, |d, mode| {
                 if !cfg!(target_os = "macos") {
-                    return d.child(line(tr("computer.set.waiting_linux").into(), theme::modified()));
+                    let has_card = cfg!(target_os = "linux") && mode == Mode::Ask;
+                    let waits = if has_card { "computer.set.waiting_card" } else { "computer.set.waiting_linux" };
+                    return d.child(line(tr(waits).into(), theme::modified()));
                 }
                 let name = if mode == Mode::Bypass { "cozzle Computer Use (No Questions)" } else { "cozzle Computer Use" };
                 d.child(line(tr_args("computer.set.waiting", &[("name", &name)]), theme::modified())).child(div().px(px(10.)).child(accessibility()))

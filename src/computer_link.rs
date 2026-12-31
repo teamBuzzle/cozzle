@@ -602,6 +602,10 @@ pub fn choose_mode(mode: Mode, until: impl Fn() -> bool) -> Result<Found, String
         return Err(BY_POLICY.into());
     }
     choose(&*system, mode, file().as_deref())?;
+    if cfg!(target_os = "linux") && mode == Mode::Ask {
+        // Also when it was on: a program can press in cozzle's window there, so only the card of the helper counts.
+        system.reset(mode, false);
+    }
     if mode != Mode::Off {
         permit(&*system, mode, "accessibility", WAIT, &until)?;
     }
@@ -783,6 +787,7 @@ mod mac {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use std::ffi::OsString;
     use std::os::fd::OwnedFd;
     use std::process::Stdio;
 
@@ -791,24 +796,35 @@ mod linux {
 
     pub struct Linux;
 
-    /// What the helper needs to find the desktop, the buses and the user's folders. Nothing that loads code into it or
-    /// changes how its windows look.
-    const KEPT: [&str; 12] = [
-        "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
-        "DBUS_SESSION_BUS_ADDRESS", "HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE",
-    ];
+    /// All the helper hears of the user's surroundings: where the desktop and the buses are. The libraries that draw its
+    /// windows look in the home for settings, themes and more libraries, so it is told of a home that is not there and that
+    /// only an administrator could make.
+    fn surroundings(of: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, OsString)> {
+        const KEPT: [&str; 8] =
+            ["DISPLAY", "XDG_SESSION_TYPE", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "DBUS_SESSION_BUS_ADDRESS", "LANG", "LC_ALL", "LC_CTYPE"];
+        const FIXED: [(&str, &str); 7] = [
+            ("PATH", "/usr/bin:/bin"), ("HOME", "/nonexistent"), ("XDG_CONFIG_DIRS", "/etc/xdg"), ("XDG_DATA_DIRS", "/usr/share"),
+            ("GTK_THEME", "Adwaita"), ("GTK_IM_MODULE", "gtk-im-context-simple"), ("GSETTINGS_BACKEND", "memory"),
+        ];
+        // The key to the display lies in the home unless this says otherwise.
+        let key = of("XAUTHORITY").or_else(|| Some(PathBuf::from(of("HOME")?).join(".Xauthority").into_os_string()));
+        let kept = KEPT.iter().filter_map(|name| Some((*name, of(name)?)));
+        let fixed = FIXED.iter().map(|(name, value)| (*name, OsString::from(value)));
+        kept.chain(fixed).chain(key.map(|key| ("XAUTHORITY", key))).collect()
+    }
 
     impl System for Linux {
         /// The helper is this program once more, on a socket that nobody else can reach: it has no name.
         fn start(&self, mode: Mode) -> Result<Stream, String> {
-            linux_session::here().map_err(linux_session::Unfit::text)?;
+            linux_session::fit().map_err(linux_session::Unfit::text)?;
             let (own, its) = Stream::pair().map_err(|e| e.to_string())?;
             // The app's main thread writes here. A helper that hangs must not hang it.
             own.set_write_timeout(Some(Duration::from_millis(500))).ok();
             // The file of this very process, also when an update put another in its place.
             let mut helper = crate::background::command("/proc/self/exe");
-            helper.args([linux_helper::ARG, mode.name(), crate::i18n::current()]).env_clear();
-            helper.env("PATH", "/usr/bin:/bin").envs(KEPT.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
+            helper.args([linux_helper::ARG, mode.name(), crate::i18n::current()]);
+            helper.arg(crate::settings::config_dir().ok_or("no home folder")?);
+            helper.env_clear().envs(surroundings(|name| std::env::var_os(name)));
             helper.stdin(Stdio::from(OwnedFd::from(its))).stdout(Stdio::null());
             let mut helper = helper.spawn().map_err(|e| format!("the computer use helper did not start: {e}"))?;
             std::thread::spawn(move || helper.wait());
@@ -822,6 +838,26 @@ mod linux {
         /// Linux has no permission that a program in a terminal could inherit.
         fn has_leak(&self) -> bool {
             false
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_helper_hears_of_no_folder_of_the_user() {
+            let user = |name: &str| Some(OsString::from(format!("/home/me/{name}")));
+            let told = surroundings(user);
+            let of = |name: &str| told.iter().find(|(own, _)| *own == name).map(|(_, value)| value.to_str().unwrap());
+            assert_eq!((of("HOME"), of("GTK_THEME"), of("PATH")), (Some("/nonexistent"), Some("Adwaita"), Some("/usr/bin:/bin")));
+            for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "GTK_MODULES", "GTK_PATH", "GTK_EXE_PREFIX", "GTK3_MODULES", "LD_PRELOAD", "LD_LIBRARY_PATH", "GTK_DEBUG", "GDK_PIXBUF_MODULE_FILE", "GTK_IM_MODULE_FILE", "WAYLAND_DISPLAY"] {
+                assert_eq!(of(name), None, "{name}");
+            }
+            assert_eq!(of("XAUTHORITY"), Some("/home/me/XAUTHORITY"));
+            let without = surroundings(|name| (name == "HOME").then(|| "/home/me".into()));
+            assert!(without.contains(&("XAUTHORITY", "/home/me/.Xauthority".into())));
+            assert!(!without.iter().any(|(name, _)| *name == "DISPLAY"));
         }
     }
 }

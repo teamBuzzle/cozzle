@@ -109,6 +109,9 @@ pub struct Tree {
 pub trait Desktop {
     /// The first menu of an app is about the app itself, with entries of the system in it.
     const HAS_OWN_MENU: bool = cfg!(target_os = "macos");
+    /// The helper can tell who starts it, so what cozzle says of earlier answers counts. Linux proves nobody, so there
+    /// each confirmation asks about an app that is not from the system.
+    const KNOWS_COZZLE: bool = !cfg!(target_os = "linux");
     fn now(&self) -> Instant;
     /// The running app of this bundle id or name, whoever may use it.
     fn find(&self, name: &str) -> Result<App, String>;
@@ -145,6 +148,8 @@ pub enum Question {
     Use { agent: String, app: String, id: String, level: Level, reason: String, for_all: bool },
     /// Whether it may do this one thing: `what` is the control or menu entry.
     Step { agent: String, app: String, what: String },
+    /// Whether to turn on the mode that asks every time. Where a press in cozzle's settings can be a program's.
+    Setting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +176,11 @@ pub struct Open {
     /// The apps the person allowed before where agents need not ask: the `identity` and how far. Only cozzle says so,
     /// never an agent.
     pub known: Vec<(String, Level)>,
+}
+
+/// Whether the person said yes to this app before, at least so far.
+fn is_remembered<D: Desktop>(open: &Open, app: &App) -> bool {
+    D::KNOWS_COZZLE && open.known.iter().any(|(known, up_to)| *known == identity(app) && *up_to >= open.level)
 }
 
 /// Whether an element still is what the question about it was made from: what the person read, and what decided that they
@@ -291,10 +301,10 @@ impl<D: Desktop> Engine<D> {
             id: app.id.clone(),
             level: open.level,
             reason,
-            for_all: self.is_bypass,
+            for_all: self.is_bypass && D::KNOWS_COZZLE,
         };
         // Without questions, an app that nobody but its maker vouches for still asks the first time.
-        let is_known = app.traits.is_vouched || open.known.iter().any(|(known, up_to)| *known == identity(&app) && *up_to >= open.level);
+        let is_known = app.traits.is_vouched || is_remembered::<D>(&open, &app);
         let is_asked = !self.is_bypass || !is_known;
         let said = if is_asked { person.ask(&question) } else { Said::Yes };
         match said {

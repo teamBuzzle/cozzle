@@ -127,11 +127,7 @@ Computer use on Linux is experimental. We test it on test machines, but nobody h
 
 The rest of this page applies here too, except for the points below.
 
-| Desktop | Computer use |
-|---|---|
-| X11 | Works |
-| Wayland with GNOME or KDE | Works |
-| Other Wayland desktops | Can't be used. They let any program make up clicks, so a press on **Allow** would prove nothing |
+It needs an X11 session. On Wayland, also with GNOME or KDE, it can't be used: cozzle can't be sure there that a press on **Allow** is yours.
 
 **Linux itself doesn't guard your apps.** Any program that runs as you can use your apps without cozzle. The confirmation, the closed apps and **Stop** count for agents that go through cozzle.
 
@@ -139,7 +135,7 @@ The rest of this page applies here too, except for the points below.
 
 Choose the value in **Settings › Permissions › Computer use**. There's no switch in the system settings.
 
-- **On, ask every time** needs nothing else.
+- **On, ask every time** brings up a cozzle window. Press **Allow** there. **Allow Again** after a stop does the same.
 - **On, without asking** asks for an administrator's password once. A stop takes that permission away, also for the next start. After **Allow Again** the administrator confirms once more.
 - cozzle turns on the accessibility service of your desktop. Restart apps that were open before, or agents may not find them.
 
@@ -150,7 +146,7 @@ Linux apps have no signature. cozzle goes by the program file instead.[^linux]
 | App | Agents can |
 |---|---|
 | From an installed package (apt, dnf or pacman) | Look, and use with your confirmation. **On, without asking** starts with them at once |
-| In a system folder, but from no package, such as a snap | The same, but **On, without asking** asks the first time |
+| In a system folder, but from no package, such as a snap | The same, but **On, without asking** still asks each time an agent starts |
 | In your home folder, or anywhere you can change it without an administrator | Nothing |
 | Flatpak apps, and apps that run through Python, JavaScript, Java or Wine | Nothing. cozzle can't tell for sure which app it is |
 | Password managers, system settings, terminals, code editors, browsers, automation tools, remote desktops | Nothing |
@@ -158,12 +154,11 @@ Linux apps have no signature. cozzle goes by the program file instead.[^linux]
 
 ### What differs in Linux
 
-- The stop key is `Ctrl+Alt+Esc`. It works on X11 only.
-- On Wayland the confirmation and the bar are plain windows that another window can cover. A notification with **Stop** stands beside the bar. Closing the bar stops the agent too.
-- On Wayland cozzle can't tell whether another window covers the confirmation. Programs can't place windows there either.
-- If your remote control tool already may control the desktop on Wayland, it can press **Allow** too.
+- The stop key is `Ctrl+Alt+Esc`.
+- Closing the bar stops the agent too.
+- cozzle needs a lock screen that says whether it's open, as those of GNOME, KDE, Cinnamon, MATE and Xfce do. Without one, computer use stays off.
+- Linux has no signature that proves cozzle to its helper. That's why cozzle doesn't remember apps you allowed.
 - There are no marks and no pictures of windows yet.
-- On KDE with Wayland, an agent can't use the app you have in front. Click another window first.
 - It needs `at-spi2-core`, which most desktops install. **On, without asking** also needs `pkexec`.
 
 ## On Windows

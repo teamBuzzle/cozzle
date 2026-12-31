@@ -1,4 +1,4 @@
-# Computer use on Linux against real windows, on X11 and on headless GNOME and KDE (scripts/check-computer-linux.sh).
+# Computer use on Linux against real windows on a virtual X display (scripts/check-computer-linux.sh).
 # Runs only when the code behind it changes, and is not a required check.
 name: Computer use on Linux
 
@@ -40,11 +40,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-setup
       # From the signed archive of the Ubuntu release that `runs-on` names, like the packages of the build.
-      - name: Displays, window managers and apps
+      - name: Display, window manager and apps
         run: >-
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends
           xvfb xauth openbox xdotool x11-utils at-spi2-core dbus-x11 python3-gi gir1.2-gtk-3.0
-          gnome-calculator gnome-shell kwin-wayland
+          gnome-calculator
       - name: Build
         run: |
           cargo build --locked --bin cozzle
@@ -57,11 +57,5 @@ jobs:
       - name: What only an administrator can turn on
         run: |
           "$(cat test-program)" computer::linux_grant:: --ignored --test-threads=1 --nocapture
-      - name: X11
-        run: scripts/check-computer-linux.sh x11 "$(cat test-program)" "$PWD/target/debug/cozzle"
-      - name: GNOME on Wayland
-        if: always()
-        run: scripts/check-computer-linux.sh gnome "$(cat test-program)" "$PWD/target/debug/cozzle"
-      - name: KDE on Wayland
-        if: always()
-        run: scripts/check-computer-linux.sh kde "$(cat test-program)" "$PWD/target/debug/cozzle"
+      - name: Windows, confirmation and helper
+        run: scripts/check-computer-linux.sh "$(cat test-program)" "$PWD/target/debug/cozzle"

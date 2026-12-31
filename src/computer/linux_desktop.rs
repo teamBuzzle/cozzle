@@ -16,7 +16,6 @@ use zbus::zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value};
 use super::engine::{Desktop, Entry, Node, NodeId, Rect, Tree, Window};
 use super::linux_identity as identity;
 use super::linux_rules::is_masked;
-use super::linux_session::Place;
 use super::linux_x11::X11;
 use super::rules::App;
 
@@ -91,7 +90,6 @@ impl Kind {
 }
 
 pub struct LinuxDesktop {
-    place: Place,
     /// Why no app can be used at all.
     blocked: Option<&'static str>,
     session: Connection,
@@ -150,18 +148,17 @@ pub fn turn_on_accessibility() -> bool {
 }
 
 impl LinuxDesktop {
-    pub fn new(place: Place, blocked: Option<&'static str>) -> Result<Self, String> {
+    pub fn new(blocked: Option<&'static str>) -> Result<Self, String> {
         let session = session_bus().map_err(|_| "no session bus")?;
         let address: String = ask(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", &())
             .ok_or("this desktop has no accessibility service (at-spi2-core)")?;
         let bus = connect(zbus::connection::Builder::address(address.as_str())).map_err(|_| "no accessibility bus")?;
         Ok(Self {
-            place,
             blocked,
             session,
             bus,
             system: connect(zbus::connection::Builder::system()).ok(),
-            x11: if place == Place::X11 { X11::connect() } else { None },
+            x11: X11::connect(),
             start: (Instant::now(), since_boot()),
             known: RefCell::default(),
             by_ref: RefCell::default(),
@@ -276,7 +273,7 @@ impl LinuxDesktop {
     }
 
     fn frame_of(&self, at: &Ref) -> Option<Rect> {
-        /// From the corner of the screen. On Wayland no app knows where it is, and tells its place in the window.
+        /// From the corner of the screen.
         const ON_SCREEN: u32 = 0;
         let (x, y, w, h): (i32, i32, i32, i32) = self.get(at, COMPONENT, "GetExtents", &(ON_SCREEN,))?;
         let is_real = x != i32::MIN && w > 0 && h > 0;
@@ -450,19 +447,6 @@ impl LinuxDesktop {
         self.act(at, "org.freedesktop.DBus.Properties", "Set", &set)
     }
 
-    fn idle(&self) -> Option<Duration> {
-        let ask = |to: &str, path: &str, interface: &str, method: &str| -> Option<Duration> {
-            // GNOME and KDE differ in the size of the number.
-            let long: Option<u64> = ask(&self.session, to, path, interface, method, &());
-            long.or_else(|| ask::<_, u32>(&self.session, to, path, interface, method, &()).map(u64::from)).map(Duration::from_millis)
-        };
-        match self.place {
-            Place::X11 => self.x11.as_ref()?.idle(),
-            Place::Gnome => ask("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", "org.gnome.Mutter.IdleMonitor", "GetIdletime"),
-            Place::Kde => ask("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "GetSessionIdleTime"),
-        }
-    }
-
     /// What the login service says: whether the session is locked or another one is in front.
     fn is_away_by_login(&self) -> Option<bool> {
         let bus = self.system.as_ref()?;
@@ -498,6 +482,14 @@ impl LinuxDesktop {
 const PRESSES: [&str; 8] = ["click", "press", "activate", "toggle", "select", "jump", "open", "expand or contract"];
 /// What a field does on Enter.
 const ENTERS: [&str; 1] = ["activate"];
+
+const NO_LOCK_SCREEN: &str = "nothing on this desktop says whether the screen is locked, so computer use stays off here; ask the user to do this step";
+
+/// Whether nobody is there. `login`: what the login service says, `screen`: what the lock screens say. Many lock screens
+/// never tell the login service, so its "not locked" proves nothing: only a lock screen that says it is open does.
+fn is_away(login: Option<bool>, screen: Option<bool>) -> bool {
+    login == Some(true) || screen != Some(false)
+}
 
 /// One look at an app.
 struct Look {
@@ -549,6 +541,9 @@ impl Desktop for LinuxDesktop {
         if let Some(why) = self.blocked {
             return Err(why.to_owned());
         }
+        if self.is_away_by_screen().is_none() {
+            return Err(NO_LOCK_SCREEN.into());
+        }
         let wanted = name.trim().to_lowercase();
         let is_it = |pid: i32, called: &str| {
             let names = identity::names_of(pid);
@@ -585,19 +580,15 @@ impl Desktop for LinuxDesktop {
         super::rules::runs_terminal(app.pid, &identity::processes(app.pid))
     }
 
-    /// When nothing can tell, nobody is there.
     fn is_away(&self) -> bool {
-        match (self.is_away_by_login(), self.is_away_by_screen()) {
-            (None, None) => true,
-            (login, screen) => login == Some(true) || screen == Some(true),
-        }
+        is_away(self.is_away_by_login(), self.is_away_by_screen())
     }
 
     fn is_in_use(&self, app: &App) -> bool {
         const JUST_NOW: Duration = Duration::from_secs(2);
         let is_front = self.tops(app).first().is_some_and(|(_, kind)| kind.is(state::ACTIVE));
         // Where nothing tells how long, the app in front counts as in use.
-        is_front && self.idle().is_none_or(|idle| idle < JUST_NOW)
+        is_front && self.x11.as_ref().and_then(X11::idle).is_none_or(|idle| idle < JUST_NOW)
     }
 
     fn windows(&self, app: &App) -> Vec<Window> {

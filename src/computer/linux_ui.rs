@@ -1,12 +1,10 @@
 //! What the person sees of the helper on Linux: the confirmation, and the sign with its Stop button. Both are plain
-//! windows titled "cozzle". On X11 they stay above the others. On Wayland no program can do that for itself, so a
-//! notification with Stop stands beside the sign.
+//! windows titled "cozzle" that stay above the others.
 //!
 //! Saying yes needs a press on a real device; saying no or stop does not. A program can press a button through
 //! accessibility, but then no event comes with it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -16,14 +14,11 @@ use std::time::{Duration, Instant};
 use gtk::gdk;
 use gtk::glib::{self, Propagation, translate::ToGlibPtr as _};
 use gtk::prelude::*;
-use smol::stream::StreamExt as _;
-use zbus::zvariant::Value;
 
 use super::card::card_texts;
-use super::engine::{Question, Said};
-use super::linux_session::Place;
+use super::engine::{Question, Rect, Said};
 use super::linux_x11::X11;
-use super::rules::{Level, Settled};
+use super::rules::{Level, POINTER_RESTS, Settled};
 use super::serve::Ui;
 use crate::i18n::{tr, tr_args};
 
@@ -33,6 +28,8 @@ const SETTLES: Duration = Duration::from_millis(1000);
 const ASK_FOR: Duration = Duration::from_secs(600);
 const PAD: u32 = 16;
 const GAP: i32 = 8;
+/// The one that is a part of GTK itself.
+const THEME: &str = "Adwaita";
 
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -68,30 +65,43 @@ fn is_by_person(event: Option<&gdk::Event>) -> bool {
 
 /// The card on the screen, for the thread that looks whether something lies over it.
 struct Watched {
-    /// None on Wayland, where no program can place a window over another one, nor tell.
-    x11: Option<Mutex<X11>>,
+    x11: Mutex<X11>,
     /// Its X window. 0 until it is shown.
     number: AtomicU32,
-    is_shown: AtomicBool,
     settled: Mutex<Settled>,
+    /// Where the button that says yes is in the card, from the top left, in points of the screen.
+    yes: Mutex<Rect>,
+    /// Since when the pointer rests on it.
+    pointer: Mutex<Settled>,
 }
 
 impl Watched {
-    fn new(place: Place) -> Option<Self> {
-        let x11 = match place {
-            Place::X11 => Some(Mutex::new(X11::connect()?)),
-            Place::Gnome | Place::Kde => None,
-        };
-        Some(Self { x11, number: AtomicU32::new(0), is_shown: AtomicBool::new(false), settled: Mutex::new(Settled::new(SETTLES)) })
+    fn new() -> Option<Self> {
+        Some(Self {
+            x11: Mutex::new(X11::connect()?),
+            number: AtomicU32::new(0),
+            settled: Mutex::new(Settled::new(SETTLES)),
+            yes: Mutex::default(),
+            pointer: Mutex::new(Settled::new(POINTER_RESTS)),
+        })
     }
 
     /// Whether the card lies in plain view now. Covered, its time starts again.
     fn look(&self) -> bool {
         let number = self.number.load(Ordering::Relaxed);
-        let is_free = |x11: &Mutex<X11>| !x11.lock().unwrap_or_else(|e| e.into_inner()).is_covered(number);
-        let is_in_view = self.is_shown.load(Ordering::Relaxed) && self.x11.as_ref().is_none_or(is_free);
+        let yes = *self.yes.lock().unwrap_or_else(|e| e.into_inner());
+        let (is_in_view, is_there) = {
+            let x11 = self.x11.lock().unwrap_or_else(|e| e.into_inner());
+            (number != 0 && !x11.is_covered(number), number != 0 && x11.is_pointer_over(number, &yes))
+        };
+        self.pointer.lock().unwrap_or_else(|e| e.into_inner()).look(!is_there, Instant::now());
         self.settled.lock().unwrap_or_else(|e| e.into_inner()).look(!is_in_view, Instant::now());
         is_in_view
+    }
+
+    /// A click where the pointer just appeared was meant for another place.
+    fn takes_click(&self) -> bool {
+        self.pointer.lock().unwrap_or_else(|e| e.into_inner()).takes(Instant::now())
     }
 
     fn takes_yes(&self) -> bool {
@@ -99,7 +109,7 @@ impl Watched {
     }
 
     fn covering_name(&self) -> Option<String> {
-        self.x11.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()).covering_name(self.number.load(Ordering::Relaxed))
+        self.x11.lock().unwrap_or_else(|e| e.into_inner()).covering_name(self.number.load(Ordering::Relaxed))
     }
 }
 
@@ -160,14 +170,11 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
     window.show_all();
     // Else a key that is on its way could press the first button.
     window.set_focus(None::<&gtk::Widget>);
-    if watched.x11.is_some()
-        && let Some(own) = window.window()
-    {
-        // SAFETY: a live window, of the X11 backend that `init` allows alone here.
+    if let Some(own) = window.window() {
+        // SAFETY: a live window, of the X11 backend that `init` allows alone.
         let number = unsafe { gdk_x11_window_get_xid(own.to_glib_none().0) };
         watched.number.store(u32::try_from(number).unwrap_or_default(), Ordering::Relaxed);
     }
-    watched.is_shown.store(true, Ordering::Relaxed);
     if let Some(old) = WINDOWS.with_borrow_mut(|w| w.card.replace(window)) {
         // SAFETY: nothing uses it any more.
         unsafe { old.destroy() };
@@ -183,15 +190,19 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
     let hint = label("", false, false);
     let refuse = said.clone();
     let no = button(tr("computer.card.deny"), move || _ = refuse.send(Said::No));
-    let (note, watched) = (hint.clone(), watched.clone());
+    let (note, shown, watched) = (hint.clone(), watched.clone(), watched.clone());
     let confirm = Rc::new(move |event: Option<&gdk::Event>| {
         let is_in_view = watched.look();
         // Asked in any case: a press that does not count starts the time again.
         let is_settled = watched.takes_yes();
+        let is_key = event.is_some_and(|event| event.event_type() == gdk::EventType::KeyPress);
+        let is_meant = is_key || watched.takes_click();
         if !is_by_person(event) {
             note.set_text(tr("computer.card.real_device"));
         } else if !is_in_view {
             note.set_text(&tr_args("computer.card.covered", &[("app", &watched.covering_name().unwrap_or_else(|| "?".into()))]));
+        } else if !is_meant {
+            note.set_text(tr("computer.card.pointer"));
         } else if is_settled {
             said.send(Said::Yes).ok();
         }
@@ -208,6 +219,14 @@ fn new_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched
         confirm(Some(event));
         Propagation::Stop
     });
+    let card = window.downgrade();
+    yes.connect_size_allocate(move |yes, size| {
+        let Some((x, y)) = card.upgrade().and_then(|card| yes.translate_coordinates(&card, 0, 0)) else { return };
+        // GTK counts in larger points on a dense screen.
+        let points = |n: i32| f64::from(n * yes.scale_factor());
+        let place = Rect { x: points(x), y: points(y), w: points(size.width()), h: points(size.height()) };
+        *shown.yes.lock().unwrap_or_else(|e| e.into_inner()) = place;
+    });
     rows.add(&hint);
     rows.add(&button_row(&[no, yes]));
     window.add(&rows);
@@ -220,7 +239,6 @@ type Stop = Arc<dyn Fn() + Send + Sync>;
 /// The person's side of `serve`.
 #[derive(Clone)]
 pub struct LinuxUi {
-    place: Place,
     pub stop: Arc<OnceLock<Stop>>,
     request: Arc<Mutex<Option<bool>>>,
     /// The sign says that agents need not ask.
@@ -231,15 +249,24 @@ pub struct LinuxUi {
     pub permit: Arc<OnceLock<Stop>>,
 }
 
-/// Prepares the windows on this thread, which has to run `gtk::main` then.
-pub fn init(place: Place) -> bool {
-    gdk::set_allowed_backends(if place == Place::X11 { "x11" } else { "wayland" });
-    gtk::init().is_ok()
+/// Prepares the windows on this thread, which has to run `gtk::main` then. `computer_link` starts the helper without a
+/// home, so GTK finds no settings, theme or library of the user; the settings of the desktop are the other way in.
+pub fn init() -> Result<(), &'static str> {
+    if X11::connect().is_none_or(|x11| x11.names_a_library_by_path()) {
+        return Err("the desktop tells apps to load a library that is not the system's, so no confirmation is shown");
+    }
+    gdk::set_allowed_backends("x11");
+    gtk::init().map_err(|_| "no window can be shown here")?;
+    let settings = gtk::Settings::default().ok_or("no window can be shown here")?;
+    // What the program says counts over the desktop, also when that changes its settings later.
+    settings.set_gtk_modules(Some(""));
+    settings.set_gtk_theme_name(Some(THEME));
+    Ok(())
 }
 
 impl LinuxUi {
-    pub fn new(place: Place, is_bypass: bool) -> Self {
-        Self { place, stop: Arc::default(), request: Arc::default(), is_bypass, has_stop_key: Arc::default(), permit: Arc::default() }
+    pub fn new(is_bypass: bool) -> Self {
+        Self { stop: Arc::default(), request: Arc::default(), is_bypass, has_stop_key: Arc::default(), permit: Arc::default() }
     }
 
     /// The engine may be busy; no window waits for it.
@@ -299,35 +326,9 @@ impl LinuxUi {
         }
         rows
     }
-
-    /// Beside the sign, which another window can hide here. It stays until the person presses Stop or takes it away.
-    fn notify(&self, text: String) {
-        const NAME: &str = "org.freedesktop.Notifications";
-        const URGENT: u8 = 2;
-        const UNTIL_CLOSED: i32 = 0;
-        let me = self.clone();
-        std::thread::spawn(move || {
-            let run = async {
-                let bus = zbus::Connection::session().await?;
-                let notes = zbus::Proxy::new(&bus, NAME, "/org/freedesktop/Notifications", NAME).await?;
-                let mut pressed = notes.receive_signal("ActionInvoked").await?;
-                let hints = HashMap::from([("urgency", Value::from(URGENT)), ("resident", Value::from(true))]);
-                let actions = ["stop", tr("computer.sign.stop_only")];
-                let own: u32 = notes.call("Notify", &("cozzle", 0u32, "cozzle", "cozzle", text, &actions[..], hints, UNTIL_CLOSED)).await?;
-                while let Some(signal) = pressed.next().await {
-                    if signal.body().deserialize::<(u32, String)>().is_ok_and(|(id, action)| id == own && action == "stop") {
-                        me.press_stop();
-                    }
-                }
-                zbus::Result::Ok(())
-            };
-            // Without a program that shows notifications the sign stands alone.
-            smol::block_on(run).ok();
-        });
-    }
 }
 
-/// In the middle of the top of the first screen. On Wayland the desktop decides.
+/// In the middle of the top of the first screen.
 fn place_on_top(window: &gtk::Window) {
     let Some(screen) = gdk::Display::default().and_then(|display| display.primary_monitor().or_else(|| display.monitor(0))) else { return };
     let (area, (width, _)) = (screen.workarea(), window.size());
@@ -336,7 +337,7 @@ fn place_on_top(window: &gtk::Window) {
 
 impl Ui for LinuxUi {
     fn ask(&self, question: &Question, is_gone: &dyn Fn() -> bool) -> Said {
-        let Some(watched) = Watched::new(self.place).map(Arc::new) else { return Said::Nothing };
+        let Some(watched) = Watched::new().map(Arc::new) else { return Said::Nothing };
         let (send, wait) = mpsc::channel();
         let (shown, card) = (question.clone(), watched.clone());
         on_main(move || show_card(&shown, send, &card));
@@ -386,9 +387,6 @@ impl Ui for LinuxUi {
         let mut text = tr_args(key, &[("agent", &agent), ("app", &app)]);
         if self.is_bypass {
             text = format!("{text} · {}", tr("computer.sign.bypass"));
-        }
-        if self.place != Place::X11 {
-            self.notify(text.clone());
         }
         let (me, (shown, wait)) = (self.clone(), mpsc::channel());
         on_main(move || {

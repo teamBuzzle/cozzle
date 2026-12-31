@@ -55,11 +55,14 @@ fn click((x, y): (i32, i32)) {
 #[ignore = "needs the desktop of scripts/check-computer-linux.sh"]
 fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     std::thread::spawn(|| {
-        assert!(init(Place::X11));
+        init().unwrap();
+        // Neither the user nor the desktop puts code or a look of their own into it.
+        let settings = gtk::Settings::default().unwrap();
+        assert_eq!((settings.gtk_modules().as_deref(), settings.gtk_theme_name().as_deref()), (Some(""), Some(THEME)));
         gtk::main();
     });
     crate::i18n::set("en");
-    let ui = LinuxUi::new(Place::X11, true);
+    let ui = LinuxUi::new(true);
     let (stops, stopped) = mpsc::channel();
     let stops = Mutex::new(stops);
     assert!(ui.stop.set(Arc::new(move || _ = stops.lock().unwrap().send(()))).is_ok());
@@ -121,6 +124,26 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     wait_for("the next card", || on_card("Allow").is_some());
     is_gone.store(true, Ordering::SeqCst);
     assert_eq!(asked.join().unwrap(), Said::Nothing);
+
+    // A click counts only where the pointer rested for a while.
+    let watched = Arc::new(Watched::new().unwrap());
+    let (card, shown) = (watched.clone(), question.clone());
+    on_main(move || show_card(&shown, mpsc::channel().0, &card));
+    wait_for("the card", || on_card("Allow").is_some() && watched.look());
+    let point_at = |(x, y): (i32, i32)| {
+        assert!(Command::new("xdotool").args(["mousemove", "--sync", &x.to_string(), &y.to_string()]).status().unwrap().success());
+    };
+    point_at((2, 2));
+    watched.look();
+    assert!(!watched.takes_click(), "the pointer is somewhere else");
+    point_at(on_card("Allow").unwrap());
+    watched.look();
+    std::thread::sleep(POINTER_RESTS * 2);
+    watched.look();
+    assert!(watched.takes_click());
+    point_at(on_card("Don't Allow").unwrap());
+    watched.look();
+    assert!(!watched.takes_click(), "on the other button");
 
     ui.show_sign("Claude Code", "Notes", Level::Control);
     let on_sign = |text: &'static str| on_windows(move |w| w.sign.as_ref().and_then(|sign| labels(sign).into_iter().find(|(own, _)| own.contains(text))));
