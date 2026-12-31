@@ -16,6 +16,8 @@ on:
       - Cargo.lock
       - .github/workflows/computer-linux.yml
   workflow_dispatch:
+  push:
+    branches: ["test/244-computer-both**"]
 
 permissions:
   contents: read
