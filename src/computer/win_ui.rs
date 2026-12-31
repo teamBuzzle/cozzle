@@ -93,9 +93,9 @@ thread_local! {
     static WINDOWS: RefCell<Windows> = RefCell::default();
     /// Who makes the press that runs now.
     static PRESS: Cell<Press> = const { Cell::new(Press::Program) };
-    /// The input message that the thread handles now came from a device. What follows from it, such as the keyboard moving to
-    /// a button, says nothing of its own about that.
-    static IS_DEVICE_INPUT: Cell<bool> = const { Cell::new(false) };
+    /// The input of a device that the thread handles now: its window and its message. Asked where the message is taken from
+    /// the queue. What Windows sends meanwhile, such as the keyboard moving to a button, says nothing of its own about it.
+    static INPUT: Cell<Option<(isize, u32)>> = const { Cell::new(None) };
     /// The button on which a device began a press, and how.
     static BEGUN: Cell<Option<(isize, Press)>> = const { Cell::new(None) };
     /// The button that a device gave the keyboard to, and since when no other key was pressed there. None: a program
@@ -309,7 +309,8 @@ unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
     }
     let own = hwnd.0 as isize;
     let is_space = wparam.0 == usize::from(VK_SPACE.0);
-    let begins = |press: Press| BEGUN.set(is_from_device().then_some((own, press)));
+    let is_device = INPUT.get() == Some((own, message));
+    let begins = |press: Press| BEGUN.set(is_device.then_some((own, press)));
     let has_focus = || FOCUS.get().is_some_and(|(button, _)| button == own);
     let ends = match message {
         WM_LBUTTONUP => Some(Press::Click),
@@ -321,17 +322,19 @@ unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         WM_KEYDOWN if is_space => begins(Press::Key),
         // The person types, and not for this button.
         WM_KEYDOWN if has_focus() => FOCUS.set(Some((own, Instant::now()))),
-        WM_SETFOCUS => FOCUS.set(IS_DEVICE_INPUT.get().then(|| (own, Instant::now()))),
+        WM_SETFOCUS => FOCUS.set(INPUT.get().filter(|(_, by)| *by != WM_LBUTTONUP && *by != WM_KEYUP).map(|_| (own, Instant::now()))),
         WM_KILLFOCUS => FOCUS.set(None),
         _ => {}
     }
     // The button tells its window about the press before this returns. Told at another time, no device was behind it.
-    let is_whole = |press: &Press| BEGUN.take() == Some((own, *press)) && is_from_device();
+    let is_whole = |press: &Press| BEGUN.take() == Some((own, *press)) && is_device;
     let mut press = ends.filter(is_whole).unwrap_or(Press::Program);
     if press == Press::Key && FOCUS.get().is_none_or(|(_, since)| since.elapsed() < SETTLES) {
         press = Press::EarlyKey;
         FOCUS.set(Some((own, Instant::now())));
     }
+    #[cfg(test)]
+    tests::trace(|| format!("button {own:x} got {message:#x}: device {is_device}, focus {:?}, {press:?}", FOCUS.get().map(|(button, _)| button)));
     PRESS.set(press);
     // SAFETY: as above.
     let result = unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
@@ -529,8 +532,10 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
                 said.send(Said::Yes).ok();
                 return;
             }
-            None => return,
+            None => tr("computer.set.too_early").to_owned(),
         };
+        #[cfg(test)]
+        tests::trace(|| format!("{press:?} on Allow: over {over:?}, settled {is_settled}, meant {is_meant}, {hint:?}"));
         if let Some(label) = WINDOWS.with_borrow(|w| w.hint) {
             set_text(label, &hint);
         }
@@ -686,14 +691,19 @@ impl WinUi {
             on_main(|| {});
             let mut message = MSG::default();
             while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
-                IS_DEVICE_INPUT.set([WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK].contains(&message.message) && is_from_device());
+                let is_input = [WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP].contains(&message.message);
+                INPUT.set((is_input && is_from_device()).then_some((message.hwnd.0 as isize, message.message)));
+                #[cfg(test)]
+                if is_input {
+                    tests::trace(|| format!("queue gave {:#x} for {:x}, from {}", message.message, message.hwnd.0 as isize, tests::source()));
+                }
                 // Tab and the space bar work in the card once the person clicked into it.
                 let root = GetAncestor(message.hwnd, GA_ROOT);
                 if root.is_invalid() || !IsDialogMessageW(root, &raw const message).as_bool() {
                     _ = TranslateMessage(&raw const message);
                     DispatchMessageW(&raw const message);
                 }
-                IS_DEVICE_INPUT.set(false);
+                INPUT.set(None);
             }
         }
         Ok(())

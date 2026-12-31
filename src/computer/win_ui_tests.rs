@@ -21,9 +21,52 @@ const LIMIT: Duration = Duration::from_secs(60);
 fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
     let until = Instant::now() + LIMIT;
     while !is_so() {
-        assert!(Instant::now() < until, "never: {what}; windows: {:?}", top_windows());
+        assert!(Instant::now() < until, "never: {what}\n{}", state());
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// What happened to the windows, one line each, to tell a wrong test from a wrong product without another run.
+static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn trace(line: impl FnOnce() -> String) {
+    lock(&TRACE).push(line());
+}
+
+/// Where Windows says the input comes from that this thread handles now.
+pub fn source() -> String {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    // SAFETY: room for the answer.
+    let told = unsafe { GetCurrentInputMessageSource(&raw mut source) };
+    format!("device {}, origin {}, {told:?}", source.deviceType.0, source.originId.0)
+}
+
+/// Everything about the card and the sign that decides about a press.
+fn state() -> String {
+    let own = std::process::id().cast_signed();
+    // SAFETY: takes nothing.
+    let front = unsafe { GetForegroundWindow() }.0 as isize;
+    let (send, wait) = mpsc::channel();
+    on_main(move || {
+        let text = WINDOWS.with_borrow(|w| {
+            let about = |name: &str, window: Option<HWND>| {
+                let Some(window) = window else { return format!("{name}: none") };
+                let number = window.0 as usize as u32;
+                let shown: Vec<_> = top_windows().into_iter().map(|w| w.shown).collect();
+                // SAFETY: looks at a window of this thread.
+                let is_visible = unsafe { IsWindowVisible(window) }.as_bool();
+                format!("{name}: {number:x}, visible {is_visible}, in front {}, over it {:?}, {:?}", front == window.0 as isize, covering(&shown, number, own, |_| false), controls(window))
+            };
+            let mut at = POINT::default();
+            // SAFETY: room for the place, and a call without arguments.
+            let focus = unsafe { _ = GetCursorPos(&raw mut at); GetFocus() }.0 as isize;
+            let watched = w.watched.as_ref().and_then(|w| w.shown.get()).map(|s| (s.yes, parts(HWND(s.window as *mut std::ffi::c_void), s.hint) == s.parts));
+            format!("{}\n{}\npointer {at:?}, focus {focus:x}, button and as shown {watched:?}", about("card", w.card), about("sign", w.sign))
+        });
+        send.send(text).ok();
+    });
+    let own_windows = wait.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| "the windows do not answer".into());
+    format!("front {front:x}\n{own_windows}\nall windows: {:?}\ntrace:\n{}", top_windows(), lock(&TRACE).join("\n"))
 }
 
 /// Runs `f` on the thread of the windows and waits for its answer.
@@ -89,6 +132,51 @@ pub fn counts_as_device(source: &INPUT_MESSAGE_SOURCE) -> bool {
     IS_PERSON.load(Ordering::SeqCst) && source.originId == IMO_INJECTED
 }
 
+/// Whether Windows tells a made-up press from a real one in a plain window too, as cozzle's own settings ask it
+/// (`is_pressed_by_person`): both where the message leaves the queue and in the procedure of the window.
+#[test]
+#[ignore = "needs a desktop"]
+fn a_plain_window_hears_where_its_input_comes_from() {
+    unsafe extern "system" fn hear(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_KEYDOWN, WM_KEYUP].contains(&message) {
+            trace(|| format!("plain procedure got {message:#x} from {}", source()));
+        }
+        // SAFETY: the default for everything.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+    // SAFETY: a window of this thread and its messages, until the last of the input came.
+    unsafe {
+        let class = WNDCLASSW { lpfnWndProc: Some(hear), lpszClassName: w!("CozzlePlain"), ..Default::default() };
+        assert_ne!(RegisterClassW(&raw const class), 0);
+        let window = CreateWindowExW(WS_EX_TOPMOST, w!("CozzlePlain"), w!("plain"), WS_POPUP | WS_VISIBLE, 600, 500, 80, 80, None, None, None, None).unwrap();
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            click((640, 540));
+            std::thread::sleep(Duration::from_millis(500));
+            press_keys(&[VK_SPACE]);
+        });
+        let until = Instant::now() + LIMIT;
+        let mut message = MSG::default();
+        while message.message != WM_KEYUP {
+            assert!(Instant::now() < until, "the input never came:\n{}", lock(&TRACE).join("\n"));
+            if !PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            if [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_KEYDOWN, WM_KEYUP].contains(&message.message) {
+                trace(|| format!("plain queue gave {:#x} from {}", message.message, source()));
+            }
+            _ = TranslateMessage(&raw const message);
+            DispatchMessageW(&raw const message);
+        }
+        DestroyWindow(window).unwrap();
+    }
+    let trace = lock(&TRACE).join("\n");
+    eprintln!("{trace}");
+    let is_told = |line: &str| line.contains(&format!("origin {}", IMO_INJECTED.0));
+    assert!(trace.lines().filter(|line| line.contains("plain")).all(is_told), "{trace}");
+}
+
 /// Not a test of its own: a window of another program over a place, above all others.
 #[test]
 #[ignore = "started by the test below"]
@@ -147,7 +235,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
         let (number, at) = on_card("Allow").expect("the card is still there");
         press(number, at);
         wait_for(what, || on_card(real_device).is_some());
-        assert!(!asked.is_finished(), "{what} said yes");
+        assert!(!asked.is_finished(), "{what} said yes\n{}", state());
     };
     let window = |number: isize| HWND(number as *mut std::ffi::c_void);
     refused("a click of a program", &|_, at| click(at));
@@ -243,6 +331,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     assert!(!asked.is_finished(), "the pointer just came");
     std::thread::sleep(SETTLES * 2);
     click(on_card("Allow").unwrap().1);
+    wait_for("a yes by a click", || asked.is_finished());
     assert_eq!(asked.join().unwrap(), Said::Yes, "a click");
     wait_for("no card after the click", || on_windows(|w| w.card.is_none()));
 
@@ -265,6 +354,7 @@ fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
     assert!(!asked.is_finished(), "the keyboard just came");
     std::thread::sleep(SETTLES * 2);
     press_keys(&[VK_SPACE]);
+    wait_for("a yes by a key", || asked.is_finished());
     assert_eq!(asked.join().unwrap(), Said::Yes, "a key");
     wait_for("no card after the key", || on_windows(|w| w.card.is_none()));
     IS_PERSON.store(false, Ordering::SeqCst);

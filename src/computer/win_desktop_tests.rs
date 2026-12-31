@@ -284,9 +284,9 @@ fn an_app_of_windows_is_identified_and_passes_the_rules() {
     assert!(desktop.node(&app, field.id).is_none());
 
     // A console, which can run anything.
-    // Started by the classic console itself, because another terminal can be the one that shows consoles here.
-    let _running = Running(Command::new("conhost.exe").args(["cmd.exe", "/c", "title cozzle-console & pause"]).creation_flags(0x10).spawn().unwrap());
-    let is_console = |w: &TopWindow| w.title.contains("cozzle-console") && w.class == "ConsoleWindowClass";
+    // Which program shows it is a setting of Windows, so any window with a console counts.
+    let _running = Running(Command::new("cmd.exe").args(["/c", "title cozzle-console & pause"]).creation_flags(0x10).spawn().unwrap());
+    let is_console = |w: &TopWindow| ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"].contains(&w.class.as_str());
     let pid = until("no console came up", || top_windows().iter().find(|w| is_console(w)).map(|w| w.shown.pid));
     let console = win_identity::identify(pid).expect("runs");
     assert_eq!(check(&console, Level::See), Err(Refusal::Never), "{console:?}");
