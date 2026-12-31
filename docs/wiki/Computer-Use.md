@@ -57,6 +57,7 @@ A cozzle window comes up above your apps. It says which agent wants which app an
 - **Allow** counts for that agent and that app only.
 - It ends after 30 minutes, after 10 minutes without use, when the agent, its tab or the app closes, when the screen locks, or when you press **Stop**.
 - **Allow** works once the window has been in plain view for a second. While another window covers it, it doesn't count, and cozzle names the app that covers it. That can be a window you can't see. The same second counts in the settings, for everything but turning computer use off.
+- Rest the pointer on **Allow** for a moment before you click. A program can move the pointer, and your click could land there when you meant another place.
 - Press with your own mouse, trackpad or keyboard. Clicks that programs make don't count, so a remote control tool or a voice tool can't confirm.
 - cozzle asks in every mode of the agent, also when it runs without permission prompts.
 

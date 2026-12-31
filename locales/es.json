@@ -1693,6 +1693,7 @@
   "computer.set.real_device": "Pulsa con tu propio ratón, trackpad o teclado.",
   "computer.set.in_use": "{agent} está usando una app",
   "computer.set.failed": "No se pudo cambiar. Reinicia cozzle y elige de nuevo. Si Accesibilidad muestra una entrada antigua, desactívala primero.",
+  "computer.card.pointer": "Deja el puntero un momento sobre el botón y vuelve a pulsar.",
   "computer.card.covered": "{app} cubre esta ventana, quizá con una ventana que no se ve. Ciérrala o sal de {app} y vuelve a pulsar.",
   "computer.sign.stop_only": "Detener",
   "computer.set.stopped": "Detuviste o rechazaste a un agente. No puede volver a pedirlo hasta que lo permitas.",

@@ -464,6 +464,12 @@ pub fn windows_of(pid: i32, in_view: bool) -> Vec<(u32, Rect)> {
     all.into_iter().filter(|(w, layer)| w.pid == pid && *layer == 0. && !w.is_clear).map(|(w, _)| (w.number, w.frame)).collect()
 }
 
+/// Whether the pointer is over `part` of window `number`, counted from the top left of the window.
+pub fn is_pointer_over(number: u32, part: &Rect) -> bool {
+    let window = list_windows(true).into_iter().map(|(w, _)| w).find(|w| w.number == number);
+    window.zip(super::mac_input::pointer()).is_some_and(|(window, (x, y))| super::rules::is_over(&window.frame, part, x, y))
+}
+
 /// Whether something lies over window `number` of this program, or it is not on the screen.
 pub fn is_covered(number: u32) -> bool {
     covering(number, is_window_server).is_some()

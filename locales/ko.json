@@ -1693,6 +1693,7 @@
   "computer.set.real_device": "마우스, 트랙패드, 키보드로 직접 누르세요.",
   "computer.set.in_use": "{agent}: 앱 사용 중",
   "computer.set.failed": "바꾸지 못했어요. cozzle을 다시 켠 뒤 다시 골라 주세요. 손쉬운 사용 목록에 예전 항목이 있으면 먼저 꺼 주세요.",
+  "computer.card.pointer": "포인터를 버튼 위에 잠깐 둔 뒤 다시 눌러 주세요.",
   "computer.card.covered": "{app}의 창이 이 창을 가리고 있어요. 보이지 않는 창일 수도 있어요. 그 창을 닫거나 {app} 앱을 끝낸 뒤 다시 눌러 주세요.",
   "computer.sign.stop_only": "멈춤",
   "computer.set.stopped": "멈추거나 거절한 에이전트가 있어요. 다시 허용하기 전에는 요청하지 못해요.",
