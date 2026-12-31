@@ -44,7 +44,7 @@ The value stays after a restart. macOS keeps the permission behind it, so no pro
 
 To lower it, choose another value in cozzle. cozzle ends what runs and has macOS take the old permission away. In rare cases macOS keeps it. Then no agent can use other apps, and cozzle tells you at each start. Turn that entry off yourself in System Settings: cozzle remembers your choice in a file, and a program that runs as you could change that file.
 
-With **On, without asking**, cozzle remembers an app you allowed by its name and the team that signed it, until you quit cozzle. It writes that nowhere, because any program that runs as you could change such a record.
+With **On, without asking**, cozzle remembers an app you allowed by its name and the team that signed it, until you quit cozzle, press **Stop** or change the setting. That counts for every agent. An app you allowed only to be looked at asks again before an agent uses it. It writes that nowhere, because any program that runs as you could change such a record.
 
 **Pictures of windows** is optional. Without it agents read text only. It needs macOS 14 and the **Screen Recording** permission.
 

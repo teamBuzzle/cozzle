@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "Il peut lire ce que l'app affiche, cliquer, saisir et utiliser ses menus. Il ne voit jamais les champs de mot de passe.",
   "computer.card.see_detail": "Il peut lire ce que l'app affiche et y placer des repères. Il ne peut ni cliquer ni saisir.",
   "computer.card.end": "Pour cet agent seulement. Fin après 30 minutes, avec Arrêter, ou à la fermeture de l'agent ou de l'app.",
+  "computer.card.end_all": "Vaut pour tous les agents jusqu'à ce que vous quittiez cozzle, appuyiez sur Arrêter ou changiez le réglage. Chaque utilisation s'arrête après 30 minutes.",
   "computer.card.step": "{agent} veut utiliser « {what} » dans {app}",
   "computer.card.step_detail": "Cela peut envoyer, acheter ou supprimer quelque chose.",
   "computer.card.allow": "Autoriser",

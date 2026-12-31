@@ -346,7 +346,7 @@ fn place_on_top(panel: &NSWindow, from_top: f64, mtm: MainThreadMarker) {
 /// The texts of the confirmation: its title, its lines and what "yes" is called.
 pub fn card_texts(question: &Question) -> (String, Vec<String>, &'static str) {
     match question {
-        Question::Use { agent, app, id, level, reason } => {
+        Question::Use { agent, app, id, level, reason, for_all } => {
             let uses = *level == Level::Control;
             let title = tr_args(
                 if uses { "computer.card.control" } else { "computer.card.see" },
@@ -355,7 +355,7 @@ pub fn card_texts(question: &Question) -> (String, Vec<String>, &'static str) {
             let lines = vec![
                 tr_args("computer.card.reason", &[("reason", reason)]),
                 tr(if uses { "computer.card.control_detail" } else { "computer.card.see_detail" }).to_owned(),
-                tr("computer.card.end").to_owned(),
+                tr(if *for_all { "computer.card.end_all" } else { "computer.card.end" }).to_owned(),
                 id.clone(),
             ];
             (title, lines, tr("computer.card.allow"))
@@ -920,8 +920,8 @@ pub fn draw_samples(folder: &std::path::Path) {
     let reason = "To copy the shopping list you asked for into the project's README".to_owned();
     let (send, _) = mpsc::channel();
     for (name, question) in [
-        ("card-control", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::Control, reason: reason.clone() }),
-        ("card-see", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::See, reason }),
+        ("card-control", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::Control, reason: reason.clone(), for_all: false }),
+        ("card-see", Question::Use { agent: agent.clone(), app: app.clone(), id: "com.example.notes".into(), level: Level::See, reason, for_all: true }),
         ("card-step", Question::Step { agent: agent.clone(), app: app.clone(), what: "File › Send to Everyone".into() }),
     ] {
         save_panel(name, &new_card(&question, send.clone(), &Arc::new(Watched::new()), mtm));
@@ -970,7 +970,7 @@ mod tests {
         for language in ["en", "ko", "ja", "zh-CN", "es", "pt-BR", "de", "fr"] {
             crate::i18n::set(language);
             for level in [Level::See, Level::Control] {
-                let question = Question::Use { agent: "Claude Code".into(), app: "Notes".into(), id: "com.example.notes".into(), level, reason: "To fix the title".into() };
+                let question = Question::Use { agent: "Claude Code".into(), app: "Notes".into(), id: "com.example.notes".into(), level, reason: "To fix the title".into(), for_all: false };
                 let (title, lines, yes) = card_texts(&question);
                 assert!(title.contains("Claude Code") && title.contains("Notes"), "{language}: {title}");
                 assert!(lines[0].contains("To fix the title") && lines.contains(&"com.example.notes".to_owned()), "{language}");

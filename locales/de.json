@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "Kann lesen, was die App zeigt, klicken, tippen und Menüs nutzen. Passwortfelder bleiben verborgen.",
   "computer.card.see_detail": "Kann lesen, was die App zeigt, und Stellen markieren. Kann nicht klicken oder tippen.",
   "computer.card.end": "Nur für diesen Agenten. Endet nach 30 Minuten, mit Stopp oder wenn der Agent oder die App schließt.",
+  "computer.card.end_all": "Gilt für alle Agenten, bis du cozzle beendest, auf Stopp drückst oder die Einstellung änderst. Jede Nutzung endet nach 30 Minuten.",
   "computer.card.step": "{agent} möchte in {app} „{what}“ ausführen",
   "computer.card.step_detail": "Das kann etwas senden, kaufen oder löschen.",
   "computer.card.allow": "Erlauben",

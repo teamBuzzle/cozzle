@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "它可以读取应用显示的内容、点击、输入和使用菜单，但看不到密码框。",
   "computer.card.see_detail": "它可以读取应用显示的内容并做标记，但不能点击或输入。",
   "computer.card.end": "仅限此代理。30 分钟后、按下“停止”时，或代理或应用关闭时结束。",
+  "computer.card.end_all": "对所有智能体有效，直到您退出 cozzle、按下停止或更改设置。每次使用最长 30 分钟。",
   "computer.card.step": "{agent} 想要在 {app} 中使用“{what}”",
   "computer.card.step_detail": "这可能会发送、购买或删除内容。",
   "computer.card.allow": "允许",

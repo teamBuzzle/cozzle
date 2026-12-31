@@ -261,8 +261,7 @@ fn the_question_names_the_agent_the_app_and_the_reason() {
         app: "Notes".into(),
         id: "com.example.notes".into(),
         level: Level::Control,
-        reason: "To fix the title".into(),
-    };
+        reason: "To fix the title".into(), for_all: false };
     assert_eq!(*person.questions.borrow(), [question]);
     assert_eq!((&answer["level"], &answer["asked"]), (&json!("control"), &json!(true)));
     for reason in ["", " \n", &"x".repeat(MAX_REASON + 1)] {
@@ -706,19 +705,57 @@ fn removed_marks_are_told_with_the_next_answer() {
 
 #[test]
 fn without_questions_an_app_only_its_maker_vouches_for_asks_the_first_time() {
-    let open = |app: &App, known: Vec<String>, person: &Asked| {
+    let open_to = |app: &App, level: Level, known: Vec<(String, Level)>, person: &Asked| {
         let fake = Fake::new();
         *fake.app.borrow_mut() = app.clone();
         let mut engine = Engine::new(fake, true);
-        engine.open(Open { known, ..request(Level::See) }, person).map(|answer| (answer["asked"] == true, answer["identity"].as_str().unwrap().to_owned()))
+        engine.open(Open { known, ..request(level) }, person).map(|answer| (answer["asked"] == true, answer["identity"].as_str().unwrap().to_owned()))
     };
+    let open = |app: &App, known, person: &Asked| open_to(app, Level::See, known, person);
     let base = Fake::new().app.borrow().clone();
     let of = |team: &[u8; 10], is_vouched| App { traits: Traits { team: *team, is_vouched, ..base.traits }, ..base.clone() };
     let app = of(b"AAAAAAAAAA", false);
     let (is_asked, known) = open(&app, vec![], &Asked::says(&[Said::Yes])).unwrap();
     assert!(is_asked && known == "com.example.notes AAAAAAAAAA");
-    assert!(!open(&app, vec![known.clone()], &nobody()).unwrap().0, "never again");
-    assert!(open(&of(b"BBBBBBBBBB", false), vec![known], &Asked::says(&[Said::Yes])).unwrap().0, "another maker is another app");
+    let known = |level| vec![(known.clone(), level)];
+    assert!(!open(&app, known(Level::See), &nobody()).unwrap().0, "never again");
+    // An answer about looking says nothing about using.
+    let person = Asked::says(&[Said::Yes]);
+    assert!(open_to(&app, Level::Control, known(Level::See), &person).unwrap().0);
+    assert!(matches!(&person.questions.borrow()[0], Question::Use { level: Level::Control, for_all: true, .. }), "and says for whom it counts");
+    assert!(!open_to(&app, Level::Control, known(Level::Control), &nobody()).unwrap().0 && !open(&app, known(Level::Control), &nobody()).unwrap().0);
+    assert!(open(&of(b"BBBBBBBBBB", false), known(Level::Control), &Asked::says(&[Said::Yes])).unwrap().0, "another maker is another app");
     assert!(!open(&of(b"AAAAAAAAAA", true), vec![], &nobody()).unwrap().0, "from the system or its store");
     assert!(open(&app, vec![], &Asked::says(&[Said::No])).is_err());
+}
+
+/// The card of a button without a name shows what programs call it, so that must stay the same too.
+#[test]
+fn a_nameless_button_must_stay_the_one_that_was_shown() {
+    type Changes = fn(&mut Node);
+    let ways: [(&str, Changes); 4] = [
+        ("another internal name", |n| n.ids = vec!["deleteAll".into()]),
+        ("none any more", |n| n.ids.clear()),
+        ("a help text now", |n| n.hints = vec!["Delete everything".into()]),
+        ("in a dialog now", |n| n.in_dialog = true),
+    ];
+    for (what, change) in ways {
+        let (fake, mut engine) = opened(Level::Control);
+        fake.change(7, |n| (n.hints, n.ids) = (vec![], vec!["closePanel".into()]));
+        engine.run("tab 1", "snapshot", &json!({}), &nobody()).unwrap();
+        struct Changing<'a>(&'a Fake, Changes);
+        impl Person for Changing<'_> {
+            fn ask(&self, question: &Question) -> Said {
+                assert!(matches!(question, Question::Step { what, .. } if what.contains("closePanel")), "{question:?}");
+                self.0.change(7, self.1);
+                Said::Yes
+            }
+        }
+        let error = engine.run("tab 1", "click", &json!({ "target": "e6" }), &Changing(&fake, change)).unwrap_err();
+        assert!(error.contains("changed") && fake.done.borrow().is_empty(), "{what}: {error}");
+    }
+    let (fake, mut engine) = opened(Level::Control);
+    engine.run("tab 1", "snapshot", &json!({}), &nobody()).unwrap();
+    engine.run("tab 1", "click", &json!({ "target": "e6" }), &Asked::says(&[Said::Yes])).unwrap();
+    assert_eq!(fake.done.borrow().len(), 1, "unchanged, it runs");
 }

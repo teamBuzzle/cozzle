@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "Pode ler o que o app mostra, clicar, digitar e usar os menus. Nunca vê campos de senha.",
   "computer.card.see_detail": "Pode ler o que o app mostra e marcar itens nele. Não pode clicar nem digitar.",
   "computer.card.end": "Só para este agente. Termina após 30 minutos, quando você pressiona Parar ou quando o agente ou o app fecha.",
+  "computer.card.end_all": "Vale para todos os agentes até você encerrar o cozzle, pressionar Parar ou mudar o ajuste. Cada uso termina após 30 minutos.",
   "computer.card.step": "{agent} quer usar “{what}” em {app}",
   "computer.card.step_detail": "Isso pode enviar, comprar ou excluir algo.",
   "computer.card.allow": "Permitir",

@@ -139,8 +139,8 @@ pub trait Desktop {
 /// A question to the person, in a window of cozzle.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Question {
-    /// Whether `agent` may use the app at all.
-    Use { agent: String, app: String, id: String, level: Level, reason: String },
+    /// Whether `agent` may use the app at all. `for_all`: the answer counts for every agent until cozzle quits.
+    Use { agent: String, app: String, id: String, level: Level, reason: String, for_all: bool },
     /// Whether it may do this one thing: `what` is the control or menu entry.
     Step { agent: String, app: String, what: String },
 }
@@ -166,8 +166,16 @@ pub struct Open {
     pub app: String,
     pub level: Level,
     pub reason: String,
-    /// `identity` of the apps the person allowed before where agents need not ask. Only cozzle says so, never an agent.
-    pub known: Vec<String>,
+    /// The apps the person allowed before where agents need not ask: the `identity` and how far. Only cozzle says so,
+    /// never an agent.
+    pub known: Vec<(String, Level)>,
+}
+
+/// Whether an element still is what the question about it was made from: what the person read, and what decided that they
+/// had to be asked.
+fn is_as_shown(now: &Node, asked: &Node) -> bool {
+    let what = |n: &Node| (n.role.clone(), n.name.clone(), n.ids.clone(), n.hints.clone(), n.in_dialog, n.is_disabled, n.is_secret);
+    what(now) == what(asked)
 }
 
 /// Names an app for "asked before": its id and the team that signed it, so a program that only has the same id is a new
@@ -280,9 +288,10 @@ impl<D: Desktop> Engine<D> {
             id: app.id.clone(),
             level: open.level,
             reason,
+            for_all: self.is_bypass,
         };
         // Without questions, an app that nobody but its maker vouches for still asks the first time.
-        let is_known = app.traits.is_vouched || open.known.contains(&identity(&app));
+        let is_known = app.traits.is_vouched || open.known.iter().any(|(known, up_to)| *known == identity(&app) && *up_to >= open.level);
         let is_asked = !self.is_bypass || !is_known;
         let said = if is_asked { person.ask(&question) } else { Said::Yes };
         match said {
@@ -586,7 +595,7 @@ impl<D: Desktop> Engine<D> {
         };
         let app = self.ask_step(session, &what, person)?;
         // It must be what the person read.
-        let now = self.desktop.node(&app, node.id).filter(|n| n.role == node.role && n.name == node.name);
+        let now = self.desktop.node(&app, node.id).filter(|n| is_as_shown(n, &node));
         Ok((app, now.ok_or(CHANGED)?))
     }
 
@@ -677,7 +686,7 @@ impl<D: Desktop> Engine<D> {
             // It sends the message or the form, and nothing says which.
             let app = self.ask_step(session, &format!("Enter: {}", if node.name.is_empty() { &node.role } else { &node.name }), person)?;
             let now = self.desktop.node(&app, node.id);
-            now.filter(|n| n.value == node.value && !n.is_secret).ok_or(CHANGED)?;
+            now.filter(|n| is_as_shown(n, &node) && n.value == node.value && !n.is_secret).ok_or(CHANGED)?;
             app
         } else {
             app

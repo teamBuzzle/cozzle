@@ -394,8 +394,16 @@ fn an_app_the_user_allowed_once_is_told_to_the_next_helper() {
     answer.recv_blocking().unwrap().unwrap();
     end("the next one");
     ask_for(&fake, Mode::Bypass, recorder().1).unwrap();
-    assert_eq!(known(&fake), Some(json!(["com.example.notes TEAM"])));
-    lock(&KNOWN).clear();
+    assert_eq!(known(&fake), Some(json!([{ "app": "com.example.notes TEAM", "level": "see" }])));
+    // A stop and a change of the setting take it back.
+    let again = || lock(&KNOWN).push(("com.example.notes TEAM".into(), "control".into()));
+    stop(&session(1));
+    assert!(lock(&KNOWN).is_empty(), "stopped");
+    for mode in [Mode::Ask, Mode::Bypass, Mode::Off] {
+        again();
+        choose(&*fake, mode, file().as_deref()).unwrap();
+        assert!(lock(&KNOWN).is_empty(), "{mode:?}");
+    }
 }
 
 /// Which of the two a stop does is one constant, so this follows it.

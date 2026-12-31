@@ -1653,6 +1653,7 @@
   "computer.card.control_detail": "할 수 있는 일: 화면 읽기, 누르기, 입력, 메뉴 쓰기. 비밀번호 칸은 보지 못해요.",
   "computer.card.see_detail": "할 수 있는 일: 화면 읽기, 표시 그리기. 누르기와 입력은 못 해요.",
   "computer.card.end": "이 에이전트에게만 허용해요. 끝나는 때: 30분 뒤, 멈춤을 누를 때, 에이전트나 앱이 닫힐 때.",
+  "computer.card.end_all": "모든 에이전트에게 통해요. 끝나는 때: cozzle을 끝낼 때, 멈춤을 누를 때, 설정을 바꿀 때. 한 번에 30분까지 써요.",
   "computer.card.step": "{agent}: {app}에서 “{what}” 실행을 요청해요",
   "computer.card.step_detail": "보내기, 구매, 삭제가 일어날 수 있어요.",
   "computer.card.allow": "허용",

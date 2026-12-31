@@ -116,17 +116,21 @@ struct Stopped {
 
 static HELD: Mutex<Stopped> = Mutex::new(Stopped { roots: Vec::new(), is_all: false });
 
-/// The apps the user allowed by the question that "On, without asking" asks the first time (`engine::identity`).
+/// The apps the user allowed by the question that "On, without asking" asks the first time (`engine::identity`), and how
+/// far. It counts for every agent, as the card says, until the user presses Stop or changes the setting.
 /// Kept in memory, so cozzle asks once after each start. Not in a file or the keychain: any program of the user can write
 /// there, the agent included, and allow itself an app that way. macOS keeps nothing for a program without a team of its
 /// own that others cannot write.
-static KNOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static KNOWN: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// Holds whoever used the line that the user ended. `has_stopped`: with Stop, and not with a no to one app.
 fn hold(system: &dyn System, line: &Line, has_stopped: bool, path: Option<&Path>) {
     let is_all = line.mode == Mode::Bypass && has_stopped;
     {
         let _line = lock(&LINE);
+        if has_stopped {
+            lock(&KNOWN).clear();
+        }
         lock(&HELD).roots.push(line.root);
         lock(&HELD).is_all |= is_all;
         if is_all && STOP_TAKES_PERMISSION {
@@ -270,6 +274,7 @@ fn choose(system: &dyn System, mode: Mode, path: Option<&Path>) -> Result<(), St
         let before = kept(path).0;
         *lock(&CHOSEN) = Some(mode);
         *lock(&HELD) = Stopped::default();
+        lock(&KNOWN).clear();
         (now.take(), before, keep(path, mode, Mode::Off))
     };
     if let Some(line) = line {
@@ -376,9 +381,9 @@ impl Line {
                 Some(_) => "allowed",
             };
             *lock(&self.app) = ok.and_then(|ok| ok["id"].as_str()).map(str::to_owned);
-            let allowed = ok.filter(|ok| self.mode == Mode::Bypass && ok["asked"] == true).and_then(|ok| ok["identity"].as_str());
-            if let Some(app) = allowed.map(str::to_owned) {
-                lock(&KNOWN).push(app);
+            let allowed = ok.filter(|ok| self.mode == Mode::Bypass && ok["asked"] == true);
+            if let Some((app, level)) = allowed.and_then(|ok| ok["identity"].as_str().zip(ok["level"].as_str())) {
+                lock(&KNOWN).push((app.to_owned(), level.to_owned()));
             }
             let level = ok.map(|ok| ok["level"].clone());
             (self.audit)("computer.use", json!({ "app": *lock(&self.app), "level": level, "decision": decision }));
@@ -461,7 +466,7 @@ pub fn open(system: &dyn System, policy: Policy, request: Value, session: Sessio
         Ok((line, from)) => {
             let mut request = request;
             request["op"] = json!("open");
-            request["known"] = json!(*lock(&KNOWN));
+            request["known"] = lock(&KNOWN).iter().map(|(app, level)| json!({ "app": app, "level": level })).collect();
             request["session"] = json!(session.name());
             line.request(request, "use", false, reply);
             std::thread::spawn(move || listen(&line, from));
