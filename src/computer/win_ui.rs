@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DrawTextW, GetDC, GetMonitorInfoW, HBRUSH, HFONT,
+    COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DrawTextW, GetDC, GetMonitorInfoW, GetWindowRgnBox, HBRUSH, HFONT,
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -59,8 +59,10 @@ enum Press {
     Program,
     /// A mouse, a pen or a finger.
     Click,
-    /// The keyboard, which a device gave to that button.
+    /// The keyboard, which a device gave to that button a while ago.
     Key,
+    /// The keyboard too, but it just came to that button: the person may still type for another place.
+    EarlyKey,
 }
 
 type Action = Rc<dyn Fn(Press)>;
@@ -93,8 +95,9 @@ thread_local! {
     static PRESS: Cell<Press> = const { Cell::new(Press::Program) };
     /// The button on which a device began a press, and how.
     static BEGUN: Cell<Option<(isize, Press)>> = const { Cell::new(None) };
-    /// The button that a device gave the keyboard to. 0: none, or a program did.
-    static FOCUS: Cell<isize> = const { Cell::new(0) };
+    /// The button that a device gave the keyboard to, and since when no other key was pressed there. None: a program
+    /// did, or no button has it.
+    static FOCUS: Cell<Option<(isize, Instant)>> = const { Cell::new(None) };
     /// This file changes a text now.
     static IS_OWN_CHANGE: Cell<bool> = const { Cell::new(false) };
     /// The procedures that all buttons and all labels of the system share.
@@ -294,25 +297,33 @@ unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
     let own = hwnd.0 as isize;
     let is_space = wparam.0 == usize::from(VK_SPACE.0);
     let begins = |press: Press| BEGUN.set(is_from_device().then_some((own, press)));
+    let has_focus = || FOCUS.get().is_some_and(|(button, _)| button == own);
     let ends = match message {
         WM_LBUTTONUP => Some(Press::Click),
-        WM_KEYUP if is_space && FOCUS.get() == own => Some(Press::Key),
+        WM_KEYUP if is_space && has_focus() => Some(Press::Key),
         _ => None,
     };
     match message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => begins(Press::Click),
         WM_KEYDOWN if is_space => begins(Press::Key),
+        // The person types, and not for this button.
+        WM_KEYDOWN if has_focus() => FOCUS.set(Some((own, Instant::now()))),
         WM_SETFOCUS => {
             #[cfg(test)]
             tests::note_focus();
-            FOCUS.set(if is_from_device() { own } else { 0 });
+            FOCUS.set(is_from_device().then(|| (own, Instant::now())));
         }
-        WM_KILLFOCUS => FOCUS.set(0),
+        WM_KILLFOCUS => FOCUS.set(None),
         _ => {}
     }
     // The button tells its window about the press before this returns. Told at another time, no device was behind it.
     let is_whole = |press: &Press| BEGUN.take() == Some((own, *press)) && is_from_device();
-    PRESS.set(ends.filter(is_whole).unwrap_or(Press::Program));
+    let mut press = ends.filter(is_whole).unwrap_or(Press::Program);
+    if press == Press::Key && FOCUS.get().is_none_or(|(_, since)| since.elapsed() < SETTLES) {
+        press = Press::EarlyKey;
+        FOCUS.set(Some((own, Instant::now())));
+    }
+    PRESS.set(press);
     // SAFETY: as above.
     let result = unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
     PRESS.set(Press::Program);
@@ -408,6 +419,10 @@ struct Part {
     /// From the left, the top, the right and the bottom of the screen.
     frame: [i32; 4],
     style: isize,
+    /// Also whether the system draws it through a mask or clear: then it can be there and not be seen.
+    more_style: isize,
+    /// What of the window is left when a program cuts parts away.
+    region: [i32; 5],
     text: String,
 }
 
@@ -417,14 +432,16 @@ fn parts(window: HWND, hint: isize) -> Vec<Part> {
     const BUTTON_KIND: isize = 0xf;
     let read = |at: HWND| {
         let (mut text, mut frame) = ([0u16; 1024], RECT::default());
+        let mut left = RECT::default();
         // SAFETY: looks at a window of this process, with room for the answers.
-        let (length, style) = unsafe {
+        let (length, style, more_style, kind) = unsafe {
             GetWindowRect(at, &raw mut frame).ok();
-            (GetWindowTextW(at, &mut text) as usize, GetWindowLongPtrW(at, GWL_STYLE) & !BUTTON_KIND)
+            let kind = GetWindowRgnBox(at, &raw mut left).0;
+            (GetWindowTextW(at, &mut text) as usize, GetWindowLongPtrW(at, GWL_STYLE) & !BUTTON_KIND, GetWindowLongPtrW(at, GWL_EXSTYLE), kind)
         };
         let number = at.0 as isize;
         let text = if number == hint { String::new() } else { String::from_utf16_lossy(&text[..length]) };
-        Part { number, frame: [frame.left, frame.top, frame.right, frame.bottom], style, text }
+        Part { number, frame: [frame.left, frame.top, frame.right, frame.bottom], style, more_style, region: [kind, left.left, left.top, left.right, left.bottom], text }
     };
     let mut out = vec![read(window)];
     // SAFETY: walks the controls of a window; one that is gone has no next.
@@ -486,7 +503,7 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
     let mut rows = vec![Row::Text(title, BOLD)];
     rows.extend(lines.into_iter().map(|line| Row::Text(line, PLAIN)));
     // The person learns from it why nothing happened.
-    rows.push(Row::Hint(vec![tr("computer.card.real_device").to_owned(), tr("computer.card.pointer").to_owned(), covered_text(&"m".repeat(40))]));
+    rows.push(Row::Hint(vec![tr("computer.card.real_device").to_owned(), tr("computer.card.pointer").to_owned(), tr("computer.set.too_early").to_owned(), covered_text(&"m".repeat(40))]));
     let refuse: Action = { let said = said.clone(); Rc::new(move |_| _ = said.send(Said::No)) };
     let card = watched.clone();
     let allow: Action = Rc::new(move |press| {
@@ -497,6 +514,7 @@ fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watche
         let hint = match over {
             _ if press == Press::Program => tr("computer.card.real_device").to_owned(),
             Some(pid) => covered_text(&name_of(pid)),
+            None if press == Press::EarlyKey => tr("computer.set.too_early").to_owned(),
             None if !is_meant => tr("computer.card.pointer").to_owned(),
             None if is_settled => {
                 said.send(Said::Yes).ok();
