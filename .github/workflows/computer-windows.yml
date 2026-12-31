@@ -41,10 +41,13 @@ jobs:
       - name: Tests without a desktop
         run: |
           cargo test --locked --bin cozzle-computer computer::
+      # Each part says something of its own, also after another one failed.
       - name: The line between cozzle and its helper
+        if: ${{ !cancelled() }}
         run: |
           cargo test --locked --bin cozzle computer_link::win
       # One at a time: they share the desktop.
       - name: Tests on the desktop
+        if: ${{ !cancelled() }}
         run: |
           cargo test --locked --bin cozzle-computer computer:: -- --ignored --test-threads=1 --nocapture

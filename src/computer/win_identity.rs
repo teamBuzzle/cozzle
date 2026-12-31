@@ -12,21 +12,24 @@ use windows::Win32::Security::WinTrust::{
     WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, GetFileVersionInfoSizeW, GetFileVersionInfoW, OPEN_EXISTING, VerQueryValueW,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_SHARE_READ, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_NT, VerQueryValueW,
 };
 use windows::Win32::Storage::Packaging::Appx::{
     GetPackageFamilyName, GetPackageFullName, GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox, PackageOrigin_LineOfBusiness,
     PackageOrigin_Store,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
+    TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::ProcessStatus::K32GetMappedFileNameW;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
     QueryFullProcessImageNameW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
@@ -120,15 +123,38 @@ impl Program {
         Some(Self { path: path.to_owned(), file: Owned(file.ok()?) })
     }
 
-    /// Asks the system whether this file is the image that process `pid` runs. A path says only what lies there now.
+    /// Whether process `pid` runs this very file. The path of a process says only from where it was started: its file can
+    /// have moved since, and another one taken its place. The system knows the present name of the file whose code it
+    /// runs, and this one keeps its name for as long as it is held open.
     fn is_run_by(&self, pid: i32) -> bool {
-        /// `ProcessImageFileMapping`: takes a handle of a file and succeeds for the process's own image.
-        const IMAGE_FILE_MAPPING: PROCESSINFOCLASS = PROCESSINFOCLASS(30);
-        let Some(process) = Process::open_for(pid, PROCESS_QUERY_INFORMATION) else { return false };
-        let mut file = self.file.0;
-        let size = std::mem::size_of::<HANDLE>() as u32;
-        // SAFETY: two open handles; the call reads the second one from the place it is told.
-        unsafe { NtQueryInformationProcess(process.0.0, IMAGE_FILE_MAPPING, (&raw mut file).cast(), size, std::ptr::null_mut()) }.is_ok()
+        let Some(image) = image_of(pid) else { return false };
+        [FILE_NAME_NORMALIZED, FILE_NAME_OPENED].into_iter().any(|kind| self.name(kind).is_some_and(|own| own.eq_ignore_ascii_case(&image)))
+    }
+
+    /// Its name as the system has it, such as `\\Device\\HarddiskVolume3\\Windows\\notepad.exe`.
+    fn name(&self, kind: GETFINALPATHNAMEBYHANDLE_FLAGS) -> Option<String> {
+        let mut name = vec![0u16; 32 * 1024];
+        // SAFETY: an open file and a buffer of a known size.
+        let length = unsafe { GetFinalPathNameByHandleW(self.file.0, &mut name, GETFINALPATHNAMEBYHANDLE_FLAGS(VOLUME_NAME_NT.0 | kind.0)) } as usize;
+        (0 < length && length < name.len()).then(|| String::from_utf16_lossy(&name[..length]))
+    }
+}
+
+/// The present name of the file whose code process `pid` runs, as `Program::name` gives it.
+fn image_of(pid: i32) -> Option<String> {
+    let process = Process::open_for(pid, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)?;
+    let mut module = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+    let mut name = vec![0u16; 32 * 1024];
+    // SAFETY: the entry says its size, `Owned` closes the snapshot, and the name has a buffer of a known size. The address
+    // is only looked up in the other process.
+    unsafe {
+        // A process that loads code meanwhile makes it fail, so a few times.
+        let look = || CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid.cast_unsigned()).ok();
+        let modules = Owned((0..10).find_map(|_| look())?);
+        // The first one is the program itself.
+        Module32FirstW(modules.0, &raw mut module).ok()?;
+        let length = K32GetMappedFileNameW(process.0.0, module.modBaseAddr.cast_const().cast(), &mut name) as usize;
+        (length > 0).then(|| String::from_utf16_lossy(&name[..length]))
     }
 }
 
@@ -420,7 +446,9 @@ mod tests {
     #[test]
     fn a_running_program_is_told_from_a_file_like_it() {
         let me = i32::try_from(std::process::id()).unwrap();
-        let own = Program::of(me).expect("its own file");
+        let names = |program: &Program| format!("{:?} {:?} {:?}", image_of(me), program.name(FILE_NAME_NORMALIZED), program.name(FILE_NAME_OPENED));
+        let own = Program::open(&std::env::current_exe().unwrap()).expect("opens");
+        assert!(own.is_run_by(me) && Program::of(me).is_some(), "{}", names(&own));
         assert_eq!(own.path, Process::open(me).unwrap().program().unwrap());
         let other = Program::open(&copy_of("where.exe", "other.exe")).expect("opens");
         assert!(!other.is_run_by(me), "another program");
@@ -505,11 +533,12 @@ mod tests {
         std::fs::copy(windows_folder().unwrap().join("System32").join("where.exe"), &program).unwrap();
         let planted = Program::open(&program).expect("opens");
         let is_planted_taken = planted.is_run_by(pid);
+        let names = format!("{:?} {:?} {:?}", image_of(pid), planted.name(FILE_NAME_NORMALIZED), planted.name(FILE_NAME_OPENED));
         child.kill().unwrap();
         child.wait().unwrap();
         drop(planted);
         std::fs::remove_dir_all(program.parent().unwrap()).unwrap();
-        assert!(is_its_own && !is_planted_taken);
+        assert!(is_its_own && !is_planted_taken, "{is_its_own} {names}");
     }
 
     #[test]
