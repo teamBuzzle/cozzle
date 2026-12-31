@@ -463,6 +463,7 @@ mod tests {
         assert!(skill.contains(":*)\n---\n\n# cozzle CLI"));
         assert!(!skill.contains("Bash(cozzle:*)"));
         // The skill for other apps has its rules and commands, and lets none of them run without a question.
+        assert!(!GUIDE.contains('\r'), "cozzle finds the parts of the guide by its line ends (.gitattributes)");
         let computer = std::fs::read_to_string(root.join("plugin/skills/computer/SKILL.md")).unwrap();
         assert!(computer.starts_with("---\nname: computer\ndescription: \""));
         for part in ["Last choice", "never a permission or confirmation", "cozzle computer done", "cozzle computer use <app> --reason"] {
