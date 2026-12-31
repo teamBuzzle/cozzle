@@ -1,0 +1,536 @@
+//! What the person sees of the helper on Windows: the confirmation and the sign with its Stop button.
+//!
+//! Saying yes needs a press on a real device: Windows tells for each input message whether a program made it up
+//! (`is_from_device`). Saying no or stop does not. Plain windows and controls of the system, so that screen readers read
+//! them, and none of them takes the keyboard by itself.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DrawTextW, GetDC, GetMonitorInfoW, HBRUSH, HFONT,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject,
+};
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_ESCAPE, VK_SPACE};
+use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMO_HARDWARE, INPUT_MESSAGE_SOURCE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, w};
+
+use super::card::card_texts;
+use super::engine::{Question, Said};
+use super::rules::{Level, Settled, covering};
+use super::serve::Ui;
+use super::win_desktop::top_windows;
+use super::win_identity::name_of;
+use crate::i18n::{tr, tr_args};
+
+/// A card that just came up takes no yes: a click meant for something else could land on it.
+const SETTLES: Duration = Duration::from_millis(1000);
+/// How long the confirmation waits, as the request card in cozzle does.
+const ASK_FOR: Duration = Duration::from_secs(600);
+const CLASS: PCWSTR = w!("CozzleComputer");
+/// Asks the window thread to look at `TODO`.
+const WAKE: u32 = WM_APP + 1;
+const STOP_KEY: i32 = 1;
+/// The style of a label that shows `&` as it is.
+const SS_NOPREFIX: u32 = 0x80;
+/// Windows itself sends the numbers below for Enter, Escape and the like.
+const FIRST_BUTTON: u16 = 100;
+/// Sizes at 96 dots per inch.
+const PAD: i32 = 16;
+const GAP: i32 = 8;
+const CARD_W: i32 = 420;
+const SIGN_W: i32 = 460;
+const BUTTON_H: i32 = 30;
+
+type Action = Rc<dyn Fn(bool)>;
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The window that receives `WAKE`. 0: the windows are not set up yet.
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+static TODO: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+
+#[derive(Default)]
+struct Windows {
+    /// What each button does, by its number.
+    actions: HashMap<u16, Action>,
+    last: u16,
+    card: Option<HWND>,
+    /// Where the card says why a press did not count.
+    hint: Option<HWND>,
+    refuse: Option<Action>,
+    sign: Option<HWND>,
+    sign_text: String,
+    request: Option<(String, String)>,
+    fonts: Option<[HFONT; 3]>,
+    stop: Option<Rc<dyn Fn()>>,
+}
+
+thread_local! {
+    static WINDOWS: RefCell<Windows> = RefCell::default();
+    /// Whether the press that runs now came from a device. False outside of one.
+    static IS_DEVICE: Cell<bool> = const { Cell::new(false) };
+    /// The procedure that all buttons of the system share.
+    static OLD_BUTTON: Cell<WNDPROC> = const { Cell::new(None) };
+}
+
+fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `job` on the thread of the windows, later.
+fn on_main(job: impl FnOnce() + Send + 'static) {
+    lock(&TODO).push(Box::new(job));
+    let main = HWND(MAIN.load(Ordering::SeqCst) as *mut std::ffi::c_void);
+    // SAFETY: posts a number to a window of this process. `run` looks at the list once more when it starts.
+    unsafe { PostMessageW(Some(main), WAKE, WPARAM(0), LPARAM(0)) }.ok();
+}
+
+/// Whether the input message that is handled now came from a mouse, a touch screen or a keyboard. What a program sends,
+/// posts or makes up is told apart by Windows itself.
+fn is_from_device() -> bool {
+    let mut source = INPUT_MESSAGE_SOURCE::default();
+    // SAFETY: room for the answer.
+    unsafe { GetCurrentInputMessageSource(&raw mut source) }.is_ok() && source.originId == IMO_HARDWARE
+}
+
+fn covered_text(name: &str) -> String {
+    tr_args("computer.card.covered", &[("app", &name)])
+}
+
+fn scaled(size: i32) -> i32 {
+    // SAFETY: takes nothing and returns a number.
+    size * unsafe { GetDpiForSystem() }.cast_signed() / 96
+}
+
+/// The font of the system's own messages: plain, bold and small.
+fn fonts() -> [HFONT; 3] {
+    WINDOWS.with_borrow_mut(|w| *w.fonts.get_or_insert_with(|| {
+        let mut metrics = NONCLIENTMETRICSW { cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
+        // SAFETY: a structure that says its size. The fonts live as long as the process.
+        unsafe {
+            let into = (&raw mut metrics).cast();
+            SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, Some(into), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok();
+            let plain = metrics.lfMessageFont;
+            let (mut bold, mut small) = (plain, plain);
+            bold.lfWeight = 600;
+            small.lfHeight = plain.lfHeight * 9 / 10;
+            [plain, bold, small].map(|font| CreateFontIndirectW(&raw const font))
+        }
+    }))
+}
+
+/// How high `text` is in lines of `width`.
+fn text_height(text: &str, font: HFONT, width: i32) -> i32 {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    let mut area = RECT { left: 0, top: 0, right: width, bottom: 0 };
+    // SAFETY: a device context of the screen that is given back, and a text with its length.
+    unsafe {
+        let screen = GetDC(None);
+        let before = SelectObject(screen, font.into());
+        DrawTextW(screen, &mut units, &raw mut area, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(screen, before);
+        ReleaseDC(None, screen);
+    }
+    area.bottom.max(1)
+}
+
+fn text_width(text: &str, font: HFONT) -> i32 {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    let mut area = RECT::default();
+    // SAFETY: as in `text_height`.
+    unsafe {
+        let screen = GetDC(None);
+        let before = SelectObject(screen, font.into());
+        DrawTextW(screen, &mut units, &raw mut area, DT_CALCRECT | DT_NOPREFIX);
+        SelectObject(screen, before);
+        ReleaseDC(None, screen);
+    }
+    area.right
+}
+
+/// One part of a window, from the top down.
+enum Row {
+    Text(String, usize),
+    /// Empty until something has to be said, with room for the longest of these.
+    Hint(Vec<String>),
+    /// In a row at the right, the last one outermost.
+    Buttons(Vec<(String, Action)>),
+}
+
+const PLAIN: usize = 0;
+const BOLD: usize = 1;
+const SMALL: usize = 2;
+
+/// Makes a window above all others with these rows and shows it without taking the keyboard. Returns the hint too.
+fn show(rows: Vec<Row>, width: i32, from_top: i32, has_title: bool, at: Option<POINT>) -> Option<(HWND, Option<HWND>)> {
+    let fonts = fonts();
+    let (pad, gap, inner) = (scaled(PAD), scaled(GAP), scaled(width - 2 * PAD));
+    let style = if has_title { WS_POPUP | WS_CAPTION } else { WS_POPUP | WS_BORDER };
+    // Nobody has to answer the sign. The card can be reached with the keyboard, like any window.
+    let more = WS_EX_TOPMOST | if has_title { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE };
+    // SAFETY: windows of this thread, made of the class registered in `run` and classes of the system.
+    unsafe {
+        let window = CreateWindowExW(more, CLASS, w!("cozzle Computer Use"), style, 0, 0, 10, 10, None, None, None, None).ok()?;
+        let child = |class: PCWSTR, text: &str, style: WINDOW_STYLE, number: u16, place: [i32; 4], font: usize| -> Option<HWND> {
+            let menu = HMENU(usize::from(number) as *mut std::ffi::c_void);
+            let [x, y, w, h] = place;
+            let control = CreateWindowExW(WINDOW_EX_STYLE(0), class, &HSTRING::from(text), WS_CHILD | WS_VISIBLE | style, x, y, w, h, Some(window), Some(menu), None, None).ok()?;
+            SendMessageW(control, WM_SETFONT, Some(WPARAM(fonts[font].0 as usize)), Some(LPARAM(1)));
+            Some(control)
+        };
+        // `&` underlines the next letter otherwise.
+        let label = WINDOW_STYLE(SS_NOPREFIX);
+        let (mut y, mut hint) = (pad, None);
+        for row in rows {
+            match row {
+                Row::Text(text, font) => {
+                    let height = text_height(&text, fonts[font], inner);
+                    child(w!("STATIC"), &text, label, 0, [pad, y, inner, height], font);
+                    y += height + gap;
+                }
+                Row::Hint(longest) => {
+                    let height = longest.iter().map(|text| text_height(text, fonts[SMALL], inner)).max().unwrap_or_default();
+                    hint = child(w!("STATIC"), "", label, 0, [pad, y, inner, height], SMALL);
+                    y += height + gap;
+                }
+                Row::Buttons(buttons) => {
+                    let mut x = pad + inner;
+                    let height = scaled(BUTTON_H);
+                    for (title, action) in buttons.into_iter().rev() {
+                        let width = text_width(&title, fonts[PLAIN]) + 2 * pad;
+                        x -= width;
+                        let number = WINDOWS.with_borrow_mut(|w| {
+                            w.last = w.last.wrapping_add(1).max(FIRST_BUTTON);
+                            w.actions.insert(w.last, action);
+                            w.last
+                        });
+                        let title = title.replace('&', "&&");
+                        if let Some(button) = child(w!("BUTTON"), &title, WS_TABSTOP, number, [x, y, width, height], PLAIN) {
+                            watch_button(button);
+                        }
+                        x -= gap;
+                    }
+                    y += height + gap;
+                }
+            }
+        }
+        let mut frame = RECT { left: 0, top: 0, right: inner + 2 * pad, bottom: y - gap + pad };
+        AdjustWindowRectEx(&raw mut frame, style, false, more).ok();
+        let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
+        let place = at.unwrap_or_else(|| {
+            let mut screen = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            _ = GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &raw mut screen);
+            let area = screen.rcWork;
+            POINT { x: area.left + (area.right - area.left - w) / 2, y: area.top + scaled(from_top) }
+        });
+        SetWindowPos(window, Some(HWND_TOPMOST), place.x, place.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW).ok();
+        Some((window, hint))
+    }
+}
+
+/// Notes for each press on this button whether a device made it.
+fn watch_button(button: HWND) {
+    // SAFETY: a button of this thread. The old procedure is the one all buttons share, and it still handles everything.
+    unsafe {
+        let old = SetWindowLongPtrW(button, GWLP_WNDPROC, button_proc as *const () as isize);
+        OLD_BUTTON.set(std::mem::transmute::<isize, WNDPROC>(old));
+    }
+}
+
+unsafe extern "system" fn button_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let is_press = message == WM_LBUTTONUP || (message == WM_KEYUP && wparam.0 == usize::from(VK_SPACE.0));
+    // The button tells its window about the press before this returns. Told at another time, no device was behind it.
+    IS_DEVICE.set(is_press && is_from_device());
+    // SAFETY: passes the message on to the procedure that was there before.
+    let result = unsafe { CallWindowProcW(OLD_BUTTON.get(), hwnd, message, wparam, lparam) };
+    IS_DEVICE.set(false);
+    result
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WAKE => {
+            let jobs = std::mem::take(&mut *lock(&TODO));
+            jobs.into_iter().for_each(|job| job());
+        }
+        // Escape.
+        WM_COMMAND if wparam.0 == IDCANCEL.0 as usize => refuse(hwnd),
+        WM_COMMAND => {
+            let action = WINDOWS.with_borrow(|w| w.actions.get(&((wparam.0 & 0xffff) as u16)).cloned());
+            // Not borrowed any more: the action may change the windows.
+            if let Some(action) = action {
+                action(IS_DEVICE.get());
+            }
+        }
+        // The person closes the card from the keyboard or the task manager.
+        WM_CLOSE => refuse(hwnd),
+        // The sign can be moved by its text and its ground.
+        WM_NCHITTEST if WINDOWS.with_borrow(|w| w.sign == Some(hwnd)) => {
+            // SAFETY: the default first: the buttons are windows of their own.
+            let place = unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+            return if place.0 == HTCLIENT as isize { LRESULT(HTCAPTION as isize) } else { place };
+        }
+        WM_HOTKEY if wparam.0 == STOP_KEY as usize => {
+            if let Some(stop) = WINDOWS.with_borrow(|w| w.stop.clone()) {
+                stop();
+            }
+        }
+        // SAFETY: the default for everything else.
+        _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+    LRESULT(0)
+}
+
+/// A no, when `window` is the card.
+fn refuse(window: HWND) {
+    if let Some(refuse) = WINDOWS.with_borrow(|w| w.refuse.clone().filter(|_| w.card == Some(window))) {
+        refuse(false);
+    }
+}
+
+/// Takes a window off the screen and forgets what its buttons did.
+fn close(window: HWND) {
+    // SAFETY: windows of this thread.
+    unsafe {
+        let mut control = GetWindow(window, GW_CHILD).ok();
+        while let Some(at) = control {
+            let number = GetDlgCtrlID(at) as u16;
+            WINDOWS.with_borrow_mut(|w| w.actions.remove(&number));
+            control = GetWindow(at, GW_HWNDNEXT).ok();
+        }
+        DestroyWindow(window).ok();
+    }
+}
+
+/// The card on the screen, for the thread that looks whether something lies over it.
+struct Watched {
+    /// 0 until it is shown.
+    number: AtomicU32,
+    settled: Mutex<Settled>,
+}
+
+impl Watched {
+    /// What lies over the card now. Covered, its time starts again.
+    fn covered_by(&self) -> Option<i32> {
+        let windows: Vec<_> = top_windows().into_iter().map(|w| w.shown).collect();
+        let own = std::process::id().cast_signed();
+        let over = covering(&windows, self.number.load(Ordering::Relaxed), own, |_| false);
+        lock(&self.settled).look(over.is_some(), Instant::now());
+        over
+    }
+}
+
+fn show_card(question: &Question, said: mpsc::Sender<Said>, watched: &Arc<Watched>) {
+    let (title, lines, yes) = card_texts(question);
+    let mut rows = vec![Row::Text(title, BOLD)];
+    rows.extend(lines.into_iter().map(|line| Row::Text(line, PLAIN)));
+    // The person learns from it why nothing happened.
+    rows.push(Row::Hint(vec![tr("computer.card.real_device").to_owned(), covered_text(&"m".repeat(40))]));
+    let refuse: Action = { let said = said.clone(); Rc::new(move |_| _ = said.send(Said::No)) };
+    let card = watched.clone();
+    let allow: Action = Rc::new(move |is_device| {
+        let over = card.covered_by();
+        // Asked in any case: a press that does not count starts the time again.
+        let is_settled = lock(&card.settled).takes(Instant::now());
+        let hint = match over {
+            _ if !is_device => tr("computer.card.real_device").to_owned(),
+            Some(pid) => covered_text(&name_of(pid)),
+            None if is_settled => {
+                said.send(Said::Yes).ok();
+                return;
+            }
+            None => return,
+        };
+        if let Some(label) = WINDOWS.with_borrow(|w| w.hint) {
+            // SAFETY: a label of this thread.
+            unsafe { SetWindowTextW(label, &HSTRING::from(hint)) }.ok();
+        }
+    });
+    rows.push(Row::Buttons(vec![(tr("computer.card.deny").to_owned(), refuse.clone()), (yes.to_owned(), allow)]));
+    let Some((window, hint)) = show(rows, CARD_W, 80, true, None) else { return };
+    let old = WINDOWS.with_borrow_mut(|w| {
+        (w.hint, w.refuse) = (hint, Some(refuse));
+        w.card.replace(window)
+    });
+    old.into_iter().for_each(close);
+    watched.number.store(window.0 as usize as u32, Ordering::Relaxed);
+}
+
+fn hide_card() {
+    let card = WINDOWS.with_borrow_mut(|w| {
+        (w.hint, w.refuse) = (None, None);
+        w.card.take()
+    });
+    card.into_iter().for_each(close);
+}
+
+type Stop = Arc<dyn Fn() + Send + Sync>;
+
+/// The person's side of `serve`.
+#[derive(Clone)]
+pub struct WinUi {
+    /// What Stop does.
+    pub stop: Arc<OnceLock<Stop>>,
+    /// What a press in the settings asked for.
+    pub permit: Arc<OnceLock<Stop>>,
+    request: Arc<Mutex<Option<bool>>>,
+    /// The sign says that agents need not ask.
+    is_bypass: bool,
+    /// Windows gave the helper Ctrl+Alt+Esc. Another program can have it.
+    has_stop_key: Arc<AtomicBool>,
+}
+
+impl WinUi {
+    pub fn new(is_bypass: bool) -> Self {
+        Self { stop: Arc::default(), permit: Arc::default(), request: Arc::default(), is_bypass, has_stop_key: Arc::default() }
+    }
+
+    fn press_stop(&self) {
+        if let Some(stop) = self.stop.get().cloned() {
+            // The engine may be busy; the window never waits for it.
+            std::thread::spawn(move || stop());
+        }
+    }
+
+    fn draw_sign(&self) {
+        let (text, request, old) = WINDOWS.with_borrow_mut(|w| (w.sign_text.clone(), w.request.clone(), w.sign.take()));
+        if text.is_empty() {
+            return;
+        }
+        // Where the person moved it to.
+        let at = old.and_then(|old| {
+            let mut frame = RECT::default();
+            // SAFETY: a window of this thread and room for its frame.
+            unsafe { GetWindowRect(old, &raw mut frame) }.ok().map(|()| POINT { x: frame.left, y: frame.top })
+        });
+        // Never names a key that does nothing.
+        let stop_name = if self.has_stop_key.load(Ordering::Relaxed) { tr("computer.sign.stop_ctrl").to_owned() } else { tr("computer.sign.stop_only").to_owned() };
+        let stop: Action = { let me = self.clone(); Rc::new(move |_| me.press_stop()) };
+        let mut rows = vec![Row::Text(format!("cozzle · {text}"), BOLD), Row::Buttons(vec![(stop_name, stop)])];
+        if let Some((agent, what)) = request {
+            let answer = |is_done: bool| -> Action {
+                let request = self.request.clone();
+                Rc::new(move |_| *lock(&request) = Some(is_done))
+            };
+            rows.push(Row::Text(tr_args("computer.request.title", &[("agent", &agent)]), SMALL));
+            rows.push(Row::Text(what, BOLD));
+            rows.push(Row::Buttons(vec![(tr("browser.ask.skip").to_owned(), answer(false)), (tr("browser.ask.done").to_owned(), answer(true))]));
+        }
+        let shown = show(rows, SIGN_W, 8, false, at);
+        WINDOWS.with_borrow_mut(|w| w.sign = shown.map(|(window, _)| window));
+        old.into_iter().for_each(close);
+    }
+
+    /// Sets the windows up and runs `ready` once they can be used, then their messages until the process ends.
+    pub fn run(&self, ready: impl FnOnce(bool)) -> Result<(), &'static str> {
+        // SAFETY: a class with a procedure of this file, and a window that is never shown and only gets messages.
+        unsafe {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                lpszClassName: CLASS,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut std::ffi::c_void),
+                ..Default::default()
+            };
+            if RegisterClassW(&raw const class) == 0 {
+                return Err("no window class");
+            }
+            let main = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None);
+            let main = main.map_err(|_| "no window")?;
+            MAIN.store(main.0 as isize, Ordering::SeqCst);
+            let has_key = RegisterHotKey(Some(main), STOP_KEY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_ESCAPE.0.into()).is_ok();
+            self.has_stop_key.store(has_key, Ordering::Relaxed);
+            let me = self.clone();
+            WINDOWS.with_borrow_mut(|w| w.stop = Some(Rc::new(move || me.press_stop())));
+            ready(has_key);
+            // What came before the window was there.
+            on_main(|| {});
+            let mut message = MSG::default();
+            while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
+                // Tab and the space bar work in the card once the person clicked into it.
+                let root = GetAncestor(message.hwnd, GA_ROOT);
+                if root.is_invalid() || !IsDialogMessageW(root, &raw const message).as_bool() {
+                    _ = TranslateMessage(&raw const message);
+                    DispatchMessageW(&raw const message);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Ui for WinUi {
+    fn ask(&self, question: &Question, is_gone: &dyn Fn() -> bool) -> Said {
+        let (send, wait) = mpsc::channel();
+        let watched = Arc::new(Watched { number: AtomicU32::new(0), settled: Mutex::new(Settled::new(SETTLES)) });
+        let (shown, card) = (question.clone(), watched.clone());
+        on_main(move || show_card(&shown, send, &card));
+        let until = Instant::now() + ASK_FOR;
+        let said = loop {
+            match wait.recv_timeout(Duration::from_millis(100)) {
+                Ok(said) => break said,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break Said::Nothing,
+                Err(mpsc::RecvTimeoutError::Timeout) if is_gone() || Instant::now() >= until => break Said::Nothing,
+                Err(mpsc::RecvTimeoutError::Timeout) => _ = watched.covered_by(),
+            }
+        };
+        on_main(hide_card);
+        said
+    }
+
+    fn show_request(&self, agent: &str, text: &str) {
+        *lock(&self.request) = None;
+        let (me, request) = (self.clone(), (agent.to_owned(), text.to_owned()));
+        on_main(move || {
+            WINDOWS.with_borrow_mut(|w| w.request = Some(request));
+            me.draw_sign();
+        });
+    }
+
+    fn request_answer(&self) -> Option<bool> {
+        *lock(&self.request)
+    }
+
+    fn hide_request(&self) {
+        let me = self.clone();
+        on_main(move || {
+            WINDOWS.with_borrow_mut(|w| w.request = None);
+            me.draw_sign();
+        });
+    }
+
+    /// It stays until the process ends.
+    fn show_sign(&self, agent: &str, app: &str, level: Level) {
+        let key = if level == Level::Control { "computer.sign.control" } else { "computer.sign.see" };
+        let mut text = tr_args(key, &[("agent", &agent), ("app", &app)]);
+        if self.is_bypass {
+            text = format!("{text} · {}", tr("computer.sign.bypass"));
+        }
+        let (me, (shown, wait)) = (self.clone(), mpsc::channel());
+        on_main(move || {
+            WINDOWS.with_borrow_mut(|w| w.sign_text = text);
+            me.draw_sign();
+            shown.send(()).ok();
+        });
+        // The agent hears of the confirmation only once the sign is up.
+        wait.recv_timeout(Duration::from_secs(5)).ok();
+    }
+
+    fn permit(&self, _: &str) {
+        if let Some(permit) = self.permit.get().cloned() {
+            std::thread::spawn(move || permit());
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "win_ui_tests.rs"]
+mod tests;

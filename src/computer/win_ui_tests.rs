@@ -1,0 +1,210 @@
+//! The confirmation and the sign on the desktop of a runner (.github/workflows/computer-windows.yml), with presses that
+//! programs make. A press on a real mouse cannot be tried there.
+
+use std::process::Command;
+
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncrementMTAUsage};
+use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomationInvokePattern, UIA_InvokePatternId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+    SendInput, VIRTUAL_KEY, VK_CONTROL, VK_MENU,
+};
+
+use super::*;
+
+const LIMIT: Duration = Duration::from_secs(60);
+
+fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
+    let until = Instant::now() + LIMIT;
+    while !is_so() {
+        assert!(Instant::now() < until, "never: {what}; windows: {:?}", top_windows());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs `f` on the thread of the windows and waits for its answer.
+fn on_windows<R: Send + 'static>(f: impl FnOnce(&Windows) -> R + Send + 'static) -> R {
+    let (send, wait) = mpsc::channel();
+    on_main(move || drop(send.send(WINDOWS.with_borrow(f))));
+    wait.recv_timeout(LIMIT).expect("the windows answer")
+}
+
+/// The text of each control, its number and its middle on the screen.
+fn controls(window: HWND) -> Vec<(String, isize, (i32, i32))> {
+    let mut out = Vec::new();
+    // SAFETY: looks at the controls of a window of this thread.
+    unsafe {
+        let mut next = GetWindow(window, GW_CHILD).ok();
+        while let Some(at) = next {
+            let (mut text, mut frame) = ([0u16; 512], RECT::default());
+            let length = GetWindowTextW(at, &mut text) as usize;
+            GetWindowRect(at, &raw mut frame).unwrap();
+            out.push((String::from_utf16_lossy(&text[..length]), at.0 as isize, ((frame.left + frame.right) / 2, (frame.top + frame.bottom) / 2)));
+            next = GetWindow(at, GW_HWNDNEXT).ok();
+        }
+    }
+    out
+}
+
+fn on_card(text: &'static str) -> Option<(isize, (i32, i32))> {
+    on_windows(move |w| w.card.and_then(|card| controls(card).into_iter().find(|(own, ..)| own == text)).map(|(_, number, at)| (number, at)))
+}
+
+fn on_sign(text: &'static str) -> Option<(String, (i32, i32))> {
+    on_windows(move |w| w.sign.and_then(|sign| controls(sign).into_iter().find(|(own, ..)| own.contains(text))).map(|(text, _, at)| (text, at)))
+}
+
+fn send(inputs: &[INPUT]) {
+    // SAFETY: plain events, with their size.
+    assert_eq!(unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) } as usize, inputs.len());
+}
+
+/// A click that a program makes up.
+fn click((x, y): (i32, i32)) {
+    let button = |flags: MOUSE_EVENT_FLAGS| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } } };
+    // SAFETY: plain numbers.
+    unsafe { SetCursorPos(x, y) }.unwrap();
+    send(&[button(MOUSEEVENTF_LEFTDOWN), button(MOUSEEVENTF_LEFTUP)]);
+}
+
+fn press_stop_key() {
+    let key = |key: VIRTUAL_KEY, is_up: bool| {
+        let flags = if is_up { KEYEVENTF_KEYUP } else { Default::default() };
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: flags, ..Default::default() } } }
+    };
+    let keys = [VK_CONTROL, VK_MENU, VK_ESCAPE];
+    let inputs: Vec<INPUT> = keys.into_iter().map(|k| key(k, false)).chain(keys.into_iter().rev().map(|k| key(k, true))).collect();
+    send(&inputs);
+}
+
+/// Not a test of its own: a window of another program over a place, above all others.
+#[test]
+#[ignore = "started by the test below"]
+fn the_cover() {
+    let Ok(place) = std::env::var("COZZLE_TEST_COVER") else { return };
+    let (x, y) = place.split_once(' ').unwrap();
+    let (x, y): (i32, i32) = (x.parse().unwrap(), y.parse().unwrap());
+    // SAFETY: one window of the system's own class and its messages, until the process is ended.
+    unsafe {
+        CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("STATIC"), w!("cover"), WS_POPUP | WS_VISIBLE, x - 20, y - 20, 40, 40, None, None, None, None).unwrap();
+        let mut message = MSG::default();
+        while GetMessageW(&raw mut message, None, 0, 0).as_bool() {
+            DispatchMessageW(&raw const message);
+        }
+    }
+}
+
+/// One test: the windows belong to one thread of the process.
+#[test]
+#[ignore = "needs a desktop"]
+fn no_program_says_yes_for_the_person_and_anybody_may_stop() {
+    crate::i18n::set("en");
+    let ui = WinUi::new(true);
+    let (stops, stopped) = mpsc::channel();
+    let stops = Mutex::new(stops);
+    assert!(ui.stop.set(Arc::new(move || _ = stops.lock().unwrap().send(()))).is_ok());
+    let (ready, is_ready) = mpsc::channel();
+    { let ui = ui.clone(); std::thread::spawn(move || ui.run(move |has_key| ready.send(has_key).unwrap())) };
+    assert!(is_ready.recv_timeout(LIMIT).unwrap(), "Ctrl+Alt+Esc is free");
+    let question = Question::Use { agent: "Claude Code".into(), app: "Notes".into(), id: "notes".into(), level: Level::Control, reason: "To try".into(), for_all: true };
+    let is_gone = Arc::new(AtomicBool::new(false));
+    let ask = || {
+        let (ui, question, is_gone) = (ui.clone(), question.clone(), is_gone.clone());
+        std::thread::spawn(move || ui.ask(&question, &|| is_gone.load(Ordering::SeqCst)))
+    };
+    // SAFETY: takes nothing.
+    let in_front = || unsafe { GetForegroundWindow() }.0 as usize;
+
+    let before = in_front();
+    let asked = ask();
+    wait_for("the card", || on_card("Allow").is_some());
+    let is_covered = || {
+        let number = on_windows(|w| w.card.unwrap().0 as usize as u32);
+        let windows: Vec<_> = top_windows().into_iter().map(|w| w.shown).collect();
+        covering(&windows, number, std::process::id().cast_signed(), |_| false)
+    };
+    wait_for("a card in plain view", || is_covered().is_none());
+    assert_eq!(in_front(), before, "it does not take the keyboard");
+    // Long after the second in plain view, so only the kind of the press counts.
+    std::thread::sleep(SETTLES * 2);
+
+    // Each kind of press on its own card text: the hint is taken away before the next one.
+    let real_device = tr("computer.card.real_device");
+    let refused = |what: &str, press: &dyn Fn(isize, (i32, i32))| {
+        on_windows(|w| {
+            // SAFETY: a label of this thread.
+            unsafe { SetWindowTextW(w.hint.unwrap(), w!("")) }.unwrap();
+        });
+        let (number, at) = on_card("Allow").expect("the card is still there");
+        press(number, at);
+        wait_for(what, || on_card(real_device).is_some());
+        assert!(!asked.is_finished(), "{what} said yes");
+    };
+    let window = |number: isize| HWND(number as *mut std::ffi::c_void);
+    refused("a click of a program", &|_, at| click(at));
+    refused("the message of a click", &|number, _| {
+        // SAFETY: messages with plain numbers to a window of this process.
+        unsafe {
+            PostMessageW(Some(window(number)), WM_LBUTTONDOWN, WPARAM(1), LPARAM(0x0005_0005)).unwrap();
+            PostMessageW(Some(window(number)), WM_LBUTTONUP, WPARAM(0), LPARAM(0x0005_0005)).unwrap();
+        }
+    });
+    refused("the message of a press", &|number, _| {
+        // SAFETY: as above.
+        unsafe { SendMessageW(window(number), BM_CLICK, None, None) };
+    });
+    refused("the word of a press", &|number, _| {
+        // SAFETY: as above.
+        unsafe { SendMessageW(GetParent(window(number)).unwrap(), WM_COMMAND, Some(WPARAM(GetDlgCtrlID(window(number)) as usize)), Some(LPARAM(number))) };
+    });
+    refused("a press by accessibility", &|number, _| {
+        // SAFETY: plain COM calls in the apartment this process keeps.
+        unsafe {
+            CoIncrementMTAUsage().unwrap();
+            let automation: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+            let button = automation.ElementFromHandle(window(number)).unwrap();
+            let press: IUIAutomationInvokePattern = button.GetCurrentPatternAs(UIA_InvokePatternId).unwrap();
+            press.Invoke().unwrap();
+        }
+    });
+
+    // A window of another program over the card.
+    let (_, (x, y)) = on_card("Allow").unwrap();
+    let mut over = Command::new(std::env::current_exe().unwrap())
+        .args(["computer::win_ui::tests::the_cover", "--exact", "--ignored"])
+        .env("COZZLE_TEST_COVER", format!("{x} {y}"))
+        .spawn()
+        .unwrap();
+    wait_for("a covered card", || is_covered() == Some(over.id().cast_signed()));
+    over.kill().unwrap();
+    over.wait().unwrap();
+    wait_for("a card in plain view again", || is_covered().is_none());
+
+    // Saying no needs no real device.
+    click(on_card("Don't Allow").unwrap().1);
+    assert_eq!(asked.join().unwrap(), Said::No);
+    wait_for("no card", || on_windows(|w| w.card.is_none()));
+
+    let asked = ask();
+    wait_for("the next card", || on_card("Allow").is_some());
+    is_gone.store(true, Ordering::SeqCst);
+    assert_eq!(asked.join().unwrap(), Said::Nothing);
+
+    ui.show_sign("Claude Code", "Notes", Level::Control);
+    assert!(on_sign("Claude Code is using Notes").unwrap().0.contains("without asking"));
+    let stop = on_sign("Stop").unwrap();
+    assert!(stop.0.contains("Ctrl+Alt+Esc"));
+    click(stop.1);
+    stopped.recv_timeout(LIMIT).expect("the button stops");
+    press_stop_key();
+    stopped.recv_timeout(LIMIT).expect("the key stops");
+    assert_eq!(in_front(), before, "a press on the sign takes nothing either");
+
+    ui.show_request("Claude Code", "Pick a file");
+    wait_for("the request", || on_sign("Pick a file").is_some());
+    click(on_sign("Done").unwrap().1);
+    wait_for("the answer", || ui.request_answer() == Some(true));
+    ui.hide_request();
+    wait_for("no request", || on_sign("Pick a file").is_none());
+    assert!(on_windows(|w| w.actions.len()) == 1, "only Stop is left");
+}

@@ -283,6 +283,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == computer::linux_helper::ARG) {
         return computer::linux_helper::run();
     }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == computer_link::win::ARG) {
+        return computer_link::win::run_helper();
+    }
     // First, so a panic anywhere after this leaves a local report.
     crash::install("app");
     // Windows started this for a toast click: the running app takes it, or this starts cozzle as usual.

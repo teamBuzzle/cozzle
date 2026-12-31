@@ -16,13 +16,10 @@ use serde_json::{Value, json};
 use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};
 use crate::ipc::Reply;
 
-#[cfg(unix)]
-pub type Stream = std::os::unix::net::UnixStream;
-#[cfg(not(unix))]
-pub type Stream = std::net::TcpStream;
+pub use crate::pty_proto::UnixStream as Stream;
 
 /// For agents, where the desktop cannot be used.
-#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux", windows))))]
 pub const NOT_HERE: &str = "computer use does not work on this system yet; ask the user to do this step, or use `cozzle browser` for a page";
 pub const OFF: &str = "computer use is off. Only the user can turn it on, in Settings > Permissions; `cozzle computer settings` shows it to them";
 const BY_POLICY: &str = "the organization's policy (computerUse) forbids computer use; ask the user to do this step";
@@ -72,6 +69,8 @@ pub trait System: Send + Sync {
 /// guard: nothing runs until the user removes the entry.
 pub const STUCK: &str = if cfg!(target_os = "linux") {
     "computer use stays off: a permission above what the user chose is still in /var/lib/cozzle-computer-use. Only an administrator can remove it"
+} else if cfg!(windows) {
+    "computer use stays off: a permission above what the user chose is still in the registry under HKEY_LOCAL_MACHINE\\SOFTWARE\\cozzle\\ComputerUse. Only an administrator can remove it"
 } else {
     "computer use stays off: macOS kept a permission above what the user chose. Only the user can remove it, under System Settings > Privacy & Security > Accessibility"
 };
@@ -655,15 +654,17 @@ pub fn system() -> Arc<dyn System> {
     return Arc::new(mac::Mac);
     #[cfg(all(not(test), target_os = "linux"))]
     return Arc::new(linux::Linux);
-    #[cfg(all(not(test), not(any(target_os = "macos", target_os = "linux"))))]
+    #[cfg(all(not(test), windows))]
+    return Arc::new(win::Windows);
+    #[cfg(all(not(test), not(any(target_os = "macos", target_os = "linux", windows))))]
     return Arc::new(Nothing);
 }
 
 /// No helper: other systems, and tests that did not make one up.
-#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux", windows))))]
 struct Nothing;
 
-#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux", windows))))]
 impl System for Nothing {
     fn start(&self, _: Mode) -> Result<Stream, String> {
         Err(NOT_HERE.into())
@@ -821,6 +822,152 @@ mod linux {
         /// Linux has no permission that a program in a terminal could inherit.
         fn has_leak(&self) -> bool {
             false
+        }
+    }
+}
+
+#[cfg(windows)]
+pub mod win {
+    use std::process::Stdio;
+
+    use super::*;
+    use crate::computer::{win_grant, win_helper};
+    use crate::pty_proto::UnixListener;
+    use crate::ssh_peer;
+
+    /// The first argument that makes cozzle its helper. After it come the mode, the language and the socket.
+    pub const ARG: &str = "--computer-helper";
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub struct Windows;
+
+    impl System for Windows {
+        /// The helper is this program once more. Each end asks Windows who the other one is.
+        fn start(&self, mode: Mode) -> Result<Stream, String> {
+            let folder = std::env::temp_dir().join(format!("cozzle-cu-{}", &crate::ipc::token()[..16]));
+            std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
+            let socket = folder.join("s");
+            let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|own| {
+                let mut helper = crate::background::command(own);
+                helper.args([ARG, mode.name(), crate::i18n::current()]).arg(&socket);
+                connect(helper, &socket)
+            });
+            // Its name is of no use once both ends have it.
+            std::fs::remove_dir_all(&folder).ok();
+            result
+        }
+
+        fn reset(&self, mode: Mode, _: bool) {
+            win_grant::take(mode);
+        }
+
+        /// Windows has no permission that a program in a terminal could inherit.
+        fn has_leak(&self) -> bool {
+            false
+        }
+    }
+
+    fn connect(mut helper: std::process::Command, socket: &Path) -> Result<Stream, String> {
+        const START: Duration = Duration::from_secs(if cfg!(test) { 60 } else { HELLO.as_secs() });
+        let listener = UnixListener::bind(socket).map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        helper.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut helper = helper.spawn().map_err(|e| format!("the computer use helper did not start: {e}"))?;
+        let until = Instant::now() + START;
+        while Instant::now() < until && matches!(helper.try_wait(), Ok(None)) {
+            match listener.accept() {
+                Ok((stream, _)) if ssh_peer::peer_pid(&stream) == Some(helper.id()) => {
+                    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                    // The app's main thread writes here. A helper that hangs must not hang it.
+                    stream.set_write_timeout(Some(Duration::from_millis(500))).ok();
+                    return Ok(stream);
+                }
+                // Somebody else: not answered.
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        helper.kill().ok();
+        Err("the computer use helper did not answer; restart cozzle".into())
+    }
+
+    /// This process is the helper. It serves only the cozzle that started it and runs from the same file.
+    pub fn run_helper() {
+        let mut args = std::env::args().skip(2);
+        let mode = args.next().and_then(|mode| Mode::parse(&mode)).filter(|mode| *mode != Mode::Off);
+        if let Some(language) = args.next() {
+            crate::i18n::set(&language);
+        }
+        if let Some((mode, socket)) = mode.zip(args.next())
+            && let Err(why) = serve(mode, Path::new(&socket))
+        {
+            eprintln!("cozzle: computer use: {why}");
+        }
+    }
+
+    fn serve(mode: Mode, socket: &Path) -> Result<(), &'static str> {
+        let stream = Stream::connect(socket).map_err(|_| "nobody listens")?;
+        let own = ssh_peer::proc(std::process::id()).ok_or("Windows does not say who this is")?;
+        let cozzle = ssh_peer::parent(own).ok_or("whoever started it is gone")?;
+        let is_same_program = ssh_peer::exe(cozzle.pid).is_some_and(|exe| ssh_peer::exe(own.pid) == Some(exe));
+        if !is_same_program || ssh_peer::peer_pid(&stream) != Some(cozzle.pid) {
+            return Err("the other end is not the cozzle that started it");
+        }
+        win_helper::run(mode, &stream, move || ssh_peer::proc(cozzle.pid) == Some(cozzle))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::process::Command;
+
+        use super::*;
+
+        const SOCKET: &str = "COZZLE_TEST_HELPER";
+        const HELPER: &str = "computer_link::win::tests::the_helper";
+
+        /// Not a test of its own: the helper that the test below starts.
+        #[test]
+        fn the_helper() {
+            if let Some(socket) = std::env::var_os(SOCKET) {
+                serve(Mode::Ask, Path::new(&socket)).unwrap();
+            }
+        }
+
+        #[test]
+        fn a_helper_serves_only_the_cozzle_that_started_it() {
+            let folder = std::env::temp_dir().join(format!("cozzle-cu-test-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let own = std::env::current_exe().unwrap();
+            let socket = folder.join("a");
+            let mut helper = Command::new(&own);
+            helper.args([HELPER, "--exact"]).env(SOCKET, &socket);
+            let stream = connect(helper, &socket).unwrap();
+            let pid = ssh_peer::peer_pid(&stream).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            let mut from = BufReader::new(stream.try_clone().unwrap());
+            let mut line = || {
+                let mut line = String::new();
+                from.read_line(&mut line).unwrap();
+                serde_json::from_str::<Value>(&line).unwrap()
+            };
+            let hello = line();
+            assert_eq!((&hello["hello"]["mode"], &hello["hello"]["allowed"]), (&json!("ask"), &json!(false)), "nobody turned it on");
+            writeln!(&stream, "{}", json!({ "id": 1, "op": "open", "app": "notepad", "level": "see", "agent": "a", "session": "1", "reason": "r" })).unwrap();
+            let end = line();
+            assert_eq!(end["event"], "ended", "{end}");
+            assert!(end["why"].as_str().unwrap().contains("not turned this on"), "{end}");
+            let until = Instant::now() + Duration::from_secs(60);
+            while crate::computer::win_identity::started(pid.cast_signed()).is_some() {
+                assert!(Instant::now() < until, "the helper stays");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            // Another program in between: the helper does not answer it.
+            let socket = folder.join("b");
+            let mut stranger = Command::new("cmd.exe");
+            stranger.arg("/c").arg(&own).args([HELPER, "--exact"]).env(SOCKET, &socket);
+            assert!(connect(stranger, &socket).is_err());
+            std::fs::remove_dir_all(&folder).unwrap();
         }
     }
 }

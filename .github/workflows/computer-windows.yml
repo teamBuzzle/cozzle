@@ -1,4 +1,5 @@
-# Computer use on Windows against real windows: a small app of the tests and Notepad (src/computer/win_desktop_tests.rs).
+# Computer use on Windows against real windows: a small app of the tests and Notepad (src/computer/win_desktop_tests.rs),
+# and the confirmation (src/computer/win_ui_tests.rs).
 # Runs only when the code behind it changes, and is not a required check.
 name: Computer use on Windows
 
@@ -6,6 +7,7 @@ on:
   pull_request:
     paths:
       - src/computer/**
+      - src/computer_link.rs
       - src/computer_mode.rs
       - src/marks_rules.rs
       - src/bin/cozzle-computer.rs
@@ -39,6 +41,9 @@ jobs:
       - name: Tests without a desktop
         run: |
           cargo test --locked --bin cozzle-computer computer::
+      - name: The line between cozzle and its helper
+        run: |
+          cargo test --locked --bin cozzle computer_link::win
       # One at a time: they share the desktop.
       - name: Tests on the desktop
         run: |

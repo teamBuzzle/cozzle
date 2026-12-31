@@ -314,6 +314,13 @@ fn product_of(package: &str) -> &str {
     name.split_once('.').map_or(name, |(_, product)| product)
 }
 
+/// What to call a program to the person. Says nothing about who it is.
+pub fn name_of(pid: i32) -> String {
+    let path = Process::open(pid).and_then(|process| process.program());
+    let name = path.and_then(|path| version_text(&path, "FileDescription").or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned())));
+    plain_line(&name.unwrap_or_else(|| "Windows".into()), 40)
+}
+
 /// A running app as `rules` judges it.
 pub fn identify(pid: i32) -> Option<App> {
     let process = Process::open(pid)?;

@@ -40,7 +40,13 @@ pub mod serve;
 #[cfg(windows)]
 pub mod win_desktop;
 #[cfg(windows)]
+pub mod win_grant;
+#[cfg(windows)]
+pub mod win_helper;
+#[cfg(windows)]
 pub mod win_identity;
+#[cfg(windows)]
+pub mod win_ui;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use crate::computer_mode::{Mode, STOP_TAKES_PERMISSION};
